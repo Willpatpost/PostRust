@@ -1163,8 +1163,7 @@ fn bogus_hand_appended_ledger_row_refuses_at_restage() {
     let mut directory = crate::residency::ConfirmedLedgerDirectory::decode(&real_bytes).unwrap();
     let target = directory.segments[0].first;
     let honest_row_revision = {
-        let live =
-            local_pipeline_at(&active_journal_path(&dir.journal()).unwrap(), &dir.store());
+        let live = local_pipeline_at(&active_journal_path(&dir.journal()).unwrap(), &dir.store());
         let cold = live.cold_ledger().unwrap();
         cold.directory
             .segments
