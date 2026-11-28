@@ -644,3 +644,10 @@ production consumers); `for_config` landed; the census designed and parked
 (the unsafe-exception ruling). Pins: main 1702/1651. The R-item set is
 complete: R1–R6 all resolved with witnesses, refutations, or documented
 boundaries.
+
+## T09 stage 2 landed (`e7a0bc6`) — the queued-locality obligation closed
+
+The D-EE-11 approved dual-representation indexed lane: the std heap
+preserved (0.95× at the smallest per the owner's condition), 855× flat at
+100k, the oracle-proven sift, byte-identity, pins unmoved. Pins: main
+1705/1654.
