@@ -156,11 +156,14 @@
 use crate::checkpoint::{CHECKPOINT_METADATA_DOMAIN, CheckpointMetadata};
 use crate::consequence::ConsequenceId;
 use crate::hash::Hash;
-use crate::medium::{CanonicalMedium, MediumError};
+use crate::journal::TransactionId;
+use crate::medium::{AppendOutcome, CanonicalMedium, MediumError, StoredObject};
 use crate::pipeline::{
-    BatchEntry, CONSEQUENCE_BATCH_DOMAIN, ConfirmedEntry, ConsequenceBatch, PipelineError,
+    BatchEntry, CONSEQUENCE_BATCH_DOMAIN, ConfirmedEntry, ConsequenceBatch, MAX_BATCH_ENTRIES,
+    PipelineError,
 };
-use crate::record::RevisionRecord;
+use crate::record::{AuthorityMode, RevisionRecord};
+use engine_core::{Decoder, Encoder, SaveError};
 
 /// The authenticated cold membership/producer retrieval — the
 /// chain-side answer for ONE identity, derived without the in-memory
@@ -288,6 +291,1168 @@ pub(crate) fn probe_confirmed<M: CanonicalMedium>(
         revision,
         epoch,
     }))
+}
+
+// =========================================================================
+// (CA-17 stage 2 / D-EE-11 item 3, T13+T14) THE COORDINATED EVICTION
+// MECHANISM — the rotation-authored confirmed ledger, the bounded
+// resident set, and the cold restage path.
+//
+// * **The ledger** — a per-generation DELTA of content objects
+//   appended at each rotation boundary naming what publication
+//   wrote: one directory object (the founding snapshot, the
+//   cumulative count, the previous generation's directory hash,
+//   the cumulative membership sketch, this generation's segment
+//   directory) plus the sorted, byte-bounded segment objects
+//   carrying (identity → producing transaction, effect commitment,
+//   confirming revision, epoch). The coverage detail deliberately
+//   STAYS in the batches (the shed's own trade): the ledger is the
+//   membership/provenance index, the chain's batch objects remain
+//   the per-key authority the restage re-reads and strictly
+//   verifies.
+// * **The directory chain** — each generation's directory names the
+//   previous generation's directory BY OBJECT IDENTITY (hash), not
+//   by record position: the cold lookup follows object reads, so
+//   the chain survives record reclamation (the reclaim-side
+//   survivor expansion below keeps the objects themselves).
+// * **The Bloom sketch** — a FIXED-SIZE cumulative membership
+//   filter carried in every directory, rebuilt at each rotation as
+//   the union of the previous sketch and this generation's
+//   identities (bit-OR union: the parameters are compile-time
+//   constants, so every generation's sketch unions exactly). A
+//   Bloom NEGATIVE is proof of absence (Bloom filters have no
+//   false negatives — the construction inserts every table
+//   identity in the same authorship loop, pinned by the battery):
+//   the negative answer is what makes the cold miss BOUNDED — no
+//   segment is read, no descent runs. A Bloom POSITIVE pays the
+//   exact segment lookup (a false positive costs reads, never
+//   correctness). The owner's rule holds: a false negative can
+//   never permit a duplicate consequence because none can exist.
+// * **The bounded resident set** — the open walk stops batch
+//   collection at the newest reachable ledger revision (the
+//   founding arrives FROM the directory; the medium's own cold
+//   walk remains the ancestry verifier below), and the map's
+//   population is keyed by UNRESOLVED OBLIGATIONS: every identity
+//   the active journal tracks (the scan, the recovery
+//   composition, and the promotions all run over it), the retained
+//   pending attempt, and the shed grace window — plus a bounded
+//   LRU of restaged entries. NOT the lifetime consequence count.
+// * **The restage** — on demand, batched: the directory chain
+//   walked once per restage, one segment read per intersecting
+//   range, bounded scratch (one segment at a time), then the
+//   STRICT point verification: the entry's named revision is read
+//   back through the medium's hash-verified reads and its batch's
+//   claim must match the ledger's (transaction, effect, epoch) —
+//   a mismatch is a typed refusal, NEVER a false confirmation. A
+//   missing producing revision under a sanctioned reclaim gap
+//   trusts the chain-verified ledger with the coverage REFUSED
+//   (the shed's own contract shape); any other absence or damage
+//   fails closed.
+// * **The no-ledger compatibility path** — a chain with no
+//   rotation ledger (every pre-eviction save, every never-rotated
+//   campaign) behaves byte-identically to before: the full open
+//   walk, the probe-descent cold path. The differential battery's
+//   no-ledger corpora pin this.
+//
+// THE HONEST COST STATEMENT (measured in the census rows below):
+// the open walk still reads every record and classifies each
+// record's first content object below the boundary (skip-table
+// detection), and the MEDIUM's own cold walk still hash-verifies
+// every object at open (the per-open historical integrity — the
+// T29 prefix-summary lane's separately-approved conditional
+// business). What this mechanism bounds: the batch PAYLOAD reads
+// and decodes below the boundary, and the RESIDENT set itself.
+// =========================================================================
+
+/// The confirmed-ledger directory object's versioned domain (the
+/// maintenance-authored wire family precedent: the reclamation
+/// ledger's `engine-persist/reclamation-ledger/1` naming).
+pub const CONFIRMED_LEDGER_DOMAIN: &str = "engine-persist/confirmed-ledger/1";
+pub const CONFIRMED_LEDGER_VERSION: u32 = 1;
+/// The ledger revision's idempotency-key domain (deterministically
+/// derived from the directory's content identity — a retried
+/// authorship of the same content carries the same key, so the
+/// chain-wide uniqueness makes the retry idempotent).
+pub const CONFIRMED_LEDGER_KEY_DOMAIN: &str = "engine-persist/confirmed-ledger-key/1";
+
+/// **[ASSUMPTION: pod-measured, rig calibration pending]** the
+/// cumulative membership sketch's FIXED bit capacity. Fixed — not
+/// count-derived — so every generation's sketch unions by bit-OR
+/// and the resident copy is a constant budget, never a history
+/// term. 2^23 bits (1 MiB) holds ~1M identities above 8
+/// bits/entry (≈2% false positives); the saturation row REPORTS
+/// the load factor past 4 bits/entry, never silently accepting it
+/// (a saturated sketch costs segment reads, never correctness).
+pub const CONFIRMED_LEDGER_BLOOM_BITS: u64 = 1 << 23;
+/// **[ASSUMPTION: pod-measured, rig calibration pending]** the
+/// sketch's hash-function count (k=6 at m/n≈8.4 is near-optimal).
+pub const CONFIRMED_LEDGER_BLOOM_HASHES: u32 = 6;
+/// **[ASSUMPTION: pod-measured, rig calibration pending]** one
+/// ledger segment's byte budget — the restage's bounded scratch
+/// unit (one segment held at a time; every byte read, never the
+/// table held).
+pub const CONFIRMED_LEDGER_SEGMENT_BYTES: usize = 1 << 16;
+/// Documented maximum for one generation's segment count (bounded
+/// decode).
+pub const MAX_CONFIRMED_LEDGER_SEGMENTS: u64 = 1 << 16;
+/// One ledger entry's exact wire size (identity 16 + transaction 32
+/// + effect 32 + revision 32 + epoch 8).
+const CONFIRMED_LEDGER_ENTRY_BYTES: usize = 16 + 32 + 32 + 32 + 8;
+/// The directory-chain walk's bound (the generations a cold lookup
+/// descends — the established bounded-walk discipline).
+const MAX_LEDGER_DIRECTORY_HOPS: u64 = 1 << 20;
+
+/// The ledger revision's deterministic idempotency key — the
+/// SHA-256 over the key domain and the directory's content
+/// identity (the consequence batch's own discipline: the key IS the
+/// content).
+pub(crate) fn confirmed_ledger_idempotency_key(directory_hash: &Hash) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(CONFIRMED_LEDGER_KEY_DOMAIN.as_bytes());
+    hasher.update(directory_hash.as_bytes());
+    let digest: [u8; 32] = hasher.finalize().into();
+    digest.to_vec()
+}
+
+/// One cold-ledger entry — the membership/provenance row naming
+/// what publication wrote for one identity: the producing
+/// transaction, the effect commitment, the CONFIRMING REVISION (the
+/// restage's point-verification target), and its epoch. The
+/// coverage detail stays in the batch (the shed's trade).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedLedgerEntry {
+    pub id: ConsequenceId,
+    pub transaction: TransactionId,
+    pub effect: Hash,
+    pub revision: Hash,
+    pub epoch: u64,
+}
+
+impl ConfirmedLedgerEntry {
+    fn write(&self, enc: &mut engine_core::Encoder) {
+        enc.write_u32(self.id.region);
+        enc.write_u64(self.id.episode);
+        enc.write_u32(self.id.npc);
+        enc.write_bytes(self.transaction.0.as_bytes());
+        enc.write_bytes(self.effect.as_bytes());
+        enc.write_bytes(self.revision.as_bytes());
+        enc.write_u64(self.epoch);
+    }
+
+    fn read(dec: &mut engine_core::Decoder<'_>) -> Result<Self, SaveError> {
+        let region = dec.read_u32()?;
+        let episode = dec.read_u64()?;
+        let npc = dec.read_u32()?;
+        let transaction = TransactionId(read_hash(dec)?);
+        let effect = read_hash(dec)?;
+        let revision = read_hash(dec)?;
+        let epoch = dec.read_u64()?;
+        Ok(ConfirmedLedgerEntry {
+            id: ConsequenceId::new(region, episode, npc),
+            transaction,
+            effect,
+            revision,
+            epoch,
+        })
+    }
+}
+
+/// One sorted, byte-bounded ledger segment — this generation's
+/// delta rows, ascending unique by identity (the batch's own
+/// canonical order).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedLedgerSegment {
+    pub entries: Vec<ConfirmedLedgerEntry>,
+}
+
+impl ConfirmedLedgerSegment {
+    /// Canonical bytes (strict: ordered, unique, bounded).
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
+        const SECTION: &str = "confirmed-ledger-segment";
+        let mut enc = Encoder::new();
+        enc.write_str(CONFIRMED_LEDGER_DOMAIN);
+        enc.write_u8(2); // the segment discriminator (directory=1)
+        enc.write_count(self.entries.len());
+        let mut prev: Option<&ConsequenceId> = None;
+        for entry in &self.entries {
+            if let Some(prior) = prev
+                && entry.id <= *prior
+            {
+                return Err(SaveError::Order { section: SECTION });
+            }
+            prev = Some(&entry.id);
+            entry.write(&mut enc);
+        }
+        Ok(enc.into_bytes())
+    }
+
+    /// Strict decode (fail-closed: domain, discriminator, bounded
+    /// counts against the remaining bytes, ascending unique
+    /// identities, no trailing).
+    pub fn decode(bytes: &[u8]) -> Result<Self, SaveError> {
+        const SECTION: &str = "confirmed-ledger-segment";
+        let mut dec = Decoder::new(bytes);
+        dec.read_domain(CONFIRMED_LEDGER_DOMAIN)?;
+        let kind = dec.read_u8()?;
+        if kind != 2 {
+            return Err(SaveError::Version {
+                observed: u32::from(kind),
+                supported: 2,
+            });
+        }
+        let count = dec.read_count(MAX_BATCH_ENTRIES, SECTION, "entry-count")?;
+        let remaining = dec.remaining() as u64;
+        if count > remaining / CONFIRMED_LEDGER_ENTRY_BYTES as u64 {
+            return Err(SaveError::Limit {
+                section: SECTION,
+                kind: "entry-count",
+                value: count,
+                max: remaining / CONFIRMED_LEDGER_ENTRY_BYTES as u64,
+            });
+        }
+        let mut entries = Vec::with_capacity(count as usize);
+        let mut prev: Option<ConsequenceId> = None;
+        for _ in 0..count {
+            let entry = ConfirmedLedgerEntry::read(&mut dec)?;
+            if let Some(prior) = prev
+                && entry.id <= prior
+            {
+                return Err(SaveError::Order { section: SECTION });
+            }
+            prev = Some(entry.id);
+            entries.push(entry);
+        }
+        dec.finish()?;
+        Ok(ConfirmedLedgerSegment { entries })
+    }
+}
+
+/// The directory's reference to one segment: the object identity,
+/// the row count, and the identity RANGE (the sorted-segment
+/// discipline makes the range exact — a point lookup outside every
+/// range reads nothing).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedLedgerSegmentRef {
+    pub hash: Hash,
+    pub entries: u64,
+    pub first: ConsequenceId,
+    pub last: ConsequenceId,
+}
+
+/// The cumulative membership sketch — a fixed-capacity Bloom filter
+/// over EVERY identity the ledger chain covers. Construction
+/// completeness: the authorship inserts every segment identity in
+/// the same loop that writes the rows (the battery pins that every
+/// table identity answers positive); union is bit-OR (the params are
+/// the compile-time constants above, enforced at decode); a
+/// negative is absence (Bloom filters have no false negatives).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedBloom {
+    bits: Vec<u8>,
+}
+
+impl ConfirmedBloom {
+    /// The empty sketch (the first generation's base).
+    pub fn empty() -> Self {
+        ConfirmedBloom {
+            bits: vec![0u8; CONFIRMED_LEDGER_BLOOM_BITS as usize / 8],
+        }
+    }
+
+    fn index_pair(id: &ConsequenceId) -> (u64, u64) {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(b"engine-persist/confirmed-ledger-bloom");
+        hasher.update(id.region.to_le_bytes());
+        hasher.update(id.episode.to_le_bytes());
+        hasher.update(id.npc.to_le_bytes());
+        let digest: [u8; 32] = hasher.finalize().into();
+        (
+            u64::from_le_bytes(digest[0..8].try_into().unwrap()),
+            u64::from_le_bytes(digest[8..16].try_into().unwrap()),
+        )
+    }
+
+    /// Inserts one identity (the authorship loop — every row's
+    /// identity passes through here).
+    pub fn insert(&mut self, id: &ConsequenceId) {
+        let (h1, h2) = Self::index_pair(id);
+        for step in 0..CONFIRMED_LEDGER_BLOOM_HASHES as u64 {
+            let index = (h1.wrapping_add(step.wrapping_mul(h2))) % CONFIRMED_LEDGER_BLOOM_BITS;
+            self.bits[index as usize / 8] |= 1 << (index % 8);
+        }
+    }
+
+    /// Whether the sketch MAY hold the identity (a negative is
+    /// proof of absence).
+    pub fn may_contain(&self, id: &ConsequenceId) -> bool {
+        let (h1, h2) = Self::index_pair(id);
+        for step in 0..CONFIRMED_LEDGER_BLOOM_HASHES as u64 {
+            let index = (h1.wrapping_add(step.wrapping_mul(h2))) % CONFIRMED_LEDGER_BLOOM_BITS;
+            if self.bits[index as usize / 8] & (1 << (index % 8)) == 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The bit-OR union (same fixed parameters — enforced by the
+    /// byte length at decode).
+    pub fn union(&mut self, other: &ConfirmedBloom) {
+        for (own, theirs) in self.bits.iter_mut().zip(other.bits.iter()) {
+            *own |= *theirs;
+        }
+    }
+
+    fn write(&self, enc: &mut Encoder) {
+        enc.write_bytes(&self.bits);
+    }
+
+    fn read(dec: &mut engine_core::Decoder<'_>) -> Result<Self, SaveError> {
+        let bits = dec.read_bytes(CONFIRMED_LEDGER_BLOOM_BITS / 8 + 1, "confirmed-ledger")?;
+        if bits.len() != CONFIRMED_LEDGER_BLOOM_BITS as usize / 8 {
+            return Err(SaveError::Integrity(
+                "confirmed-ledger/bloom-parameter-mismatch",
+            ));
+        }
+        Ok(ConfirmedBloom {
+            bits: bits.to_vec(),
+        })
+    }
+}
+
+/// One generation's confirmed-ledger directory — the cold store's
+/// root: the founding snapshot (the open walk's stop takes the
+/// founding FROM here), the cumulative covered count (the sketch's
+/// load-factor report), the previous generation's directory (the
+/// object-identity chain that survives record reclamation), the
+/// cumulative membership sketch, and this generation's segment
+/// directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedLedgerDirectory {
+    pub founding: Hash,
+    pub authority: AuthorityMode,
+    pub campaign_id: String,
+    /// The cumulative identities covered by the whole directory
+    /// chain (the sketch's load factor; the saturation report's
+    /// input).
+    pub cumulative: u64,
+    /// The previous generation's directory object identity, if any.
+    pub previous: Option<Hash>,
+    pub bloom: ConfirmedBloom,
+    pub segments: Vec<ConfirmedLedgerSegmentRef>,
+}
+
+impl ConfirmedLedgerDirectory {
+    /// Canonical bytes (strict: bounded, ordered, non-overlapping
+    /// segments ascending by identity range).
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, SaveError> {
+        const SECTION: &str = "confirmed-ledger";
+        if self.segments.len() as u64 > MAX_CONFIRMED_LEDGER_SEGMENTS {
+            return Err(SaveError::Limit {
+                section: SECTION,
+                kind: "segment-count",
+                value: self.segments.len() as u64,
+                max: MAX_CONFIRMED_LEDGER_SEGMENTS,
+            });
+        }
+        let mut enc = Encoder::new();
+        enc.write_str(CONFIRMED_LEDGER_DOMAIN);
+        enc.write_u8(1); // the directory discriminator
+        enc.write_u32(CONFIRMED_LEDGER_VERSION);
+        enc.write_bytes(self.founding.as_bytes());
+        enc.write_u8(match self.authority {
+            AuthorityMode::Standalone => 0,
+            AuthorityMode::Shared => 1,
+        });
+        enc.write_str(&self.campaign_id);
+        enc.write_u64(self.cumulative);
+        match self.previous {
+            Some(previous) => {
+                enc.write_count(1);
+                enc.write_bytes(previous.as_bytes());
+            }
+            None => enc.write_count(0),
+        }
+        self.bloom.write(&mut enc);
+        enc.write_count(self.segments.len());
+        let mut prev_last: Option<&ConsequenceId> = None;
+        for segment in &self.segments {
+            if segment.entries == 0 || segment.first > segment.last {
+                return Err(SaveError::Integrity(
+                    "confirmed-ledger/segment-range-incoherent",
+                ));
+            }
+            if let Some(prior) = prev_last
+                && segment.first <= *prior
+            {
+                return Err(SaveError::Order { section: SECTION });
+            }
+            prev_last = Some(&segment.last);
+            enc.write_bytes(segment.hash.as_bytes());
+            enc.write_u64(segment.entries);
+            enc.write_u32(segment.first.region);
+            enc.write_u64(segment.first.episode);
+            enc.write_u32(segment.first.npc);
+            enc.write_u32(segment.last.region);
+            enc.write_u64(segment.last.episode);
+            enc.write_u32(segment.last.npc);
+        }
+        Ok(enc.into_bytes())
+    }
+
+    /// Strict decode (fail-closed: domain, discriminator, version,
+    /// the fixed sketch parameters, bounded counts, coherent
+    /// non-overlapping ascending ranges, no trailing).
+    pub fn decode(bytes: &[u8]) -> Result<Self, SaveError> {
+        const SECTION: &str = "confirmed-ledger";
+        let mut dec = Decoder::new(bytes);
+        dec.read_domain(CONFIRMED_LEDGER_DOMAIN)?;
+        let kind = dec.read_u8()?;
+        if kind != 1 {
+            return Err(SaveError::Version {
+                observed: u32::from(kind),
+                supported: 1,
+            });
+        }
+        let version = dec.read_u32()?;
+        if version != CONFIRMED_LEDGER_VERSION {
+            return Err(SaveError::Version {
+                observed: version,
+                supported: CONFIRMED_LEDGER_VERSION,
+            });
+        }
+        let founding = read_hash(&mut dec)?;
+        let authority = match dec.read_u8()? {
+            0 => AuthorityMode::Standalone,
+            1 => AuthorityMode::Shared,
+            _ => return Err(SaveError::Integrity("confirmed-ledger/authority-mode")),
+        };
+        let campaign_id = dec
+            .read_str(engine_core::wire::MAX_TAG_LEN, SECTION)?
+            .to_owned();
+        let cumulative = dec.read_u64()?;
+        let previous_count = dec.read_count(1, SECTION, "previous-count")?;
+        let previous = if previous_count == 1 {
+            Some(read_hash(&mut dec)?)
+        } else {
+            None
+        };
+        let bloom = ConfirmedBloom::read(&mut dec)?;
+        let segment_count =
+            dec.read_count(MAX_CONFIRMED_LEDGER_SEGMENTS, SECTION, "segment-count")?;
+        let remaining = dec.remaining() as u64;
+        // Each segment reference is exactly 32 (hash) + 8 (count) +
+        // 2 × 16 (the range) bytes.
+        const SEGMENT_REF_BYTES: u64 = 32 + 8 + 32;
+        if segment_count > remaining / SEGMENT_REF_BYTES {
+            return Err(SaveError::Limit {
+                section: SECTION,
+                kind: "segment-count",
+                value: segment_count,
+                max: remaining / SEGMENT_REF_BYTES,
+            });
+        }
+        let mut segments = Vec::with_capacity(segment_count as usize);
+        let mut prev_last: Option<ConsequenceId> = None;
+        for _ in 0..segment_count {
+            let hash = read_hash(&mut dec)?;
+            let entries = dec.read_u64()?;
+            let first = ConsequenceId::new(dec.read_u32()?, dec.read_u64()?, dec.read_u32()?);
+            let last = ConsequenceId::new(dec.read_u32()?, dec.read_u64()?, dec.read_u32()?);
+            if entries == 0 || first > last {
+                return Err(SaveError::Integrity(
+                    "confirmed-ledger/segment-range-incoherent",
+                ));
+            }
+            if let Some(prior) = prev_last
+                && first <= prior
+            {
+                return Err(SaveError::Order { section: SECTION });
+            }
+            prev_last = Some(last);
+            segments.push(ConfirmedLedgerSegmentRef {
+                hash,
+                entries,
+                first,
+                last,
+            });
+        }
+        dec.finish()?;
+        Ok(ConfirmedLedgerDirectory {
+            founding,
+            authority,
+            campaign_id,
+            cumulative,
+            previous,
+            bloom,
+            segments,
+        })
+    }
+
+    /// Whether the cumulative sketch may hold the identity (a
+    /// negative is proof of absence over the whole chain).
+    pub fn may_cover(&self, id: &ConsequenceId) -> bool {
+        self.bloom.may_contain(id)
+    }
+
+    /// The sketch's saturation report (the [ASSUMPTION] budget's
+    /// honest observability: past 4 bits per covered identity the
+    /// false-positive rate degrades — reported, never silently
+    /// accepted).
+    pub fn sketch_saturated(&self) -> bool {
+        self.cumulative.saturating_mul(4) > CONFIRMED_LEDGER_BLOOM_BITS
+    }
+}
+
+fn read_hash(dec: &mut engine_core::Decoder<'_>) -> Result<Hash, SaveError> {
+    let bytes = dec.read_bytes(32, "confirmed-ledger")?;
+    Hash::from_bytes(bytes).ok_or(SaveError::Integrity("confirmed-ledger/hash"))
+}
+
+/// Whether an object's bytes are a confirmed-ledger DIRECTORY (the
+/// domain tag plus the directory discriminator). The ledger
+/// revision's content refs are HASH-SORTED (the record builder's
+/// canonical order), so NO position in the ref list is meaning: the
+/// recognition is by content — the domain and the discriminator
+/// byte — exactly where the whole-bytes reader would decode. A
+/// segment object (the same domain, discriminator 2) is NOT a
+/// directory. Public: the downstream consumers' domain-classifying
+/// walks (the checkpoint range walk) recognize the family through
+/// this ONE interpretation, never a second decoder.
+pub fn is_ledger_directory(bytes: &[u8]) -> bool {
+    let mut dec = Decoder::new(bytes);
+    let Ok(domain) = dec.read_str(engine_core::wire::MAX_TAG_LEN, "confirmed-ledger-peek") else {
+        return false;
+    };
+    if domain != CONFIRMED_LEDGER_DOMAIN {
+        return false;
+    }
+    matches!(dec.read_u8(), Ok(1))
+}
+
+/// One authored ledger publication — the revision the rotation
+/// appended, the directory's object identity, and the decoded
+/// directory.
+#[derive(Debug, Clone)]
+pub(crate) struct AuthoredConfirmedLedger {
+    pub revision: Hash,
+    pub directory_hash: Hash,
+    pub directory: ConfirmedLedgerDirectory,
+}
+
+/// The rotation-authored publication (the D-EE-11 item 3 ruling:
+/// the ledger names what publication wrote). Builds this
+/// generation's delta from the resident map's non-restaged entries
+/// — the walk-collected and in-session-confirmed rows, exactly the
+/// identities whose confirming revisions sit above the previous
+/// boundary (the completeness input; the eviction's origin
+/// discipline excludes the cold-restaged rows, which are already
+/// covered below) — unions the previous sketch, splits the rows
+/// into byte-bounded sorted segments, and appends ONE revision
+/// referencing the directory and every segment through the
+/// in-crate admission receipt (the reclamation publications' own
+/// path — never the unrestricted generic append).
+///
+/// **Idempotence:** the revision's key is the directory's content
+/// identity, so a retried authorship of the same content finds the
+/// installed record (the keyed descent below) and verifies it byte
+/// for byte — never a double install, never a second boundary.
+pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
+    medium: &mut M,
+    delta: &std::collections::BTreeMap<ConsequenceId, ConfirmedEntry>,
+    previous: Option<&ConfirmedLedgerDirectory>,
+    founding: (Hash, AuthorityMode, &str),
+    tick: u64,
+) -> Result<AuthoredConfirmedLedger, PipelineError> {
+    let head = medium.head()?.ok_or(PipelineError::UnfoundedMedium)?;
+    let head_epoch = medium.read_record(&head)?.epoch;
+    head_epoch
+        .checked_add(1)
+        .ok_or(PipelineError::Medium(MediumError::Chain {
+            rule: "epoch-regression",
+        }))?;
+    // The sketch: the previous generation's cumulative filter union
+    // this delta's identities (the same loop that writes the rows).
+    let mut bloom = previous
+        .map(|dir| dir.bloom.clone())
+        .unwrap_or_else(ConfirmedBloom::empty);
+    let cumulative = previous
+        .map(|dir| dir.cumulative)
+        .unwrap_or(0)
+        .checked_add(delta.len() as u64)
+        .ok_or(PipelineError::Medium(MediumError::Chain {
+            rule: "confirmed-ledger/cumulative-overflow",
+        }))?;
+    // The segments: sorted rows (the BTreeMap's own order), split at
+    // the byte budget (at least one row per segment — an oversized
+    // single row is impossible: every row is exactly
+    // CONFIRMED_LEDGER_ENTRY_BYTES).
+    let mut segments: Vec<Vec<ConfirmedLedgerEntry>> = Vec::new();
+    let mut current: Vec<ConfirmedLedgerEntry> = Vec::new();
+    let mut current_bytes = 0usize;
+    for (id, entry) in delta {
+        bloom.insert(id);
+        let row = ConfirmedLedgerEntry {
+            id: *id,
+            transaction: entry.transaction,
+            effect: entry.effect,
+            revision: entry.revision,
+            epoch: entry.epoch,
+        };
+        if current_bytes > 0
+            && current_bytes + CONFIRMED_LEDGER_ENTRY_BYTES > CONFIRMED_LEDGER_SEGMENT_BYTES
+        {
+            segments.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current_bytes += CONFIRMED_LEDGER_ENTRY_BYTES;
+        current.push(row);
+    }
+    if !current.is_empty() {
+        segments.push(current);
+    }
+    if segments.len() as u64 > MAX_CONFIRMED_LEDGER_SEGMENTS {
+        return Err(PipelineError::Medium(MediumError::Chain {
+            rule: "confirmed-ledger/segment-budget",
+        }));
+    }
+    // The objects: the directory first, then the segments.
+    let mut segment_refs: Vec<ConfirmedLedgerSegmentRef> = Vec::with_capacity(segments.len());
+    let mut segment_objects: Vec<StoredObject> = Vec::with_capacity(segments.len());
+    for rows in &segments {
+        let segment = ConfirmedLedgerSegment {
+            entries: rows.clone(),
+        };
+        let object = StoredObject::new(segment.canonical_bytes().map_err(PipelineError::Format)?)?;
+        segment_refs.push(ConfirmedLedgerSegmentRef {
+            hash: object.hash(),
+            entries: rows.len() as u64,
+            first: rows[0].id,
+            last: rows[rows.len() - 1].id,
+        });
+        segment_objects.push(object);
+    }
+    let directory = ConfirmedLedgerDirectory {
+        founding: founding.0,
+        authority: founding.1,
+        campaign_id: founding.2.to_owned(),
+        cumulative,
+        previous: previous.map(directory_object_hash),
+        bloom,
+        segments: segment_refs,
+    };
+    let directory_bytes = directory.canonical_bytes().map_err(PipelineError::Format)?;
+    let directory_object = StoredObject::new(directory_bytes)?;
+    // The idempotent publication: the keyed descent finds a prior
+    // installation of this exact content first.
+    let key = confirmed_ledger_idempotency_key(&directory_object.hash());
+    if let Some((revision, record)) = find_record_by_key(medium, &key)? {
+        let installed =
+            record
+                .content_refs
+                .first()
+                .ok_or(PipelineError::Medium(MediumError::Chain {
+                    rule: "confirmed-ledger/installed-directory-absent",
+                }))?;
+        let installed_bytes = medium.read_object(installed)?;
+        if installed_bytes != directory_object.bytes() {
+            return Err(PipelineError::Medium(MediumError::Chain {
+                rule: "confirmed-ledger/idempotence-mismatch",
+            }));
+        }
+        return Ok(AuthoredConfirmedLedger {
+            revision,
+            directory_hash: *installed,
+            directory,
+        });
+    }
+    let mut content_refs = Vec::with_capacity(1 + segment_objects.len());
+    content_refs.push(directory_object.hash());
+    content_refs.extend(segment_objects.iter().map(StoredObject::hash));
+    let mut objects = Vec::with_capacity(1 + segment_objects.len());
+    objects.push(directory_object.clone());
+    objects.extend(segment_objects);
+    let record = RevisionRecord::regular(head, head_epoch, tick)
+        .with_idempotency_key(key)
+        .with_content_refs(content_refs);
+    let admitted = crate::medium::AdmittedAppend::generic(&record, &objects);
+    match medium.append_admitted(admitted, Some(head))? {
+        AppendOutcome::Accepted { id, .. } => Ok(AuthoredConfirmedLedger {
+            revision: id,
+            directory_hash: directory_object.hash(),
+            directory,
+        }),
+        // Another writer advanced the chain between the head read
+        // and the append — the single-writer discipline makes this
+        // unreachable through the rotation driver (the crossing
+        // holds the serialization boundary); fail closed, never
+        // rebase (the ledger names one exact chain position).
+        AppendOutcome::RejectedStaleParent { .. } => {
+            Err(PipelineError::Medium(MediumError::Chain {
+                rule: "confirmed-ledger/stale-parent",
+            }))
+        }
+        // An uncertain publication outcome is never converted into
+        // a success: the rotation fails closed, and the RETRY is
+        // idempotent through the keyed descent's pre-check (an
+        // installed ledger is found and verified byte for byte).
+        AppendOutcome::Unknown { .. } => Err(PipelineError::Medium(MediumError::Chain {
+            rule: "confirmed-ledger/append-unknown",
+        })),
+    }
+}
+
+/// The previous directory's OBJECT identity — the canonical
+/// re-encode is deterministic and hash-equal to the stored object
+/// (the strict codec's own round-trip property, pinned by the
+/// battery); re-encoding avoids a redundant read.
+fn directory_object_hash(directory: &ConfirmedLedgerDirectory) -> Hash {
+    let bytes = directory
+        .canonical_bytes()
+        .expect("the decoded directory re-encodes");
+    crate::hash::hash_object(&bytes)
+}
+
+/// The keyed descent (the `find_on_chain` discipline, local form):
+/// head-down, hash-verified, skip-table aware, bounded — finds the
+/// record carrying one idempotency key.
+pub(crate) fn find_record_by_key<M: CanonicalMedium>(
+    medium: &mut M,
+    key: &[u8],
+) -> Result<Option<(Hash, RevisionRecord)>, PipelineError> {
+    const MAX_DESCENT: u64 = 1 << 20;
+    let Some(head) = medium.head()? else {
+        return Ok(None);
+    };
+    let mut cursor = head;
+    let mut skip_table: Option<(Hash, CheckpointMetadata)> = None;
+    for _ in 0..MAX_DESCENT {
+        let record = medium.read_record(&cursor)?;
+        if record.idempotency_key.as_deref() == Some(key) {
+            return Ok(Some((cursor, record)));
+        }
+        let parent = record.parent;
+        let current = cursor;
+        if let Some(object) = record.content_refs.first() {
+            let class = medium.classify_object(object)?;
+            if class.domain.as_deref() == Some(CHECKPOINT_METADATA_DOMAIN) {
+                let bytes = medium.read_object(object)?;
+                let metadata = CheckpointMetadata::decode(&bytes).map_err(PipelineError::Format)?;
+                skip_table = Some((current, metadata));
+            }
+        }
+        match parent {
+            Some(parent) => match medium.read_record(&parent) {
+                Ok(_) => cursor = parent,
+                Err(MediumError::MissingObject { .. }) => {
+                    let Some((owner, table)) = skip_table.as_ref() else {
+                        return Err(PipelineError::Medium(MediumError::MissingObject {
+                            hash: parent,
+                        }));
+                    };
+                    let target = if current == *owner {
+                        table.self_skip().map(|e| e.nearest_retained_ancestor)
+                    } else {
+                        table
+                            .skip_for(&current)
+                            .map(|e| e.nearest_retained_ancestor)
+                    };
+                    let Some(target) = target else {
+                        return Err(PipelineError::Medium(MediumError::MissingObject {
+                            hash: parent,
+                        }));
+                    };
+                    cursor = target;
+                }
+                Err(other) => return Err(other.into()),
+            },
+            None => return Ok(None),
+        }
+    }
+    Err(PipelineError::Medium(MediumError::Chain {
+        rule: "confirmed-ledger/descent-bound",
+    }))
+}
+
+/// The verifier's resident cold-store state — the newest reachable
+/// ledger boundary (set by the open walk, advanced by each rotation
+/// authorship), with the decoded directory (the fixed-size sketch
+/// plus this generation's segment refs held in RAM — the bounded
+/// cold index).
+#[derive(Debug, Clone)]
+pub(crate) struct ColdLedger {
+    /// The ledger revision — the walk's collection boundary.
+    pub boundary: Hash,
+    /// The directory's object identity (the cold lookups' root).
+    pub directory_hash: Hash,
+    pub directory: ConfirmedLedgerDirectory,
+}
+
+/// One cold exact-lookup outcome: the entry plus whether its
+/// coverage was recovered from the batch (the full form) or refused
+/// under a sanctioned reclaim gap (the membership stands on the
+/// chain-verified ledger; the coverage detail re-derives only from
+/// a readable batch — the shed's own contract shape).
+pub(crate) struct ColdAnswer {
+    pub entry: ConfirmedEntry,
+    pub coverage_from_batch: bool,
+}
+
+/// THE COLD LOOKUP — the authoritative answer for ONE identity
+/// derived without a full chain descent when a rotation ledger
+/// bounds the store: the resident claim first (the newest possible
+/// evidence, with the conflict arm against a ledger claim), then
+/// the sketch (a negative is PROOF of absence — the bounded miss),
+/// then the exact segment lookup down the directory chain with the
+/// strict point verification. A chain with NO ledger (every
+/// pre-eviction save) takes the probe descent — the compatibility
+/// path, byte-identical to before. A resident entry whose coverage
+/// detail was SHED re-derives here (the cold path's own payoff: the
+/// same strict point verification the restage runs, over the
+/// entry's own confirming revision).
+pub(crate) fn cold_lookup<M: CanonicalMedium>(
+    medium: &mut M,
+    cold: Option<&ColdLedger>,
+    resident: &std::collections::BTreeMap<ConsequenceId, ConfirmedEntry>,
+    shed: &std::collections::HashSet<ConsequenceId>,
+    id: ConsequenceId,
+) -> Result<Option<ColdAnswer>, PipelineError> {
+    // The freshness discipline (T14): the head read revalidates the
+    // trusted cursor under the medium's coordination — a divergent
+    // or damaged chain refuses HERE, before any cold answer.
+    medium.head()?;
+    if let Some(entry) = resident.get(&id) {
+        // The resident claim is the NEWEST possible evidence. A
+        // ledger claim for the same identity is a second chain
+        // revision claiming it — the conflict arm, exactly the
+        // probe's shape (the older ledger claim first, the newer
+        // resident claim second) — but only when the claims DIFFER:
+        // the authorship legitimately indexed the same confirmation
+        // the map holds (the delta's rows ARE the above-boundary
+        // entries), and one confirmation indexed twice is not a
+        // conflict. A sketch negative proves no ledger claim exists:
+        // the resident entry is the answer.
+        if let Some(ledger) = cold
+            && ledger.directory.may_cover(&id)
+            && let Some(row) =
+                exact_ledger_lookup(medium, &ledger.directory, id, MAX_LEDGER_DIRECTORY_HOPS)?
+        {
+            if row.revision == entry.revision
+                && row.transaction == entry.transaction
+                && row.effect == entry.effect
+            {
+                // The same confirmation, indexed twice — the
+                // resident entry is the answer.
+            } else {
+                return Err(PipelineError::CanonicalIdentityConflict {
+                    id,
+                    first_revision: row.revision,
+                    second_revision: entry.revision,
+                });
+            }
+        }
+        // THE SHED RECOVERY (the stage-1 payoff, preserved): a shed
+        // identity's coverage detail re-derives from its own
+        // confirming revision — the same strict point verification
+        // the restage runs (the batch's claim must match the
+        // entry's transaction and effect; a reclaimed revision
+        // degrades to the refused-coverage form).
+        if shed.contains(&id) {
+            let row = ConfirmedLedgerEntry {
+                id,
+                transaction: entry.transaction,
+                effect: entry.effect,
+                revision: entry.revision,
+                epoch: entry.epoch,
+            };
+            return Ok(Some(restage_verified(medium, row)?));
+        }
+        return Ok(Some(ColdAnswer {
+            entry: entry.clone(),
+            coverage_from_batch: true,
+        }));
+    }
+    let Some(ledger) = cold else {
+        // The compatibility path: no ledger bounds the store — the
+        // full probe descent, unchanged.
+        return Ok(probe_confirmed(medium, id)?.map(|entry| ColdAnswer {
+            entry,
+            coverage_from_batch: true,
+        }));
+    };
+    // The bounded miss: a sketch negative is proof of absence over
+    // the whole directory chain (the fixed-parameter union).
+    if !ledger.directory.may_cover(&id) {
+        return Ok(None);
+    }
+    match exact_ledger_lookup(medium, &ledger.directory, id, MAX_LEDGER_DIRECTORY_HOPS)? {
+        Some(row) => Ok(Some(restage_verified(medium, row)?)),
+        None => Ok(None),
+    }
+}
+
+/// The exact lookup down the directory chain: one segment read per
+/// intersecting identity range, per generation — bounded scratch
+/// (one segment at a time), the object-identity chain followed by
+/// hash-verified reads (it survives record reclamation by
+/// construction).
+fn exact_ledger_lookup<M: CanonicalMedium>(
+    medium: &mut M,
+    directory: &ConfirmedLedgerDirectory,
+    id: ConsequenceId,
+    budget: u64,
+) -> Result<Option<ConfirmedLedgerEntry>, PipelineError> {
+    if budget == 0 {
+        return Err(PipelineError::Medium(MediumError::Chain {
+            rule: "confirmed-ledger/directory-hop-bound",
+        }));
+    }
+    for segment in &directory.segments {
+        if id < segment.first || id > segment.last {
+            continue;
+        }
+        let bytes = medium.read_object(&segment.hash)?;
+        let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
+        if let Some(row) = decoded.entries.iter().find(|row| row.id == id) {
+            return Ok(Some(row.clone()));
+        }
+    }
+    match directory.previous {
+        Some(previous) => {
+            let bytes = medium.read_object(&previous)?;
+            let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
+            exact_ledger_lookup(medium, &dir, id, budget - 1)
+        }
+        None => Ok(None),
+    }
+}
+
+/// THE STRICT POINT VERIFICATION — the false-confirmation defense:
+/// the ledger's row names the confirming revision; the revision is
+/// read back through the medium's hash-verified reads and its
+/// batch's claim must match the row EXACTLY (the producing
+/// transaction, the effect commitment, the epoch). A readable
+/// revision that does not claim the identity, or claims it
+/// differently, is a typed refusal — a hand-crafted or damaged
+/// ledger can never fabricate a confirmation. A revision absent
+/// under a SANCTIONED reclaim gap (the only absence the medium's
+/// open validation tolerates on this chain) trusts the
+/// chain-verified ledger with the coverage REFUSED. Any other
+/// failure propagates — fail closed, never a silent None.
+fn restage_verified<M: CanonicalMedium>(
+    medium: &mut M,
+    row: ConfirmedLedgerEntry,
+) -> Result<ColdAnswer, PipelineError> {
+    match medium.read_record(&row.revision) {
+        Ok(record) => {
+            if record.epoch != row.epoch {
+                return Err(PipelineError::ColdEvidenceMismatch {
+                    id: row.id,
+                    detail: "the named revision's epoch disagrees with the ledger row".into(),
+                });
+            }
+            for content in &record.content_refs {
+                let bytes = medium.read_object(content)?;
+                let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
+                for entry in &batch.entries {
+                    if entry.id != row.id {
+                        continue;
+                    }
+                    if entry.transaction != row.transaction || entry.effect != row.effect {
+                        return Err(PipelineError::ColdEvidenceMismatch {
+                            id: row.id,
+                            detail: "the named revision's batch claim disagrees with the \
+                                     ledger row"
+                                .into(),
+                        });
+                    }
+                    return Ok(ColdAnswer {
+                        entry: ConfirmedEntry {
+                            coverage: entry.coverage.clone(),
+                            transaction: row.transaction,
+                            effect: row.effect,
+                            revision: row.revision,
+                            epoch: row.epoch,
+                        },
+                        coverage_from_batch: true,
+                    });
+                }
+            }
+            Err(PipelineError::ColdEvidenceMismatch {
+                id: row.id,
+                detail: "the named revision's batches do not claim the identity".into(),
+            })
+        }
+        // The sanctioned-gap policy: the medium's own open
+        // validation (the trusted cursor) has proven that every
+        // record absence on this chain is a sanctioned reclaim gap —
+        // an unsanctioned absence refused the open. The membership
+        // stands on the chain-verified ledger; the coverage detail
+        // re-derives only from a readable batch (refused here, the
+        // shed's own contract shape).
+        Err(MediumError::MissingObject { .. }) => Ok(ColdAnswer {
+            entry: ConfirmedEntry {
+                coverage: Vec::new(),
+                transaction: row.transaction,
+                effect: row.effect,
+                revision: row.revision,
+                epoch: row.epoch,
+            },
+            coverage_from_batch: false,
+        }),
+        Err(other) => Err(other.into()),
+    }
+}
+
+/// One restaged row with its identity (the caller's map insert).
+pub(crate) struct ColdAnswerWithId {
+    pub id: ConsequenceId,
+    pub answer: ColdAnswer,
+}
+
+/// THE BATCHED RESTAGE — the pre-restage path's one-pass form: the
+/// directory chain walked ONCE for the whole requested set, one
+/// segment read per intersecting range, each found row strictly
+/// point-verified. The requested identities NOT found are sketch
+/// false positives or absent — the caller treats them as
+/// unconfirmed (the map's completeness below the boundary is the
+/// sketch's own discipline).
+pub(crate) fn restage_from_cold<M: CanonicalMedium>(
+    medium: &mut M,
+    cold: Option<&ColdLedger>,
+    requested: &[ConsequenceId],
+) -> Result<Vec<ColdAnswerWithId>, PipelineError> {
+    let _ = medium.head()?;
+    let Some(ledger) = cold else {
+        // No ledger bounds the store: the resident map is already
+        // complete (nothing was ever evicted) — nothing to restage.
+        return Ok(Vec::new());
+    };
+    let mut wanted: std::collections::BTreeSet<ConsequenceId> = requested
+        .iter()
+        .copied()
+        .filter(|id| ledger.directory.may_cover(id))
+        .collect();
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut restaged: Vec<ColdAnswerWithId> = Vec::new();
+    restage_generation(
+        medium,
+        &ledger.directory,
+        &mut wanted,
+        &mut restaged,
+        MAX_LEDGER_DIRECTORY_HOPS,
+    )?;
+    Ok(restaged)
+}
+
+/// One generation's restage pass (the recursive directory-chain
+/// walk — the recursion depth is the generation count, bounded by
+/// the hop budget).
+fn restage_generation<M: CanonicalMedium>(
+    medium: &mut M,
+    directory: &ConfirmedLedgerDirectory,
+    wanted: &mut std::collections::BTreeSet<ConsequenceId>,
+    restaged: &mut Vec<ColdAnswerWithId>,
+    budget: u64,
+) -> Result<(), PipelineError> {
+    if budget == 0 || wanted.is_empty() {
+        return Ok(());
+    }
+    for segment in &directory.segments {
+        // The identities inside this segment's range (both sets
+        // sorted — the scan is bounded by the smaller side).
+        if !wanted.range(segment.first..=segment.last).next().is_some() {
+            continue;
+        }
+        let bytes = medium.read_object(&segment.hash)?;
+        let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
+        for row in decoded.entries {
+            if !wanted.remove(&row.id) {
+                continue;
+            }
+            let answer = restage_verified(medium, row.clone())?;
+            restaged.push(ColdAnswerWithId { id: row.id, answer });
+            if wanted.is_empty() {
+                return Ok(());
+            }
+        }
+    }
+    match directory.previous {
+        Some(previous) => {
+            let bytes = medium.read_object(&previous)?;
+            let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
+            restage_generation(medium, &dir, wanted, restaged, budget - 1)
+        }
+        None => Ok(()),
+    }
+}
+
+/// THE RECOVERY RESTORE'S ROW COLLECTION — every row on the whole
+/// directory chain (the recovery composition's input): one segment
+/// read per generation range, bounded scratch per segment, all rows
+/// collected (the O(covered-history) transient the recovery's own
+/// discipline documents — the pre-eviction open's equivalent cost,
+/// paid once per recovery, not per session).
+pub(crate) fn collect_covered_rows<M: CanonicalMedium>(
+    medium: &mut M,
+    cold: Option<&ColdLedger>,
+) -> Result<Vec<ConfirmedLedgerEntry>, PipelineError> {
+    let mut rows = Vec::new();
+    let Some(ledger) = cold else {
+        return Ok(rows);
+    };
+    collect_generation_rows(
+        medium,
+        &ledger.directory,
+        &mut rows,
+        MAX_LEDGER_DIRECTORY_HOPS,
+    )?;
+    Ok(rows)
+}
+
+/// One generation's row collection (the recursive directory-chain
+/// walk, bounded by the hop budget).
+fn collect_generation_rows<M: CanonicalMedium>(
+    medium: &mut M,
+    directory: &ConfirmedLedgerDirectory,
+    rows: &mut Vec<ConfirmedLedgerEntry>,
+    budget: u64,
+) -> Result<(), PipelineError> {
+    if budget == 0 {
+        return Err(PipelineError::Medium(MediumError::Chain {
+            rule: "confirmed-ledger/directory-hop-bound",
+        }));
+    }
+    for segment in &directory.segments {
+        let bytes = medium.read_object(&segment.hash)?;
+        let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
+        rows.extend(decoded.entries);
+    }
+    match directory.previous {
+        Some(previous) => {
+            let bytes = medium.read_object(&previous)?;
+            let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
+            collect_generation_rows(medium, &dir, rows, budget - 1)
+        }
+        None => Ok(()),
+    }
+}
+
+/// The authorship's chain-onto input — the CURRENT cold directory
+/// (the newest generation's decoded directory, walk-verified at
+/// open): the new ledger's sketch unions from it, its cumulative
+/// count builds on it, and its `previous` pointer names the current
+/// directory's OBJECT identity (re-encoded canonically — the strict
+/// codec's deterministic round trip). `None` on a chain with no
+/// ledger (the first generation).
+pub(crate) fn authorship_base_directory(
+    cold: Option<&ColdLedger>,
+) -> Option<ConfirmedLedgerDirectory> {
+    cold.map(|ledger| ledger.directory.clone())
 }
 
 #[cfg(test)]
@@ -465,6 +1630,7 @@ mod tests {
         let cold = pipeline.cold_confirmed(id).unwrap();
         let hot = pipeline
             .confirmed_evidence()
+            .unwrap()
             .into_iter()
             .find(|(evidence_id, _)| *evidence_id == id)
             .map(|(_, evidence)| (evidence.coverage, evidence.transaction, evidence.effect));
@@ -973,3 +2139,17 @@ mod tests {
         assert!(rows[2].3 > 0, "the shed fired past the bound at 8,192");
     }
 }
+
+/// (CA-17 stage 2 / D-EE-11 item 3, T13+T14) THE COLD-PATH
+/// DIFFERENTIAL BATTERY — the coordinated lane's mandatory
+/// battery-first test shape, in its own file (the
+/// `journal_streaming_differential.rs` precedent): the oracle
+/// triangle (the production cold path, the permanent reference
+/// probe, the resident form) over the corpus families and the T14
+/// fault matrix, proven green on the pre-mechanism tree FIRST and
+/// re-proven through the stage-2 arms. See the module's own
+/// documentation for the corpus discipline and the in-module
+/// placement rationale.
+#[cfg(test)]
+#[path = "residency_cold_differential.rs"]
+mod residency_cold_differential;
