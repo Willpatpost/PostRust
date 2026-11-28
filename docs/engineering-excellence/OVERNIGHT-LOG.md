@@ -674,3 +674,19 @@ boundaries, the three forced slice adaptations ratified) + the cold path
 measure-first staged shape with the warrant gate). Pins: main 1725/1674,
 exclusion 134/135. Run `46183001860` dispatched. The Wave-2 remainder:
 T10 stage-1 matrix, T30, T37, T11 (last).
+
+## The T13/T14 revert (the no-green-over-red rule applied)
+
+CI runs `46183001860`/`46183558513` exposed: a formatting diff in the lane's
+new battery (corrected, with the orchestrator's own verification-misread
+lesson recorded), then — after the count pin at :2101 was corrected — the
+REAL regression: the death-retry convergence invariant (pp_b3_reclaim:2148,
+the resumed retirement's audit head byte-identical to the clean twin's)
+broken by the eviction's rotation ledger publication not being idempotent
+across the two paths. The merge reverted at `74328f0` (the work preserved on
+the topic branch `ee/overnight-t13-eviction` @ `7adb09b`); the reverted tree
+verified green (`46185323190`, all five jobs). **The lane re-dispatches with
+the convergence regression as the named blocker**: the rotation's ledger
+publication must converge the death-retry path onto the twin (idempotent
+publication, or the convergence rule restated with an owner boundary if the
+divergence is intended). The T10 design retained (docs-only).
