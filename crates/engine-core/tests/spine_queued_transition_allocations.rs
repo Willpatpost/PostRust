@@ -1,24 +1,36 @@
-//! T09 stage-1 allocation census: the with-members queued class
-//! transition's allocation cost against a growing unrelated queued
-//! population (strict-audit-IV T09; the T09 design §7 stage 1 —
-//! "the allocation-harness update measurement").
+//! T09 stage-1 + stage-2 allocation census (strict-audit-IV T09; the
+//! T09 design §7 stage 1, extended by stage 2's §6 test 6).
 //!
-//! WHAT IS MEASURED: `Spine::suspend_class` on a class that owns
-//! exactly 40 queued members (the audit's fixed affected work) while
-//! the unrelated foreign queued population grows 1k / 5k / 20k /
-//! 100k. The census question: does the O(lane) scan and re-heapify
-//! the arm performs over the UNRELATED population allocate at all?
-//! The code-level answer (into_vec adopts the heap's buffer in O(1),
-//! `Vec::extract_if` compacts in place, `BinaryHeap::from` adopts the
-//! Vec — the A08a linear shape's zero-scratch-allocation discipline)
-//! says the transition's only allocations are the m held-side
-//! structural inserts (`held_index` nodes, the class membership's
-//! held set, the held map itself) — the value-carrying relocation the
-//! design's tombstone analysis turns on. This binary MEASURES that:
-//! the with-members window's allocation events and bytes must be
-//! IDENTICAL at every population size — flat in the unrelated
-//! population — and the empty-membership early exit (the
-//! dormant-region common case) must allocate NOTHING.
+//! PHASE 1 (stage 1, the transition census): `Spine::suspend_class`
+//! on a class that owns exactly 40 queued members (the audit's fixed
+//! affected work) while the unrelated foreign queued population grows
+//! 1k / 5k / 20k / 100k. The census question: does the O(lane) scan
+//! and re-heapify the arm performs over the UNRELATED population
+//! allocate at all? Post-stage-2 the fixture's absent-class
+//! materialization ALSO adopts the keyed lanes (the positions maps
+//! building at the same instant, outside every measured window), and
+//! the with-members arm becomes the keyed extraction — removals from
+//! the positions map allocate nothing, so the window's cost stays the
+//! m held-side structural inserts (`held_index` nodes, the class
+//! membership's held set, the held map itself) — the value-carrying
+//! relocation the design's tombstone analysis turns on. This binary
+//! MEASURES that: the with-members window's allocation events and
+//! bytes must stay within the O(m) bound at every population size —
+//! flat in the unrelated population — and the empty-membership early
+//! exit (the dormant-region common case) must allocate NOTHING.
+//!
+//! PHASE 2 (stage 2, the workload comparison): a schedule/execute/
+//! park workload at 2k/20k run PLAIN (never a class-keyed call — the
+//! literal std lanes) and INDEX-LIVE (materialized on the EMPTY spine
+//! first, so the keyed lanes' positions maps pay their structural
+//! growth INSIDE the measured window). The live workload's delta over
+//! the plain one is the class index's B-tree nodes (CA-08's recorded
+//! price, measured beside) PLUS the positions maps and their
+//! amortized growth (this stage's new structural cost, named, not
+//! hidden); the keyed sifts' map upkeep itself is allocation-free
+//! within reserve. Deterministic counts (identical op sequences) make
+//! the bounds exact with headroom, never threshold-fuzzy, and the
+//! stats equality proves the two runs did identical logical work.
 //!
 //! WHY A SEPARATE BINARY: the counting global allocator is
 //! process-wide, so this file is its own integration-test binary
@@ -26,28 +38,27 @@
 //! (the `spine_allocations.rs` precedent, whose thread-attribution
 //! corrective is adopted verbatim: only the measuring thread's
 //! allocations count, excluding libtest's main-thread waker activity
-//! observed as the 2026-11-23 CI flake).
+//! observed as the 2026-11-23 CI flake). The two phases are phases of
+//! that one test, sequential on the measuring thread.
 //!
 //! THE PINS ARE NOT TOUCHED: `spine_allocations.rs`'s (18, 6880) /
 //! (9, 3024) scenario never makes a class-keyed call, so it stays
-//! byte-identical under this addition (zero production change — this
-//! lane adds measurements only). The numbers printed here are
-//! measured actuals, pod-observational; the ASSERTIONS are the
-//! structural invariants only (cross-size equality, double-run
-//! equality, the empty arm's zero) — deterministic engine code makes
-//! them exact, never threshold-fuzzy.
-//!
-//! STAGE CONTEXT: this is the stage-1 census, the baseline the
-//! stage-2 indexed lane (the T09 design's dual-representation
-//! `LaneQueue`) would extend with the positions map's structural
-//! growth — measured BESIDE these numbers, never replacing them.
+//! byte-identical (the Plain arm IS the literal std path — the
+//! by-construction argument; the lazy gate's lane form is asserted in
+//! spine.rs's own lib battery, which can see the private fields). The
+//! numbers printed here are measured actuals, pod-observational; the
+//! ASSERTIONS are the structural invariants only (the O(m) bound,
+//! cross-size flatness, double-run equality, the empty arm's zero,
+//! the per-entry structural delta bound) — deterministic engine code
+//! makes them exact, never threshold-fuzzy.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use engine_core::{
-    Event, EventClass, EventSpec, ExecCtx, Field, Fingerprinter, Schedule, Spine, Tick, World,
+    Event, EventClass, EventSpec, ExecCtx, Field, Fingerprinter, Schedule, Spine, Stats, Tick,
+    World,
 };
 
 /// Process-wide allocation-event and allocation-byte counters.
@@ -215,24 +226,25 @@ fn measured_window<R>(f: impl FnOnce() -> R) -> (usize, usize, R) {
     )
 }
 
-/// THE ALLOCATION CENSUS (the T09 stage-1 gate): the with-members
+/// THE ALLOCATION CENSUS (the T09 stage gates): the with-members
 /// queued class transition allocates only for its OWN members — the
 /// m held-side structural inserts — and NEVER for the unrelated
-/// population it scans. The O(lane) scan and re-heapify are
-/// allocation-free (into_vec adopts the buffer, extract_if compacts
-/// in place, from adopts the Vec), so the window's cost is a BOUNDED
-/// O(m) at every population size. The exact event/byte count varies
-/// by a few nodes with the B-tree split pattern, which follows the
-/// extraction order — the lane buffer's order, which legitimately
-/// differs per population and per cycle (heap layout is
-/// rebuild-dependent and invisible); the census therefore pins the
-/// O(m) BOUND (an N-proportional allocation at 100k would exceed it
-/// by orders of magnitude) rather than a false exact equality, and
-/// proves determinism the honest way: a second FRESH fixture at the
-/// same population must reproduce the first-transition window
-/// exactly (identical construction, identical sequence — the
-/// repo-wide double-run discipline). The empty-membership early exit
-/// is pinned to zero.
+/// population (which the stage-1 scan visited and the stage-2 keyed
+/// extraction does not visit at all). The keyed extraction's own
+/// queue-side work is allocation-free (the positions map only loses
+/// entries; the sifts swap in place), so the window's cost is a
+/// BOUNDED O(m) at every population size. The exact event/byte count
+/// varies by a few nodes with the B-tree split pattern, which follows
+/// the extraction order — post-stage-2 the canonical ascending
+/// member order, legitimately different from the stage-1 buffer
+/// order (heap layout is rebuild-dependent and invisible); the
+/// census therefore pins the O(m) BOUND (an N-proportional
+/// allocation at 100k would exceed it by orders of magnitude) rather
+/// than a false exact equality, and proves determinism the honest
+/// way: a second FRESH fixture at the same population must reproduce
+/// the first-transition window exactly (identical construction,
+/// identical sequence — the repo-wide double-run discipline). The
+/// empty-membership early exit is pinned to zero.
 #[test]
 fn with_members_queued_transition_allocations_are_flat_in_unrelated_population() {
     // The O(m) bound: at most 8 allocation events and 1 KiB per
@@ -314,4 +326,96 @@ fn with_members_queued_transition_allocations_are_flat_in_unrelated_population()
         "the fresh-fixture first transition is deterministic (double-run at {})",
         SIZES[2]
     );
+
+    // ---- PHASE 2: the T09 stage-2 workload allocation comparison ----
+    //
+    // The index-live workload's structural delta over the plain one,
+    // with the growth INSIDE the window (the empty-spine adoption
+    // first, then every positions-map doubling and class-membership
+    // node the schedule/execute/park cycle performs). Identical op
+    // sequences make the counts deterministic; the stats equality
+    // proves identical logical work; the bounds are per-entry
+    // structural bounds with generous headroom over the measured
+    // band (never threshold-fuzzy: a super-linear leak would exceed
+    // them by orders of magnitude).
+    for &total in [2_000usize, 20_000].iter() {
+        let (plain_events, plain_bytes, plain_stats) = run_t09_workload(total, false);
+        let (live_events, live_bytes, live_stats) = run_t09_workload(total, true);
+        assert_eq!(
+            (
+                plain_stats.scheduled,
+                plain_stats.executed,
+                plain_stats.blocked_transitions
+            ),
+            (
+                live_stats.scheduled,
+                live_stats.executed,
+                live_stats.blocked_transitions
+            ),
+            "population {total}: the plain and index-live workloads do identical logical work"
+        );
+        assert!(
+            live_events <= plain_events + total / 2,
+            "population {total}: the index-live workload's allocation EVENTS stay within the \
+             per-entry structural bound (measured {live_events} against {plain_events} plain)"
+        );
+        assert!(
+            live_bytes <= plain_bytes + 128 * total,
+            "population {total}: the index-live workload's allocation BYTES stay within the \
+             per-entry structural bound (measured {live_bytes} against {plain_bytes} plain)"
+        );
+        println!(
+            "t09 stage-2 workload allocations (population {total:6}): plain {plain_events:8} \
+             events / {plain_bytes:9} bytes vs index-live {live_events:8} / {live_bytes:9} \
+             (delta {} events / {} bytes — the class-index nodes plus the keyed lanes' \
+             positions-map structural growth, named) — measured actuals, deterministic",
+            live_events.saturating_sub(plain_events),
+            live_bytes.saturating_sub(plain_bytes)
+        );
+    }
+}
+
+/// The T09 stage-2 workload shape (the spine.rs update battery's
+/// `run_class_workload` mirror, CensusWorld-typed): an anchor every
+/// tenth event parks on (never-resolving), dues cycling 1..50, both
+/// lanes mixed, 60 ticks at a 10_000 budget — so the window covers
+/// scheduling, execution pops, parks, and waiter bookkeeping on both
+/// representations. `materialize` adopts the keyed lanes on the
+/// EMPTY spine first (the growth inside the window); the plain run
+/// never makes a class-keyed call.
+fn run_t09_workload(total: usize, materialize: bool) -> (usize, usize, Stats) {
+    let mut spine = Spine::new(CensusWorld, 10_000);
+    let (events, bytes, _) = measured_window(|| {
+        if materialize {
+            spine.suspend_class(ABSENT_CLASS);
+        }
+        let anchor = spine
+            .schedule(spec(0, Field::Far, 100_000, 0))
+            .expect("anchor scheduling is valid");
+        for i in 0..total {
+            let class = u16::try_from(i % 8).expect("class fits u16");
+            let due = 1 + u64::try_from(i % 50).expect("due fits u64");
+            let field = if i.is_multiple_of(3) {
+                Field::Far
+            } else {
+                Field::Near
+            };
+            let workload_spec = if i.is_multiple_of(10) {
+                EventSpec::new(
+                    EventClass::new(class),
+                    Schedule::AtLogicalTime { due: Tick(due) },
+                    i as u64,
+                )
+                .in_field(field)
+                .with_dependencies(vec![anchor])
+            } else {
+                spec(class, field, due, i as u64)
+            };
+            spine
+                .schedule(workload_spec)
+                .expect("workload scheduling is valid");
+        }
+        spine.run_ticks(60);
+    });
+    (events, bytes, spine.stats())
 }

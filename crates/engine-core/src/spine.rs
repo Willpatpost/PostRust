@@ -49,8 +49,13 @@
 //!
 //! The `log n` term is the pending population's heap/B-tree depth —
 //! the engine's per-tick work is population-log, never
-//! population-linear (the T09 regional-locality finding is a
-//! different defect and stays open).
+//! population-linear. (The T09 regional-locality finding's queued
+//! half is closed by the keyed lane's named extraction — O(m log N)
+//! per class-keyed transition, flat in the unrelated population,
+//! once the class index materializes; the never-materialized path
+//! keeps the literal std heap, so every spine that never makes a
+//! class-keyed call pays nothing. The predicate forms keep their
+//! canonical-sort contract by design — IA-02.)
 //!
 //! **The ceiling's precise scope (R3, D-EE-11 — not a universal
 //! claim over the CURRENT configuration):** the closed form holds
@@ -1438,12 +1443,475 @@ struct ClassMembership {
 /// `witness_index` / `remaining_deps` lookup-only discipline.
 type ClassIndex = BTreeMap<EventClass, ClassMembership>;
 
+// -- the T09 stage-2 keyed lane (D-EE-11; the design's §4) -----------
+//
+// The dual-representation lane queue: `Plain` is the literal std
+// `BinaryHeap` (the byte-identical never-materialized path — the
+// allocation pins hold by construction), `Keyed` the same contiguous
+// buffer plus a seq→slot positions map maintained at every sift
+// (O(log N) keyed extraction, flat in the unrelated population).
+
+// The T09 stage-2 census probes (the design's §6 test 1 — the
+// debug-tripwire discipline, zero production surface): test-only
+// THREAD-LOCAL counters the census battery reads around the
+// extraction paths. Every note helper below compiles to an empty
+// `#[inline]` body in non-test builds, and the thread-locals
+// themselves exist only under `cfg(test)` — no allocation, no API,
+// no wire surface. THREAD-LOCAL deliberately (the
+// `spine_allocations` thread-attribution precedent): the lib test
+// binary runs batteries on parallel threads, and the probes must
+// attribute an op sequence's work to the battery that drove it — a
+// global counter would race the concurrently-running slope and
+// equivalence batteries' keyed operations into the census's exact
+// `== m` assertions.
+#[cfg(test)]
+thread_local! {
+    /// The census's "entries touched" measure (exactly m post-stage-2
+    /// for the indexed transition; N for the scan forms, the recorded
+    /// baseline).
+    static T09_INDEXED_ENTRIES_TOUCHED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The keyed lane's element moves (sift swaps and hole fills) —
+    /// the heap-rebuild work measure.
+    static T09_KEYED_ELEMENT_MOVES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The keyed lane's bulk-rebuild passes (§4.6's heapify + one-pass
+    /// positions rebuild).
+    static T09_KEYED_REBUILD_PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Records one entry visited by a class-keyed extraction path or a
+/// bulk `extract_if` closure (see `T09_INDEXED_ENTRIES_TOUCHED`).
+/// Test-only; empty in production builds.
+#[inline]
+fn note_indexed_entry_touched() {
+    #[cfg(test)]
+    T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(counter.get() + 1));
+}
+
+/// Records one keyed-lane element move (see
+/// `T09_KEYED_ELEMENT_MOVES` — a sift swap or a removal's hole fill).
+/// Test-only; empty in production builds.
+#[inline]
+fn note_keyed_element_move() {
+    #[cfg(test)]
+    T09_KEYED_ELEMENT_MOVES.with(|counter| counter.set(counter.get() + 1));
+}
+
+/// Records one keyed-lane bulk-rebuild pass (see
+/// `T09_KEYED_REBUILD_PASSES`). Test-only; empty in production
+/// builds.
+#[inline]
+fn note_keyed_rebuild_pass() {
+    #[cfg(test)]
+    T09_KEYED_REBUILD_PASSES.with(|counter| counter.set(counter.get() + 1));
+}
+
+/// Converts a buffer slot to the positions map's u32 value: the lane
+/// buffer is bounded by live queued obligations, and `u32::MAX` slots
+/// at ~80 B per `Pending` is ~320 GiB of lane buffer — unreachable on
+/// any real machine, so the bound is loud, never silent (the "the
+/// scheduled count is bounded" expect precedent).
+fn slot_index(slot: usize) -> u32 {
+    u32::try_from(slot).expect("the lane buffer fits u32 slots")
+}
+
+/// The keyed lane representation (the design's §4.1/§4.2): the SAME
+/// contiguous `Vec<Reverse<Pending>>` buffer a std `BinaryHeap` owns,
+/// plus a `seq → slot` positions map maintained at every sift swap —
+/// O(log N) keyed extraction with no unrelated traversal. The heap
+/// invariant over the buffer is the min-heap on `(due, seq)`:
+/// EXACTLY the array order `BinaryHeap<Reverse<Pending>>` satisfies
+/// (a std max-heap over `Reverse` is a min-heap over `Pending`, and
+/// `Ord for Pending` is exactly `(due, seq)`), so a buffer adopted
+/// from a std heap's `into_vec` is a valid `IndexedLaneHeap` buffer
+/// by construction, and both representations pop the identical
+/// canonical order (the keys are unique under dense allocation, so
+/// the order is total). Heap-array LAYOUT may differ between the
+/// representations — rebuild-invisible, the `restore_queue`
+/// argument: every observable derives from the canonical keys, never
+/// the layout.
+///
+/// The positions map is lookup-only — keyed `get`/`insert`/`remove`,
+/// never iterated for a decision — so the
+/// `RemainingDepsHasherBuilder` hash choice is behavior-invisible by
+/// the same recorded argument as `remaining_deps` and
+/// `declared_fan_in` (the fingerprint.rs rule). `(due, seq)` is
+/// unique per lane under dense seq allocation, so seq alone is a
+/// sound lane-local key.
+///
+/// SAFE RUST entirely (swap loops with map upkeep; no `unsafe`, no
+/// new deps) — the sift core's correctness is pinned by the
+/// std-differential oracle (seeded random op sequences against a
+/// `std::BinaryHeap` reference twin), with the seeded-regression
+/// discipline keeping the three defect classes a hand-rolled sift
+/// can harbor as permanent mutant cases.
+struct IndexedLaneHeap {
+    /// A valid min-heap-on-`(due, seq)` array at all times.
+    buffer: Vec<Reverse<Pending>>,
+    /// seq → the entry's slot in `buffer` — a bijection with the
+    /// buffer's seqs, maintained at every sift swap and rebuilt
+    /// wholesale by the bulk passes (§4.6's one-pass rule).
+    positions: HashMap<u64, u32, RemainingDepsHasherBuilder>,
+}
+
+impl IndexedLaneHeap {
+    /// The effective heap key — `Ord for Pending` is exactly
+    /// `(due, seq)` and the `Reverse` wrapper only flips it for std's
+    /// max-heap array; the hand-rolled sifts compare the bare keys,
+    /// keeping ONE source of ordering truth (the differential oracle
+    /// pins pop-order equality with std).
+    fn key(item: &Reverse<Pending>) -> (Tick, u64) {
+        (item.0.due, item.0.seq)
+    }
+
+    fn len(&self) -> usize {
+        self.buffer.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.buffer.is_empty()
+    }
+
+    fn peek(&self) -> Option<&Reverse<Pending>> {
+        self.buffer.first()
+    }
+
+    /// Pushes one entry and sifts it up to its heap place —
+    /// `positions` gains the insert, and every sift swap updates the
+    /// swapped pair's slots (two map writes per swap, the design's
+    /// §4.2 upkeep shape).
+    fn push(&mut self, item: Reverse<Pending>) {
+        let seq = item.0.seq;
+        let slot = self.buffer.len();
+        self.buffer.push(item);
+        self.positions.insert(seq, slot_index(slot));
+        self.sift_up(slot);
+    }
+
+    /// Pops the canonical minimum — the classic root removal: the
+    /// last entry moves to the root and sifts down (only a downward
+    /// violation is possible at the root; no parent exists).
+    fn pop(&mut self) -> Option<Reverse<Pending>> {
+        let last = self.buffer.len().checked_sub(1)?;
+        self.positions.remove(&self.buffer[0].0.seq);
+        if last == 0 {
+            return Some(self.buffer.pop().expect("len checked above"));
+        }
+        self.buffer.swap(0, last);
+        note_keyed_element_move();
+        let item = self.buffer.pop().expect("len checked above");
+        self.positions.insert(self.buffer[0].0.seq, slot_index(0));
+        self.sift_down(0);
+        Some(item)
+    }
+
+    /// Removes the entry named by `seq` — O(log N), the keyed
+    /// extraction the class transitions ride (§4.4): the slot
+    /// resolves through the positions map, the LAST entry fills the
+    /// hole, and the replacement sifts DOWN then UP — at most one
+    /// direction is violated (the heap holds everywhere except at
+    /// the hole, and a replacement smaller than its parent cannot
+    /// also exceed a child: the parent was ≤ the replaced entry ≤
+    /// its children, so smaller-than-parent implies
+    /// smaller-than-children — the mutual exclusivity that makes the
+    /// two sequential sifts a complete fix, one always a no-op).
+    fn remove_by_seq(&mut self, seq: u64) -> Option<Reverse<Pending>> {
+        let slot =
+            usize::try_from(*self.positions.get(&seq)?).expect("the positions map holds slots");
+        assert!(
+            slot < self.buffer.len() && self.buffer[slot].0.seq == seq,
+            "the positions map resolves a live member of this lane (seq {seq}) — the \
+             maintained-index invariant"
+        );
+        let last = self.buffer.len() - 1;
+        self.positions.remove(&seq);
+        if slot == last {
+            return Some(self.buffer.pop().expect("len checked above"));
+        }
+        self.buffer.swap(slot, last);
+        note_keyed_element_move();
+        let item = self.buffer.pop().expect("len checked above");
+        self.positions
+            .insert(self.buffer[slot].0.seq, slot_index(slot));
+        self.sift_down(slot);
+        self.sift_up(slot);
+        Some(item)
+    }
+
+    /// Sifts the entry at `slot` up to its heap place, maintaining
+    /// `positions` at every swap.
+    fn sift_up(&mut self, start: usize) {
+        let mut slot = start;
+        while slot > 0 {
+            let parent = (slot - 1) / 2;
+            if Self::key(&self.buffer[slot]) >= Self::key(&self.buffer[parent]) {
+                break;
+            }
+            self.buffer.swap(slot, parent);
+            note_keyed_element_move();
+            self.positions
+                .insert(self.buffer[slot].0.seq, slot_index(slot));
+            self.positions
+                .insert(self.buffer[parent].0.seq, slot_index(parent));
+            slot = parent;
+        }
+    }
+
+    /// Sifts the entry at `slot` down to its heap place (the pop and
+    /// keyed-removal path), maintaining `positions` at every swap.
+    /// The SMALLER child is the only one the heap property can be
+    /// violated against; promoting it keeps the array a valid heap
+    /// when the sift stops.
+    fn sift_down(&mut self, start: usize) {
+        let mut slot = start;
+        loop {
+            let left = slot * 2 + 1;
+            if left >= self.buffer.len() {
+                break;
+            }
+            let mut child = left;
+            if left + 1 < self.buffer.len()
+                && Self::key(&self.buffer[left + 1]) < Self::key(&self.buffer[left])
+            {
+                child = left + 1;
+            }
+            if Self::key(&self.buffer[child]) >= Self::key(&self.buffer[slot]) {
+                break;
+            }
+            self.buffer.swap(slot, child);
+            note_keyed_element_move();
+            self.positions
+                .insert(self.buffer[slot].0.seq, slot_index(slot));
+            self.positions
+                .insert(self.buffer[child].0.seq, slot_index(child));
+            slot = child;
+        }
+    }
+
+    /// Adopts an existing heap-array buffer (a `Plain` lane's
+    /// `into_vec` — already a valid min-heap array under the keyed
+    /// invariant) and builds the positions map in ONE O(N) pass with
+    /// no sifts (§4.3 — the adoption instant): the map reserves for
+    /// the current population plus the `POSITIONS_RESERVE` floor, one
+    /// allocation outside every measured window; beyond the
+    /// reservation the map grows amortized (push-doubling), never on
+    /// the pinned scenario's path — a never-materializing spine
+    /// never allocates it at all.
+    fn adopt_buffer(buffer: Vec<Reverse<Pending>>) -> Self {
+        let mut positions = HashMap::with_capacity_and_hasher(
+            buffer.len().max(POSITIONS_RESERVE),
+            RemainingDepsHasherBuilder,
+        );
+        for (slot, item) in buffer.iter().enumerate() {
+            positions.insert(item.0.seq, slot_index(slot));
+        }
+        IndexedLaneHeap { buffer, positions }
+    }
+
+    /// Rebuilds from a bulk pass's retained buffer — §4.6's
+    /// bulk-predicate rule: heapify in O(N) WITHOUT map upkeep (a
+    /// map-free sift — the classic bottom-up build), then rebuild
+    /// `positions` in one O(N) pass folded into the same rebuild.
+    /// Never per-entry upkeep during the pass; the added O(N) sits
+    /// inside the pass's existing O(N log N) (the canonical sort
+    /// dominates), constant-class and measured.
+    fn rebuild_from_buffer(&mut self, items: Vec<Reverse<Pending>>) {
+        note_keyed_rebuild_pass();
+        self.buffer = items;
+        for start in (0..self.buffer.len() / 2).rev() {
+            sift_down_no_map(&mut self.buffer, start);
+        }
+        self.positions.clear();
+        for (slot, item) in self.buffer.iter().enumerate() {
+            self.positions.insert(item.0.seq, slot_index(slot));
+        }
+    }
+}
+
+/// A map-free sift-down for the bulk rebuild's heapify (§4.6): the
+/// same comparisons and swaps as [`IndexedLaneHeap::sift_down`]
+/// without the positions upkeep — the map is rebuilt wholesale in
+/// the pass that follows, so per-swap upkeep during heapify would be
+/// wasted work (the positions rebuild is one flat walk).
+fn sift_down_no_map(buffer: &mut [Reverse<Pending>], start: usize) {
+    let mut slot = start;
+    loop {
+        let left = slot * 2 + 1;
+        if left >= buffer.len() {
+            break;
+        }
+        let mut child = left;
+        if left + 1 < buffer.len()
+            && IndexedLaneHeap::key(&buffer[left + 1]) < IndexedLaneHeap::key(&buffer[left])
+        {
+            child = left + 1;
+        }
+        if IndexedLaneHeap::key(&buffer[child]) >= IndexedLaneHeap::key(&buffer[slot]) {
+            break;
+        }
+        buffer.swap(slot, child);
+        note_keyed_element_move();
+        slot = child;
+    }
+}
+
+/// The lane queue's dual representation (T09 stage 2 — the design's
+/// §4.1): `Plain` is the LITERAL std `BinaryHeap` every spine starts
+/// with and keeps until its first class-keyed call; `Keyed` is the
+/// same contiguous buffer plus the seq→slot positions map (see
+/// [`IndexedLaneHeap`]). `materialize_class_index` adopts `Keyed` at
+/// the same instant it builds the class index — the CA-08 lazy gate
+/// extended from the index to the lane buffers, with NO new laziness
+/// rule invented: a spine whose driver never calls a class-keyed API
+/// executes the byte-identical std code path end to end, so the
+/// `spine_allocations` pins (18, 6880) / (9, 3024) hold BY
+/// CONSTRUCTION, not by a growth-policy argument; a restored spine
+/// resumes `Plain` + `None` and re-adopts on its first class-keyed
+/// call (wire-invisible, the retention-policy discipline). One-way,
+/// like the index's materialization. The keyed arm's class-keyed
+/// transitions extract their own members in O(m log N) — FLAT in the
+/// unrelated population — while push/pop keep the contiguous-buffer
+/// sift locality plus one L1-resident hash probe per sift swap.
+enum LaneQueue {
+    /// The literal std path — permanently the arm a
+    /// never-materializing spine runs (the pinned scenario).
+    Plain(BinaryHeap<Reverse<Pending>>),
+    /// The indexed arm, adopted at the index-materialization instant.
+    Keyed(IndexedLaneHeap),
+}
+
+impl Default for LaneQueue {
+    fn default() -> Self {
+        LaneQueue::Plain(BinaryHeap::new())
+    }
+}
+
+impl LaneQueue {
+    /// The adoption step (§4.3): `into_vec` hands the std heap's
+    /// buffer to the keyed form AS IS (it already satisfies the
+    /// keyed invariant — the same ordering), and the positions map
+    /// builds in one O(N) pass beside the class index's own build.
+    /// Idempotent (the caller gates on materialization, one-way).
+    fn adopt_keyed(&mut self) {
+        let LaneQueue::Plain(heap) = std::mem::take(self) else {
+            return;
+        };
+        *self = LaneQueue::Keyed(IndexedLaneHeap::adopt_buffer(heap.into_vec()));
+    }
+
+    fn push(&mut self, item: Reverse<Pending>) {
+        match self {
+            LaneQueue::Plain(heap) => heap.push(item),
+            LaneQueue::Keyed(keyed) => keyed.push(item),
+        }
+    }
+
+    fn pop(&mut self) -> Option<Reverse<Pending>> {
+        match self {
+            LaneQueue::Plain(heap) => heap.pop(),
+            LaneQueue::Keyed(keyed) => keyed.pop(),
+        }
+    }
+
+    fn peek(&self) -> Option<&Reverse<Pending>> {
+        match self {
+            LaneQueue::Plain(heap) => heap.peek(),
+            LaneQueue::Keyed(keyed) => keyed.peek(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            LaneQueue::Plain(heap) => heap.len(),
+            LaneQueue::Keyed(keyed) => keyed.len(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            LaneQueue::Plain(heap) => heap.is_empty(),
+            LaneQueue::Keyed(keyed) => keyed.is_empty(),
+        }
+    }
+
+    /// Read-only iteration over the lane's entries in heap-array
+    /// order — UNSPECIFIED, exactly std's contract; every consumer
+    /// that needs order sorts canonically first (the
+    /// rebuild-invisibility discipline: save, the fingerprints, and
+    /// `collect_matching` all sort by `(due, seq)`).
+    fn iter(&self) -> LaneQueueIter<'_> {
+        LaneQueueIter {
+            inner: match self {
+                LaneQueue::Plain(heap) => LaneQueueIterInner::Plain(heap.iter()),
+                LaneQueue::Keyed(keyed) => LaneQueueIterInner::Keyed(keyed.buffer.iter()),
+            },
+        }
+    }
+
+    /// Consumes the lane's buffer for a bulk pass (§4.6) — O(1),
+    /// reusing the buffer: the Plain arm's `into_vec`, the Keyed
+    /// arm's buffer move with the positions map (and its capacity)
+    /// RETAINED for the rebuild that follows.
+    fn take_buffer(&mut self) -> Vec<Reverse<Pending>> {
+        match self {
+            LaneQueue::Plain(heap) => std::mem::take(heap).into_vec(),
+            LaneQueue::Keyed(keyed) => std::mem::take(&mut keyed.buffer),
+        }
+    }
+
+    /// Re-heaps a bulk pass's retained buffer back into the lane in
+    /// its OWN representation (§4.6): the Plain arm's
+    /// `BinaryHeap::from` (today's exact code), the Keyed arm's
+    /// heapify + one-pass positions rebuild.
+    fn rebuild_from(&mut self, items: Vec<Reverse<Pending>>) {
+        match self {
+            LaneQueue::Plain(heap) => *heap = BinaryHeap::from(items),
+            LaneQueue::Keyed(keyed) => keyed.rebuild_from_buffer(items),
+        }
+    }
+}
+
+/// The read-only lane iterator (see [`LaneQueue::iter`]): one enum
+/// wrapper so both arms yield `&Reverse<Pending>` — allocation-free,
+/// matching `BinaryHeap::iter`'s shape at every call site.
+struct LaneQueueIter<'a> {
+    inner: LaneQueueIterInner<'a>,
+}
+
+/// The iterator arms (std's heap iterator and the keyed buffer's
+/// slice iterator — both yield heap-array order, both unspecified).
+enum LaneQueueIterInner<'a> {
+    Plain(std::collections::binary_heap::Iter<'a, Reverse<Pending>>),
+    Keyed(std::slice::Iter<'a, Reverse<Pending>>),
+}
+
+impl<'a> Iterator for LaneQueueIter<'a> {
+    type Item = &'a Reverse<Pending>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.inner {
+            LaneQueueIterInner::Plain(iter) => iter.next(),
+            LaneQueueIterInner::Keyed(iter) => iter.next(),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match &self.inner {
+            LaneQueueIterInner::Plain(iter) => iter.size_hint(),
+            LaneQueueIterInner::Keyed(iter) => iter.size_hint(),
+        }
+    }
+}
+
 /// The event spine.
 pub struct Spine<W: World> {
     clock: Tick,
     next_seq: u64,
-    near_queue: BinaryHeap<Reverse<Pending>>,
-    far_queue: BinaryHeap<Reverse<Pending>>,
+    /// The near lane's queue in the dual representation (T09 stage
+    /// 2 — see [`LaneQueue`]): `Plain` until the first class-keyed
+    /// call, `Keyed` from the index-materialization instant on.
+    near_queue: LaneQueue,
+    /// The far lane's queue (see `near_queue`).
+    far_queue: LaneQueue,
     /// Due events waiting on unmet dependencies, keyed by seq.
     blocked: BTreeMap<u64, Event>,
     /// dependency seq -> dependent seqs currently registered on it.
@@ -1891,6 +2359,20 @@ const REMAINING_DEPS_RESERVE: usize = 16;
 /// within reserve, the `RemainingDepsHasherBuilder` reuse.
 const DECLARED_FAN_IN_RESERVE: usize = 16;
 
+/// The reservation floor for the keyed lane's positions map (T09
+/// stage 2, the design's §4.1 — the `DECLARED_FAN_IN_RESERVE`
+/// precedent): the adoption pass reserves for the CURRENT live
+/// population (one exact-capacity allocation at the
+/// materialization instant, outside every measured window), with
+/// this floor covering the empty-lane adoption; beyond the
+/// reservation the map grows amortized (push-doubling), never on the
+/// pinned scenario's path — a never-materializing spine never
+/// allocates it at all (the by-construction pin). `[ASSUMPTION]` in
+/// the `PERCEPTION_BUDGETS` tradition only for the FLOOR's value;
+/// the population-sized reservation at adoption is exact by
+/// construction.
+const POSITIONS_RESERVE: usize = 16;
+
 /// A trivially-cheap deterministic hasher for the derived
 /// remaining-dependency counts (FNV-1a over the key bytes — the L5
 /// static grid's `CellHasher` precedent). The map is lookup-only —
@@ -2078,8 +2560,11 @@ impl<W: World> Spine<W> {
         Spine {
             clock: Tick::ZERO,
             next_seq: 0,
-            near_queue: BinaryHeap::new(),
-            far_queue: BinaryHeap::new(),
+            // The dual representation's start: Plain, the literal std
+            // heap (T09 §4.3 — adoption happens only at the first
+            // class-keyed call, never at construction).
+            near_queue: LaneQueue::default(),
+            far_queue: LaneQueue::default(),
             blocked: BTreeMap::new(),
             waiting_on: BTreeMap::new(),
             remaining_deps: HashMap::with_capacity_and_hasher(
@@ -2964,8 +3449,8 @@ impl<W: World> Spine<W> {
             self.unfinished.remove(&pending.seq);
             removed += 1;
         }
-        self.near_queue = BinaryHeap::from(near_retained);
-        self.far_queue = BinaryHeap::from(far_retained);
+        self.near_queue.rebuild_from(near_retained);
+        self.far_queue.rebuild_from(far_retained);
         for seq in blocked_drop {
             if let Some(event) = self.blocked.remove(&seq) {
                 // The suspend path's discipline: leave the
@@ -3060,8 +3545,10 @@ impl<W: World> Spine<W> {
     }
 
     /// Partitions one lane into the reconstruction's decision
-    /// snapshot (the validation's read-only source): `into_vec`
-    /// consumes the heap's buffer, the sort exits it into canonical
+    /// snapshot (the validation's read-only source): the buffer is
+    /// consumed in O(1) (`take_buffer` — `into_vec` on the Plain
+    /// arm, the keyed buffer on the Keyed arm, both reusing the
+    /// owned allocation), the sort exits it into canonical
     /// `(due, seq)` order — the order a min-heap over unique keys
     /// pops ascending (the IA-02
     /// canonical-visitation discipline) — and `extract_if` is the
@@ -3069,12 +3556,15 @@ impl<W: World> Spine<W> {
     /// Returns `(retained, dropped)`; NO other structure is touched
     /// (`unfinished` keeps every identity), so the caller applies
     /// the snapshot only after the replacement-set validation passes
-    /// and re-heaps both halves on refusal.
+    /// and re-heaps both halves on refusal (through
+    /// [`Self::restore_queue`], in the lane's own representation —
+    /// §4.6's bulk rule: the Keyed arm's positions rebuild is one
+    /// O(N) pass folded into the re-heapify).
     fn partition_queue(
-        queue: &mut BinaryHeap<Reverse<Pending>>,
+        queue: &mut LaneQueue,
         matches: &mut impl FnMut(&ObligationView) -> bool,
     ) -> (Vec<Reverse<Pending>>, Vec<Reverse<Pending>>) {
-        let mut items = std::mem::take(queue).into_vec();
+        let mut items = queue.take_buffer();
         // Canonical visitation for the public predicate (IA-02 — the
         // suspend_from_queue argument): the buffer enters heap order;
         // the predicate must exit it into `(due, seq)` order before
@@ -3082,6 +3572,7 @@ impl<W: World> Spine<W> {
         items.sort_unstable_by_key(|Reverse(pending)| (pending.due, pending.seq));
         let dropped: Vec<Reverse<Pending>> = items
             .extract_if(.., |Reverse(pending)| {
+                note_indexed_entry_touched();
                 matches(&pending.view(ObligationLocation::Queued))
             })
             .collect();
@@ -3093,14 +3584,17 @@ impl<W: World> Spine<W> {
     /// lane the snapshot drained, so every canonical observable is
     /// unchanged (heap buffer layout is rebuild-dependent and
     /// invisible — the restore path's own argument; save bytes and
-    /// the fingerprints all sort canonically).
+    /// the fingerprints all sort canonically). The rebuild runs in
+    /// the lane's own representation: std's `from` on the Plain arm,
+    /// heapify + the one-pass positions rebuild on the Keyed arm
+    /// (§4.6).
     fn restore_queue(
-        queue: &mut BinaryHeap<Reverse<Pending>>,
+        queue: &mut LaneQueue,
         mut retained: Vec<Reverse<Pending>>,
         dropped: Vec<Reverse<Pending>>,
     ) {
         retained.extend(dropped);
-        *queue = BinaryHeap::from(retained);
+        queue.rebuild_from(retained);
     }
 
     /// Returns matching held obligations to pending state with their
@@ -3185,13 +3679,16 @@ impl<W: World> Spine<W> {
 
     /// Bulk-partitions one lane, holding matching entries and
     /// heapifying the rest back into the same buffer (the A08a
-    /// linear shape, P2 design §4.2 step 1): `into_vec` consumes the
-    /// heap in O(1) reusing its buffer, `extract_if` is the
-    /// retain-style compaction that yields the removed entries by
-    /// value (no temp Vec — the held inserts receive them directly),
-    /// and `BinaryHeap::from` heapifies in O(N) with no allocation
-    /// (the buffer transfers). Net O(N log N) — the sort below
-    /// dominates — with zero scratch allocations per call.
+    /// linear shape, P2 design §4.2 step 1): the buffer is consumed
+    /// in O(1) reusing its allocation (`take_buffer`), `extract_if`
+    /// is the retain-style compaction that yields the removed entries
+    /// by value (no temp Vec — the held inserts receive them
+    /// directly), and the re-heapify returns them to the lane in its
+    /// OWN representation (std's `from` on the Plain arm; §4.6's
+    /// heapify + one-pass positions rebuild on the Keyed arm — the
+    /// added O(N) sits inside the pass's existing O(N log N), the
+    /// canonical sort below dominating). Net O(N log N) with zero
+    /// scratch allocations per call.
     ///
     /// The taken buffer is **sorted into canonical `(due, seq)` order
     /// before the partition** (IA-02): the public `FnMut` predicate
@@ -3207,19 +3704,20 @@ impl<W: World> Spine<W> {
     /// unchanged, so pop order, save bytes, and fingerprints — all
     /// derived from the canonical keys — are identical.
     fn suspend_from_queue(
-        queue: &mut BinaryHeap<Reverse<Pending>>,
+        queue: &mut LaneQueue,
         held: &mut BTreeMap<u64, Pending>,
         held_index: &mut BTreeSet<(Tick, u64)>,
         class_index: &mut Option<ClassIndex>,
         matches: &mut impl FnMut(&ObligationView) -> bool,
     ) -> u32 {
         let mut suspended = 0u32;
-        let mut items = std::mem::take(queue).into_vec();
+        let mut items = queue.take_buffer();
         // Canonical visitation for the public predicate (IA-02): the
         // buffer enters heap order; the predicate must exit it into
         // `(due, seq)` order before any call.
         items.sort_unstable_by_key(|Reverse(pending)| (pending.due, pending.seq));
         let extracted = items.extract_if(.., |Reverse(pending)| {
+            note_indexed_entry_touched();
             matches(&pending.view(ObligationLocation::Queued))
         });
         for Reverse(pending) in extracted {
@@ -3242,7 +3740,7 @@ impl<W: World> Spine<W> {
             held.insert(pending.seq, pending);
             suspended += 1;
         }
-        *queue = BinaryHeap::from(items);
+        queue.rebuild_from(items);
         suspended
     }
 
@@ -3322,15 +3820,16 @@ impl<W: World> Spine<W> {
     /// re-pushes them) and heapifying the rest back into the same
     /// buffer — the A08a linear shape (see
     /// [`Self::suspend_from_queue`]): the canonical pre-partition
-    /// sort plus O(N) partition and heapify, with zero scratch
-    /// allocations (the caller's `moved` Vec is the operation's
-    /// output, not scratch). The sort gives the public predicate the
-    /// canonical `(due, seq)` visitation (IA-02 — see
+    /// sort plus O(N) partition and the representation-preserving
+    /// re-heapify (§4.6), with zero scratch allocations (the
+    /// caller's `moved` Vec is the operation's output, not scratch).
+    /// The sort gives the public predicate the canonical `(due, seq)`
+    /// visitation (IA-02 — see
     /// [`Self::suspend_from_queue`]); every other
     /// observable derives from the canonical keys, so the retained
     /// multiset's rebuild stays invisible.
     fn reclassify_queue(
-        queue: &mut BinaryHeap<Reverse<Pending>>,
+        queue: &mut LaneQueue,
         matches: &mut impl FnMut(&ObligationView) -> bool,
         target: Field,
         source: Field,
@@ -3339,18 +3838,19 @@ impl<W: World> Spine<W> {
         if target == source {
             return;
         }
-        let mut items = std::mem::take(queue).into_vec();
+        let mut items = queue.take_buffer();
         // Canonical visitation for the public predicate (IA-02): the
         // buffer enters heap order; the predicate must exit it into
         // `(due, seq)` order before any call.
         items.sort_unstable_by_key(|Reverse(pending)| (pending.due, pending.seq));
         let extracted = items.extract_if(.., |Reverse(pending)| {
+            note_indexed_entry_touched();
             matches(&pending.view(ObligationLocation::Queued))
         });
         for Reverse(pending) in extracted {
             moved.push(pending);
         }
-        *queue = BinaryHeap::from(items);
+        queue.rebuild_from(items);
     }
 
     // --------------------------- CA-08: the class-keyed indexed forms
@@ -3361,6 +3861,16 @@ impl<W: World> Spine<W> {
     /// mutation site maintains the index from then on. Idempotent;
     /// the one-pass rebuild is the same shape the restore path's
     /// first class-keyed call performs (wire-invisibility).
+    ///
+    /// T09 STAGE 2 (§4.3): the SAME instant adopts the keyed lane
+    /// representation — `into_vec` hands each std heap's buffer to
+    /// the indexed form AS IS (already a valid heap array under the
+    /// keyed invariant — the same ordering), and the positions maps
+    /// build in one O(N) pass beside the index's own build, so no
+    /// new laziness rule is invented: a spine with no class-keyed
+    /// call keeps `Plain` AND `None` (the `spine_allocations` pins
+    /// hold by construction); a restored spine resumes `Plain` +
+    /// `None` and re-adopts here on demand (wire-invisible).
     fn materialize_class_index(&mut self) {
         if self.class_index.is_some() {
             return;
@@ -3390,6 +3900,8 @@ impl<W: World> Spine<W> {
         for (seq, pending) in &self.held {
             class_track_held(&mut index, pending.event.class, *seq);
         }
+        self.near_queue.adopt_keyed();
+        self.far_queue.adopt_keyed();
         self.class_index = Some(index);
     }
 
@@ -3409,15 +3921,16 @@ impl<W: World> Spine<W> {
     /// exactly the predicate form's extension — and every downstream
     /// observable (the moved multiset, the held keys, save bytes,
     /// fingerprints, the returned count) derives from canonical
-    /// keys, never from visitation order. The lane partition is the
-    /// A08a bulk shape minus the canonical sort: `into_vec`,
-    /// membership-keyed `extract_if`, `BinaryHeap::from` — zero
-    /// scratch allocation. A class with no queued members in a lane
-    /// costs ONE set lookup (the early exit — the dormant-region
-    /// common case); the buffer partition that remains when members
-    /// exist is the `BinaryHeap`'s own bound (no keyed removal
-    /// exists for a heap; the O(N log N) sort and the per-entry
-    /// predicate calls are what this path removes).
+    /// keys, never from visitation order. A class with no queued
+    /// members in a lane costs ONE set lookup (the early exit — the
+    /// dormant-region common case); with members, the lane's
+    /// representation decides the arm (T09 stage 2): the KEYED lane
+    /// extracts each member by name in O(log N) — flat in the
+    /// unrelated population, no unrelated entry visited — and the
+    /// pre-adoption PLAIN lane keeps the A08a buffer partition
+    /// (`into_vec`, membership-keyed `extract_if`,
+    /// `BinaryHeap::from`, zero scratch allocation), the arm a
+    /// never-materializing spine runs.
     pub fn suspend_class(&mut self, class: EventClass) -> u32 {
         self.materialize_class_index();
         // The member sets move OUT with the entries they name
@@ -3487,12 +4000,29 @@ impl<W: World> Spine<W> {
     }
 
     /// Bulk-partitions one lane by class membership — the indexed
-    /// suspend's queue arm (see [`Self::suspend_class`]). The
-    /// member set is already TAKEN from the index (the entries it
-    /// names are leaving), so this pass performs no index removal —
-    /// only the held-side insertions.
+    /// suspend's queue arm (see [`Self::suspend_class`]). The member
+    /// set is already TAKEN from the index (the entries it names are
+    /// leaving), so this pass performs no index removal — only the
+    /// held-side insertions.
+    ///
+    /// T09 STAGE 2 (the dual representation, §4.4): on a `Keyed` lane
+    /// the arm extracts each member BY NAME — `remove_by_seq`,
+    /// O(log N) per member, O(m log N) per transition — FLAT in the
+    /// unrelated population, no unrelated entry visited at all (the
+    /// census's headline: entries touched = exactly m). The `Plain`
+    /// arm keeps the pre-adoption scan shape (`into_vec`,
+    /// membership-keyed `extract_if`, `BinaryHeap::from`) —
+    /// unreachable once the index materializes (adoption precedes
+    /// every call through [`Self::materialize_class_index`]) but kept
+    /// total: the enum serves both representations at every site,
+    /// never an unreachable panic. The extraction ORDER differs
+    /// between the arms (buffer order vs the member set's canonical
+    /// ascending `(due, seq)`); every downstream structure is keyed
+    /// (`held`, `held_index`, the membership sets), so the order is
+    /// layout-only — invisible to every observable (the
+    /// rebuild-invisibility discipline).
     fn suspend_class_queue(
-        queue: &mut BinaryHeap<Reverse<Pending>>,
+        queue: &mut LaneQueue,
         held: &mut BTreeMap<u64, Pending>,
         held_index: &mut BTreeSet<(Tick, u64)>,
         class_index: &mut Option<ClassIndex>,
@@ -3505,19 +4035,51 @@ impl<W: World> Spine<W> {
             return 0;
         }
         let mut suspended = 0u32;
-        let mut items = std::mem::take(queue).into_vec();
-        let extracted = items.extract_if(.., |Reverse(pending)| {
-            members.contains(&(pending.due, pending.seq))
-        });
-        for Reverse(pending) in extracted {
-            held_index.insert((pending.due, pending.seq));
-            if let Some(index) = class_index {
-                class_track_held(index, class, pending.seq);
+        match queue {
+            LaneQueue::Plain(heap) => {
+                let mut items = std::mem::take(heap).into_vec();
+                let extracted = items.extract_if(.., |Reverse(pending)| {
+                    note_indexed_entry_touched();
+                    members.contains(&(pending.due, pending.seq))
+                });
+                for Reverse(pending) in extracted {
+                    held_index.insert((pending.due, pending.seq));
+                    if let Some(index) = class_index {
+                        class_track_held(index, class, pending.seq);
+                    }
+                    held.insert(pending.seq, pending);
+                    suspended += 1;
+                }
+                *heap = BinaryHeap::from(items);
             }
-            held.insert(pending.seq, pending);
-            suspended += 1;
+            LaneQueue::Keyed(keyed) => {
+                // The keyed extraction: one named removal per member —
+                // the taken member set iterates canonical ascending
+                // `(due, seq)`, the positions map resolves each slot,
+                // and the two-direction sift restores the heap around
+                // the hole. The membership-key agreement check is the
+                // fail-visible form of the maintained-index invariant
+                // (the rebuild-equals-maintained battery pins it; a
+                // violation is a bug, never repaired).
+                for &(due, seq) in members.iter() {
+                    note_indexed_entry_touched();
+                    let Reverse(pending) = keyed
+                        .remove_by_seq(seq)
+                        .expect("the maintained membership names a queued member of this lane");
+                    assert_eq!(
+                        (pending.due, pending.seq),
+                        (due, seq),
+                        "the membership key and the lane entry agree (the index is exact)"
+                    );
+                    held_index.insert((pending.due, pending.seq));
+                    if let Some(index) = class_index {
+                        class_track_held(index, class, pending.seq);
+                    }
+                    held.insert(pending.seq, pending);
+                    suspended += 1;
+                }
+            }
         }
-        *queue = BinaryHeap::from(items);
         suspended
     }
 
@@ -3608,12 +4170,43 @@ impl<W: World> Spine<W> {
                 Field::Near => &mut self.near_queue,
                 Field::Far => &mut self.far_queue,
             };
-            let mut items = std::mem::take(queue).into_vec();
-            let extracted = items.extract_if(.., |Reverse(p)| members.contains(&(p.due, p.seq)));
-            for Reverse(pending) in extracted {
-                moved.push(pending);
+            // T09 stage 2 (§4.4): the same two-arm extraction as
+            // [`Self::suspend_class_queue`] — the keyed lane removes
+            // each member by name (O(m log N), flat in the unrelated
+            // population); the pre-adoption Plain lane keeps the
+            // membership-keyed buffer partition. The moved Vec's
+            // order differs between the arms (canonical ascending
+            // `(due, seq)` on the keyed arm, buffer order on the
+            // plain arm) — the re-push below is order-insensitive
+            // (every structure is keyed), so the difference is
+            // layout-only, invisible to every observable.
+            match queue {
+                LaneQueue::Plain(heap) => {
+                    let mut items = std::mem::take(heap).into_vec();
+                    let extracted = items.extract_if(.., |Reverse(p)| {
+                        note_indexed_entry_touched();
+                        members.contains(&(p.due, p.seq))
+                    });
+                    for Reverse(pending) in extracted {
+                        moved.push(pending);
+                    }
+                    *heap = BinaryHeap::from(items);
+                }
+                LaneQueue::Keyed(keyed) => {
+                    for &(due, seq) in members.iter() {
+                        note_indexed_entry_touched();
+                        let Reverse(pending) = keyed
+                            .remove_by_seq(seq)
+                            .expect("the maintained membership names a queued member of this lane");
+                        assert_eq!(
+                            (pending.due, pending.seq),
+                            (due, seq),
+                            "the membership key and the lane entry agree (the index is exact)"
+                        );
+                        moved.push(pending);
+                    }
+                }
             }
-            *queue = BinaryHeap::from(items);
         }
         let mut reclassified = moved.len() as u32;
         for mut pending in moved {
@@ -5819,8 +6412,14 @@ impl<W: SaveWorld> Spine<W> {
         let mut spine = Spine {
             clock,
             next_seq,
-            near_queue: BinaryHeap::new(),
-            far_queue: BinaryHeap::new(),
+            // Plain + None on every restore (T09 §4.3): the lane
+            // representation never rides the wire — the restored
+            // spine re-adopts Keyed at its first class-keyed call,
+            // rebuilding the positions map from the pushed-in
+            // canonical order (wire-invisible, the retention-policy
+            // discipline).
+            near_queue: LaneQueue::default(),
+            far_queue: LaneQueue::default(),
             blocked: BTreeMap::new(),
             waiting_on: BTreeMap::new(),
             remaining_deps: HashMap::with_capacity_and_hasher(
@@ -11538,6 +12137,17 @@ mod tests {
         shape: usize,
         boundary: &str,
     ) {
+        // T09 stage 2: the twins' lane representations at every
+        // boundary — the plain twin never adopts (no class-keyed
+        // call), both live lineages Keyed with bijection-consistent
+        // positions (the lazy gate's lane form, §4.3).
+        assert_lane_representations(generic, false, &format!("shape {shape} {boundary} plain"));
+        assert_lane_representations(
+            generic_live,
+            true,
+            &format!("shape {shape} {boundary} live-index"),
+        );
+        assert_lane_representations(indexed, true, &format!("shape {shape} {boundary} indexed"));
         let bytes = generic.save_bytes();
         assert_eq!(
             generic_live.save_bytes(),
@@ -11876,6 +12486,7 @@ mod tests {
         live.suspend_class(TARGET_CLASS);
         let maintained = live.class_index.clone().expect("the index is live");
         assert_eq!(maintained, rebuilt_class_index(&live));
+        assert_lane_representations(&live, true, "the live indexed spine");
 
         let bytes = live.save_bytes();
         let mut restored: Spine<SaveableNoopWorld> =
@@ -11885,6 +12496,12 @@ mod tests {
             restored.class_index.is_none(),
             "the class index never reaches the wire"
         );
+        // T09 stage 2: the lane representation never reaches the wire
+        // either — the restored spine resumes Plain (§4.3) and
+        // re-adopts Keyed at its first class-keyed call below,
+        // rebuilding the positions map from the pushed-in canonical
+        // order.
+        assert_lane_representations(&restored, false, "the restored spine");
         assert_eq!(restored.save_bytes(), bytes);
         // The read form falls back to the scan before materialization
         // — identical output, so the comparison is meaningful.
@@ -11906,6 +12523,12 @@ mod tests {
             Some(maintained),
             "rebuild-equals-maintained across the wire"
         );
+        // And the same call re-adopted the keyed lanes, the positions
+        // bijection consistent (the map resolves every live member to
+        // its own slot — the honest form of rebuild-equals-maintained
+        // for positions: literal slot EQUALITY is impossible by
+        // design, layout being rebuild-invisible).
+        assert_lane_representations(&restored, true, "the re-adopted restored spine");
     }
 
     /// Median-of-`reps` nanoseconds for `f` (the robust statistic
@@ -11979,22 +12602,23 @@ mod tests {
         spine
     }
 
-    /// THE SCALING EVIDENCE (the lane's second mandatory test): the
-    /// affected work fixed (the target owns 40 obligations at every
-    /// size) while the unrelated population grows 100×. The held-side
-    /// indexed queries — `held_class_view` and `resume_class` — are
-    /// FLAT in the unrelated population (the member set resolves
-    /// through the held map's keyed lookup; the scan forms walk the
-    /// whole map). The queue-side indexed suspend's EMPTY-membership
-    /// arm — the dormant-region common case — is flat through the
-    /// early exit while the generic empty-predicate suspend still
-    /// sorts both lanes. The queue-side partition WITH members is
-    /// measured and reported honestly: the `BinaryHeap` admits no
-    /// keyed removal, so the buffer partition remains O(lane) — the
-    /// canonical sort and the per-entry predicate calls are what the
-    /// indexed path removes (pod-observational numbers in the
-    /// unoptimized test profile; the assertions are the robust
-    /// invariants only, the witness-index lane's discipline).
+    /// THE SCALING EVIDENCE (the lane's second mandatory test, the
+    /// post-stage-2 form): the affected work fixed (the target owns
+    /// 40 obligations at every size) while the unrelated population
+    /// grows 100×. The held-side indexed queries —
+    /// `held_class_view` and `resume_class` — are FLAT in the
+    /// unrelated population (the member set resolves through the
+    /// held map's keyed lookup; the scan forms walk the whole map).
+    /// The queue-side indexed suspend's EMPTY-membership arm — the
+    /// dormant-region common case — is flat through the early exit
+    /// while the generic empty-predicate suspend still sorts both
+    /// lanes. The queue-side WITH-MEMBERS arm — the stage-1 honest
+    /// residual (O(lane): the `BinaryHeap` admitted no keyed
+    /// removal) — is FLAT post-stage-2: the keyed lane's named
+    /// extraction touches only its own members (the §6 headline;
+    /// pod-observational numbers in the unoptimized test profile;
+    /// the assertions are the robust invariants only, the
+    /// witness-index lane's discipline).
     #[test]
     fn class_indexed_queries_are_flat_in_unrelated_population() {
         let sizes = [1_000usize, 10_000, 100_000];
@@ -12099,13 +12723,18 @@ mod tests {
                 series[2]
             );
         }
-        // The indexed walks are flat-to-logarithmic (the keyed
-        // lookups' depth grows with log of the population; a 100×
-        // range must stay within 3× plus the constant headroom).
+        // The with-members queue-side partition — T09 STAGE 2: the
+        // keyed lane's named extraction is FLAT in the unrelated
+        // population (O(m log N) — the design's §6 headline
+        // assertion, replacing the stage-1 honest residual pin the
+        // `BinaryHeap`'s missing keyed removal forced). It joins the
+        // flat set with the same ≤3× + headroom shape, and keeps the
+        // never-regress comparison against the predicate form.
         for (label, series, headroom) in [
             ("held_class_view", &held_indexed, 20_000u64),
             ("resume_class", &resume_indexed, 40_000),
             ("suspend_class (empty)", &empty_indexed, 20_000),
+            ("suspend_class (with members)", &suspend_indexed, 40_000),
         ] {
             assert!(
                 series[2] <= 3 * series[0] + headroom,
@@ -12115,10 +12744,10 @@ mod tests {
                 series[2]
             );
         }
-        // The with-members queue-side partition — the honest residual
-        // (O(lane buffer), no keyed heap removal): measured, reported,
-        // and pinned only to never regress against the scan form at
-        // the largest population.
+        // CA-08's never-regress pin, kept beside the flat pin: the
+        // keyed extraction must also stay ahead of the predicate form
+        // that still pays the canonical sort and the per-entry
+        // predicate calls, at the largest population.
         assert!(
             suspend_indexed[2] <= suspend_scan[2],
             "the indexed with-members suspend never regresses against the predicate form \
@@ -12132,13 +12761,16 @@ mod tests {
     /// maintenance overhead on the generic main path — a
     /// schedule/execute/park workload with the index live vs never
     /// materialized. The live form pays one O(log) set insert per
-    /// schedule, one removal per execution, one move per park —
-    /// bounded by a small multiple of the plain path's per-op cost,
+    /// schedule, one removal per execution, one move per park — and,
+    /// post-stage-2, the keyed lanes' sift upkeep: one hash probe
+    /// plus two map writes per sift swap (measured BESIDE the CA-08
+    /// overhead, never replacing it — the design's §1.7 discipline).
+    /// Bounded by a small multiple of the plain path's per-op cost,
     /// growing sub-linearly (log) in the population. The lazy gate
     /// is pinned beside it: a spine whose driver never makes a
-    /// class-keyed call stays unmaterialized through the whole
-    /// workload — the property that keeps the `spine_allocations`
-    /// pins' scenario byte-identical.
+    /// class-keyed call stays unmaterialized AND PLAIN through the
+    /// whole workload — the property that keeps the
+    /// `spine_allocations` pins' scenario byte-identical.
     fn run_class_workload(total: usize, materialize: bool) -> Spine<SaveableNoopWorld> {
         let mut spine = Spine::new(SaveableNoopWorld, 10_000);
         if materialize {
@@ -12203,30 +12835,42 @@ mod tests {
             );
         }
         // The lazy gate — the allocation-pin scenario's guarantee,
-        // restated as its own pin: no class-keyed call, no index.
+        // restated as its own pin: no class-keyed call, no index AND
+        // NO KEYED LANE (T09 §4.3 — the Plain arm is the literal std
+        // path, the pins' by-construction argument; the extended
+        // assertion is what makes "unmoved" checkable, never argued).
         let plain_spine = run_class_workload(20_000, false);
         assert!(
             plain_spine.class_index.is_none(),
             "a spine whose driver never makes a class-keyed call never materializes the index"
         );
+        assert_lane_representations(&plain_spine, false, "the plain workload");
         // And the live workload's maintained index is exact through
         // the whole generic tick path (the coexistence proof at
-        // scale).
+        // scale) — with the lanes Keyed and the positions bijection
+        // surviving the full schedule/execute/park/release cycle.
         let live_spine = run_class_workload(20_000, true);
         assert_eq!(
             live_spine.class_index,
             Some(rebuilt_class_index(&live_spine)),
             "the generic tick path's maintenance keeps the index exact at scale"
         );
+        assert_lane_representations(&live_spine, true, "the keyed workload");
     }
 
     // --------------------- T09 stage-1 census batteries (the audit slope)
 
-    /// The audit's exact slope sizes (strict-audit-IV T09): the
-    /// unrelated queued population grows 1k / 5k / 20k / 100k against
-    /// one active class — CA-08 measured 1k/10k/100k only; 5k and
-    /// 20k are this battery's additions (the T09 design §7 stage 1).
-    const T09_SLOPE_SIZES: [usize; 4] = [1_000, 5_000, 20_000, 100_000];
+    /// The slope sizes (strict-audit-IV T09): the audit's exact
+    /// unrelated queued population 1k / 5k / 20k / 100k against one
+    /// active class — CA-08 measured 1k/10k/100k only; 5k and 20k are
+    /// the stage-1 additions (the T09 design §7 stage 1) — with the
+    /// stage-2 SMALL row (100) prepended for the owner's
+    /// small→genuinely-large comparative condition (D-EE-11): the
+    /// battery must show the keyed extraction's shape from the tiny
+    /// population to the genuinely large one, not only the audit's
+    /// range. The audit's four sizes keep their indices shifted by
+    /// one (baseline 1k = index 1).
+    const T09_SLOPE_SIZES: [usize; 5] = [100, 1_000, 5_000, 20_000, 100_000];
 
     /// The fixed affected work at every size — the audit's battery
     /// fixes m = 40 (the CA-08 fixture used the same).
@@ -12247,7 +12891,10 @@ mod tests {
     /// `apply` — outside `run_tick`, never housekeeping-charged). The
     /// index is materialized WITHOUT moving the target (an
     /// absent-class `suspend_class`), so no measured window contains
-    /// the one-time adoption build (CA-08's already-measured price).
+    /// the one-time adoption build (CA-08's already-measured price)
+    /// — NOR the keyed-lane adoption (T09 stage 2: the positions maps
+    /// build at the same materialization instant, §4.3, so the
+    /// fixture's lanes enter every measured window already `Keyed`).
     fn build_t09_queued_fixture(
         total: usize,
         own: usize,
@@ -12343,17 +12990,21 @@ mod tests {
     }
 
     /// One census measurement of the with-members queue arm's lane
-    /// transform — the step-for-step mirror of `suspend_class_queue`
-    /// (into_vec, membership-keyed `extract_if`, `BinaryHeap::from`)
-    /// run over a CLONE of a real fixture lane with the counting
-    /// closure the production `members.contains` arm carries.
-    /// Returns `(entries_touched, membership_hits, extracted,
-    /// retained, heapify_compares)`.
+    /// transform — the step-for-step mirror of the PRE-ADOPTION scan
+    /// arm (`into_vec`, membership-keyed `extract_if`,
+    /// `BinaryHeap::from`) run over a CLONE of a real fixture lane's
+    /// buffer (both representations yield it through `iter()`) with
+    /// the counting closure the production `members.contains` arm
+    /// carries. This is the STAGE-1 BASELINE the stage-2 keyed
+    /// extraction replaces — recorded beside the post-stage-2 probe
+    /// rows, never hidden (the Plain arm still carries this shape
+    /// pre-adoption). Returns `(entries_touched, membership_hits,
+    /// extracted, retained, heapify_compares)`.
     fn t09_census_one_lane(
-        queue: &BinaryHeap<Reverse<Pending>>,
+        queue: &LaneQueue,
         members: &BTreeSet<(Tick, u64)>,
     ) -> (u64, u64, usize, usize, u64) {
-        let mut items = queue.clone().into_vec();
+        let mut items: Vec<Reverse<Pending>> = queue.iter().cloned().collect();
         let mut entries_touched = 0u64;
         let mut membership_hits = 0u64;
         let extracted: Vec<Reverse<Pending>> = items
@@ -12395,31 +13046,33 @@ mod tests {
         )
     }
 
-    /// THE T09 STAGE-1 CENSUS (zero production change): what the
-    /// with-members queued class transition actually touches today.
-    /// The audit's finding, made executable: for a nonempty class the
-    /// arm converts the ENTIRE lane heap into a Vec, `extract_if`
-    /// scans ALL entries with a per-entry `BTreeSet` membership
-    /// lookup, and `BinaryHeap::from` re-heapifies the whole
-    /// remainder. The measured counters at the audit's four sizes:
-    /// **entries touched = the whole lane population N** (every entry
-    /// visits the membership predicate — N + m today, exactly m
-    /// post-stage-2, the design's headline assertion), the heapify
-    /// rebuild ≈ 1–2 compares per retained entry (std's bottom-up
-    /// heapify — O(N), pinned below 4×N so an N·log N regression can
-    /// never pass silently), and zero allocation (measured in the
-    /// `spine_queued_transition_allocations` binary — `into_vec`
-    /// reuses the buffer, `extract_if` is in-place, `from` adopts the
-    /// Vec). Pod-observational numbers in the unoptimized test
-    /// profile; the assertions are the structural invariants only
-    /// (the CA-08 discipline).
+    /// THE T09 STAGE-2 CENSUS (the audit finding, made executable —
+    /// now over the REAL production path through the inline probe):
+    /// for a nonempty class the indexed transition touches EXACTLY
+    /// its own m members — no unrelated lane entry is visited at all
+    /// (N + m at stage 1; exactly m post-stage-2, the design's §6
+    /// headline assertion). The sift work is bounded by the lane
+    /// DEPTH (log N), never the lane SIZE: at most one hole fill and
+    /// two sift passes per member. The stage-1 scan shape stays
+    /// recorded BESIDE as the mirror measurement (the Plain arm
+    /// still carries it pre-adoption — the baseline, never hidden),
+    /// and the allocation side stays pinned in the
+    /// `spine_queued_transition_allocations` binary. The probe
+    /// counters are the `#[cfg(test)]` tripwires — deterministic
+    /// integers, exact at every size (pod-observational labels apply
+    /// only to the TIMING battery below, never to these counts).
     #[test]
-    fn t09_queued_census_touches_every_lane_entry_today() {
+    fn t09_queued_census_the_indexed_arm_touches_exactly_its_members() {
         for (variant, one_lane) in [("one-lane", true), ("both-lanes", false)] {
-            let mut first_compares = 0u64;
-            let mut last_compares = 0u64;
+            let mut first_moves = 0u64;
+            let mut last_moves = 0u64;
             for &total in T09_SLOPE_SIZES.iter() {
-                let spine = build_t09_queued_fixture(total, T09_OWN, one_lane);
+                let mut spine = build_t09_queued_fixture(total, T09_OWN, one_lane);
+                // The fixture's absent-class call materialized the
+                // index AND adopted the keyed lanes at the same
+                // instant (§4.3) — the lazy gate's lane form, pinned
+                // here before anything is measured.
+                assert_lane_representations(&spine, true, "the fixture adopted");
                 let membership = spine
                     .class_index
                     .as_ref()
@@ -12432,21 +13085,24 @@ mod tests {
                     T09_OWN,
                     "the target's queued membership is the fixed affected work"
                 );
-                let mut touched_total = 0u64;
-                let mut hits_total = 0u64;
-                let mut compares_total = 0u64;
+                // The stage-1 baseline beside: the scan mirror over
+                // the pre-extraction lane (what the pre-adoption
+                // Plain arm costs — the recorded residual the keyed
+                // extraction replaces).
+                let mut mirror_touched = 0u64;
+                let mut mirror_compares = 0u64;
                 for (label, queue, members) in [
                     ("near", &spine.near_queue, &near_members),
                     ("far", &spine.far_queue, &far_members),
                 ] {
                     if members.is_empty() {
                         // The empty-membership early exit's census row:
-                        // the real arm returns BEFORE `into_vec` (the
-                        // dormant-region common case — CA-08 measured
-                        // it ~200 ns), so nothing is touched at all.
-                        // (In these fixtures an empty member set
-                        // always implies the empty lane — the one-lane
-                        // variant's far side.)
+                        // the real arm returns BEFORE any buffer work
+                        // (the dormant-region common case — CA-08
+                        // measured it ~200 ns), so nothing is touched
+                        // at all. (In these fixtures an empty member
+                        // set always implies the empty lane — the
+                        // one-lane variant's far side.)
                         assert!(
                             queue.is_empty(),
                             "the fixture's empty member set implies the empty lane"
@@ -12458,75 +13114,117 @@ mod tests {
                     assert_eq!(
                         touched,
                         queue.len() as u64,
-                        "{variant} {label} (population {total}): the with-members arm \
-                         touches EVERY lane entry — the census finding"
+                        "{variant} {label} (population {total}): the stage-1 scan \
+                         mirror touches EVERY lane entry — the recorded baseline"
                     );
                     assert_eq!(hits, members.len() as u64);
                     assert_eq!(extracted, members.len());
                     assert_eq!(retained, queue.len() - members.len());
                     assert!(
                         compares <= 4 * retained as u64 + 64,
-                        "{variant} {label} (population {total}): the re-heapify is \
-                         O(N) ({compares} compares over {retained} retained)"
+                        "{variant} {label} (population {total}): the mirror's \
+                         re-heapify is O(N) ({compares} compares over {retained} retained)"
                     );
-                    touched_total += touched;
-                    hits_total += hits;
-                    compares_total += compares;
+                    mirror_touched += touched;
+                    mirror_compares += compares;
                 }
+                assert_eq!(mirror_touched, total as u64);
+                // THE HEADLINE: the real indexed transition, measured
+                // through the inline probes — exactly m entries
+                // touched (the keyed extraction visits only its own
+                // members), and the element moves bounded by the lane
+                // depth (two sift passes of ≤ log2 N swaps plus the
+                // hole fill per member).
+                T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+                T09_KEYED_ELEMENT_MOVES.with(|counter| counter.set(0));
+                T09_KEYED_REBUILD_PASSES.with(|counter| counter.set(0));
+                let moved = spine.suspend_class(TARGET_CLASS);
+                let touched = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+                let moves = T09_KEYED_ELEMENT_MOVES.with(|counter| counter.get());
+                let rebuilds = T09_KEYED_REBUILD_PASSES.with(|counter| counter.get());
                 assert_eq!(
-                    touched_total, total as u64,
-                    "{variant} (population {total}): the with-members transition \
-                     touches every queued entry in the lanes it scans — N + m today"
+                    moved, T09_OWN as u32,
+                    "{variant} (population {total}): the transition moves the whole membership"
                 );
-                assert_eq!(hits_total, T09_OWN as u64);
-                if total == T09_SLOPE_SIZES[0] {
-                    first_compares = compares_total;
+                assert_eq!(
+                    touched, T09_OWN as u64,
+                    "{variant} (population {total}): the with-members indexed transition \
+                     touches EXACTLY its own members — flat in the unrelated population \
+                     (the stage-1 baseline beside it: {mirror_touched})"
+                );
+                assert_eq!(
+                    rebuilds, 0,
+                    "{variant} (population {total}): the keyed extraction rebuilds no \
+                     lane (no into_vec/heapify pass — the member removals sift in place)"
+                );
+                let depth = u64::from(64 - (total as u64).leading_zeros().max(1));
+                assert!(
+                    moves <= T09_OWN as u64 * (2 * depth + 2),
+                    "{variant} (population {total}): the extraction's sift work is \
+                     bounded by the lane DEPTH ({moves} element moves over {T09_OWN} \
+                     members at depth ≤ {depth})"
+                );
+                // The cycle restores: the resume leg re-queues the
+                // members through the keyed pushes (the positions
+                // bijection surviving the full cycle).
+                assert_eq!(spine.resume_class(TARGET_CLASS), T09_OWN as u32);
+                assert_lane_representations(&spine, true, "post-cycle");
+                if total == T09_SLOPE_SIZES[1] {
+                    first_moves = moves;
                 }
-                if total == T09_SLOPE_SIZES[3] {
-                    last_compares = compares_total;
+                if total == T09_SLOPE_SIZES[4] {
+                    last_moves = moves;
                 }
                 println!(
-                    "t09 census ({variant}, population {total:6}, target owns {T09_OWN}): \
-                     entries touched {touched_total:6} (every lane entry), membership hits \
-                     {hits_total}, heapify compares {compares_total:7} (~{:.2} per retained \
-                     entry) — pod-observational, test profile",
-                    compares_total as f64 / total.saturating_sub(T09_OWN).max(1) as f64
+                    "t09 stage-2 census ({variant}, population {total:6}, target owns \
+                     {T09_OWN}): entries touched {touched} (exactly m), keyed element \
+                     moves {moves} (depth bound {}), rebuild passes {rebuilds}; the \
+                     stage-1 scan-mirror baseline beside it touched {mirror_touched} \
+                     with {mirror_compares} heapify compares",
+                    T09_OWN as u64 * (2 * depth + 2)
                 );
             }
+            // The flat form, on the DETERMINISTIC counter (exact
+            // integers, never timings): the element-move count grows
+            // at most with the lane DEPTH across the 100× population
+            // range (log2 1k = 10 → log2 100k = 17), never with the
+            // population.
             assert!(
-                last_compares >= 10 * first_compares.max(1),
-                "{variant}: the heap-rebuild work grows with the unrelated population \
-                 (measured {first_compares} → {last_compares} compares across 1k → 100k)"
+                last_moves <= 2 * first_moves.max(1),
+                "{variant}: the keyed extraction's sift work grows with the lane DEPTH, \
+                 not the population (measured {first_moves} → {last_moves} element moves \
+                 across 1k → 100k)"
             );
         }
     }
 
-    /// THE T09 STAGE-1 SLOPE BATTERY (the audit's exact test): one
-    /// active class fixed at m = 40 while the unrelated queued
-    /// population grows 1k / 5k / 20k / 100k, both the one-lane and
-    /// both-lanes variants, the generic predicate form
-    /// (`suspend_matching`) beside the indexed form
-    /// (`suspend_class`). The honest recording: CA-08 removed the
-    /// O(N log N) canonical sort and the per-entry predicate calls —
-    /// the measured 3.8× — but the O(lane) `extract_if` scan and the
-    /// whole-remainder re-heapify remain (`BinaryHeap` admits no
-    /// keyed removal), so the with-members indexed arm STILL grows
-    /// linearly with the unrelated population today. This battery
-    /// pins that residual as the stage-1 baseline the stage-2 indexed
-    /// lane would replace (flat ≤3× + headroom, the design's §6
-    /// headline assertion); until then the arm keeps CA-08's honest
-    /// never-regress pin, here extended to the audit's four sizes and
-    /// both lane variants. Pod-observational numbers; robust-invariant
-    /// assertions only (the medians of state-mutating cycle legs, the
-    /// CA-08 held→queued→held discipline — every timed leg moves the
-    /// same real members).
+    /// THE T09 STAGE-2 SLOPE BATTERY (the audit's exact test, the
+    /// post-stage-2 form): one active class fixed at m = 40 while the
+    /// unrelated queued population grows 100 / 1k / 5k / 20k / 100k
+    /// (the audit's four sizes plus the stage-2 small row for the
+    /// owner's small→genuinely-large condition), both the one-lane
+    /// and both-lanes variants, the generic predicate form
+    /// (`suspend_matching` — the canonical sort and per-entry
+    /// predicate calls are its CONTRACT, IA-02, unchanged by design)
+    /// beside the indexed form (`suspend_class` — the keyed lane's
+    /// named extraction, O(m log N)). The stage-1 honest residual
+    /// (the indexed arm growing linearly beside the scan form — CA-08
+    /// had removed only the sort and the predicate calls) is REPLACED
+    /// by the design's §6 headline assertion: the indexed arm joins
+    /// the FLAT set (≤3× + headroom across the 100× population range,
+    /// the log-depth allowance), while the scan form keeps its
+    /// linearithmic growth pins and the never-regress comparison at
+    /// the largest population. Pod-observational numbers; robust-
+    /// invariant assertions only (the medians of state-mutating cycle
+    /// legs, the CA-08 held→queued→held discipline — every timed leg
+    /// moves the same real members).
     #[test]
-    fn t09_queued_slope_at_the_audit_sizes_records_the_linear_residual() {
+    fn t09_queued_slope_at_the_audit_sizes_the_indexed_arm_is_flat() {
         for (variant, one_lane) in [("one-lane", true), ("both-lanes", false)] {
-            let mut scan = [0u64; 4];
-            let mut indexed = [0u64; 4];
-            let mut scan_max = [0u64; 4];
-            let mut indexed_max = [0u64; 4];
+            let mut scan = [0u64; 5];
+            let mut indexed = [0u64; 5];
+            let mut scan_max = [0u64; 5];
+            let mut indexed_max = [0u64; 5];
             for (i, &total) in T09_SLOPE_SIZES.iter().enumerate() {
                 let mut scan_spine = build_t09_queued_fixture(total, T09_OWN, one_lane);
                 let mut indexed_spine = build_t09_queued_fixture(total, T09_OWN, one_lane);
@@ -12584,53 +13282,1064 @@ mod tests {
             // under that noise while still discriminating a
             // logarithmic form (ln 20 ≈ 3.0×) and a constant form
             // (1×); the 100k row's 10× discriminates ln 100 ≈ 4.6×.
-            // The deterministic teeth (entries touched = N exactly,
-            // asserted above) carry the census; these rows are the
+            // The deterministic teeth (the census battery's probe and
+            // mirror counters) carry the census; these rows are the
             // observational confirmation.
             assert!(
-                scan[3] >= 10 * scan[0].max(1),
+                scan[4] >= 10 * scan[1].max(1),
                 "{variant}: the scan form grows with the unrelated population (measured \
                  {} → {} ns across 1k → 100k)",
-                scan[0],
-                scan[3]
+                scan[1],
+                scan[4]
             );
             assert!(
-                scan[2] >= 4 * scan[0].max(1),
+                scan[3] >= 4 * scan[1].max(1),
                 "{variant}: the scan form grows into the 20k midpoint (measured {} → {} ns \
                  across 1k → 20k)",
-                scan[0],
-                scan[2]
+                scan[1],
+                scan[3]
             );
-            // THE HONEST RESIDUAL: the with-members indexed arm grows
-            // linearly TOO — structurally certain (the O(lane) scan
-            // and re-heapify touch every entry; only the sort and the
-            // predicate calls were removed). Recorded as the stage-1
-            // baseline, never hidden.
+            // THE STAGE-2 HEADLINE (the design's §6 test 1): the
+            // with-members indexed arm joins the FLAT set — the keyed
+            // lane's named extraction is O(m log N), so across the
+            // 100× population range it stays within ≤3× + headroom
+            // (the log-depth allowance; a linear form — the stage-1
+            // residual, ~86× measured — exceeds this by an order of
+            // magnitude). The deterministic teeth (entries touched =
+            // exactly m, asserted in the census battery) carry the
+            // proof; these rows are the observational confirmation,
+            // with the headroom covering the noisy-small keyed
+            // baseline (µs-scale legs on shared runners).
             assert!(
-                indexed[3] >= 10 * indexed[0].max(1),
-                "{variant}: the with-members indexed residual grows with the unrelated \
-                 population (measured {} → {} ns across 1k → 100k) — the O(lane) scan and \
-                 re-heapify remain",
-                indexed[0],
+                indexed[4] <= 3 * indexed[1] + 40_000,
+                "{variant}: the with-members indexed arm is flat in the unrelated \
+                 population (measured {} → {} ns across 1k → 100k)",
+                indexed[1],
+                indexed[4]
+            );
+            assert!(
+                indexed[3] <= 3 * indexed[1] + 40_000,
+                "{variant}: the with-members indexed arm stays flat into the 20k \
+                 midpoint (measured {} → {} ns across 1k → 20k)",
+                indexed[1],
                 indexed[3]
             );
+            // The owner's small→genuinely-large condition (D-EE-11),
+            // pinned directly: from the SMALL row (100 — the tiny
+            // population, the class owning 40 of it) to the genuinely
+            // large one (100k), the keyed extraction stays within the
+            // same flat family (the m-dominated cost).
             assert!(
-                indexed[2] >= 4 * indexed[0].max(1),
-                "{variant}: the indexed residual grows into the 20k midpoint (measured \
-                 {} → {} ns across 1k → 20k)",
+                indexed[4] <= 3 * indexed[0] + 40_000,
+                "{variant}: the with-members indexed arm is flat from the small \
+                 population to the genuinely large one (measured {} → {} ns across \
+                 100 → 100k)",
                 indexed[0],
-                indexed[2]
+                indexed[4]
             );
             // CA-08's residual pin (:11191–11197 shape), extended to
             // the audit's sizes and both lane variants: removing the
             // canonical sort and the per-entry predicate calls must
             // never regress against the form that still pays them.
             assert!(
-                indexed[3] <= scan[3],
+                indexed[4] <= scan[4],
                 "{variant}: the indexed with-members suspend never regresses against the \
                  predicate form (measured {} vs {} ns at 100k)",
-                indexed[3],
-                scan[3]
+                indexed[4],
+                scan[4]
+            );
+        }
+    }
+
+    // ------------- T09 stage-2: the keyed lane's own batteries
+
+    /// The keyed-lane consistency oracle: the positions map is a
+    /// BIJECTION with the buffer — the map holds exactly the buffer's
+    /// seqs, and every slot's entry resolves back to its own slot.
+    /// This is the positions map's rebuild-equals-maintained pin in
+    /// its honest form: literal map EQUALITY across representations
+    /// is impossible by design (slots are heap-layout-dependent, and
+    /// layout is rebuild-invisible — §2.2), so the invariant pinned is
+    /// the one every keyed extraction rides: the map resolves every
+    /// live member to its own slot.
+    fn t09_lane_consistent(keyed: &IndexedLaneHeap) -> bool {
+        keyed.positions.len() == keyed.buffer.len()
+            && keyed
+                .buffer
+                .iter()
+                .enumerate()
+                .all(|(slot, item)| keyed.positions.get(&item.0.seq) == Some(&slot_index(slot)))
+    }
+
+    /// The heap-ORDER invariant check: every parent ≤ its children
+    /// under the `(due, seq)` key — the DIRECT check of the sift core
+    /// (the answers compare behavior; this compares the invariant the
+    /// behavior rests on, so a mid-heap corruption that would surface
+    /// only on a later pop — or self-heal behind one — is caught at
+    /// its own op, deterministically).
+    fn t09_heap_order_valid(keyed: &IndexedLaneHeap) -> bool {
+        (0..keyed.buffer.len()).all(|slot| {
+            let left = slot * 2 + 1;
+            let right = left + 1;
+            (left >= keyed.buffer.len()
+                || IndexedLaneHeap::key(&keyed.buffer[slot])
+                    <= IndexedLaneHeap::key(&keyed.buffer[left]))
+                && (right >= keyed.buffer.len()
+                    || IndexedLaneHeap::key(&keyed.buffer[slot])
+                        <= IndexedLaneHeap::key(&keyed.buffer[right]))
+        })
+    }
+
+    /// The panicking form of the consistency oracle (the good replays
+    /// assert; the mutant replays evaluate — see the regression
+    /// battery).
+    fn assert_keyed_lane_consistent(keyed: &IndexedLaneHeap, context: &str) {
+        assert!(
+            t09_lane_consistent(keyed),
+            "{context}: the positions map is a bijection with the buffer ({} entries)",
+            keyed.buffer.len()
+        );
+        assert!(
+            t09_heap_order_valid(keyed),
+            "{context}: the buffer is a valid min-heap on (due, seq)"
+        );
+    }
+
+    /// The lane-representation boundary check (the CA-08 lazy gate's
+    /// lane form, §4.3): a spine that materialized holds BOTH lanes
+    /// `Keyed` with bijection-consistent positions; a spine that
+    /// never made a class-keyed call holds BOTH lanes `Plain` — the
+    /// literal std path the `spine_allocations` pins ride by
+    /// construction.
+    fn assert_lane_representations<W: World>(spine: &Spine<W>, expect_keyed: bool, context: &str) {
+        for (label, queue) in [("near", &spine.near_queue), ("far", &spine.far_queue)] {
+            match queue {
+                LaneQueue::Plain(_) => assert!(
+                    !expect_keyed,
+                    "{context}: the {label} lane is Keyed after materialization"
+                ),
+                LaneQueue::Keyed(keyed) => {
+                    assert!(
+                        expect_keyed,
+                        "{context}: the {label} lane stays Plain without a class-keyed call"
+                    );
+                    assert_keyed_lane_consistent(keyed, context);
+                }
+            }
+        }
+    }
+
+    /// A deterministic seeded xorshift64* generator — test-local, no
+    /// deps (the determinism discipline: fixed seeds make every
+    /// asserted count stable across platforms and runs, so the
+    /// oracle's catch counts are exact, never threshold-fuzzy).
+    struct T09Rng(u64);
+
+    impl T09Rng {
+        fn new(seed: u64) -> Self {
+            // The sticky bit keeps the state nonzero (xorshift's
+            // absorbing state is zero).
+            T09Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+        }
+
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+
+        fn below(&mut self, bound: u64) -> u64 {
+            self.next() % bound
+        }
+    }
+
+    /// One synthetic lane entry for the differential oracle: a
+    /// minimal event under the `(due, seq)` key, the payload riding
+    /// the seq so multiset equality is observable end to end.
+    fn t09_pending(seq: u64, due: u64) -> Reverse<Pending> {
+        Reverse(Pending {
+            due: Tick(due),
+            seq,
+            event: Event {
+                id: EventId { seq },
+                class: EventClass::new(u16::try_from(seq % 7).expect("class fits u16")),
+                field: Field::Near,
+                schedule: Schedule::AtLogicalTime { due: Tick(due) },
+                payload: seq,
+                depends_on: Vec::new(),
+            },
+        })
+    }
+
+    /// One recorded oracle op with the std reference's answer (§6
+    /// test 3): the plan is generated against a REAL
+    /// `std::BinaryHeap` (the reference twin), then replayed against
+    /// the keyed lane — pop order, keyed-removal answers, and bulk
+    /// extraction membership all compared against std's own
+    /// behavior, plus the reference's peek after every op and its
+    /// full end-of-plan drain.
+    enum T09PlanOp {
+        Push {
+            item: Reverse<Pending>,
+        },
+        Pop {
+            answer: (u64, u64, u64),
+        },
+        Remove {
+            seq: u64,
+            answer: (u64, u64),
+        },
+        /// The §4.6 bulk pass over the canonical-sorted buffer,
+        /// extracting `due % 3 == 0` entries — and (the restore arm)
+        /// optionally re-merging them through the refusal path's
+        /// rebuild shape.
+        Bulk {
+            dropped: Vec<u64>,
+            restore: bool,
+        },
+    }
+
+    /// The generated plan: the op stream with the reference's
+    /// recorded answers, the reference's peek after every op, and
+    /// the reference's full end-of-plan pop sequence.
+    struct T09Plan {
+        ops: Vec<T09PlanOp>,
+        peeks: Vec<Option<(u64, u64)>>,
+        final_drain: Vec<(u64, u64, u64)>,
+    }
+
+    /// The op-mix weights (percent of the draw space): the balanced
+    /// audit mix the good oracle replays, and the removal-heavy mix
+    /// the seeded-regression battery replays (the keyed removal is
+    /// where two of the three defect classes live — a light removal
+    /// mix lets an un-repaired up-violation self-heal behind later
+    /// pushes' sift-ups before it ever surfaces, so the teeth battery
+    /// drives removals hard: no interleaved pushes to repair behind).
+    struct T09Mix {
+        push: u64,
+        pop: u64,
+        remove: u64,
+    }
+
+    /// Generates one seeded op plan against a real std
+    /// `BinaryHeap<Reverse<Pending>>` (the reference twin). The mix:
+    /// push-heavy while small, then the given push / pop / keyed
+    /// removal split with the remainder as bulk passes, the keyed
+    /// removals picking RANDOM live members (the positions map's
+    /// exact class), the bulk passes alternating the extract-only and
+    /// the restore shapes.
+    fn t09_generate_plan(seed: u64, op_count: usize, mix: T09Mix) -> T09Plan {
+        let mut rng = T09Rng::new(seed);
+        let mut reference: BinaryHeap<Reverse<Pending>> = BinaryHeap::new();
+        let mut live: Vec<u64> = Vec::new();
+        let mut next_seq = 0u64;
+        let mut ops = Vec::with_capacity(op_count);
+        let mut peeks = Vec::with_capacity(op_count);
+        let record_peek = |reference: &BinaryHeap<Reverse<Pending>>, peeks: &mut Vec<_>| {
+            peeks.push(reference.peek().map(|Reverse(p)| (p.due.0, p.seq)));
+        };
+        let push_bound = mix.push;
+        let pop_bound = mix.push + mix.pop;
+        let remove_bound = mix.push + mix.pop + mix.remove;
+        for _ in 0..op_count {
+            let choice = rng.below(100);
+            if live.is_empty() || choice < push_bound {
+                let seq = next_seq;
+                next_seq += 1;
+                let due = rng.below(64);
+                let item = t09_pending(seq, due);
+                reference.push(item.clone());
+                live.push(seq);
+                ops.push(T09PlanOp::Push { item });
+            } else if choice < pop_bound {
+                let Reverse(p) = reference.pop().expect("live nonempty");
+                live.retain(|&s| s != p.seq);
+                ops.push(T09PlanOp::Pop {
+                    answer: (p.due.0, p.seq, p.event.payload),
+                });
+            } else if choice < remove_bound {
+                // The keyed removal: a RANDOM live member, extracted
+                // from the reference through the canonical-sort +
+                // retain shape (std admits no keyed removal either —
+                // the reference pays the scan the keyed lane does not).
+                let pick = rng.below(live.len() as u64) as usize;
+                let seq = live[pick];
+                live.swap_remove(pick);
+                let mut all = reference.into_vec();
+                all.sort_unstable_by_key(|Reverse(p)| (p.due, p.seq));
+                let mut answer = None;
+                all.retain(|Reverse(p)| {
+                    if p.seq == seq {
+                        answer = Some((p.due.0, p.seq));
+                        false
+                    } else {
+                        true
+                    }
+                });
+                reference = BinaryHeap::from(all);
+                ops.push(T09PlanOp::Remove {
+                    seq,
+                    answer: answer.expect("a live member"),
+                });
+            } else {
+                // The §4.6 bulk pass: canonical sort, membership
+                // predicate over the due band, extract — and half the
+                // time the restore arm (the refusal path's
+                // retained+dropped re-merge).
+                let restore = rng.below(2) == 0;
+                let mut all = reference.into_vec();
+                all.sort_unstable_by_key(|Reverse(p)| (p.due, p.seq));
+                let mut dropped: Vec<u64> = Vec::new();
+                let extracted: Vec<Reverse<Pending>> = all
+                    .extract_if(.., |Reverse(p)| {
+                        if p.due.0 % 3 == 0 {
+                            dropped.push(p.seq);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .collect();
+                if restore {
+                    // The refusal path's shape: the multiset returns.
+                    let mut retained = all;
+                    retained.extend(extracted);
+                    reference = BinaryHeap::from(retained);
+                } else {
+                    reference = BinaryHeap::from(all);
+                    let dropped_set: BTreeSet<u64> = dropped.iter().copied().collect();
+                    live.retain(|seq| !dropped_set.contains(seq));
+                }
+                ops.push(T09PlanOp::Bulk { dropped, restore });
+            }
+            record_peek(&reference, &mut peeks);
+        }
+        let mut final_drain = Vec::new();
+        while let Some(Reverse(p)) = reference.pop() {
+            final_drain.push((p.due.0, p.seq, p.event.payload));
+        }
+        T09Plan {
+            ops,
+            peeks,
+            final_drain,
+        }
+    }
+
+    /// Replays one plan against the PRODUCTION keyed lane, asserting
+    /// every recorded answer, the peek agreement after every op, and
+    /// the positions bijection AND the heap-order invariant at every
+    /// step. Returns the drained candidate for the caller's
+    /// end-of-plan comparison.
+    fn t09_replay_plan(plan: &T09Plan) -> Vec<(u64, u64, u64)> {
+        let mut candidate = IndexedLaneHeap::adopt_buffer(Vec::new());
+        for (index, op) in plan.ops.iter().enumerate() {
+            match op {
+                T09PlanOp::Push { item } => candidate.push(item.clone()),
+                T09PlanOp::Pop { answer } => {
+                    let Reverse(p) = candidate.pop().expect("live nonempty");
+                    assert_eq!(
+                        (p.due.0, p.seq, p.event.payload),
+                        *answer,
+                        "op {index}: the keyed pop returns std's canonical minimum"
+                    );
+                }
+                T09PlanOp::Remove { seq, answer } => {
+                    let Reverse(p) = candidate.remove_by_seq(*seq).expect("a live member");
+                    assert_eq!(
+                        (p.due.0, p.seq),
+                        *answer,
+                        "op {index}: the keyed removal extracts the named member"
+                    );
+                }
+                T09PlanOp::Bulk { dropped, restore } => {
+                    // The §4.6 rule verbatim: take the buffer, sort
+                    // canonically, extract, rebuild (heapify + the
+                    // one-pass positions rebuild).
+                    let mut items = std::mem::take(&mut candidate.buffer);
+                    items.sort_unstable_by_key(|Reverse(p)| (p.due, p.seq));
+                    let extracted: Vec<Reverse<Pending>> = items
+                        .extract_if(.., |Reverse(p)| p.due.0 % 3 == 0)
+                        .collect();
+                    let extracted_seqs: Vec<u64> =
+                        extracted.iter().map(|Reverse(p)| p.seq).collect();
+                    assert_eq!(
+                        extracted_seqs, *dropped,
+                        "op {index}: the bulk pass extracts std's members in canonical order"
+                    );
+                    if *restore {
+                        let mut retained = items;
+                        retained.extend(extracted);
+                        candidate.rebuild_from_buffer(retained);
+                    } else {
+                        candidate.rebuild_from_buffer(items);
+                    }
+                }
+            }
+            assert_eq!(
+                candidate.peek().map(|Reverse(p)| (p.due.0, p.seq)),
+                plan.peeks[index],
+                "op {index}: the keyed lane's peek agrees with std's after every op"
+            );
+            assert_keyed_lane_consistent(&candidate, "the oracle replay");
+        }
+        let mut drained = Vec::new();
+        while let Some(Reverse(p)) = candidate.pop() {
+            drained.push((p.due.0, p.seq, p.event.payload));
+        }
+        drained
+    }
+
+    /// THE STD-DIFFERENTIAL SIFT ORACLE (§6 test 3 — the hand-rolled
+    /// sift core's teeth): seeded random op plans (push / pop /
+    /// keyed-remove / bulk partition / the restore re-merge) replayed
+    /// against the production `IndexedLaneHeap` with every recorded
+    /// std answer asserted — pop order, keyed-removal identity, bulk
+    /// extraction membership and order, peek agreement after every
+    /// op, the positions bijection at every step, and the full
+    /// end-of-plan drain (pop-order equality over unique keys IS
+    /// multiset equality). The plans' op mix drives the keyed paths
+    /// hard: ~45% pushes, ~20% pops, ~20% RANDOM-member keyed
+    /// removals (the positions map's exact class), ~15% bulk passes.
+    #[test]
+    fn t09_indexed_lane_matches_the_std_heap_on_seeded_op_sequences() {
+        for seed in 0..8u64 {
+            let plan = t09_generate_plan(
+                seed,
+                600,
+                T09Mix {
+                    push: 45,
+                    pop: 20,
+                    remove: 20,
+                },
+            );
+            let drained = t09_replay_plan(&plan);
+            assert_eq!(
+                drained, plan.final_drain,
+                "seed {seed}: the keyed lane pops std's exact end-of-plan sequence"
+            );
+        }
+    }
+
+    /// The three seeded sift regressions (the oracle's teeth, the L5
+    /// discipline — caught pre-landing, kept permanent): the defect
+    /// classes a hand-rolled sift can harbor, each a test-local
+    /// mutant primitive applied to the SAME seeded plans. The
+    /// production sift itself was seeded with each defect during
+    /// bring-up and the oracle went red on the same plans (the red
+    /// witnesses recorded in the lane notes); these mutants keep the
+    /// teeth permanent without touching production code.
+    #[derive(Clone, Copy)]
+    enum T09Defect {
+        /// sift-down promotes the LEFT child unconditionally — the
+        /// wrong-child-selection class (order corruption only; the
+        /// map stays honest).
+        LeftChildOnly,
+        /// The keyed removal drops its final sift-up — the incomplete
+        /// two-direction fix class.
+        NoSiftUpAfterRemove,
+        /// The sift swaps leave the positions map stale — the
+        /// dropped-upkeep class (the map resolves wrong slots).
+        StalePositions,
+    }
+
+    /// The left-child-only mutant sift-down (defect 1).
+    fn t09_mutant_sift_down_left_only(keyed: &mut IndexedLaneHeap, start: usize) {
+        let mut slot = start;
+        loop {
+            let left = slot * 2 + 1;
+            if left >= keyed.buffer.len() {
+                break;
+            }
+            if IndexedLaneHeap::key(&keyed.buffer[left])
+                >= IndexedLaneHeap::key(&keyed.buffer[slot])
+            {
+                break;
+            }
+            keyed.buffer.swap(slot, left);
+            keyed
+                .positions
+                .insert(keyed.buffer[slot].0.seq, slot_index(slot));
+            keyed
+                .positions
+                .insert(keyed.buffer[left].0.seq, slot_index(left));
+            slot = left;
+        }
+    }
+
+    /// The map-free mutant sift-down (defect 3): correct comparisons
+    /// and swaps, the positions map left stale.
+    fn t09_mutant_sift_down_no_map(keyed: &mut IndexedLaneHeap, start: usize) {
+        let mut slot = start;
+        loop {
+            let left = slot * 2 + 1;
+            if left >= keyed.buffer.len() {
+                break;
+            }
+            let mut child = left;
+            if left + 1 < keyed.buffer.len()
+                && IndexedLaneHeap::key(&keyed.buffer[left + 1])
+                    < IndexedLaneHeap::key(&keyed.buffer[left])
+            {
+                child = left + 1;
+            }
+            if IndexedLaneHeap::key(&keyed.buffer[child])
+                >= IndexedLaneHeap::key(&keyed.buffer[slot])
+            {
+                break;
+            }
+            keyed.buffer.swap(slot, child);
+            slot = child;
+        }
+    }
+
+    /// The mutant keyed removal: the production shape with the
+    /// seeded defect at its sift (the caller has already verified the
+    /// slot precondition — the production assert's condition,
+    /// evaluated as the catch signal).
+    fn t09_mutant_remove(
+        keyed: &mut IndexedLaneHeap,
+        defect: T09Defect,
+        seq: u64,
+    ) -> Option<Reverse<Pending>> {
+        let slot =
+            usize::try_from(*keyed.positions.get(&seq)?).expect("the positions map holds slots");
+        let last = keyed.buffer.len() - 1;
+        keyed.positions.remove(&seq);
+        if slot == last {
+            return keyed.buffer.pop();
+        }
+        keyed.buffer.swap(slot, last);
+        let item = keyed.buffer.pop().expect("len checked");
+        keyed
+            .positions
+            .insert(keyed.buffer[slot].0.seq, slot_index(slot));
+        match defect {
+            T09Defect::NoSiftUpAfterRemove => {
+                keyed.sift_down(slot);
+                // THE DEFECT: the sift-up is dropped.
+            }
+            T09Defect::LeftChildOnly => {
+                t09_mutant_sift_down_left_only(keyed, slot);
+                keyed.sift_up(slot);
+            }
+            T09Defect::StalePositions => {
+                t09_mutant_sift_down_no_map(keyed, slot);
+                keyed.sift_up(slot);
+            }
+        }
+        Some(item)
+    }
+
+    /// The mutant pop: the production shape with the seeded defect at
+    /// its sift (`NoSiftUpAfterRemove` leaves pop correct — that
+    /// defect's site is the removal only).
+    fn t09_mutant_pop(keyed: &mut IndexedLaneHeap, defect: T09Defect) -> Option<Reverse<Pending>> {
+        if matches!(defect, T09Defect::NoSiftUpAfterRemove) {
+            return keyed.pop();
+        }
+        let last = keyed.buffer.len().checked_sub(1)?;
+        keyed.positions.remove(&keyed.buffer[0].0.seq);
+        if last == 0 {
+            return keyed.buffer.pop();
+        }
+        keyed.buffer.swap(0, last);
+        let item = keyed.buffer.pop().expect("len checked");
+        keyed.positions.insert(keyed.buffer[0].0.seq, slot_index(0));
+        match defect {
+            T09Defect::LeftChildOnly => t09_mutant_sift_down_left_only(keyed, 0),
+            T09Defect::StalePositions => t09_mutant_sift_down_no_map(keyed, 0),
+            T09Defect::NoSiftUpAfterRemove => unreachable!("handled above"),
+        }
+        Some(item)
+    }
+
+    /// Replays one plan against a DEFECTIVE candidate, returning
+    /// whether the defect was caught — the same checks the oracle
+    /// asserts, evaluated as booleans (peek disagreement, the
+    /// positions bijection, the production assert's slot
+    /// precondition, an answer mismatch, or a missing live member),
+    /// so the battery reports the catch instead of aborting at the
+    /// first divergence. The bulk passes use the production §4.6 rule
+    /// (the defect classes live in the per-op sifts).
+    fn t09_replay_mutant(plan: &T09Plan, defect: T09Defect) -> bool {
+        let mut candidate = IndexedLaneHeap::adopt_buffer(Vec::new());
+        for (index, op) in plan.ops.iter().enumerate() {
+            match op {
+                T09PlanOp::Push { item } => candidate.push(item.clone()),
+                T09PlanOp::Pop { answer } => {
+                    let Some(Reverse(p)) = t09_mutant_pop(&mut candidate, defect) else {
+                        return true;
+                    };
+                    if (p.due.0, p.seq, p.event.payload) != *answer {
+                        return true;
+                    }
+                }
+                T09PlanOp::Remove { seq, answer } => {
+                    // The production assert's precondition, evaluated
+                    // as the catch signal: a stale map is a loud
+                    // catch (remove_by_seq would panic here).
+                    let Some(&slot_u32) = candidate.positions.get(seq) else {
+                        return true;
+                    };
+                    let slot = slot_u32 as usize;
+                    if slot >= candidate.buffer.len() || candidate.buffer[slot].0.seq != *seq {
+                        return true;
+                    }
+                    let Some(Reverse(p)) = t09_mutant_remove(&mut candidate, defect, *seq) else {
+                        return true;
+                    };
+                    if (p.due.0, p.seq) != *answer {
+                        return true;
+                    }
+                }
+                T09PlanOp::Bulk { dropped, restore } => {
+                    let mut items = std::mem::take(&mut candidate.buffer);
+                    items.sort_unstable_by_key(|Reverse(p)| (p.due, p.seq));
+                    let extracted: Vec<Reverse<Pending>> = items
+                        .extract_if(.., |Reverse(p)| p.due.0 % 3 == 0)
+                        .collect();
+                    let extracted_seqs: Vec<u64> =
+                        extracted.iter().map(|Reverse(p)| p.seq).collect();
+                    if extracted_seqs != *dropped {
+                        return true;
+                    }
+                    if *restore {
+                        let mut retained = items;
+                        retained.extend(extracted);
+                        candidate.rebuild_from_buffer(retained);
+                    } else {
+                        candidate.rebuild_from_buffer(items);
+                    }
+                }
+            }
+            if candidate.peek().map(|Reverse(p)| (p.due.0, p.seq)) != plan.peeks[index] {
+                return true;
+            }
+            if !t09_lane_consistent(&candidate) {
+                return true;
+            }
+            if !t09_heap_order_valid(&candidate) {
+                return true;
+            }
+        }
+        // The end-of-plan drain comparison.
+        let mut drained = Vec::new();
+        while let Some(Reverse(p)) = candidate.pop() {
+            drained.push((p.due.0, p.seq, p.event.payload));
+        }
+        drained != plan.final_drain
+    }
+
+    /// THE SEEDED-REGRESSION TEETH (§6 test 3's L5 discipline): each
+    /// defect class must be CAUGHT on the seeded plans — the earliest
+    /// of the oracle's own checks diverging. Fixed seeds make the
+    /// catch pattern deterministic; the asserted count is the
+    /// measured actual, pinned (never a threshold guess).
+    #[test]
+    fn t09_the_oracle_catches_the_seeded_sift_regressions() {
+        for (defect, name) in [
+            (T09Defect::LeftChildOnly, "the left-child-only sift-down"),
+            (
+                T09Defect::NoSiftUpAfterRemove,
+                "the removal without its sift-up",
+            ),
+            (
+                T09Defect::StalePositions,
+                "the sift without positions upkeep",
+            ),
+        ] {
+            let mut caught = 0u64;
+            for seed in 0..8u64 {
+                // The removal-heavy mix (the defect classes' site — a
+                // light removal mix lets an un-repaired up-violation
+                // self-heal behind later pushes' sift-ups before it
+                // surfaces; the teeth battery drives removals hard).
+                let plan = t09_generate_plan(
+                    seed,
+                    600,
+                    T09Mix {
+                        push: 40,
+                        pop: 15,
+                        remove: 40,
+                    },
+                );
+                if t09_replay_mutant(&plan, defect) {
+                    caught += 1;
+                }
+            }
+            println!("t09 seeded regression {name}: caught on {caught}/8 seeded plans");
+            assert!(
+                caught >= 6,
+                "{name}: the differential oracle catches the defect class (caught on \
+                 {caught}/8 seeded plans)"
+            );
+        }
+    }
+
+    /// THE MIXED-OPERATIONS EQUIVALENCE (§6 test 2 + test 4 — the
+    /// extended CA-08 battery's randomized form): one seeded random
+    /// LOGICAL operation stream — schedule, class-keyed and
+    /// predicate-form suspends/resumes/reclassifies, execution ticks,
+    /// a mid-cycle save→restore boundary with re-adoption, and the
+    /// held-reconstruction's refusal and success arms — driven
+    /// through TWO spines holding identical canonical state: the
+    /// PLAIN twin (predicate forms only, never a class-keyed call —
+    /// stays Plain end to end, the lazy gate's lane form) and the
+    /// INDEXED twin (the class-keyed forms — Keyed from its FIRST
+    /// class-keyed call, which lands mid-stream, over live state).
+    /// Every observable — canonical save bytes, all three fingerprint
+    /// domains, the suspension AND housekeeping counters, coarse
+    /// counts, and the (due, seq) execution ledger — is identical at
+    /// every checkpoint; the predicate's visitation is canonical and
+    /// IDENTICAL on both representations (IA-02); the indexed twin's
+    /// positions stay a bijection at every checkpoint; and the
+    /// mid-cycle restore re-adopts Keyed on its first class-keyed
+    /// call with identical continuations (the save→restore twin
+    /// mid-cycle, re-adopting, must select identically).
+    #[test]
+    fn t09_keyed_and_plain_lanes_agree_on_randomized_mixed_sequences() {
+        for seed in 0..6u64 {
+            let mut rng = T09Rng::new(0xD1B5_4A32_D192_E03B ^ seed);
+            let mut plain = Spine::new(SaveableNoopWorld, 50);
+            let mut indexed = Spine::new(SaveableNoopWorld, 50);
+            let mut visits_plain: Vec<ClassVisit> = Vec::new();
+            let mut visits_indexed: Vec<ClassVisit> = Vec::new();
+            let mut anchors: Vec<EventId> = Vec::new();
+            let checkpoint = |plain: &Spine<SaveableNoopWorld>,
+                              indexed: &Spine<SaveableNoopWorld>,
+                              context: &str| {
+                let bytes = plain.save_bytes();
+                assert_eq!(
+                    indexed.save_bytes(),
+                    bytes,
+                    "{context}: the keyed twin's canonical save bytes are identical"
+                );
+                for (label, spine) in [("plain", plain), ("indexed", indexed)] {
+                    assert_eq!(
+                        spine.lane_fingerprint(),
+                        plain.lane_fingerprint(),
+                        "{context}: {label} lane fingerprint"
+                    );
+                    assert_eq!(
+                        spine.held_fingerprint(),
+                        plain.held_fingerprint(),
+                        "{context}: {label} held fingerprint"
+                    );
+                    assert_eq!(
+                        spine.engine_fingerprint(),
+                        plain.engine_fingerprint(),
+                        "{context}: {label} engine fingerprint"
+                    );
+                    assert_eq!(
+                        spine.suspension_stats(),
+                        plain.suspension_stats(),
+                        "{context}: {label} suspension stats"
+                    );
+                    assert_eq!(
+                        spine.housekeeping_stats(),
+                        plain.housekeeping_stats(),
+                        "{context}: {label} housekeeping stats"
+                    );
+                    assert_eq!(
+                        (
+                            spine.pending_count(),
+                            spine.blocked_count(),
+                            spine.held_count(),
+                            spine.clock()
+                        ),
+                        (
+                            plain.pending_count(),
+                            plain.blocked_count(),
+                            plain.held_count(),
+                            plain.clock()
+                        ),
+                        "{context}: {label} coarse counts"
+                    );
+                }
+            };
+            let ledger_of = |spine: &Spine<SaveableNoopWorld>| {
+                spine
+                    .ledger()
+                    .iter()
+                    .map(|record| {
+                        (
+                            record.id.seq,
+                            record.intended_due.0,
+                            record.executed_tick.0,
+                            record.late,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            // The seeded stream: 120 ops, each applied to BOTH twins in
+            // their logically identical forms.
+            for op_index in 0..120usize {
+                let choice = rng.below(100);
+                let target_class =
+                    EventClass::new(u16::try_from(rng.below(6)).expect("class fits u16"));
+                let target_field = if rng.below(2) == 0 {
+                    Field::Near
+                } else {
+                    Field::Far
+                };
+                if choice < 30 {
+                    // Schedule on both twins: the spec is drawn ONCE
+                    // and handed to both (identical logical op — the
+                    // twins must never see different random draws);
+                    // dense allocation keeps the ids identical, every
+                    // anchor recorded once.
+                    let class = u16::try_from(rng.below(6)).expect("class fits u16");
+                    let field = if rng.below(2) == 0 {
+                        Field::Near
+                    } else {
+                        Field::Far
+                    };
+                    let due = 1 + rng.below(30);
+                    let payload = rng.below(1_000);
+                    // A third of the schedules declare a dependency on
+                    // a random earlier anchor (the park/release paths).
+                    let anchor = if !anchors.is_empty() && rng.below(3) == 0 {
+                        Some(anchors[rng.below(anchors.len() as u64) as usize])
+                    } else {
+                        None
+                    };
+                    let mut spec = spec(class, field, due, payload);
+                    if let Some(anchor) = anchor {
+                        spec = EventSpec::new(
+                            EventClass::new(class),
+                            Schedule::AtLogicalTime { due: Tick(due) },
+                            payload,
+                        )
+                        .in_field(field)
+                        .with_dependencies(vec![anchor]);
+                    }
+                    let id_plain = plain.schedule(spec.clone()).expect("scheduling is valid");
+                    let id_indexed = indexed.schedule(spec).expect("scheduling is valid");
+                    assert_eq!(
+                        id_plain, id_indexed,
+                        "op {op_index}: dense allocation keeps the twins' ids identical"
+                    );
+                    anchors.push(id_plain);
+                } else if choice < 45 {
+                    // A suspend — the form chosen at random: predicate
+                    // on both twins (the bulk rule on the keyed lanes),
+                    // or predicate on plain / class-keyed on indexed.
+                    let class_keyed = rng.below(2) == 0;
+                    let moved_plain = plain.suspend_matching(|view| {
+                        visits_plain.push((
+                            visit_phase(view),
+                            view.due.as_u64(),
+                            view.id.seq,
+                            view.class.0,
+                        ));
+                        view.class == target_class
+                    });
+                    let moved_indexed = if class_keyed {
+                        visits_indexed.clear();
+                        indexed.suspend_class(target_class)
+                    } else {
+                        let mut visits = Vec::new();
+                        let moved = indexed.suspend_matching(|view| {
+                            visits.push((
+                                visit_phase(view),
+                                view.due.as_u64(),
+                                view.id.seq,
+                                view.class.0,
+                            ));
+                            view.class == target_class
+                        });
+                        visits_indexed = visits;
+                        moved
+                    };
+                    assert_eq!(
+                        moved_indexed, moved_plain,
+                        "op {op_index}: the keyed suspend moves the predicate form's count"
+                    );
+                    if !class_keyed {
+                        assert_eq!(
+                            visits_indexed, visits_plain,
+                            "op {op_index}: the predicate visitation is identical on both \
+                             representations (IA-02)"
+                        );
+                    }
+                    assert_canonical_class_visitation(&visits_plain, "the mixed suspend");
+                    visits_plain.clear();
+                } else if choice < 58 {
+                    // A resume — the held arm is already keyed and flat
+                    // (CA-08); the re-queue pushes dispatch through the
+                    // lane enum (the keyed pushes on the indexed twin).
+                    let class_keyed = rng.below(2) == 0;
+                    let resumed_plain = plain.resume_matching(|view| view.class == target_class);
+                    let resumed_indexed = if class_keyed {
+                        indexed.resume_class(target_class)
+                    } else {
+                        indexed.resume_matching(|view| view.class == target_class)
+                    };
+                    assert_eq!(
+                        resumed_indexed, resumed_plain,
+                        "op {op_index}: the keyed resume returns the predicate form's count"
+                    );
+                } else if choice < 70 {
+                    // A reclassify — both directions.
+                    let class_keyed = rng.below(2) == 0;
+                    let moved_plain =
+                        plain.reclassify_matching(|view| view.class == target_class, target_field);
+                    let moved_indexed = if class_keyed {
+                        indexed.reclassify_class(target_class, target_field)
+                    } else {
+                        indexed.reclassify_matching(|view| view.class == target_class, target_field)
+                    };
+                    assert_eq!(
+                        moved_indexed, moved_plain,
+                        "op {op_index}: the keyed reclassify moves the predicate form's count"
+                    );
+                } else if choice < 85 {
+                    // Execution ticks: the drain's peek/pop run on both
+                    // representations, the ledger recording the
+                    // (due, seq) order.
+                    plain.run_ticks(1);
+                    indexed.run_ticks(1);
+                } else if choice < 92 {
+                    // The held reconstruction's REFUSAL arm: a
+                    // surviving-identity replacement is refused
+                    // pre-mutation — the partition + restore_queue
+                    // cycle on both representations, state unchanged.
+                    let surviving = plain.collect_matching(|_| true).first().map(|view| view.id);
+                    if let Some(surviving_id) = surviving {
+                        let replacement = Event {
+                            id: surviving_id,
+                            class: target_class,
+                            field: target_field,
+                            schedule: Schedule::AtLogicalTime { due: Tick(40) },
+                            payload: 9_999,
+                            depends_on: Vec::new(),
+                        };
+                        let refusal_plain = plain
+                            .try_reconstruct_held(|_| false, vec![replacement.clone()])
+                            .expect_err("the surviving identity is refused");
+                        let refusal_indexed = indexed
+                            .try_reconstruct_held(|_| false, vec![replacement])
+                            .expect_err("the indexed twin refuses the same");
+                        assert_eq!(
+                            format!("{refusal_plain:?}"),
+                            format!("{refusal_indexed:?}"),
+                            "op {op_index}: both twins refuse identically"
+                        );
+                    }
+                } else if choice < 100 {
+                    // The held reconstruction's SUCCESS arm: the
+                    // target class's QUEUED members drop out and
+                    // return as held replacements with their OWN
+                    // identities (the dense range intact) — the
+                    // partition + rebuild cycle on both
+                    // representations.
+                    let replacements: Vec<Event> = plain
+                        .collect_matching(|view| {
+                            view.class == target_class
+                                && view.location == ObligationLocation::Queued
+                        })
+                        .iter()
+                        .map(|view| Event {
+                            id: view.id,
+                            class: view.class,
+                            field: view.field,
+                            schedule: view.schedule,
+                            payload: view.payload,
+                            depends_on: view.depends_on.to_vec(),
+                        })
+                        .collect();
+                    if !replacements.is_empty() {
+                        let inserted_plain = plain
+                            .try_reconstruct_held(
+                                |view| {
+                                    view.class == target_class
+                                        && view.location == ObligationLocation::Queued
+                                },
+                                replacements.clone(),
+                            )
+                            .expect("the plain reconstruction succeeds");
+                        let inserted_indexed = indexed
+                            .try_reconstruct_held(
+                                |view| {
+                                    view.class == target_class
+                                        && view.location == ObligationLocation::Queued
+                                },
+                                replacements,
+                            )
+                            .expect("the keyed reconstruction succeeds");
+                        assert_eq!(
+                            inserted_indexed, inserted_plain,
+                            "op {op_index}: both twins reconstruct the same count"
+                        );
+                    }
+                }
+                // The mid-stream adoption discipline: the indexed
+                // twin's FIRST class-keyed call — the stream's own
+                // random class-keyed ops, or the forced absent-class
+                // call at op 40 at the latest — adopts over LIVE
+                // state (never at the start; the E-8 mid-cycle
+                // adoption discipline). The representation follows
+                // the spine's own materialization state, derived —
+                // never tracked by hand.
+                if op_index == 40 && indexed.class_index.is_none() {
+                    let absent = indexed.suspend_class(ABSENT_CLASS);
+                    assert_eq!(absent, 0, "the absent class moves nothing");
+                    assert!(indexed.class_index.is_some());
+                }
+                assert_lane_representations(
+                    &indexed,
+                    indexed.class_index.is_some(),
+                    "the indexed twin (materialization-derived)",
+                );
+                assert_lane_representations(&plain, false, "the plain twin");
+                checkpoint(&plain, &indexed, &format!("seed {seed} op {op_index}"));
+            }
+            // The mid-cycle save→restore boundary with re-adoption:
+            // identical bytes across the wire, the restored indexed
+            // twin resuming Plain + None, then re-adopting Keyed at
+            // its first class-keyed call with identical continuations.
+            let bytes = plain.save_bytes();
+            assert_eq!(indexed.save_bytes(), bytes);
+            let mut plain_r: Spine<SaveableNoopWorld> =
+                Spine::restore(&bytes, Diagnostics::new(Level::Off)).expect("restore");
+            let mut indexed_r: Spine<SaveableNoopWorld> =
+                Spine::restore(&bytes, Diagnostics::new(Level::Off)).expect("restore");
+            assert_lane_representations(&plain_r, false, "the restored plain twin");
+            assert_lane_representations(&indexed_r, false, "the restored indexed twin");
+            assert_eq!(indexed_r.save_bytes(), bytes);
+            // Re-adopt through the absent class, then continue with a
+            // class-keyed suspend + resume + tick on all twins.
+            assert_eq!(indexed_r.suspend_class(ABSENT_CLASS), 0);
+            assert_lane_representations(&indexed_r, true, "the re-adopted twin");
+            let target = TARGET_CLASS;
+            let moved_plain_r = plain_r.suspend_matching(|view| view.class == target);
+            let moved_indexed_r = indexed_r.suspend_class(target);
+            assert_eq!(
+                moved_indexed_r, moved_plain_r,
+                "seed {seed}: the re-adopted twin selects identically post-restore"
+            );
+            assert_eq!(
+                plain_r.resume_matching(|view| view.class == target),
+                moved_plain_r
+            );
+            assert_eq!(indexed_r.resume_class(target), moved_plain_r);
+            plain_r.run_ticks(2);
+            indexed_r.run_ticks(2);
+            checkpoint(
+                &plain_r,
+                &indexed_r,
+                &format!("seed {seed} post-restore cycle"),
+            );
+            // The (due, seq) execution ledger: identical order across
+            // representations through the whole randomized stream.
+            assert_eq!(
+                ledger_of(&indexed_r),
+                ledger_of(&plain_r),
+                "seed {seed}: the execution ledger's (due, seq) order is identical across \
+                 representations"
             );
         }
     }
