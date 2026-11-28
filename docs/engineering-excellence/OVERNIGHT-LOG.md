@@ -663,3 +663,5 @@ the default-cap headroom audited (21×/2×/341×, keep-all recommended); the
 composite per-tick ceiling verified empirically at the caps (94.8%); the
 declared-vs-registered gap bounded. No owner boundaries. Pins: main
 1709/1658. Run `46180765379` dispatched.
+
+**T08 matrix verified green:** run `46180765379` — all five jobs.
