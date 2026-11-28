@@ -651,3 +651,6 @@ The D-EE-11 approved dual-representation indexed lane: the std heap
 preserved (0.95× at the smallest per the owner's condition), 855× flat at
 100k, the oracle-proven sift, byte-identity, pins unmoved. Pins: main
 1705/1654.
+
+**T09 stage-2 verified green:** run `46175129550` at `d02118d` — all five
+jobs; the +3 pin arithmetic confirmed on all platforms.
