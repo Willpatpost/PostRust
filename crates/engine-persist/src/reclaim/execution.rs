@@ -186,21 +186,6 @@ pub fn survivor_objects(
     let mut skip_table: Option<crate::checkpoint::CheckpointMetadata> = None;
     for _ in 0..MAX_DESCENT {
         let record = medium.read_record(&current)?;
-        // (CA-17 stage 2, D-EE-11 item 3) THE CONFIRMED-LEDGER
-        // SURVIVOR EXPANSION: the cold membership evidence is never
-        // reclaimable. A record referencing a confirmed-ledger
-        // directory expands the WHOLE directory chain into the
-        // survivor set — the directory, every segment, and every
-        // previous generation's directory, followed by OBJECT
-        // identity (the chain survives record reclamation by
-        // construction) — regardless of whether the referencing
-        // record is itself a retiring unit (the ledger RECORDS may
-        // retire; the ledger OBJECTS never do). Without this, a
-        // reclaim whose range covers a rotation boundary would
-        // delete the only proof of membership for the evicted
-        // identities — the false-negative a re-submission would turn
-        // into a duplicate consequence.
-        expand_confirmed_ledger_survivors(medium, &record, &mut reachable)?;
         if !exclusion.contains(&current) {
             reachable.insert(current);
             for reference in &record.content_refs {
@@ -413,66 +398,6 @@ pub(super) fn verify_completion_begin_authority(
     {
         return Err(MediumError::Chain {
             rule: "reclamation-complete/begin-tier-insufficient",
-        });
-    }
-    Ok(())
-}
-
-/// (CA-17 stage 2, D-EE-11 item 3) The confirmed-ledger survivor
-/// expansion — one walked record's cold-evidence closure: when ANY of
-/// the record's content objects is a confirmed-ledger DIRECTORY (the
-/// recognition is BY CONTENT — the record builder hash-sorts the
-/// refs, so no position is meaning; a segment object carries the
-/// same domain with the segment discriminator and joins the survivor
-/// set directly), the directory object, EVERY segment it references,
-/// and every previous generation's directory (followed by object
-/// identity, hash-verified through the medium's own reads) join the
-/// survivor set. The hop bound is the established bounded-walk
-/// discipline; a directory chain that exceeds it fails closed (the
-/// retirement refuses), never silently truncates the membership
-/// evidence.
-fn expand_confirmed_ledger_survivors(
-    medium: &mut dyn CanonicalMedium,
-    record: &crate::record::RevisionRecord,
-    reachable: &mut std::collections::BTreeSet<Hash>,
-) -> Result<(), MediumError> {
-    const MAX_DIRECTORY_HOPS: u64 = 1 << 20;
-    for directory_object in &record.content_refs {
-        let bytes = medium.read_object(directory_object)?;
-        let is_ledger =
-            StoredObject::new(bytes.clone())?.domain() == crate::residency::CONFIRMED_LEDGER_DOMAIN;
-        if !is_ledger {
-            continue;
-        }
-        if !crate::residency::is_ledger_directory(&bytes) {
-            // A segment object referenced directly by the record:
-            // hash-verified by the read above, a survivor by itself.
-            reachable.insert(*directory_object);
-            continue;
-        }
-        let directory = crate::residency::ConfirmedLedgerDirectory::decode(&bytes)
-            .map_err(MediumError::Format)?;
-        reachable.insert(*directory_object);
-        let mut current = directory;
-        for _ in 0..MAX_DIRECTORY_HOPS {
-            for segment in &current.segments {
-                // The hash-verified read proves the segment exists at
-                // its identity before it joins the survivor set.
-                medium.read_object(&segment.hash)?;
-                reachable.insert(segment.hash);
-            }
-            match current.previous {
-                Some(previous) => {
-                    let bytes = medium.read_object(&previous)?;
-                    reachable.insert(previous);
-                    current = crate::residency::ConfirmedLedgerDirectory::decode(&bytes)
-                        .map_err(MediumError::Format)?;
-                }
-                None => return Ok(()),
-            }
-        }
-        return Err(MediumError::Chain {
-            rule: "reclaim-confirmed-ledger/directory-hop-bound",
         });
     }
     Ok(())

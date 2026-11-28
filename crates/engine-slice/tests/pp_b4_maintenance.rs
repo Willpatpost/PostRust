@@ -520,7 +520,7 @@ fn a_real_child_checkpoint_death_after_sk_recovers() {
 /// never moved — the distinguishing interleaving case), and a fresh
 /// capture at the SAME unchanged head publishes successfully.
 #[test]
-fn rotation_appending_only_the_confirmed_ledger_rejects_earlier_generation_captures() {
+fn rotation_without_head_advancement_rejects_earlier_generation_captures() {
     let dir = TestDir::new("generation-reject");
     let location = found_location(&dir, false);
     let mut session = orchestrated(&dir);
@@ -538,20 +538,15 @@ fn rotation_appending_only_the_confirmed_ledger_rejects_earlier_generation_captu
     ));
     // The pre-rotation capture (generation 0).
     let pre_rotation = session.capture_snapshot().unwrap();
+    let head_before = oracle_head_at(&location);
     // THE ROTATION (the maintenance lease): the flip increments the
-    // capture-validity generation; the canonical HEAD advances by
-    // EXACTLY the rotation-authored confirmed ledger (D-EE-11 item
-    // 3 — the CA-17 stage 2 design record's "hash-chained into the
-    // chain itself") and no other canonical record.
-    let rotation = session.rotate_journal().expect("the rotation completes");
-    let ledger_revision = rotation
-        .confirmed_ledger
-        .expect("the rotation authored its confirmed ledger")
-        .revision;
+    // capture-validity generation; the canonical HEAD is unchanged
+    // (the rotation appends nothing canonical).
+    session.rotate_journal().expect("the rotation completes");
     assert_eq!(
         oracle_head_at(&location),
-        ledger_revision,
-        "the rotation advanced the head by exactly its confirmed ledger"
+        head_before,
+        "the rotation advanced no canonical record"
     );
     // THE OLD-GENERATION CAPTURE: rejected by the generation check —
     // the CAS alone could NOT catch this (the parent still matches).
@@ -560,7 +555,7 @@ fn rotation_appending_only_the_confirmed_ledger_rejects_earlier_generation_captu
         SubmitRefusal::Stale
     );
     // THE FRESH-GENERATION CAPTURE: the state advances (a fresh
-    // content identity) and the capture at the ledger-topped head
+    // content identity) and the capture at the unchanged head
     // publishes successfully.
     session.tick(&near_presence()).unwrap();
     let handle = session
@@ -611,20 +606,16 @@ fn a_real_child_rotation_durability_failure_and_repair() {
             })) => {}
             other => panic!("the unresolved durability refuses the rotation: {other:?}"),
         }
-        // THE FAILED ROTATION'S CANONICAL FOOTPRINT: the confirmed
-        // ledger was appended BEFORE the flip (the authorship
-        // precedes the pointer flip by construction — an authorship
-        // failure leaves nothing flipped), so the head advanced by
-        // exactly that INERT ledger revision while the unresolved
-        // flip keeps the pre-rotation journal authoritative.
-        assert_ne!(
+        // THE FLIP COUNT ALREADY ADVANCED: the pre-flip capture is
+        // permanently rejected — the head is unchanged (the CAS would
+        // pass; the generation check must not).
+        assert_eq!(
             SessionStore::open(&location)
                 .unwrap()
                 .head()
                 .unwrap()
                 .unwrap(),
-            head_before,
-            "the inert confirmed ledger advanced the head"
+            head_before
         );
         assert_eq!(
             session.submit_publication(pre_flip).unwrap_err(),

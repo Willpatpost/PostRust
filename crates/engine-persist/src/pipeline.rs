@@ -135,37 +135,6 @@
 //! never silently accepted, and never auto-triggered (the rotation
 //! stays the explicit maintenance action under the single-writer
 //! discipline).
-//!
-//! **(CA-17 stage 2, D-EE-11 item 3) The historical-identity
-//! eviction and the cold path (T13+T14 coordinated):** the
-//! confirmed map's residency is bounded by UNRESOLVED OBLIGATIONS,
-//! never the lifetime consequence count. Each rotation authors a
-//! confirmed ledger onto the chain (the `residency` module's design
-//! record and mechanism — a per-generation delta of directory +
-//! sorted bounded segments naming what publication wrote: identity →
-//! producing transaction, effect commitment, confirming revision,
-//! epoch; a fixed-size cumulative membership sketch; the coverage
-//! detail deliberately stays in the batches, the chain's own
-//! per-key authority); the session walk stops batch collection at
-//! the newest reachable ledger (the founding arrives from the
-//! directory; the medium's own cold walk remains the ancestry
-//! verifier below); and the post-rotation sweep evicts every entry
-//! no unresolved obligation pins. The cold path
-//! ([`CommitPipeline::cold_confirmed`]) answers evicted identities
-//! on demand: a sketch negative is PROOF of absence (no false
-//! negatives exist — the bounded miss), a positive pays the exact
-//! segment lookup with the STRICT point verification (the named
-//! revision read back, its batch's claim matched exactly — a
-//! mismatch is [`PipelineError::ColdEvidenceMismatch`], never a
-//! false confirmation). The open/commit/rotation restage paths load
-//! every identity an unresolved obligation references BEFORE any
-//! view derivation — the duplicate-consequence defense. Chains with
-//! no ledger (every pre-eviction save) keep the complete map and
-//! the probe-descent cold path, byte-identical to before (the
-//! differential battery's no-ledger corpora). The reclaim-side
-//! coordination: the reclamation survivor closure expands ledger
-//! objects (directory → segments → previous chain) so reclamation
-//! never deletes the cold membership evidence.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -228,19 +197,6 @@ pub const MAX_BATCH_SPANS: u64 = 1 << 16;
 /// the intended first-game scale (the design supplies the mechanism,
 /// not the number — the P3 §6 unresolved-questions discipline).
 pub const SETTLED_COVERAGE_RETAINED: usize = 1 << 10;
-
-/// (CA-17 stage 2, D-EE-11 item 3) The documented restage-cache
-/// retention bound: the number of cold-restaged confirmed entries
-/// retained in the resident map beyond the unresolved-obligation
-/// pins (the tracked keys, the pending attempt, the shed grace) —
-/// the LRU window for repeated cold queries. The pins themselves
-/// are keyed by UNRESOLVED OBLIGATIONS, never lifetime count; this
-/// bound exists so a query-heavy session cannot grow the map
-/// without bound through restaging alone. **[ASSUMPTION:
-/// pod-measured, rig calibration pending]** — the same order as
-/// [`SETTLED_COVERAGE_RETAINED`]'s grace window, pending the
-/// owner-rig retention data point at the intended first-game scale.
-pub const CONFIRMED_RESTAGED_RETAINED: usize = 1 << 10;
 
 /// (P3-L6, A22-persist) The documented rotation-cadence threshold:
 /// the committed-transaction count at which a journal generation is
@@ -644,17 +600,6 @@ pub enum PipelineError {
     ConfirmedProvenanceMismatch {
         id: ConsequenceId,
     },
-    /// (CA-17 stage 2) The rotation-authored cold ledger's row
-    /// failed its STRICT point verification — the named confirming
-    /// revision is readable but does not claim the identity, or
-    /// claims it with a different producing transaction, effect
-    /// commitment, or epoch than the ledger row names. A
-    /// hand-crafted or damaged ledger can never fabricate a
-    /// confirmation; the restage fails closed, never a false T3.
-    ColdEvidenceMismatch {
-        id: ConsequenceId,
-        detail: String,
-    },
 }
 
 impl fmt::Display for PipelineError {
@@ -718,11 +663,6 @@ impl fmt::Display for PipelineError {
                 "the local attempt for consequence identity {id} conflicts with \
                  the canonical entry claiming it — exact provenance is required, \
                  a mismatch fails closed"
-            ),
-            PipelineError::ColdEvidenceMismatch { id, detail } => write!(
-                f,
-                "the cold ledger's row for consequence identity {id} failed its \
-                 point verification ({detail}) — never a false confirmation"
             ),
         }
     }
@@ -870,40 +810,6 @@ pub struct CommitVerifier<M: CanonicalMedium> {
     /// The chain-derived confirmed key set (the session's verified
     /// view — rebuilt at open, extended by the walks).
     confirmed: BTreeMap<ConsequenceId, ConfirmedEntry>,
-    /// (CA-17 stage 2) The cold-store boundary: the newest reachable
-    /// rotation-authored confirmed ledger, when one bounds the
-    /// chain. The open walk stops batch collection at this revision
-    /// (the founding arrives FROM the ledger's directory; the
-    /// medium's own cold walk remains the ancestry verifier below),
-    /// and the resident set's eviction eligibility is exactly this
-    /// coverage. `None` on a chain with no ledger — the
-    /// pre-eviction compatibility shape (the full walk, the complete
-    /// map, the probe-descent cold path).
-    cold_ledger: Option<crate::residency::ColdLedger>,
-    /// (CA-17 stage 2) The restage-origin discriminator: identities
-    /// whose entries were restored from the cold store (their
-    /// confirming revisions lie below the boundary — the authorship
-    /// delta excludes them, already covered) and the restage LRU's
-    /// membership.
-    restaged_ids: HashSet<ConsequenceId>,
-    /// (CA-17 stage 2) The restage LRU order (the insertion order;
-    /// the bound enforcement runs in the facade, where the
-    /// unresolved-obligation pins are visible).
-    restaged_order: VecDeque<ConsequenceId>,
-    /// (CA-17 stage 2) Cumulative restaged entries (observability).
-    restaged_total: u64,
-    /// (CA-17 stage 2) Cumulative evicted entries (observability).
-    evicted_total: u64,
-    /// (CA-17 stage 2) Cumulative cold lookups (the census's cold-miss
-    /// cost observability).
-    cold_lookups: u64,
-    /// (CA-17 stage 2) Cumulative cold misses — the sketch-negative
-    /// terminals (the bounded-miss row's numerator).
-    cold_misses: u64,
-    /// The founding record's identity (the ledger directory's
-    /// founding-consistency check; `None` until a founding record or
-    /// a ledger directory establishes it).
-    founding_id: Option<Hash>,
     /// (P3-L6) The shed-eligible queue: confirmed identities whose
     /// producing journal transactions settled (the actionable scan's
     /// settlement proof), in settlement order, bounded to
@@ -1050,47 +956,6 @@ pub struct RetentionStats {
     /// the generation's committed transactions; bounded
     /// generationally by the rotation.
     pub journal_residency_bytes: u64,
-    /// (CA-17 stage 2) Whether a rotation-authored confirmed ledger
-    /// bounds this store's resident set (the eviction regime's
-    /// observable: `false` on every pre-eviction save — the full
-    /// walk, the complete map).
-    pub cold_boundary: bool,
-    /// (CA-17 stage 2) The cold store's cumulative covered
-    /// identities (the newest ledger directory's count — the sketch's
-    /// load-factor input).
-    pub cold_ledger_cumulative: u64,
-    /// (CA-17 stage 2) The cold membership sketch's resident bits
-    /// (the FIXED budget — [`crate::residency::CONFIRMED_LEDGER_BLOOM_BITS`]
-    /// when a ledger bounds the store, zero otherwise). The one
-    /// history-scaled term the eviction deliberately retains: ~1.25
-    /// bytes per covered identity against the map's ~200.
-    pub cold_bloom_bits: u64,
-    /// (CA-17 stage 2) Whether the cold membership sketch is
-    /// saturated past its documented budget (under 4 bits per
-    /// covered identity — REPORTED, never silently accepted; a
-    /// saturated sketch costs segment reads, never correctness).
-    pub cold_bloom_saturated: bool,
-    /// (CA-17 stage 2) The restage cache's current population (the
-    /// LRU-bounded cold-restored entries beyond the
-    /// unresolved-obligation pins).
-    pub restaged_entries: u64,
-    /// (CA-17 stage 2) The restage cache's documented bound
-    /// ([`CONFIRMED_RESTAGED_RETAINED`]).
-    pub restaged_bound: u64,
-    /// (CA-17 stage 2) Cumulative cold-restored entries since open
-    /// (the restage path's work observability).
-    pub restaged_total: u64,
-    /// (CA-17 stage 2) Cumulative evicted confirmed entries since
-    /// open (the eviction sweep's and the restage bound's total).
-    pub evicted_confirmed_total: u64,
-    /// (CA-17 stage 2) Cumulative cold lookups since open (the
-    /// cold-miss cost row's denominator).
-    pub cold_lookups: u64,
-    /// (CA-17 stage 2) Cumulative cold misses — the sketch-negative
-    /// terminals — since open (the bounded-miss row's numerator: a
-    /// miss costs one head read and k hash checks, never a segment
-    /// read, never a descent).
-    pub cold_misses: u64,
 }
 
 impl RetentionStats {
@@ -1412,59 +1277,6 @@ impl CommitAuthority {
         std::mem::take(&mut self.newly_settled_keys)
     }
 
-    /// (CA-17 stage 2) The post-rotation tracked-key reseed — the
-    /// map rebuilt from the rotation's RETAINED transactions exactly
-    /// as a fresh open seeds it (the crossing's own post-flip reopen
-    /// is idempotent with this). The retired transactions' identities
-    /// leave the unresolved-obligation pin set here, making the
-    /// rotation's eviction sweep real for direct persist consumers
-    /// too. The phases reseed conservatively (`JournaledT1`); the
-    /// caller's post-sweep promotion restores the confirmed ones.
-    pub(crate) fn reseed_retained(&mut self, retained: &[crate::journal::CommittedTransaction]) {
-        let mut keys = BTreeMap::new();
-        for transaction in retained {
-            for envelope in &transaction.envelopes {
-                keys.insert(
-                    envelope.id,
-                    KeyStatus {
-                        phase: KeyPhase::JournaledT1,
-                        transaction: Some(transaction.id),
-                        revision: None,
-                    },
-                );
-            }
-        }
-        self.keys = keys;
-        // The reseeded journal view: the watermark restarts at zero
-        // (settlement is lazily re-proven by the first scan — the
-        // fresh-open discipline; the settled-bitmap and the pending
-        // drain reset with it).
-        self.settled_watermark = 0;
-        self.settled_above.clear();
-        self.newly_settled_keys.clear();
-    }
-
-    /// (CA-17 stage 2) The unsettled window's identities — the
-    /// actionable scan's own range (the watermark's suffix, skipping
-    /// the settled-bitmap's members): the commit path's pre-restage
-    /// set. Bounded by the watermark's own window discipline, never
-    /// the lifetime history.
-    pub(crate) fn unsettled_window_ids(&self) -> Vec<ConsequenceId> {
-        let mut ids = Vec::new();
-        for transaction in self
-            .journal
-            .transactions()
-            .iter()
-            .skip(self.settled_watermark)
-        {
-            if self.settled_above.contains(&transaction.id) {
-                continue;
-            }
-            ids.extend(transaction.envelopes.iter().map(|envelope| envelope.id));
-        }
-        ids
-    }
-
     /// The producing transactions' journal position ticks for one
     /// collected key set — everything the submission derives from the
     /// journal, frozen into the immutable request (a transaction's
@@ -1589,14 +1401,6 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
         let mut verifier = CommitVerifier {
             medium,
             confirmed: BTreeMap::new(),
-            cold_ledger: None,
-            restaged_ids: HashSet::new(),
-            restaged_order: VecDeque::new(),
-            restaged_total: 0,
-            evicted_total: 0,
-            cold_lookups: 0,
-            cold_misses: 0,
-            founding_id: None,
             shed_eligible: VecDeque::new(),
             shed_coverage: HashSet::new(),
             shed_coverage_total: 0,
@@ -1614,16 +1418,6 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// The retained unresolved canonical attempt's revision, if any.
     pub fn pending_revision(&self) -> Option<Hash> {
         self.pending.as_ref().map(|attempt| attempt.record.id())
-    }
-
-    /// (CA-17 stage 2) The retained attempt's attempted identities —
-    /// the unresolved obligations the retry and reconciliation paths
-    /// must hold resident.
-    pub(crate) fn pending_attempt_keys(&self) -> Vec<ConsequenceId> {
-        self.pending
-            .as_ref()
-            .map(|attempt| attempt.keys.keys().copied().collect())
-            .unwrap_or_default()
     }
 
     /// The trusted cursor (the last walk-processed revision — the
@@ -1732,23 +1526,7 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     }
 
     /// Whether the identity is individually validated inside the
-    /// verified canonical chain (the suppression authority) — the
-    /// RESIDENT form: the session's verified map.
-    ///
-    /// (CA-17 stage 2) Under a rotation-authored cold boundary the
-    /// resident map is keyed by UNRESOLVED OBLIGATIONS (the tracked
-    /// keys, the pending attempt, the shed grace, the restage LRU) —
-    /// never the lifetime count — so a `false` here is the
-    /// documented cold-refusal for evicted history, NOT an
-    /// authoritative absence: every identity an unresolved
-    /// obligation references is restaged BEFORE any view derivation
-    /// (the open restage, the commit pre-restage, the rotation
-    /// pre-restage — the duplicate-consequence defense), and the
-    /// authoritative chain-side answer for any identity is
-    /// [`Self::cold_confirmed`] (the sketch-negative fast path plus
-    /// the strictly point-verified restage). On a chain with no
-    /// ledger (every pre-eviction save) the map is complete and this
-    /// is the full authority, exactly as before.
+    /// verified canonical chain (the suppression authority).
     pub fn is_confirmed(&self, id: ConsequenceId) -> bool {
         self.confirmed.contains_key(&id)
     }
@@ -1791,28 +1569,8 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// accountability never depends on shed detail; the shed
     /// population is reported in [`CommitPipeline::retention_stats`],
     /// never silent.
-    ///
-    /// (CA-17 stage 2) THE RECOVERY RESTORE: under a cold boundary
-    /// the resident map holds only the unresolved obligations and
-    /// the above-boundary collection — but the recovery composition
-    /// consumes the FULL covered history (the lane-summary
-    /// composition gate reconstructs the summarized coverage below
-    /// the compaction boundary from this export). This export
-    /// therefore first RESTORES every covered identity from the cold
-    /// store — the rows grouped by confirming revision, each
-    /// revision read ONCE and its batches decoded ONCE (the
-    /// pre-eviction open's own cost shape, paid per recovery call,
-    /// never per session) — strictly point-verified, fail-closed on
-    /// any mismatch. The restored entries are restage-origin (the
-    /// next commit's bound sweep re-evicts them past the documented
-    /// LRU): the recovery session's transient is the honest cost the
-    /// recovery always paid, never a standing residency.
-    pub fn confirmed_evidence(
-        &mut self,
-    ) -> Result<BTreeMap<ConsequenceId, ConfirmedEvidence>, PipelineError> {
-        self.restore_covered_for_recovery()?;
-        Ok(self
-            .confirmed
+    pub fn confirmed_evidence(&self) -> BTreeMap<ConsequenceId, ConfirmedEvidence> {
+        self.confirmed
             .iter()
             .filter(|(id, _)| !self.shed_coverage.contains(id))
             .map(|(id, entry)| {
@@ -1825,336 +1583,34 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                     },
                 )
             })
-            .collect())
+            .collect()
     }
 
-    /// (CA-17 stage 2) THE RECOVERY RESTORE — every cold-covered
-    /// identity restored into the resident map with its FULL
-    /// batch-verified coverage, grouped by confirming revision (one
-    /// record read and one batch decode per revision — the
-    /// pre-eviction open's cost shape). A revision absent under a
-    /// sanctioned reclaim gap restores its membership with the
-    /// coverage REFUSED (the shed contract); any readable-but-
-    /// disagreeing evidence is the typed cold-evidence refusal.
-    pub(crate) fn restore_covered_for_recovery(&mut self) -> Result<(), PipelineError> {
-        if self.cold_ledger.is_none() {
-            return Ok(());
-        }
-        let rows =
-            crate::residency::collect_covered_rows(&mut self.medium, self.cold_ledger.as_ref())?;
-        // Group the not-yet-resident rows by confirming revision —
-        // the per-revision verification reads each record and batch
-        // exactly once.
-        let mut by_revision: BTreeMap<Hash, Vec<crate::residency::ConfirmedLedgerEntry>> =
-            BTreeMap::new();
-        for row in rows {
-            match self.confirmed.get(&row.id) {
-                // Already resident (the open restage or an
-                // above-boundary collection): the resident entry IS
-                // the answer for this identity.
-                Some(_) => continue,
-                None => {
-                    by_revision.entry(row.revision).or_default().push(row);
-                }
-            }
-        }
-        for (revision, rows) in by_revision {
-            match self.medium.read_record(&revision) {
-                Ok(record) => {
-                    if let Some(row) = rows.first()
-                        && row.epoch != record.epoch
-                    {
-                        return Err(PipelineError::ColdEvidenceMismatch {
-                            id: row.id,
-                            detail: "the named revision's epoch disagrees with the ledger row"
-                                .into(),
-                        });
-                    }
-                    // One decode pass over the revision's content
-                    // objects: the per-id claim index.
-                    let mut claims: BTreeMap<
-                        ConsequenceId,
-                        (TransactionId, Hash, Vec<ClassifiedSpan>),
-                    > = BTreeMap::new();
-                    for content in &record.content_refs {
-                        let bytes = self.medium.read_object(content)?;
-                        let batch =
-                            ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
-                        for entry in batch.entries {
-                            claims.insert(
-                                entry.id,
-                                (entry.transaction, entry.effect, entry.coverage),
-                            );
-                        }
-                    }
-                    for row in rows {
-                        let Some((transaction, effect, coverage)) = claims.remove(&row.id) else {
-                            return Err(PipelineError::ColdEvidenceMismatch {
-                                id: row.id,
-                                detail: "the named revision's batches do not claim the identity"
-                                    .into(),
-                            });
-                        };
-                        if transaction != row.transaction || effect != row.effect {
-                            return Err(PipelineError::ColdEvidenceMismatch {
-                                id: row.id,
-                                detail: "the named revision's batch claim disagrees with the \
-                                         ledger row"
-                                    .into(),
-                            });
-                        }
-                        self.confirmed.insert(
-                            row.id,
-                            ConfirmedEntry {
-                                coverage,
-                                transaction: row.transaction,
-                                effect: row.effect,
-                                revision: row.revision,
-                                epoch: row.epoch,
-                            },
-                        );
-                        if self.restaged_ids.insert(row.id) {
-                            self.restaged_total += 1;
-                        }
-                    }
-                }
-                // The sanctioned-gap policy (the restage
-                // verification's own): the membership stands on the
-                // chain-verified ledger, the coverage is refused.
-                Err(MediumError::MissingObject { .. }) => {
-                    for row in rows {
-                        self.confirmed.insert(
-                            row.id,
-                            ConfirmedEntry {
-                                coverage: Vec::new(),
-                                transaction: row.transaction,
-                                effect: row.effect,
-                                revision: row.revision,
-                                epoch: row.epoch,
-                            },
-                        );
-                        self.shed_coverage.insert(row.id);
-                        if self.restaged_ids.insert(row.id) {
-                            self.restaged_total += 1;
-                        }
-                    }
-                }
-                Err(other) => return Err(other.into()),
-            }
-        }
-        Ok(())
-    }
-
-    /// Every RESIDENT chain-confirmed identity (the session's map —
-    /// under a cold boundary, the unresolved obligations plus the
-    /// restage LRU; the authoritative chain-side answer per identity
-    /// is [`Self::cold_confirmed`]).
+    /// Every chain-confirmed identity.
     pub fn confirmed_keys(&self) -> Vec<ConsequenceId> {
         self.confirmed.keys().copied().collect()
     }
 
     /// (CA-17) The authenticated COLD membership/producer retrieval —
     /// the chain-side answer for one identity, derived WITHOUT the
-    /// in-memory confirmed map. Under the residency design's stage 2
-    /// (D-EE-11 item 3), this is the COLD PATH proper: when a
-    /// rotation-authored confirmed ledger bounds the store, the
-    /// answer comes from the resident claim or the ledger's
-    /// sketch-accelerated exact lookup with the STRICT point
-    /// verification (the entry's named confirming revision is read
-    /// back and its batch's claim must match — a mismatch is a typed
-    /// refusal, never a false confirmation; a sketch negative is
-    /// proof of absence); on a chain with NO ledger (every
-    /// pre-eviction save) this is the original full descent — the
-    /// compatibility path, byte-identical to before. The
+    /// in-memory confirmed map: the same gap-aware head-down
+    /// hash-verified walk [`CommitVerifier::walk_chain`] runs,
+    /// targeted at one `ConsequenceId`, with the same
     /// conflicting-reuse refusal (two chain revisions claiming the
-    /// identity, resident claim against ledger claim) fails closed
-    /// with the walk's own error shape. An identity whose producing
-    /// revision is absent under a sanctioned reclaim gap answers
-    /// with the chain-verified membership and the coverage REFUSED
-    /// (the shed's own contract shape — marked in the discriminator
-    /// so a span-bearing entry can never be misread as a movement).
+    /// identity fail closed, never guessed). Returns the entry a
+    /// FRESHLY OPENED pipeline's session walk would collect — the
+    /// eviction-boundary query surface: an identity whose coverage
+    /// detail was shed (or, under the residency design's future
+    /// eviction, whose entry left the hot map entirely) answers here
+    /// with its FULL chain-proven evidence, authenticated by the
+    /// medium's hash-verified reads. O(chain) per query — the honest
+    /// cold cost the residency design's measurement rows
+    /// characterize (see the `residency` module's design record).
     pub fn cold_confirmed(
         &mut self,
         id: ConsequenceId,
     ) -> Result<Option<ConfirmedEntry>, PipelineError> {
-        self.cold_lookups += 1;
-        let answer = crate::residency::cold_lookup(
-            &mut self.medium,
-            self.cold_ledger.as_ref(),
-            &self.confirmed,
-            &self.shed_coverage,
-            id,
-        )?;
-        match &answer {
-            None => self.cold_misses += 1,
-            Some(answer) => {
-                if !answer.coverage_from_batch && self.shed_coverage.insert(id) {
-                    self.shed_coverage_total += 1;
-                }
-            }
-        }
-        Ok(answer.map(|answer| answer.entry))
-    }
-
-    /// (CA-17 stage 2) Whether a rotation ledger bounds this store's
-    /// resident set (the eviction regime's observable).
-    pub(crate) fn cold_ledger(&self) -> Option<&crate::residency::ColdLedger> {
-        self.cold_ledger.as_ref()
-    }
-
-    /// (CA-17 stage 2) THE PRE-RESTAGE — one batched cold restage for
-    /// the requested identities missing from the resident map: the
-    /// directory chain walked once, one segment read per intersecting
-    /// range, every found row strictly point-verified. This is the
-    /// duplicate-consequence defense's loading step: the actionable
-    /// scan and the exact-provenance filters consult the RESIDENT map
-    /// (an immutable `ConfirmedView`), so every identity an
-    /// unresolved obligation references must be resident BEFORE the
-    /// view derivation — restaged once, then pinned by the obligation
-    /// until it settles.
-    pub(crate) fn restage_missing(
-        &mut self,
-        requested: &[ConsequenceId],
-    ) -> Result<(), PipelineError> {
-        if self.cold_ledger.is_none() {
-            // No ledger bounds the store: nothing was ever evicted —
-            // the resident map is already complete.
-            return Ok(());
-        }
-        let missing: Vec<ConsequenceId> = requested
-            .iter()
-            .copied()
-            .filter(|id| !self.confirmed.contains_key(id))
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        let restaged = crate::residency::restage_from_cold(
-            &mut self.medium,
-            self.cold_ledger.as_ref(),
-            &missing,
-        )?;
-        for row in restaged {
-            // The missing filter precedes this insert and nothing
-            // mutates the map in between; the defensive arm compares
-            // rather than overwrites (a divergent resident entry is a
-            // typed refusal, an identical one a no-op).
-            match self.confirmed.get(&row.id) {
-                Some(existing) => {
-                    if existing.revision != row.answer.entry.revision
-                        || existing.transaction != row.answer.entry.transaction
-                        || existing.effect != row.answer.entry.effect
-                    {
-                        return Err(PipelineError::ColdEvidenceMismatch {
-                            id: row.id,
-                            detail: "the restage raced a divergent resident entry".into(),
-                        });
-                    }
-                }
-                None => {
-                    self.confirmed.insert(row.id, row.answer.entry);
-                }
-            }
-            if !row.answer.coverage_from_batch {
-                self.shed_coverage.insert(row.id);
-            }
-            if self.restaged_ids.insert(row.id) {
-                self.restaged_order.push_back(row.id);
-                self.restaged_total += 1;
-            }
-        }
-        Ok(())
-    }
-
-    /// (CA-17 stage 2) THE RESTAGE-CACHE BOUND — the LRU enforcement
-    /// over the restaged entries beyond the unresolved-obligation
-    /// pins (the pins keep their residency by obligation; the bound
-    /// exists so query-heavy sessions cannot grow the map without
-    /// limit through restaging alone).
-    pub(crate) fn bound_restaged_cache(&mut self, pins: &HashSet<ConsequenceId>) {
-        while self.restaged_order.len() > CONFIRMED_RESTAGED_RETAINED {
-            let Some(oldest) = self.restaged_order.front().copied() else {
-                break;
-            };
-            if pins.contains(&oldest) {
-                // A pinned restaged entry is not LRU-managed: the pin
-                // owns its residency; the slot leaves the order.
-                self.restaged_order.pop_front();
-                self.restaged_ids.remove(&oldest);
-                continue;
-            }
-            self.restaged_order.pop_front();
-            self.restaged_ids.remove(&oldest);
-            self.confirmed.remove(&oldest);
-            self.shed_coverage.remove(&oldest);
-            self.evicted_total += 1;
-        }
-    }
-
-    /// (CA-17 stage 2) THE EVICTION SWEEP — after a rotation authored
-    /// its ledger (every resident entry is now covered by the
-    /// cumulative cold store), drop every entry no unresolved
-    /// obligation pins. The membership never disappears from the
-    /// system: the cold path answers it (the sketch proves absence
-    /// exactly; the exact lookup restages it on demand). Returns the
-    /// evicted count (the observability surface).
-    pub(crate) fn evict_ledger_covered(&mut self, pins: &HashSet<ConsequenceId>) -> u64 {
-        if self.cold_ledger.is_none() {
-            return 0;
-        }
-        let evictable: Vec<ConsequenceId> = self
-            .confirmed
-            .keys()
-            .filter(|id| !pins.contains(*id))
-            .copied()
-            .collect();
-        let evicted = evictable.len() as u64;
-        for id in evictable {
-            self.confirmed.remove(&id);
-            // The shed discriminator and the grace queue are moot for
-            // an evicted entry (the cold-refusal contract covers it);
-            // dropping them bounds those surfaces too.
-            self.shed_coverage.remove(&id);
-            self.shed_eligible.retain(|eligible| *eligible != id);
-            if self.restaged_ids.remove(&id) {
-                self.restaged_order.retain(|tracked| *tracked != id);
-            }
-        }
-        self.evicted_total += evicted;
-        evicted
-    }
-
-    /// (CA-17 stage 2) The rotation authorship's delta input — the
-    /// resident entries whose confirming revisions lie above the cold
-    /// boundary (the restage-origin rows are excluded: already
-    /// covered below), the exact identities this generation's ledger
-    /// must name.
-    pub(crate) fn ledger_delta(&self) -> BTreeMap<ConsequenceId, ConfirmedEntry> {
-        self.confirmed
-            .iter()
-            .filter(|(id, _)| !self.restaged_ids.contains(*id))
-            .map(|(id, entry)| (*id, entry.clone()))
-            .collect()
-    }
-
-    /// (CA-17 stage 2) The founding snapshot (the ledger directory's
-    /// authorship input — the walk-derived founding, `None` on an
-    /// unfounded medium).
-    pub(crate) fn founding_snapshot(&self) -> Option<(Hash, AuthorityMode, String)> {
-        match (self.founding_id, &self.founding) {
-            (Some(founding), Some((authority, campaign_id))) => {
-                Some((founding, *authority, campaign_id.clone()))
-            }
-            _ => None,
-        }
-    }
-
-    /// (CA-17 stage 2) The rotation driver's walk entry — absorbs the
-    /// freshly authored ledger revision (the boundary advances, the
-    /// founding consistency check runs, the sketch becomes the cold
-    /// state).
-    pub(crate) fn walk_chain_for_rotation(&mut self) -> Result<(), PipelineError> {
-        self.walk_chain()
+        crate::residency::probe_confirmed(&mut self.medium, id)
     }
 
     /// (CA-17) The confirmed map's estimated resident bytes — the
@@ -2627,66 +2083,6 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                     skip_table = Some((current, metadata));
                 }
             }
-            // (CA-17 stage 2) THE COLD-STORE BOUNDARY: a rotation
-            // ledger revision — the recognition is BY CONTENT, never
-            // by ref position (the record builder hash-sorts the
-            // content refs, so the directory may sit anywhere in the
-            // list; the segments carry the same domain with the
-            // segment discriminator). The directory object is read
-            // and strictly decoded (its founding snapshot must agree
-            // with the session's own founding, or establish it when
-            // the walk has not reached the root), the boundary and
-            // the fixed-size membership sketch become the verifier's
-            // cold state, and the descent STOPS: the batches below
-            // are the ledger's covered history, not this walk's
-            // collection.
-            let mut ledger_directory: Option<Hash> = None;
-            for object in &record.content_refs {
-                let class = self.classify_once(object, &mut classified)?;
-                if class.domain.as_deref() != Some(crate::residency::CONFIRMED_LEDGER_DOMAIN) {
-                    continue;
-                }
-                let bytes = self.read_verified(object)?;
-                if !crate::residency::is_ledger_directory(&bytes) {
-                    // A segment object: referenced by the ledger
-                    // revision, hash-verified by the classification —
-                    // never decoded here.
-                    continue;
-                }
-                ledger_directory = Some(*object);
-                let directory = crate::residency::ConfirmedLedgerDirectory::decode(&bytes)
-                    .map_err(PipelineError::Format)?;
-                match (&self.founding, self.founding_id) {
-                    (None, _) | (_, None) => {
-                        self.founding = Some((directory.authority, directory.campaign_id.clone()));
-                        self.founding_id = Some(directory.founding);
-                    }
-                    (Some((authority, campaign)), Some(founding_id)) => {
-                        if directory.authority != *authority
-                            || directory.campaign_id != *campaign
-                            || directory.founding != founding_id
-                        {
-                            return Err(PipelineError::Medium(MediumError::Chain {
-                                rule: "confirmed-ledger/founding-mismatch",
-                            }));
-                        }
-                    }
-                }
-                self.cold_ledger = Some(crate::residency::ColdLedger {
-                    boundary: current,
-                    directory_hash: *object,
-                    directory,
-                });
-            }
-            if ledger_directory.is_some() {
-                // The ledger revision itself joins the walked chain
-                // (its directory and segments are classified and
-                // hash-verified above like every referenced object);
-                // the descent STOPS here — nothing below the
-                // boundary is read or collected.
-                chain.push((cursor, record));
-                break;
-            }
             chain.push((cursor, record));
             match parent {
                 Some(parent) => match self.medium.read_record(&parent) {
@@ -2725,7 +2121,6 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
             } = &record.kind
             {
                 self.founding = Some((*authority, campaign_id.clone()));
-                self.founding_id = Some(id);
             }
             for content in &record.content_refs {
                 let class = self.classify_once(content, &mut classified)?;
@@ -2843,32 +2238,12 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// Opens the pipeline: the journal's committed transactions seed
     /// the per-key tracking (the T1 state is durable across sessions),
     /// then the session-open chain walk (O(chain), documented honestly
-    /// — never per tick; under a rotation ledger, bounded at the cold
-    /// boundary — the batch collection stops there, the founding
-    /// arrives from the ledger's directory, and the medium's own cold
-    /// walk remains the ancestry verifier below) collects every
-    /// chain-confirmed key from the `consequence-batch/1` objects,
-    /// promotes them, and establishes the founding authority.
-    ///
-    /// (CA-17 stage 2) THE OPEN RESTAGE: the tracked identities whose
-    /// entries lie below the cold boundary restage BEFORE the
-    /// promotion loop — the recovery composition's
-    /// `confirmed_evidence` export and the first actionable scan both
-    /// run over the resident map, so a retained transaction whose
-    /// confirming revision is old must be resident from the start
-    /// (bounded by the active journal's tracked set; the sketch makes
-    /// the never-confirmed majority one hash check each).
+    /// — never per tick) collects every chain-confirmed key from the
+    /// `consequence-batch/1` objects, promotes them, and establishes
+    /// the founding authority.
     pub fn open(medium: M, journal: T1Journal) -> Result<Self, PipelineError> {
         let mut authority = CommitAuthority::open(journal);
-        let mut verifier = CommitVerifier::open(medium)?;
-        let tracked: Vec<ConsequenceId> = authority.keys.keys().copied().collect();
-        verifier.restage_missing(&tracked)?;
-        let mut pins: HashSet<ConsequenceId> = tracked.into_iter().collect();
-        if let Some(attempt) = &verifier.pending {
-            pins.extend(attempt.keys.keys().copied());
-        }
-        pins.extend(verifier.shed_eligible.iter().copied());
-        verifier.bound_restaged_cache(&pins);
+        let verifier = CommitVerifier::open(medium)?;
         authority.promote_from(&verifier);
         Ok(CommitPipeline {
             authority,
@@ -2984,49 +2359,12 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
         if self.verifier.verified_head().is_none() {
             return Err(PipelineError::UnfoundedMedium);
         }
-        // (CA-17 stage 2) THE PRE-RESTAGE — the duplicate-consequence
-        // defense's loading step: the unsettled window's identities
-        // missing from the resident map restage from the cold store
-        // BEFORE the view derivation (the scan consults the resident
-        // map through the immutable `ConfirmedView`; an evicted
-        // identity referenced by an unresolved obligation must be
-        // resident first — restaged once here, then pinned by the
-        // obligation until it settles). On a chain with no ledger
-        // this is a no-op (nothing was ever evicted).
-        self.pre_restage_window()?;
         let keys = self.authority.collect_actionable(&self.verifier)?;
         if keys.is_empty() {
             return Ok(CommitOutcome::NothingPending);
         }
         let ticks = self.authority.transaction_ticks(&keys);
         self.verifier.submit(CommitRequest { keys, ticks })
-    }
-
-    /// (CA-17 stage 2) The unresolved-obligation pin set — every
-    /// identity the active journal tracks (the scan, the recovery
-    /// composition, and the promotions all run over it), the retained
-    /// pending attempt's keys, and the shed grace queue. The resident
-    /// map's eviction eligibility is exactly "not pinned": the map is
-    /// keyed by UNRESOLVED OBLIGATIONS, never lifetime count.
-    fn obligation_pins(&self) -> HashSet<ConsequenceId> {
-        let mut pins: HashSet<ConsequenceId> = self.authority.keys.keys().copied().collect();
-        if let Some(attempt) = &self.verifier.pending {
-            pins.extend(attempt.keys.keys().copied());
-        }
-        pins.extend(self.verifier.shed_eligible.iter().copied());
-        pins
-    }
-
-    /// (CA-17 stage 2) The commit path's pre-restage (the unsettled
-    /// window's missing identities) followed by the restage-cache
-    /// bound — one cold pass per commit, bounded by the watermark's
-    /// own window discipline.
-    fn pre_restage_window(&mut self) -> Result<(), PipelineError> {
-        let window = self.authority.unsettled_window_ids();
-        self.verifier.restage_missing(&window)?;
-        let pins = self.obligation_pins();
-        self.verifier.bound_restaged_cache(&pins);
-        Ok(())
     }
 
     /// Reconciles a retained unknown attempt under the medium's lock:
@@ -3040,10 +2378,6 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// succeeds, so a readback failure (worker death included) retains
     /// it, never a discarded unresolved obligation.
     pub fn reconcile_pending(&mut self) -> Result<ReconcileOutcome, PipelineError> {
-        // (CA-17 stage 2) The retained attempt's keys are unresolved
-        // obligations — restage them before the reconciliation's
-        // read-back (the cold path's resident view must hold them).
-        self.pre_restage_attempt()?;
         let before = self.verifier.completed_walks();
         let result = self.verifier.reconcile();
         if self.verifier.completed_walks() != before {
@@ -3070,102 +2404,12 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// write-at-uncertainty-or-acceptance) and is never overwritten
     /// back.
     pub fn retry_pending(&mut self) -> Result<CommitOutcome, PipelineError> {
-        // (CA-17 stage 2) The retained attempt's keys are unresolved
-        // obligations — restage them before the re-filter (the
-        // remaining-keys derivation consults the resident view; an
-        // evicted identity the attempt references must be resident,
-        // or the re-filter would re-submit a cold-confirmed key).
-        self.pre_restage_attempt()?;
         let before = self.verifier.completed_walks();
         let result = self.verifier.retry();
         if self.verifier.completed_walks() != before {
             self.authority.promote_from(&self.verifier);
         }
         result
-    }
-
-    /// (CA-17 stage 2) The retained attempt's keys restage (the
-    /// unresolved-obligation loading step for the retry and
-    /// reconciliation paths).
-    fn pre_restage_attempt(&mut self) -> Result<(), PipelineError> {
-        let attempt_keys = self.verifier.pending_attempt_keys();
-        self.verifier.restage_missing(&attempt_keys)?;
-        let pins = self.obligation_pins();
-        self.verifier.bound_restaged_cache(&pins);
-        Ok(())
-    }
-
-    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
-    /// Restages the active journal's tracked identities (the
-    /// classification's `is_confirmed` consultations run over the
-    /// resident map; a retained transaction whose confirming revision
-    /// is below the cold boundary must be resident first — the
-    /// conservative-retention alternative would stall compaction
-    /// forever).
-    pub(crate) fn restage_active_journal(&mut self) -> Result<(), PipelineError> {
-        let tracked: Vec<ConsequenceId> = self.authority.keys.keys().copied().collect();
-        self.verifier.restage_missing(&tracked)?;
-        let pins = self.obligation_pins();
-        self.verifier.bound_restaged_cache(&pins);
-        Ok(())
-    }
-
-    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
-    /// Absorbs the freshly authored ledger revision (the walk's
-    /// boundary advance).
-    pub(crate) fn walk_chain_for_rotation(&mut self) -> Result<(), PipelineError> {
-        self.verifier.walk_chain_for_rotation()
-    }
-
-    /// (CA-17 stage 2) The post-rotation pin reseed — the authority's
-    /// tracked-key map reseeded from the rotation's RETAINED
-    /// transactions (exactly the seeding a reopen performs; the
-    /// crossing's own reopen is idempotent with it). The rotation's
-    /// retired transactions leave the unresolved-obligation pin set
-    /// HERE, so the eviction sweep that follows is real for direct
-    /// persist consumers too — not only through the reopen. The
-    /// phases reseed conservatively (`JournaledT1`); the post-sweep
-    /// promotion restores the confirmed phases from the resident
-    /// view (the retained identities' entries stayed — pinned).
-    pub(crate) fn reseed_retained(&mut self, retained: &[crate::journal::CommittedTransaction]) {
-        self.authority.reseed_retained(retained);
-    }
-
-    /// (CA-17 stage 2) The post-rotation promotion — the tracked
-    /// keys' confirmed phases restored from the resident view (the
-    /// facade's own walk-closing promotion loop, run once over the
-    /// reseeded map).
-    pub(crate) fn promote_tracked(&mut self) {
-        self.authority.promote_from(&self.verifier);
-    }
-
-    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
-    /// THE EVICTION SWEEP after the rotation's ledger authorship:
-    /// drops every resident entry no unresolved obligation pins (the
-    /// cold store now covers them). Returns the evicted count.
-    pub(crate) fn evict_ledger_covered(&mut self) -> u64 {
-        let pins = self.obligation_pins();
-        self.verifier.evict_ledger_covered(&pins)
-    }
-
-    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
-    /// The authorship delta input (this generation's above-boundary
-    /// confirmations).
-    pub(crate) fn ledger_delta(&self) -> BTreeMap<ConsequenceId, ConfirmedEntry> {
-        self.verifier.ledger_delta()
-    }
-
-    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
-    /// The founding snapshot (the ledger directory's authorship
-    /// input).
-    pub(crate) fn founding_snapshot(&self) -> Option<(Hash, AuthorityMode, String)> {
-        self.verifier.founding_snapshot()
-    }
-
-    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
-    /// The current cold-store boundary, if any.
-    pub(crate) fn cold_ledger(&self) -> Option<&crate::residency::ColdLedger> {
-        self.verifier.cold_ledger()
     }
 
     /// One key's pipeline view.
@@ -3196,13 +2440,7 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// recovery interface's provenance input (the coverage, producing
     /// transaction, and effect commitment; a bare identity set cannot
     /// validate journal envelopes against the canonical entries).
-    /// Under a cold boundary this first RESTORES the full covered
-    /// history (see [`CommitVerifier::confirmed_evidence`] — the
-    /// recovery's documented one-shot cost, fail-closed on any cold
-    /// evidence damage).
-    pub fn confirmed_evidence(
-        &mut self,
-    ) -> Result<BTreeMap<ConsequenceId, ConfirmedEvidence>, PipelineError> {
+    pub fn confirmed_evidence(&self) -> BTreeMap<ConsequenceId, ConfirmedEvidence> {
         self.verifier.confirmed_evidence()
     }
 
@@ -3253,29 +2491,6 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
             staged_residency_bytes: self.authority.staged_residency_bytes(),
             pending_residency_bytes: self.verifier.pending_residency_bytes(),
             journal_residency_bytes: self.authority.journal().decoded_residency_bytes(),
-            cold_boundary: self.verifier.cold_ledger.is_some(),
-            cold_ledger_cumulative: self
-                .verifier
-                .cold_ledger
-                .as_ref()
-                .map(|ledger| ledger.directory.cumulative)
-                .unwrap_or(0),
-            cold_bloom_bits: if self.verifier.cold_ledger.is_some() {
-                crate::residency::CONFIRMED_LEDGER_BLOOM_BITS
-            } else {
-                0
-            },
-            cold_bloom_saturated: self
-                .verifier
-                .cold_ledger
-                .as_ref()
-                .is_some_and(|ledger| ledger.directory.sketch_saturated()),
-            restaged_entries: self.verifier.restaged_ids.len() as u64,
-            restaged_bound: CONFIRMED_RESTAGED_RETAINED as u64,
-            restaged_total: self.verifier.restaged_total,
-            evicted_confirmed_total: self.verifier.evicted_total,
-            cold_lookups: self.verifier.cold_lookups,
-            cold_misses: self.verifier.cold_misses,
         }
     }
 
@@ -5712,7 +4927,7 @@ mod tests {
         );
         // The export omits the shed detail, keeps the retained —
         // reported in the stats, never silent.
-        let evidence = pipeline.confirmed_evidence().unwrap();
+        let evidence = pipeline.confirmed_evidence();
         assert_eq!(evidence.len(), SETTLED_COVERAGE_RETAINED);
         assert!(!evidence.contains_key(&shed_id));
         assert!(evidence.contains_key(&retained_id));
@@ -5721,7 +4936,7 @@ mod tests {
         // fixture, for shed and retained identities alike (the
         // recovery composition's exact path).
         drop(pipeline);
-        let mut fresh = fresh_pipeline(&dir);
+        let fresh = fresh_pipeline(&dir);
         for (index, npc) in [
             (1u64, 1u64),
             (1, PER_TRANSACTION),
@@ -5736,7 +4951,7 @@ mod tests {
                 "the open walk re-derives the coverage exactly as before"
             );
         }
-        assert_eq!(fresh.confirmed_evidence().unwrap().len() as u64, TOTAL);
+        assert_eq!(fresh.confirmed_evidence().len() as u64, TOTAL);
         assert_eq!(fresh.retention_stats().shed_coverage_entries, 0);
     }
 

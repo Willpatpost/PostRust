@@ -383,7 +383,7 @@ fn marker_window_eliminated_w4() {
     // that anchor — never silently discarded on batch identity
     // alone); from the PUBLISHED anchor (the recovered state) the
     // chain tier suppresses.
-    let confirmed = pipeline.confirmed_evidence().unwrap();
+    let confirmed = pipeline.confirmed_evidence();
     let from_old = reconcile(&anchor, &scan, &confirmed).unwrap();
     assert_recovery_invariants(&from_old);
     assert!(from_old.report.applied.is_empty());
@@ -929,7 +929,7 @@ fn multi_crash_reconciliation_then_confirmation() {
         panic!("expected confirmation");
     };
     assert_eq!(confirmation.keys, vec![a, b]);
-    let confirmed = pipeline.confirmed_evidence().unwrap();
+    let confirmed = pipeline.confirmed_evidence();
     drop(pipeline);
     // Both tiers suppress after publication + confirmation.
     let scan = T1Journal::scan_file(dir.journal()).unwrap();
@@ -1189,14 +1189,14 @@ fn unknown_window_survives_restart_and_resolves_by_the_chain_walk() {
     }
     // The restart: the walk verifies the installed revision — the
     // keys are confirmed by the chain, not by the lost receipt.
-    let mut pipeline = fresh_pipeline(&dir);
+    let pipeline = fresh_pipeline(&dir);
     assert_eq!(
         pipeline.status(id).unwrap().phase,
         KeyPhase::InConfirmedChain
     );
     assert!(pipeline.is_confirmed(id));
     assert_eq!(pipeline.confirmed_coverage(id).unwrap().len(), 1);
-    let confirmed = pipeline.confirmed_evidence().unwrap();
+    let confirmed = pipeline.confirmed_evidence();
     assert!(confirmed.contains_key(&id));
     drop(pipeline);
     // Recovery against the confirmed set — the canonical-state
