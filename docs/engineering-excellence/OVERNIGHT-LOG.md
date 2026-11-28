@@ -665,3 +665,12 @@ declared-vs-registered gap bounded. No owner boundaries. Pins: main
 1709/1658. Run `46180765379` dispatched.
 
 **T08 matrix verified green:** run `46180765379` — all five jobs.
+
+## T13+T14 + the T10 design landed (`936df11`)
+
+The eviction (battery-first, the flat-working-set rows, five parked owner
+boundaries, the three forced slice adaptations ratified) + the cold path
+(point-verifying restage, the fault matrix) + the T10 design (the
+measure-first staged shape with the warrant gate). Pins: main 1725/1674,
+exclusion 134/135. Run `46183001860` dispatched. The Wave-2 remainder:
+T10 stage-1 matrix, T30, T37, T11 (last).
