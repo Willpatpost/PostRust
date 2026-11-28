@@ -201,10 +201,10 @@ pub use migrate::{
     cutover_seal_activate, migrate_local_to_sqlite,
 };
 pub use pipeline::{
-    AttemptedKey, BatchEntry, CONSEQUENCE_BATCH_DOMAIN, CaptureReceipt, CommitAuthority,
-    CommitOutcome, CommitPipeline, CommitRequest, CommitVerifier, ConfirmationLabel,
-    ConfirmationReceipt, ConfirmedEntry, ConfirmedView, ConsequenceBatch, KeyPhase, KeyStatus,
-    PipelineError, ReconcileOutcome,
+    AttemptedKey, BatchEntry, CONFIRMED_RESTAGED_RETAINED, CONSEQUENCE_BATCH_DOMAIN,
+    CaptureReceipt, CommitAuthority, CommitOutcome, CommitPipeline, CommitRequest, CommitVerifier,
+    ConfirmationLabel, ConfirmationReceipt, ConfirmedEntry, ConfirmedView, ConsequenceBatch,
+    KeyPhase, KeyStatus, PipelineError, ReconcileOutcome,
 };
 pub use range_completion::{
     MAX_RANGE_AGGREGATE_PARTITION, RANGE_COVERAGE_COMMITMENT_MAGIC,
@@ -237,6 +237,11 @@ pub use reclaim::{
     verify_v2_execution_readiness,
 };
 pub use record::{AuthorityMode, RECORD_DOMAIN, RECORD_VERSION, RecordKind, RevisionRecord};
+// (CA-17 stage 2, D-EE-11 item 3) The rotation-authored confirmed
+// ledger's public surface — the cold store's wire types, the
+// membership sketch, and the [ASSUMPTION] thresholds (the future
+// composition boundary's consumer surface; the batteries and the
+// maintenance tooling read them today).
 pub use recovery::{
     AppliedEffect, ConfirmedEvidence, RecoveredParticipant, RecoveryAnchor, RecoveryError,
     RecoveryOutcome, RecoveryReport, TransitionClassification, reconcile, reconcile_from_parts,
@@ -252,10 +257,17 @@ pub use recovery_discovery::{
     DiscoveredFamily, DiscoveredPayload, DiscoveredRecord, DiscoveryBoundary, DiscoveryError,
     DiscoveryLimits, MAX_DISCOVERY_RECORDS, RecoveryEvidenceDiscovery, discover_recovery_evidence,
 };
+pub use residency::{
+    CONFIRMED_LEDGER_BLOOM_BITS, CONFIRMED_LEDGER_BLOOM_HASHES, CONFIRMED_LEDGER_DOMAIN,
+    CONFIRMED_LEDGER_KEY_DOMAIN, CONFIRMED_LEDGER_SEGMENT_BYTES, CONFIRMED_LEDGER_VERSION,
+    ConfirmedBloom, ConfirmedLedgerDirectory, ConfirmedLedgerEntry, ConfirmedLedgerSegment,
+    ConfirmedLedgerSegmentRef, MAX_CONFIRMED_LEDGER_SEGMENTS, is_ledger_directory,
+};
 pub use rotation::{
-    GENERATIONS_IO_FAULT, JOURNAL_ACTIVE_SUFFIX, JournalRotation, POINTER_DIR_SYNC_FAULT,
-    PointerDurability, SessionRotationError, active_journal_path, read_journal_generations,
-    reestablish_pointer_durability, retire_journal_generations, rotate_session_journal,
+    ConfirmedLedgerPublication, GENERATIONS_IO_FAULT, JOURNAL_ACTIVE_SUFFIX, JournalRotation,
+    POINTER_DIR_SYNC_FAULT, PointerDurability, SessionRotationError, active_journal_path,
+    read_journal_generations, reestablish_pointer_durability, retire_journal_generations,
+    rotate_session_journal,
 };
 #[cfg(feature = "sqlite")]
 pub use sqlite::{
