@@ -654,3 +654,12 @@ preserved (0.95× at the smallest per the owner's condition), 855× flat at
 
 **T09 stage-2 verified green:** run `46175129550` at `d02118d` — all five
 jobs; the +3 pin arithmetic confirmed on all platforms.
+
+## The T08 measurement matrix landed (`f461f8c`) — B01/Q03's evidence discharged
+
+All four obligations measured on the pod: the 1.5× allowance confirmed
+(worst healthy ratio 1.00, ≥50% headroom, the assumption now MEASURED);
+the default-cap headroom audited (21×/2×/341×, keep-all recommended); the
+composite per-tick ceiling verified empirically at the caps (94.8%); the
+declared-vs-registered gap bounded. No owner boundaries. Pins: main
+1709/1658. Run `46180765379` dispatched.
