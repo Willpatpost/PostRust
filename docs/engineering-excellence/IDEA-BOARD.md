@@ -156,9 +156,31 @@ bars = owner rig, §1). Each entry names its natural landing surface as the reco
   `reports/review-g4-9034cd9.md`. (F-1 verified clean, F-3 LANDED by G8, F-2's
   revision-gated half shipped with G7 — §1 row 8 is what remains of F-2.)
 - **3.10 X3 remaining edge-as-state readers.** WHAT: the four demo files' readers still
-  deriving state from transient edge conditions — **assigned to this bonus wave's bc2
-  lane** (behavior-preserving, byte-identical outputs). POINTERS: register E2/E6;
-  `reports/review-x3-3223121.md`; the bc2 lane brief.
+  deriving state from transient edge conditions — **LANDED by this wave's bc2 lane**
+  (merged `0684942`: 7 readers migrated to the `window_minimized` carry; 4 documented
+  skips — the semantics X3 itself keeps edge-based, pinned by counted tests).
+  POINTERS: register E2/E6 + BONUS-WAVE; `reports/review-x3-3223121.md`;
+  `reports/bc2-b2f8661.md`.
+- **3.11 P5 publication per-segment `rows.clone()` before `canonical_bytes`.** WHAT:
+  bc5's F-3 (IMPROVABLE-PRICED, analysis-only): `author_confirmed_ledger` clones the
+  per-segment rows before canonical serialization — ~11.5 MB avoidable copy at the
+  100k-identity row (≈5-10% of the publication path at that scale). WHY: the copy is
+  pure serialization staging; the canonical stream could be emitted by walk. THE BAR:
+  the canonical byte stream byte-identical (the record identity is SHA-256 over it —
+  any divergence changes every downstream fingerprint); the idempotency twins + the
+  both-provider convergence witness green. POINTERS: `reports/bc5-optimality-review.md`
+  §3.2; register PERSIST-05.
+- **3.12 The F-1 combat twin (the alloc-pin discriminator).** WHAT: bc6 landed F-1's
+  static half (the movement tick's entire priced win — merged `8c19f01`); the combat
+  twin (`CombatantGrid::candidates`) is blocked BY DESIGN: engine-slice
+  `combat_adoption::fire_roster_fallback_arms` pins the combat grid arm's per-query
+  alloc count > 0 as its fallback-arm discriminator, and the path has no production
+  call site (the Q04 seam). IF a production combat-grid query path ever appears: apply
+  the same RefCell scratch discipline AND re-pin the adoption test's discriminator to a
+  non-alloc signal in the same change (a deliberate, documented pin movement — never a
+  silent weakening). THE BAR: candidate sequences byte-identical + the re-pinned
+  discriminator demand-equivalent. POINTERS: `reports/bc6-082b4e7.md` (the blocker
+  analysis); register SIM-08 + BONUS-WAVE.
 
 ## 4. Recorded limitations the campaign accepted (context, not promises)
 
