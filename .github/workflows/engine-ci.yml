@@ -2710,8 +2710,22 @@ jobs:
           # platform-uniform (manifest reads, parser refusals and
           # enum parity — no GPU, no cfg gates) — inference, to be
           # confirmed by this candidate's CI run.
-          expected=833
-          if [ "$(uname -s)" != "Linux" ]; then expected=833; fi
+          # X4 (project-review campaign, 2026-11-29): the E3+E12
+          # witnesses — MEASURED on the merged tree 519da67 (Linux,
+          # --locked --offline, this step's own awk, exit 0, zero
+          # failures, the raw log archived in the campaign logs
+          # dir): 833 -> 842 passed. Result lines 87 and ignored 66
+          # UNCHANGED — the +9 are LIB tests (E12 differential
+          # oracles at helper/driver/director level + cache/count
+          # contracts + the E3 series harness and budget-row
+          # discriminator; no new test binaries, no new ignores).
+          # The per-binary log diff vs the x6-tree heavy log proves
+          # this shard moved ONLY the lib count. Windows/non-Linux
+          # 842 = the same +9 platform-uniform (deterministic sim
+          # driving + synthetic instants — no cfg gates, no GPU) —
+          # inference, to be confirmed by this candidate's CI run.
+          expected=842
+          if [ "$(uname -s)" != "Linux" ]; then expected=842; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
