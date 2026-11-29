@@ -2836,8 +2836,21 @@ jobs:
           # surfaces). Windows/non-Linux 848 = the same +4
           # platform-uniform (pure CPU probes, no cfg gates) —
           # inference, to be confirmed by this candidate's CI run.
-          expected=848
-          if [ "$(uname -s)" != "Linux" ]; then expected=848; fi
+          # E8 (project-review campaign, 2026-11-29): the static-
+          # architecture battery — MEASURED on the merged tree
+          # 444d395 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 848 -> 852 passed (the NEW
+          # encounter_static_range binary: 4 tests + 1 #[ignore]d
+          # measurement leg; the per-binary log diff vs the
+          # g8s7-tree heavy log proves the shard moved ONLY that
+          # binary — the engine-slice lib stays 190). Windows/
+          # non-Linux 852 = the same +4 platform-uniform (pure CPU
+          # tests, the file-level presentation gate the shard
+          # always carries) — inference, to be confirmed by this
+          # candidate's CI run.
+          expected=852
+          if [ "$(uname -s)" != "Linux" ]; then expected=852; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
@@ -2867,7 +2880,8 @@ jobs:
           # exact head a2e6e86 — run 46125284171, both heavy jobs —
           # measured 720 / 60 / 72 IDENTICAL on ubuntu and windows).
           # G7 (2026-11-29): census_repack measurement leg +1 ignored (66 -> 67; MEASURED at 50c8fa3).
-          expected_ignored=67
+          # E8 (2026-11-29): encounter_static_range measurement leg +1 ignored (67 -> 68; MEASURED at 444d395).
+          expected_ignored=68
           # S3 corrective (AUDIT-4 finding, 2026-11-29): b662ad8 moved
           # the heavy passed literal 752 -> 758 but MISSED this
           # result-lines literal — its own message, comment, register
@@ -2921,7 +2935,12 @@ jobs:
           # MEASURED at the final combined tree 11366d1 — ALL
           # literals checked against the awk actuals: passed 848,
           # ignored 67, results 88).
-          expected_results=88
+          # E8 (project-review campaign, 2026-11-29): 88 -> 89 heavy
+          # result lines (the NEW encounter_static_range binary's
+          # line; MEASURED at the merged tree 444d395 — ALL
+          # literals checked against the awk actuals: passed 852,
+          # ignored 68, results 89).
+          expected_results=89
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
