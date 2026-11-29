@@ -12,12 +12,18 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use engine_core::{Encoder, LodLevel, PresenceSample, Spine};
+use engine_persist::reclaim::{
+    PlanPublicationOutcome, find_installed_journal_root_binding, founding_identity_medium,
+};
 use engine_persist::{
     AppendOutcome, CanonicalMedium, CommitOutcome, ConsequenceId, Hash, MediumError,
     RevisionRecord, SqliteMedium, StoredObject, T1Journal,
 };
-use engine_slice::backup::{BACKUP_MANIFEST_DOMAIN, BackupError, backup_campaign, verify_backup};
-use engine_slice::crossing::SessionCrossing;
+use engine_slice::backup::{
+    BACKUP_MANIFEST_DOMAIN, BackupError, backup_campaign, read_bound_provenance, restore_backup,
+    verify_backup,
+};
+use engine_slice::crossing::{SessionCrossing, TransitionError};
 use engine_slice::npc::{NpcConfig, NpcWorld, install_initial_schedules};
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::StoreLocation;
@@ -1028,6 +1034,487 @@ fn a_bound_sqlite_campaign_backs_up_verifies_and_restores_in_place() {
         "bound-unrotated-campaign",
     )
     .expect("the bound source campaign still recovers at its bound root");
+}
+
+/// The installed journal-root binding of a bound campaign's database
+/// (the provenance an isolated recovery expects): the chain-verified
+/// founding identity and the binding's identities.
+fn installed_binding(db: &std::path::Path) -> (Hash, Hash) {
+    let mut medium = SqliteMedium::open_read_only(db).unwrap();
+    let founding = founding_identity_medium(&mut medium).unwrap();
+    let (_id, binding) = find_installed_journal_root_binding(&mut medium, &founding)
+        .unwrap()
+        .expect("the bound campaign installed its journal-root binding");
+    (binding.founding, binding.root_id)
+}
+
+#[test]
+fn a_rotated_bound_sqlite_source_backs_up_its_selected_generation() {
+    // (PERSIST-02) THE ROTATED BOUND SOURCE: the capture must select
+    // the pointer's ACTIVE generation (never the retired legacy at
+    // the root), the manifest must record the selected generation
+    // and the retired generation as the recovery dependency, and the
+    // isolated scratch verification must recover the rotated pair
+    // (the copy has no pointer — the active resolution is the
+    // restored file itself, and the bound header carries the same
+    // founding and root identity the binding demands). The explicit
+    // restore then rebuilds the campaign IN PLACE at its logical
+    // bound root, and the ORDINARY recovery accepts it there.
+    let near = near_region_4();
+    let far = far_from_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("bound-rotated");
+    let mut crossing = SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.db()),
+        &dir.journal(),
+        "bound-rotated-campaign",
+    )
+    .expect("the bound bootstrap opens the fresh SQLite campaign");
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    // (The pp_b3 lifecycle discipline, compressed to the two
+    // classes the rotation must separate.) T1 — the far boundary's
+    // deactivation journaled, then CONFIRMED (C1), APPLIED (the near
+    // boundary's reactivation), and SUBSUMED below the checkpoint's
+    // verified lane boundary (SK+MK) — the confirmed-materialized
+    // class the rotation RETIRES. T2 — a second far boundary over
+    // the post-reactivation accrual, OUTSTANDING unconfirmed work
+    // the rotation must RETAIN. (With nothing retired the re-anchored
+    // survivor set is byte-identical to the legacy, and the
+    // never-the-stale pin needs the difference observable.)
+    durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+    let CommitOutcome::Confirmed(_) = crossing.commit_canonical().unwrap() else {
+        panic!("the first far boundary confirms");
+    };
+    durable_boundary(&mut crossing, &mut spine, &mut director, &near);
+    run(&mut spine, &mut director, &near, 100);
+    crossing
+        .publish_checkpoint(&mut spine, &mut director, 10)
+        .expect("the checkpoint publishes the lane-boundary anchor");
+    run(&mut spine, &mut director, &near, 5);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+    let rotation = crossing
+        .rotate_journal()
+        .expect("the bound rotation completes");
+    assert!(
+        !rotation.retained.is_empty(),
+        "the second far boundary's outstanding transaction survives the rotation"
+    );
+    assert!(
+        !rotation.retired.is_empty(),
+        "the confirmed-materialized first far boundary is retired (subsumed) — the active \
+         journal's bytes genuinely differ from the retired legacy"
+    );
+    drop(crossing);
+    // THE BACKUP of the rotated campaign.
+    let report = backup_campaign(&dir.db(), &dir.journal(), &dir.output())
+        .expect("the rotated bound campaign captures, binds, and verifies");
+    assert_eq!(report.summary.campaign_id, "bound-rotated-campaign");
+    // The captured journal IS the active generation (never the
+    // retired legacy at the root).
+    let captured = std::fs::read(dir.output().join("journal.t1")).unwrap();
+    assert_eq!(
+        captured,
+        std::fs::read(&rotation.new_path).unwrap(),
+        "the captured journal is the ACTIVE generation"
+    );
+    assert_ne!(
+        captured,
+        std::fs::read(dir.journal()).unwrap(),
+        "never the retired legacy journal at the root"
+    );
+    // THE VERSION-4 PROVENANCE: the selected generation is the
+    // pointer's name (not the root's legacy name), and the retired
+    // legacy appears as the recovery dependency — the prior owned
+    // generation that does NOT travel with the set.
+    let provenance = read_bound_provenance(&dir.output())
+        .expect("the bound set's manifest decodes")
+        .expect("the rotated bound set carries the bound provenance");
+    let (founding, root_id) = installed_binding(&dir.output().join("store.db"));
+    assert_eq!(provenance.founding, founding);
+    assert_eq!(provenance.root_id, root_id);
+    assert_eq!(
+        provenance.logical_root,
+        engine_persist::reclaim::JournalRootBinding::normalize_location(&dir.journal()),
+        "the logical bound root is the binding's own location"
+    );
+    assert_eq!(
+        provenance.selected_generation,
+        rotation
+            .new_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap(),
+        "the selected generation is the pointer's active name"
+    );
+    // The recorded recovery dependencies are EXACTLY the stale set
+    // the root's ownership record names at capture (the prior owned
+    // generations that do NOT travel with the set).
+    let mut stale = engine_persist::rotation::read_journal_generations(&dir.journal())
+        .unwrap()
+        .into_iter()
+        .filter(|name| {
+            Some(name.as_str()) != rotation.new_path.file_name().and_then(|name| name.to_str())
+        })
+        .collect::<Vec<_>>();
+    stale.sort();
+    assert_eq!(
+        provenance.dependency_generations, stale,
+        "the recovery dependencies are the root's stale owned generations"
+    );
+    assert!(
+        !provenance.dependency_generations.is_empty(),
+        "the rotated campaign owns at least one prior generation"
+    );
+    // The completed set re-verifies (the isolated scratch recovery
+    // over the rotated pair).
+    verify_backup(&dir.output()).expect("the rotated bound set re-verifies");
+    // THE EXPLICIT RESTORE IN PLACE: the disaster removes the whole
+    // campaign (database, journals, pointer, ownership record), and
+    // the set rebuilds it at the LOGICAL bound root — the one root
+    // the write-once binding authorizes.
+    for entry in std::fs::read_dir(dir.0.clone()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    restore_backup(&dir.output(), &dir.db(), &dir.journal())
+        .expect("the rotated bound set restores to its logical bound root");
+    // The ORDINARY recovery accepts the restored campaign at the
+    // bound root (the binding's location is the root — no resolver
+    // needed for the authorized destination), and the retained
+    // outstanding work is there to confirm.
+    let (_spine, _director, mut crossing) = SessionCrossing::recover_at(
+        &StoreLocation::Database(dir.db()),
+        &dir.journal(),
+        "bound-rotated-campaign",
+    )
+    .expect("the restored rotated campaign recovers at its bound root");
+    let CommitOutcome::Confirmed(receipt) = crossing.commit_canonical().unwrap() else {
+        panic!("the re-drive over the restored rotated pair confirms");
+    };
+    assert!(
+        !receipt.keys.is_empty(),
+        "the rotation's retained outstanding work re-drives over the restored pair"
+    );
+}
+
+#[test]
+fn a_bound_set_refuses_foreign_roots_in_recovery_and_restore() {
+    // (PERSIST-02) THE FOREIGN-ROOT REJECTION — both guards the
+    // audit demands preserved, plus the typed BEFORE-any-output
+    // refusal for the unsupported capability:
+    // (a) `restore_backup` refuses a bound set whose destination
+    //     root is not the logical bound root, and creates NOTHING;
+    // (b) the ORDINARY `recover_at` refuses a relocated bound pair
+    //     (the location-mismatch guard, unchanged);
+    // (c) the ISOLATED resolver recovers the relocated copy when —
+    //     and only when — the expected provenance matches the copy's
+    //     installed binding;
+    // (d) a legacy (version-3) manifest over a bound database is an
+    //     incoherent mixed-time pairing (the binding-state
+    //     cross-check).
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("bound-foreign-root");
+    let mut crossing = SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.db()),
+        &dir.journal(),
+        "bound-foreign-campaign",
+    )
+    .expect("the bound bootstrap opens the fresh SQLite campaign");
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    let report = backup_campaign(&dir.db(), &dir.journal(), &dir.output())
+        .expect("the bound campaign backs up");
+    let provenance = read_bound_provenance(&dir.output())
+        .unwrap()
+        .expect("the bound provenance");
+    // (a) THE TYPED RESTORE REFUSAL, BEFORE ANY OUTPUT: a foreign
+    // destination root is the unsupported relocation-rebind.
+    let foreign = dir.0.join("foreign-restore");
+    std::fs::create_dir(&foreign).unwrap();
+    let refusal = restore_backup(
+        &dir.output(),
+        &foreign.join("store.db"),
+        &foreign.join("journal.t1"),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(refusal, BackupError::Unsupported { .. }),
+        "the foreign-root restore refuses typed: {refusal:?}"
+    );
+    assert!(
+        foreign.read_dir().unwrap().next().is_none(),
+        "the refusal created NO output — the foreign destination is empty"
+    );
+    // (b) THE ORDINARY RECOVERY'S GUARD: the pair relocated by hand
+    //     (the pre-PERSIST-02 operator move) refuses at the
+    //     location mismatch — the guard the audit demands preserved.
+    let relocated = dir.0.join("relocated");
+    std::fs::create_dir(&relocated).unwrap();
+    std::fs::copy(dir.output().join("store.db"), relocated.join("store.db")).unwrap();
+    std::fs::copy(
+        dir.output().join("journal.t1"),
+        relocated.join("journal.t1"),
+    )
+    .unwrap();
+    let refusal = match SessionCrossing::recover_at(
+        &StoreLocation::Database(relocated.join("store.db")),
+        &relocated.join("journal.t1"),
+        "bound-foreign-campaign",
+    ) {
+        Err(refusal) => refusal,
+        Ok(_) => panic!("the ordinary recovery must refuse the relocated bound pair"),
+    };
+    assert!(
+        matches!(
+            &refusal,
+            TransitionError::InstallIncompatible {
+                detail: "journal-root/location-mismatch",
+                ..
+            }
+        ),
+        "the ordinary recovery refuses the relocated bound pair: {refusal:?}"
+    );
+    // (c) THE ISOLATED RESOLVER: the SAME relocated copy recovers
+    //     with the matching provenance, and refuses with a foreign
+    //     one — the provenance gate is the resolver's entire
+    //     authorization.
+    let (_spine, _director, _crossing) = SessionCrossing::recover_at_isolated(
+        &StoreLocation::Database(relocated.join("store.db")),
+        &relocated.join("journal.t1"),
+        "bound-foreign-campaign",
+        &provenance.founding,
+        &provenance.root_id,
+    )
+    .expect("the isolated resolver recovers the relocated copy at the matching provenance");
+    let wrong = Hash::from_bytes(&[7u8; 32]).unwrap();
+    let refusal = match SessionCrossing::recover_at_isolated(
+        &StoreLocation::Database(relocated.join("store.db")),
+        &relocated.join("journal.t1"),
+        "bound-foreign-campaign",
+        &wrong,
+        &provenance.root_id,
+    ) {
+        Err(refusal) => refusal,
+        Ok(_) => panic!("the isolated resolver must refuse a foreign provenance"),
+    };
+    assert!(
+        matches!(
+            &refusal,
+            TransitionError::InstallIncompatible {
+                detail: "journal-root/isolated-provenance-mismatch",
+                ..
+            }
+        ),
+        "the isolated resolver refuses a foreign provenance: {refusal:?}"
+    );
+    // (d) THE MIXED-TIME v3 MANIFEST over the bound database: the
+    //     binding-state cross-check refuses it as incoherent (no
+    //     legitimate such set exists — the pre-PERSIST-02 tool
+    //     always refused a bound capture at the legacy scanner).
+    let journal_len = std::fs::metadata(dir.output().join("journal.t1"))
+        .unwrap()
+        .len();
+    let (founding, root_id) = installed_binding(&dir.output().join("store.db"));
+    let last_tx = engine_persist::journal::scan_bound_file(
+        dir.output().join("journal.t1"),
+        &founding,
+        &root_id,
+    )
+    .unwrap()
+    .committed
+    .last()
+    .map(|transaction| transaction.id.0)
+    .unwrap_or_else(|| Hash::from_bytes(&[0u8; 32]).unwrap());
+    let report_summary = report.summary.clone();
+    let mut enc = Encoder::new();
+    enc.write_str(BACKUP_MANIFEST_DOMAIN);
+    enc.write_u32(3);
+    enc.write_bytes(report_summary.head.as_bytes());
+    enc.write_bytes(report.journal_sha256.as_bytes());
+    enc.write_u64(report_summary.records);
+    enc.write_str("bound-foreign-campaign");
+    enc.write_bytes(last_tx.as_bytes());
+    enc.write_u64(journal_len);
+    enc.write_str("/the/source/journal.t1");
+    enc.write_u64(1);
+    enc.write_u32(1);
+    enc.write_u32(1);
+    enc.write_u32(1);
+    std::fs::write(dir.output().join("MANIFEST"), enc.into_bytes()).unwrap();
+    let refusal = verify_backup(&dir.output()).unwrap_err();
+    assert!(
+        matches!(refusal, BackupError::Incoherent { .. }),
+        "the v3 manifest over the bound database refuses: {refusal:?}"
+    );
+}
+
+#[test]
+fn a_restored_bound_campaign_continues_like_a_clean_twin() {
+    // (PERSIST-02) THE CLEAN-TWIN COMPARISON the audit's acceptance
+    // demands: a bound campaign backed up, destroyed, restored in
+    // place, and CONTINUED (replay, confirmation, checkpoint, and
+    // the maintenance plan publication) matches a clean twin —
+    // identical work, never backed up — on every surface a bound
+    // campaign's identity makes comparable. (The chain head is NOT
+    // comparable by design: the journal-root binding's absolute
+    // location descriptor — this very finding's subject — makes the
+    // two campaigns' binding records, root IDs, and record
+    // identities differ between directories; see the comparison
+    // block below.)
+    let near = near_region_4();
+    let far = far_from_region_4();
+    // The pre-backup arc, identical for both campaigns.
+    let build = |dir: &TestDir, campaign: &str| -> (Spine<NpcWorld>, RegionDirector) {
+        let (mut spine, mut director) = scenario_pair(150, &near);
+        let mut crossing = SessionCrossing::open_bound_bootstrap(
+            &StoreLocation::Database(dir.db()),
+            &dir.journal(),
+            campaign,
+        )
+        .unwrap();
+        run(&mut spine, &mut director, &near, 100);
+        crossing.publish_snapshot(&spine, &director).unwrap();
+        durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+        durable_boundary(&mut crossing, &mut spine, &mut director, &near);
+        run(&mut spine, &mut director, &near, 100);
+        crossing.publish_snapshot(&spine, &director).unwrap();
+        let CommitOutcome::Confirmed(_) = crossing.commit_canonical().unwrap() else {
+            panic!("the campaign confirms before the close");
+        };
+        crossing.checkpoint().unwrap();
+        (spine, director)
+    };
+    // The continuation arc, identical for both campaigns: recover
+    // (the ordinary bound recovery at the root), replay the far
+    // boundary (new deactivations), confirm, checkpoint, and publish
+    // the maintenance reclamation plan. The recovered spine and
+    // director REPLACE the passed-in pair — the continuation runs
+    // on the state the recovery reconstructed, exactly as a
+    // restart's would.
+    let continue_campaign = |dir: &TestDir,
+                             campaign: &str,
+                             spine: &mut Spine<NpcWorld>,
+                             director: &mut RegionDirector|
+     -> (engine_persist::ChainSummary, Hash) {
+        let (spine_rec, director_rec, mut crossing) = SessionCrossing::recover_at(
+            &StoreLocation::Database(dir.db()),
+            &dir.journal(),
+            campaign,
+        )
+        .unwrap();
+        *spine = spine_rec;
+        *director = director_rec;
+        run(spine, director, &near, 50);
+        crossing.publish_snapshot(spine, director).unwrap();
+        durable_boundary(&mut crossing, spine, director, &far);
+        let CommitOutcome::Confirmed(_) = crossing.commit_canonical().unwrap() else {
+            panic!("the continuation confirms");
+        };
+        crossing.checkpoint().unwrap();
+        let checkpoint = crossing
+            .publish_checkpoint(spine, director, 10)
+            .expect("the maintenance checkpoint publishes");
+        let (plan_id, outcome) = crossing
+            .publish_reclamation_plan_bound(&checkpoint.mk, 1024, 200)
+            .expect("the maintenance plan publishes");
+        assert!(
+            matches!(&outcome, PlanPublicationOutcome::Accepted { id } if *id == plan_id),
+            "the plan is accepted: {outcome:?}"
+        );
+        drop(crossing);
+        let summary = SqliteMedium::open_read_only(dir.db())
+            .unwrap()
+            .validate()
+            .unwrap();
+        let (founding, root_id) = installed_binding(&dir.db());
+        let last_tx = engine_persist::journal::scan_bound_file(dir.journal(), &founding, &root_id)
+            .unwrap()
+            .committed
+            .last()
+            .map(|transaction| transaction.id.0)
+            .unwrap_or_else(|| Hash::from_bytes(&[0u8; 32]).unwrap());
+        (summary, last_tx)
+    };
+    // THE TWIN: the clean campaign, never backed up.
+    let twin = TestDir::new("bound-twin-clean");
+    let (mut spine_t, mut director_t) = build(&twin, "bound-twin-campaign");
+    let twin_build_summary = SqliteMedium::open_read_only(twin.db())
+        .unwrap()
+        .validate()
+        .unwrap();
+    let (twin_summary, twin_last_tx) =
+        continue_campaign(&twin, "bound-twin-campaign", &mut spine_t, &mut director_t);
+    // THE RESTORED CAMPAIGN: identical work, then the disaster (the
+    // whole campaign removed) and the in-place restore.
+    let restored = TestDir::new("bound-twin-restored");
+    let (mut spine_r, mut director_r) = build(&restored, "bound-twin-campaign");
+    let restored_build_summary = SqliteMedium::open_read_only(restored.db())
+        .unwrap()
+        .validate()
+        .unwrap();
+    assert_eq!(
+        twin_build_summary.records, restored_build_summary.records,
+        "the two builds hold the same record count before the divergence surface below"
+    );
+    backup_campaign(&restored.db(), &restored.journal(), &restored.output())
+        .expect("the bound twin backs up and verifies");
+    for entry in std::fs::read_dir(restored.0.clone()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    restore_backup(&restored.output(), &restored.db(), &restored.journal())
+        .expect("the bound twin restores in place at its logical bound root");
+    let (restored_summary, restored_last_tx) = continue_campaign(
+        &restored,
+        "bound-twin-campaign",
+        &mut spine_r,
+        &mut director_r,
+    );
+    // THE COMPARISON — against the clean twin, on the surfaces a
+    // bound campaign's identity makes COMPARABLE. The chain HEAD is
+    // deliberately not one of them: the write-once journal-root
+    // binding's location descriptor is the campaign's absolute root
+    // path (PERSIST-02's own subject), so the twin's binding record
+    // — and every record id descends from it — differs BY DESIGN
+    // between two directories; head equality is impossible for
+    // bound twins and its absence is not restore infidelity. The
+    // location-independent surfaces all must agree: the structural
+    // chain shape (records, height), the journal's replay frontier
+    // (the last committed transaction — a content-derived identity),
+    // the recovered world's milestones, the director's levels, and
+    // the maintenance plan's publication.
+    assert_eq!(
+        restored_summary.records, twin_summary.records,
+        "the restored campaign's record count is the clean twin's"
+    );
+    assert_eq!(
+        restored_summary.height, twin_summary.height,
+        "the restored campaign's chain height is the clean twin's"
+    );
+    assert_eq!(
+        restored_last_tx, twin_last_tx,
+        "the restored campaign's journal frontier is the clean twin's \
+         (the content-derived transaction identity, location-independent)"
+    );
+    assert_eq!(
+        spine_r.world().milestones(),
+        spine_t.world().milestones(),
+        "the restored world's milestones are the clean twin's"
+    );
+    assert_eq!(
+        director_r.levels(),
+        director_t.levels(),
+        "the restored director's levels are the clean twin's"
+    );
 }
 
 #[test]

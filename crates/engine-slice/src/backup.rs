@@ -79,6 +79,50 @@
 //! * **Online (concurrent-writer) backup is deferred** (the
 //!   ratified §6.2 scope): this tool is offline-only — it refuses
 //!   concurrent activity, it never captures through it.
+//! * **(PERSIST-02) Bound campaigns back up through their own
+//!   identities**: a campaign whose database carries the canonical
+//!   journal-root binding (the V2-W F4 write-once binding — the
+//!   `open_bound_bootstrap` lineage) has a journal with the
+//!   versioned BOUND header, which the legacy scanner refuses. The
+//!   capture DETECTS the binding in the captured database (the
+//!   chain-verified founding identity plus the installed binding),
+//!   scans the captured journal through the identity-checked bound
+//!   scanner (`scan_bound_file` — a legacy, foreign, or corrupt
+//!   header refuses), and binds the set's provenance in a
+//!   VERSION-4 manifest: the founding hash, the stable root
+//!   identity, the LOGICAL BOUND ROOT (the binding's normalized
+//!   absolute location — the one root ordinary recovery accepts),
+//!   the SELECTED GENERATION (the active journal file actually
+//!   captured), and the RECOVERY DEPENDENCIES (the prior owned
+//!   generation names present at the root at capture). A legacy
+//!   (unbound) campaign keeps the version-3 manifest byte-for-byte.
+//!   The mandatory scratch verification recovers the bound pair
+//!   through the ISOLATED RESOLVER
+//!   ([`SessionCrossing::recover_at_isolated`]): the copy's
+//!   installed binding must equal the manifest's provenance, the
+//!   location equality is suspended for that recovery only, and the
+//!   binding is NEVER rewritten (an ordinary recovery at the
+//!   scratch path still refuses — the foreign-root guard is
+//!   preserved). The explicit restore ([`restore_backup`])
+//!   validates the set first and refuses a bound set whose
+//!   destination root is not the logical bound root — typed, BEFORE
+//!   creating any output: relocating a bound campaign to a new
+//!   authoritative root is a REBIND the write-once binding contract
+//!   does not support, and it is never silently approximated.
+//! * **(PERSIST-02) The portable-set generation policy — prior
+//!   owned generations do NOT travel with the set**: the capture
+//!   copies exactly ONE journal file, the selected generation (the
+//!   active journal the pointer resolves); the stale generations a
+//!   rotation retired stay at the source root. The manifest records
+//!   their names as the recovery dependencies so an operator knows
+//!   what a later reclamation may name: a reclamation plan
+//!   published before the capture whose obligations reference those
+//!   generations fails closed at a restored copy (the bound
+//!   collector's missing-generation refusal — verified evidence,
+//!   never a guess). Recovery itself needs only the selected
+//!   generation (the rotation re-anchors the survivors into it),
+//!   which every bound backup proves through the isolated scratch
+//!   restoration before the set is called usable.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -95,11 +139,18 @@ use crate::store::StoreLocation;
 
 /// The manifest's wire domain (versioned, self-describing).
 pub const BACKUP_MANIFEST_DOMAIN: &str = "sektor7/engine-slice/backup-manifest/1";
-/// The manifest's wire version. **v3** (the final review's contract
-/// completion) adds the source-journal identity and the capture
-/// timestamp to the v2 binding set; a version-2 manifest is REFUSED
-/// by the version check — never silently reinterpreted.
+/// The manifest's wire version for LEGACY (unbound) campaigns —
+/// byte-identical to the pre-PERSIST-02 output: a legacy capture's
+/// manifest is unchanged, and a version-3 manifest is still decoded
+/// as the legacy shape (never silently reinterpreted as bound).
 const BACKUP_MANIFEST_VERSION: u32 = 3;
+/// (PERSIST-02) The manifest's wire version for BOUND campaigns: the
+/// v3 field set plus the bound-provenance section (the founding
+/// hash, the stable root identity, the logical bound root, the
+/// selected generation, and the recovery dependencies). A version-4
+/// manifest exists only for a bound set — the decode requires the
+/// section — and a bound capture never writes a v3.
+const BOUND_MANIFEST_VERSION: u32 = 4;
 const MANIFEST_FILE: &str = "MANIFEST";
 const MANIFEST_TMP: &str = "MANIFEST.tmp";
 const BACKUP_DB: &str = "store.db";
@@ -109,6 +160,14 @@ const BACKUP_JOURNAL: &str = "journal.t1";
 const MAX_CAMPAIGN_ID: u64 = 1024;
 /// The source-journal identity's wire bound (a path; generous).
 const MAX_SOURCE_JOURNAL: u64 = 4096;
+/// (PERSIST-02) The bound-provenance location and generation-name
+/// wire bounds (paths and rotation-generation names; generous
+/// beside the rotation's own 255-byte name bound).
+const MAX_BOUND_LOCATION: u64 = 4096;
+const MAX_GENERATION_NAME: u64 = 256;
+/// (PERSIST-02) The recovery-dependency list's wire bound (the
+/// rotation's own ownership record is bounded at 2^16 names).
+const MAX_DEPENDENCY_GENERATIONS: u64 = 1 << 16;
 /// The none-sentinel for the last-committed-transaction binding (a
 /// journal with no committed transactions): no real content hashes
 /// to the zero digest.
@@ -137,6 +196,16 @@ pub enum BackupError {
     /// manifest's binding (a tampered file, or a mixed-time pairing
     /// of one backup's database with another's journal).
     Incoherent { detail: String },
+    /// (PERSIST-02) A capability the backup tool does not support is
+    /// requested — refused TYPED, and BEFORE any output is created
+    /// (never a partial artifact that misrepresents what happened).
+    /// The named case: restoring a BOUND set to a destination root
+    /// other than its logical bound root — a relocation is a REBIND
+    /// the write-once journal-root binding contract does not
+    /// support (the isolated resolver exists for verification and
+    /// read/replay of a copy, never for installing a new
+    /// authoritative root).
+    Unsupported { detail: String },
     /// The scratch restoration did not recover through the real B4
     /// machinery — the set is not usable, whatever its bindings say.
     Verification { detail: String },
@@ -180,6 +249,13 @@ impl std::fmt::Display for BackupError {
             }
             BackupError::Incoherent { detail } => {
                 write!(f, "the backup set is incoherent: {detail}")
+            }
+            BackupError::Unsupported { detail } => {
+                write!(
+                    f,
+                    "the backup capability is not supported: {detail} — refused before \
+                     any output was created"
+                )
             }
             BackupError::Verification { detail } => {
                 write!(f, "the backup did not verify: {detail}")
@@ -390,6 +466,44 @@ impl Drop for JournalGuard {
     }
 }
 
+/// (PERSIST-02) The bound provenance a version-4 manifest carries —
+/// the metadata that makes a bound set's restoration explicit: WHO
+/// the campaign is (the founding hash and the stable root identity),
+/// WHERE its one authoritative root is (the logical bound root —
+/// the binding's normalized absolute location), WHICH journal file
+/// was captured (the selected generation — the active journal the
+/// pointer resolved at capture), and WHAT a later reclamation may
+/// need beyond the set (the recovery dependencies — the prior owned
+/// generation names present at the root at capture, which do NOT
+/// travel with the set; see the module docs' portable-set
+/// generation policy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundSetProvenance {
+    /// The campaign's immutable founding identity (the chain's
+    /// founding record hash — the identity the bound header and the
+    /// installed binding both carry).
+    pub founding: Hash,
+    /// The stable journal-root identity (nonzero, unchanged across
+    /// rotations — derived from the founding and the LOGICAL root's
+    /// normalized location).
+    pub root_id: Hash,
+    /// The logical bound root: the binding's normalized absolute
+    /// location descriptor — the ONE root an ordinary recovery
+    /// accepts, and the only destination [`restore_backup`] writes
+    /// a bound set to.
+    pub logical_root: String,
+    /// The selected generation: the active journal file's name at
+    /// capture (the root itself pre-rotation, or the pointer's
+    /// rotated generation name after one).
+    pub selected_generation: String,
+    /// The recovery dependencies: the prior owned generation names
+    /// present at the root at capture (the stale generations a
+    /// reclamation plan may reference; they stay at the source — a
+    /// restored copy fails closed on a reclamation that needs
+    /// them, never guesses).
+    pub dependency_generations: Vec<String>,
+}
+
 /// The manifest's decoded binding.
 struct Manifest {
     head: Hash,
@@ -417,12 +531,27 @@ struct Manifest {
     checkpointed: bool,
     journal_locked: bool,
     head_stable: bool,
+    /// (PERSIST-02) The bound provenance — `None` on a legacy
+    /// (unbound) version-3 manifest, `Some` on a bound version-4
+    /// one. The capture decides: a campaign whose database carries
+    /// the canonical journal-root binding is a BOUND set and never
+    /// writes a legacy manifest for it (the verification
+    /// cross-checks the claim against the captured database — a
+    /// manifest contradicting the database is an incoherent set).
+    bound: Option<BoundSetProvenance>,
 }
 
 fn manifest_bytes(manifest: &Manifest) -> Vec<u8> {
     let mut enc = Encoder::new();
     enc.write_str(BACKUP_MANIFEST_DOMAIN);
-    enc.write_u32(BACKUP_MANIFEST_VERSION);
+    // (PERSIST-02) The version SELECTS the shape: a legacy (unbound)
+    // campaign keeps the version-3 field set byte-for-byte; a bound
+    // campaign writes version 4 — the same fields plus the
+    // bound-provenance section below.
+    match &manifest.bound {
+        None => enc.write_u32(BACKUP_MANIFEST_VERSION),
+        Some(_) => enc.write_u32(BOUND_MANIFEST_VERSION),
+    }
     enc.write_bytes(manifest.head.as_bytes());
     enc.write_bytes(manifest.journal_sha256.as_bytes());
     enc.write_u64(manifest.records);
@@ -434,6 +563,17 @@ fn manifest_bytes(manifest: &Manifest) -> Vec<u8> {
     enc.write_u32(manifest.checkpointed as u32);
     enc.write_u32(manifest.journal_locked as u32);
     enc.write_u32(manifest.head_stable as u32);
+    if let Some(bound) = &manifest.bound {
+        enc.write_u32(1);
+        enc.write_bytes(bound.founding.as_bytes());
+        enc.write_bytes(bound.root_id.as_bytes());
+        enc.write_str(&bound.logical_root);
+        enc.write_str(&bound.selected_generation);
+        enc.write_u64(bound.dependency_generations.len() as u64);
+        for name in &bound.dependency_generations {
+            enc.write_str(name);
+        }
+    }
     enc.into_bytes()
 }
 
@@ -443,9 +583,22 @@ fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
     dec.read_domain(BACKUP_MANIFEST_DOMAIN)
         .map_err(|e| corrupt(e.to_string()))?;
     let version = dec.read_u32().map_err(|e| corrupt(e.to_string()))?;
-    if version != BACKUP_MANIFEST_VERSION {
-        return Err(corrupt(format!("unsupported manifest version {version}")));
-    }
+    // (PERSIST-02) The version check now ACCEPTS exactly two shapes:
+    // the legacy version 3 (an unbound set — the pre-PERSIST-02
+    // manifests keep verifying, byte-identically decoded) and the
+    // bound version 4 (the v3 field set plus the bound-provenance
+    // section read AFTER the v3 fields, exactly where the encoder
+    // writes it). Everything else — including the corrective-era v1
+    // and v2 — is refused, never silently reinterpreted.
+    let bound_versioned = match version {
+        BACKUP_MANIFEST_VERSION => false,
+        BOUND_MANIFEST_VERSION => true,
+        unsupported => {
+            return Err(corrupt(format!(
+                "unsupported manifest version {unsupported}"
+            )));
+        }
+    };
     let head = Hash::from_bytes(
         dec.read_bytes(Hash::WIDTH, "backup-head")
             .map_err(|e| corrupt(e.to_string()))?,
@@ -487,6 +640,80 @@ fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
     let checkpointed = dec.read_u32().map_err(|e| corrupt(e.to_string()))? != 0;
     let journal_locked = dec.read_u32().map_err(|e| corrupt(e.to_string()))? != 0;
     let head_stable = dec.read_u32().map_err(|e| corrupt(e.to_string()))? != 0;
+    // (PERSIST-02) The bound-provenance section — present on a
+    // version-4 manifest only, read AFTER the v3 field set exactly
+    // where the encoder writes it.
+    let bound = if bound_versioned {
+        // A version-4 manifest is a BOUND set's: the flag must be
+        // present and set (a v4 was never written for a legacy
+        // campaign, so a clear flag is a corrupt hand-craft).
+        let flag = dec.read_u32().map_err(|e| corrupt(e.to_string()))?;
+        if flag != 1 {
+            return Err(corrupt(format!(
+                "the version-4 manifest's bound flag is {flag} — the bound-provenance \
+                 section is absent or malformed"
+            )));
+        }
+        let founding = Hash::from_bytes(
+            dec.read_bytes(Hash::WIDTH, "backup-bound-founding")
+                .map_err(|e| corrupt(e.to_string()))?,
+        )
+        .ok_or_else(|| corrupt("bound founding width".to_owned()))?;
+        let root_id = Hash::from_bytes(
+            dec.read_bytes(Hash::WIDTH, "backup-bound-root")
+                .map_err(|e| corrupt(e.to_string()))?,
+        )
+        .ok_or_else(|| corrupt("bound root-identity width".to_owned()))?;
+        let logical_root = dec
+            .read_str(MAX_BOUND_LOCATION, "backup-bound-root-location")
+            .map_err(|e| corrupt(e.to_string()))?
+            .to_owned();
+        if logical_root.is_empty() {
+            return Err(corrupt(
+                "the bound logical root is absent — the manifest must name the binding's \
+                 authoritative location"
+                    .to_owned(),
+            ));
+        }
+        let selected_generation = dec
+            .read_str(MAX_GENERATION_NAME, "backup-bound-generation")
+            .map_err(|e| corrupt(e.to_string()))?
+            .to_owned();
+        if selected_generation.is_empty() {
+            return Err(corrupt(
+                "the bound selected generation is absent — the manifest must name the \
+                 journal file actually captured"
+                    .to_owned(),
+            ));
+        }
+        let dependency_count = dec.read_u64().map_err(|e| corrupt(e.to_string()))?;
+        if dependency_count > MAX_DEPENDENCY_GENERATIONS {
+            return Err(corrupt(format!(
+                "the bound dependency-generation count {dependency_count} exceeds the \
+                 wire bound {MAX_DEPENDENCY_GENERATIONS}"
+            )));
+        }
+        let mut dependency_generations = Vec::with_capacity(dependency_count as usize);
+        for _ in 0..dependency_count {
+            let name = dec
+                .read_str(MAX_GENERATION_NAME, "backup-bound-dependency")
+                .map_err(|e| corrupt(e.to_string()))?
+                .to_owned();
+            if name.is_empty() {
+                return Err(corrupt("an empty dependency-generation name".to_owned()));
+            }
+            dependency_generations.push(name);
+        }
+        Some(BoundSetProvenance {
+            founding,
+            root_id,
+            logical_root,
+            selected_generation,
+            dependency_generations,
+        })
+    } else {
+        None
+    };
     dec.finish().map_err(|e| corrupt(e.to_string()))?;
     Ok(Manifest {
         head,
@@ -500,6 +727,7 @@ fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
         checkpointed,
         journal_locked,
         head_stable,
+        bound,
     })
 }
 
@@ -508,10 +736,61 @@ fn none_tx() -> Hash {
     Hash::from_bytes(&NONE_TX).expect("the zero digest decodes")
 }
 
+/// (PERSIST-02) The canonical binding discovered in a captured
+/// database: the chain-verified founding identity plus the installed
+/// journal-root binding — `None` on a legacy (unbound) campaign.
+/// This is the DETECTION the audit prescribes: the database, not the
+/// journal's bytes, decides which scanner and which recovery
+/// posture the set uses (a bound journal's header is
+/// identity-checked against exactly these values).
+struct DetectedBinding {
+    founding: Hash,
+    root_id: Hash,
+    /// The binding's normalized absolute location — the LOGICAL root.
+    location: String,
+}
+
+/// (PERSIST-02) Detect the canonical journal-root binding in a
+/// database (read-only): the founding identity from the chain, then
+/// the installed binding under its deterministic key. A database
+/// with no binding is a legacy campaign — the ordinary scanner and
+/// the ordinary recovery. A medium failure is carried typed.
+fn detect_bound_binding(db: &Path) -> Result<Option<DetectedBinding>, BackupError> {
+    let mut medium = SqliteMedium::open_read_only(db).map_err(BackupError::Medium)?;
+    let founding = engine_persist::reclaim::founding_identity_medium(&mut medium)
+        .map_err(BackupError::Medium)?;
+    match engine_persist::reclaim::find_installed_journal_root_binding(&mut medium, &founding)
+        .map_err(BackupError::Medium)?
+    {
+        Some((_id, binding)) => Ok(Some(DetectedBinding {
+            founding: binding.founding,
+            root_id: binding.root_id,
+            location: binding.location,
+        })),
+        None => Ok(None),
+    }
+}
+
 /// The journal's last committed transaction, scanned from the
 /// CAPTURED copy (the none sentinel when the journal holds none).
-fn scan_last_committed(journal: &Path) -> Result<Hash, BackupError> {
-    let scan = T1Journal::scan_file(journal).map_err(|e| BackupError::Incoherent {
+/// (PERSIST-02) The scanner is SELECTED by the detected binding: a
+/// legacy journal through the ordinary scan (the legacy header); a
+/// bound journal through the identity-checked bound scanner — the
+/// founding hash and root identity verified against the header, a
+/// legacy, foreign, or corrupt header refusing typed (the red
+/// witness this replaces: the legacy scanner's domain-tag mismatch
+/// on a valid bound journal).
+fn scan_last_committed(
+    journal: &Path,
+    binding: Option<&DetectedBinding>,
+) -> Result<Hash, BackupError> {
+    let scan = match binding {
+        None => T1Journal::scan_file(journal),
+        Some(detected) => {
+            engine_persist::journal::scan_bound_file(journal, &detected.founding, &detected.root_id)
+        }
+    }
+    .map_err(|e| BackupError::Incoherent {
         detail: format!("the journal does not parse: {e}"),
     })?;
     Ok(scan
@@ -553,6 +832,13 @@ pub fn backup_campaign(
     // source-journal provenance all bind THE ACTIVE journal; a
     // missing pointer resolves the legacy itself (the pre-rotation
     // compatibility: every existing campaign backs up identically).
+    // (PERSIST-02) The CAMPAIGN ROOT — the caller-supplied root the
+    // rotation's pointer, the generations ownership record, and the
+    // binding's logical root all live beside; captured here BEFORE
+    // the active-journal shadow below (the bound provenance's
+    // dependency-generation listing reads the root's ownership
+    // record).
+    let campaign_root: PathBuf = journal_path.to_path_buf();
     let journal_path =
         &active_journal_path(journal_path).map_err(|error| BackupError::Incoherent {
             detail: format!("the active-journal pointer does not resolve: {error}"),
@@ -639,6 +925,51 @@ pub fn backup_campaign(
             detail: "the captured database does not validate to the source chain".to_owned(),
         });
     }
+    // (PERSIST-02) THE BOUND DETECTION — in the CAPTURED database
+    // (the audit's prescription): the canonical journal-root
+    // binding, chain-verified, decides the set's shape. A bound
+    // campaign's journal carries the versioned bound header, so the
+    // scanner below is the identity-checked bound form and the
+    // manifest carries the bound provenance (version 4); a legacy
+    // campaign's capture is byte-identical to the pre-PERSIST-02
+    // output (version 3, the ordinary scanner).
+    let detected = detect_bound_binding(&backup_db)?;
+    let bound = detected.as_ref().map(|detected| {
+        // The SELECTED GENERATION: the active journal file actually
+        // captured (the root itself pre-rotation; the pointer's
+        // generation name after one).
+        let selected_generation = journal_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        // THE RECOVERY DEPENDENCIES (the portable-set generation
+        // policy — see the module docs): the prior owned generation
+        // names at the root at capture, EXCLUDING the selected
+        // generation. They do NOT travel with the set; the manifest
+        // records them so an operator knows what a later reclamation
+        // may name (a restored copy fails closed on a reclamation
+        // that needs them — never guesses).
+        let dependencies = engine_persist::rotation::read_journal_generations(&campaign_root)
+            .map_err(|error| BackupError::Incoherent {
+                detail: format!(
+                    "the campaign root's generation ownership record does not read: {error}"
+                ),
+            })
+            .map(|mut names| {
+                names.retain(|name| name != &selected_generation);
+                names.sort();
+                names
+            });
+        dependencies.map(|dependency_generations| BoundSetProvenance {
+            founding: detected.founding,
+            root_id: detected.root_id,
+            logical_root: detected.location.clone(),
+            selected_generation,
+            dependency_generations,
+        })
+    });
+    let bound = bound.transpose()?;
     // (5) The manifest LAST, atomically — its presence is what marks
     // the set complete — carrying the complete ratified §6.2
     // bindings: the head, the journal hash, the records, the campaign
@@ -656,13 +987,17 @@ pub fn backup_campaign(
         journal_sha256,
         records: summary.records,
         campaign_id: summary.campaign_id.clone(),
-        last_committed_tx: scan_last_committed(&backup_journal)?,
+        // (PERSIST-02) The scanner selected by the detected binding:
+        // the identity-checked bound scan on a bound journal, the
+        // ordinary legacy scan otherwise.
+        last_committed_tx: scan_last_committed(&backup_journal, detected.as_ref())?,
         journal_bytes,
         source_journal: journal_path.to_string_lossy().to_string(),
         captured_at_nanos,
         checkpointed: true,
         journal_locked: true,
         head_stable: true,
+        bound,
     };
     let directory_sync = write_manifest(output_dir, &manifest)?;
     // (6) Usable only after the verification: the isolated scratch
@@ -717,8 +1052,24 @@ thread_local! {
 /// isolated scratch directory and recovered through the real B4
 /// machinery. Returns the captured chain's summary on success; every
 /// failure is a typed refusal, and a set is never usable until this
-/// succeeds.
+/// succeeds. (PERSIST-02) A BOUND set (a version-4 manifest) is
+/// recovered through the ISOLATED RESOLVER — the copy's installed
+/// binding must equal the manifest's provenance (a foreign or
+/// mixed-time pairing refuses), and the location equality is
+/// suspended for that recovery only (the ordinary recovery's
+/// foreign-root guard is unchanged); a LEGACY set (version 3) keeps
+/// the ordinary recovery, and a manifest that contradicts the
+/// captured database's binding state is refused as incoherent.
 pub fn verify_backup(backup_dir: &Path) -> Result<ChainSummary, BackupError> {
+    Ok(verify_set(backup_dir)?.0)
+}
+
+/// (PERSIST-02) The verification core: the full
+/// [`verify_backup`] contract, returning the decoded manifest
+/// alongside the summary so the explicit restore ([`restore_backup`])
+/// reuses the SAME verified bindings (provenance, campaign, the
+/// logical root) without a second decode-and-trust.
+fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError> {
     let manifest_path = backup_dir.join(MANIFEST_FILE);
     if !manifest_path.is_file() {
         return Err(BackupError::Incomplete {
@@ -756,6 +1107,48 @@ pub fn verify_backup(backup_dir: &Path) -> Result<ChainSummary, BackupError> {
             ),
         });
     }
+    // (PERSIST-02) THE BINDING-STATE CROSS-CHECK: the manifest's
+    // bound claim must equal the captured database's actual
+    // canonical-binding state — the detection that selects the
+    // scanner and the recovery posture. A version-3 manifest over a
+    // bound database is a mixed-time pairing (no legitimate such set
+    // exists: the pre-PERSIST-02 tool always refused a bound capture
+    // at the legacy scanner); a version-4 manifest whose provenance
+    // disagrees with the installed binding is a foreign or
+    // mixed-time pairing; a version-4 manifest over a legacy
+    // database has no provenance to validate against.
+    let detected = detect_bound_binding(&backup_db)?;
+    match (&manifest.bound, &detected) {
+        (None, None) => {}
+        (Some(provenance), Some(detected)) => {
+            if provenance.founding != detected.founding
+                || provenance.root_id != detected.root_id
+                || provenance.logical_root != detected.location
+            {
+                return Err(BackupError::Incoherent {
+                    detail: "the manifest's bound provenance does not match the captured \
+                             database's installed journal-root binding — a foreign or \
+                             mixed-time pairing"
+                        .to_owned(),
+                });
+            }
+        }
+        (Some(_), None) => {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest claims a bound campaign but the captured database \
+                         holds no journal-root binding — a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        (None, Some(_)) => {
+            return Err(BackupError::Incoherent {
+                detail: "the captured database holds a canonical journal-root binding the \
+                         legacy (version-3) manifest does not describe — a bound set captured \
+                         through a tool that could not verify it, or a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+    }
     // The bindings: the actual chain validation and the journal hash
     // (CA-18: streamed through one bounded buffer — the same digest
     // the whole-file read produced, never the file-sized Vec).
@@ -775,8 +1168,11 @@ pub fn verify_backup(backup_dir: &Path) -> Result<ChainSummary, BackupError> {
     // The complete §6.2 bindings (the review corrective): the journal
     // RE-SCAN — the last committed transaction and the byte length
     // must match the manifest's binding (a parse of the actual
-    // journal, not just its hash).
-    if scan_last_committed(&backup_journal)? != manifest.last_committed_tx {
+    // journal, not just its hash). (PERSIST-02) The scanner is the
+    // one the detected binding selected — the identity-checked bound
+    // scan for a bound set (a legacy, foreign, or corrupt bound
+    // header refuses here), the ordinary legacy scan otherwise.
+    if scan_last_committed(&backup_journal, detected.as_ref())? != manifest.last_committed_tx {
         return Err(BackupError::Incoherent {
             detail: "the captured journal's last committed transaction does not \
                      match the manifest's binding — a tampered journal"
@@ -878,20 +1274,224 @@ pub fn verify_backup(backup_dir: &Path) -> Result<ChainSummary, BackupError> {
             .map_err(|e| io_err("restore the database into the scratch", &scratch_db, e))?;
         fs::copy(&backup_journal, &scratch_journal)
             .map_err(|e| io_err("restore the journal into the scratch", &scratch_journal, e))?;
-        let (_spine, _director, crossing) = SessionCrossing::recover_at(
-            &StoreLocation::Database(scratch_db),
-            &scratch_journal,
-            &manifest.campaign_id,
-        )
-        .map_err(|e| BackupError::Verification {
-            detail: format!("the restored pair does not recover: {e:?}"),
-        })?;
-        drop(crossing);
+        // (PERSIST-02) The recovery posture the detected binding
+        // selected: a LEGACY set through the ordinary recovery
+        // (unchanged — the scratch pair is exactly the shape it
+        // always recovered); a BOUND set through the ISOLATED
+        // RESOLVER — the copy's installed binding was cross-checked
+        // against the manifest's provenance above, so the recovery
+        // proceeds at the scratch path with the location equality
+        // suspended for it alone (the ordinary recovery at a foreign
+        // root still refuses; the scratch is disposable evidence,
+        // never a rebind).
+        match &manifest.bound {
+            None => {
+                let (_spine, _director, crossing) = SessionCrossing::recover_at(
+                    &StoreLocation::Database(scratch_db),
+                    &scratch_journal,
+                    &manifest.campaign_id,
+                )
+                .map_err(|e| BackupError::Verification {
+                    detail: format!("the restored pair does not recover: {e:?}"),
+                })?;
+                drop(crossing);
+            }
+            Some(provenance) => {
+                let (_spine, _director, crossing) = SessionCrossing::recover_at_isolated(
+                    &StoreLocation::Database(scratch_db),
+                    &scratch_journal,
+                    &manifest.campaign_id,
+                    &provenance.founding,
+                    &provenance.root_id,
+                )
+                .map_err(|e| BackupError::Verification {
+                    detail: format!("the restored bound pair does not recover: {e:?}"),
+                })?;
+                drop(crossing);
+            }
+        }
         Ok(())
     })();
     let _ = fs::remove_dir_all(&scratch);
     restoration?;
-    Ok(summary)
+    Ok((summary, manifest))
+}
+
+/// (PERSIST-02) Reads a set's bound provenance from its manifest —
+/// the operator's inspection surface for the questions the audit
+/// requires answerable BEFORE a restore is attempted: which logical
+/// root the set authorizes ([`BoundSetProvenance::logical_root`]),
+/// which generation was captured, and which prior generations a
+/// later reclamation may name. `None` on a legacy (version-3) set.
+/// OBSERVATIONAL, decode-only: this reports what the manifest
+/// CLAIMS; the trust boundary is [`verify_backup`] (which
+/// cross-checks the claim against the captured database's installed
+/// binding and proves the pair recoverable).
+pub fn read_bound_provenance(backup_dir: &Path) -> Result<Option<BoundSetProvenance>, BackupError> {
+    let manifest_path = backup_dir.join(MANIFEST_FILE);
+    if !manifest_path.is_file() {
+        return Err(BackupError::Incomplete {
+            detail: format!(
+                "no manifest at {} — the capture never completed (the manifest is written last)",
+                manifest_path.display()
+            ),
+        });
+    }
+    let bytes =
+        fs::read(&manifest_path).map_err(|e| io_err("read the manifest", &manifest_path, e))?;
+    Ok(decode_manifest(&bytes)?.bound)
+}
+
+/// (PERSIST-02) THE EXPLICIT RESTORE: write a VERIFIED backup set's
+/// pair to its authorized destination — the operation the audit
+/// prescribes for bound sets, where a silent copy is never enough
+/// (the journal-root binding is write-once with an absolute
+/// location, so WHERE a bound set may be restored is a contract,
+/// not a convenience).
+///
+/// * The set is verified FIRST ([`verify_backup`]'s full contract —
+///   the bindings, the re-scan, and the isolated scratch recovery);
+///   an unusable set is never restored.
+/// * A LEGACY (version-3) set is PORTABLE: any fresh destinations.
+/// * A BOUND (version-4) set restores ONLY to its LOGICAL BOUND ROOT
+///   — the manifest's `logical_root`, the binding's normalized
+///   absolute location, the one root an ordinary recovery accepts.
+///   A different destination is the RELOCATION-rebind the write-once
+///   binding contract does not support, and it is refused TYPED
+///   ([`BackupError::Unsupported`]) BEFORE any output is created —
+///   never a partial artifact, never a silently relocated campaign
+///   that ordinary recovery would then refuse. (Recovering a
+///   relocated COPY for verification or read/replay is the isolated
+///   resolver's province — [`SessionCrossing::recover_at_isolated`].)
+/// * Never a quiet overwrite: both destinations must be absent, and
+///   the destination root must be CLEAN of the rotation's control
+///   files (a stale pointer or generations record beside the
+///   destination would shadow or misattribute the restored journal)
+///   — all checked before the first byte is written.
+/// * The copies follow the capture's own (CA-20) discipline: each
+///   artifact flushes through the write handle that wrote it, and
+///   each destination directory entry is flushed after — a
+///   completed restore is power-loss-durable publication, and any
+///   flush refusal is the typed [`BackupError::Durability`]
+///   failure, never a swallowed `let _`.
+///
+/// THE PORTABLE-SET GENERATION POLICY (see the module docs): only
+/// the SELECTED generation travels; a later reclamation whose plan
+/// obligations name the recorded dependency generations fails closed
+/// at the restored copy (the bound collector's missing-generation
+/// refusal) — the names are in the manifest so the operator knows
+/// beforehand.
+pub fn restore_backup(
+    backup_dir: &Path,
+    db_destination: &Path,
+    journal_destination: &Path,
+) -> Result<(), BackupError> {
+    // (0) The set must be USABLE first — the full verification,
+    // including the isolated scratch recovery. Its decoded manifest
+    // (the verified provenance) authorizes the destination below.
+    let (_summary, manifest) = verify_set(backup_dir)?;
+    // (1) THE AUTHORIZED DESTINATION — decided BEFORE any output is
+    // created. A bound set's one authorized root is its logical
+    // bound root; anything else is the unsupported rebind, refused
+    // typed here (the audit's BEFORE-any-output requirement).
+    if let Some(provenance) = &manifest.bound {
+        let destination_root =
+            engine_persist::reclaim::JournalRootBinding::normalize_location(journal_destination);
+        if destination_root != provenance.logical_root {
+            return Err(BackupError::Unsupported {
+                detail: format!(
+                    "a bound set restores only to its logical bound root {} — the \
+                     journal-root binding is write-once with an absolute location, and \
+                     relocating the campaign to {} would be a rebind this tool does not \
+                     support (recover a relocated COPY through the isolated resolver, \
+                     never a new authoritative root)",
+                    provenance.logical_root, destination_root
+                ),
+            });
+        }
+    }
+    // (2) Never a quiet overwrite, and a clean root — all BEFORE the
+    // first byte is written.
+    if db_destination == journal_destination {
+        return Err(BackupError::Layout {
+            detail: "the database and journal destinations are the same path".to_owned(),
+        });
+    }
+    if db_destination.exists() {
+        return Err(BackupError::Layout {
+            detail: format!(
+                "the database destination {} already exists — refusing to overwrite it",
+                db_destination.display()
+            ),
+        });
+    }
+    if journal_destination.exists() {
+        return Err(BackupError::Layout {
+            detail: format!(
+                "the journal destination {} already exists — refusing to overwrite it",
+                journal_destination.display()
+            ),
+        });
+    }
+    // The rotation's control files beside the destination root: a
+    // stale pointer would shadow the restored journal (the active
+    // resolution would select a generation that is not there), and a
+    // stale generations record would misattribute ownership. Both
+    // refuse — the destination root must be clean.
+    let beside = |path: &Path, suffix: &str| -> Option<PathBuf> {
+        let mut name = path.file_name()?.to_os_string();
+        name.push(suffix);
+        Some(path.with_file_name(name))
+    };
+    for (sidecar, role) in [
+        (
+            beside(
+                journal_destination,
+                engine_persist::rotation::JOURNAL_ACTIVE_SUFFIX,
+            ),
+            "an active-journal pointer",
+        ),
+        (
+            beside(
+                journal_destination,
+                engine_persist::rotation::JOURNAL_GENERATIONS_SUFFIX,
+            ),
+            "a journal-generations ownership record",
+        ),
+    ] {
+        if let Some(sidecar) = sidecar
+            && sidecar.exists()
+        {
+            return Err(BackupError::Layout {
+                detail: format!(
+                    "{} exists beside the journal destination {} — the destination \
+                     root must be clean before a restore (a stale control file would \
+                     shadow or misattribute the restored journal)",
+                    role,
+                    journal_destination.display()
+                ),
+            });
+        }
+    }
+    // (3) THE COPIES — each artifact flushed through the write
+    // handle that wrote it (the capture's own CA-20 discipline).
+    copy_file_synced(&backup_dir.join(BACKUP_DB), db_destination).map_err(|e| {
+        classify_durability_failure("restore database copy flush", db_destination, e)
+    })?;
+    copy_file_synced(&backup_dir.join(BACKUP_JOURNAL), journal_destination).map_err(|e| {
+        classify_durability_failure("restore journal copy flush", journal_destination, e)
+    })?;
+    // (4) The destination directory entries — flushed through the
+    // platform's real directory-sync arm, the same classified
+    // boundary the manifest rename uses.
+    for destination in [db_destination, journal_destination] {
+        if let Some(parent) = destination.parent() {
+            sync_directory(parent).map_err(|e| {
+                classify_durability_failure("restore destination-directory sync", parent, e)
+            })?;
+        }
+    }
+    Ok(())
 }
 
 fn write_manifest(
