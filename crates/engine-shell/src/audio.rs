@@ -1754,6 +1754,133 @@ mod device_tests {
         );
     }
 
+    /// E6 (the project review's COMBINED domain): the bed's residency
+    /// promise holds under one-shot PRESSURE. The pool accepts both
+    /// kinds of voice, and the round-robin handout's victim when full
+    /// is the hint slot — with a bed resident and the pool full, the
+    /// wrap lands ON the bed and overwrites it (the audit's witness:
+    /// a bed started in an empty pool, then one pool's worth of
+    /// one-shots enqueued before any retire). The halves are covered
+    /// separately above and below (bed looping; one-shot stealing
+    /// with no bed); THIS test is the combination the public device
+    /// path exposes: pressure must steal a TRANSIENT, never the bed,
+    /// keep the pool bound and the steal counter exact — and the bed
+    /// must still be audible after the last transient retires.
+    #[test]
+    fn the_bed_survives_one_shot_pressure() {
+        let (mut mixer, shared) = core();
+        // The bed starts in an EMPTY pool: voice 0, the hint now at 1.
+        shared.submit(&[ambience()], Listener::default());
+        mixer.drain_commands();
+        assert!(
+            mixer.voices[0].active && mixer.voices[0].looping,
+            "the bed took the first slot in the empty pool"
+        );
+        // One pool's worth of one-shots before any retire: the first
+        // VOICE_COUNT - 1 fill the remaining slots, and the LAST one
+        // finds the pool full — the wrap that lands on the bed today.
+        let triggers: Vec<SoundTrigger> = (0..VOICE_COUNT)
+            .map(|i| footstep_at([i as f32, 0.0, 0.0]))
+            .collect();
+        shared.submit(&triggers, Listener::default());
+        mixer.drain_commands();
+
+        let active = mixer.voices.iter().filter(|voice| voice.active).count();
+        assert_eq!(
+            active, VOICE_COUNT,
+            "the pool bound is pinned under pressure"
+        );
+        let beds = mixer
+            .voices
+            .iter()
+            .filter(|voice| voice.active && voice.looping)
+            .count();
+        assert_eq!(
+            beds, 1,
+            "the bed is still resident — pressure stole a transient, never the bed"
+        );
+        assert!(
+            mixer.voices[0].active && mixer.voices[0].looping,
+            "the bed keeps its slot; the steal retargeted to a one-shot"
+        );
+        assert_eq!(
+            shared.counters.voices_stolen.load(Ordering::Relaxed),
+            1,
+            "exactly the one start above the bound stole, fail-visible"
+        );
+
+        // The bed is still AUDIBLE after the last transient finishes:
+        // every one-shot started at cursor 0, so one footstep-length
+        // of rendering retires them all; the looping bed then carries
+        // the output alone — equal-power center, never silent (the
+        // witness's user-visible half: the district's ambience does
+        // not fall silent when a fight finishes).
+        let footstep_len = mixer.sources[SourceSlot::Footstep.index()].len();
+        let _ = render_collect(&mut mixer, footstep_len);
+        assert!(
+            mixer
+                .voices
+                .iter()
+                .any(|voice| voice.active && voice.looping),
+            "the bed never retires"
+        );
+        let tail = render_collect(&mut mixer, MIX_CHUNK_FRAMES * 4);
+        for frame in 0..tail.len() / 2 {
+            assert_eq!(
+                tail[frame * 2],
+                tail[frame * 2 + 1],
+                "the tail is the bed alone: equal-power center (frame {frame})"
+            );
+        }
+        for window in tail.chunks(MIX_CHUNK_FRAMES * 2) {
+            let peak = window.iter().map(|s| s.abs()).max().unwrap_or(0);
+            assert!(
+                peak > 50,
+                "the bed is still audible after the last transient (window peak {peak})"
+            );
+        }
+    }
+
+    /// The pressure corollary (E6): a bed ARRIVING at a full pool of
+    /// one-shots is placed by stealing a transient — the bed is the
+    /// resident, protected voice, so it wins the last slot; full
+    /// one-shot capacity is preserved only when there is no bed to
+    /// protect (the no-bed case is the pool-bound test above). Pins
+    /// the victim rule in the other direction so a fix can neither
+    /// steal the bed NOR refuse to place one under pressure.
+    #[test]
+    fn a_bed_arriving_at_a_full_pool_steals_a_transient() {
+        let (mut mixer, shared) = core();
+        let triggers: Vec<SoundTrigger> = (0..VOICE_COUNT)
+            .map(|i| footstep_at([i as f32, 0.0, 0.0]))
+            .collect();
+        shared.submit(&triggers, Listener::default());
+        mixer.drain_commands();
+        assert_eq!(
+            mixer.voices.iter().filter(|voice| voice.active).count(),
+            VOICE_COUNT,
+            "the pool is full of one-shots, no bed"
+        );
+        shared.submit(&[ambience()], Listener::default());
+        mixer.drain_commands();
+        let beds = mixer
+            .voices
+            .iter()
+            .filter(|voice| voice.active && voice.looping)
+            .count();
+        assert_eq!(beds, 1, "the arriving bed is placed");
+        assert_eq!(
+            mixer.voices.iter().filter(|voice| voice.active).count(),
+            VOICE_COUNT,
+            "the pool bound still holds"
+        );
+        assert_eq!(
+            shared.counters.voices_stolen.load(Ordering::Relaxed),
+            1,
+            "placing the bed under pressure stole exactly one transient"
+        );
+    }
+
     /// The ring bound: triggers beyond four pool bounds (an audio
     /// thread that stopped draining — the only way it fills) are
     /// refused fail-visibly, never silently, never fatally; the

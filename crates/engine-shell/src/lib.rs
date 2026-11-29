@@ -76,6 +76,12 @@ pub use engine_core::diag::{Diagnostics, Level};
 /// routine dependency bump.
 pub use sdl3::keyboard::Keycode;
 pub use sdl3::mouse::MouseButton;
+// E2 (project review): the event types pass through the same
+// stability coupling as the two enums above — consumers of the
+// shell's public input API (the slice's window-presentation tests)
+// can synthesize window events through `ShellApp::push_event`
+// without taking a direct `sdl3` dependency.
+pub use sdl3::event::{Event, WindowEvent};
 
 pub use audio::{
     Audio, AudioDevice, AudioError, AudioStatus, CUES, Cue, Listener, SOUND_CLASS_AMBIENCE,

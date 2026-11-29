@@ -63,11 +63,24 @@ pub struct InputSnapshot {
     pub focus_gained: bool,
     /// Focus lost in this snapshot (held keys were cleared).
     pub focus_lost: bool,
-    /// Window minimized in this snapshot (held keys were cleared). Stage 2:
-    /// the render loop suspends presentation while minimized.
+    /// Window minimized in this snapshot (held keys were cleared).
+    /// Per-poll NOTIFICATION edge: it fires on the poll that drained
+    /// a `Minimized` event and is cleared after — an edge-pair alone
+    /// cannot tell a caller whether the window is STILL minimized.
     pub minimized: bool,
-    /// Window restored from minimization in this snapshot.
+    /// Window restored from minimization in this snapshot (the same
+    /// per-poll notification shape as [`Self::minimized`]).
     pub restored: bool,
+    /// The window's CURRENT minimized state — the final window
+    /// event's word in event order, CARRIED ACROSS POLLS (E2,
+    /// project review): one `Minimized` event followed by any number
+    /// of empty polls still reads minimized here, until a `Restored`
+    /// event arrives. This is the presentation decision's reading
+    /// (the demo loops' rendering/camera-time gate); the
+    /// `minimized`/`restored` edges above remain the notification
+    /// surface for callers that need to know a transition happened
+    /// (the input clearing, diagnostics).
+    pub window_minimized: bool,
     /// A quit was requested (window close or SDL quit); sticky once set.
     pub quit_requested: bool,
 }
@@ -244,6 +257,15 @@ impl InputState {
             focus_lost: self.focus_lost,
             minimized: self.minimized,
             restored: self.restored,
+            // WITNESS SCAFFOLD (E2, project review — the red-witness
+            // commit): the field's contract above is what the fixed
+            // shell must report; today the shell carries NO state
+            // across polls (the per-poll edges are cleared below —
+            // exactly the audit's defect), so the scaffold publishes
+            // `false` and the window-state witnesses are red on this
+            // tree. The implementation commit replaces this with the
+            // persistent event-order state.
+            window_minimized: false,
             quit_requested: self.quit_requested,
         };
         self.look_delta = (0.0, 0.0);
