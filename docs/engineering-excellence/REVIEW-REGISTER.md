@@ -34,11 +34,11 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 | PERSIST-06 | P2 | unassigned | OPEN | Source-derived peak; next: streaming migration copy |
 | PERSIST-07 | P2 | unassigned | OPEN | Source-traced interruption window; next: kill/inject before/after seal publication |
 | SIM-01 | S1 | lane-review-s1, `ee/review-s1` | RUNNING | Audit witness (2³² due: zero executed/outstanding); next: accumulator contract tests |
-| SIM-02 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED) | Lane `64a200a` → merged `1e9df3f`; teeth-checked (raw conversion → 2 red); heavy pin 736/66/75 MEASURED; report `reports/s2-d5752c9.md` (campaign logs) |
+| SIM-02 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED + AUDIT-2 ACCEPT) | Lane `64a200a` → merged `1e9df3f`; teeth-checked (raw conversion → 2 red); heavy pin 736/66/75 MEASURED; report `reports/s2-d5752c9.md`; AUDIT-2: prescription character-for-character, gates re-run 173/173 + 10/10 + 11/11, pins recomputed MATCH (`reports/audit-2.md`) |
 | SIM-03 | S4 | unassigned | OPEN | Measured ledger growth (91,856 records @ 600 ticks); next: history-consumer census |
 | SIM-04 | S5 | unassigned | OPEN | Source-derived O(N log N); next: canonical-plan baseline |
-| SIM-05 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED) | Additive config digests (npc-config/1, region-config/1, stage4-config/1); state domains + CI stage4 pins byte-identical; the dormant-pair discriminant proven |
-| SIM-06 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED) | `RegionConfig::validated` boundary for construction+restore with typed region/axis errors; accepted-config corpus round-trips |
+| SIM-05 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED + AUDIT-2 ACCEPT) | Additive config digests (npc-config/1, region-config/1, stage4-config/1); state domains + CI stage4 pins byte-identical; the dormant-pair discriminant proven; AUDIT-2: digest coverage verified field-for-field vs both save codecs (`reports/audit-2.md`) |
+| SIM-06 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED + AUDIT-2 ACCEPT) | `RegionConfig::validated` boundary for construction+restore with typed region/axis errors; accepted-config corpus round-trips; AUDIT-2: NaN/±inf refused with offender named, wire format unchanged (`reports/audit-2.md`) |
 | SIM-07 | S3 | unassigned | OPEN | Witness (8×1-tick completes, 1×8-tick does not); next: per-tick contact evaluation |
 | SIM-08 | S6 | unassigned | OPEN | Measured 65→2,941 ns (0→1,024 oversized); next: authored distribution census |
 | R1 | G1 | unassigned | OPEN | Source-traced; device test pending; next: validation-enabled device witness |
