@@ -1586,6 +1586,80 @@ fn an_interrupted_authorship_retry_reuses_the_installed_ledger() {
     );
 }
 
+/// (Idempotence law 2b) THE IN-PROCESS RETRY AFTER THE APPEND — the
+/// shadow review's Phase B.2 finding, pinned at the unit level: a
+/// rotation failing AFTER the ledger append (the ownership-record
+/// fault, a manifest I/O error, an Unknown outcome that installed)
+/// and retried by the SAME session — no recovery, no reopen, the
+/// cold-boundary state still the pre-authorship one, the delta
+/// unchanged — finds the head advanced to its OWN first ledger
+/// record. The retried authorship must REUSE that head publication
+/// (the head-adjacency rule: the head record names the recomputed
+/// directory's identity — the same cut), never append a second
+/// chained record naming the same directory.
+#[test]
+fn an_in_process_retry_after_the_append_reuses_the_head_publication() {
+    let dir = Scratch::new("in-process-retry");
+    let mut pipeline = local_pipeline(&dir);
+    commit_batch(&mut pipeline, 1, 20);
+    commit_batch(&mut pipeline, 2, 20);
+    assert_eq!(
+        pipeline.commit_canonical().unwrap(),
+        CommitOutcome::NothingPending
+    );
+    let founding = pipeline
+        .founding_snapshot()
+        .expect("the campaign is founded");
+    // The first (failed-after-the-append) authorship: the ledger IS
+    // appended; the session's cold state stays pre-authorship (the
+    // in-process pipeline never re-walked).
+    let cold = pipeline.cold_ledger().cloned();
+    assert!(cold.is_none());
+    let delta = pipeline.ledger_delta();
+    assert!(!delta.is_empty());
+    let first = crate::residency::author_confirmed_ledger(
+        pipeline.medium_mut(),
+        &delta,
+        cold.as_ref(),
+        (founding.0, founding.1, founding.2.as_str()),
+    )
+    .unwrap()
+    .expect("the first authorship publishes");
+    let records_after_first = {
+        let mut medium = LocalFileMedium::open(dir.store()).unwrap();
+        medium.validate().unwrap().records
+    };
+    // THE IN-PROCESS RETRY: the SAME pipeline (the same stale cold
+    // state, the same delta — exactly what a post-failure retry
+    // observes), the head now the first ledger record.
+    let retried = crate::residency::author_confirmed_ledger(
+        pipeline.medium_mut(),
+        &delta,
+        cold.as_ref(),
+        (founding.0, founding.1, founding.2.as_str()),
+    )
+    .unwrap()
+    .expect("the in-process retry reuses the head publication");
+    assert_eq!(
+        retried.revision, first.revision,
+        "the head-adjacency reuse returns the first publication's revision"
+    );
+    assert_eq!(retried.directory_hash, first.directory_hash);
+    assert_eq!(retried.directory.cumulative, first.directory.cumulative);
+    let records_after_retry = {
+        let mut medium = LocalFileMedium::open(dir.store()).unwrap();
+        medium.validate().unwrap().records
+    };
+    assert_eq!(
+        records_after_first, records_after_retry,
+        "the in-process retry appended nothing (no double publication)"
+    );
+    // The head IS the reused revision (the first publication stands
+    // at the head, named by nothing newer).
+    let head = pipeline.medium_mut().head().unwrap().unwrap();
+    assert_eq!(head, first.revision);
+}
+
 /// (Idempotence law 3) THE EMPTY DELTA OVER AN UNBOUNDED STORE
 /// PUBLISHES NOTHING: a rotation with no confirmed history authors
 /// no ledger — the store keeps the no-ledger compatibility shape

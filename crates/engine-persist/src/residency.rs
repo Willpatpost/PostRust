@@ -1032,6 +1032,40 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
     };
     let directory_bytes = directory.canonical_bytes().map_err(PipelineError::Format)?;
     let directory_object = StoredObject::new(directory_bytes)?;
+    // (P5, the shadow review's Phase B.2 pre-landing finding) THE
+    // HEAD-ADJACENCY REUSE — the IN-PROCESS retry after a
+    // post-append failure: a rotation that failed AFTER the ledger
+    // append (the ownership-record fault clearing, a journal-manifest
+    // I/O error, an Unknown outcome that actually installed) leaves
+    // the session's own first ledger record at the HEAD while the
+    // session's cold-boundary state is still the pre-authorship one
+    // — the retried authorship recomputes the SAME directory (the
+    // same delta against the same previous), but the position-tied
+    // key now derives from the MOVED parent, the keyed descent
+    // misses, and a SECOND chained record naming the same directory
+    // would append (the double publication the shadow proved
+    // empirically). The head record naming the recomputed
+    // directory's identity IS this cut's own publication: REUSE it,
+    // verified byte for byte. Sound against every other shape: a
+    // GENUINE new rotation at a ledger-topped head computes a
+    // DIFFERENT directory (its previous is the installed boundary's
+    // directory, its rows the new confirmations — a fresh process —
+    // or a superset chaining the stale previous — an in-process
+    // rotation after new confirms), so the hash equality below is
+    // reachable only by the same-cut retry.
+    if head_record.content_refs.contains(&directory_object.hash()) {
+        let installed_bytes = medium.read_object(&directory_object.hash())?;
+        if installed_bytes != directory_object.bytes() {
+            return Err(PipelineError::Medium(MediumError::Chain {
+                rule: "confirmed-ledger/head-adjacency-mismatch",
+            }));
+        }
+        return Ok(Some(AuthoredConfirmedLedger {
+            revision: head,
+            directory_hash: directory_object.hash(),
+            directory,
+        }));
+    }
     // The idempotent publication: the keyed descent finds a prior
     // installation of this exact content first.
     let key = confirmed_ledger_idempotency_key(&directory_object.hash(), &head);

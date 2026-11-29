@@ -47,6 +47,10 @@ through their parents.
    The symmetric rule: an empty delta over an UNBOUNDED store (a rotation with no confirmed
    history) publishes NOTHING — the store keeps the no-ledger compatibility shape of every
    pre-eviction save.
+4. **The in-process retry reuses the head publication** (§4's closed window): when the current
+   head record's content refs contain the recomputed directory's identity — the session's own
+   first publication standing at the head after a post-append failure — the authorship returns
+   it, verified byte for byte (the head-adjacency rule; the shadow review's Phase B.2 finding).
 
 The convergence proofs live in `crates/engine-persist/src/residency_cold_differential.rs`
 (the same-cut twins on both providers, the interrupted-retry reuse, the empty-delta
@@ -76,15 +80,32 @@ position-tied key makes the ambiguity unrepresentable.
 
 ## 4. The owner boundary (documented, never silent)
 
-**A retry after NEW confirmations is a different logical cut.** If confirmations land between
-the interrupted authorship and the retry, the retry's delta is non-empty and it publishes the
+**The in-process retry after a post-append failure — CLOSED, not an open boundary.** A rotation failing
+AFTER the ledger append (the ownership-record fault clearing, a journal-manifest I/O error, an Unknown
+outcome that actually installed) and retried by the SAME session finds the head advanced to its own first
+ledger record while the session's cold-boundary state is still the pre-authorship one — the position-tied
+key recomputes against the moved parent and the keyed descent misses. The **head-adjacency reuse** closes
+it inside `author_confirmed_ledger`: when the current head record's content refs contain the recomputed
+directory's identity, the head IS this cut's own publication — reuse it, verified byte for byte. Sound
+against every other shape: a genuine new rotation at a ledger-topped head computes a DIFFERENT directory
+(its previous is the installed boundary's directory and its rows the new confirmations — a fresh process —
+or a superset chaining the stale previous — an in-process rotation after new confirms), so the hash
+equality is reachable only by the same-cut retry. Pinned at both levels: the battery's
+`an_in_process_retry_after_the_append_reuses_the_head_publication` (unit) and pp_b3_rotation's
+`a_manifest_fault_in_process_retry_converges_onto_the_clean_twin` (the session-level convergence over the
+manifest-fault window — the window this decision's first draft WRONGLY claimed untested; the shadow
+review's Phase B.2 finding proved it reachable and empirically double-publishing before the fix).
+
+**A retry after NEW confirmations is a different logical cut.** If confirmations land between the
+interrupted authorship and the retry, the retry's delta is non-empty and it publishes the
 INCREMENT chained onto the installed directory — a new record, correctly so (the cut changed).
 The convergence invariant covers the SAME cut only; the chain shapes of "one rotation, one
 publication" and "an interrupted publication plus its increment" are intentionally different
-histories. No test in the battery exercises this window (the reclamation death windows never
-re-rotate), and the rotation driver's retry path through `reestablish_pointer_durability`
-re-establishes durability without re-rotating; the boundary is recorded here because the
-invariant's wording could otherwise be read as demanding cross-cut convergence.
+histories. The reclamation death windows never re-rotate (the recovery completes the retirement
+without a second rotation), and the rotation driver's durability-retry path
+(`reestablish_pointer_durability`) re-establishes durability without re-rotating; the boundary
+is recorded here because the invariant's wording could otherwise be read as demanding cross-cut
+convergence.
 
 **The parked owner boundaries carried from the preserved t13/t14 design** (unchanged, still
 parked): the generic-append family gate for the confirmed-ledger domain; ledger tiering past
