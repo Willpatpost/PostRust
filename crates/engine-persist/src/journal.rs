@@ -133,6 +133,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use engine_core::{Decoder, Encoder, SaveError};
 use sha2::{Digest, Sha256};
@@ -548,6 +549,25 @@ pub struct JournalScan {
     pub cancellations: Vec<RecordedCancellation>,
     /// The trailing state observed by the scan.
     pub tail: TailState,
+}
+
+/// (PERSIST-03 instrumentation) The cumulative journal bytes consumed
+/// by whole-file classifications — every streaming walk (the opens,
+/// the ambiguous-write rereads, `T1Journal::scan_file`) and the
+/// test-gated whole-file reference adds the bytes it actually
+/// walked. This is the capture-path measurement surface: a snapshot
+/// capture that reparses the journal adds the file's bytes here,
+/// while a capture served from the live journal's retained frontier
+/// adds nothing. A relaxed running total for diagnostics — never an
+/// input to any decision, never a behavioral surface.
+#[doc(hidden)]
+pub static CLASSIFIED_BYTES_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// (PERSIST-03 instrumentation) The current
+/// [`CLASSIFIED_BYTES_TOTAL`] reading.
+#[doc(hidden)]
+pub fn classified_bytes_total() -> u64 {
+    CLASSIFIED_BYTES_TOTAL.load(Ordering::Relaxed)
 }
 
 /// Typed journal failures. `AmbiguousCommit` and
@@ -1977,6 +1997,9 @@ fn classify_from(
             state.inert_ids.remove(&identity);
         }
     }
+    // (PERSIST-03 instrumentation) this whole-file classification
+    // consumed the file's bytes.
+    CLASSIFIED_BYTES_TOTAL.fetch_add(bytes.len() as u64, Ordering::Relaxed);
     Ok(state)
 }
 
@@ -2269,6 +2292,9 @@ fn classify_streaming(
             state.inert_ids.remove(&identity);
         }
     }
+    // (PERSIST-03 instrumentation) this streaming classification
+    // consumed the bytes up to the reader's final cursor.
+    CLASSIFIED_BYTES_TOTAL.fetch_add(reader.consumed(), Ordering::Relaxed);
     Ok(state)
 }
 

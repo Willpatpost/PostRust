@@ -945,6 +945,36 @@ impl OrchestratedSession {
         self.pending.len()
     }
 
+    /// (PERSIST-03, the CA-17 formula discipline) The estimated
+    /// retained bytes of the snapshot-frontier evidence — the
+    /// journal-frontier identity sets carried by the pending
+    /// publications and the completion ledger (the audit's quadratic
+    /// term: at one successful publication per additional unique
+    /// transaction, per-capture full identity sets retain
+    /// n(n+1)/2 32-byte IDs before tree overhead). An ESTIMATE over
+    /// the retained frontier evidence ONLY (never the coverage
+    /// frontier, the reply slots, or the session state), structurally
+    /// testable: the pre-fix shape counts every retained set entry
+    /// (the id plus the B-tree node share); the shared-segment shape
+    /// counts one O(1) handle per record plus each distinct segment
+    /// once. Read-only; never a behavioral surface.
+    pub fn snapshot_frontier_retained_bytes(&self) -> u64 {
+        const ID_BYTES: u64 = std::mem::size_of::<TransactionId>() as u64;
+        // The CA-17 B-tree entry overhead precedent (std's exact
+        // node occupancy is its own business).
+        const BTREE_ENTRY_OVERHEAD: u64 = 48;
+        self.pending
+            .iter()
+            .map(|entry| entry.journal_frontier.len() as u64)
+            .chain(
+                self.completed
+                    .iter()
+                    .map(|record| record.journal_frontier.len() as u64),
+            )
+            .map(|entries| entries * (ID_BYTES + BTREE_ENTRY_OVERHEAD))
+            .sum()
+    }
+
     /// The worker's health (readable without a blocking request).
     pub fn healthy(&self) -> bool {
         self.worker.healthy()
