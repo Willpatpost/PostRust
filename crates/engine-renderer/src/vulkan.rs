@@ -173,7 +173,9 @@ pub(crate) mod shader_layout_pins {
 // (renderer.rs, submission.rs, scene_description.rs, lib.rs) and no
 // child (the pass families, frame_prepare, frame_plan, scene_record)
 // observes the split.
-pub use capture::{CaptureFormat, CapturedFrame};
+pub use capture::{
+    CaptureFormat, CaptureFrameEvent, CaptureHandshake, CapturedFrame, capture_publication,
+};
 pub(crate) use capture::{
     drain_validation_messages, environment_pending, last_capture_refusal, request_capture,
     request_shadow_readback, take_capture, take_shadow_readback,
