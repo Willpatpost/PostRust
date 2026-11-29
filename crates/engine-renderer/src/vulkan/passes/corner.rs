@@ -243,7 +243,17 @@ impl CornerResources {
             .map(|bytes| bytes.len() as u64)
             .collect();
         let mut staging_batch = ctx.begin_staging_batch()?;
-        let pooled_total = attach_staging_total(mesh_bytes.len() as u64, &texture_lens);
+        // The POOLED demand: the mesh plus every texture the plan
+        // stages through the pool — a chain-bearing plan (the G5
+        // world-material role) rides `upload_mip_chain`'s OWN
+        // submit instead, so its bytes never touch the joint cap
+        // (and never enter the reserve).
+        let pooled_texture_lens: &[u64] = if upload_plan.mip_levels > 1 {
+            &[]
+        } else {
+            &texture_lens
+        };
+        let pooled_total = attach_staging_total(mesh_bytes.len() as u64, pooled_texture_lens);
         let chunked = staging_batch.is_some() && attach_needs_chunks(pooled_total);
         let mut aggregate = UploadTicketAggregate::default();
         if chunked {
