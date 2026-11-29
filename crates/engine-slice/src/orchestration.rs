@@ -35,12 +35,23 @@
 //! completion ledger ([`CompletionRecord`]) — the one-shot poll/wait
 //! result and the durable-in-session record are distinct surfaces,
 //! and the authority-side reconciliation reads the ledger after the
-//! caller consumed the outcome; the pending slots and the ledger
-//! grow unboundedly over the session's lifetime by design (a bounded
-//! queue bounds ADMISSION, never the accounting — unresolved
-//! obligations are never silently discarded), and
+//! caller consumed the outcome; an unpolled completion stays pending
+//! with its live reply slot until consumed (never silently discarded
+//! to enforce an artificial bound), and
 //! [`OrchestratedSession::join`] harvests the unpolled slots exactly
-//! as the maintenance drain does.
+//! as the maintenance drain does. The ledger's RETENTION is bounded
+//! by acknowledgement, never by silence (PERSIST-03): each record
+//! retains the O(1) shared journal-frontier segment handle (never a
+//! per-record identity-set copy — the pre-fix quadratic payload), a
+//! SETTLED disposition is removable through
+//! [`OrchestratedSession::acknowledge_completion`] /
+//! [`OrchestratedSession::acknowledge_settled_completions`] once its
+//! evidence is consumed, and an unresolved `Unknown` stays retained
+//! through the reconciliation that resolves it. Without
+//! acknowledgements the ledger still grows unboundedly over the
+//! session's lifetime by design (the full-history result stays
+//! available wherever callers require it — the close and join
+//! reports carry every unacknowledged record).
 //!
 //! THE PROTECTED MAINTENANCE LEASE (PP-B4 checkpoint 4): every
 //! maintenance compound — the SK/MK checkpoint, the journal
@@ -71,6 +82,7 @@ use std::time::Instant;
 
 use engine_core::{EventId, EventSpec, LodLevel, PresenceSample, ScheduleError, Spine, Tick};
 use engine_persist::checkpoint::peek_object_domain;
+use engine_persist::journal::JournalFrontier;
 use engine_persist::{
     AppendOutcome, CanonicalMedium, CommitOutcome, Hash, JournalRotation, KeyPhase, MediumError,
     PipelineError, ReconcileOutcome, Reconciliation, RevisionRecord, StoredObject, SyncTier,
@@ -132,9 +144,12 @@ pub struct SnapshotCapture {
     pub(crate) tick: u64,
     /// The structured consequential coverage.
     pub(crate) coverage: CoverageFrontier,
-    /// The journal frontier: the committed-transaction identity set
-    /// (identity, never ordering).
-    pub(crate) journal_frontier: BTreeSet<TransactionId>,
+    /// The journal frontier: the shared append-only
+    /// committed-identity segment handle naming the prefix captured
+    /// (PERSIST-03 — the immutable journal-generation witness; the
+    /// membership view is the committed-transaction identity set,
+    /// identity never ordering, materialized on demand).
+    pub(crate) journal_frontier: JournalFrontier,
     /// The capture-validity generation (the journal flip count).
     pub(crate) generation: u64,
 }
@@ -160,8 +175,20 @@ impl SnapshotCapture {
         &self.coverage
     }
 
-    /// The journal frontier (the committed-transaction identity set).
-    pub fn journal_frontier(&self) -> &BTreeSet<TransactionId> {
+    /// The journal frontier's full-history membership view — the
+    /// committed-transaction identity set (identity, never ordering),
+    /// exactly the set the pre-PERSIST-03 capture scanned and
+    /// retained. Materialized on demand from the retained handle
+    /// (O(count) time and allocation; O(1) retained) — callers
+    /// holding the capture for submission never pay this.
+    pub fn journal_frontier(&self) -> BTreeSet<TransactionId> {
+        self.journal_frontier.to_set()
+    }
+
+    /// The retained-form frontier witness (PERSIST-03): the O(1)
+    /// shared segment handle the completion ledger retains —
+    /// clone-stable, prefix-frozen, carrying the generation identity.
+    pub fn journal_frontier_witness(&self) -> &JournalFrontier {
         &self.journal_frontier
     }
 
@@ -318,7 +345,14 @@ fn gate_detail(error: &TransitionError) -> String {
 /// disposition, and the captured frontier survive the completion —
 /// the accounting never depends on the caller's polling, and an
 /// outcome the caller already consumed remains available for the
-/// authority-side reconciliation (C3-F3).
+/// authority-side reconciliation (C3-F3). The retained frontier is
+/// the O(1) shared-segment handle (PERSIST-03): the full identity
+/// set of the capture's generation stays materializable on demand
+/// (the handle's `to_set`) without per-record copies, and the record
+/// itself is removable through the settled-completion
+/// acknowledgement once its disposition is definite (an unresolved
+/// `Unknown` is NEVER removable — it stays until the maintenance
+/// reconciliation resolves it).
 #[derive(Debug, Clone)]
 pub struct CompletionRecord {
     /// The publication's orchestrator-local id.
@@ -330,8 +364,9 @@ pub struct CompletionRecord {
     pub disposition: CompletionDisposition,
     /// The captured consequential coverage.
     pub coverage: CoverageFrontier,
-    /// The captured journal frontier.
-    pub journal_frontier: BTreeSet<TransactionId>,
+    /// The captured journal frontier (the shared-segment handle; the
+    /// membership view materializes on demand).
+    pub journal_frontier: JournalFrontier,
 }
 
 /// A submitted publication's handle (poll, wait, or cancel).
@@ -339,6 +374,24 @@ pub struct CompletionRecord {
 pub struct PublicationHandle {
     /// The orchestrator-local publication id.
     pub id: u64,
+}
+
+/// The result of acknowledging one completion record
+/// ([`OrchestratedSession::acknowledge_completion`] — PERSIST-03's
+/// settled-completion acknowledgement).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionAck {
+    /// The settled record was removed from the in-session completion
+    /// ledger (the caller consumed the retained evidence).
+    Removed,
+    /// No record with this id remains in the ledger (already
+    /// acknowledged, or never known to this session).
+    NotFound,
+    /// The record's disposition is still the unresolved `Unknown`
+    /// class — RETAINED: a possibly executed append's evidence stays
+    /// until the maintenance/close reconciliation resolves it; never
+    /// removable, never a guessed consumption.
+    UnresolvedRetained,
 }
 
 /// The scheduling operation's typed error: the composed gate refusal
@@ -547,7 +600,13 @@ pub struct OrchestratedSession {
     /// The retained completion records — every typed disposition
     /// survives the caller's one-shot consumption (the authority-side
     /// reconciliation reads these). The same in-memory growth honesty
-    /// applies: unbounded over the session's lifetime by design.
+    /// applies, now bounded by ACKNOWLEDGEMENT (PERSIST-03): each
+    /// record retains the O(1) shared frontier handle; a settled
+    /// disposition is removable through the acknowledgement once
+    /// consumed, an unresolved `Unknown` stays until the
+    /// reconciliation resolves it, and without acknowledgements the
+    /// ledger still grows unboundedly by design (the full-history
+    /// result where callers require it).
     completed: Vec<CompletionRecord>,
     next_id: u64,
 }
@@ -564,7 +623,7 @@ struct PendingPublication {
     /// idempotency key).
     content: Hash,
     coverage: CoverageFrontier,
-    journal_frontier: BTreeSet<TransactionId>,
+    journal_frontier: JournalFrontier,
     slot: Receiver<Result<WorkerReply, MediumError>>,
     /// The cancellation token — effective only before the job starts.
     cancel: Arc<AtomicBool>,
@@ -795,22 +854,23 @@ impl OrchestratedSession {
             }
         })?;
         let coverage = self.coverage_frontier();
-        // C3-F2: the frontier derives from the AUTHORITATIVE ACTIVE
-        // journal generation — the pointer-resolved path, never the
-        // root file itself (after a PP-B3 rotation the root still
-        // holds the retired transactions and lacks the post-rotation
-        // ones). The ROOT stays the pointer's authoritative location
-        // — never replaced by the resolved generation; a campaign
-        // without a pointer resolves to the root itself (the
-        // pre-rotation behavior, byte-identical), and a pointer
-        // naming a missing journal fails the capture closed.
-        let active = active_journal_path(&self.journal_root).map_err(PipelineError::Journal)?;
-        let scan = T1Journal::scan_file(&active).map_err(PipelineError::Journal)?;
-        let journal_frontier = scan
-            .committed
-            .iter()
-            .map(|transaction| transaction.id)
-            .collect();
+        // C3-F2 + PERSIST-03: the frontier derives from the
+        // AUTHENTICATED live journal generation through the crossing's
+        // EXPLICIT VALIDATION BOUNDARY (the composed authority gate,
+        // the pointer resolution, the generation agreement, and the
+        // journal's own file-agreement reread all live there — see
+        // [`SessionCrossing::committed_frontier`]); the ROOT stays
+        // the pointer's authoritative location — never replaced by
+        // the resolved generation; a pre-rotation campaign resolves
+        // to the root itself, and a pointer naming a missing journal
+        // fails the capture closed. The captured handle SHARES the
+        // generation's append-only identity segment and names a
+        // prefix — O(1) retention per capture (the pre-PERSIST-03
+        // shape reparsed the whole journal per capture and copied the
+        // full set into every capture and completion record); the
+        // full-history membership view materializes on demand through
+        // [`SnapshotCapture::journal_frontier`].
+        let journal_frontier = self.crossing.committed_frontier()?;
         let (parent, parent_epoch) = self.observe_head()?;
         Ok(SnapshotCapture {
             content: object.hash(),
@@ -943,6 +1003,85 @@ impl OrchestratedSession {
     /// The number of pending (admitted, unfinished) publications.
     pub fn pending_publications(&self) -> usize {
         self.pending.len()
+    }
+
+    /// (PERSIST-03, the CA-17 formula discipline) The estimated
+    /// retained bytes of the snapshot-frontier evidence — the
+    /// journal-generation frontier handles carried by the pending
+    /// publications and the completion ledger (the audit's quadratic
+    /// term: at one successful publication per additional unique
+    /// transaction, per-capture full identity sets retained
+    /// n(n+1)/2 32-byte IDs before tree overhead). An ESTIMATE over
+    /// the retained frontier evidence ONLY (never the coverage
+    /// frontier, the reply slots, or the session state), structurally
+    /// testable: the shared-segment shape counts one O(1) handle per
+    /// retained record plus the UNION of the segments' nodes and the
+    /// distinct generation path witnesses — each committed identity's
+    /// node counted exactly once however many handles' prefixes
+    /// include it, so the total is linear in publications at a fixed
+    /// transaction count and linear in transactions overall (the
+    /// pre-fix shape's per-record full-set copy is gone). Read-only;
+    /// never a behavioral surface. The arithmetic lives beside the
+    /// segment it measures:
+    /// [`JournalFrontier::retained_bytes_of`].
+    pub fn snapshot_frontier_retained_bytes(&self) -> u64 {
+        let records: Vec<&JournalFrontier> = self
+            .pending
+            .iter()
+            .map(|entry| &entry.journal_frontier)
+            .chain(self.completed.iter().map(|record| &record.journal_frontier))
+            .collect();
+        JournalFrontier::retained_bytes_of(&records)
+    }
+
+    /// The retained completion ledger, paged as a slice (PERSIST-03's
+    /// read surface for consumers that inspect history without
+    /// per-handle lookups): every not-yet-acknowledged record in
+    /// submission order — the same records
+    /// [`Self::completion_record`] addresses individually.
+    pub fn completion_records(&self) -> &[CompletionRecord] {
+        &self.completed
+    }
+
+    /// Acknowledges ONE settled completion (PERSIST-03's bounded-
+    /// retention contract for the completion ledger): a record whose
+    /// disposition is definite (Accepted, Stale, Failed, Canceled, or
+    /// Reconciled) is REMOVED from the in-session ledger — the
+    /// caller's explicit consumption of the retained evidence (the
+    /// bounded I/O queue finally bounds the settled tail too). A
+    /// record with the UNRESOLVED `Unknown` disposition is NEVER
+    /// removable: it stays retained through the maintenance/close
+    /// reconciliation that resolves it (and becomes acknowledgeable
+    /// only as `Reconciled`). An accounting operation only — never an
+    /// authoritative-progression surface, valid in every session
+    /// phase.
+    pub fn acknowledge_completion(&mut self, handle: PublicationHandle) -> CompletionAck {
+        let Some(index) = self
+            .completed
+            .iter()
+            .position(|record| record.id == handle.id)
+        else {
+            return CompletionAck::NotFound;
+        };
+        if matches!(
+            self.completed[index].disposition,
+            CompletionDisposition::Unknown { .. }
+        ) {
+            return CompletionAck::UnresolvedRetained;
+        }
+        self.completed.remove(index);
+        CompletionAck::Removed
+    }
+
+    /// Acknowledges EVERY settled completion at once (the autosave
+    /// drain's bounded-consumption form): all definite dispositions
+    /// are removed, every unresolved `Unknown` stays retained for the
+    /// reconciliation, and the return is the number removed.
+    pub fn acknowledge_settled_completions(&mut self) -> usize {
+        let before = self.completed.len();
+        self.completed
+            .retain(|record| matches!(record.disposition, CompletionDisposition::Unknown { .. }));
+        before - self.completed.len()
     }
 
     /// The worker's health (readable without a blocking request).

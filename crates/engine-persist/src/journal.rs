@@ -133,6 +133,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use engine_core::{Decoder, Encoder, SaveError};
 use sha2::{Digest, Sha256};
@@ -548,6 +549,211 @@ pub struct JournalScan {
     pub cancellations: Vec<RecordedCancellation>,
     /// The trailing state observed by the scan.
     pub tail: TailState,
+}
+
+// (PERSIST-03 instrumentation) The journal bytes consumed by
+// whole-file classifications on THIS THREAD — every streaming walk (the opens,
+// the ambiguous-write rereads, `T1Journal::scan_file`) and the
+// test-gated whole-file reference adds the bytes it actually
+// walked. This is the capture-path measurement surface: a snapshot
+// capture that reparses the journal adds the file's bytes here,
+// while a capture served from the live journal's retained frontier
+// adds nothing. Thread-local BY DESIGN: every classification runs on
+// its calling thread (the capture path, the scans, and each test own
+// their thread), so a measurement window around one caller's
+// captures reads exactly that caller's journal work — never a
+// concurrently running test's. A running total for diagnostics —
+// never an input to any decision, never a behavioral surface.
+thread_local! {
+    static CLASSIFIED_BYTES_TOTAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// (PERSIST-03 instrumentation) This thread's current
+/// [`CLASSIFIED_BYTES_TOTAL`] reading.
+#[doc(hidden)]
+pub fn classified_bytes_total() -> u64 {
+    CLASSIFIED_BYTES_TOTAL.with(|total| total.get())
+}
+
+// (PERSIST-03 instrumentation) Adds `bytes` to this thread's
+// classification total (the walk cores' single accounting point).
+#[doc(hidden)]
+fn classified_bytes_add(bytes: u64) {
+    CLASSIFIED_BYTES_TOTAL.with(|total| total.set(total.get().saturating_add(bytes)));
+}
+
+/// (PERSIST-03) One immutable append-order node of a journal
+/// generation's committed-identity segment: every committed
+/// transaction — including one later durably canceled; membership is
+/// the committed set, never the actionable subset, exactly the
+/// [`JournalScan::committed`] treatment the pre-PERSIST-03 capture
+/// scanned — extends the chain by exactly one node, and no node is
+/// ever mutated or removed, so a retained handle's named prefix is
+/// stable for the handle's whole life across later commits, refresh
+/// rebuilds, and the journal instance's own drop. The per-node
+/// allocation (the `Arc` header plus the identity and the
+/// predecessor link — see [`FRONTIER_NODE_BYTES`]) is the
+/// generation's ONE shared copy of the identity history; the
+/// pre-PERSIST-03 shape copied the full set into every capture and
+/// every completion record (the audit's n(n+1)/2 retained payload).
+struct FrontierNode {
+    id: TransactionId,
+    prev: Option<Arc<FrontierNode>>,
+}
+
+/// (PERSIST-03, the CA-17 formula discipline) The estimated per-node
+/// allocation behind one [`Arc<FrontierNode>`]: the two reference
+/// counts plus the node's own identity-and-link bytes. An ESTIMATE —
+/// the allocator's exact overhead is its own business — structurally
+/// testable through [`JournalFrontier::segment_retained_bytes`].
+const FRONTIER_NODE_BYTES: u64 =
+    (2 * std::mem::size_of::<u64>() + std::mem::size_of::<FrontierNode>()) as u64;
+
+/// (PERSIST-03) The immutable journal-generation witness: a shared
+/// append-only committed-identity segment (the [`FrontierNode`]
+/// chain) plus the prefix length a capture names, carrying the
+/// generation's identity — the journal path (a rotation creates a
+/// new generation file and a new segment; a recovered or reopened
+/// campaign builds its own chain over the same generation's
+/// records). Cloning a handle is O(1): the segment is shared behind
+/// `Arc`s and never copied, and a handle names a PREFIX of the
+/// append order (the committed count at capture), so later commits
+/// never change what an earlier handle materializes.
+///
+/// **The generation-lifetime agreement with the rotation authority
+/// (PERSIST-01's landed semantics):** a retired generation's FILE
+/// lifetime stays solely the rotation/reclamation protocol's — these
+/// handles are decoded in-memory evidence that never open, lock, or
+/// retain the file, so a retained frontier survives the generation's
+/// reclamation exactly as long as its last handle does, and never
+/// blocks a deletion. The AUTHORITY to PUBLISH a fresh frontier
+/// belongs to the authenticated live journal only (the crossing's
+/// validation boundary refuses a `Lost` or `DurabilityUnresolved`
+/// journal — PERSIST-01's rebind suspension); the handles themselves
+/// are passive evidence.
+#[derive(Clone)]
+pub struct JournalFrontier {
+    head: Option<Arc<FrontierNode>>,
+    count: u64,
+    generation: Arc<PathBuf>,
+}
+
+impl fmt::Debug for JournalFrontier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JournalFrontier")
+            .field("count", &self.count)
+            .field("generation", &self.generation.display().to_string())
+            .field("newest", &self.head.as_ref().map(|node| node.id))
+            .finish()
+    }
+}
+
+impl JournalFrontier {
+    /// The number of committed identities this handle's prefix names.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// Whether the named prefix is empty.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The generation identity the segment belongs to (the journal
+    /// path — the same file the witness was published from).
+    pub fn journal_path(&self) -> &Path {
+        &self.generation
+    }
+
+    /// Whether `id` is within this handle's named prefix (a walk of
+    /// at most `count` nodes; no allocation).
+    pub fn contains(&self, id: TransactionId) -> bool {
+        let mut node = self.head.as_deref();
+        while let Some(current) = node {
+            if current.id == id {
+                return true;
+            }
+            node = current.prev.as_deref();
+        }
+        false
+    }
+
+    /// The full-history membership view — the committed-transaction
+    /// identity set, exactly the set the pre-PERSIST-03 capture
+    /// scanned and retained (identity, never ordering). Materialized
+    /// on demand from the shared segment: O(count) time and
+    /// allocation, O(1) retained. Callers that only need membership
+    /// against a known id use [`Self::contains`].
+    pub fn to_set(&self) -> BTreeSet<TransactionId> {
+        let mut ids = BTreeSet::new();
+        let mut node = self.head.as_deref();
+        while let Some(current) = node {
+            ids.insert(current.id);
+            node = current.prev.as_deref();
+        }
+        ids
+    }
+
+    /// The named prefix's identities in journal append order (the
+    /// walk is newest-first; the reversal is the materialization
+    /// cost). The ordering is diagnostic — membership semantics are
+    /// identity-based.
+    pub fn append_order_ids(&self) -> Vec<TransactionId> {
+        let mut ids = Vec::with_capacity(self.count as usize);
+        let mut node = self.head.as_deref();
+        while let Some(current) = node {
+            ids.push(current.id);
+            node = current.prev.as_deref();
+        }
+        ids.reverse();
+        ids
+    }
+
+    /// (PERSIST-03 measurement surface) Whether two handles name the
+    /// same physical head node — i.e. they were captured at the same
+    /// committed count of the same chain (an later capture of the
+    /// same generation has a DIFFERENT head: its prefix includes the
+    /// newer commits, while the two chains still SHARE every older
+    /// node through the `prev` links — physical sharing that
+    /// [`Self::retained_bytes_of`] dedups by node, never by head).
+    pub fn shares_segment(&self, other: &Self) -> bool {
+        match (&self.head, &other.head) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// (PERSIST-03 measurement surface, the CA-17 formula discipline)
+    /// The estimated retained bytes of a SET of handles — the honest
+    /// union: one handle's worth of retained fields per record, each
+    /// DISTINCT segment node counted exactly once no matter how many
+    /// handles' prefixes include it (handles captured at different
+    /// times share every node older than the later capture), and one
+    /// generation path witness per distinct journal path. Linear in
+    /// records plus the union's node count — never the per-record
+    /// full-chain sum the head-equality heuristic would overcount.
+    pub fn retained_bytes_of(handles: &[&JournalFrontier]) -> u64 {
+        // The retained handle itself: the clone-stable witness fields
+        // plus the amortized Arc header share.
+        const HANDLE_BYTES: u64 =
+            std::mem::size_of::<JournalFrontier>() as u64 + 2 * std::mem::size_of::<u64>() as u64;
+        // The shared generation path witness (the PathBuf and its Arc
+        // header), counted once per distinct journal path.
+        const GENERATION_BYTES: u64 = 64;
+        let mut nodes: BTreeSet<usize> = BTreeSet::new();
+        let mut generations: BTreeSet<&Path> = BTreeSet::new();
+        for handle in handles {
+            let mut node = handle.head.as_ref();
+            while let Some(current) = node {
+                nodes.insert(Arc::as_ptr(current) as *const () as usize);
+                node = current.prev.as_ref();
+            }
+            generations.insert(handle.generation.as_path());
+        }
+        HANDLE_BYTES * handles.len() as u64
+            + FRONTIER_NODE_BYTES * nodes.len() as u64
+            + GENERATION_BYTES * generations.len() as u64
+    }
 }
 
 /// Typed journal failures. `AmbiguousCommit` and
@@ -1611,6 +1817,16 @@ struct JournalState {
     /// The hash of the last validly processed record (the chain
     /// anchor for the next append).
     chain_prev: Hash,
+    /// (PERSIST-03) The append-order committed-identity segment —
+    /// the shared immutable chain every `JournalFrontier` handle
+    /// names a prefix of. Maintained beside `committed` at every
+    /// site that admits one (the classification walks and
+    /// `append_transaction`); a refresh rebuild replaces it wholesale
+    /// (earlier handles keep the earlier chain alive through their
+    /// `Arc`s — the old generation's decoded evidence).
+    frontier_head: Option<Arc<FrontierNode>>,
+    /// (PERSIST-03) The segment's length (the committed count).
+    frontier_count: u64,
 }
 
 impl JournalState {
@@ -1626,6 +1842,8 @@ impl JournalState {
             tail_resolved: true,
             next_sequence: 1,
             chain_prev: header_hash,
+            frontier_head: None,
+            frontier_count: 0,
         }
     }
 
@@ -1643,7 +1861,21 @@ impl JournalState {
             tail_resolved: true,
             next_sequence: 1,
             chain_prev: header_hash,
+            frontier_head: None,
+            frontier_count: 0,
         }
+    }
+
+    /// (PERSIST-03) Extends the append-order identity segment by one
+    /// committed transaction — one immutable node linked in front of
+    /// the current head. O(1); outstanding handles are untouched
+    /// (they name earlier prefixes).
+    fn frontier_push(&mut self, id: TransactionId) {
+        self.frontier_head = Some(Arc::new(FrontierNode {
+            id,
+            prev: self.frontier_head.take(),
+        }));
+        self.frontier_count += 1;
     }
 }
 
@@ -1885,6 +2117,7 @@ fn classify_from(
                     frontier,
                     plan,
                 });
+                state.frontier_push(id);
                 pending_ids.clear();
                 state.next_sequence += 1;
                 last_valid_end = frame_end;
@@ -1977,6 +2210,9 @@ fn classify_from(
             state.inert_ids.remove(&identity);
         }
     }
+    // (PERSIST-03 instrumentation) this whole-file classification
+    // consumed the file's bytes.
+    classified_bytes_add(bytes.len() as u64);
     Ok(state)
 }
 
@@ -2175,6 +2411,7 @@ fn classify_streaming(
                     frontier,
                     plan,
                 });
+                state.frontier_push(id);
                 pending_ids.clear();
                 state.next_sequence += 1;
                 last_valid_end = frame_end;
@@ -2269,6 +2506,9 @@ fn classify_streaming(
             state.inert_ids.remove(&identity);
         }
     }
+    // (PERSIST-03 instrumentation) this streaming classification
+    // consumed the bytes up to the reader's final cursor.
+    classified_bytes_add(reader.consumed());
     Ok(state)
 }
 
@@ -2414,6 +2654,11 @@ pub struct T1Journal {
     /// A commit or cancellation may have reached disk despite an I/O failure.
     needs_reconciliation: bool,
     state: JournalState,
+    /// (PERSIST-03) This instance's shared generation identity for
+    /// every [`JournalFrontier`](crate::journal::JournalFrontier) it
+    /// publishes — the journal path, one `Arc` for the instance's
+    /// whole life (a rotation or a recovery creates its own).
+    frontier_generation: Arc<PathBuf>,
     /// The sessions's caller-observed acknowledgments — never
     /// persisted, never claimed for a prior session.
     acknowledged: BTreeSet<TransactionId>,
@@ -2471,6 +2716,7 @@ impl T1Journal {
             binding: None,
             needs_reconciliation: false,
             state: JournalState::empty(Hash::ZERO),
+            frontier_generation: Arc::new(path.clone()),
             acknowledged: BTreeSet::new(),
             fault,
             sync_count: 0,
@@ -2569,6 +2815,7 @@ impl T1Journal {
             binding: Some((*founding, *root_id)),
             needs_reconciliation: false,
             state: JournalState::empty_bound(Hash::ZERO, 0),
+            frontier_generation: Arc::new(path.clone()),
             acknowledged: BTreeSet::new(),
             fault: None,
             sync_count: 0,
@@ -2748,6 +2995,7 @@ impl T1Journal {
             binding: Some((*founding, *root_id)),
             needs_reconciliation: false,
             state: JournalState::empty_bound(Hash::ZERO, 0),
+            frontier_generation: Arc::new(path.to_path_buf()),
             acknowledged: BTreeSet::new(),
             fault: None,
             sync_count: 0,
@@ -3048,6 +3296,7 @@ impl T1Journal {
             .committed_index
             .insert(id, self.state.committed.len());
         self.state.committed.push(transaction);
+        self.state.frontier_push(id);
         self.state.next_sequence += 1;
         self.state.chain_prev = commit_hash;
         self.acknowledged.insert(id);
@@ -3327,22 +3576,7 @@ impl T1Journal {
         // framed walk — the file never lands in memory); the
         // classification and every refusal surface are the
         // whole-file shape's, pinned by the differential oracle.
-        let mut reader = FrameReader::open(&self.path)?;
-        let state = match self.binding {
-            Some((founding, root_id)) => {
-                strict_bound_state_streaming(&mut reader, &founding, &root_id)?
-            }
-            None => match read_header(&reader.read_probe(LEGACY_HEADER_PROBE_LEN)?)? {
-                HeaderState::Valid { header_hash } => {
-                    classify_legacy_streaming(&mut reader, header_hash)?
-                }
-                _ => {
-                    return Err(JournalError::CorruptHeader {
-                        detail: "an open journal lost its complete header".into(),
-                    });
-                }
-            },
-        };
+        let state = self.classify_current()?;
         // A complete frame may be visible in the OS cache after a failed
         // flush. A fresh successful barrier is required before exposing it.
         if self.needs_reconciliation {
@@ -3353,6 +3587,81 @@ impl T1Journal {
         self.resolve_tail()?;
         self.needs_reconciliation = false;
         Ok(())
+    }
+
+    /// (PERSIST-03) The read-only classification of the journal's
+    /// CURRENT bytes — the validation boundary's required reread:
+    /// the same streaming walk the open and the ambiguous-write
+    /// refresh use ([`Self::refresh_from_disk`]'s classification
+    /// half, extracted verbatim), WITHOUT the refresh's barrier,
+    /// tail truncation, or adoption into the live state. A pure
+    /// observation of the file as it stands: an inert tail is
+    /// reported in the returned state's `observed_tail` (never
+    /// resolved here), and the caller decides what to do with the
+    /// truth. The walk counts into
+    /// [`CLASSIFIED_BYTES_TOTAL`](crate::journal::CLASSIFIED_BYTES_TOTAL)
+    /// like every classification.
+    fn classify_current(&self) -> Result<JournalState, JournalError> {
+        let mut reader = FrameReader::open(&self.path)?;
+        match self.binding {
+            Some((founding, root_id)) => {
+                strict_bound_state_streaming(&mut reader, &founding, &root_id)
+            }
+            None => match read_header(&reader.read_probe(LEGACY_HEADER_PROBE_LEN)?)? {
+                HeaderState::Valid { header_hash } => {
+                    classify_legacy_streaming(&mut reader, header_hash)
+                }
+                _ => Err(JournalError::CorruptHeader {
+                    detail: "an open journal lost its complete header".into(),
+                }),
+            },
+        }
+    }
+
+    /// (PERSIST-03) The immutable committed-identity frontier of THIS
+    /// journal generation — the shared append-only segment and the
+    /// prefix a capture names. **The explicit validation boundary**
+    /// (the capture path's contract, replacing the pre-PERSIST-03
+    /// whole-file `scan_file` per capture): the live state is served
+    /// ONLY when the file agrees with it — the journal's own
+    /// verified end (`append_offset`) equals the file's current
+    /// length AND no ambiguous write is outstanding
+    /// (`needs_reconciliation` clear). Otherwise the REQUIRED REREAD
+    /// runs: a read-only [`Self::classify_current`] whose classified
+    /// truth backs the frontier (exactly the bytes the old scan
+    /// would have read — an ambiguous-commit window's possibly
+    /// present frame is included, a foreign truncation's absence is
+    /// reproduced, a mid-frame cut fails closed), never adopted into
+    /// the live state and never mutating the file. The fast path
+    /// costs one `stat` — zero classifications; the reread costs one
+    /// classification (measured by
+    /// [`classified_bytes_total`](crate::journal::classified_bytes_total)).
+    ///
+    /// The pointer resolution, the authority gate, and the
+    /// generation agreement (the live journal must BE the
+    /// pointer-selected active generation) live one level up, at the
+    /// crossing's `committed_frontier` — this method trusts its
+    /// caller to have validated those.
+    pub fn committed_frontier(&self) -> Result<JournalFrontier, JournalError> {
+        let file_len = fs::metadata(&self.path)
+            .map_err(|e| io_err("stat journal", &self.path, e))?
+            .len();
+        if self.needs_reconciliation || file_len != self.state.append_offset {
+            // THE REQUIRED REREAD: the file disagrees with the live
+            // state's verified end, or an ambiguous write may have
+            // reached disk — observe the file's own truth, read-only.
+            let state = self.classify_current()?;
+            return Ok(JournalFrontier {
+                head: state.frontier_head,
+                count: state.frontier_count,
+                generation: Arc::clone(&self.frontier_generation),
+            });
+        }
+        Ok(JournalFrontier {
+            head: self.state.frontier_head.clone(),
+            count: self.state.frontier_count,
+            generation: Arc::clone(&self.frontier_generation),
+        })
     }
 
     fn sync_commit(&mut self, id: TransactionId) -> Result<(), JournalError> {
@@ -4978,6 +5287,155 @@ mod tests {
                  {streaming_peak} B, whole-file-reader peak {whole_file_peak} B"
             );
         }
+    }
+
+    // ------------------------------------------- (PERSIST-03) the frontier
+
+    /// The scan-oracle set of a journal path (the pre-PERSIST-03
+    /// capture's exact membership source).
+    fn scan_set(path: &Path) -> BTreeSet<TransactionId> {
+        T1Journal::scan_file(path)
+            .unwrap()
+            .committed
+            .iter()
+            .map(|transaction| transaction.id)
+            .collect()
+    }
+
+    #[test]
+    fn frontier_segments_share_and_name_stable_prefixes() {
+        let dir = TestDir::new("frontier-prefixes");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        let early = journal.committed_frontier().unwrap();
+        assert_eq!(early.count(), 1);
+        assert_eq!(early.to_set(), scan_set(&path));
+        assert!(early.contains(first.id));
+        // Further appends never move an outstanding handle's prefix.
+        let second = journal.append_transaction(&tx_input(2)).unwrap();
+        let third = journal.append_transaction(&tx_input(3)).unwrap();
+        assert_eq!(early.count(), 1, "the early handle's prefix is frozen");
+        assert!(!early.contains(second.id));
+        assert!(!early.contains(third.id));
+        let full = journal.committed_frontier().unwrap();
+        assert_eq!(full.count(), 3);
+        assert_eq!(full.to_set(), scan_set(&path));
+        assert_eq!(
+            full.append_order_ids(),
+            vec![first.id, second.id, third.id],
+            "the segment names journal append order"
+        );
+        // The two handles share ONE physical segment (the retention
+        // estimate's dedup key) and the generation identity is the
+        // journal path.
+        assert!(full.shares_segment(&journal.committed_frontier().unwrap()));
+        assert_eq!(full.journal_path(), path);
+        // An idempotent duplicate append adds no second node.
+        journal.append_transaction(&tx_input(2)).unwrap();
+        assert_eq!(journal.committed_frontier().unwrap().count(), 3);
+        // A reopened journal builds its own chain over the same
+        // generation's records — the same membership, a distinct
+        // segment.
+        drop(journal);
+        let reopened = T1Journal::open(&path).unwrap();
+        let recovered = reopened.committed_frontier().unwrap();
+        assert_eq!(recovered.to_set(), scan_set(&path));
+        assert!(!recovered.shares_segment(&full), "distinct chains");
+        assert_eq!(recovered.journal_path(), path);
+    }
+
+    #[test]
+    fn committed_frontier_keeps_canceled_then_committed_membership() {
+        let dir = TestDir::new("frontier-canceled");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        let canceled = journal.append_transaction(&tx_input(1)).unwrap();
+        journal
+            .append_cancellation(
+                canceled.id,
+                CancellationReason::ApplicationPolicy,
+                b"frontier-test",
+            )
+            .unwrap();
+        let surviving = journal.append_transaction(&tx_input(2)).unwrap();
+        // Membership is the committed set — a durably canceled
+        // transaction stays in the frontier, exactly the scan's
+        // treatment (the pre-PERSIST-03 capture included it).
+        let frontier = journal.committed_frontier().unwrap();
+        assert_eq!(frontier.count(), 2);
+        assert!(frontier.contains(canceled.id));
+        assert!(frontier.contains(surviving.id));
+        assert_eq!(frontier.to_set(), scan_set(&path));
+    }
+
+    #[test]
+    fn committed_frontier_rereads_when_the_file_disagrees() {
+        let dir = TestDir::new("frontier-file-disagrees");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&tx_input(2)).unwrap();
+        let oracle = scan_set(&path);
+        // Foreign bytes past the journal's verified end (the sidecar
+        // lock is advisory on Unix — the data file's bytes are never
+        // range-locked by design): the file now disagrees with the
+        // live state.
+        {
+            let mut foreign = OpenOptions::new().append(true).open(&path).unwrap();
+            foreign.write_all(&[0u8; 32]).unwrap();
+        }
+        let disagreed_len = fs::metadata(&path).unwrap().len();
+        let before = classified_bytes_total();
+        let frontier = journal.committed_frontier().unwrap();
+        let reread = classified_bytes_total() - before;
+        assert!(reread > 0, "the disagreement triggered the reread");
+        assert_eq!(
+            frontier.to_set(),
+            oracle,
+            "the reread reproduced the scan's membership (the foreign bytes \
+             are an inert tail)"
+        );
+        // Read-only: the live state is untouched (the tail is NOT
+        // truncated, the foreign bytes stay, the membership stands).
+        assert_eq!(journal.transactions().len(), 2);
+        assert_eq!(
+            fs::metadata(&path).unwrap().len(),
+            disagreed_len,
+            "the reread never mutated the file"
+        );
+    }
+
+    #[test]
+    fn committed_frontier_serves_the_ambiguous_window_like_the_scan() {
+        let dir = TestDir::new("frontier-ambiguous");
+        let path = dir.journal();
+        let input = tx_input(1);
+        let mut journal = faulted(&path, JournalFaultPoint::CommitWritten).unwrap();
+        // The commit frame is fully written; the injected failure
+        // fires before the sync acknowledgment returns — the classic
+        // ambiguous window with `needs_reconciliation` set.
+        assert!(matches!(
+            journal.append_transaction(&input),
+            Err(JournalError::AmbiguousCommit { .. })
+        ));
+        let id = input.transaction_id().unwrap();
+        // The LIVE state excludes the unresolved frame (never a
+        // guessed commitment)...
+        assert!(!journal.is_committed(id));
+        // ...while the frontier's REQUIRED REREAD reports the file's
+        // own truth — exactly what the pre-PERSIST-03 scan (and the
+        // differential oracle `scan_file`) reads over the same bytes.
+        let frontier = journal.committed_frontier().unwrap();
+        assert_eq!(frontier.to_set(), scan_set(&path));
+        assert!(
+            frontier.contains(id),
+            "the possibly-present frame is included"
+        );
+        // Read-only: the reread never adopted the frame into the
+        // live state and never fabricated an acknowledgment.
+        assert!(!journal.is_committed(id));
+        assert!(!journal.acknowledged_this_session(id));
     }
 }
 

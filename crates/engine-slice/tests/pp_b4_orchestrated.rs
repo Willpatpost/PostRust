@@ -1259,8 +1259,8 @@ fn the_captured_frontier_follows_the_active_journal_generation() {
     // committed identities — not the root's (the pre-fix capture
     // scanned the root and carried the retired T1).
     let capture = session.capture_snapshot().unwrap();
-    assert_eq!(capture.journal_frontier(), &active_ids);
-    assert_ne!(capture.journal_frontier(), &root_ids);
+    assert_eq!(capture.journal_frontier(), active_ids);
+    assert_ne!(capture.journal_frontier(), root_ids);
 }
 
 /// C3-F3 — the retained completion dispositions: every outcome class
