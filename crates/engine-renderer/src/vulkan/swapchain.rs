@@ -440,6 +440,9 @@ pub(super) fn recreate_swapchain(
     // recreation — the stamp protocol's correctness rule, never a
     // stale skip against uninitialized mapped memory.
     frames.population_stamps.clear();
+    // R7: the sparse records ride the same replacement rule — no
+    // record may keep vouching after the carves were replaced.
+    frames.sparse_records.clear();
     unsafe { ctx.device.device_wait_idle() }
         .map_err(|error| RendererError::vk(error, "device_wait_idle"))?;
     let depth_format = swapchain.depth_format;

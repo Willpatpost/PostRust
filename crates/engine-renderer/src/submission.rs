@@ -147,8 +147,21 @@ pub struct SceneFrame<'a> {
     pub shadows: Option<ShadowFrame>,
     /// The proxy population (the existing typed struct, verbatim:
     /// npc/vehicle/rain kinds, the npc pose blocks, per-kind material
-    /// indices).
+    /// indices) — the COMPATIBILITY path's borrowed inputs (fully
+    /// validated every populated frame; R7 cheapened the admission's
+    /// unused work but kept the semantics whole).
     pub population: Option<ProxyPopulation<'a>>,
+    /// R7 — the SNAPSHOT path's population declaration: a handle to
+    /// a renderer-retained immutable population
+    /// ([`crate::Renderer::retain_population`]). Mutually exclusive
+    /// with `population` (one declaration of the frame's population
+    /// half — both set refuses); a snapshot frame validates NOTHING
+    /// per frame (the store validated at retain and at every
+    /// mutation), digests NOTHING (the minted revision IS the
+    /// identity), and repacks NOTHING stable (the snapshot's packed
+    /// halves upload directly, the lagging slots receiving the dirty
+    /// spans).
+    pub population_snapshot: Option<crate::population_snapshot::PopulationHandle>,
     /// The sky pass (per frame here; the sticky `set_sky` setting fed
     /// the old routes).
     pub sky: Option<SkyFrame>,
@@ -282,7 +295,7 @@ pub(crate) struct SubmissionPolicy {
 /// both directions: a reset never vouches for anything, and a
 /// re-admission is one redundant repack, never a stale skip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct PopulationGenerations {
+pub struct PopulationGenerations {
     /// The generation whose bytes the retained instance buffer
     /// holds (the packed npc+vehicle+rain population).
     pub instance: u64,
@@ -321,8 +334,7 @@ pub(crate) struct PopulationGenerations {
 /// only caller; the instance half's digest lives beside its packing
 /// in `proxy_instances.rs` as `population_digest`).
 fn pose_blocks_digest(blocks: &[[[[f32; 4]; 4]; crate::animation::HUMANOID_JOINTS]]) -> u64 {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+    use crate::proxy_instances::{FNV_OFFSET_BASIS, FNV_PRIME};
     let mut hash = FNV_OFFSET_BASIS;
     for block in blocks {
         for matrix in block {
@@ -354,7 +366,7 @@ fn pose_blocks_digest(blocks: &[[[[f32; 4]; 4]; crate::animation::HUMANOID_JOINT
 /// already rewrote every slot once under the bare-generation rule,
 /// so single-source write counts do not move).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) struct PopulationRepacked {
+pub struct PopulationRepacked {
     /// The instance half (npc+vehicle+rain bytes) regenerated.
     pub instance: bool,
     /// The pose half (the pose-block palette) regenerated.
@@ -465,6 +477,297 @@ fn verify_population_reuse(
     Ok(())
 }
 
+/// R7 — the population admission's report (the adapter's populated
+/// half's outcome): the repack decisions, the regeneration report
+/// the renderer's stamp invalidation consumes, and the admission's
+/// digest-work observables (0 = the work was OMITTED — the
+/// generation-zero contract; the census and the witness battery
+/// COUNT them, never time them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PopulationAdmission {
+    /// The instance half's repack decision.
+    pub instance_decision: crate::proxy_instances::GenerationDecision,
+    /// The pose half's repack decision.
+    pub pose_decision: crate::proxy_instances::GenerationDecision,
+    /// The regeneration report (the renderer's stamp invalidation).
+    pub repacked: PopulationRepacked,
+    /// The instance content digest this admission computed
+    /// (0 = omitted — generation zero, or an over-capacity refusal).
+    pub instance_digest: u64,
+    /// The pose content digest this admission computed (0 = omitted).
+    pub pose_digest: u64,
+    /// The instance bytes fed to the content digest (0 = omitted).
+    pub hashed_instance_bytes: u64,
+    /// The pose bytes fed to the content digest (0 = omitted).
+    pub hashed_pose_bytes: u64,
+}
+
+/// R7 — the population admission (the adapter's populated half,
+/// extracted as ONE construction so the compatibility path's
+/// cheapened flow exists exactly once, and so the census can time
+/// the full admission beside its packing legs through the public
+/// [`population_admission`] seam — the acceptance's
+/// independent-interpretation ask).
+///
+/// **The R7 cheapening, semantics preserved:** the counts still
+/// reject AHEAD of any digest (R6's preflights, first); the content
+/// digests are computed only when they can be USED — a nonzero
+/// declared generation's would-reuse comparison or record write. A
+/// GENERATION-ZERO admission omits both halves' digest work
+/// entirely: the comparison arm requires `declared != 0`, and the
+/// record a generation-zero repack would write is DEAD (a
+/// consultation requires `generations.<half> == declared != 0`, but
+/// a generation-zero repack leaves the record at 0 — only a later
+/// nonzero-generation repack rewrites both, recomputing the digest
+/// it records). The record stays at unknown (0), vouching for
+/// nothing. On the repack fallback the digest FOLDS into the same
+/// emit pass ([`crate::proxy_instances::repack_populations_generation_combined`])
+/// when it is needed and not already computed — validate, pack, and
+/// digest in two passes, not three.
+///
+/// Everything else is the adapter's verbatim sequence: the material
+/// indices against the attached table, both capacity preflights, the
+/// T05/R1 identity gate (token mismatch or digest divergence at a
+/// would-reuse resets the record — fail-safe), the T18 pose-index
+/// admission predicate (skipped only on the fully-reused frame),
+/// the generation-gated repacks, and the debug missed-bump verify.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn admit_population(
+    policy: SubmissionPolicy,
+    material_table: u32,
+    population: &ProxyPopulation<'_>,
+    instance_bytes: &mut Vec<u8>,
+    pose_bytes: &mut Vec<u8>,
+    generations: &mut PopulationGenerations,
+) -> Result<PopulationAdmission, RendererError> {
+    if population.npc_material >= material_table
+        || population.vehicle_material >= material_table
+        || population.rain_material >= material_table
+    {
+        return Err(RendererError::Vulkan(format!(
+            "proxy material index outside the scene material table \
+             ({} materials, npc {}, vehicle {}, rain {})",
+            material_table,
+            population.npc_material,
+            population.vehicle_material,
+            population.rain_material
+        )));
+    }
+    // R6 — THE TRANSACTION PREFLIGHT: both packed halves' capacity
+    // bounds, checked BEFORE the content digests, the identity gate,
+    // and either repack (an over-budget population refuses with
+    // NOTHING committed — the prior validated state survives whole;
+    // the cheap count checks stay ahead of the full-input digests,
+    // the R7 direction).
+    let total = population.npc.len() + population.vehicle.len() + population.rain.len();
+    crate::proxy_instances::ensure_instance_capacity(policy.instance_capacity, total)
+        .map_err(RendererError::ProxyPack)?;
+    crate::animation::ensure_pose_capacity(policy.pose_capacity, population.npc_poses.len())
+        .map_err(RendererError::PosePack)?;
+    // T05 (strict audit IV) + R1 (D-EE-11) — THE LIFETIME-SCOPED
+    // IDENTITY GATE BESIDE THE GENERATION (see the record type's
+    // docs): the submission's source tokens, and — R7 — the content
+    // digests computed ONLY where they are read (the would-reuse
+    // comparison arm; the repack's record write folds its own).
+    let instance_source = crate::proxy_instances::InstanceSourceToken::of(
+        population.npc,
+        population.vehicle,
+        population.rain,
+    );
+    let pose_source = crate::animation::PoseSourceToken::of(population.npc_poses);
+    // R7 — THE DIGEST LAZINESS: a half's digest is needed exactly
+    // when the declared generation is nonzero (the comparison arm
+    // below, or the record a repack writes for the NEXT would-reuse).
+    // Generation zero needs neither (see this function's docs — the
+    // record such a repack would write is dead), so the work is
+    // omitted there entirely.
+    let instance_digest_needed = population.instance_generation != 0;
+    let pose_digest_needed = population.pose_generation != 0;
+    let mut instance_digest = 0_u64;
+    let mut pose_digest = 0_u64;
+    if generations.instance_source != instance_source {
+        generations.instance_source = instance_source;
+        generations.instance = 0;
+    } else if instance_digest_needed
+        && generations.instance == population.instance_generation
+        && instance_bytes.len() == total * crate::proxy_instances::INSTANCE_STRIDE
+    {
+        // R7: the digest is computed HERE — the only place this path
+        // reads it (the recycled-address / missed-bump divergence
+        // check; a divergence resets the record, fail-safe).
+        instance_digest = crate::proxy_instances::population_digest(
+            population.npc,
+            population.vehicle,
+            population.rain,
+        );
+        if generations.instance_digest != instance_digest {
+            generations.instance = 0;
+        }
+    }
+    if generations.pose_source != pose_source {
+        generations.pose_source = pose_source;
+        generations.pose = 0;
+    } else if pose_digest_needed
+        && generations.pose == population.pose_generation
+        && pose_bytes.len() == population.npc_poses.len() * crate::animation::POSE_STRIDE
+    {
+        pose_digest = pose_blocks_digest(population.npc_poses);
+        if generations.pose_digest != pose_digest {
+            generations.pose = 0;
+        }
+    }
+    // T18/T05 — THE POSE-INDEX ADMISSION PREDICATE (the per-npc
+    // pose-index scan runs when the population is (re)admitted, not
+    // on a fully-reused frame — change-proportional validation).
+    let full_reuse = population.instance_generation != 0
+        && population.pose_generation != 0
+        && generations.instance == population.instance_generation
+        && generations.pose == population.pose_generation
+        && instance_bytes.len() == total * crate::proxy_instances::INSTANCE_STRIDE
+        && pose_bytes.len() == population.npc_poses.len() * crate::animation::POSE_STRIDE;
+    // R1 (D-EE-11, Arm B) — the CA-10 deferred-commit discipline:
+    // this check runs BEFORE both repacks, so an unsuccessful
+    // admission establishes NOTHING.
+    if !full_reuse
+        && population
+            .npc
+            .iter()
+            .any(|instance| instance.pose_index as usize >= population.npc_poses.len())
+    {
+        return Err(RendererError::Vulkan(format!(
+            "a npc pose index falls outside the supplied pose blocks \
+             ({} blocks, highest index {})",
+            population.npc_poses.len(),
+            population
+                .npc
+                .iter()
+                .map(|instance| instance.pose_index)
+                .max()
+                .unwrap_or(0)
+        )));
+    }
+    // The instance repack — R7: the digest FOLDS into the emit pass
+    // when needed and not already computed (the comparison arm's
+    // value passes through); at generation zero no digest work runs
+    // at all (the dead record stays unknown).
+    let instance_sink: Option<&mut u64> = if instance_digest_needed && instance_digest == 0 {
+        Some(&mut instance_digest)
+    } else {
+        None
+    };
+    let instance_decision = crate::proxy_instances::repack_populations_generation_combined(
+        instance_bytes,
+        population.npc,
+        population.vehicle,
+        population.rain,
+        policy.instance_capacity,
+        population.instance_generation,
+        &mut generations.instance,
+        instance_sink,
+    )
+    .map_err(RendererError::ProxyPack)?;
+    // R1: the record's digest follows the bytes — written ONLY
+    // together with a successful regeneration. R7: a generation-zero
+    // repack records UNKNOWN (the value such a frame would compute
+    // is dead — never consulted before the next repack overwrites
+    // it; unknown vouches for nothing).
+    if instance_decision == crate::proxy_instances::GenerationDecision::Repacked {
+        generations.instance_digest = if instance_digest_needed {
+            instance_digest
+        } else {
+            0
+        };
+    }
+    let pose_sink: Option<&mut u64> = if pose_digest_needed && pose_digest == 0 {
+        Some(&mut pose_digest)
+    } else {
+        None
+    };
+    let pose_decision = crate::animation::repack_poses_generation_combined(
+        pose_bytes,
+        population.npc_poses,
+        policy.pose_capacity,
+        population.pose_generation,
+        &mut generations.pose,
+        pose_sink,
+    )
+    .map_err(RendererError::PosePack)?;
+    if pose_decision == crate::proxy_instances::GenerationDecision::Repacked {
+        generations.pose_digest = if pose_digest_needed { pose_digest } else { 0 };
+    }
+    debug_assert!(
+        full_reuse
+            == (instance_decision == crate::proxy_instances::GenerationDecision::Reused
+                && pose_decision == crate::proxy_instances::GenerationDecision::Reused),
+        "the pose-index admission predicate and the repack gates \
+         disagree — the identity layer drifted from the core gates"
+    );
+    // The missed-bump debug verify (P5 §3.3's mandated mitigation):
+    // on any reuse, debug and test builds re-pack through the
+    // full-repack fallback and byte-compare — the independent
+    // reference path, never a release production frame's cost.
+    verify_population_reuse(
+        population,
+        policy,
+        instance_bytes,
+        pose_bytes,
+        instance_decision,
+        pose_decision,
+    )?;
+    Ok(PopulationAdmission {
+        instance_decision,
+        pose_decision,
+        repacked: PopulationRepacked {
+            instance: instance_decision == crate::proxy_instances::GenerationDecision::Repacked,
+            pose: pose_decision == crate::proxy_instances::GenerationDecision::Repacked,
+        },
+        instance_digest,
+        pose_digest,
+        hashed_instance_bytes: if instance_digest_needed {
+            (total * crate::proxy_instances::INSTANCE_STRIDE) as u64
+        } else {
+            0
+        },
+        hashed_pose_bytes: if pose_digest_needed {
+            (population.npc_poses.len() * crate::animation::POSE_STRIDE) as u64
+        } else {
+            0
+        },
+    })
+}
+
+/// R7 — the census seam: the population admission (the adapter's
+/// populated half) at the PUBLIC surface, so the census times the
+/// ADAPTER beside its packing legs and the two timings are
+/// interpreted independently (the acceptance's ask). The policy is
+/// the production defaults (the instanced mode, the shipped debug
+/// lane) over the caller's capacities; the flow is
+/// [`admit_population`] itself — one implementation, no duplicate.
+#[allow(clippy::too_many_arguments)]
+pub fn population_admission(
+    instance_capacity: usize,
+    pose_capacity: usize,
+    material_table: u32,
+    population: &ProxyPopulation<'_>,
+    instance_bytes: &mut Vec<u8>,
+    pose_bytes: &mut Vec<u8>,
+    generations: &mut PopulationGenerations,
+) -> Result<PopulationAdmission, RendererError> {
+    admit_population(
+        SubmissionPolicy {
+            proxy_draw_mode: ProxyDrawMode::default(),
+            ripple_debug: RippleDebugMode::default(),
+            instance_capacity,
+            pose_capacity,
+        },
+        material_table,
+        population,
+        instance_bytes,
+        pose_bytes,
+        generations,
+    )
+}
+
 /// Maps a submission onto the frame flow's input set — the
 /// submission adapter (device-free by construction: the repack
 /// buffers are caller-owned; [`crate::Renderer::submit_frame`]
@@ -538,6 +841,7 @@ pub(crate) fn adapt_frame<'a, 'x>(
     instance_bytes: &'x mut Vec<u8>,
     pose_bytes: &'x mut Vec<u8>,
     generations: &'x mut PopulationGenerations,
+    population_store: &'x crate::population_snapshot::PopulationStore,
 ) -> Result<FrameInputs<'x>, RendererError> {
     let camera = submission.camera;
     let layers = &submission.layers;
@@ -593,272 +897,26 @@ pub(crate) fn adapt_frame<'a, 'x>(
         )),
         None => None,
     };
-    // The population: the populated entries' own validation +
-    // repack sequence, verbatim, with the repacks generation-gated
-    // (P5 §3.3) and the identity records checked beside the
-    // generations (T05). `None` skips every check exactly like the
-    // unpopulated entries.
+    // The population (R7): ONE of the two sources — the
+    // compatibility path's borrowed inputs (validated whole every
+    // populated frame; the admission cheapened per R7 but the
+    // semantics kept) or the snapshot path's renderer-retained
+    // handle (no per-frame population work). Both set is an
+    // ambiguous declaration (the contract's one-declaration rule);
+    // neither set skips every check exactly like the unpopulated
+    // entries.
     let mut population_repacked = PopulationRepacked::default();
-    let proxy = match &scene.population {
-        Some(population) => {
-            if population.npc_material >= material_table
-                || population.vehicle_material >= material_table
-                || population.rain_material >= material_table
-            {
-                return Err(RendererError::Vulkan(format!(
-                    "proxy material index outside the scene material table \
-                     ({} materials, npc {}, vehicle {}, rain {})",
-                    material_table,
-                    population.npc_material,
-                    population.vehicle_material,
-                    population.rain_material
-                )));
-            }
-            // R6 — THE TRANSACTION PREFLIGHT: both packed halves'
-            // capacity bounds, checked BEFORE the content digests,
-            // the identity gate, and either repack. Pre-R6 the pose
-            // bound lived inside the pose repack — AFTER the
-            // instance repack had already committed its bytes,
-            // source token, generation, and digest — so a
-            // pose-capacity refusal left a HALF-COMMITTED admission:
-            // the CPU bytes said population B while the GPU slot
-            // stamps still vouched for A, and B's own corrected
-            // retry (same storage, same generation, same digest)
-            // then REUSED against the record the refusal itself
-            // established — no repack, no stamp clear, and a slot
-            // could skip B's upload and render A's transforms/tints
-            // beside B's pose data. Hoisting both bounds here makes
-            // the refusal commit NOTHING (the prior validated state
-            // survives whole, the R1/CA-10 discipline extended from
-            // the pose-index check to the capacity arms) and keeps
-            // the CHEAP count checks ahead of the full input digests
-            // (an over-budget population refuses before any hashing
-            // — the R7 direction, one bounded step). The repacks'
-            // own internal bounds stay as the per-frame typed
-            // refusal (unchanged semantics; on this path they cannot
-            // fire after the instance half's commit, which is the
-            // transaction). NOTE (a documented refusal-precedence
-            // change, the R1 note's own discipline): a population
-            // over a capacity bound AND invalid in a pose index now
-            // reports the CAPACITY refusal first (pre-R6: the
-            // pose-index error, which ran ahead of the repacks but
-            // behind nothing else); no test pinned the former
-            // precedence.
-            let total = population.npc.len() + population.vehicle.len() + population.rain.len();
-            crate::proxy_instances::ensure_instance_capacity(policy.instance_capacity, total)
-                .map_err(RendererError::ProxyPack)?;
-            crate::animation::ensure_pose_capacity(
-                policy.pose_capacity,
-                population.npc_poses.len(),
-            )
-            .map_err(RendererError::PosePack)?;
-            // T05 (strict audit IV) + R1 (D-EE-11) — THE LIFETIME-
-            // SCOPED IDENTITY GATE BESIDE THE GENERATION: derive the
-            // submission's source tokens and content digests and
-            // compare them against the buffers' records. On a TOKEN
-            // mismatch (a second source interleaving — the audit's
-            // two populations beginning at generation 1 with
-            // identical counts — or the same source after its
-            // storage moved, or a per-kind repartition at a stable
-            // total, which the byte-length guard alone cannot see)
-            // the generation record resets to UNKNOWN, so the repack
-            // below re-admits. On a DIGEST divergence at a would-be
-            // reuse — the token matched (same addresses, same
-            // counts) but the content is not what the record's
-            // generation was validated for: allocator address
-            // recycling handing a dropped source's exact addresses
-            // to a new source, or any missed in-place bump — the
-            // record ALSO resets to UNKNOWN and re-admits. The
-            // retained bytes become the NEW content's, never a
-            // stale skip; the records mutate fail-safe (a later
-            // refusal leaves them at unknown, vouching for nothing);
-            // a recycled source with byte-identical content reuses
-            // vacuously-correctly. The tokens and digests are
-            // renderer-derived (no caller convention; see the token
-            // types' docs for the composed collision contract).
-            let instance_source = crate::proxy_instances::InstanceSourceToken::of(
-                population.npc,
-                population.vehicle,
-                population.rain,
-            );
-            let pose_source = crate::animation::PoseSourceToken::of(population.npc_poses);
-            let instance_digest = crate::proxy_instances::population_digest(
-                population.npc,
-                population.vehicle,
-                population.rain,
-            );
-            let pose_digest = pose_blocks_digest(population.npc_poses);
-            let total = population.npc.len() + population.vehicle.len() + population.rain.len();
-            if generations.instance_source != instance_source {
-                generations.instance_source = instance_source;
-                generations.instance = 0;
-            } else if population.instance_generation != 0
-                && generations.instance == population.instance_generation
-                && instance_bytes.len() == total * crate::proxy_instances::INSTANCE_STRIDE
-                && generations.instance_digest != instance_digest
-            {
-                // R1: the would-reuse's content diverges from the
-                // recorded digest — the recycled-address collision
-                // or the missed bump. Re-admit (fail-safe repack).
-                generations.instance = 0;
-            }
-            if generations.pose_source != pose_source {
-                generations.pose_source = pose_source;
-                generations.pose = 0;
-            } else if population.pose_generation != 0
-                && generations.pose == population.pose_generation
-                && pose_bytes.len() == population.npc_poses.len() * crate::animation::POSE_STRIDE
-                && generations.pose_digest != pose_digest
-            {
-                generations.pose = 0;
-            }
-            // T18/T05 — THE POSE-INDEX ADMISSION PREDICATE: the
-            // per-npc pose-index scan below runs when the
-            // population is (re)admitted, not on a fully-reused
-            // frame (validation is change-proportional — the audit's
-            // "validate when the trusted resource is constructed or
-            // changed, not every unchanged frame"). The predicate is
-            // exactly the conjunction of both repack gates' Reused
-            // conditions as they stand AFTER the identity gate
-            // above (token match ⇒ the records were not reset; a
-            // digest divergence ⇒ they were), so it is true
-            // precisely when both halves will reuse — the frame
-            // whose bytes and whose pose-block count were both
-            // validated at admission. The debug_assert at the
-            // arm's tail pins the equivalence to the actual
-            // decisions (a drift tripwire, not a check of caller
-            // honesty).
-            let full_reuse = population.instance_generation != 0
-                && population.pose_generation != 0
-                && generations.instance == population.instance_generation
-                && generations.pose == population.pose_generation
-                && instance_bytes.len() == total * crate::proxy_instances::INSTANCE_STRIDE
-                && pose_bytes.len() == population.npc_poses.len() * crate::animation::POSE_STRIDE;
-            // The pose contract (the capture-refusal discipline):
-            // every POPULATED npc's pose index must select a supplied
-            // block; the block-count bound is the pose repack's own
-            // typed refusal below. The check runs on every ADMITTED or
-            // CHANGED frame — generation-gated or not (a
-            // declared-identical population that outgrew its block
-            // list still refuses: a count change is a token change,
-            // which the identity gate above turned into a
-            // re-admission). Only the fully-reused between-tick
-            // frame skips it (its indices were validated at the
-            // admission this frame's records still vouch for).
-            //
-            // R1 (D-EE-11, Arm B) — THE CA-10 DEFERRED-COMMIT
-            // DISCIPLINE: this check runs BEFORE both repacks, so an
-            // unsuccessful admission establishes NOTHING — no
-            // buffer byte, no generation record, no digest record.
-            // Pre-R1 it ran between the instance repack and the pose
-            // repack, and the instance repack had already COMMITTED
-            // `generations.instance` and the repacked bytes: an
-            // identical retry then computed `full_reuse` against the
-            // record the REFUSAL itself established, skipped this
-            // check, and admitted the invalid population (the
-            // reviewer's regression witness — an unsuccessful
-            // admission must not establish a reusable validated
-            // generation). Hoisting the check restores the module's
-            // own validated-WHOLE-before-any-state-is-touched
-            // invariant for the one admission check that is
-            // conditionally skipped; the repacks' own typed
-            // refusals stay atomic (validation-before-mutation
-            // inside each), and the identity gate's resets above
-            // only ever move records toward unknown (fail-safe).
-            // R6 extends the same discipline to the capacity arms:
-            // BOTH bounds now preflight ahead of this check (see the
-            // preflight block above), so every fallible admission
-            // check — material, both capacities, pose indices, the
-            // instance fields inside the repack below — runs before
-            // ANY commit, and the two repacks below are the
-            // infallible COMMIT PHASE of one transaction (the pose
-            // repack's own bound re-runs as the per-frame typed
-            // refusal but cannot fire between the halves anymore).
-            // NOTE (a documented refusal-precedence change): a
-            // population invalid in BOTH an instance field and a
-            // pose index now reports the pose-index refusal first
-            // (pre-R1: the instance pack error); no test pinned the
-            // former precedence.
-            if !full_reuse
-                && population
-                    .npc
-                    .iter()
-                    .any(|instance| instance.pose_index as usize >= population.npc_poses.len())
-            {
-                return Err(RendererError::Vulkan(format!(
-                    "a npc pose index falls outside the supplied pose blocks \
-                     ({} blocks, highest index {})",
-                    population.npc_poses.len(),
-                    population
-                        .npc
-                        .iter()
-                        .map(|instance| instance.pose_index)
-                        .max()
-                        .unwrap_or(0)
-                )));
-            }
-            let instance_decision = crate::proxy_instances::repack_populations_generation(
-                instance_bytes,
-                population.npc,
-                population.vehicle,
-                population.rain,
-                policy.instance_capacity,
-                population.instance_generation,
-                &mut generations.instance,
-            )
-            .map_err(RendererError::ProxyPack)?;
-            // R1: the record's digest follows the bytes — written
-            // ONLY together with a successful regeneration (the
-            // repack is atomic: a typed refusal above leaves the
-            // prior record intact, and it truthfully describes the
-            // untouched buffer; a reset record stays at unknown,
-            // vouching for nothing). R6: this commit and the pose
-            // half's below are the transaction's COMMIT PHASE —
-            // every fallible check (capacities, pose indices, these
-            // repacks' own internal validation) has already run, so
-            // neither half can commit without the other.
-            if instance_decision == crate::proxy_instances::GenerationDecision::Repacked {
-                generations.instance_digest = instance_digest;
-            }
-            let pose_decision = crate::animation::repack_poses_generation(
-                pose_bytes,
-                population.npc_poses,
-                policy.pose_capacity,
-                population.pose_generation,
-                &mut generations.pose,
-            )
-            .map_err(RendererError::PosePack)?;
-            // R1: the pose half's digest record, the same
-            // write-only-with-the-bytes discipline.
-            if pose_decision == crate::proxy_instances::GenerationDecision::Repacked {
-                generations.pose_digest = pose_digest;
-            }
-            debug_assert!(
-                full_reuse
-                    == (instance_decision == crate::proxy_instances::GenerationDecision::Reused
-                        && pose_decision == crate::proxy_instances::GenerationDecision::Reused),
-                "the pose-index admission predicate and the repack gates \
-                 disagree — the identity layer drifted from the core gates"
-            );
-            // The missed-bump debug verify (P5 §3.3's mandated
-            // mitigation, dispatched above): on any reuse, debug and
-            // test builds re-pack through the full-repack fallback
-            // and byte-compare — the independent reference path,
-            // never a release production frame's cost.
-            verify_population_reuse(
-                population,
+    let proxy = match (&scene.population, scene.population_snapshot) {
+        (Some(population), None) => {
+            let admission = admit_population(
                 policy,
+                material_table,
+                population,
                 instance_bytes,
                 pose_bytes,
-                instance_decision,
-                pose_decision,
+                generations,
             )?;
-            // T05: the regeneration report the renderer's stamp
-            // invalidation consumes (see [`PopulationRepacked`]).
-            population_repacked.instance =
-                instance_decision == crate::proxy_instances::GenerationDecision::Repacked;
-            population_repacked.pose =
-                pose_decision == crate::proxy_instances::GenerationDecision::Repacked;
+            population_repacked = admission.repacked;
             Some(vulkan::proxy_draw::ProxyFrameUpload {
                 bytes: instance_bytes.as_slice(),
                 pose_bytes: pose_bytes.as_slice(),
@@ -871,9 +929,61 @@ pub(crate) fn adapt_frame<'a, 'x>(
                 mode: policy.proxy_draw_mode,
                 instance_generation: population.instance_generation,
                 pose_generation: population.pose_generation,
+                sparse: None,
             })
         }
-        None => None,
+        (None, Some(handle)) => {
+            // R7 — THE SNAPSHOT PATH: the renderer-retained immutable
+            // population. No validation, no digest, no repack — the
+            // store validated the elements at retain and at every
+            // mutation (the bounded update API), the packed halves
+            // ARE the upload's bytes, and the minted revision IS the
+            // identity (no borrowed caller storage exists to
+            // re-prove). The material indices stay per-submit facts
+            // (the attached table can change between frames).
+            let snapshot = population_store.resolve(handle)?;
+            let [npc_material, vehicle_material, rain_material] = snapshot.materials();
+            if npc_material >= material_table
+                || vehicle_material >= material_table
+                || rain_material >= material_table
+            {
+                return Err(RendererError::Vulkan(format!(
+                    "proxy material index outside the scene material table \
+                     ({} materials, npc {npc_material}, vehicle {vehicle_material}, \
+                     rain {rain_material})",
+                    material_table
+                )));
+            }
+            Some(vulkan::proxy_draw::ProxyFrameUpload {
+                bytes: snapshot.instance_bytes(),
+                pose_bytes: snapshot.pose_bytes(),
+                npc_count: snapshot.npc_count(),
+                vehicle_count: snapshot.vehicle_count(),
+                rain_count: snapshot.rain_count(),
+                npc_material,
+                vehicle_material,
+                rain_material,
+                mode: policy.proxy_draw_mode,
+                // The revision rides the generation fields (the
+                // compat branch's stamps are never consumed on the
+                // sparse path; the census and tests read them).
+                instance_generation: snapshot.revision(),
+                pose_generation: snapshot.revision(),
+                sparse: Some(vulkan::proxy_draw::SparsePopulationUpload {
+                    identity: snapshot.identity(),
+                    revision: snapshot.revision(),
+                    log: snapshot.log(),
+                }),
+            })
+        }
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err(RendererError::Vulkan(
+                "the frame declares both a borrowed population and a snapshot \
+                 handle — exactly one population source per frame"
+                    .into(),
+            ));
+        }
     };
     // The shadowed lit params (`render_corner_shadowed`'s own
     // construction, verbatim): the preflighted cascade over the
@@ -1005,6 +1115,7 @@ mod tests {
             scene: Some(SceneFrame {
                 light,
                 shadows: None,
+                population_snapshot: None,
                 population: None,
                 sky: None,
                 post: false,
@@ -1021,6 +1132,7 @@ mod tests {
         // bound — `lit_scene::materials().len()` (the former inline
         // read), pinned to the slice-side corner builder's table by
         // the corner_scene equality gate.
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let inputs = adapt_frame(
             policy,
             &submission,
@@ -1029,6 +1141,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the plain corner submission validates");
         // The entry's own construction: the corner FrameParams,
@@ -1075,6 +1188,7 @@ mod tests {
             scene: Some(SceneFrame {
                 light,
                 shadows: None,
+                population_snapshot: None,
                 population: None,
                 sky: Some(sky),
                 post: true,
@@ -1086,6 +1200,7 @@ mod tests {
         let mut instance_bytes = Vec::new();
         let mut pose_bytes = Vec::new();
         let mut generations = PopulationGenerations::default();
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let inputs = adapt_frame(
             policy,
             &submission,
@@ -1094,6 +1209,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the sticky-on submission validates");
         let expected = FrameInputs {
@@ -1185,6 +1301,7 @@ mod tests {
             scene: Some(SceneFrame {
                 light,
                 shadows: None,
+                population_snapshot: None,
                 population: Some(population),
                 sky: None,
                 post: false,
@@ -1196,6 +1313,7 @@ mod tests {
         let mut instance_bytes = Vec::new();
         let mut pose_bytes = Vec::new();
         let mut generations = PopulationGenerations::default();
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let error = adapt_frame(
             policy,
             &submission,
@@ -1204,6 +1322,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect_err("index 3 must refuse against the corner table");
         let RendererError::Vulkan(text) = &error else {
@@ -1221,6 +1340,7 @@ mod tests {
         let mut instance_bytes = Vec::new();
         let mut pose_bytes = Vec::new();
         let mut generations = PopulationGenerations::default();
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let inputs = adapt_frame(
             policy,
             &submission,
@@ -1229,6 +1349,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("index 3 is inside a four-material table");
         let proxy = inputs.proxy.expect("the population maps to an upload");
@@ -1362,6 +1483,7 @@ mod tests {
                 scene: Some(SceneFrame {
                     light,
                     shadows: None,
+                    population_snapshot: None,
                     population: Some(crate::renderer::ProxyPopulation {
                         npc: instances,
                         npc_poses: poses,
@@ -1400,6 +1522,7 @@ mod tests {
                 matrix,
                 light,
             );
+            let population_store = crate::population_snapshot::PopulationStore::new();
             let inputs = adapt_frame(
                 policy,
                 &gated_submission,
@@ -1408,12 +1531,14 @@ mod tests {
                 &mut gated_bytes,
                 &mut gated_poses,
                 &mut generations,
+                &population_store,
             )
             .expect("the gated submission validates");
             // The oracle path: the SAME population declared
             // always-dirty (generation 0) — the full-repack
             // fallback, today's behavior.
             let oracle_submission = build(&instances, &poses, 0, 0, matrix, light);
+            let population_store = crate::population_snapshot::PopulationStore::new();
             let oracle = adapt_frame(
                 policy,
                 &oracle_submission,
@@ -1422,6 +1547,7 @@ mod tests {
                 &mut oracle_bytes,
                 &mut oracle_poses,
                 &mut oracle_generations,
+                &population_store,
             )
             .expect("the oracle submission validates");
             // The scalar facts first (the FrameInputs borrow the
@@ -1473,6 +1599,7 @@ mod tests {
             matrix,
             light,
         );
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &resubmission,
@@ -1481,6 +1608,7 @@ mod tests {
             &mut gated_bytes,
             &mut gated_poses,
             &mut generations,
+            &population_store,
         )
         .expect("the same-generation resubmission validates");
         assert_eq!(gated_bytes, before, "the reuse regenerated nothing");
@@ -1574,6 +1702,7 @@ mod tests {
                 scene: Some(SceneFrame {
                     light,
                     shadows: None,
+                    population_snapshot: None,
                     population: Some(crate::renderer::ProxyPopulation {
                         npc: &instances[..2],
                         npc_poses: poses,
@@ -1596,6 +1725,7 @@ mod tests {
         let mut generations = PopulationGenerations::default();
         // Source A admitted at generation 5.
         let submission_a = build(&source_a, &poses_a, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission_a,
@@ -1604,6 +1734,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("source A validates and admits");
         let a_bytes = instance_bytes.clone();
@@ -1613,6 +1744,7 @@ mod tests {
         // reuses and the debug missed-bump verify panics (MISSED
         // BUMP) — the release shape would silently draw A's crowd.
         let submission_b = build(&source_b, &poses_b, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission_b,
@@ -1621,6 +1753,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("source B re-admits through the identity contract");
         let mut b_expected = Vec::new();
@@ -1634,6 +1767,7 @@ mod tests {
         // reuse (the identity layer must not over-fire): a second B
         // submission at the same generation reuses byte-identically.
         let submission_b_again = build(&source_b, &poses_b, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission_b_again,
@@ -1642,6 +1776,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("source B's stable resubmission validates");
         assert_eq!(instance_bytes, b_expected, "the reuse regenerated nothing");
@@ -1716,6 +1851,7 @@ mod tests {
                 scene: Some(SceneFrame {
                     light,
                     shadows: None,
+                    population_snapshot: None,
                     population: Some(crate::renderer::ProxyPopulation {
                         npc: &instances[..2],
                         npc_poses: poses,
@@ -1745,6 +1881,7 @@ mod tests {
                 instance(7.0, 1.0, 8192, [0.2, 0.4, 0.9]),
             ];
             let submission_a = build(&source_a, &poses, matrix, light);
+            let population_store = crate::population_snapshot::PopulationStore::new();
             adapt_frame(
                 policy,
                 &submission_a,
@@ -1753,6 +1890,7 @@ mod tests {
                 &mut instance_bytes,
                 &mut pose_bytes,
                 &mut generations,
+                &population_store,
             )
             .expect("source A validates and admits");
             repack_populations(&mut a_packed, &source_a[..2], &source_a[2..], &[]).unwrap();
@@ -1770,6 +1908,7 @@ mod tests {
         let b_token = InstanceSourceToken::of(&source_b[..2], &source_b[2..], &[]);
         let recycled = a_token == b_token;
         let submission_b = build(&source_b, &poses, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission_b,
@@ -1778,6 +1917,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("source B re-admits through the lifetime-scoped identity");
         let mut b_expected = Vec::new();
@@ -1792,6 +1932,7 @@ mod tests {
         // identity must not over-fire on the new source's stable
         // frames).
         let submission_b_again = build(&source_b, &poses, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission_b_again,
@@ -1800,6 +1941,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("source B's stable resubmission validates");
         assert_eq!(instance_bytes, b_expected, "the reuse regenerated nothing");
@@ -1863,6 +2005,7 @@ mod tests {
                 scene: Some(SceneFrame {
                     light,
                     shadows: None,
+                    population_snapshot: None,
                     population: Some(crate::renderer::ProxyPopulation {
                         npc: &instances[..2],
                         npc_poses: poses,
@@ -1889,6 +2032,7 @@ mod tests {
         let mut pose_bytes = Vec::new();
         let mut generations = PopulationGenerations::default();
         let submission = build(&source, &poses, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -1897,6 +2041,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the population admits at generation 5");
         let admitted = instance_bytes.clone();
@@ -1907,6 +2052,7 @@ mod tests {
         source[1].transform.pos[0] += 9.0;
         source[1].tint = [0.3, 0.3, 0.3];
         let submission = build(&source, &poses, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -1915,6 +2061,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the diverged content re-admits through the content digest");
         let mut expected = Vec::new();
@@ -1926,6 +2073,7 @@ mod tests {
         assert_ne!(instance_bytes, admitted);
         // The now-honest between-tick frame keeps its R2 reuse.
         let submission = build(&source, &poses, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -1934,6 +2082,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the stable resubmission validates");
         assert_eq!(instance_bytes, expected, "the reuse regenerated nothing");
@@ -2011,6 +2160,7 @@ mod tests {
                 scene: Some(SceneFrame {
                     light,
                     shadows: None,
+                    population_snapshot: None,
                     population: Some(crate::renderer::ProxyPopulation {
                         npc: &instances[..2],
                         npc_poses: poses,
@@ -2033,6 +2183,7 @@ mod tests {
         let mut pose_bytes = Vec::new();
         let mut generations = PopulationGenerations::default();
         let submission = build(&instances, &poses, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -2041,6 +2192,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the population admits at generation 5");
         let admitted = pose_bytes.clone();
@@ -2048,6 +2200,7 @@ mod tests {
         // place, the declared pose generation does not.
         poses[1] = walker_at(-9000);
         let submission = build(&instances, &poses, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -2056,6 +2209,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the diverged pose content re-admits through the content digest");
         let mut expected = Vec::new();
@@ -2067,6 +2221,7 @@ mod tests {
         assert_ne!(pose_bytes, admitted);
         // The now-honest between-tick frame keeps its R2 reuse.
         let submission = build(&instances, &poses, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -2075,6 +2230,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the stable resubmission validates");
         assert_eq!(pose_bytes, expected, "the reuse regenerated nothing");
@@ -2149,6 +2305,7 @@ mod tests {
                 scene: Some(SceneFrame {
                     light,
                     shadows: None,
+                    population_snapshot: None,
                     population: Some(crate::renderer::ProxyPopulation {
                         npc: &instances[..2],
                         npc_poses: poses,
@@ -2177,6 +2334,7 @@ mod tests {
         // The honest history: the source is admitted at instance
         // generation 5 / pose generation 3 with VALID indices.
         let submission = build(&source, &poses, 5, 3, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -2185,6 +2343,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the valid population admits");
         let admitted_bytes = instance_bytes.clone();
@@ -2198,6 +2357,7 @@ mod tests {
         source[0].transform.pos[0] += 4.0;
         source[0].pose_index = 9;
         let submission = build(&source, &poses, 6, 3, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let error = adapt_frame(
             policy,
             &submission,
@@ -2206,6 +2366,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect_err("the out-of-range pose index refuses");
         let RendererError::Vulkan(text) = &error else {
@@ -2235,6 +2396,7 @@ mod tests {
         // had already established the reusable record, the retry's
         // full_reuse skipped the check, and this expect panicked).
         let submission = build(&source, &poses, 6, 3, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let retry_error = adapt_frame(
             policy,
             &submission,
@@ -2243,6 +2405,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect_err(
             "the identical retry refuses identically — a refused \
@@ -2260,6 +2423,7 @@ mod tests {
         // repack runs, and the records advance WITH the success.
         source[0].pose_index = 1;
         let submission = build(&source, &poses, 6, 3, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -2268,6 +2432,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the fixed population admits at generation 6");
         let mut expected = Vec::new();
@@ -2278,6 +2443,7 @@ mod tests {
         // R2 reuse (the CA-10 discipline costs nothing on the happy
         // path).
         let submission = build(&source, &poses, 6, 3, matrix, light);
+        let population_store = crate::population_snapshot::PopulationStore::new();
         adapt_frame(
             policy,
             &submission,
@@ -2286,6 +2452,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the stable resubmission validates");
         assert_eq!(instance_bytes, expected, "the reuse regenerated nothing");
@@ -2360,6 +2527,7 @@ mod tests {
                 scene: Some(SceneFrame {
                     light,
                     shadows: None,
+                    population_snapshot: None,
                     population: Some(crate::renderer::ProxyPopulation {
                         npc: &instances[..2],
                         npc_poses: poses,
@@ -2400,6 +2568,7 @@ mod tests {
             ];
             let poses_a = vec![rest_pose_block()];
             let submission = build(&source_a, &poses_a, a.0, a.1, matrix, light);
+            let population_store = crate::population_snapshot::PopulationStore::new();
             adapt_frame(
                 policy,
                 &submission,
@@ -2408,6 +2577,7 @@ mod tests {
                 &mut instance_bytes,
                 &mut pose_bytes,
                 &mut generations,
+                &population_store,
             )
             .expect("population A admits and warms the records");
             let admitted_instance_bytes = instance_bytes.clone();
@@ -2431,6 +2601,7 @@ mod tests {
             // the indices stay valid, isolating the capacity arm).
             let poses_b_over = vec![rest_pose_block(), shifted];
             let submission = build(&source_b, &poses_b_over, b.0, b.1, matrix, light);
+            let population_store = crate::population_snapshot::PopulationStore::new();
             let error = adapt_frame(
                 policy,
                 &submission,
@@ -2439,6 +2610,7 @@ mod tests {
                 &mut instance_bytes,
                 &mut pose_bytes,
                 &mut generations,
+                &population_store,
             )
             .expect_err("the over-limit pose palette refuses");
             let RendererError::PosePack(crate::animation::PosePackError::Capacity {
@@ -2504,6 +2676,7 @@ mod tests {
             // the retry reused, and the signal stayed `false`.
             let poses_b_fixed = vec![shifted];
             let submission = build(&source_b, &poses_b_fixed, b.0, b.1, matrix, light);
+            let population_store = crate::population_snapshot::PopulationStore::new();
             let inputs = adapt_frame(
                 policy,
                 &submission,
@@ -2512,6 +2685,7 @@ mod tests {
                 &mut instance_bytes,
                 &mut pose_bytes,
                 &mut generations,
+                &population_store,
             )
             .expect("the corrected population admits");
             assert!(
@@ -2541,6 +2715,7 @@ mod tests {
             // its R2 reuse (the transaction costs nothing on the
             // happy path).
             let submission = build(&source_b, &poses_b_fixed, b.0, b.1, matrix, light);
+            let population_store = crate::population_snapshot::PopulationStore::new();
             let inputs = adapt_frame(
                 policy,
                 &submission,
@@ -2549,6 +2724,7 @@ mod tests {
                 &mut instance_bytes,
                 &mut pose_bytes,
                 &mut generations,
+                &population_store,
             )
             .expect("the stable resubmission validates");
             assert!(!inputs.population_repacked.instance);
@@ -2625,6 +2801,7 @@ mod tests {
                         max: [3.4e38, 1.0, 1.0],
                     },
                 }),
+                population_snapshot: None,
                 population: Some(crate::renderer::ProxyPopulation {
                     npc: &instances,
                     npc_poses: &poses,
@@ -2650,6 +2827,7 @@ mod tests {
         let mut instance_bytes = Vec::new();
         let mut pose_bytes = Vec::new();
         let mut generations = PopulationGenerations::default();
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let error = adapt_frame(
             policy,
             &unrepresentable,
@@ -2658,6 +2836,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect_err("the unrepresentable shadow override must refuse the frame");
         let RendererError::Vulkan(text) = &error else {
@@ -2749,6 +2928,7 @@ mod tests {
                         },
                         bounds,
                     }),
+                    population_snapshot: None,
                     population: Some(crate::renderer::ProxyPopulation {
                         npc: &instances,
                         npc_poses: &poses,
@@ -2768,6 +2948,7 @@ mod tests {
             let mut instance_bytes = Vec::new();
             let mut pose_bytes = Vec::new();
             let mut generations = PopulationGenerations::default();
+            let population_store = crate::population_snapshot::PopulationStore::new();
             let inputs = adapt_frame(
                 policy,
                 &submission,
@@ -2776,6 +2957,7 @@ mod tests {
                 &mut instance_bytes,
                 &mut pose_bytes,
                 &mut generations,
+                &population_store,
             )
             .unwrap_or_else(|error| panic!("the degenerate override {bounds:?} pads: {error:?}"));
             let shadowed = inputs
@@ -2840,6 +3022,7 @@ mod tests {
                     },
                     bounds: SceneBounds { min, max },
                 }),
+                population_snapshot: None,
                 population: Some(crate::renderer::ProxyPopulation {
                     npc: &instances,
                     npc_poses: &poses,
@@ -2865,6 +3048,7 @@ mod tests {
         let mut instance_bytes = Vec::new();
         let mut pose_bytes = Vec::new();
         let mut generations = PopulationGenerations::default();
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let inputs = adapt_frame(
             policy,
             &submission,
@@ -2873,6 +3057,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the corner-shaped shadowed submission validates");
         let cascade = crate::shadows::try_cascade_for(light.dir_toward_light, min, max)

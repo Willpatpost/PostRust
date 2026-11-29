@@ -48,24 +48,23 @@
 //! `SparseSlotRecords` methods the site calls.
 
 use engine_renderer::ProxyPopulation;
-use engine_renderer::animation::{
-    MAX_POSE_BLOCKS, repack_poses, repack_poses_generation_combined,
-};
+use engine_renderer::animation::{MAX_POSE_BLOCKS, repack_poses, repack_poses_generation_combined};
 use engine_renderer::population_snapshot::{
-    ByteSpan, InstanceReplacement, PopulationRangeEdit, PopulationStore, PopulationUpdate,
-    PopulationWork, ProxyKind, SparseSlotRecords, SparseWritePlan, PoseReplacement,
-    apply_spans, sparse_pose_write_plan, sparse_write_plan, write_instance_region_sparse,
-    write_pose_region_sparse, MAX_DIRTY_SPANS, REVISION_LOG_ENTRIES,
+    ByteSpan, InstanceReplacement, MAX_DIRTY_SPANS, PopulationHandle, PopulationRangeEdit,
+    PopulationStore, PopulationUpdate, PopulationWork, PoseReplacement, ProxyKind,
+    REVISION_LOG_ENTRIES, SpanSet, SparseSlotRecords, SparseWritePlan, apply_spans,
+    sparse_pose_write_plan, sparse_write_plan, write_instance_region_sparse,
+    write_pose_region_sparse,
 };
+use engine_renderer::proxy_indirect::{INDIRECT_SLOT_BYTES, pack_indirect_block};
 use engine_renderer::proxy_instances::{
     GenerationDecision, INSTANCE_STRIDE, InstanceTransform, MAX_INSTANCES, ProxyInstance,
     repack_populations, repack_populations_generation, repack_populations_generation_combined,
 };
-use engine_renderer::proxy_indirect::{INDIRECT_SLOT_BYTES, pack_indirect_block};
 use engine_renderer::{
-    PoseBlock, PopulationAdmission, PopulationGenerations, population_admission,
-    rest_pose_block, sample_pose, skin_matrices, walk_clip, compose_joint_matrices,
-    humanoid_skeleton,
+    PopulationAdmission, PopulationGenerations, PoseBlock, compose_joint_matrices,
+    humanoid_skeleton, population_admission, rest_pose_block, sample_pose, skin_matrices,
+    walk_clip,
 };
 
 /// One valid instance fixture (the population_identity fixtures'
@@ -150,9 +149,7 @@ fn excess_counts_refuse_before_any_digest_work() {
         "the instance count over the cap is the typed capacity refusal"
     );
     // The pose half's bound refuses ahead of its digest too.
-    let npc: Vec<_> = (0..4)
-        .map(|i| instance(i as f32, 1000, 0))
-        .collect();
+    let npc: Vec<_> = (0..4).map(|i| instance(i as f32, 1000, 0)).collect();
     let poses: Vec<_> = (0..MAX_POSE_BLOCKS + 1)
         .map(|i| walker_block(i as f32 * 0.01))
         .collect();
@@ -188,7 +185,7 @@ fn excess_counts_refuse_before_any_digest_work() {
 #[test]
 fn generation_zero_admission_omits_the_dead_digest_work() {
     let npc: Vec<_> = (0..6)
-        .map(|i| instance(i as f32, 1000 + i as u16 * 7, i as u32 / 2))
+        .map(|i| instance(i as f32, 1000 + i as u16 * 7, (i as u32 / 3) % 2))
         .collect();
     let poses = [walker_block(0.0), walker_block(0.5)];
     let mut instance_bytes = Vec::new();
@@ -216,7 +213,10 @@ fn generation_zero_admission_omits_the_dead_digest_work() {
     } = admission;
     assert_eq!(instance_decision, GenerationDecision::Repacked);
     assert_eq!(pose_decision, GenerationDecision::Repacked);
-    assert_eq!(instance_digest, 0, "generation zero omits the instance digest");
+    assert_eq!(
+        instance_digest, 0,
+        "generation zero omits the instance digest"
+    );
     assert_eq!(pose_digest, 0, "generation zero omits the pose digest");
     assert_eq!(hashed_instance_bytes, 0);
     assert_eq!(hashed_pose_bytes, 0);
@@ -308,13 +308,19 @@ fn combined_repack_is_byte_and_digest_identical() {
     .unwrap();
     assert_eq!(folded_buffer, plain_buffer, "byte-identical packing");
     let digest = engine_renderer::proxy_instances::population_digest(&npc, &vehicle, &[]);
-    assert_eq!(folded_digest, digest, "the folded digest is the content digest");
+    assert_eq!(
+        folded_digest, digest,
+        "the folded digest is the content digest"
+    );
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for &byte in &plain_buffer {
         hash ^= byte as u64;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    assert_eq!(folded_digest, hash, "the digest equals the FNV of the packed bytes");
+    assert_eq!(
+        folded_digest, hash,
+        "the digest equals the FNV of the packed bytes"
+    );
     // A supplied known digest passes through untouched (the
     // comparison arm already computed it this frame).
     let mut known_buffer = Vec::new();
@@ -371,7 +377,10 @@ fn combined_repack_is_byte_and_digest_identical() {
         hash ^= byte as u64;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    assert_eq!(pose_digest, hash, "the folded pose digest is the packed bytes' FNV");
+    assert_eq!(
+        pose_digest, hash,
+        "the folded pose digest is the packed bytes' FNV"
+    );
     let decision = repack_poses_generation_combined(
         &mut pose_buffer,
         &poses,
@@ -421,6 +430,20 @@ struct Rig {
     vehicle: Vec<ProxyInstance>,
     rain: Vec<ProxyInstance>,
     poses: Vec<PoseBlock>,
+    /// whether each slot has EVER been submitted (an unsubmitted
+    /// slot's region is UNREAD — the fence-before-write discipline:
+    /// the draw reads only slots the frame flow wrote; the oracle
+    /// compares exactly those).
+    submitted: [bool; 2],
+    /// THE ALWAYS-UPLOAD ORACLE's per-slot regions: at every submit
+    /// the oracle side fully repacks the mirror and fully copies
+    /// into THIS slot's shadow (the frame.rs oracle's own shape — a
+    /// lagging slot is compared against the bytes IT would hold had
+    /// every submission been a full write, i.e. as of ITS last
+    /// submit).
+    oracle_instance: [Vec<u8>; 2],
+    oracle_pose: [Vec<u8>; 2],
+    oracle_indirect: [[u8; INDIRECT_SLOT_BYTES]; 2],
     instance_skips: usize,
     pose_skips: usize,
     instance_writes: usize,
@@ -461,6 +484,10 @@ impl Rig {
             vehicle: Vec::new(),
             rain: Vec::new(),
             poses: Vec::new(),
+            submitted: [false; 2],
+            oracle_instance: [Vec::new(), Vec::new()],
+            oracle_pose: [Vec::new(), Vec::new()],
+            oracle_indirect: [[0; INDIRECT_SLOT_BYTES]; 2],
             instance_skips: 0,
             pose_skips: 0,
             instance_writes: 0,
@@ -470,7 +497,11 @@ impl Rig {
 
     /// Retains the mirror population (the same inputs the store
     /// validates and packs — the oracle side keeps its own copies).
-    fn retain(&mut self, population: &ProxyPopulation<'_>, capacities: (usize, usize)) -> PopulationHandle {
+    fn retain(
+        &mut self,
+        population: &ProxyPopulation<'_>,
+        capacities: (usize, usize),
+    ) -> PopulationHandle {
         self.npc = population.npc.to_vec();
         self.vehicle = population.vehicle.to_vec();
         self.rain = population.rain.to_vec();
@@ -485,13 +516,13 @@ impl Rig {
     /// independently maintained data, never the store's bytes).
     fn apply(&mut self, handle: PopulationHandle, update: PopulationUpdate<'_>) -> PopulationWork {
         for replacement in update.npc {
-            self.npc[replacement.index as usize] = (*replacement.instance).clone();
+            self.npc[replacement.index as usize] = *replacement.instance;
         }
         for replacement in update.vehicle {
-            self.vehicle[replacement.index as usize] = (*replacement.instance).clone();
+            self.vehicle[replacement.index as usize] = *replacement.instance;
         }
         for replacement in update.rain {
-            self.rain[replacement.index as usize] = (*replacement.instance).clone();
+            self.rain[replacement.index as usize] = *replacement.instance;
         }
         for replacement in update.poses {
             self.poses[replacement.index as usize] = *replacement.block;
@@ -508,7 +539,11 @@ impl Rig {
                     let count = count as usize;
                     list.drain(start..start + count);
                 }
-                PopulationRangeEdit::InsertInstances { kind, start, ref elements } => {
+                PopulationRangeEdit::InsertInstances {
+                    kind,
+                    start,
+                    elements,
+                } => {
                     let list = match kind {
                         ProxyKind::Npc => &mut self.npc,
                         ProxyKind::Vehicle => &mut self.vehicle,
@@ -522,7 +557,7 @@ impl Rig {
                     let count = count as usize;
                     self.poses.drain(start..start + count);
                 }
-                PopulationRangeEdit::InsertPoses { start, ref blocks } => {
+                PopulationRangeEdit::InsertPoses { start, blocks } => {
                     let start = start as usize;
                     self.poses.splice(start..start, blocks.iter().copied());
                 }
@@ -540,8 +575,10 @@ impl Rig {
     /// are Vecs instead of Vulkan mappings). Returns the bytes
     /// written per half.
     fn submit(&mut self, handle: PopulationHandle, slot: usize) -> (usize, usize) {
+        self.submitted[slot] = true;
         let snapshot = self.store.resolve(handle).expect("the handle resolves");
         let revision = snapshot.revision();
+        let identity = snapshot.identity();
         let counts = [
             snapshot.npc_count(),
             snapshot.vehicle_count(),
@@ -557,6 +594,7 @@ impl Rig {
             &mut self.regions[slot].instance,
             &instance_bytes,
             slot,
+            identity,
             self.instance_carve_epoch,
             revision,
             &log,
@@ -576,7 +614,7 @@ impl Rig {
         // revision — the T05 mirror).
         if self
             .records
-            .indirect_needed(slot, counts, self.instance_carve_epoch, revision)
+            .indirect_needed(slot, identity, counts, self.instance_carve_epoch, revision)
         {
             self.regions[slot].indirect = pack_indirect_block(
                 NPC_VERTICES,
@@ -586,12 +624,8 @@ impl Rig {
                 RAIN_VERTICES,
                 counts[2],
             );
-            self.records.record_indirect(
-                slot,
-                counts,
-                self.instance_carve_epoch,
-                revision,
-            );
+            self.records
+                .record_indirect(slot, counts, self.instance_carve_epoch, revision);
         }
         // The pose half (the G4-F-2 boundary: the pose carve's write
         // API is whole-region — revision-gated full writes).
@@ -600,6 +634,7 @@ impl Rig {
             &mut self.regions[slot].pose,
             &pose_bytes,
             slot,
+            identity,
             self.pose_carve_epoch,
             revision,
             &log,
@@ -612,6 +647,25 @@ impl Rig {
                 self.compat_pose_stamps[slot] = 0;
             }
         }
+        // ---- the ALWAYS-UPLOAD oracle side for this slot (a fresh
+        // full repack from the independent mirror + a full region
+        // copy — exactly what a no-protocol renderer would write) ----
+        let mut oracle_instance = Vec::new();
+        repack_populations(&mut oracle_instance, &self.npc, &self.vehicle, &self.rain)
+            .expect("the mirror population is valid by construction");
+        let mut oracle_pose = Vec::new();
+        repack_poses(&mut oracle_pose, &self.poses)
+            .expect("the mirror pose list is valid by construction");
+        self.oracle_instance[slot] = oracle_instance;
+        self.oracle_pose[slot] = oracle_pose;
+        self.oracle_indirect[slot] = pack_indirect_block(
+            NPC_VERTICES,
+            self.npc.len() as u32,
+            VEHICLE_VERTICES,
+            self.vehicle.len() as u32,
+            RAIN_VERTICES,
+            self.rain.len() as u32,
+        );
         (instance_written, pose_written)
     }
 
@@ -629,28 +683,25 @@ impl Rig {
         self.records.note_foreign_pose(slot);
     }
 
-    /// THE ORACLE (the acceptance's bar): every slot's regions, the
-    /// indirect blocks, and the draw ranges equal the ALWAYS-UPLOAD
-    /// oracle's — a fresh full repack from the mirror + full region
-    /// copy every frame — within the logical lengths the draw's
-    /// counts read (the tails beyond are stale-unread by
-    /// construction; the draw reads counts × stride bytes).
+    /// THE ORACLE (the acceptance's bar): every READABLE slot's
+    /// regions, indirect blocks, and draw ranges equal the
+    /// ALWAYS-UPLOAD oracle's — the full repack + full region copy
+    /// that slot received at ITS last submit (the frame.rs oracle's
+    /// own shape: a lagging slot holds its last-submit bytes on both
+    /// sides), within the logical lengths the draw's counts read
+    /// (the tails beyond are stale-unread by construction; the draw
+    /// reads counts × stride bytes).
     fn assert_matches_always_upload(&self, label: &str) {
-        let mut oracle_instance = Vec::new();
-        repack_populations(&mut oracle_instance, &self.npc, &self.vehicle, &self.rain)
-            .expect("the mirror population is valid by construction");
-        let mut oracle_pose = Vec::new();
-        repack_poses(&mut oracle_pose, &self.poses)
-            .expect("the mirror pose list is valid by construction");
-        let expected_block = pack_indirect_block(
-            NPC_VERTICES,
-            self.npc.len() as u32,
-            VEHICLE_VERTICES,
-            self.vehicle.len() as u32,
-            RAIN_VERTICES,
-            self.rain.len() as u32,
-        );
         for slot in 0..2 {
+            if !self.submitted[slot] {
+                // An unsubmitted slot's regions were never written —
+                // the draw reads only slots the frame flow wrote (the
+                // fence-before-write discipline); the oracle compares
+                // exactly the readable regions.
+                continue;
+            }
+            let oracle_instance = &self.oracle_instance[slot];
+            let oracle_pose = &self.oracle_pose[slot];
             assert_eq!(
                 &self.regions[slot].instance[..oracle_instance.len()],
                 &oracle_instance[..],
@@ -662,7 +713,7 @@ impl Rig {
                 "{label}: slot {slot}'s pose region is the always-upload bytes"
             );
             assert_eq!(
-                self.regions[slot].indirect, expected_block,
+                self.regions[slot].indirect, self.oracle_indirect[slot],
                 "{label}: slot {slot}'s indirect block is the always-upload block"
             );
         }
@@ -721,15 +772,24 @@ fn one_edited_instance_writes_only_its_dirty_span() {
     // One edited instance at index 5.
     let edited = instance(77.0, 4242, 0);
     let update = PopulationUpdate {
-        npc: &[InstanceReplacement { index: 5, instance: &edited }],
+        npc: &[InstanceReplacement {
+            index: 5,
+            instance: &edited,
+        }],
         vehicle: &[],
         rain: &[],
         poses: &[],
         ranges: &[],
     };
     let work = rig.apply(handle, update);
-    assert_eq!(work.validated_elements, 1, "only the changed element validated");
-    assert_eq!(work.packed_bytes, INSTANCE_STRIDE, "only the changed stride repacked");
+    assert_eq!(
+        work.validated_elements, 1,
+        "only the changed element validated"
+    );
+    assert_eq!(
+        work.packed_bytes, INSTANCE_STRIDE,
+        "only the changed stride repacked"
+    );
     assert_eq!(work.instance_spans.spans().len(), 1);
     assert_eq!(
         work.instance_spans.spans()[0],
@@ -744,11 +804,17 @@ fn one_edited_instance_writes_only_its_dirty_span() {
     // lagging — both submitted the prior revision) writes it too;
     // the pose half skips on both.
     let (instance_written, pose_written) = rig.submit(handle, 0);
-    assert_eq!(instance_written, INSTANCE_STRIDE, "slot 0 wrote only the span");
+    assert_eq!(
+        instance_written, INSTANCE_STRIDE,
+        "slot 0 wrote only the span"
+    );
     assert_eq!(pose_written, 0, "the pose half skipped");
     let (instance_written, _) = rig.submit(handle, 1);
     assert_eq!(instance_written, INSTANCE_STRIDE);
-    assert_eq!(rig.pose_skips, 2, "the garage split: pose records stayed current");
+    assert_eq!(
+        rig.pose_skips, 2,
+        "the garage split: pose records stayed current"
+    );
     rig.assert_matches_always_upload("one edit");
     // A second frame on the current revision: everything skips.
     let (instance_written, pose_written) = rig.submit(handle, 0);
@@ -763,11 +829,9 @@ fn one_edited_instance_writes_only_its_dirty_span() {
 #[test]
 fn pose_edits_repack_only_the_dirty_pose_spans() {
     let npc: Vec<_> = (0..16)
-        .map(|i| instance(i as f32 * 0.5, 1000 + i * 5, i as u32 / 8))
+        .map(|i| instance(i as f32 * 0.5, 1000 + i * 5, i as u32 % 6))
         .collect();
-    let poses: Vec<_> = (0..2)
-        .map(|i| walker_block(i as f32 * 0.2))
-        .collect();
+    let poses: Vec<_> = (0..6).map(|i| walker_block(i as f32 * 0.15)).collect();
     let population = proxy_population(&npc, &[], &[], &poses, 0, 0);
     let mut rig = Rig::new(64, 8);
     let handle = rig.retain(&population, (64, 8));
@@ -778,23 +842,33 @@ fn pose_edits_repack_only_the_dirty_pose_spans() {
         npc: &[],
         vehicle: &[],
         rain: &[],
-        poses: &[PoseReplacement { index: 1, block: &advanced }],
+        poses: &[PoseReplacement {
+            index: 1,
+            block: &advanced,
+        }],
         ranges: &[],
     };
     let work = rig.apply(handle, update);
     assert_eq!(work.packed_bytes, 704, "one pose stride repacked");
     assert_eq!(work.pose_spans.spans().len(), 1);
     assert_eq!(work.pose_spans.spans()[0].offset, 704);
-    assert!(work.instance_spans.is_empty(), "the static instance half is untouched");
+    assert!(
+        work.instance_spans.is_empty(),
+        "the static instance half is untouched"
+    );
     let (instance_written, pose_written) = rig.submit(handle, 0);
     assert_eq!(instance_written, 0, "the instance half skipped");
     // The pose carve's write API is whole-region (the G4-F-2
     // boundary — skinned_draw.rs is the bonus lane's territory), so
     // the pose half's lagging slot takes the full copy, never a
     // partial span: the plan's pose variant never returns Spans.
-    assert_eq!(pose_written, 2 * 704, "the pose half's slot write is whole-region");
+    assert_eq!(
+        pose_written,
+        6 * 704,
+        "the pose half's slot write is whole-region"
+    );
     let (_, pose_written) = rig.submit(handle, 1);
-    assert_eq!(pose_written, 2 * 704);
+    assert_eq!(pose_written, 6 * 704);
     rig.assert_matches_always_upload("pose edit");
 }
 
@@ -805,23 +879,24 @@ fn pose_edits_repack_only_the_dirty_pose_spans() {
 /// regions stay oracle-identical.
 #[test]
 fn dense_edits_take_the_full_copy_fallback() {
-    let npc: Vec<_> = (0..40)
-        .map(|i| instance(i as f32 * 0.2, 1000 + i * 9, i as u32 / 20))
+    let npc: Vec<_> = (0..200)
+        .map(|i| instance(i as f32 * 0.05, 1000 + i * 9, i as u32 / 100))
         .collect();
     let poses = [rest_pose_block(), walker_block(0.2)];
     let population = proxy_population(&npc, &[], &[], &poses, 0, 0);
-    let mut rig = Rig::new(64, 8);
-    let handle = rig.retain(&population, (64, 8));
+    let mut rig = Rig::new(256, 8);
+    let handle = rig.retain(&population, (256, 8));
     rig.submit(handle, 0);
     rig.submit(handle, 1);
-    // More than MAX_DIRTY_SPANS disjoint edits: the span list cannot
+    // More than MAX_DIRTY_SPANS DISJOINT edits (spread every third
+    // element so the spans cannot coalesce): the bounded list cannot
     // represent the change — the dense marker.
     let edited: Vec<_> = (0..MAX_DIRTY_SPANS + 1)
         .map(|i| instance(50.0 + i as f32, 700 + i as u16 * 3, 0))
         .collect();
     let replacements: Vec<_> = (0..edited.len())
         .map(|i| InstanceReplacement {
-            index: i as u32,
+            index: (i * 3) as u32,
             instance: &edited[i],
         })
         .collect();
@@ -833,7 +908,10 @@ fn dense_edits_take_the_full_copy_fallback() {
         ranges: &[],
     };
     let work = rig.apply(handle, update);
-    assert!(work.instance_spans.is_dense(), "the over-bound edit is dense");
+    assert!(
+        work.instance_spans.is_dense(),
+        "the over-bound edit is dense"
+    );
     let (instance_written, _) = rig.submit(handle, 0);
     assert_eq!(
         instance_written,
@@ -912,7 +990,10 @@ fn pose_removal_validates_affected_references_immediately() {
     // A pose-count change is a layout change: the dense fallback for
     // lagging slots (both halves moved — the npc edits are spannable
     // but the pose list shrank).
-    assert!(work.pose_spans.is_dense(), "a pose-list size change is dense");
+    assert!(
+        work.pose_spans.is_dense(),
+        "a pose-list size change is dense"
+    );
     rig.submit(handle, 0);
     rig.submit(handle, 1);
     rig.assert_matches_always_upload("pose removal");
@@ -928,7 +1009,10 @@ fn pose_removal_validates_affected_references_immediately() {
     // element validated immediately).
     let bad = instance(1.0, 1, 9);
     let update = PopulationUpdate {
-        npc: &[InstanceReplacement { index: 0, instance: &bad }],
+        npc: &[InstanceReplacement {
+            index: 0,
+            instance: &bad,
+        }],
         vehicle: &[],
         rain: &[],
         poses: &[],
@@ -994,7 +1078,10 @@ fn range_movement_and_resize_take_the_full_copy_fallback() {
         }],
     };
     let work = rig.apply(handle, update);
-    assert!(work.instance_spans.is_dense(), "a resize is a layout change");
+    assert!(
+        work.instance_spans.is_dense(),
+        "a resize is a layout change"
+    );
     rig.submit(handle, 1);
     rig.assert_matches_always_upload("resize grow");
     let update = PopulationUpdate {
@@ -1054,6 +1141,7 @@ fn two_slot_lags_merge_spans_and_old_lags_full_copy() {
     let mut rig = Rig::new(64, 8);
     let handle = rig.retain(&population, (64, 8));
     rig.submit(handle, 0);
+    rig.submit(handle, 1);
     // Slot 1 stays cold while slot 0 advances several revisions.
     let mut edited = npc.clone();
     for round in 0..3_u32 {
@@ -1061,8 +1149,14 @@ fn two_slot_lags_merge_spans_and_old_lags_full_copy() {
         edited[7] = instance(-4.0 - round as f32, (900 + round * 13) as u16, 1);
         let update = PopulationUpdate {
             npc: &[
-                InstanceReplacement { index: 2, instance: &edited[2] },
-                InstanceReplacement { index: 7, instance: &edited[7] },
+                InstanceReplacement {
+                    index: 2,
+                    instance: &edited[2],
+                },
+                InstanceReplacement {
+                    index: 7,
+                    instance: &edited[7],
+                },
             ],
             vehicle: &[],
             rain: &[],
@@ -1085,9 +1179,12 @@ fn two_slot_lags_merge_spans_and_old_lags_full_copy() {
     // than the log retains while slot 1 stays put, then submit — the
     // full copy (the bounded log's honest fallback).
     for round in 0..(REVISION_LOG_ENTRIES + 1) as u32 {
-        edited[3] = instance(3.0 + round as f32, 100 + round * 7, 0);
+        edited[3] = instance(3.0 + round as f32, (100 + round * 7) as u16, 0);
         let update = PopulationUpdate {
-            npc: &[InstanceReplacement { index: 3, instance: &edited[3] }],
+            npc: &[InstanceReplacement {
+                index: 3,
+                instance: &edited[3],
+            }],
             vehicle: &[],
             rain: &[],
             poses: &[],
@@ -1123,7 +1220,9 @@ fn recycled_store_slots_cannot_alias_a_dropped_snapshot() {
     rig.submit(handle_a, 0);
     rig.submit(handle_a, 1);
     let stale = handle_a;
-    rig.store.release(handle_a).expect("the live handle releases");
+    rig.store
+        .release(handle_a)
+        .expect("the live handle releases");
     // The stale handle refuses on every later use.
     let refusal = rig
         .store
@@ -1135,7 +1234,10 @@ fn recycled_store_slots_cannot_alias_a_dropped_snapshot() {
     );
     let edited = instance(1.0, 1, 0);
     let update = PopulationUpdate {
-        npc: &[InstanceReplacement { index: 0, instance: &edited }],
+        npc: &[InstanceReplacement {
+            index: 0,
+            instance: &edited,
+        }],
         vehicle: &[],
         rain: &[],
         poses: &[],
@@ -1161,7 +1263,11 @@ fn recycled_store_slots_cannot_alias_a_dropped_snapshot() {
     // source's revisions) take the full copy — the regions hold B's
     // bytes, never A's.
     let (instance_written, _) = rig.submit(handle_b, 0);
-    assert_eq!(instance_written, 6 * INSTANCE_STRIDE, "the fresh source's full copy");
+    assert_eq!(
+        instance_written,
+        6 * INSTANCE_STRIDE,
+        "the fresh source's full copy"
+    );
     rig.submit(handle_b, 1);
     rig.assert_matches_always_upload("recycled slot");
     // And B's stable frames skip from here.
@@ -1200,7 +1306,10 @@ fn carve_replacement_and_foreign_writes_invalidate_per_slot() {
     // A sparse edit, then a foreign compat write to slot 1 only.
     let edited = instance(9.5, 1234, 0);
     let update = PopulationUpdate {
-        npc: &[InstanceReplacement { index: 4, instance: &edited }],
+        npc: &[InstanceReplacement {
+            index: 4,
+            instance: &edited,
+        }],
         vehicle: &[],
         rain: &[],
         poses: &[],
@@ -1209,7 +1318,10 @@ fn carve_replacement_and_foreign_writes_invalidate_per_slot() {
     rig.apply(handle, update);
     // Slot 0 takes the dirty span (its records are current-epoch).
     let (instance_written, _) = rig.submit(handle, 0);
-    assert_eq!(instance_written, INSTANCE_STRIDE, "slot 0 took the dirty span");
+    assert_eq!(
+        instance_written, INSTANCE_STRIDE,
+        "slot 0 took the dirty span"
+    );
     // A foreign (compatibility-path) populated frame writes slot 1's
     // regions whole — zeroing exactly slot 1's sparse records.
     let foreign_instance: Vec<u8>;
@@ -1227,10 +1339,14 @@ fn carve_replacement_and_foreign_writes_invalidate_per_slot() {
     // did not touch it); slot 1 rewrites (its records were zeroed by
     // the foreign write — the full copy).
     let (instance_written, _) = rig.submit(handle, 0);
-    assert_eq!(instance_written, 0, "slot 0's records survived the foreign write");
+    assert_eq!(
+        instance_written, 0,
+        "slot 0's records survived the foreign write"
+    );
     let (instance_written, _) = rig.submit(handle, 1);
     assert_eq!(
-        instance_written, 10 * INSTANCE_STRIDE,
+        instance_written,
+        10 * INSTANCE_STRIDE,
         "the foreign write invalidated slot 1's records (the full copy)"
     );
     rig.assert_matches_always_upload("foreign interleave");
@@ -1260,7 +1376,7 @@ fn sparse_oracle_every_slot_matches_the_always_upload_path() {
     let mut rig = Rig::new(64, 8);
     let handle = rig.retain(&population, (64, 8));
     let mut frame = 0_u64;
-    let mut submit_both = |rig: &mut Rig, handle: PopulationHandle, frame: &mut u64| {
+    let submit_both = |rig: &mut Rig, handle: PopulationHandle, frame: &mut u64| {
         for slot in 0..2 {
             rig.submit(handle, slot);
             *frame += 1;
@@ -1276,7 +1392,7 @@ fn sparse_oracle_every_slot_matches_the_always_upload_path() {
         let edited = instance(4.0 + round as f32, (300 + round * 11) as u16, 0);
         let update = PopulationUpdate {
             npc: &[InstanceReplacement {
-                index: round as u32 % 30,
+                index: round % 30,
                 instance: &edited,
             }],
             vehicle: &[],
@@ -1287,13 +1403,15 @@ fn sparse_oracle_every_slot_matches_the_always_upload_path() {
         rig.apply(handle, update);
         submit_both(&mut rig, handle, &mut frame);
     }
-    // A dense edit (over the span bound).
+    // A dense edit (over the half-dense byte rule: 17 spread edits
+    // cover more than half the 30-element population's bytes — the
+    // full-copy fallback is cheaper than the spans).
     let edited: Vec<_> = (0..MAX_DIRTY_SPANS + 1)
         .map(|i| instance(60.0 + i as f32, 800 + i as u16, 1))
         .collect();
     let replacements: Vec<_> = (0..edited.len())
         .map(|i| InstanceReplacement {
-            index: i as u32,
+            index: (i * 30 / (MAX_DIRTY_SPANS + 1)) as u32,
             instance: &edited[i],
         })
         .collect();
@@ -1314,7 +1432,10 @@ fn sparse_oracle_every_slot_matches_the_always_upload_path() {
             npc: &[],
             vehicle: &[],
             rain: &[],
-            poses: &[PoseReplacement { index: 1, block: &advanced }],
+            poses: &[PoseReplacement {
+                index: 1,
+                block: &advanced,
+            }],
             ranges: &[],
         };
         rig.apply(handle, update);
@@ -1395,7 +1516,10 @@ fn sparse_oracle_every_slot_matches_the_always_upload_path() {
     // its zeroed records).
     let edited = instance(2.5, 777, 0);
     let update = PopulationUpdate {
-        npc: &[InstanceReplacement { index: 9, instance: &edited }],
+        npc: &[InstanceReplacement {
+            index: 9,
+            instance: &edited,
+        }],
         vehicle: &[],
         rain: &[],
         poses: &[],
@@ -1415,7 +1539,10 @@ fn sparse_oracle_every_slot_matches_the_always_upload_path() {
     // And B's own sparse edit.
     let edited = instance(-49.5, 601, 0);
     let update = PopulationUpdate {
-        npc: &[InstanceReplacement { index: 0, instance: &edited }],
+        npc: &[InstanceReplacement {
+            index: 0,
+            instance: &edited,
+        }],
         vehicle: &[],
         rain: &[],
         poses: &[],
@@ -1443,19 +1570,37 @@ fn span_application_writes_exactly_the_spans() {
     }
     let mut region = vec![0xA5_u8; 512];
     let spans = SpanSet::from_spans(&[
-        ByteSpan { offset: 96, len: 96 },
-        ByteSpan { offset: 384, len: 48 },
+        ByteSpan {
+            offset: 96,
+            len: 96,
+        },
+        ByteSpan {
+            offset: 384,
+            len: 48,
+        },
     ]);
     apply_spans(&mut region, &source, &spans);
-    assert_eq!(&region[..96], &vec![0xA5_u8; 96][..], "below the first span untouched");
+    assert_eq!(
+        &region[..96],
+        &vec![0xA5_u8; 96][..],
+        "below the first span untouched"
+    );
     assert_eq!(&region[96..192], &source[96..192]);
-    assert_eq!(&region[192..384], &vec![0xA5_u8; 192][..], "between the spans untouched");
+    assert_eq!(
+        &region[192..384],
+        &vec![0xA5_u8; 192][..],
+        "between the spans untouched"
+    );
     assert_eq!(&region[384..432], &source[384..432]);
-    assert_eq!(&region[432..], &vec![0xA5_u8; 80][..], "above the last span untouched");
+    assert_eq!(
+        &region[432..],
+        &vec![0xA5_u8; 80][..],
+        "above the last span untouched"
+    );
     // The plan's refusal table (a fresh store's empty log over a
     // nonzero revision: nothing to merge — the record-unknown and
     // epoch arms).
-    let store = PopulationStore::new();
+    let mut store = PopulationStore::new();
     let npc = vec![instance(0.0, 0, 0)];
     let poses = [rest_pose_block()];
     let handle = store

@@ -379,6 +379,7 @@ mod tests {
             scene: Some(SceneFrame {
                 light,
                 shadows: Some(shadows),
+                population_snapshot: None,
                 population: Some(population),
                 sky: Some(sky),
                 post: true,
@@ -452,6 +453,7 @@ mod tests {
             scene: Some(SceneFrame {
                 light,
                 shadows: None,
+                population_snapshot: None,
                 population: None,
                 sky: None,
                 post: false,
@@ -495,6 +497,7 @@ mod tests {
             scene: Some(SceneFrame {
                 light,
                 shadows: None,
+                population_snapshot: None,
                 population: None,
                 sky: None,
                 post: false,
@@ -602,6 +605,7 @@ mod tests {
             scene: Some(SceneFrame {
                 light: crate::lit_scene::day_preset(),
                 shadows: None,
+                population_snapshot: None,
                 population: Some(population),
                 sky: None,
                 post: false,
@@ -673,6 +677,7 @@ mod tests {
                 scene: Some(SceneFrame {
                     light: crate::lit_scene::day_preset(),
                     shadows: None,
+                    population_snapshot: None,
                     population: None,
                     sky: None,
                     post,
@@ -713,6 +718,7 @@ mod tests {
         let mut instance_bytes = Vec::new();
         let mut pose_bytes = Vec::new();
         let mut generations = crate::submission::PopulationGenerations::default();
+        let population_store = crate::population_snapshot::PopulationStore::new();
         let inputs = adapt_frame(
             policy,
             submission,
@@ -721,6 +727,7 @@ mod tests {
             &mut instance_bytes,
             &mut pose_bytes,
             &mut generations,
+            &population_store,
         )
         .expect("the test submissions validate");
         crate::vulkan::frame::InternalFrame::new(inputs).plan

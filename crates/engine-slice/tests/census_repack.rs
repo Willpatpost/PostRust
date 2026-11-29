@@ -95,7 +95,7 @@ fn admission_probe_leg_measures_the_adapter_beside_the_packing() {
 /// has no digest — the revision IS the identity).
 #[test]
 fn sparse_matrix_counts_bytes_not_times() {
-    let rows = repack::run_sparse_matrix(1, 4);
+    let rows = repack::run_sparse_matrix(2, 4);
     assert_eq!(rows.len(), 9, "3 populations x 3 scenarios");
     for row in &rows {
         assert!(row.admission.samples == 4);
@@ -106,8 +106,14 @@ fn sparse_matrix_counts_bytes_not_times() {
     // The static rows: after both slots hold the current revision,
     // nothing validates, packs, or uploads.
     let static_24 = &rows[0];
-    assert_eq!(static_24.packed_bytes, 0, "a stable snapshot repacks nothing");
-    assert_eq!(static_24.uploaded_bytes, 0, "a stable snapshot uploads nothing");
+    assert_eq!(
+        static_24.packed_bytes, 0,
+        "a stable snapshot repacks nothing"
+    );
+    assert_eq!(
+        static_24.uploaded_bytes, 0,
+        "a stable snapshot uploads nothing"
+    );
     assert_eq!(static_24.uploaded_full_copies, 0);
     // The 1%-dirty rows: each frame's lagging slot uploads exactly
     // the edited instances' spans (ceil(count/100) strides).

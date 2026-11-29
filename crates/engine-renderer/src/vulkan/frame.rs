@@ -132,6 +132,11 @@ pub(crate) struct FrameState {
     /// recreation and arena growth both replace the mapped buffers
     /// with no content copy).
     pub population_stamps: PopulationStamps,
+    /// R7 — the sparse path's per-slot population records (the
+    /// snapshot-sourced uploads' revision tracking; the
+    /// compatibility stamps' mirror — see
+    /// [`crate::population_snapshot::SparseSlotRecords`]).
+    pub(crate) sparse_records: crate::population_snapshot::SparseSlotRecords,
     /// Created with `RESET_COMMAND_BUFFER` (corrective finding D): the
     /// per-slot command buffers are re-recorded every frame, and the
     /// per-slot fence proves a buffer is no longer pending when its
@@ -292,6 +297,27 @@ impl PopulationStamps {
         self.pose = [0; FRAMES_IN_FLIGHT as usize];
         self.pose_epochs = [0; FRAMES_IN_FLIGHT as usize];
     }
+
+    /// R7 — the cross-path invalidation, PER SLOT: a snapshot-sourced
+    /// write replaced this slot's INSTANCE and INDIRECT regions, so
+    /// no compatibility stamp may keep vouching for them (the safe
+    /// direction — a later borrowed-input frame at a colliding
+    /// generation rewrites instead of skipping). The other slot's
+    /// stamps survive (its regions were not touched).
+    pub(crate) fn note_sparse_instance(&mut self, slot: usize) {
+        self.instance[slot] = 0;
+        self.instance_epochs[slot] = 0;
+        self.indirect[slot] = 0;
+        self.indirect_epochs[slot] = 0;
+        self.indirect_counts[slot] = [0; 3];
+    }
+
+    /// R7 — the pose half's per-slot cross-invalidation (the sparse
+    /// pose write's mirror).
+    pub(crate) fn note_sparse_pose(&mut self, slot: usize) {
+        self.pose[slot] = 0;
+        self.pose_epochs[slot] = 0;
+    }
 }
 
 impl FrameState {
@@ -303,6 +329,7 @@ impl FrameState {
         let mut state = FrameState {
             overlay_slots: std::array::from_fn(|_| OverlaySlot::default()),
             population_stamps: PopulationStamps::default(),
+            sparse_records: crate::population_snapshot::SparseSlotRecords::new(),
             command_pool: vk::CommandPool::null(),
             command_buffers: Vec::new(),
             image_available: Vec::new(),
@@ -786,6 +813,9 @@ pub(crate) fn render_frame(
     // the same rule at the replacement site).
     if ctx.arena_growth_events.get() != arena_growth_before {
         frames.population_stamps.clear();
+        // R7: the sparse records ride the same replacement rule — no
+        // record may keep vouching after the carves were replaced.
+        frames.sparse_records.clear();
     }
 
     // Phases 5-8 — `acquire_to_submit`: everything between the
@@ -1766,7 +1796,49 @@ fn upload_frame_data(
         // mismatch — the correctness bearer; the frame flow's
         // growth-delta clear below is the belt.
         let instance_carve_epoch = proxy_state.allocation_epoch();
-        if population_write_needed(
+        if let Some(sparse) = upload.sparse.as_ref() {
+            // R7 — THE SNAPSHOT PATH's instance half: the per-slot
+            // revision plan (skip / the dirty spans / the full copy)
+            // over the sparse records, through the ONE construction
+            // the census and the oracle harnesses consume
+            // (`write_instance_region_sparse`). Any write stops the
+            // COMPATIBILITY stamps for THIS slot from vouching (the
+            // cross-path invalidation, per slot — the safe
+            // direction); the other slot's stamps survive untouched.
+            // CA-12 (F12): the same admitted-vs-carve backstop ahead
+            // of any span or full write (the snapshot's counts were
+            // capacity-checked at retain/update — the belt stays).
+            admitted_bytes_fit(
+                upload.bytes.len(),
+                proxy_state.slot_bytes(),
+                "instance population",
+            )?;
+            // SAFETY: this slot's fence wait passed (the frame flow's
+            // ownership discipline — the same contract write_slot
+            // carries); the region's extent is the carve's own slot
+            // width, and the spans sit inside it by the store's
+            // mint-time bound.
+            let (region_base, region_len) = unsafe { proxy_state.slot_region_raw(slot) };
+            // SAFETY: the raw parts come from the carve's live
+            // mapping at this slot's disjoint region (the resource
+            // invariants manifest); this slot's fence wait passed.
+            let region = unsafe { std::slice::from_raw_parts_mut(region_base, region_len) };
+            let plan = crate::population_snapshot::write_instance_region_sparse(
+                &mut frames.sparse_records,
+                region,
+                upload.bytes,
+                slot,
+                sparse.identity,
+                instance_carve_epoch,
+                sparse.revision,
+                sparse.log,
+            );
+            if plan == crate::population_snapshot::SparseWritePlan::Skip {
+                outcome.population_writes_skipped += 1;
+            } else {
+                frames.population_stamps.note_sparse_instance(slot);
+            }
+        } else if population_write_needed(
             frames.population_stamps.instance_epochs[slot],
             frames.population_stamps.instance[slot],
             instance_carve_epoch,
@@ -1788,6 +1860,10 @@ fn upload_frame_data(
             unsafe { proxy_state.write_slot(slot, upload.bytes) };
             frames.population_stamps.instance[slot] = upload.instance_generation;
             frames.population_stamps.instance_epochs[slot] = instance_carve_epoch;
+            // R7: the foreign write's mirror — this slot's SPARSE
+            // records stop vouching (the regions hold the borrowed
+            // path's bytes now).
+            frames.sparse_records.note_foreign_instance(slot);
         } else {
             outcome.population_writes_skipped += 1;
         }
@@ -1809,13 +1885,28 @@ fn upload_frame_data(
             let submitted_counts = [upload.npc_count, upload.vehicle_count, upload.rain_count];
             // T02: the indirect block rides the INSTANCE carve's
             // epoch (its buffer is published only beside that carve).
-            if population_write_needed(
-                frames.population_stamps.indirect_epochs[slot],
-                frames.population_stamps.indirect[slot],
-                instance_carve_epoch,
-                upload.instance_generation,
-            ) || frames.population_stamps.indirect_counts[slot] != submitted_counts
-            {
+            // R7: the snapshot path gates on the lineage, the epoch,
+            // and the COUNT identity alone (the block's bytes are a
+            // pure function of the per-kind counts — a revision that
+            // moved no count rewrites nothing).
+            let needed = match upload.sparse.as_ref() {
+                Some(sparse) => frames.sparse_records.indirect_needed(
+                    slot,
+                    sparse.identity,
+                    submitted_counts,
+                    instance_carve_epoch,
+                    sparse.revision,
+                ),
+                None => {
+                    population_write_needed(
+                        frames.population_stamps.indirect_epochs[slot],
+                        frames.population_stamps.indirect[slot],
+                        instance_carve_epoch,
+                        upload.instance_generation,
+                    ) || frames.population_stamps.indirect_counts[slot] != submitted_counts
+                }
+            };
+            if needed {
                 unsafe {
                     indirect.write_slot(
                         slot,
@@ -1824,9 +1915,19 @@ fn upload_frame_data(
                         upload.rain_count,
                     )
                 };
-                frames.population_stamps.indirect[slot] = upload.instance_generation;
-                frames.population_stamps.indirect_epochs[slot] = instance_carve_epoch;
-                frames.population_stamps.indirect_counts[slot] = submitted_counts;
+                match upload.sparse.as_ref() {
+                    Some(sparse) => frames.sparse_records.record_indirect(
+                        slot,
+                        submitted_counts,
+                        instance_carve_epoch,
+                        sparse.revision,
+                    ),
+                    None => {
+                        frames.population_stamps.indirect[slot] = upload.instance_generation;
+                        frames.population_stamps.indirect_epochs[slot] = instance_carve_epoch;
+                        frames.population_stamps.indirect_counts[slot] = submitted_counts;
+                    }
+                }
             } else {
                 outcome.population_writes_skipped += 1;
             }
@@ -1849,7 +1950,40 @@ fn upload_frame_data(
             // growth commits mint fresh epochs; the retained state
             // survives pipeline replacements, which do NOT re-mint).
             let pose_carve_epoch = retained.allocation_epoch();
-            if population_write_needed(
+            if let Some(sparse) = upload.sparse.as_ref() {
+                // R7 — the snapshot path's pose half: REVISION-GATED
+                // WHOLE-REGION writes (the G4-F-2 boundary: the pose
+                // carve's write API lives in skinned_draw.rs — the
+                // compiled MATERIAL_COUNT descriptor-family territory
+                // the bonus lane fences — so no span form here; the
+                // decision and the records run through the same
+                // constructions the census and the oracle harnesses
+                // consume).
+                let plan = frames.sparse_records.pose_plan(
+                    slot,
+                    sparse.identity,
+                    pose_carve_epoch,
+                    sparse.log,
+                    sparse.revision,
+                );
+                if plan == crate::population_snapshot::SparseWritePlan::Skip {
+                    outcome.population_writes_skipped += 1;
+                } else {
+                    admitted_bytes_fit(
+                        upload.pose_bytes.len(),
+                        retained.slot_stride(),
+                        "pose population",
+                    )?;
+                    unsafe { retained.write_slot(slot, upload.pose_bytes) };
+                    frames.sparse_records.record_pose(
+                        slot,
+                        sparse.identity,
+                        pose_carve_epoch,
+                        sparse.revision,
+                    );
+                    frames.population_stamps.note_sparse_pose(slot);
+                }
+            } else if population_write_needed(
                 frames.population_stamps.pose_epochs[slot],
                 frames.population_stamps.pose[slot],
                 pose_carve_epoch,
@@ -1867,6 +2001,9 @@ fn upload_frame_data(
                 unsafe { retained.write_slot(slot, upload.pose_bytes) };
                 frames.population_stamps.pose[slot] = upload.pose_generation;
                 frames.population_stamps.pose_epochs[slot] = pose_carve_epoch;
+                // R7: the foreign write's mirror — this slot's sparse
+                // pose records stop vouching.
+                frames.sparse_records.note_foreign_pose(slot);
             } else {
                 outcome.population_writes_skipped += 1;
             }
@@ -3384,12 +3521,14 @@ mod policy_tests {
                 scene: Some(crate::submission::SceneFrame {
                     light: crate::lit_scene::day_preset(),
                     shadows: None,
+                    population_snapshot: None,
                     population: Some(*population),
                     sky: None,
                     post: false,
                     wet: None,
                 }),
             };
+            let population_store = crate::population_snapshot::PopulationStore::new();
             let inputs = crate::submission::adapt_frame(
                 policy,
                 &submission,
@@ -3398,6 +3537,7 @@ mod policy_tests {
                 &mut self.instance_bytes,
                 &mut self.pose_bytes,
                 &mut self.generations,
+                &population_store,
             )?;
             // The regeneration report is `Copy`; taking it ends the
             // adapter's buffer borrows before the write half runs.

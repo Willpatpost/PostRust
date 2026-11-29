@@ -618,6 +618,7 @@ pub fn corner_submission<'a>(
                 bias,
                 bounds: corner_bounds,
             }),
+            population_snapshot: None,
             population,
             sky,
             post,
