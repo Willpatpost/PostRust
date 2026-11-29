@@ -52,10 +52,10 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 | R9 | G3 | unassigned | OPEN | Reproduced (12 nonfinite coefficients); next: light-space bounds validation |
 | R10 | G8 | unassigned | OPEN | Source-traced sync/bound; next: staging-pressure baseline |
 | R11 | G9 | unassigned | OPEN | Source census; next: indexed-geometry + cull comparison |
-| E1 | X1 | unassigned | OPEN | Direct read (dead links, stale crate list); next: README refresh + link gate |
+| E1 | X1 | lane-review-x1, `ee/review-x1` | LANDED (VERIFIED) | Lane `da6f327`/`0c675f8` → merged `3334b02`; teeth-checked (dead-link + phantom-crate sabotages → docs gate red with doc:line, restored → green); six-crate map + measured crate graph + ba46501 permalinks; PLAYER-INPUT.md recreated source-verified; docs gate wired into the matrix job + path filters repaired; no pin movement (no Rust changes); report `reports/review-x1-7610b27.md` |
 | E2 | X3 | unassigned | OPEN | Observed (`[true,false,false]` minimize edge); next: persistent minimized state |
 | E3 | X4 | unassigned | OPEN | Source-traced benchmark routing; next: which-series-move harness |
-| E4 | X1 | unassigned | OPEN | Workflow read (macOS omits shell/audio); next: metadata-driven target discovery |
+| E4 | X1 | lane-review-x1, `ee/review-x1` | LANDED (VERIFIED) | Lane `7610b27` → merged `3334b02`; the Apple job runs the SDL-free shell lib battery, metadata-discovers all four integration suites (audio included; empty-suite + executed==discovered teeth), and classifies every ignored test (rig-only / software-Vulkan / pod-only) with accounting equality the gate; discovery re-verified on-tree; no pins (classification, not a count gate); first real macOS run = CI candidate |
 | E5 | X2 | unassigned | OPEN | Source-traced provenance defect; next: Cargo-env change tracking |
 | E6 | X3 | unassigned | OPEN | Source-traced pool stealing; next: bed-protection test |
 | E7 | S3 | unassigned | OPEN | Native probe (0→6 entries across reset); next: trace policy carry |
