@@ -817,8 +817,18 @@ jobs:
           # inference, to be confirmed by this candidate's CI run; a
           # mismatch is corrected from actuals, never by weakening a
           # test.
-          expected=1727
-          if [ "$(uname -s)" != "Linux" ]; then expected=1674; fi
+          # X3 (project-review campaign, 2026-11-29): the E2+E6
+          # shell battery — MEASURED on the merged tree 7e89def
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 1727 -> 1734 passed and 39 -> 40 result lines
+          # (+2 engine-shell lib tests for the persistent window
+          # state, the NEW window_state binary's 5 tests + its result
+          # line), ignored 2 unchanged. Windows 1681 = 1674 + the
+          # same +7 platform-uniform — inference, to be confirmed by
+          # this candidate's CI run.
+          expected=1734
+          if [ "$(uname -s)" != "Linux" ]; then expected=1681; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -834,7 +844,11 @@ jobs:
           # printed expectation was wrong, the same duplicate-literal
           # drift class).
           expected_ignored=2
-          expected_results=39
+          # X3 (project-review campaign, 2026-11-29): 39 -> 40 main
+          # result lines (the NEW window_state binary's line; MEASURED
+          # at 7e89def — all three literals checked against the awk
+          # actuals: passed 1734, ignored 2, results 40).
+          expected_results=40
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
           results=$(grep -c 'test result:' tests-main.log || true)
@@ -2407,8 +2421,20 @@ jobs:
           # inference, to be confirmed by this candidate's CI run; a
           # mismatch is corrected from actuals, never by weakening a
           # test.
-          expected=758
-          if [ "$(uname -s)" != "Linux" ]; then expected=758; fi
+          # X3 (project-review campaign, 2026-11-29): the E2 window-
+          # presentation battery — MEASURED on the merged tree 7e89def
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 758 -> 761 passed and 78 -> 79 result lines (the
+          # NEW window_presentation binary's 3 platform-uniform tests
+          # + its result line; the E2 shell half lands in the main
+          # shard), ignored 66 unchanged. Windows 761 = the same +3
+          # platform-uniform (pure arithmetic + the deterministic
+          # frame-split shapes) — inference, to be confirmed by this
+          # candidate's CI run; a mismatch is corrected from actuals,
+          # never by weakening a test.
+          expected=761
+          if [ "$(uname -s)" != "Linux" ]; then expected=761; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
@@ -2446,7 +2472,12 @@ jobs:
           # internal agreement only, not against reality). MEASURED
           # actual at 403390b: 78 (frame_grouping + trace_session_policy
           # each add a result line). 76 -> 78.
-          expected_results=78
+          # X3 (project-review campaign, 2026-11-29): 76 -> 79 heavy
+          # result lines (the NEW window_presentation binary's line;
+          # MEASURED at 7e89def — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 761, ignored
+          # 66, results 79).
+          expected_results=79
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
