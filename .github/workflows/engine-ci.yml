@@ -840,8 +840,21 @@ jobs:
           # Linux; non-Linux 1681 -> 1698 (the same +17
           # platform-uniform, inference pending CI). ignored 2 and
           # result lines 40 unchanged.
-          expected=1751
-          if [ "$(uname -s)" != "Linux" ]; then expected=1698; fi
+          # G6 (project-review campaign, 2026-11-29): the R8
+          # animation-admission battery — MEASURED on the merged tree
+          # 54ecce7 (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1751 -> 1768 passed (the
+          # engine-animation lib's owned-asset battery + refusal and
+          # totality contracts, 21 -> 38), ignored 2 and result lines
+          # 40 unchanged (the lib result line already existed). The
+          # per-binary log diff proves this shard moved ONLY
+          # engine-animation (shard enumeration per the AUDIT-5
+          # lesson). non-Linux 1698 -> 1715 = the same +17
+          # platform-uniform (pure-arithmetic tests, no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run.
+          expected=1768
+          if [ "$(uname -s)" != "Linux" ]; then expected=1715; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -2460,8 +2473,18 @@ jobs:
           # frame-split shapes) — inference, to be confirmed by this
           # candidate's CI run; a mismatch is corrected from actuals,
           # never by weakening a test.
-          expected=761
-          if [ "$(uname -s)" != "Linux" ]; then expected=761; fi
+          # G6 (project-review campaign, 2026-11-29): the R8 crowd
+          # measurement battery — MEASURED on the merged tree 54ecce7
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 761 -> 764 passed (the NEW skeletal_assets binary:
+          # 3 tests, 0 ignored), ignored 66 unchanged. The per-binary
+          # log diff proves this shard moved ONLY the new binary
+          # (shard enumeration per the AUDIT-5 lesson).
+          # Platform-uniform on both runners — inference, to be
+          # confirmed by this candidate's CI run.
+          expected=764
+          if [ "$(uname -s)" != "Linux" ]; then expected=764; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
@@ -2504,7 +2527,12 @@ jobs:
           # MEASURED at 7e89def — ALL literals checked against the
           # awk actuals per the AUDIT-4 lesson: passed 761, ignored
           # 66, results 79).
-          expected_results=79
+          # G6 (project-review campaign, 2026-11-29): 79 -> 80 heavy
+          # result lines (the NEW skeletal_assets binary's line;
+          # MEASURED at 54ecce7 — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 764, ignored
+          # 66, results 80).
+          expected_results=80
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
