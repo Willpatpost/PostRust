@@ -653,6 +653,42 @@ enum JournalAuthority {
     DurabilityUnresolved,
 }
 
+/// (PERSIST-02) The root policy a bound join or recovery runs under:
+/// which journal root a bound campaign's copy may be recovered from.
+/// The policy exists because the canonical journal-root binding is
+/// WRITE-ONCE per founding with an ABSOLUTE location descriptor — a
+/// relocated copy of a bound campaign can never silently rebind — so
+/// there are exactly two legitimate recovery postures:
+///
+/// * [`RootPolicy::AuthoritativeRoot`] — the ordinary guard (the
+///   unchanged behavior): the supplied root's normalized location
+///   must EQUAL the installed binding's; a foreign or relocated root
+///   refuses typed.
+/// * [`RootPolicy::IsolatedCopy`] — the isolated resolver (the
+///   project-review PERSIST-02 contract): the supplied root is an
+///   ISOLATED COPY at a path the binding never named — a backup
+///   verification's scratch, or an explicitly restored set whose
+///   logical root must remain fixed. The location equality is
+///   suspended for that recovery ONLY, and ONLY behind a provenance
+///   gate: the caller supplies the copy's EXPECTED founding and root
+///   identity (derived from the set's versioned manifest, itself
+///   bound to the captured database's chain), and the copy's
+///   installed binding must carry exactly those identities. The
+///   binding is never rewritten — an ordinary recovery at the copy's
+///   path still refuses.
+enum RootPolicy<'a> {
+    /// The ordinary guard: the supplied root must BE the bound root
+    /// (the normalized-location equality the binding's absolute
+    /// descriptor demands).
+    AuthoritativeRoot,
+    /// The isolated copy: recover at the supplied path against the
+    /// EXPECTED provenance — never a rebind.
+    IsolatedCopy {
+        founding: &'a Hash,
+        root_id: &'a Hash,
+    },
+}
+
 /// The legacy directory conveniences, pinned to the store-location
 /// instantiation (PP-B4 checkpoint 1): every other constructor and
 /// method is source-generic — these two exist so the accepted
@@ -758,6 +794,20 @@ impl<S: MediumSource> SessionCrossing<S> {
     /// bootstrap/recovery remains the authorized path for bound
     /// campaigns.
     pub fn open_at(source: &S, journal: T1Journal, campaign: &str) -> Result<Self, PipelineError> {
+        Self::open_at_with_root_policy(source, journal, campaign, &RootPolicy::AuthoritativeRoot)
+    }
+
+    /// (PERSIST-02) The root-policy-aware core of [`Self::open_at`]:
+    /// the ordinary entry delegates with the authoritative-root
+    /// policy (the preserved guard); the isolated resolver's recovery
+    /// delegates with the isolated-copy policy. Everything else is
+    /// the unchanged join semantics.
+    fn open_at_with_root_policy(
+        source: &S,
+        journal: T1Journal,
+        campaign: &str,
+        root_policy: &RootPolicy<'_>,
+    ) -> Result<Self, PipelineError> {
         let mut medium = source.open_medium()?;
         if medium.head()?.is_none() {
             // The founding record is the application's setup act; on a
@@ -794,30 +844,79 @@ impl<S: MediumSource> SessionCrossing<S> {
         let installed =
             engine_persist::reclaim::find_installed_journal_root_binding(&mut medium, &founding)?;
         let journal_root = match installed {
-            Some((_id, binding)) => {
-                // THE BOUND JOIN: the supplied journal must be the
-                // binding's pointer-resolved ACTIVE generation, its
-                // bound identities verified — never a foreign,
-                // legacy, or stale journal.
-                let root = std::path::PathBuf::from(binding.location.clone());
-                let active = active_journal_path(&root)?;
-                if journal.path() != active {
+            Some((_id, binding)) => match root_policy {
+                RootPolicy::AuthoritativeRoot => {
+                    // THE BOUND JOIN: the supplied journal must be the
+                    // binding's pointer-resolved ACTIVE generation, its
+                    // bound identities verified — never a foreign,
+                    // legacy, or stale journal.
+                    let root = std::path::PathBuf::from(binding.location.clone());
+                    let active = active_journal_path(&root)?;
+                    if journal.path() != active {
+                        return Err(PipelineError::Medium(MediumError::Chain {
+                            rule: "journal-root/foreign-journal",
+                        }));
+                    }
+                    engine_persist::journal::scan_bound_file(
+                        &active,
+                        &binding.founding,
+                        &binding.root_id,
+                    )
+                    .map_err(PipelineError::Journal)?;
+                    // The crossing's journal root is the BINDING's
+                    // authoritative root — the single location the
+                    // rotation pointer and the recovery resolve from.
+                    root
+                }
+                RootPolicy::IsolatedCopy {
+                    founding: expected_founding,
+                    root_id: expected_root_id,
+                } => {
+                    // (PERSIST-02) THE ISOLATED-COPY JOIN: the supplied
+                    // journal is a COPY at a path the binding never
+                    // named (a backup verification's scratch, or an
+                    // explicitly restored set) — the location-equality
+                    // guard is suspended for this join ONLY, and
+                    // exactly because the caller supplied the copy's
+                    // EXPECTED PROVENANCE first: the installed
+                    // binding's founding and root identity must equal
+                    // it (a foreign or mixed-time copy refuses), and
+                    // the journal still passes the SAME
+                    // identity-checked bound scan (a legacy, foreign,
+                    // or corrupt header refuses). The binding is NEVER
+                    // rewritten here — the copy's chain keeps naming
+                    // its logical root, so a restart at the copy's
+                    // path through the ORDINARY recovery still
+                    // refuses (the location-mismatch guard below);
+                    // this join recovers, it never rebinds.
+                    if binding.founding != **expected_founding
+                        || binding.root_id != **expected_root_id
+                    {
+                        return Err(PipelineError::Medium(MediumError::Chain {
+                            rule: "journal-root/isolated-provenance-mismatch",
+                        }));
+                    }
+                    engine_persist::journal::scan_bound_file(
+                        journal.path(),
+                        &binding.founding,
+                        &binding.root_id,
+                    )
+                    .map_err(PipelineError::Journal)?;
+                    journal.path().to_path_buf()
+                }
+            },
+            None => {
+                if !matches!(root_policy, RootPolicy::AuthoritativeRoot) {
+                    // The isolated resolver is a BOUND-copy recovery:
+                    // a chain with no installed binding has no
+                    // provenance to validate — fail closed (the
+                    // legacy arm stays the ordinary recovery's).
                     return Err(PipelineError::Medium(MediumError::Chain {
-                        rule: "journal-root/foreign-journal",
+                        rule: "journal-root/isolated-no-binding",
                     }));
                 }
-                engine_persist::journal::scan_bound_file(
-                    &active,
-                    &binding.founding,
-                    &binding.root_id,
-                )
-                .map_err(PipelineError::Journal)?;
-                // The crossing's journal root is the BINDING's
-                // authoritative root — the single location the
-                // rotation pointer and the recovery resolve from.
-                root
+                journal.path().to_path_buf()
             }
-            None => journal.path().to_path_buf(),
         };
         let pipeline = CommitPipeline::open(medium, journal)?;
         Ok(Self {
@@ -3163,6 +3262,73 @@ impl<S: MediumSource> SessionCrossing<S> {
         journal_path: &Path,
         campaign: &str,
     ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
+        Self::recover_with_root_policy(
+            source,
+            journal_path,
+            campaign,
+            &RootPolicy::AuthoritativeRoot,
+        )
+    }
+
+    /// (PERSIST-02) THE ISOLATED RESOLVER — the explicit recovery for
+    /// an ISOLATED COPY of a bound campaign (the backup
+    /// verification's scratch pair, or an explicitly restored set
+    /// whose logical root must remain fixed). The ordinary
+    /// [`SessionCrossing::recover_at`] deliberately refuses a root the
+    /// canonical binding never named (the absolute-location guard —
+    /// a foreign or relocated root is a contradictory binding, never
+    /// a silent rebind), and that guard is PRESERVED here for every
+    /// ordinary caller. This resolver is the audit's second
+    /// sanctioned posture: the copy's provenance is validated FIRST
+    /// — the `expected_founding` and `expected_root_id` the caller
+    /// derived from the set's versioned manifest (itself bound to
+    /// the captured database's chain) must equal the copy's own
+    /// installed binding — and only then does the recovery proceed
+    /// at the supplied path, through the SAME bound identity-checked
+    /// journal open, the SAME replay, and the SAME reconcile the
+    /// ordinary recovery runs.
+    ///
+    /// THE CONTRACT (never a rebind): the copy's chain still names
+    /// its ORIGINAL logical root — this resolver never installs,
+    /// rewrites, or repairs the binding — so a later restart at the
+    /// copy's path through the ORDINARY recovery still refuses
+    /// ("journal-root/location-mismatch"). The resolver exists for
+    /// verification and read/replay of an isolated copy; restoring a
+    /// bound campaign to a NEW authoritative root is a rebind this
+    /// codebase does not support (the write-once binding contract),
+    /// and the backup tool refuses it typed before creating any
+    /// output (see [`crate::backup`]).
+    pub fn recover_at_isolated(
+        source: &S,
+        journal_path: &Path,
+        campaign: &str,
+        expected_founding: &Hash,
+        expected_root_id: &Hash,
+    ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
+        Self::recover_with_root_policy(
+            source,
+            journal_path,
+            campaign,
+            &RootPolicy::IsolatedCopy {
+                founding: expected_founding,
+                root_id: expected_root_id,
+            },
+        )
+    }
+
+    /// (PERSIST-02) The root-policy-aware core of the recovery: the
+    /// ordinary [`SessionCrossing::recover_at`] delegates with the
+    /// authoritative-root policy; the isolated resolver delegates
+    /// with the isolated-copy policy. The policy is consulted at
+    /// exactly two gates — the bound-identities probe below and the
+    /// bound join inside [`Self::open_at_with_root_policy`]; every
+    /// other step is the unchanged recovery.
+    fn recover_with_root_policy(
+        source: &S,
+        journal_path: &Path,
+        campaign: &str,
+        root_policy: &RootPolicy<'_>,
+    ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
         // 1. The snapshot — fail closed on a recognizable-but-invalid
         //    newest session object (corruption of the newest
         //    authoritative state is never walked past).
@@ -3232,17 +3398,60 @@ impl<S: MediumSource> SessionCrossing<S> {
         .map_err(PipelineError::Medium)?
         {
             Some((_id, binding)) => {
-                let location =
-                    engine_persist::reclaim::JournalRootBinding::normalize_location(journal_path);
-                if binding.location != location {
-                    return Err(TransitionError::InstallIncompatible {
-                        region: 0,
-                        detail: "journal-root/location-mismatch",
-                    });
+                match root_policy {
+                    RootPolicy::AuthoritativeRoot => {
+                        let location =
+                            engine_persist::reclaim::JournalRootBinding::normalize_location(
+                                journal_path,
+                            );
+                        if binding.location != location {
+                            return Err(TransitionError::InstallIncompatible {
+                                region: 0,
+                                detail: "journal-root/location-mismatch",
+                            });
+                        }
+                    }
+                    RootPolicy::IsolatedCopy {
+                        founding: expected_founding,
+                        root_id: expected_root_id,
+                    } => {
+                        // (PERSIST-02) THE ISOLATED RESOLVER'S
+                        // PROVENANCE GATE: the copy's installed
+                        // binding must carry EXACTLY the identities
+                        // the caller expected from the set's
+                        // manifest — a foreign set's database, or a
+                        // mixed-time pairing, refuses here before
+                        // any journal is opened. The location
+                        // equality is deliberately suspended for
+                        // this recovery only (the copy is at a path
+                        // the binding never named); the binding is
+                        // never rewritten.
+                        if binding.founding != **expected_founding
+                            || binding.root_id != **expected_root_id
+                        {
+                            return Err(TransitionError::InstallIncompatible {
+                                region: 0,
+                                detail: "journal-root/isolated-provenance-mismatch",
+                            });
+                        }
+                    }
                 }
                 Some((binding.founding, binding.root_id))
             }
-            None => None,
+            None => {
+                if !matches!(root_policy, RootPolicy::AuthoritativeRoot) {
+                    // The isolated resolver is a BOUND-copy recovery:
+                    // a chain with no installed binding has no
+                    // provenance to validate against the manifest —
+                    // fail closed (the legacy arm stays the ordinary
+                    // recovery's, unchanged).
+                    return Err(TransitionError::InstallIncompatible {
+                        region: 0,
+                        detail: "journal-root/isolated-no-binding",
+                    });
+                }
+                None
+            }
         };
         drop(probe);
         // (P3-L4) THE SINGLE DECODE: the journal is opened ONCE and
@@ -3360,7 +3569,7 @@ impl<S: MediumSource> SessionCrossing<S> {
         //    re-applied), every later one claims against zero — the
         //    prior install's capture zeroed the scratch exactly as
         //    the live sequence did.
-        let mut crossing = Self::open_at(source, journal, campaign)?;
+        let mut crossing = Self::open_at_with_root_policy(source, journal, campaign, root_policy)?;
         // The campaign journal ROOT (the review corrective F1): the
         // pointer's authoritative location — NOT the resolved active
         // journal the pipeline holds. Repeated rotations and the
