@@ -2913,8 +2913,21 @@ jobs:
           # tests, the file-level presentation gate the shard
           # always carries) — inference, to be confirmed by this
           # candidate's CI run.
-          expected=852
-          if [ "$(uname -s)" != "Linux" ]; then expected=852; fi
+          # CI corrective a1dbd3f (project-review campaign, 2026-11-29,
+          # runs 46289941811/46290146926/46290176293): 852 -> 850 —
+          # window_presentation's three #[test]s merged into ONE
+          # (minimized_state_presentation_decision_scenarios) for the
+          # macOS SDL video-init thread contract (SDL on Apple asserts
+          # VideoThreadID == MainThreadID at the subsystem's 0->1
+          # transition and MainThreadID is process-sticky; three
+          # harness threads each re-initializing tripped the assert —
+          # run 46289941811's SIGABRT). Every assertion verbatim, no
+          # skip; MEASURED at the corrective tree with this step's
+          # own awk: 850 passed / 68 ignored / 89 result lines (the
+          # binary keeps its result line; main + renderer-release
+          # pins unmoved).
+          expected=850
+          if [ "$(uname -s)" != "Linux" ]; then expected=850; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
