@@ -488,6 +488,26 @@ pub fn repack_populations_bounded(
     Ok(())
 }
 
+/// R6 — the instance half's capacity preflight: the typed refusal
+/// the full repack and the generation-gated form share (via
+/// [`validate_population`]), extracted as ONE construction so the
+/// submission adapter can run it BEFORE any digest, identity record,
+/// or buffer byte is touched (the transactional admission — see
+/// `submission.rs`'s adapter). The bound is the CONFIGURED cap
+/// ([`crate::config::InstanceCapacity`]), never the current carve.
+pub(crate) fn ensure_instance_capacity(
+    capacity: usize,
+    requested: usize,
+) -> Result<(), InstancePackError> {
+    if requested > capacity {
+        return Err(InstancePackError::Capacity {
+            capacity,
+            requested,
+        });
+    }
+    Ok(())
+}
+
 /// The shared validation half (P5 §3.3, A18/R2): the capacity check
 /// plus the per-instance field validation, in the repack's own fixed
 /// chained order (npc then vehicle then rain — the refusal payloads'
@@ -503,12 +523,7 @@ fn validate_population(
     capacity: usize,
 ) -> Result<usize, InstancePackError> {
     let total = npc.len() + vehicle.len() + rain.len();
-    if total > capacity {
-        return Err(InstancePackError::Capacity {
-            capacity,
-            requested: total,
-        });
-    }
+    ensure_instance_capacity(capacity, total)?;
     for (index, instance) in npc.iter().chain(vehicle).chain(rain).enumerate() {
         if let Some(field) = instance.validate() {
             return Err(InstancePackError::Invalid { index, field });

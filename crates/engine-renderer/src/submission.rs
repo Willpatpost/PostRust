@@ -466,15 +466,20 @@ fn verify_population_reuse(
 /// test, so the proof survives the entry's S6 deletion).
 ///
 /// Validation order — the populated entries' own sequence with the
-/// R1/CA-10 correction: material indices vs the ATTACHED scene's
-/// table (the S2 parameter — the corner routes' former
+/// R1/CA-10 and R6 corrections: material indices vs the ATTACHED
+/// scene's table (the S2 parameter — the corner routes' former
 /// `lit_scene::materials().len()` read, now the handle's count),
-/// then the pose-index-vs-blocks admission check, then the instance
-/// repack, then the pose repack. Every refusal is a typed error
-/// that leaves both repack buffers, the generation/identity
-/// records, and all frame state untouched (an atomic repack, never
-/// a partial buffer — and, since R1, never a committed record a
-/// refused frame could hand to its own retry).
+/// then BOTH packed halves' capacity preflights (R6: the cheap
+/// count checks, ahead of the digests), then the pose-index
+/// admission check, then the instance repack, then the pose repack.
+/// Every refusal is a typed error that leaves both repack buffers,
+/// the generation/identity records, and all frame state untouched
+/// (an atomic repack, never a partial buffer — and, since R1, never
+/// a committed record a refused frame could hand to its own retry;
+/// since R6, that guarantee covers the capacity arms too, so the
+/// two halves' bytes, records, and the GPU invalidation report
+/// commit together at the tail of an admission that can no longer
+/// fail between them).
 ///
 /// **P5 §3.3 (A18/R2) — the dirty-generation protocol's CPU half:**
 /// both repacks are GENERATION-GATED (see
@@ -565,6 +570,44 @@ pub(crate) fn adapt_frame<'a, 'x>(
                     population.rain_material
                 )));
             }
+            // R6 — THE TRANSACTION PREFLIGHT: both packed halves'
+            // capacity bounds, checked BEFORE the content digests,
+            // the identity gate, and either repack. Pre-R6 the pose
+            // bound lived inside the pose repack — AFTER the
+            // instance repack had already committed its bytes,
+            // source token, generation, and digest — so a
+            // pose-capacity refusal left a HALF-COMMITTED admission:
+            // the CPU bytes said population B while the GPU slot
+            // stamps still vouched for A, and B's own corrected
+            // retry (same storage, same generation, same digest)
+            // then REUSED against the record the refusal itself
+            // established — no repack, no stamp clear, and a slot
+            // could skip B's upload and render A's transforms/tints
+            // beside B's pose data. Hoisting both bounds here makes
+            // the refusal commit NOTHING (the prior validated state
+            // survives whole, the R1/CA-10 discipline extended from
+            // the pose-index check to the capacity arms) and keeps
+            // the CHEAP count checks ahead of the full input digests
+            // (an over-budget population refuses before any hashing
+            // — the R7 direction, one bounded step). The repacks'
+            // own internal bounds stay as the per-frame typed
+            // refusal (unchanged semantics; on this path they cannot
+            // fire after the instance half's commit, which is the
+            // transaction). NOTE (a documented refusal-precedence
+            // change, the R1 note's own discipline): a population
+            // over a capacity bound AND invalid in a pose index now
+            // reports the CAPACITY refusal first (pre-R6: the
+            // pose-index error, which ran ahead of the repacks but
+            // behind nothing else); no test pinned the former
+            // precedence.
+            let total = population.npc.len() + population.vehicle.len() + population.rain.len();
+            crate::proxy_instances::ensure_instance_capacity(policy.instance_capacity, total)
+                .map_err(RendererError::ProxyPack)?;
+            crate::animation::ensure_pose_capacity(
+                policy.pose_capacity,
+                population.npc_poses.len(),
+            )
+            .map_err(RendererError::PosePack)?;
             // T05 (strict audit IV) + R1 (D-EE-11) — THE LIFETIME-
             // SCOPED IDENTITY GATE BESIDE THE GENERATION: derive the
             // submission's source tokens and content digests and
@@ -678,6 +721,15 @@ pub(crate) fn adapt_frame<'a, 'x>(
             // refusals stay atomic (validation-before-mutation
             // inside each), and the identity gate's resets above
             // only ever move records toward unknown (fail-safe).
+            // R6 extends the same discipline to the capacity arms:
+            // BOTH bounds now preflight ahead of this check (see the
+            // preflight block above), so every fallible admission
+            // check — material, both capacities, pose indices, the
+            // instance fields inside the repack below — runs before
+            // ANY commit, and the two repacks below are the
+            // infallible COMMIT PHASE of one transaction (the pose
+            // repack's own bound re-runs as the per-frame typed
+            // refusal but cannot fire between the halves anymore).
             // NOTE (a documented refusal-precedence change): a
             // population invalid in BOTH an instance field and a
             // pose index now reports the pose-index refusal first
@@ -716,7 +768,11 @@ pub(crate) fn adapt_frame<'a, 'x>(
             // repack is atomic: a typed refusal above leaves the
             // prior record intact, and it truthfully describes the
             // untouched buffer; a reset record stays at unknown,
-            // vouching for nothing).
+            // vouching for nothing). R6: this commit and the pose
+            // half's below are the transaction's COMMIT PHASE —
+            // every fallible check (capacities, pose indices, these
+            // repacks' own internal validation) has already run, so
+            // neither half can commit without the other.
             if instance_decision == crate::proxy_instances::GenerationDecision::Repacked {
                 generations.instance_digest = instance_digest;
             }
@@ -2193,5 +2249,276 @@ mod tests {
         .expect("the stable resubmission validates");
         assert_eq!(instance_bytes, expected, "the reuse regenerated nothing");
         assert_eq!(generations.instance, 6);
+    }
+
+    /// R6 — THE POSE-CAPACITY TRANSACTION WITNESS (the audit's
+    /// executed CPU half, committed as the regression): population A
+    /// admitted at caller generations (ia, pa); population B — a
+    /// DIFFERENT same-count source at its OWN generations (ib, pb)
+    /// — submits with MORE pose blocks than the configured limit
+    /// (the one-block limit here) but VALID instance pose indices
+    /// against the blocks it supplies, so every fallible input
+    /// check except the pose-capacity bound passes; the corrected
+    /// retry submits B's UNCHANGED instance storage with fewer
+    /// valid poses. Pre-fix RED: the instance repack ran BEFORE the
+    /// pose repack's capacity check, so the refused frame had
+    /// already committed B's instance bytes, source token,
+    /// generation record, and content digest — the corrected retry
+    /// then found its own B bytes as "reused" (same token, same
+    /// generation, same footprint, same digest) and reported NO
+    /// instance repack: the missing invalidation signal toward the
+    /// GPU's slot stamps, where a slot still vouching A at the
+    /// colliding generation could skip B's upload and render A's
+    /// transforms/tints beside B's pose data. Post-fix (the R6
+    /// transactional admission): both capacity bounds preflight
+    /// BEFORE any digest, record, or buffer byte is touched, the
+    /// refusal commits NOTHING (the prior validated state survives
+    /// whole), and the corrected retry REPACKS the instance half —
+    /// the always-upload-B oracle's bytes. Run at the audit's
+    /// colliding shape (both sources at generation 1) and at
+    /// distinct caller generations: the transaction property is
+    /// generation-independent.
+    #[test]
+    fn a_pose_capacity_refusal_commits_neither_half_of_the_admission() {
+        use crate::animation::rest_pose_block;
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance, repack_populations};
+        let matrix = [
+            [0.9, 0.0, 0.0, 0.0],
+            [0.0, 0.9, 0.0, 0.0],
+            [0.0, 0.0, 0.9, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let light = crate::lit_scene::day_preset();
+        let instance = |x: f32, y: f32, turn: u16, tint: [f32; 3], pose_index: u32| ProxyInstance {
+            transform: InstanceTransform {
+                pos: [x, 0.02, y],
+                turn,
+                scale: 1.0,
+            },
+            tint,
+            alpha: 1.0,
+            pose_index,
+        };
+        fn build<'a>(
+            instances: &'a [ProxyInstance],
+            poses: &'a [[[[f32; 4]; 4]; crate::animation::HUMANOID_JOINTS]],
+            instance_generation: u64,
+            pose_generation: u64,
+            matrix: [[f32; 4]; 4],
+            light: crate::lit_scene::LightParams,
+        ) -> FrameSubmission<'a> {
+            FrameSubmission {
+                camera: FrameCamera {
+                    view_proj: matrix,
+                    eye: [4.0, 1.7, 12.0],
+                },
+                output: OutputTarget {
+                    window_size: (1280, 720),
+                },
+                layers: DynamicLayers::default(),
+                scene: Some(SceneFrame {
+                    light,
+                    shadows: None,
+                    population: Some(crate::renderer::ProxyPopulation {
+                        npc: &instances[..2],
+                        npc_poses: poses,
+                        npc_material: 0,
+                        vehicle: &instances[2..],
+                        vehicle_material: 0,
+                        rain: &[],
+                        rain_material: 0,
+                        instance_generation,
+                        pose_generation,
+                    }),
+                    sky: None,
+                    post: false,
+                    wet: None,
+                }),
+            }
+        }
+        // THE ONE-BLOCK POSE LIMIT (the audit's acceptance shape):
+        // B's two-block palette is legal input, wrongly SIZED for
+        // the configured budget — the exact half that must refuse
+        // before the instance half commits anything.
+        let policy = SubmissionPolicy {
+            proxy_draw_mode: ProxyDrawMode::default(),
+            ripple_debug: RippleDebugMode::default(),
+            instance_capacity: crate::proxy_instances::MAX_INSTANCES,
+            pose_capacity: 1,
+        };
+        let sequence = |a: (u64, u64), b: (u64, u64)| {
+            let mut instance_bytes = Vec::new();
+            let mut pose_bytes = Vec::new();
+            let mut generations = PopulationGenerations::default();
+            // Population A: 2 npc + 1 vehicle, all pose indices 0,
+            // ONE rest block — admitted at A's own generations.
+            let source_a = vec![
+                instance(1.0, -2.0, 1000, [0.9, 0.9, 0.9], 0),
+                instance(-3.0, 4.0, 40000, [0.8, 0.6, 0.5], 0),
+                instance(7.0, 1.0, 8192, [0.2, 0.4, 0.9], 0),
+            ];
+            let poses_a = vec![rest_pose_block()];
+            let submission = build(&source_a, &poses_a, a.0, a.1, matrix, light);
+            adapt_frame(
+                policy,
+                &submission,
+                3,
+                &[],
+                &mut instance_bytes,
+                &mut pose_bytes,
+                &mut generations,
+            )
+            .expect("population A admits and warms the records");
+            let admitted_instance_bytes = instance_bytes.clone();
+            let admitted_pose_bytes = pose_bytes.clone();
+            // Population B: the SAME per-kind counts (the same-size
+            // collision shape), different transforms/tints, all pose
+            // indices 0 — VALID against the two blocks it supplies
+            // (and against the one block the corrected retry will).
+            let source_b = vec![
+                instance(2.5, -1.0, 2000, [0.1, 0.9, 0.3], 0),
+                instance(-1.5, 3.0, 8100, [0.9, 0.2, 0.8], 0),
+                instance(5.0, 2.0, 4096, [0.5, 0.5, 0.1], 0),
+            ];
+            let shifted = {
+                let mut block = rest_pose_block();
+                block[0][0][3] += 0.5;
+                block
+            };
+            // THE OVER-LIMIT PALETTE: two legal blocks against the
+            // one-block budget (block 1 supplied but unreferenced —
+            // the indices stay valid, isolating the capacity arm).
+            let poses_b_over = vec![rest_pose_block(), shifted];
+            let submission = build(&source_b, &poses_b_over, b.0, b.1, matrix, light);
+            let error = adapt_frame(
+                policy,
+                &submission,
+                3,
+                &[],
+                &mut instance_bytes,
+                &mut pose_bytes,
+                &mut generations,
+            )
+            .expect_err("the over-limit pose palette refuses");
+            let RendererError::PosePack(crate::animation::PosePackError::Capacity {
+                capacity,
+                requested,
+            }) = &error
+            else {
+                panic!("the refusal is the pose-capacity typed error: {error:?}");
+            };
+            assert_eq!(
+                (*capacity, *requested),
+                (1, 2),
+                "the audit's executed witness: PosePack(Capacity {{ capacity: 1, \
+                      requested: 2 }})"
+            );
+            // THE TRANSACTION: the refusal committed NOTHING — every
+            // record and buffer still vouches for exactly A. Pre-fix
+            // RED: the instance half had already moved to B (bytes,
+            // token, generation, digest) and the pose half's identity
+            // record had already reset — the half-committed admission
+            // this finding is about.
+            assert_eq!(
+                generations.instance, a.0,
+                "an unsuccessful admission must not advance the instance record"
+            );
+            assert_eq!(
+                generations.instance_source,
+                crate::proxy_instances::InstanceSourceToken::of(
+                    &source_a[..2],
+                    &source_a[2..],
+                    &[]
+                ),
+                "an unsuccessful admission must not commit B's instance token"
+            );
+            assert_eq!(
+                generations.instance_digest,
+                crate::proxy_instances::population_digest(&source_a[..2], &source_a[2..], &[]),
+                "an unsuccessful admission must not commit B's content digest"
+            );
+            assert_eq!(
+                generations.pose, a.1,
+                "an unsuccessful admission must not advance the pose record"
+            );
+            assert_eq!(
+                generations.pose_source,
+                crate::animation::PoseSourceToken::of(&poses_a),
+                "an unsuccessful admission must not reset the pose identity either"
+            );
+            assert_eq!(
+                instance_bytes, admitted_instance_bytes,
+                "an unsuccessful admission must not touch the retained instance bytes"
+            );
+            assert_eq!(
+                pose_bytes, admitted_pose_bytes,
+                "an unsuccessful admission must not touch the retained pose bytes"
+            );
+            // THE CORRECTED RETRY: B's UNCHANGED instance storage,
+            // fewer valid poses (one block — the indices were built
+            // valid against it above). It must admit, and the
+            // instance half must REPACK — the invalidation signal
+            // the renderer's stamp clearing consumes. Pre-fix RED:
+            // the refused frame's own records vouched for B's bytes,
+            // the retry reused, and the signal stayed `false`.
+            let poses_b_fixed = vec![shifted];
+            let submission = build(&source_b, &poses_b_fixed, b.0, b.1, matrix, light);
+            let inputs = adapt_frame(
+                policy,
+                &submission,
+                3,
+                &[],
+                &mut instance_bytes,
+                &mut pose_bytes,
+                &mut generations,
+            )
+            .expect("the corrected population admits");
+            assert!(
+                inputs.population_repacked.instance,
+                "the corrected retry must REPACK the instance half — the GPU \
+                      invalidation signal (pre-fix: the refused frame's records \
+                      made the retry reuse B's own bytes)"
+            );
+            assert!(
+                inputs.population_repacked.pose,
+                "the corrected retry repacks the pose half (a new palette source)"
+            );
+            // The always-upload-B oracle: the retained bytes are
+            // exactly what a fresh, unconditional pack of B produces.
+            let mut expected = Vec::new();
+            repack_populations(&mut expected, &source_b[..2], &source_b[2..], &[]).unwrap();
+            assert_eq!(
+                instance_bytes, expected,
+                "both slots' eventual source is B's bytes, never A's stale crowd"
+            );
+            let mut expected_poses = Vec::new();
+            crate::animation::repack_poses(&mut expected_poses, &poses_b_fixed).unwrap();
+            assert_eq!(pose_bytes, expected_poses, "the pose palette is B's");
+            assert_eq!(generations.instance, b.0, "the success commits the record");
+            assert_eq!(generations.pose, b.1);
+            // And the corrected population's between-tick frame keeps
+            // its R2 reuse (the transaction costs nothing on the
+            // happy path).
+            let submission = build(&source_b, &poses_b_fixed, b.0, b.1, matrix, light);
+            let inputs = adapt_frame(
+                policy,
+                &submission,
+                3,
+                &[],
+                &mut instance_bytes,
+                &mut pose_bytes,
+                &mut generations,
+            )
+            .expect("the stable resubmission validates");
+            assert!(!inputs.population_repacked.instance);
+            assert!(!inputs.population_repacked.pose);
+            assert_eq!(instance_bytes, expected, "the reuse regenerated nothing");
+        };
+        // The audit's exact shape: both sources at generation 1 —
+        // the colliding space a warmed slot's stamp records.
+        sequence((1, 1), (1, 1));
+        // The same sequence under distinct caller generations: the
+        // transaction property does not lean on the collision.
+        sequence((4, 2), (9, 7));
     }
 }

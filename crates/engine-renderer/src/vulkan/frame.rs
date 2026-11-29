@@ -3298,4 +3298,586 @@ mod policy_tests {
             );
         }
     }
+
+    /// R6 — THE SLOT-LEVEL PROTOCOL MODEL: the renderer's
+    /// population-relevant submit path assembled from the PRODUCTION
+    /// pieces — [`crate::submission::adapt_frame`] (the real
+    /// adapter, records and all), the renderer's submission-time
+    /// stamp clears on the [`crate::submission::PopulationRepacked`]
+    /// signal, and this module's own upload gates
+    /// ([`population_write_needed`]) — driving per-slot byte regions
+    /// exactly as the mapped carve writes perform. Beside it, the
+    /// ALWAYS-UPLOAD oracle (fresh full repacks, the current slot
+    /// copied unconditionally), compared region-for-region on every
+    /// successful frame. `fail_at_present` models a frame whose flow
+    /// completes its uploads and then fails AT PRESENT (the writes
+    /// and stamps stand, the error propagates — `render_frame`'s own
+    /// error path touches no stamp).
+    struct PopulationSlotModel {
+        slots: usize,
+        instance_bytes: Vec<u8>,
+        pose_bytes: Vec<u8>,
+        generations: crate::submission::PopulationGenerations,
+        stamps: PopulationStamps,
+        slot_instances: Vec<Vec<u8>>,
+        slot_poses: Vec<Vec<u8>>,
+        carve_epoch: u64,
+        oracle_slot_instances: Vec<Vec<u8>>,
+        oracle_slot_poses: Vec<Vec<u8>>,
+        instance_writes: Vec<usize>,
+        pose_writes: Vec<usize>,
+        writes: usize,
+        skips: usize,
+    }
+
+    impl PopulationSlotModel {
+        fn new(slots: usize) -> Self {
+            Self {
+                slots,
+                instance_bytes: Vec::new(),
+                pose_bytes: Vec::new(),
+                generations: crate::submission::PopulationGenerations::default(),
+                stamps: PopulationStamps::default(),
+                slot_instances: vec![Vec::new(); slots],
+                slot_poses: vec![Vec::new(); slots],
+                // A stable carve for this witness (the epoch arm is
+                // the earlier T02 tests' subject; R6 is the identity
+                // window alone).
+                carve_epoch: 1,
+                oracle_slot_instances: vec![Vec::new(); slots],
+                oracle_slot_poses: vec![Vec::new(); slots],
+                instance_writes: vec![0; slots],
+                pose_writes: vec![0; slots],
+                writes: 0,
+                skips: 0,
+            }
+        }
+
+        /// One `Renderer::submit_frame`'s population half: adapt,
+        /// clear-on-repack, gate-write the current slot, mirror the
+        /// oracle, compare — or propagate the adapter's refusal with
+        /// NOTHING having run (the renderer's `?` before the clears
+        /// and the flow).
+        fn submit(
+            &mut self,
+            policy: crate::submission::SubmissionPolicy,
+            population: &crate::renderer::ProxyPopulation<'_>,
+            slot: usize,
+            fail_at_present: bool,
+        ) -> Result<crate::submission::PopulationRepacked, RendererError> {
+            use crate::proxy_instances::population_write_needed;
+            let matrix = [
+                [0.9, 0.0, 0.0, 0.0],
+                [0.0, 0.9, 0.0, 0.0],
+                [0.0, 0.0, 0.9, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ];
+            let submission = crate::submission::FrameSubmission {
+                camera: crate::submission::FrameCamera {
+                    view_proj: matrix,
+                    eye: [4.0, 1.7, 12.0],
+                },
+                output: crate::submission::OutputTarget {
+                    window_size: (1280, 720),
+                },
+                layers: crate::submission::DynamicLayers::default(),
+                scene: Some(crate::submission::SceneFrame {
+                    light: crate::lit_scene::day_preset(),
+                    shadows: None,
+                    population: Some(*population),
+                    sky: None,
+                    post: false,
+                    wet: None,
+                }),
+            };
+            let inputs = crate::submission::adapt_frame(
+                policy,
+                &submission,
+                3,
+                &[],
+                &mut self.instance_bytes,
+                &mut self.pose_bytes,
+                &mut self.generations,
+            )?;
+            // The regeneration report is `Copy`; taking it ends the
+            // adapter's buffer borrows before the write half runs.
+            let repacked = inputs.population_repacked;
+            // The renderer's submission-time invalidation
+            // (renderer.rs's `population_repacked` consumption): a
+            // repacked half's stamps reset on EVERY slot before the
+            // flow runs.
+            if repacked.instance {
+                self.stamps.clear_instance();
+            }
+            if repacked.pose {
+                self.stamps.clear_pose();
+            }
+            // Disjoint field borrows for the write half (the regions
+            // extend FROM the retained buffers through the same
+            // `self`).
+            let slots = self.slots;
+            let PopulationSlotModel {
+                slot_instances,
+                slot_poses,
+                instance_bytes,
+                pose_bytes,
+                stamps,
+                carve_epoch,
+                oracle_slot_instances,
+                oracle_slot_poses,
+                instance_writes,
+                pose_writes,
+                writes,
+                skips,
+                ..
+            } = self;
+            // This module's own upload gates, modeled as the mapped
+            // regions' byte stores (the production write sites' exact
+            // decisions and stamp records).
+            if population_write_needed(
+                stamps.instance_epochs[slot],
+                stamps.instance[slot],
+                *carve_epoch,
+                population.instance_generation,
+            ) {
+                slot_instances[slot].clear();
+                slot_instances[slot].extend_from_slice(instance_bytes);
+                stamps.instance[slot] = population.instance_generation;
+                stamps.instance_epochs[slot] = *carve_epoch;
+                instance_writes[slot] += 1;
+                *writes += 1;
+            } else {
+                *skips += 1;
+            }
+            if population_write_needed(
+                stamps.pose_epochs[slot],
+                stamps.pose[slot],
+                *carve_epoch,
+                population.pose_generation,
+            ) {
+                slot_poses[slot].clear();
+                slot_poses[slot].extend_from_slice(pose_bytes);
+                stamps.pose[slot] = population.pose_generation;
+                stamps.pose_epochs[slot] = *carve_epoch;
+                pose_writes[slot] += 1;
+                *writes += 1;
+            } else {
+                *skips += 1;
+            }
+            // The always-upload oracle: fresh, unconditional packs of
+            // the SAME population, copied into the current slot.
+            let mut oracle_instances = Vec::new();
+            crate::proxy_instances::repack_populations(
+                &mut oracle_instances,
+                population.npc,
+                population.vehicle,
+                population.rain,
+            )
+            .unwrap();
+            let mut oracle_poses = Vec::new();
+            crate::animation::repack_poses(&mut oracle_poses, population.npc_poses).unwrap();
+            oracle_slot_instances[slot] = oracle_instances;
+            oracle_slot_poses[slot] = oracle_poses;
+            // The equivalence: every slot's regions, every
+            // successful frame — a skipped B upload that left a
+            // slot holding A's bytes fails HERE.
+            for slot in 0..slots {
+                assert_eq!(
+                    slot_instances[slot], oracle_slot_instances[slot],
+                    "slot {slot}: the instance region is the always-upload bytes"
+                );
+                assert_eq!(
+                    slot_poses[slot], oracle_slot_poses[slot],
+                    "slot {slot}: the pose region is the always-upload bytes"
+                );
+            }
+            if fail_at_present {
+                return Err(RendererError::Vulkan(
+                    "the modeled present error (after the uploads)".into(),
+                ));
+            }
+            Ok(repacked)
+        }
+    }
+
+    /// R6 — THE TWO-WARMED-SLOTS WITNESS (the audit's acceptance
+    /// sequence, slot level): both slots warmed with population A at
+    /// generation 1; population B — a different same-count source,
+    /// ALSO at generation 1 — submits with more pose blocks than the
+    /// one-block limit and valid instance pose indices; the refusal
+    /// returns; the corrected retry (B's unchanged storage, fewer
+    /// valid poses) submits. Pre-fix RED: the refused frame had
+    /// already committed B's instance bytes and records, the
+    /// corrected retry reported NO instance repack, the renderer's
+    /// stamp clear never fired, and BOTH slots' stamps — still
+    /// vouching A at the colliding generation 1 — skipped B's
+    /// upload: the oracle comparison failed with a slot holding A's
+    /// transforms/tints beside B's pose data. Post-fix: the refusal
+    /// commits nothing, the corrected retry REPACKS (the invalidation
+    /// signal), the clears fire, and both slots end at exactly the
+    /// always-upload-B bytes.
+    #[test]
+    fn a_refused_pose_overage_cannot_leave_a_slot_vouching_the_first_population() {
+        use crate::animation::{HUMANOID_JOINTS, rest_pose_block};
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let slots = FRAMES_IN_FLIGHT as usize;
+        assert_eq!(slots, 2, "the pinned ping-pong shape");
+        // THE ONE-BLOCK POSE LIMIT.
+        let policy = crate::submission::SubmissionPolicy {
+            proxy_draw_mode: crate::renderer::ProxyDrawMode::default(),
+            ripple_debug: crate::renderer::RippleDebugMode::default(),
+            instance_capacity: crate::proxy_instances::MAX_INSTANCES,
+            pose_capacity: 1,
+        };
+        let instance = |x: f32, y: f32, turn: u16, tint: [f32; 3]| ProxyInstance {
+            transform: InstanceTransform {
+                pos: [x, 0.02, y],
+                turn,
+                scale: 1.0,
+            },
+            tint,
+            alpha: 1.0,
+            // Valid against ONE block and against the two-block
+            // overage palette alike — the capacity arm isolated.
+            pose_index: 0,
+        };
+        fn population<'a>(
+            npc: &'a [ProxyInstance],
+            vehicle: &'a [ProxyInstance],
+            poses: &'a [[[[f32; 4]; 4]; HUMANOID_JOINTS]],
+            instance_generation: u64,
+            pose_generation: u64,
+        ) -> crate::renderer::ProxyPopulation<'a> {
+            crate::renderer::ProxyPopulation {
+                npc,
+                npc_poses: poses,
+                npc_material: 0,
+                vehicle,
+                vehicle_material: 0,
+                rain: &[],
+                rain_material: 0,
+                instance_generation,
+                pose_generation,
+            }
+        }
+        // Population A and population B: same per-kind counts (2
+        // npc, 1 vehicle), different content, both at generation 1
+        // (the colliding space the warmed stamps record).
+        let source_a = [
+            instance(1.0, -2.0, 1000, [0.9, 0.9, 0.9]),
+            instance(-3.0, 4.0, 40000, [0.8, 0.6, 0.5]),
+            instance(7.0, 1.0, 8192, [0.2, 0.4, 0.9]),
+        ];
+        let source_b = [
+            instance(2.5, -1.0, 2000, [0.1, 0.9, 0.3]),
+            instance(-1.5, 3.0, 8100, [0.9, 0.2, 0.8]),
+            instance(5.0, 2.0, 4096, [0.5, 0.5, 0.1]),
+        ];
+        let shifted = {
+            let mut block = rest_pose_block();
+            block[0][0][3] += 0.5;
+            block
+        };
+        let poses_a = vec![rest_pose_block()];
+        let poses_b_over = vec![rest_pose_block(), shifted];
+        let poses_b_fixed = vec![shifted];
+        let mut model = PopulationSlotModel::new(slots);
+        // Frames 0-1: warm BOTH slots with A at generation 1 (the
+        // stable second frame reuses — its write fires because the
+        // first frame's clear reset the other slot's stamp).
+        model
+            .submit(
+                policy,
+                &population(&source_a[..2], &source_a[2..], &poses_a, 1, 1),
+                0,
+                false,
+            )
+            .expect("frame 0: population A admits and writes slot 0");
+        model
+            .submit(
+                policy,
+                &population(&source_a[..2], &source_a[2..], &poses_a, 1, 1),
+                1,
+                false,
+            )
+            .expect("frame 1: the stable A frame reuses and writes slot 1");
+        for slot in 0..slots {
+            assert_eq!(
+                model.stamps.instance[slot], 1,
+                "slot {slot}: warmed at A's generation 1"
+            );
+        }
+        // Frame 2: B's OVER-LIMIT palette — the typed refusal. The
+        // renderer propagates it before any clear or flow: no slot
+        // moves, and (post-fix) no record or buffer moved either.
+        let error = model
+            .submit(
+                policy,
+                &population(&source_b[..2], &source_b[2..], &poses_b_over, 1, 1),
+                0,
+                false,
+            )
+            .expect_err("frame 2: the over-limit pose palette refuses");
+        let RendererError::PosePack(crate::animation::PosePackError::Capacity {
+            capacity,
+            requested,
+        }) = &error
+        else {
+            panic!("the refusal is the pose-capacity typed error: {error:?}");
+        };
+        assert_eq!((*capacity, *requested), (1, 2));
+        for slot in 0..slots {
+            assert_eq!(
+                model.stamps.instance[slot], 1,
+                "the refused frame invalidated no stamp — they still truthfully \
+                     vouch A (whose bytes the retained buffers still hold)"
+            );
+        }
+        // Frame 3 — THE CORRECTED RETRY (slot 1): B's unchanged
+        // storage, one valid pose block. The instance half must
+        // REPACK — the signal the renderer's clear consumes — and
+        // the gate must WRITE this slot (pre-fix RED: no repack, no
+        // clear, and slot 1's stamp equaled the colliding generation
+        // 1, so the gate SKIPPED and the region kept A's bytes).
+        let writes_before = model.instance_writes[1];
+        let repacked = model
+            .submit(
+                policy,
+                &population(&source_b[..2], &source_b[2..], &poses_b_fixed, 1, 1),
+                1,
+                false,
+            )
+            .expect("frame 3: the corrected B admits");
+        assert!(
+            repacked.instance,
+            "the corrected retry repacks the instance half — the GPU \
+                 invalidation signal (pre-fix: the refused frame's own records \
+                 vouched B's bytes and the retry reused)"
+        );
+        assert!(repacked.pose);
+        assert_eq!(
+            model.instance_writes[1],
+            writes_before + 1,
+            "the corrected retry's ACTUAL upload decision: slot 1 writes B"
+        );
+        // Frame 4 — the stable B frame (slot 0): the other slot's
+        // stamp was cleared by frame 3's repack, so ITS gate writes
+        // too (pre-fix RED: no clear had fired, slot 0's stamp
+        // equaled generation 1, and the skip left A's crowd in the
+        // region — the oracle below failed exactly there).
+        let writes_before = model.instance_writes[0];
+        let repacked = model
+            .submit(
+                policy,
+                &population(&source_b[..2], &source_b[2..], &poses_b_fixed, 1, 1),
+                0,
+                false,
+            )
+            .expect("frame 4: the stable B frame reuses");
+        assert!(!repacked.instance && !repacked.pose, "the R2 reuse returns");
+        assert_eq!(
+            model.instance_writes[0],
+            writes_before + 1,
+            "the stabilized other slot's ACTUAL upload decision: it writes B \
+                 once (the repack's clear), then never again"
+        );
+        // Frame 5 — the between-tick B frame (slot 1 again): both
+        // halves now skip (the R2 win the transaction must preserve —
+        // one write per slot per generation, then zero).
+        let (instance_before, pose_before) = (model.instance_writes[1], model.pose_writes[1]);
+        let repacked = model
+            .submit(
+                policy,
+                &population(&source_b[..2], &source_b[2..], &poses_b_fixed, 1, 1),
+                1,
+                false,
+            )
+            .expect("frame 5: the between-tick B frame reuses");
+        assert!(!repacked.instance && !repacked.pose);
+        assert_eq!(
+            model.instance_writes[1], instance_before,
+            "the stable population's instance half skips"
+        );
+        assert_eq!(
+            model.pose_writes[1], pose_before,
+            "the stable population's pose half skips"
+        );
+        // The harness proved something on both sides.
+        assert!(model.writes > 0, "the sequence exercised real writes");
+        assert!(model.skips > 0, "the sequence exercised real skips");
+        // Both slots ended at exactly the always-upload-B bytes (the
+        // per-frame comparisons inside `submit` already assert it;
+        // the final state is asserted directly as the headline).
+        let mut expected = Vec::new();
+        crate::proxy_instances::repack_populations(
+            &mut expected,
+            &source_b[..2],
+            &source_b[2..],
+            &[],
+        )
+        .unwrap();
+        for slot in 0..slots {
+            assert_eq!(
+                model.slot_instances[slot], expected,
+                "slot {slot}: B's bytes, never A's stale crowd"
+            );
+        }
+    }
+
+    /// R6 — THE PRESENT-ERROR COMPOSITION (the acceptance's
+    /// "a successful submission followed by a present error"): a
+    /// successful B admission clears every slot's stamps at
+    /// SUBMISSION time, the flow writes the CURRENT slot and then
+    /// FAILS AT PRESENT (the error propagates; no stamp is rolled
+    /// back or re-cleared), and the next stable B frame finds the
+    /// UNWRITTEN slot at the cleared stamp — unknown, so it writes.
+    /// The hazard the composition rules out: had the clear not
+    /// preceded the flow, the unwritten slot's stamp would still
+    /// vouch A at B's colliding generation 1 and the skip would
+    /// render A's crowd beside B's poses. The slot the failed frame
+    /// DID write keeps its vouching stamp and skips correctly (its
+    /// region holds B — the writes precede the present).
+    #[test]
+    fn a_present_error_after_a_successful_admission_keeps_the_unwritten_slot_honest() {
+        use crate::animation::{HUMANOID_JOINTS, rest_pose_block};
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let slots = FRAMES_IN_FLIGHT as usize;
+        assert_eq!(slots, 2, "the pinned ping-pong shape");
+        let policy = crate::submission::SubmissionPolicy {
+            proxy_draw_mode: crate::renderer::ProxyDrawMode::default(),
+            ripple_debug: crate::renderer::RippleDebugMode::default(),
+            instance_capacity: crate::proxy_instances::MAX_INSTANCES,
+            pose_capacity: 1,
+        };
+        let instance = |x: f32, y: f32, turn: u16, tint: [f32; 3]| ProxyInstance {
+            transform: InstanceTransform {
+                pos: [x, 0.02, y],
+                turn,
+                scale: 1.0,
+            },
+            tint,
+            alpha: 1.0,
+            pose_index: 0,
+        };
+        fn population<'a>(
+            npc: &'a [ProxyInstance],
+            vehicle: &'a [ProxyInstance],
+            poses: &'a [[[[f32; 4]; 4]; HUMANOID_JOINTS]],
+            instance_generation: u64,
+            pose_generation: u64,
+        ) -> crate::renderer::ProxyPopulation<'a> {
+            crate::renderer::ProxyPopulation {
+                npc,
+                npc_poses: poses,
+                npc_material: 0,
+                vehicle,
+                vehicle_material: 0,
+                rain: &[],
+                rain_material: 0,
+                instance_generation,
+                pose_generation,
+            }
+        }
+        let source_a = [
+            instance(1.0, -2.0, 1000, [0.9, 0.9, 0.9]),
+            instance(-3.0, 4.0, 40000, [0.8, 0.6, 0.5]),
+            instance(7.0, 1.0, 8192, [0.2, 0.4, 0.9]),
+        ];
+        let source_b = [
+            instance(2.5, -1.0, 2000, [0.1, 0.9, 0.3]),
+            instance(-1.5, 3.0, 8100, [0.9, 0.2, 0.8]),
+            instance(5.0, 2.0, 4096, [0.5, 0.5, 0.1]),
+        ];
+        let poses_a = vec![rest_pose_block()];
+        let poses_b = vec![rest_pose_block()];
+        let mut model = PopulationSlotModel::new(slots);
+        // Warm both slots with A at generation 1.
+        model
+            .submit(
+                policy,
+                &population(&source_a[..2], &source_a[2..], &poses_a, 1, 1),
+                0,
+                false,
+            )
+            .expect("frame 0: population A admits and writes slot 0");
+        model
+            .submit(
+                policy,
+                &population(&source_a[..2], &source_a[2..], &poses_a, 1, 1),
+                1,
+                false,
+            )
+            .expect("frame 1: the stable A frame writes slot 1");
+        // THE SUCCESSFUL B SUBMISSION, THEN THE PRESENT ERROR: the
+        // admission succeeds (both halves repack, every stamp
+        // clears), the flow writes slot 0 — and present fails.
+        let error = model
+            .submit(
+                policy,
+                &population(&source_b[..2], &source_b[2..], &poses_b, 1, 1),
+                0,
+                true,
+            )
+            .expect_err("frame 2: the flow fails at present after the uploads");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the modeled present error is a Vulkan error: {error:?}");
+        };
+        assert!(text.contains("present"), "the error names the present site");
+        // Slot 0 was written before the present error (its stamp
+        // vouches B); slot 1 was only CLEARED (stamp unknown).
+        assert_eq!(model.stamps.instance[0], 1);
+        assert_eq!(
+            model.stamps.instance[1], 0,
+            "the failed frame never wrote slot 1 — its stamp stays at the \
+                 submission-time clear's unknown"
+        );
+        // The next stable B frame (slot 1): the records vouch B (the
+        // SUCCESSFUL admission committed them), so nothing repacks —
+        // and the cleared slot's unknown stamp forces the write.
+        let writes_before = model.instance_writes[1];
+        let repacked = model
+            .submit(
+                policy,
+                &population(&source_b[..2], &source_b[2..], &poses_b, 1, 1),
+                1,
+                false,
+            )
+            .expect("frame 3: the stable B frame reuses");
+        assert!(!repacked.instance && !repacked.pose);
+        assert_eq!(
+            model.instance_writes[1],
+            writes_before + 1,
+            "the unwritten slot rewrites through its cleared stamp"
+        );
+        // And the slot the failed frame wrote skips correctly (its
+        // region already holds B — the present error lost nothing).
+        let writes_before = model.instance_writes[0];
+        model
+            .submit(
+                policy,
+                &population(&source_b[..2], &source_b[2..], &poses_b, 1, 1),
+                0,
+                false,
+            )
+            .expect("frame 4: the stable B frame reuses");
+        assert_eq!(
+            model.instance_writes[0], writes_before,
+            "the pre-present write keeps its vouching stamp — no redundant rewrite"
+        );
+        assert!(model.writes > 0 && model.skips > 0);
+        let mut expected = Vec::new();
+        crate::proxy_instances::repack_populations(
+            &mut expected,
+            &source_b[..2],
+            &source_b[2..],
+            &[],
+        )
+        .unwrap();
+        for slot in 0..slots {
+            assert_eq!(
+                model.slot_instances[slot], expected,
+                "slot {slot}: B's bytes on both slots despite the present error"
+            );
+        }
+    }
 }
