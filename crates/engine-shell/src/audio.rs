@@ -1225,8 +1225,22 @@ impl MixerCore {
             (left * reach, right * reach)
         };
         // The handout: the first idle voice from the hint (round
-        // robin), else the hint's voice is stolen — bounded work,
-        // counted fail-visibly, never a silent drop.
+        // robin), else a stealable ONE-SHOT is stolen — bounded
+        // work, counted fail-visibly, never a silent drop.
+        // E6 (the project review's combined domain): the pool
+        // accepts the looping bed and one-shots together, and the
+        // round-robin wrap lands back on the hint slot — with the
+        // bed resident and the pool full, that slot can be the BED,
+        // and the overwrite silently ended the "loops until the
+        // device drops" promise. The victim search therefore skips
+        // every LOOPING voice: pressure steals the first active
+        // one-shot from the same round-robin order. With no bed
+        // resident the search degenerates to the hint slot exactly
+        // (full one-shot capacity preserved, victim order and steal
+        // counter unchanged — the no-bed tests pin those halves);
+        // the bed is idempotent (at most one looping voice ever
+        // exists) and the pool bound is far above one, so a full
+        // pool always holds a one-shot to steal.
         let mut index = self.voice_hint;
         for _ in 0..VOICE_COUNT {
             if !self.voices[index].active {
@@ -1234,13 +1248,21 @@ impl MixerCore {
             }
             index = (index + 1) % VOICE_COUNT;
         }
-        self.voice_hint = (index + 1) % VOICE_COUNT;
         if self.voices[index].active {
+            let mut victim = index;
+            for _ in 0..VOICE_COUNT {
+                if self.voices[victim].active && !self.voices[victim].looping {
+                    break;
+                }
+                victim = (victim + 1) % VOICE_COUNT;
+            }
+            index = victim;
             self.shared
                 .counters
                 .voices_stolen
                 .fetch_add(1, Ordering::Relaxed);
         }
+        self.voice_hint = (index + 1) % VOICE_COUNT;
         self.voices[index] = Voice {
             source: slot,
             cursor: 0,
