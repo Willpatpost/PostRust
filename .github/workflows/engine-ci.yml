@@ -978,8 +978,21 @@ jobs:
           # Windows/non-Linux 1848 = the same +28 platform-uniform
           # (pure CPU witnesses, no cfg gates) — inference, to be
           # confirmed by this candidate's CI run.
-          expected=1901
-          if [ "$(uname -s)" != "Linux" ]; then expected=1848; fi
+          # G1 (project-review campaign, 2026-11-29): the R1+R3
+          # capture-publication battery — MEASURED on the merged tree
+          # 136c8cc (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1901 -> 1914 passed (the NEW
+          # capture_publication_witness binary: 13 tests, +1 result
+          # line; the per-binary log diff vs the g9-tree main log
+          # proves the shard moved ONLY that surface — the lib 291
+          # and every other binary unmoved).
+          # Windows/non-Linux 1861 = the same +13 platform-uniform
+          # (a pure CPU source-reading + decision-table witness, no
+          # cfg gates) — inference, to be confirmed by the exact-head
+          # CI run.
+          expected=1914
+          if [ "$(uname -s)" != "Linux" ]; then expected=1861; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -1032,7 +1045,12 @@ jobs:
           # line); MEASURED at the merged tree 4720f6f — ALL
           # literals checked against the awk actuals: passed 1901,
           # ignored 2, results 47.
-          expected_results=47
+          # G1 (project-review campaign, 2026-11-29): 47 -> 48 main
+          # result lines (the NEW capture_publication_witness
+          # binary's line); MEASURED at the merged tree 136c8cc —
+          # ALL literals checked against the awk actuals: passed
+          # 1914, ignored 2, results 48.
+          expected_results=48
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
           results=$(grep -c 'test result:' tests-main.log || true)
@@ -1240,8 +1258,19 @@ jobs:
           # those two surfaces). Windows = the same +28
           # platform-uniform — inference, to be confirmed by this
           # candidate's CI run.
-          expected=356
-          expected_results=8
+          # G1 (project-review campaign, 2026-11-29): the R1+R3
+          # capture-publication battery — MEASURED on the merged tree
+          # 136c8cc (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 356 -> 369 passed / 8 -> 9 result
+          # lines (the NEW capture_publication_witness binary: 13
+          # tests; the per-binary log diff vs the g9-tree rel log
+          # proves the shard moved ONLY that surface — the lib 291
+          # and every other binary unmoved). Windows = the same +13
+          # platform-uniform (pure CPU witness) — inference, to be
+          # confirmed by the exact-head CI run.
+          expected=369
+          expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
           # --locked --offline, this step's own awk, exit 0):
