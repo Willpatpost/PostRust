@@ -144,10 +144,17 @@ n=$(grep -c '\[ "\$passed" -eq "\$expected" \]' "$wf")
 
 # The centralized variables must be defined exactly once per shard
 # step, after the passed pin (the one-authoritative-set rule).
+# (bc10, 2026-11-29) The census now also counts the core shard's
+# macOS (Darwin) leg: exactly ONE platform adjustment per variable,
+# re-assigning the SAME centralized variables the echo and the gates
+# read (never a second independent literal set able to drift from
+# the enforced pins); every other macOS pin rides the base
+# definitions (renderer platform-uniform, persist adjusting only
+# the passed pin through its case statement).
 n=$(grep -c 'expected_ignored=' "$wf")
-[ "$n" -eq 4 ] && note "expected_ignored defined once per shard (heavy + three bc9 shards)" || failed "expected 4 expected_ignored definitions, found $n"
+[ "$n" -eq 5 ] && note "all five ignored-gate pin definitions accounted (heavy + three bc9 shards + the bc10 Darwin leg)" || failed "expected 5 expected_ignored definitions (heavy + three bc9 shards + the bc10 Darwin leg), found $n"
 n=$(grep -c 'expected_results=' "$wf")
-[ "$n" -eq 5 ] && note "expected_results defined once per shard (heavy/renderer-release/three bc9 shards)" || failed "expected 5 expected_results definitions, found $n"
+[ "$n" -eq 6 ] && note "all six result-line pin definitions accounted (heavy/renderer-release/three bc9 shards + the bc10 Darwin leg)" || failed "expected 6 expected_results definitions (heavy/renderer-release/three bc9 shards + the bc10 Darwin leg), found $n"
 
 # (bc9, 2026-11-29) The per-crate sharding's structural checks, per
 # shard step: the tee target and all three parse expressions must
@@ -191,6 +198,98 @@ done
 [ "$shard_sum_p" -eq "$aggregate_passed" ] && note "the three shard passed pins sum to the superseded aggregate ($aggregate_passed)" || failed "shard passed pins sum to $shard_sum_p, the superseded aggregate pin is $aggregate_passed"
 [ "$shard_sum_i" -eq "$aggregate_ignored" ] && note "the three shard ignored pins sum to the superseded aggregate ($aggregate_ignored)" || failed "shard ignored pins sum to $shard_sum_i, the superseded aggregate pin is $aggregate_ignored"
 [ "$shard_sum_r" -eq "$aggregate_results" ] && note "the three shard result-line pins sum to the superseded aggregate ($aggregate_results)" || failed "shard result-line pins sum to $shard_sum_r, the superseded aggregate pin is $aggregate_results"
+
+# (bc10, 2026-11-29) The macOS sharding census: macos-15 joined the
+# tests-shard os matrix (the three per-crate legs now run on macOS)
+# and the macos-arm64 job's serial workspace step became the
+# engine-slice heavy step. Every case below pins a structural fact
+# of that restructure; the per-shard macOS pins are checked as
+# literals inside their step blocks (the same block extraction the
+# sum control uses).
+echo "macOS sharding (bc10):"
+# The matrix: macos-15 appears in EXACTLY ONE os list (tests-shard)
+# — the main and config-batteries matrices stay ubuntu/windows (no
+# near-empty macOS jobs), and the macos-arm64 job keeps its own
+# runner label.
+n=$(grep -c 'os: \[ubuntu-latest, windows-latest, macos-15\]' "$wf")
+[ "$n" -eq 1 ] && note "tests-shard is the only os matrix carrying macos-15" || failed "expected exactly 1 os matrix line with macos-15 (tests-shard), found $n"
+n=$(grep -c 'runs-on: macos-15' "$wf")
+[ "$n" -eq 1 ] && note "the only literal macos-15 runs-on remains the macos-arm64 job" || failed "expected exactly 1 runs-on macos-15 (macos-arm64), found $n"
+
+# The core shard's macOS leg: engine-shell EXCLUDED on Darwin (its
+# battery stays in the macos-arm64 job — the SDL Apple thread
+# assert), so the Darwin package set omits it while the Linux and
+# Windows legs keep the full bc9 command, and the Darwin pins are
+# 626/1/18 (measured core+animation decomposition of the 679/2/25
+# aggregate minus engine-shell's 53/1/7).
+blk=$(sed -n "/- name: Tests (shard core /,/RESULT-LINE MISMATCH/p" "$wf")
+if printf '%s\n' "$blk" | grep -qF 'shard_packages="-p engine-core -p engine-animation"'; then
+  note "core Darwin leg omits engine-shell (SDL — macos-arm64 keeps it)"
+else
+  failed "core Darwin leg no longer excludes engine-shell"
+fi
+if printf '%s\n' "$blk" | grep -qF 'shard_packages="-p engine-core -p engine-animation -p engine-shell"'; then
+  note "core Linux/Windows leg keeps the full bc9 package set"
+else
+  failed "core non-Darwin leg lost the full bc9 package set"
+fi
+mac_pins=0
+for lit in 'expected=626' 'expected_ignored=1' 'expected_results=18'; do
+  if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
+done
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 626/1/18 present (the measured core+animation battery)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+
+# The persist shard's macOS leg: a three-way case (Linux 887 kept /
+# Darwin 884 / Windows 834 kept) — engine-persist's platform delta
+# now has THREE values, and losing the Windows pin or the macOS pin
+# here fails.
+blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
+if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=884'; then
+  note "persist Darwin pin 884 present (887 minus the linux-gated trio)"
+else
+  failed "persist Darwin pin 884 missing"
+fi
+if printf '%s\n' "$blk" | grep -qF '*) expected=834'; then
+  note "persist Windows pin 834 retained in the case statement"
+else
+  failed "persist Windows pin 834 lost from the case statement"
+fi
+
+# The renderer shard's macOS leg: PLATFORM-UNIFORM — the step must
+# carry NO platform branch at all (369/0/9 everywhere; a uname/case
+# here would be an undocumented platform claim).
+blk=$(sed -n "/- name: Tests (shard renderer /,/RESULT-LINE MISMATCH/p" "$wf")
+if printf '%s\n' "$blk" | grep -q 'uname'; then
+  failed "renderer shard grew a platform branch (documented platform-uniform)"
+else
+  note "renderer shard stays platform-uniform (no uname branch)"
+fi
+
+# The macos-arm64 job: the serial workspace battery is REPLACED by
+# the engine-slice heavy step (heavy command + the renamed tee
+# target the E4 accounting step reads); the superseded aggregate
+# command and its log name must be GONE everywhere; the shell-lib
+# and E4 discovery steps must REMAIN (engine-shell's macOS coverage
+# never leaves this job).
+if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams 2>&1 | tee macos-heavy.log' "$wf"; then
+  note "macos-arm64 heavy step tees macos-heavy.log (the heavy-tests command shape)"
+else
+  failed "macos-arm64 engine-slice heavy step / tee target missing"
+fi
+n=$(grep -c -- '--workspace --exclude engine-shell' "$wf" || true)
+[ "$n" -eq 0 ] && note "the superseded macOS workspace command is gone" || failed "the superseded macOS workspace command still appears ($n occurrence(s))"
+n=$(grep -c 'macos-workspace' "$wf" || true)
+[ "$n" -eq 0 ] && note "the superseded macos-workspace log name is gone" || failed "macos-workspace still referenced ($n occurrence(s))"
+if grep -qF 'logs="macos-heavy.log macos-shell-lib.log macos-shell-integration.log"' "$wf"; then
+  note "the E4 accounting step reads the renamed heavy log (relative gate intact)"
+else
+  failed "the E4 accounting step no longer reads macos-heavy.log"
+fi
+if grep -q 'Tests (engine-shell library' "$wf" && grep -q 'one test per process, metadata-discovered' "$wf"; then
+  note "engine-shell macOS coverage stays in macos-arm64 (shell-lib + E4 discovery)"
+else
+  failed "engine-shell macOS shell-lib/E4-discovery steps missing"
+fi
 
 if [ "$failures" -ne 0 ]; then
   printf 'ci-count-gate-selftest: %d FAILURE(S)\n' "$failures"

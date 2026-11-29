@@ -1095,7 +1095,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # (bc10, 2026-11-29, the owner-directed macOS sharding) macos-15
+        # joins the os matrix: the three per-crate shard legs now run on
+        # macOS too. ZERO coverage change on macOS — the SAME tests the
+        # macos-arm64 job's serial `Tests (workspace, SDL-free suites)`
+        # step executed (measured macos-15 ARM64 11m27s at run
+        # 46308852852) now run here in parallel, per crate; only their
+        # JOB placement changes. Per-leg count gates below carry the
+        # documented macOS inferences (this pod is Linux-only; the
+        # first CI run confirms — a mismatch is corrected from
+        # actuals, never by weakening a test). ONE deliberate leg
+        # difference, recorded at the core step: engine-shell's macOS
+        # execution stays in the macos-arm64 job (the SDL Apple
+        # video-reinit thread assert — see that job's step comments),
+        # so the macOS core leg runs engine-core + engine-animation
+        # only; engine-shell was NEVER part of the macOS workspace
+        # battery this matrix entry replaces. The macos-15 label is
+        # GitHub's standard M1 runner (~7 GB RAM, system bash 3.2 —
+        # every step below avoids bash-4 constructs, the macos-arm64
+        # job's documented constraint, which now applies to these
+        # legs too).
+        os: [ubuntu-latest, windows-latest, macos-15]
         shard: [core, persist, renderer]
     runs-on: ${{ matrix.os }}
     steps:
@@ -2008,15 +2028,61 @@ jobs:
       # resident_set_kib helper is production code, not a test); to
       # be confirmed by this candidate's own CI run; a mismatch is
       # corrected from actuals, never by weakening a test.
+      # (bc10, 2026-11-29, the owner-directed macOS sharding) THE
+      # macOS LEG of this shard runs engine-core + engine-animation
+      # ONLY. The SDL constraint the macos-arm64 job documents at its
+      # shell steps (vendored SDL's Apple-only assert that every
+      # video (re)init in a process happens on the thread that first
+      # initialized SDL, while the libtest harness runs each test on
+      # a fresh thread) means engine-shell's integration binaries
+      # cannot run under the default harness on macOS (run
+      # 39510757458, signal 6) — they keep executing one-test-per-
+      # process in the macos-arm64 job (the E4 discovery loop), and
+      # the shell's LIBRARY battery keeps its own macos-arm64 step;
+      # both stay byte-identical there. engine-shell was NEVER part
+      # of the macOS battery this shard's macos-15 entry replaces
+      # (the superseded macos workspace command was --workspace
+      # --exclude engine-shell), so this is a pure placement move —
+      # ZERO coverage loss, ZERO duplication, the same tests on the
+      # same runner. macOS pin MEASURED on the dev pod at this tree
+      # (Linux, --locked --offline, this step's own awk, exit 0,
+      # zero failures, the raw log archived as bc10-core-anim.log in
+      # the campaign logs dir): 626 passed / 1 ignored / 18 result
+      # lines for exactly `cargo test -p engine-core -p
+      # engine-animation`; the decomposition control re-measured in
+      # the same session (bc10-shell.log): engine-shell alone =
+      # 53 / 1 / 7, and 626+53 / 1+1 / 18+7 = the full-shard Linux
+      # pin 679/2/25. macOS inference: the SAME 626/1/18 values —
+      # grep-verified ZERO cfg(unix/windows/target_os)-gated tests
+      # in engine-core and engine-animation (both crates
+      # featureless, so the workspace feature unification of the
+      # superseded macOS command is a no-op for them), and every one
+      # of these tests ran green on macOS through the superseded
+      # workspace step at the base tree (run 46308852852). To be
+      # confirmed by this candidate's own CI run; a mismatch is
+      # corrected from actuals, never by weakening a test.
       - name: Tests (shard core — engine-core, engine-animation, engine-shell)
         if: matrix.shard == 'core'
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-core -p engine-animation -p engine-shell 2>&1 | tee tests-shard-core.log
+          # (bc10) macOS: engine-shell's battery stays in the macos-arm64
+          # job (the SDL Apple thread assert) — see the bc10 comment
+          # above this step.
+          if [ "$(uname -s)" = "Darwin" ]; then
+            shard_packages="-p engine-core -p engine-animation"
+          else
+            shard_packages="-p engine-core -p engine-animation -p engine-shell"
+          fi
+          cargo test $shard_packages 2>&1 | tee tests-shard-core.log
           expected=679
           expected_ignored=2
           expected_results=25
+          if [ "$(uname -s)" = "Darwin" ]; then
+            expected=626
+            expected_ignored=1
+            expected_results=18
+          fi
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-core.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-core.log)
           results=$(grep -c 'test result:' tests-shard-core.log || true)
@@ -2060,6 +2126,33 @@ jobs:
       # delta). To be confirmed by this candidate's own CI run; a
       # mismatch is corrected from actuals, never by weakening a
       # test.
+      # (bc10, 2026-11-29, the owner-directed macOS sharding) THE
+      # macOS LEG of this shard: the command is UNCHANGED (engine-
+      # persist is SDL-free; it ran under the default harness on
+      # macOS through the superseded macos-arm64 workspace step, run
+      # 46308852852) — only the passed pin gains a macOS value.
+      # macOS inference: 884 = the Linux pin 887 MINUS 3, the exact
+      # tests cfg-gated OFF on macOS (grep-enumerated at this tree,
+      # mirroring the bc9 method): the ONE cfg(target_os = "linux")
+      # backup twin (src/sqlite/backup.rs — the_non_utf8_target_
+      # backs_up_at_the_native_name) and the p2_migration_residency
+      # binary's 2 /proc-measurement tests (whole-binary
+      # #![cfg(all(feature = "sqlite", target_os = "linux"))] — off
+      # Linux it compiles EMPTY but still prints its result line, so
+      # the 14 result lines and the 0 ignored stay platform-uniform).
+      # Everything the bc9 enumeration classes "Linux-only" beyond
+      # those 3 is cfg(unix) or cfg(all(unix, sqlite)) — TRUE on
+      # macOS (unix is true, sqlite is default-on), so all 54+1 of
+      # them execute here; the 5 Windows-only tests are cfg(windows),
+      # off on macOS exactly as off on Linux; and grep finds ZERO
+      # cfg(target_os = "macos") / macOS-only gates anywhere in
+      # engine-persist, so nothing is ADDED either. Every one of
+      # these tests ran green on macOS through the superseded
+      # workspace step at the base tree. To be confirmed by this
+      # candidate's own CI run; a mismatch is corrected from actuals,
+      # never by weakening a test. The case statement (not the
+      # two-way if) is the bash-3.2-safe form the macos-arm64 job
+      # documents.
       - name: Tests (shard persist — engine-persist, composite-test-fixture)
         if: matrix.shard == 'persist'
         shell: bash
@@ -2067,7 +2160,13 @@ jobs:
           set -o pipefail
           cargo test -p engine-persist --features engine-persist/composite-test-fixture 2>&1 | tee tests-shard-persist.log
           expected=887
-          if [ "$(uname -s)" != "Linux" ]; then expected=834; fi
+          # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
+          # bc9 inference) / macOS 884 — see the bc10 comment above.
+          case "$(uname -s)" in
+            Linux) ;;
+            Darwin) expected=884 ;;
+            *) expected=834 ;;
+          esac
           expected_ignored=0
           expected_results=14
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-persist.log)
@@ -2093,6 +2192,19 @@ jobs:
       # this split. To be confirmed by this candidate's own CI run;
       # a mismatch is corrected from actuals, never by weakening a
       # test.
+      # (bc10, 2026-11-29, the owner-directed macOS sharding) THE
+      # macOS LEG of this shard: NO gate change — the command and all
+      # three pins (369/0/9) are taken UNCHANGED onto macOS. The
+      # inference: the SAME values — grep-verified ZERO
+      # cfg(unix/windows/target_os)-gated tests in engine-renderer
+      # (re-verified at this tree for bc10), the crate is SDL-free
+      # and ran under the default harness on macOS through the
+      # superseded macos-arm64 workspace step at the base tree (run
+      # 46308852852, green), and the default feature set of this -p
+      # command is exactly what that step selected for the renderer
+      # (no feature exists on its graph). To be confirmed by this
+      # candidate's own CI run; a mismatch is corrected from actuals,
+      # never by weakening a test.
       - name: Tests (shard renderer — engine-renderer, default features)
         if: matrix.shard == 'renderer'
         shell: bash
@@ -2189,11 +2301,47 @@ jobs:
       # a new tests/*.rs target can never be silently missed, and the
       # logs this job tees are accounted below (ignored tests classified,
       # never mistaken for executed).
-      - name: Tests (workspace, SDL-free suites)
+      # (bc10, 2026-11-29, the owner-directed macOS sharding — the
+      # owner ask this lane executes) This step was the serial WHOLE
+      # SDL-free workspace battery: `cargo test --workspace --exclude
+      # engine-shell --features engine-persist/composite-test-
+      # fixture,engine-slice/crash-test-seams`, i.e. the crate suites
+      # AND the engine-slice heavy suite together — measured macos-15
+      # ARM64 11m27s at run 46308852852 (the post-bc8 run at this
+      # restructure's base tree). bc10 slims it to the engine-slice
+      # heavy battery ONLY, the same command shape as the heavy-tests
+      # job (crash-test-seams for the selected package; engine-
+      # persist/composite-test-fixture arrives through engine-slice's
+      # own dev-dependency edge, cargo tree verified both sides — the
+      # CI-C2 form): the crate suites' macOS coverage moved to the
+      # tests-shard job's macos-15 entries (engine-core +
+      # engine-animation in the core leg — engine-shell stays HERE,
+      # see the SDL note above; engine-persist and engine-renderer in
+      # their legs, commands unchanged). ZERO coverage loss — the
+      # SAME tests run on macOS, only their job placement changes;
+      # the shell-lib step below, the arm64 gate, the Stage 4 pins
+      # and the E4 discovery loop are untouched. COUNT GATE: the
+      # relative-accounting precedent this job already documents (the
+      # E4 step below — classified-ignores vs ignored, the
+      # "mac_passed" class, NO absolute pins on this runner). An
+      # absolute macOS heavy pin is NOT confidently inferable: the
+      # engine-slice battery carries platform-diverging gates in BOTH
+      # directions (cfg(unix) in crossing.rs and backup.rs — off on
+      # Windows, ON here; cfg(windows) in backup.rs, pp_b3_reclaim
+      # and pp_b4_maintenance — off here; cfg(target_os = "linux")
+      # and its cfg(not(...)) twins in sustained_load.rs and
+      # corner_demo.rs — the latter running ONLY on non-Linux
+      # non-Windows platforms such as this one), so neither the
+      # Linux pin 858/68/91 nor the Windows pin reproduces here. The
+      # first green run's awk actuals may be pinned afterwards per
+      # the t01 correction discipline (corrected from actuals, never
+      # by weakening a test). The log is teed as macos-heavy.log (the
+      # E4 accounting step below reads it by that name).
+      - name: Tests (engine-slice heavy — crash-test-seams)
         shell: bash
         run: |
           set -o pipefail
-          cargo test --workspace --exclude engine-shell --features engine-persist/composite-test-fixture,engine-slice/crash-test-seams 2>&1 | tee macos-workspace.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams 2>&1 | tee macos-heavy.log
       - name: Tests (engine-shell library — SDL-free, default harness)
         shell: bash
         run: |
@@ -2261,7 +2409,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          logs="macos-workspace.log macos-shell-lib.log macos-shell-integration.log"
+          # (bc10) the superseded workspace step's log, renamed with
+          # the step: it now runs only the engine-slice heavy battery
+          # (the crate suites moved to the tests-shard macos legs);
+          # the accounting semantics are unchanged.
+          logs="macos-heavy.log macos-shell-lib.log macos-shell-integration.log"
           for log in $logs; do
             [ -f "$log" ] || { echo "missing log $log (the step that tees it did not run?)"; exit 1; }
           done
