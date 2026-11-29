@@ -2221,8 +2221,22 @@ jobs:
           # green — the SECOND recorded occurrence, a third
           # makes it a register investigation; the weather rig
           # battery 11/11 in the same first run).
-          expected=736
-          if [ "$(uname -s)" != "Linux" ]; then expected=736; fi
+          # S1 batch (2026-11-29, review-s1 merged 441136d): the
+          # SIM-01 FixedStepClock adds 6 platform-uniform engine-slice
+          # lib tests (the rate clamp, the 2^32 grant/retain, the
+          # domain clamp+report, the 2^32 chunked headless
+          # consumption, the before-accounting refusal, the
+          # per-commit settlement) and the NEW sim_time_debt
+          # integration binary adds 6 platform-uniform acceptance
+          # tests (+1 result line). Linux 748/66/76 MEASURED on the
+          # merged tree with this step's own awk; Windows 748 = the
+          # same +12 platform-uniform tests (both batteries are pure
+          # arithmetic + a deterministic SQLite campaign — no cfg
+          # gates) — inference, to be confirmed by this candidate's
+          # CI run; a mismatch is corrected from actuals, never by
+          # weakening a test.
+          expected=748
+          if [ "$(uname -s)" != "Linux" ]; then expected=748; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
@@ -2252,7 +2266,7 @@ jobs:
           # exact head a2e6e86 — run 46125284171, both heavy jobs —
           # measured 720 / 60 / 72 IDENTICAL on ubuntu and windows).
           expected_ignored=66
-          expected_results=75
+          expected_results=76
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
