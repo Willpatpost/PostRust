@@ -1421,4 +1421,144 @@ mod tests {
         // the upload path.
         assert_eq!(valid_scene().albedo_extent(), TextureExtent::PROC_ALBEDO);
     }
+
+    /// THE R5 WITNESS (rendering audit §R5, first half — verified
+    /// against this lane's base `060931a`): the PUBLIC draw-table
+    /// constructor over an EMPTY draw vector with material count
+    /// ZERO passes the length equality (`0 == 0`) and then indexes
+    /// `draws[0]` directly — a PANIC. The scene-level path refuses
+    /// the empty material table first, but the constructor is
+    /// re-exported at the crate root (`engine_renderer::SceneMesh`),
+    /// so a linked caller hits the panic without ever building a
+    /// description. The typed admission must DEFINE the empty table
+    /// — refused fail-visibly, never indexed.
+    #[test]
+    fn an_empty_draw_table_refuses_rather_than_panicking() {
+        let mesh = SceneMesh {
+            vertices: Vec::new(),
+            draws: Vec::new(),
+        };
+        let error = mesh
+            .admit_draws(0)
+            .expect_err("the empty draw table must refuse (material count 0)");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("draw table is empty"),
+            "the refusal names the empty table: {text}"
+        );
+        // The same refusal covers a nonzero material count paired
+        // with the empty table through the length-equality arm
+        // (already typed before R5 — the pin beside the fix).
+        let error = mesh
+            .admit_draws(3)
+            .expect_err("zero ranges over three materials must refuse");
+        let RendererError::Vulkan(count_text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            count_text.contains("one range per material"),
+            "the count mismatch keeps its own refusal: {count_text}"
+        );
+    }
+
+    /// THE R5 WITNESS (rendering audit §R5, second half — verified
+    /// RED at this lane's base `060931a`): the material table's
+    /// CONTENT is unvalidated. A legal-looking authored shininess of
+    /// 12 — and the degenerate 0 — both PASS `validate` today, yet
+    /// the specular shader raises the half-dot by repeated squaring
+    /// `trailing_zeros(exponent)` times, which equals the exponent
+    /// ONLY for positive powers of two (an authored 12 silently
+    /// becomes a FOURTH power: 0.25 where the mathematics of x¹²
+    /// gives 0.015625). Nonfinite specular colors reach the lit
+    /// shader's arithmetic the same way. The admission must refuse
+    /// both shapes once, at attach.
+    #[test]
+    fn malformed_material_content_is_refused() {
+        // An authored 12: legal-looking, silently wrong on the GPU.
+        let mut scene = valid_scene();
+        scene.materials[1].shininess = 12;
+        let error = scene
+            .validate()
+            .expect_err("a non-power-of-two shininess must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("shininess 12") && text.contains("power of two"),
+            "the refusal names the exponent and the contract: {text}"
+        );
+        // The degenerate zero exponent (x⁰ = 1 mathematically; the
+        // shader's trailing-zero squarings compute x^(2³²)).
+        let mut scene = valid_scene();
+        scene.materials[2].shininess = 0;
+        let error = scene.validate().expect_err("a zero shininess must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("shininess 0"),
+            "the refusal names the zero exponent: {text}"
+        );
+        // A nonfinite specular color.
+        let mut scene = valid_scene();
+        scene.materials[0].specular[1] = f32::NAN;
+        let error = scene
+            .validate()
+            .expect_err("a NaN specular color must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("material 0") && text.contains("not finite"),
+            "the refusal names the material and the domain: {text}"
+        );
+        let mut scene = valid_scene();
+        scene.materials[2].specular[2] = f32::INFINITY;
+        assert!(
+            scene.validate().is_err(),
+            "an infinite specular color must refuse"
+        );
+    }
+
+    /// THE R5 WITNESS (rendering audit §R5's geometry half —
+    /// verified RED at this lane's base `060931a`): nonfinite
+    /// vertex components (position, normal, UV) PASS `validate`
+    /// today and reach the shaders' arithmetic silently — a NaN
+    /// position rasterizes nothing the passes can predict, and the
+    /// lit equation propagates the NaN into every downstream
+    /// comparison. The finite-only domain the bounds and mirror
+    /// plane already carry extends to the mesh's own floats,
+    /// checked ONCE at admission.
+    #[test]
+    fn nonfinite_vertex_components_are_refused() {
+        for (axis, value) in [(0, f32::NAN), (1, f32::INFINITY), (2, f32::NEG_INFINITY)] {
+            let mut scene = valid_scene();
+            scene.mesh.vertices[7].pos[axis] = value;
+            let error = scene
+                .validate()
+                .expect_err("a nonfinite position must refuse");
+            let RendererError::Vulkan(text) = &error else {
+                panic!("the refusal is a Vulkan error: {error:?}");
+            };
+            assert!(
+                text.contains("vertex 7") && text.contains("not finite"),
+                "the refusal names the vertex and the domain: {text}"
+            );
+        }
+        let mut scene = valid_scene();
+        scene.mesh.vertices[3].normal[0] = f32::NAN;
+        let error = scene.validate().expect_err("a NaN normal must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("vertex 3") && text.contains("normal"),
+            "the refusal names the normal: {text}"
+        );
+        let mut scene = valid_scene();
+        scene.mesh.vertices[11].uv[1] = f32::INFINITY;
+        assert!(scene.validate().is_err(), "an infinite UV must refuse");
+    }
 }

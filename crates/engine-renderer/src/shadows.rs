@@ -1930,4 +1930,95 @@ mod tests {
         assert!(census["building"] > 100, "building texels: {:?}", census);
         assert!(census["ground"] > 30, "ground texels: {:?}", census);
     }
+
+    // ============================================================
+    // The R9 battery (rendering audit §R9 — bound shadow
+    // projections in light space): the witnesses first (the
+    // nonfinite matrices the base produced for legitimate planar
+    // and point geometry), then the domain contract — validated
+    // light vectors, padded flat dimensions, f64 intermediates for
+    // extreme finite coordinates, and representable-or-refused
+    // output.
+    // ============================================================
+
+    /// Every float the cascade carries — the six bounds, the three
+    /// basis vectors, and all sixteen matrix coefficients — is
+    /// finite. THE R9 WITNESS SHAPE: at this lane's base
+    /// `060931a`, a point-sized scene under a vertical light made
+    /// every projected span zero, the three scale divisions
+    /// produced inf, and the matrix carried 12 NONFINITE
+    /// coefficients.
+    fn assert_cascade_is_finite(cascade: &ShadowCascade, what: &str) {
+        let mut coefficients = 0;
+        for column in &cascade.matrix {
+            for entry in column {
+                assert!(entry.is_finite(), "{what}: matrix entry {entry}");
+                coefficients += 1;
+            }
+        }
+        assert_eq!(coefficients, 16, "the column-major 4×4 matrix");
+        for vector in [cascade.light, cascade.right, cascade.up] {
+            for entry in vector {
+                assert!(entry.is_finite(), "{what}: basis entry {entry}");
+            }
+        }
+        for value in [
+            cascade.min_right,
+            cascade.max_right,
+            cascade.min_up,
+            cascade.max_up,
+            cascade.near,
+            cascade.far,
+        ] {
+            assert!(value.is_finite(), "{what}: bounds entry {value}");
+        }
+    }
+
+    /// THE R9 WITNESS (verified RED at the base): a POINT-SIZED
+    /// scene — equal finite endpoints on every axis, admitted by
+    /// the scene-bound checks — under a vertical light. Every
+    /// projected span is zero, so the three scale divisions at the
+    /// matrix's tail produce inf and the matrix carries 12
+    /// nonfinite coefficients (three scale columns × three rows
+    /// plus three translation entries). A degenerate scene still
+    /// deserves a REPRESENTABLE cascade.
+    #[test]
+    fn a_point_sized_scene_yields_a_finite_cascade() {
+        let cascade = cascade_for([0.0, 1.0, 0.0], [5.0, 5.0, 5.0], [5.0, 5.0, 5.0]);
+        assert_cascade_is_finite(&cascade, "the point-sized scene");
+    }
+
+    /// THE R9 WITNESS (verified RED at the base): LEGITIMATE PLANAR
+    /// GEOMETRY. A horizontal quad lit straight down has zero depth
+    /// extent — the depth scale divides by zero — and a vertical
+    /// wall lit along its normal has a zero horizontal extent. Both
+    /// are valid scenes a caller may author; neither may produce a
+    /// nonfinite matrix.
+    #[test]
+    fn planar_scenes_yield_finite_cascades() {
+        // A horizontal quad (y flat) under a straight-down light.
+        let ground = cascade_for([0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [10.0, 0.0, 10.0]);
+        assert_cascade_is_finite(&ground, "the horizontal quad lit straight down");
+        // A vertical wall (x flat) under a horizontal light.
+        let wall = cascade_for([1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 10.0, 10.0]);
+        assert_cascade_is_finite(&wall, "the vertical wall lit along its normal");
+    }
+
+    /// THE R9 WITNESS (verified RED at the base): EXTREME FINITE
+    /// COORDINATES. Same-sign finite endpoints with a huge span
+    /// overflow the f32 midpoint arithmetic ((min + max) · 0.5 →
+    /// inf) and a span wider than the f32 domain overflows the
+    /// subtraction itself — both silently, into nonfinite matrix
+    /// coefficients. The cascade must stay finite (the wider
+    /// intermediate type) or refuse — never record inf.
+    #[test]
+    fn extreme_finite_coordinates_stay_representable() {
+        // The midpoint overflow: up-span endpoints 3.0e38 and
+        // 3.4e38 sum beyond f32::MAX.
+        let shifted = cascade_for([0.0, 1.0, 0.0], [3.0e38, -1.0, -1.0], [3.4e38, 1.0, 1.0]);
+        assert_cascade_is_finite(&shifted, "the same-sign extreme midpoint");
+        // The span overflow: −3.4e38..3.4e38 spans 6.8e38 > f32::MAX.
+        let spanning = cascade_for([0.0, 1.0, 0.0], [-3.4e38, -1.0, -1.0], [3.4e38, 1.0, 1.0]);
+        assert_cascade_is_finite(&spanning, "the beyond-f32 span");
+    }
 }

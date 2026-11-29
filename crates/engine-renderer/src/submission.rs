@@ -2521,4 +2521,118 @@ mod tests {
         // transaction property does not lean on the collision.
         sequence((4, 2), (9, 7));
     }
+
+    /// THE R9 WITNESS at the submission boundary (rendering audit
+    /// §R9 — verified RED at this lane's base `060931a`): the
+    /// shadow frame's bounds are caller-supplied EVERY shadowed
+    /// frame and flow to `shadows::cascade_for` UNGUARDED — a
+    /// point-sized override (equal endpoints) under a vertical
+    /// light produces a matrix with 12 nonfinite coefficients that
+    /// `adapt_frame` RECORDS into `ShadowFrameParams` and returns
+    /// Ok, and the population admission has already COMMITTED its
+    /// repacked bytes by then. The cascade must be validated in
+    /// the PREFLIGHT (ahead of every commit — the R6 transactional
+    /// discipline) and the unrepresentable frame refused with
+    /// nothing committed.
+    #[test]
+    fn degenerate_shadow_bounds_refuse_the_frame_before_any_commit() {
+        use crate::animation::rest_pose_block;
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let matrix = [
+            [0.9, 0.0, 0.0, 0.0],
+            [0.0, 0.9, 0.0, 0.0],
+            [0.0, 0.0, 0.9, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let light = crate::lit_scene::day_preset();
+        let instances = [ProxyInstance {
+            transform: InstanceTransform {
+                pos: [1.0, 0.02, -2.0],
+                turn: 1000,
+                scale: 1.0,
+            },
+            tint: [0.9, 0.9, 0.9],
+            alpha: 1.0,
+            pose_index: 0,
+        }];
+        let poses = [rest_pose_block()];
+        let degenerate = FrameSubmission {
+            camera: FrameCamera {
+                view_proj: matrix,
+                eye: [4.0, 1.7, 12.0],
+            },
+            output: OutputTarget {
+                window_size: (1280, 720),
+            },
+            layers: DynamicLayers::default(),
+            scene: Some(SceneFrame {
+                light,
+                shadows: Some(ShadowFrame {
+                    bias: crate::shadows::ShadowBias {
+                        constant: 0.001,
+                        slope_scale: 0.005,
+                    },
+                    // The witness override: equal endpoints on every
+                    // axis — a point-sized cascade domain.
+                    bounds: SceneBounds {
+                        min: [5.0, 5.0, 5.0],
+                        max: [5.0, 5.0, 5.0],
+                    },
+                }),
+                population: Some(crate::renderer::ProxyPopulation {
+                    npc: &instances,
+                    npc_poses: &poses,
+                    npc_material: 0,
+                    vehicle: &[],
+                    vehicle_material: 0,
+                    rain: &[],
+                    rain_material: 0,
+                    instance_generation: 1,
+                    pose_generation: 1,
+                }),
+                sky: None,
+                post: false,
+                wet: None,
+            }),
+        };
+        let policy = SubmissionPolicy {
+            proxy_draw_mode: ProxyDrawMode::default(),
+            ripple_debug: RippleDebugMode::default(),
+            instance_capacity: crate::proxy_instances::MAX_INSTANCES,
+            pose_capacity: crate::animation::MAX_POSE_BLOCKS,
+        };
+        let mut instance_bytes = Vec::new();
+        let mut pose_bytes = Vec::new();
+        let mut generations = PopulationGenerations::default();
+        let error = adapt_frame(
+            policy,
+            &degenerate,
+            3,
+            &[],
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect_err("the degenerate shadow override must refuse the frame");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("shadow"),
+            "the refusal names the shadow domain: {text}"
+        );
+        // The R6 transaction property extended to the shadow
+        // preflight: the refusal commits NOTHING — no repacked
+        // byte, no generation record (the same assertions the pose
+        // capacity witness makes).
+        assert!(
+            instance_bytes.is_empty() && pose_bytes.is_empty(),
+            "no packed byte is committed by a refused frame"
+        );
+        assert_eq!(
+            generations,
+            PopulationGenerations::default(),
+            "no generation record is committed by a refused frame"
+        );
+    }
 }

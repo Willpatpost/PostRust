@@ -384,4 +384,54 @@ mod tests {
             assert!(m.shininess.is_power_of_two(), "shininess {}", m.shininess);
         }
     }
+
+    /// THE R5 EXPONENT WITNESS (rendering audit §R5 — verified RED
+    /// at this lane's base `060931a`): a unit light along the
+    /// surface normal with the view perpendicular makes the
+    /// Blinn-Phong half vector sit at 45°, so the specular term is
+    /// exactly `(1/√2)^shininess = 2^(−shininess/2)` — an
+    /// INDEPENDENT mathematical result the oracle must reproduce
+    /// for every exponent it accepts. At the base the oracle raised
+    /// the half-dot `trailing_zeros(shininess)` times, equating the
+    /// exponents 4 and 12 (both returned 0.24999997 — a FOURTH
+    /// power — where the independent value for 12 is 0.015625) and
+    /// turning the exponent 0 into 32 squarings (0.0, where x⁰ = 1).
+    /// The defined reference is the binary decomposition, correct
+    /// for every non-negative integer exponent.
+    #[test]
+    fn the_specular_exponent_matches_independent_mathematics() {
+        // The witness geometry: light = normal = +Y, view = +X —
+        // the half vector bisects at 45°, n_dot_h = 1/√2, and with
+        // albedo, ambient zeroed and unit specular/light the color
+        // IS the specular term.
+        let light = LightParams {
+            dir_toward_light: [0.0, 1.0, 0.0],
+            light_color: [1.0, 1.0, 1.0],
+            ambient: [0.0, 0.0, 0.0],
+        };
+        let material = |shininess: u32| Material {
+            texture: 0,
+            specular: [1.0, 1.0, 1.0],
+            shininess,
+        };
+        // 2^(−k/2) for k ∈ {12, 0, 8}: 1/64, 1, 1/16 — the audit's
+        // primary witness first (an authored 12), the degenerate
+        // zero exponent second, the passing control last.
+        for (shininess, expected) in [(12_u32, 0.015625_f32), (0, 1.0), (8, 0.0625)] {
+            let color = lit_surface_color(
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 0.0, 0.0],
+                material(shininess),
+                light,
+            );
+            for (channel, value) in color.iter().enumerate() {
+                assert!(
+                    (value - expected).abs() <= expected * 1e-4,
+                    "shininess {shininess}: the specular term is {expected}, \
+                     the oracle returned {value} (channel {channel})"
+                );
+            }
+        }
+    }
 }
