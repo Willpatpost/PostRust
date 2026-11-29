@@ -15,8 +15,12 @@
 //!   movement advances on the fixed-step `PlayerDriver` over the FULL
 //!   raw frame interval — the SimDriver no-discard discipline — never
 //!   on the render-paced `camera_dt`; camera poses are DERIVED from
-//!   player state, first- and third-person from the same state, and
-//!   toggling never teleports or resets the player).
+//!   the player's PRESENTED state (E9: the interpolated read over the
+//!   previous and current tick poses at the accumulator's fractional
+//!   remainder — distinct per displayed frame at any display rate,
+//!   snapped on camera-mode changes), first- and third-person from
+//!   the same read, and toggling never teleports or resets the
+//!   player).
 //! * `--player-headless` — the deterministic headless path (the
 //!   `--sim` pattern): scripted per-tick intents, a printed summary,
 //!   and the trace fingerprint. Cross-platform bitwise reproducibility
@@ -133,18 +137,15 @@ pub fn demo_collision_world() -> CollisionWorld {
 /// at display rates above the 60 Hz movement tick) is testable
 /// without a window or renderer.
 ///
-/// RED-WITNESS SHAPE AT BASE (the audit's defect, verbatim): the
-/// last completed tick's authoritative state — the camera reads the
-/// tick state directly, so on a 240 Hz display several consecutive
-/// frames reuse the same moving camera position (the audit's
-/// native probe: 24 evenly spaced 240 Hz advances during forward
-/// movement produced SEVEN distinct positions including the initial
-/// one). The E9 implementation commit replaces this body with the
-/// driver's interpolated presentation read over (previous, current,
-/// accumulator fraction); every probe assertion over this seam stays
-/// as written.
+/// The E9 implementation: the driver's interpolated presentation
+/// read over (previous, current, accumulator fraction) — translation
+/// and shortest-arc rotation between the last two completed ticks,
+/// the fractional remainder of the fixed-step accumulator, and the
+/// first-person pending-look latency choice
+/// (DECISION-E9-look). The authoritative simulation — state, traces,
+/// fingerprints, replay, interaction rays — never sees this value.
 pub fn presented_player_state(driver: &PlayerDriver) -> PlayerState {
-    *driver.state()
+    driver.presentation_state()
 }
 
 // E10: the shell-snapshot input mapping is the interactive
@@ -434,6 +435,12 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         let mapped = map_intent(&snapshot, sprint_held);
         if mapped.toggle_camera {
             driver.state_mut().toggle_camera_mode();
+            // E9's snap rule: a camera-mode change is a presentation
+            // discontinuity — pin BOTH poses so the very next frame
+            // presents the new derivation verbatim (the pure read
+            // would snap the mode mismatch anyway; this keeps the
+            // previous pose clean for the next window too).
+            driver.snap_presentation();
         }
         driver.advance(split.sim_advance, mapped.intent);
 

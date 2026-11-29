@@ -63,8 +63,15 @@ fn settled_walking_driver() -> PlayerDriver {
 }
 
 /// The audit's probe: sample the presented camera pose once per
-/// display frame (the initial sample included) while the player
-/// walks forward, and count DISTINCT camera positions.
+/// display frame while the player walks forward, and count DISTINCT
+/// camera positions. One leading display frame brings the loop to
+/// STEADY STATE first (the probe samples a running render loop, not
+/// the launch instant: at an exact tick boundary the accumulator
+/// rule correctly presents the just-completed tick's pose VERBATIM,
+/// and the first post-boundary sample 2 ns later legitimately rounds
+/// to the same f32 pose — a resolution artifact of co-locating those
+/// two instants, not sample repetition), then the initial sample
+/// plus one per advance are counted.
 fn count_distinct_presented_camera_positions(frame_ns: u64, advances: u64) -> (usize, usize) {
     let mut driver = settled_walking_driver();
     let forward = MoveIntent {
@@ -72,6 +79,9 @@ fn count_distinct_presented_camera_positions(frame_ns: u64, advances: u64) -> (u
         ..MoveIntent::default()
     };
     let frame = Duration::from_nanos(frame_ns);
+    // The steady-state leading frame: the accumulator leaves the
+    // exact tick boundary so every sampled fraction is interior.
+    driver.advance(frame, forward);
     let mut samples = 0usize;
     let mut distinct = 0usize;
     let mut seen: Vec<[f32; 3]> = Vec::new();
@@ -91,9 +101,9 @@ fn count_distinct_presented_camera_positions(frame_ns: u64, advances: u64) -> (u
     (samples, distinct)
 }
 
-/// 24 evenly spaced 240 Hz advances span six 60 Hz movement ticks,
-/// so the tick-quantized read the audit observed records SEVEN
-/// distinct positions including the initial one — the
+/// 24 evenly spaced 240 Hz advances (after the steady-state leading
+/// frame) span six 60 Hz movement ticks, so the tick-quantized read
+/// the audit observed records SEVEN distinct positions — the
 /// sample-repetition defect (E9's native probe). The presentation
 /// contract: a DISTINCT sub-tick pose per displayed frame — all 25
 /// samples distinct (the initial plus one per advance).

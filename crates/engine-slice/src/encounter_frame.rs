@@ -95,9 +95,15 @@ impl EncounterFrame {
     }
 
     fn camera(&mut self, demo: &EncounterDemo) -> CameraPose {
+        // E9: the VIEW interpolates — the presented camera derives from
+        // the driver's (previous, current, fraction) read, so the
+        // chase camera moves smoothly between authoritative ticks at
+        // any display rate. The authoritative state stays the ray and
+        // mode source (see the sight block below).
         let state = demo.driver.state();
         let config = demo.driver.config();
-        let mut pose = engine_core::camera_pose(state, config);
+        let presented = demo.driver.presentation_state();
+        let mut pose = engine_core::camera_pose(&presented, config);
         if demo.driver.state().camera_mode == CameraMode::ThirdPerson {
             // The lifted chase camera has parallax, especially near cover. Point
             // it at the eye ray's actual contact so the center reticle stays true.
@@ -119,8 +125,20 @@ impl EncounterFrame {
                 config,
                 demo.driver.world(),
             );
+            // E9's determinism bar — the reticle definition: the sight
+            // ray (the pre-fire interaction ray whose contact the
+            // reticle marks) stays TIED TO TICKS. Its origin is the
+            // authoritative eye and its aim the AUTHORITATIVE
+            // orientation (`state.yaw`/`state.pitch` — exactly the
+            // values the fired rays use), never the interpolated
+            // presentation pose; the SightKey therefore changes only
+            // on logical ticks and the query runs once per changed
+            // key, exactly as before. The interpolated view may lead
+            // or lag the ray by a sub-tick fraction of one tick's
+            // look; the camera re-aim below keeps the reticle drawn
+            // ON the ray's contact either way.
             let origin = demo.eye();
-            let aim = look_direction(pose.yaw, pose.pitch);
+            let aim = look_direction(state.yaw, state.pitch);
             let weapon = demo.arsenal.selected();
             let key = SightKey {
                 tick: demo.tick_index(),
@@ -336,6 +354,11 @@ mod tests {
         let mut frame = EncounterFrame::default();
         demo.driver.state_mut().position = [-5.5, 0., 1.5];
         demo.driver.state_mut().toggle_camera_mode();
+        // E9's snap rules: the teleport and the camera-mode change are
+        // presentation discontinuities — pin both poses (the tick that
+        // follows would re-snapshot anyway; this keeps the discipline
+        // explicit at the site).
+        demo.driver.snap_presentation();
         demo.tick(MoveIntent::default(), true);
         frame.observe(&mut demo, Duration::ZERO, |_| {});
         let pose = frame.camera(&demo);
@@ -352,6 +375,9 @@ mod tests {
         }
         // Put the slab behind the player's shoulder, inside the desired camera boom.
         demo.driver.state_mut().position = [-5.5, 0., -7.];
+        // E9: the teleport snaps BOTH poses — the very next camera read
+        // presents the new position verbatim, never a glide across it.
+        demo.driver.snap_presentation();
         let constrained = frame.camera(&demo);
         assert!(constrained.position[2] < demo.eye()[2] + demo.driver.config().tp_distance - 0.2);
         assert!(
@@ -359,6 +385,81 @@ mod tests {
                 .world()
                 .segment_hit(demo.eye(), constrained.position, 0.)
                 .is_none()
+        );
+    }
+
+    /// E9 at the encounter seam: mid-fraction (three quarters into a
+    /// tick, no tick due) the VIEW interpolates — the presented pose
+    /// walks between the previous and current tick poses — while the
+    /// SIGHT RAY stays TIED TO TICKS: its origin is the authoritative
+    /// eye and its aim the authoritative orientation, so the SightKey
+    /// changes only on logical ticks exactly as before (the
+    /// determinism bar: authoritative interaction rays are never
+    /// interpolated).
+    #[test]
+    fn camera_interpolates_sub_tick_while_the_sight_ray_stays_tick_tied() {
+        let mut demo = EncounterDemo::new();
+        let mut frame = EncounterFrame::default();
+        // Grounded in the courtyard's firing lane, third person (the
+        // sight branch), one MOVING tick — forward travel plus a look
+        // delta — so the interpolation window is non-degenerate on
+        // both translation and rotation.
+        demo.driver.state_mut().position = [-5.5, 0., 1.5];
+        demo.driver.state_mut().toggle_camera_mode();
+        demo.driver.snap_presentation();
+        demo.tick(
+            MoveIntent {
+                forward: 1,
+                look: (0.2, 0.),
+                ..MoveIntent::default()
+            },
+            false,
+        );
+        let authoritative = *demo.driver.state();
+        let previous = *demo.driver.previous_state();
+        assert!(authoritative.position[2] < previous.position[2]);
+        assert!((authoritative.yaw - 0.2).abs() < 1e-6);
+
+        // Three quarters of a tick later, no tick due: the presented
+        // pose sits strictly between the two tick poses (translation
+        // and rotation both at the ~0.75 fraction).
+        demo.advance_frame(
+            Duration::from_nanos(12_499_998),
+            MoveIntent::default(),
+            false,
+        );
+        assert_eq!(
+            demo.driver.executed_ticks_total(),
+            1,
+            "the fractional advance fired no tick"
+        );
+        let presented = demo.driver.presentation_state();
+        assert!(presented.position[2] < previous.position[2]);
+        assert!(presented.position[2] > authoritative.position[2]);
+        assert!((presented.yaw - 0.15).abs() < 1e-6);
+
+        // The chase camera consumes the presented pose (the same read
+        // the interactive loop presents), and the sight it computes is
+        // the AUTHORITATIVE pre-fire ray: tick, origin, and aim all
+        // from the tick state — never the interpolated view.
+        let _pose = frame.camera(&demo);
+        let (key, _contact) = frame
+            .sight
+            .as_ref()
+            .expect("the third-person pre-fire sight is computed");
+        assert_eq!(key.tick, demo.tick_index());
+        assert_eq!(key.origin, demo.eye());
+        assert_eq!(
+            key.aim,
+            look_direction(authoritative.yaw, authoritative.pitch),
+            "the sight ray's aim is the authoritative tick orientation"
+        );
+        assert_ne!(
+            key.aim,
+            look_direction(presented.yaw, presented.pitch),
+            "the differential: mid-fraction the presented orientation is \
+             NOT the ray's aim — an interpolated-aim implementation would \
+             break this"
         );
     }
 }

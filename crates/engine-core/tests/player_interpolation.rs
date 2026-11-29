@@ -293,6 +293,7 @@ fn presentation_interpolates_translation_sub_tick() {
     );
 
     let quarter = Duration::from_nanos(QUARTER_NS);
+    let settle_ticks = driver.executed_ticks_total();
     for expected in [0.25_f32, 0.5, 0.75] {
         driver.advance(quarter, forward());
         let presented = driver.presentation_state();
@@ -308,9 +309,9 @@ fn presentation_interpolates_translation_sub_tick() {
     }
     assert_eq!(
         driver.executed_ticks_total(),
-        1 + 1,
-        "no tick fired during the three quarter advances (settle + \
-         pre-walk only)"
+        settle_ticks,
+        "no tick fired during the three quarter advances (the settle and \
+         pre-walk ticks only)"
     );
 }
 
@@ -388,12 +389,13 @@ fn first_person_look_presents_pending_input_with_boundary_continuity() {
         ..idle()
     };
     let quarter = Duration::from_nanos(QUARTER_NS);
+    let settle_ticks = driver.executed_ticks_total();
     for _ in 0..3 {
         driver.advance(quarter, look);
     }
     assert_eq!(
         driver.executed_ticks_total(),
-        1 + 1,
+        settle_ticks,
         "no tick due during three quarter advances"
     );
     let presented = driver.presentation_state();
@@ -416,7 +418,7 @@ fn first_person_look_presents_pending_input_with_boundary_continuity() {
     let after = driver.presentation_state();
     assert_eq!(
         driver.executed_ticks_total(),
-        1 + 1 + 1,
+        settle_ticks + 1,
         "the boundary-crossing advance fired its tick"
     );
     assert_eq!(
