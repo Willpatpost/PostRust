@@ -645,13 +645,18 @@ struct AttachedScene {
 /// the handle only on full success, rolling the install back
 /// through [`VulkanContext::release_staged_scene_resources`]
 /// otherwise (CA-01 — see the public method's doc). ONE scene per
-/// renderer lifetime (the context's attach refuses a second; the
-/// device-lifetime pass families bind the attached buffers).
+/// context at a time — the REPLACEMENT's caller (the public method)
+/// holds the live scene out for its retirement first, so the
+/// context's one-scene budget serves every attach (the swap's abort
+/// arm restores the held-out scene — the failed upload never
+/// displaces the live generation).
 ///
-/// T03 (the transaction): the retained facts travel WITH the build's
-/// deferred-batch [`UploadTicket`] — the identity the transaction
-/// tracks until the drain proves readiness (`None` on the
-/// pool-unavailable fallback arm).
+/// T03 (the transaction) + R10 (the aggregation): the retained facts
+/// travel WITH the build's flushed batches' aggregated tickets — the
+/// identity the transaction tracks until the drain proves EVERY
+/// upload's readiness (`None` on the pool-unavailable fallback arm;
+/// the chunked arm's unresolved tickets join the monolithic arm's
+/// deferred one).
 fn attach_description(
     ctx: &mut VulkanContext,
     description: SceneDescription,
@@ -989,16 +994,29 @@ impl Renderer {
     /// renderer is exactly as it was and a RETRY of the same
     /// description is as clean as a first attach.
     ///
-    /// ONE scene per renderer lifetime: the device-lifetime pass
-    /// families (the retained skinned state, the shadow/reflection
-    /// per-material sets) bind the attached mesh/material buffers,
-    /// so a second attachment is a typed refusal — construct a
-    /// fresh renderer for different content. Since S6 this is the
-    /// ONLY way authored scene content reaches the renderer (the
-    /// `Corner` construction preference and its migration shim are
-    /// deleted); the corner demo and every corner gate attach
-    /// their own description through this call, and the second
-    /// scene (engine-slice's garage) proves the boundary.
+    /// ONE LIVE scene at a time, REPLACEABLE in the swappable shape
+    /// (R10 / G4's F-3, since this lane): the landed
+    /// [`crate::SceneLedger`] drives every attach — a first attach
+    /// publishes generation 1 after the drain proved its uploads and
+    /// bindings ready, and a LATER attach on a renderer whose
+    /// scene-binding pass families have not been built (no
+    /// scene-backed frame drew yet — the attach-only shape) is a
+    /// REPLACEMENT: the old generation retires on its LAST submission
+    /// fence (the frame slots that drew it), its corner pipeline
+    /// group and resources releasing only then, and the failed
+    /// replacement never displaces the live generation (the retry
+    /// mints a fresh generation — the T03 quarantine's shape). A
+    /// renderer with any scene-binding family live (the shadow,
+    /// skinned, shadowed-populated, reflection, or post families)
+    /// keeps the typed refusal naming them — those families bind the
+    /// attached mesh/material buffers and need the dynamic-count
+    /// rebuild to swap; construct a fresh renderer for that content
+    /// today. Since S6 this is the ONLY way authored scene content
+    /// reaches the renderer (the `Corner` construction preference
+    /// and its migration shim are deleted); the corner demo and
+    /// every corner gate attach their own description through this
+    /// call, and the second scene (engine-slice's garage) proves the
+    /// fresh-renderer boundary.
     pub fn attach_scene(&mut self, scene: SceneDescription) -> Result<SceneHandle, RendererError> {
         // CA-13 (F13/A14) + T06: the lifecycle entry gate — attach is
         // a device-touching entry (uploads, pipeline creation); a
