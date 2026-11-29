@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! THE P5 R0 §9.5 BATTERY (the ripple rows — A19/R4's before/after
 //! axis): the wet route at {empty, ~3.7-ring steady, 32-ring
 //! saturation} × {720p, 1440p}, the gpu_ms percentiles per cell.

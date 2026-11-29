@@ -630,6 +630,7 @@ mod tests {
     /// that trips the waste guard is a fallback arm, not this mix
     /// (it stays in the equivalence battery where both regimes are
     /// the claim).
+    #[cfg(feature = "presentation")]
     fn caller_mix(roster: &[Combatant], seed: u64) -> Vec<AttackRequest> {
         let mut rng = FixtureRng(seed ^ 0x9E37_79B9_7F4A_7C15);
         let mut requests = Vec::with_capacity(8);
@@ -938,6 +939,7 @@ mod tests {
     /// with the candidates gathered — workload, not structure — and
     /// are printed).
     #[test]
+    #[cfg(feature = "presentation")]
     fn fire_index_crossover_at_the_caller_shape() {
         use crate::census::timing_stats;
         println!(

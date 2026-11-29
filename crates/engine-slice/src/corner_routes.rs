@@ -30,17 +30,28 @@
 
 use crate::corner_population::{Block, WALK_STRIDE_SECONDS};
 use engine_core::npc_locomotion::{LOOPING, NpcLocomotion, Route, RouteLeg, start_route};
+// E10: the routes, the locomotion population, and the locomotion
+// pose blocks below are SIMULATION-SIDE (plain engine-core types —
+// the behavior spine and the memory lane drive them headlessly);
+// only the ProxyInstance views (`corner_instances*`) and the
+// swept-band battery (which reads the renderer's own camera route)
+// are presentation, gated where they appear.
+#[cfg(feature = "presentation")]
 use engine_renderer::lit_scene::camera_route;
+#[cfg(feature = "presentation")]
 use engine_renderer::proxy_instances::{InstanceTransform, ProxyInstance};
 
 /// The 2D footprint half-diagonal for a v2 pedestrian (the v2 humanoid's
 /// worst corner: upper arms at |x| 0.33, z 0.06 → half-diagonal ~0.335;
 /// lower legs smaller; rounded up to 0.36 for safety margin).
+#[cfg(feature = "presentation")]
 const FOOTPRINT: f32 = 0.36;
 /// The building masses begin where BOTH coordinates reach 6 m (the corner
 /// blocks; the road edge is 4 m, the sidewalk spans between).
+#[cfg(feature = "presentation")]
 const BUILDING_LINE: f32 = 6.0;
 /// The road edge (min(|x|,|z|) < 4 is road).
+#[cfg(feature = "presentation")]
 const ROAD_EDGE: f32 = 4.0;
 /// Walking speed (m/s).
 const WALK_SPEED: f32 = 1.4;
@@ -565,6 +576,7 @@ pub fn corner_population_locomotion() -> (Vec<Route>, Vec<NpcLocomotion>, Vec<bo
 /// [`crate::corner_population::stander_dedup_block_indices`] rule
 /// `evaluate_population_poses_locomotion`'s palette emits, so the
 /// instance list and the block list agree by construction.
+#[cfg(feature = "presentation")]
 pub fn corner_instances_into(
     states: &[NpcLocomotion],
     table_tints: &[[f32; 3]],
@@ -615,6 +627,7 @@ pub fn corner_instances_into(
 }
 
 /// The allocating convenience form (tests): builds the Vec then calls the into form.
+#[cfg(feature = "presentation")]
 pub fn corner_instances(states: &[NpcLocomotion], table_tints: &[[f32; 3]]) -> Vec<ProxyInstance> {
     let mut out = Vec::with_capacity(states.len());
     out.resize(
@@ -685,6 +698,7 @@ pub fn evaluate_population_poses_locomotion(states: &[NpcLocomotion], out: &mut 
 /// One sampled swept position, tagged with the route it belongs to
 /// (the swept LANE COMPLEX is the unit: same-route different-NPC
 /// coexistence is the temporal campaign's job, not the sweep's).
+#[cfg(feature = "presentation")]
 struct SweepSample {
     route: usize,
     pos: [f32; 2],
@@ -693,6 +707,7 @@ struct SweepSample {
 /// Samples every route's legs at 0.25-unit steps INCLUDING both
 /// endpoints, at the centerline and at +-spread_width when the
 /// route carries a spread (flanks: spread 0 -> centerline only).
+#[cfg(feature = "presentation")]
 fn sample_route_swept(routes: &[Route]) -> Vec<SweepSample> {
     let mut result = Vec::new();
 
@@ -765,12 +780,15 @@ pub struct SweepSummary {
 }
 
 /// The sedans' axis-aligned half extents at their turns.
+#[cfg(feature = "presentation")]
 const SEDAN_HALF_WIDTH: f32 = 0.98;
+#[cfg(feature = "presentation")]
 const SEDAN_HALF_LENGTH: f32 = 2.20;
 
 /// The sedan boxes with their half extents (from corner_population's VEHICLE_TABLE).
 /// Westbound at (9, 2) turn 49152 → half extents (2.20, 0.98).
 /// Northbound at (2, 9) turn 0 → (0.98, 2.20).
+#[cfg(feature = "presentation")]
 fn sedan_box(turn: u16, pos: [f32; 2]) -> ([f32; 2], [f32; 2]) {
     // At turn 0 or 32768: half_width in x, half_length in z
     // At turn 16384 or 49152: half_length in x, half_width in z
@@ -781,6 +799,7 @@ fn sedan_box(turn: u16, pos: [f32; 2]) -> ([f32; 2], [f32; 2]) {
     }
 }
 
+#[cfg(feature = "presentation")]
 fn point_box_distance(px: f32, pz: f32, cx: f32, cz: f32, hx: f32, hz: f32) -> f32 {
     let dx = (px - cx).abs() - hx;
     let dz = (pz - cz).abs() - hz;
@@ -793,6 +812,7 @@ fn point_box_distance(px: f32, pz: f32, cx: f32, cz: f32, hx: f32, hz: f32) -> f
 /// as a margin at or below its bound (a lane creeping into the road
 /// produces a NEGATIVE `road_margin`, not a skipped sample — every
 /// flank sample is measured unconditionally).
+#[cfg(feature = "presentation")]
 pub fn sweep_battery(routes: &[Route]) -> SweepSummary {
     let samples = sample_route_swept(routes);
     let sample_count = samples.len();
@@ -916,6 +936,7 @@ pub fn sweep_battery(routes: &[Route]) -> SweepSummary {
 // ------------------------------------------------------- helpers
 /// The distance from (x, z) to the nearest building-quadrant region
 /// {|u| >= 6 AND |v| >= 6}.
+#[cfg(feature = "presentation")]
 fn quadrant_distance(x: f32, z: f32) -> f32 {
     let mut best = f32::INFINITY;
     for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
@@ -927,6 +948,7 @@ fn quadrant_distance(x: f32, z: f32) -> f32 {
 }
 
 /// The exact point-to-segment distance in 2D.
+#[cfg(feature = "presentation")]
 fn point_segment_distance(point: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let ab = [b[0] - a[0], b[1] - a[1]];
     let ap = [point[0] - a[0], point[1] - a[1]];
@@ -1006,6 +1028,7 @@ mod tests {
 
     /// THE POPULATION CONSTRUCTOR: builds the routes, 24 states, and mask.
     #[test]
+    #[cfg(feature = "presentation")]
     fn population_construction_is_pinned() {
         let (routes, states, present) = corner_population_locomotion();
 
@@ -1136,6 +1159,7 @@ mod tests {
     /// (the MEASURED column is this tree's own run; movement beyond
     /// rounding is an investigation, never a silent repin).
     #[test]
+    #[cfg(feature = "presentation")]
     fn sweep_battery_green() {
         let (routes, _, _) = corner_population_locomotion();
         let summary = sweep_battery(&routes);
@@ -1284,6 +1308,7 @@ mod tests {
 
     /// THE INSTANCES CONSTRUCTOR: produces valid proxy instances.
     #[test]
+    #[cfg(feature = "presentation")]
     fn instances_and_into_form() {
         let (_, states, _) = corner_population_locomotion();
         let tints = crate::corner_population::corner_npc_tints();
@@ -1475,6 +1500,7 @@ mod tests {
     /// skin matrices per npc ⟹ same pixels, so the ink gates hold
     /// digit for digit through the dedup.
     #[test]
+    #[cfg(feature = "presentation")]
     fn locomotion_dedup_preserves_every_npcs_skin_matrices() {
         use engine_animation::{
             SkinBind, compose_joint_matrices, humanoid_skeleton, rest_pose_block, sample_pose,
@@ -1580,6 +1606,7 @@ mod tests {
     /// (crosser 8 southbound mid-crosswalk at z ~ 1.83, the camera at
     /// x = -4.57 exiting the west arm) — 2.3x the 0.8 gate.
     #[test]
+    #[cfg(feature = "presentation")]
     fn full_crossings_clear_the_camera_on_the_shared_clock() {
         use engine_core::npc_locomotion::advance_batch;
 

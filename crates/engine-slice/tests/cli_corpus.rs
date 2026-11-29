@@ -170,7 +170,13 @@ fn demo_persist_refuses_a_malformed_automation_tick_before_creating_a_store() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[cfg(feature = "presentation")]
 #[test]
+// (E10: this witness exercises the --render parser's value
+// refusal — a presentation mode; the headless build refuses
+// the MODE at parse time instead, which headless_surface.rs
+// covers in that configuration. The default configuration
+// — where the X5 contract is pinned — runs this unchanged.)
 fn render_refuses_a_malformed_fps_before_any_window_initialization() {
     // The lenient `Ok(None)` path silently kept the 60 default; the
     // process then proceeded to SDL/Vulkan initialization. The
@@ -317,7 +323,11 @@ fn integrated_soak_flags_still_require_demo_persist() {
     assert_refusal(&output, "require --demo-persist");
 }
 
+#[cfg(feature = "presentation")]
 #[test]
+// (E10: corner is a presentation mode; the headless build refuses
+// the mode itself — covered by headless_surface.rs there. The
+// default configuration runs this unchanged.)
 fn corner_mode_keeps_its_pre_e11_strict_refusals() {
     // Corner was already the strict precedent (E11 generalizes it,
     // never weakens it) — including the check ORDER: the relational

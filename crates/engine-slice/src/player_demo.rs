@@ -28,20 +28,36 @@
 //! TRANSIENT — nothing here is saved, no canonical save format or
 //! historical fingerprint is touched, and a restart resets the player.
 
+// E10: the interactive loop's wall-clock anchors (the headless
+// script advances on the tick counter, never the wall clock).
+#[cfg(feature = "presentation")]
 use std::time::{Duration, Instant};
 
 use engine_core::{
-    CameraMode, CollisionWorld, MoveIntent, PlayerConfig, PlayerDriver, PlayerState, camera_pose,
+    CameraMode, CollisionWorld, MoveIntent, PlayerConfig, PlayerDriver, PlayerState,
 };
+// E10: the interactive half's presentation imports (renderer, shell,
+// controls, frame timing) — the headless twin below (the scripted
+// PlayerDriver runs and the trace fingerprint) needs none of them.
+#[cfg(feature = "presentation")]
+use engine_core::camera_pose;
+#[cfg(feature = "presentation")]
 use engine_renderer::scene::{SceneVertex, push_box};
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+// E10: the option fields carry the always-compiled preference
+// mirror (the fields themselves are presentation-gated with the
+// interactive half).
+#[cfg(feature = "presentation")]
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
+#[cfg(feature = "presentation")]
 use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig};
 
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
+#[cfg(feature = "presentation")]
 use crate::math;
+#[cfg(feature = "presentation")]
 use crate::player_controls::PlayerControls;
 
 /// Demo movement tick rate (a demo policy value, not an engine-wide
@@ -110,6 +126,9 @@ pub fn demo_collision_world() -> CollisionWorld {
     world.with_bounds([-20.0, 0.0, -20.0], [20.0, 50.0, 20.0])
 }
 
+// E10: the shell-snapshot input mapping is the interactive
+// half's (InputSnapshot/Keycode are engine-shell types).
+#[cfg(feature = "presentation")]
 /// One frame's mapped input from the shell snapshot.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MappedInput {
@@ -123,6 +142,7 @@ pub struct MappedInput {
 /// carries edges and axes. Focus loss and minimization map to the
 /// neutral intent: no stuck movement across focus changes (the
 /// shell's own anti-stuck discipline, mirrored here).
+#[cfg(feature = "presentation")]
 pub fn map_intent(snapshot: &InputSnapshot, sprint_held: bool) -> MappedInput {
     let neutral = snapshot.focus_lost || snapshot.minimized;
     let intent = if neutral {
@@ -151,6 +171,7 @@ pub fn map_intent(snapshot: &InputSnapshot, sprint_held: bool) -> MappedInput {
     }
 }
 
+#[cfg(feature = "presentation")]
 /// Demo options; CLI parsing lives in the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerOptions {
@@ -163,6 +184,7 @@ pub struct PlayerOptions {
     pub validation: ValidationPreference,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for PlayerOptions {
     fn default() -> Self {
         PlayerOptions {
@@ -288,6 +310,9 @@ pub fn run_player_headless(ticks: u64, script: HeadlessScript) -> String {
 /// included — no silent pause), bounded catch-up per frame, retained
 /// outstanding ticks reported in the summary; camera poses derive
 /// from player state every presented frame.
+// E10: the interactive Vulkan demo — presentation-only; the
+// deterministic headless path above is the always-compiled twin.
+#[cfg(feature = "presentation")]
 pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
     let shell_config = ShellConfig {
         title: "Sektor7 original engine — Cycle 1 P3 player prototype".to_string(),
@@ -303,8 +328,8 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
     // The explicit opt-in (P3): this demo's collision world IS the
     // Stage-2 cube field — collide-what-you-see requires the field.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,

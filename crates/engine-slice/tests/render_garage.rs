@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! THE P4 SECOND-SCENE GATE (the design's §7, leg 2 — "the gate is
 //! the teeth"): The Garage — engine-slice's authored workshop
 //! interior — rendered ENTIRELY through the public API

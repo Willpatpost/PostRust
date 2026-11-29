@@ -1198,6 +1198,39 @@ jobs:
           cargo check -p engine-slice --no-default-features
           # The fail-visible refusal: the typed, loud NO.
           cargo test -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature
+      # E10 (project-review, lane-review-x6): the HEADLESS composition
+      # gate — simulation, persistence, replay with the default-on
+      # `presentation` feature OFF and sqlite ON. Three clauses: the
+      # composition compiles; its Cargo graph carries NO graphics node
+      # (SDL, ash, Vulkan, naga, cmake-rs — the toolchain-omission
+      # bar: a consumer without the graphics toolchain builds and runs
+      # the batteries); and the headless surface contract holds (the
+      # feature witnesses + the headless_surface battery, whose cfg
+      # arms assert the sim/persist selftests run and every
+      # presentation mode refuses with the typed feature message) with
+      # the fingerprint outputs byte-identical to the default build.
+      # The full sim/persist batteries run headless at the lane level
+      # (the acceptance evidence); this step pins the boundary.
+      - name: Headless composition gate (E10 — presentation off, no graphics toolchain)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p engine-slice --no-default-features --features sqlite
+          if cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite \
+            | grep -Eq 'sdl3| ash v|vulkan|naga v|wayland|cmake-rs|engine-renderer|engine-shell'; then
+            echo "HEADLESS GRAPH REGRESSION: a graphics node re-entered the headless composition"
+            cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite
+            exit 1
+          fi
+          cargo test -p engine-slice --no-default-features --features sqlite \
+            --lib --bins --test presentation_feature --test headless_surface
+          a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
+          b=$(cargo run -q -p engine-slice -- --fingerprint-selftest)
+          if [ "$a" != "$b" ]; then
+            echo "the headless build's fingerprint selftest diverged from the default build"
+            exit 1
+          fi
+          echo "E10 headless composition: compile + graph + surface + fingerprint parity green"
       - name: Fingerprint self-test double run
         shell: bash
         run: |

@@ -30,22 +30,37 @@
 //! exist only in the running process — nothing persisted, no canonical
 //! formats touched; a restart resets the courtyard.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// E10: the interactive loop's wall-clock anchors.
+#[cfg(feature = "presentation")]
+use std::time::Instant;
 
 use engine_core::{
     CameraMode, CameraPose, CollisionWorld, InteractionQuery, InteractionTarget, MoveIntent,
     PlayerConfig, PlayerDriver, PlayerState, StaticCollider, camera_pose, camera_pose_obstructed,
     look_direction, player_box, select_target,
 };
+// E10: the interactive half's presentation imports — the headless
+// twin (the scripted gatehouse scenario with the event log, camera
+// samples, and the trace fingerprint) shares the world, the
+// interactables, and the driver, never the renderer or the shell.
+#[cfg(feature = "presentation")]
 use engine_renderer::scene::SceneVertex;
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+// E10: the option fields carry the always-compiled preference
+// mirror (the fields themselves are presentation-gated with the
+// interactive half).
+#[cfg(feature = "presentation")]
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
+#[cfg(feature = "presentation")]
 use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig};
 
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
+#[cfg(feature = "presentation")]
 use crate::math;
+#[cfg(feature = "presentation")]
 use crate::player_controls::{Action, PlayerControls};
 
 // ==================================================== the gatehouse layout
@@ -731,6 +746,9 @@ fn pickup_index_of(class_box: &GatehouseBox) -> usize {
 
 /// One frame's mapped playable input.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+// E10: the shell-snapshot input mapping is the interactive
+// half's.
+#[cfg(feature = "presentation")]
 pub struct PlayableMappedInput {
     pub intent: MoveIntent,
     /// A fresh E press this frame (edge-triggered; holding is not a
@@ -742,6 +760,7 @@ pub struct PlayableMappedInput {
 /// Maps a shell snapshot onto the playable intents. E interacts; C
 /// toggles the camera; focus loss and minimization neutralize
 /// everything (the shell's anti-stuck discipline).
+#[cfg(feature = "presentation")]
 pub fn map_playable_input(snapshot: &InputSnapshot, sprint_held: bool) -> PlayableMappedInput {
     let player = crate::player_demo::map_intent(snapshot, sprint_held);
     PlayableMappedInput {
@@ -1040,6 +1059,7 @@ impl PlayableDemo {
 
 // ==================================================== the interactive demo
 
+#[cfg(feature = "presentation")]
 /// Demo options; CLI parsing lives in the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayableOptions {
@@ -1050,6 +1070,7 @@ pub struct PlayableOptions {
     pub validation: ValidationPreference,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for PlayableOptions {
     fn default() -> Self {
         PlayableOptions {
@@ -1065,6 +1086,7 @@ impl Default for PlayableOptions {
 /// Appends an axis-aligned box as non-indexed triangle vertices (36
 /// per box), mirroring `push_box`'s face order, winding, and shading —
 /// the rectangle generalization the gatehouse's walls need.
+#[cfg(feature = "presentation")]
 fn push_rect_box(vertices: &mut Vec<SceneVertex>, min: [f32; 3], max: [f32; 3], color: [f32; 3]) {
     let shade = |multiplier: f32| {
         [
@@ -1127,6 +1149,7 @@ fn push_rect_box(vertices: &mut Vec<SceneVertex>, min: [f32; 3], max: [f32; 3], 
 /// added (the 21-box census and collide-what-you-see are untouched);
 /// its extent tucks under the perimeter walls so no face is coplanar
 /// with a wall face.
+#[cfg(feature = "presentation")]
 pub fn build_scene_vertices_into(out: &mut Vec<SceneVertex>, demo: &PlayableDemo) {
     out.clear();
     push_rect_box(
@@ -1144,6 +1167,8 @@ pub fn build_scene_vertices_into(out: &mut Vec<SceneVertex>, demo: &PlayableDemo
 /// skeleton over the gatehouse — fixed-step movement on the full raw
 /// interval, the obstructed third-person camera, E to interact, C to
 /// toggle the camera, visible feedback everywhere.
+// E10: the interactive gatehouse demo — presentation-only.
+#[cfg(feature = "presentation")]
 pub fn run_playable_demo(options: PlayableOptions) -> Result<(), String> {
     let shell_config = ShellConfig {
         title: "Sektor7 original engine — Cycle 2 C2-P1 playable world".to_string(),
@@ -1161,8 +1186,8 @@ pub fn run_playable_demo(options: PlayableOptions) -> Result<(), String> {
     // nothing the renderer would otherwise impose. The original
     // Stage-2 demonstration stays available through `--render`.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Omitted,
         depth_format: DepthFormatPreference::Auto,

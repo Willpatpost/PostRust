@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! S6-C3 automated integrated soak runner verification (Stage 6
 //! Checkpoint 3, the owner GO of 2026-10-27): the tick-indexed
 //! scenario, the strict namespaced CLI, the corrected time-debt
@@ -106,10 +114,10 @@ fn scenario_options(dir: &TestDir, scenario: SoakScenarioId, seed: Option<u64>) 
     DemoOptions {
         campaign_dir: dir.root.clone(),
         fps: 60,
-        present: engine_renderer::PresentModePreference::Auto,
+        present: engine_slice::presentation_options::PresentModePreference::Auto,
         frames: None,
         overlay: true,
-        validation: engine_renderer::ValidationPreference::Auto,
+        validation: engine_slice::presentation_options::ValidationPreference::Auto,
         headless: true,
         headless_ticks: scenario.horizon(),
         action_at: None,

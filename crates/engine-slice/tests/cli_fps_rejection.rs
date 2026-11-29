@@ -17,7 +17,12 @@ fn run_binary(args: &[&str]) -> std::process::Output {
         .expect("spawn the engine-slice binary")
 }
 
+#[cfg(feature = "presentation")]
 #[test]
+// (E10: --render is a presentation mode; the headless build
+// refuses the MODE at parse time — covered by
+// headless_surface.rs in that configuration. The default
+// configuration — where the F-09 pin lives — is unchanged.)
 fn render_rejects_fps_zero_directing_to_uncapped() {
     let output = run_binary(&["--render", "--fps", "0"]);
     assert!(
@@ -65,7 +70,10 @@ fn help_lists_demo_modes_and_exits() {
     assert!(!stdout.contains("Type 'help'"));
 }
 
+#[cfg(feature = "presentation")]
 #[test]
+// (E10: --encounter is a presentation mode; same split as the
+// render case above — the default configuration is unchanged.)
 fn encounter_rejects_invalid_hud_scale_before_opening_a_window() {
     for value in ["NaN", "0", "5"] {
         let output = run_binary(&["--encounter", "--hud-scale", value]);

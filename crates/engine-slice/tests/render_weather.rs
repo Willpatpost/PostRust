@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! THE ERA-2 PACKAGE C WEATHER GATES (stage 5 — the mission's
 //! acceptance, executed on lavapipe): the rain ink-count visual
 //! gate (rain visible in the corner capture — the ink-count

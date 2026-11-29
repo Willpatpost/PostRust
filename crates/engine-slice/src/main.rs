@@ -49,6 +49,7 @@ use std::path::PathBuf;
 
 use engine_slice::region::PresenceScenario;
 use engine_slice::session::{Outcome, Session, run_selftest};
+#[cfg(feature = "presentation")]
 use engine_slice::window_demo;
 
 /// The FPS parser shared by every graphical mode (`--render`,
@@ -81,21 +82,34 @@ fn parse_fps(value: &str) -> Result<u32, &'static str> {
     }
 }
 
-/// The present-mode parser shared by every graphical mode.
-fn parse_present(value: &str) -> Result<engine_renderer::PresentModePreference, &'static str> {
-    engine_renderer::PresentModePreference::parse(value)
+/// The present-mode parser shared by every graphical mode (E10: the
+/// preference lives in the always-compiled
+/// `engine_slice::presentation_options` mirror — the acceptance map
+/// and the Debug formatting are the renderer's own, so the refusal
+/// messages and the resolved-settings prints are byte-identical in
+/// every configuration; the renderer's enum is only ever touched at
+/// renderer construction, behind the presentation feature).
+fn parse_present(
+    value: &str,
+) -> Result<engine_slice::presentation_options::PresentModePreference, &'static str> {
+    engine_slice::presentation_options::PresentModePreference::parse(value)
         .ok_or("--present requires auto, fifo, mailbox or immediate")
 }
 
-/// The validation parser shared by every graphical mode.
-fn parse_validation(value: &str) -> Result<engine_renderer::ValidationPreference, &'static str> {
-    engine_renderer::ValidationPreference::parse(value)
+/// The validation parser shared by every graphical mode (the same
+/// E10 mirror as [`parse_present`]).
+fn parse_validation(
+    value: &str,
+) -> Result<engine_slice::presentation_options::ValidationPreference, &'static str> {
+    engine_slice::presentation_options::ValidationPreference::parse(value)
         .ok_or("--validation requires auto, on or off")
 }
 
-/// The finite-duration parser (corner's `--day-night` contract):
+/// The finite-duration parser (corner's `--day-night` contract) —
+/// (E10: corner is presentation-only, so its parser travels with it):
 /// a positive finite number of seconds, refused loudly — never a
 /// silent clamp, never a NaN/`inf` acceptance.
+#[cfg(feature = "presentation")]
 fn parse_positive_seconds(flag: &str, value: &str) -> Result<f32, String> {
     let period = value
         .parse::<f32>()
@@ -262,11 +276,21 @@ enum Benchmark {
     EntityScale,
     Locomotion,
     Behavior,
+    // E10: the ripple-visibility diagnostic reads the rain layer's
+    // renderer-facing state (the corner weather module) — gated with
+    // the presentation surface it measures.
+    #[cfg(feature = "presentation")]
     RippleVisibility,
     SustainedLoad,
     FullMatrix,
     CapacityEnvelope,
+    // E10: the two render-path benchmark suites (the per-frame
+    // derived-render CPU benchmark and the graphical encounter
+    // benchmark) measure renderer-side work — they live behind the
+    // presentation feature with the routes they drive.
+    #[cfg(feature = "presentation")]
     Render,
+    #[cfg(feature = "presentation")]
     Encounter,
 }
 
@@ -287,21 +311,25 @@ struct DemoPersistArgs {
     options: engine_slice::persist_demo::DemoOptions,
 }
 
-/// `--scene` — the garage route's typed options.
+/// `--scene` — the garage route's typed options (E10: the route is
+/// presentation-only; the headless build refuses the mode at parse
+/// time with the feature message).
+#[cfg(feature = "presentation")]
 struct SceneArgs {
     wet: bool,
     frames: Option<u64>,
-    present: engine_renderer::PresentModePreference,
-    validation: engine_renderer::ValidationPreference,
+    present: engine_slice::presentation_options::PresentModePreference,
+    validation: engine_slice::presentation_options::ValidationPreference,
 }
 
 /// `--corner` — the full lit city route's typed options (the
-/// `corner_demo::run` parameter set).
+/// `corner_demo::run` parameter set). (E10: presentation-only.)
+#[cfg(feature = "presentation")]
 struct CornerArgs {
     night: bool,
     fps: u32,
-    present: engine_renderer::PresentModePreference,
-    validation: engine_renderer::ValidationPreference,
+    present: engine_slice::presentation_options::PresentModePreference,
+    validation: engine_slice::presentation_options::ValidationPreference,
     populated: bool,
     proxy_reference: bool,
     proxy_instanced: bool,
@@ -318,7 +346,10 @@ struct CornerArgs {
     audio: bool,
 }
 
-/// `--encounter` — the courtyard demo's typed options.
+/// `--encounter` — the courtyard demo's typed options (E10: the
+/// INTERACTIVE courtyard is presentation-only; the deterministic
+/// headless scenarios stay always-compiled).
+#[cfg(feature = "presentation")]
 struct EncounterArgs {
     options: engine_slice::encounter_demo::EncounterOptions,
     hud_scale: f32,
@@ -337,31 +368,61 @@ enum Command {
     },
     Sim(SimArgs),
     DemoPersist(Box<DemoPersistArgs>),
+    // E10: the interactive/window modes — the payloads are
+    // presentation-typed options, so the variants exist only under
+    // the default-on `presentation` feature; a headless build
+    // recognizes every mode keyword below and refuses it at parse
+    // time with the feature message instead.
+    #[cfg(feature = "presentation")]
     Scene(SceneArgs),
+    #[cfg(feature = "presentation")]
     Corner(Box<CornerArgs>),
+    #[cfg(feature = "presentation")]
     Render(engine_slice::render_demo::RenderOptions),
+    #[cfg(feature = "presentation")]
     Player(engine_slice::player_demo::PlayerOptions),
     PlayerHeadless {
         ticks: u64,
         script: engine_slice::player_demo::HeadlessScript,
     },
+    #[cfg(feature = "presentation")]
     Playable(engine_slice::playable_demo::PlayableOptions),
     PlayableHeadless,
+    #[cfg(feature = "presentation")]
     Encounter(EncounterArgs),
     EncounterHeadless,
     EncounterFailureHeadless,
     EncounterWaveHeadless,
     EncounterWaveFailureHeadless,
+    #[cfg(feature = "presentation")]
     Combat(engine_slice::combat_demo::CombatOptions),
     CombatHeadless,
     CombatFailureHeadless,
+    #[cfg(feature = "presentation")]
     Window {
         dummy: bool,
     },
+    #[cfg(feature = "presentation")]
     Soak {
         seconds: u64,
         real: bool,
     },
+}
+
+/// The headless build's presentation-mode refusal (E10): the mode
+/// keyword is still RECOGNIZED (a typo'd flag stays a loud unknown-
+/// option refusal, never a fall-through to the stdin prompt), but
+/// the route itself is compile-time absent — the message names the
+/// feature and the modes that REMAIN available, instead of the
+/// SDL/Vulkan environment error a linked-but-headless machine would
+/// otherwise produce.
+#[cfg(not(feature = "presentation"))]
+fn presentation_refusal(mode: &str) -> String {
+    format!(
+        "the {mode} mode requires the `presentation` feature (this engine-slice build is \
+         headless: simulation, persistence, replay, and selftest modes remain available; \
+         rebuild with the presentation feature for the window/renderer modes)"
+    )
 }
 
 /// The option-less commands (selftests, benchmark suites, scripted
@@ -463,22 +524,37 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--benchmark-behavior" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::Behavior))
         }
+        #[cfg(feature = "presentation")]
         "--benchmark-ripple-visibility" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::RippleVisibility))
         }
+        #[cfg(not(feature = "presentation"))]
+        "--benchmark-ripple-visibility" => Err(presentation_refusal(mode)),
         "--benchmark-sustained-load" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::SustainedLoad))
         }
+        #[cfg(feature = "presentation")]
         "--benchmark-render" => no_option_mode(mode, args, Command::Benchmark(Benchmark::Render)),
+        #[cfg(not(feature = "presentation"))]
+        "--benchmark-render" => Err(presentation_refusal(mode)),
+        #[cfg(feature = "presentation")]
         "--benchmark-encounter" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::Encounter))
         }
+        #[cfg(not(feature = "presentation"))]
+        "--benchmark-encounter" => Err(presentation_refusal(mode)),
         "--sustained-load-full-matrix" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::FullMatrix))
         }
         "--sustained-load-capacity-envelope" => {
             no_option_mode(mode, args, Command::Benchmark(Benchmark::CapacityEnvelope))
         }
+        // E10: the presentation-only modes parse their full typed
+        // options under the default-on feature (the byte-identical
+        // X5 contract); a headless build refuses the mode at parse
+        // time — before any option, store, or window is touched.
+        // The *-headless siblings below stay unconditional: they are
+        // the deterministic, GPU-free twins.
         "--playable-headless" => no_option_mode(mode, args, Command::PlayableHeadless),
         "--encounter-headless" => no_option_mode(mode, args, Command::EncounterHeadless),
         "--encounter-failure-headless" => {
@@ -495,16 +571,43 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--demo-persist" => {
             parse_demo_persist(argv, args).map(|demo| Command::DemoPersist(Box::new(demo)))
         }
+        #[cfg(feature = "presentation")]
         "--scene" => parse_scene(args).map(Command::Scene),
+        #[cfg(not(feature = "presentation"))]
+        "--scene" => Err(presentation_refusal(mode)),
+        #[cfg(feature = "presentation")]
         "--corner" => parse_corner(args).map(|corner| Command::Corner(Box::new(corner))),
+        #[cfg(not(feature = "presentation"))]
+        "--corner" => Err(presentation_refusal(mode)),
+        #[cfg(feature = "presentation")]
         "--render" => parse_render(args).map(Command::Render),
+        #[cfg(not(feature = "presentation"))]
+        "--render" => Err(presentation_refusal(mode)),
+        #[cfg(feature = "presentation")]
         "--player" => parse_player(args).map(Command::Player),
+        #[cfg(not(feature = "presentation"))]
+        "--player" => Err(presentation_refusal(mode)),
         "--player-headless" => parse_player_headless(args),
+        #[cfg(feature = "presentation")]
         "--playable" => parse_playable(args).map(Command::Playable),
+        #[cfg(not(feature = "presentation"))]
+        "--playable" => Err(presentation_refusal(mode)),
+        #[cfg(feature = "presentation")]
         "--encounter" => parse_encounter(args).map(Command::Encounter),
+        #[cfg(not(feature = "presentation"))]
+        "--encounter" => Err(presentation_refusal(mode)),
+        #[cfg(feature = "presentation")]
         "--combat" => parse_combat(args).map(Command::Combat),
+        #[cfg(not(feature = "presentation"))]
+        "--combat" => Err(presentation_refusal(mode)),
+        #[cfg(feature = "presentation")]
         "--window" => parse_window(args),
+        #[cfg(not(feature = "presentation"))]
+        "--window" => Err(presentation_refusal(mode)),
+        #[cfg(feature = "presentation")]
         "--soak" => parse_soak(args),
+        #[cfg(not(feature = "presentation"))]
+        "--soak" => Err(presentation_refusal(mode)),
         _ => unreachable!("mode_keyword returned a keyword without a parser arm"),
     }
 }
@@ -593,10 +696,13 @@ fn parse_demo_persist(argv: &[String], args: &[String]) -> Result<DemoPersistArg
     let mut options = engine_slice::persist_demo::DemoOptions {
         campaign_dir: PathBuf::from(dir),
         fps: 60,
-        present: engine_renderer::PresentModePreference::Auto,
+        // E10: the always-compiled preference mirror — the campaign
+        // options parse identically in every configuration; only the
+        // GRAPHICAL dispatch below requires the presentation feature.
+        present: engine_slice::presentation_options::PresentModePreference::Auto,
         frames: None,
         overlay: true,
-        validation: engine_renderer::ValidationPreference::Auto,
+        validation: engine_slice::presentation_options::ValidationPreference::Auto,
         headless: false,
         headless_ticks: 600,
         action_at: None,
@@ -704,11 +810,12 @@ fn parse_demo_persist(argv: &[String], args: &[String]) -> Result<DemoPersistArg
 /// `--scene` — the P4 second scene's garage route (the design's §7):
 /// its own small flag set and the shared graphics parsers, with the
 /// corner-precedent strictness it already carried.
+#[cfg(feature = "presentation")]
 fn parse_scene(args: &[String]) -> Result<SceneArgs, String> {
     let mut wet = false;
     let mut frames: Option<u64> = None;
-    let mut present = engine_renderer::PresentModePreference::Auto;
-    let mut validation = engine_renderer::ValidationPreference::Auto;
+    let mut present = engine_slice::presentation_options::PresentModePreference::Auto;
+    let mut validation = engine_slice::presentation_options::ValidationPreference::Auto;
     let mut tokens = Tokens::new(args);
     while let Some(token) = tokens.next_token() {
         match token {
@@ -755,12 +862,13 @@ fn parse_scene(args: &[String]) -> Result<SceneArgs, String> {
 /// parser (unknown options refused, values validated, relational
 /// rules enforced), preserved message-for-message and now sharing
 /// the typed parsers with every other mode.
+#[cfg(feature = "presentation")]
 fn parse_corner(args: &[String]) -> Result<CornerArgs, String> {
     let mut corner = CornerArgs {
         night: false,
         fps: 60,
-        present: engine_renderer::PresentModePreference::Auto,
-        validation: engine_renderer::ValidationPreference::Auto,
+        present: engine_slice::presentation_options::PresentModePreference::Auto,
+        validation: engine_slice::presentation_options::ValidationPreference::Auto,
         populated: false,
         proxy_reference: false,
         proxy_instanced: false,
@@ -930,6 +1038,7 @@ fn parse_corner(args: &[String]) -> Result<CornerArgs, String> {
 /// cascade silently skipped malformed or missing values, retaining
 /// the defaults; every flag is now validated, unknown options
 /// refused).
+#[cfg(feature = "presentation")]
 fn parse_render(args: &[String]) -> Result<engine_slice::render_demo::RenderOptions, String> {
     let mut options = engine_slice::render_demo::RenderOptions::default();
     let mut tokens = Tokens::new(args);
@@ -973,21 +1082,25 @@ fn parse_render(args: &[String]) -> Result<engine_slice::render_demo::RenderOpti
 /// The shared graphics-option set (`--player`, `--playable`,
 /// `--combat`, `--encounter`): one parser over the same validated
 /// flags, so a typo is refused identically in every graphical mode.
+/// (E10: the shared graphical-option set belongs to the interactive
+/// modes — presentation-only.)
+#[cfg(feature = "presentation")]
 struct GraphicsOptions {
     fps: u32,
     frames: Option<u64>,
     overlay: bool,
-    present: engine_renderer::PresentModePreference,
-    validation: engine_renderer::ValidationPreference,
+    present: engine_slice::presentation_options::PresentModePreference,
+    validation: engine_slice::presentation_options::ValidationPreference,
 }
 
+#[cfg(feature = "presentation")]
 fn parse_graphics_options(mode: &str, args: &[String]) -> Result<GraphicsOptions, String> {
     let mut graphics = GraphicsOptions {
         fps: 60,
         frames: None,
         overlay: true,
-        present: engine_renderer::PresentModePreference::Auto,
-        validation: engine_renderer::ValidationPreference::Auto,
+        present: engine_slice::presentation_options::PresentModePreference::Auto,
+        validation: engine_slice::presentation_options::ValidationPreference::Auto,
     };
     let mut tokens = Tokens::new(args);
     while let Some(token) = tokens.next_token() {
@@ -1019,6 +1132,7 @@ fn parse_graphics_options(mode: &str, args: &[String]) -> Result<GraphicsOptions
 /// `--player` — [cycle1-P3] the player movement/collision prototype
 /// demo (the render loop with the free-flight camera replaced by the
 /// fixed-step player).
+#[cfg(feature = "presentation")]
 fn parse_player(args: &[String]) -> Result<engine_slice::player_demo::PlayerOptions, String> {
     let graphics = parse_graphics_options("--player", args)?;
     Ok(engine_slice::player_demo::PlayerOptions {
@@ -1033,6 +1147,7 @@ fn parse_player(args: &[String]) -> Result<engine_slice::player_demo::PlayerOpti
 /// `--playable` — [cycle2-P1] the playable-world interaction loop
 /// (the gatehouse): movement + camera + interactions + visible
 /// feedback, demonstrated together.
+#[cfg(feature = "presentation")]
 fn parse_playable(args: &[String]) -> Result<engine_slice::playable_demo::PlayableOptions, String> {
     let graphics = parse_graphics_options("--playable", args)?;
     Ok(engine_slice::playable_demo::PlayableOptions {
@@ -1047,6 +1162,7 @@ fn parse_playable(args: &[String]) -> Result<engine_slice::playable_demo::Playab
 /// `--combat` — [cycle3-P6] the integrated playable combat encounter
 /// (the arena): movement + camera + fire + the adversary + visible
 /// feedback, demonstrated together.
+#[cfg(feature = "presentation")]
 fn parse_combat(args: &[String]) -> Result<engine_slice::combat_demo::CombatOptions, String> {
     let graphics = parse_graphics_options("--combat", args)?;
     Ok(engine_slice::combat_demo::CombatOptions {
@@ -1062,6 +1178,7 @@ fn parse_combat(args: &[String]) -> Result<engine_slice::combat_demo::CombatOpti
 /// crossfire courtyard): the lifecycle-gated multi-mechanism
 /// scenario, with the HUD scale multiplier (already strict pre-E11:
 /// NaN and out-of-bounds values are refused before a window opens).
+#[cfg(feature = "presentation")]
 fn parse_encounter(args: &[String]) -> Result<EncounterArgs, String> {
     let mut options = engine_slice::encounter_demo::EncounterOptions::default();
     let mut hud_scale = 1.0;
@@ -1130,6 +1247,7 @@ fn parse_player_headless(args: &[String]) -> Result<Command, String> {
 
 /// `--window` — the Stage 1 SDL3 shell mode (`--dummy` selects the
 /// headless smoke: 180 frames, ~3 s at the 60 fps target).
+#[cfg(feature = "presentation")]
 fn parse_window(args: &[String]) -> Result<Command, String> {
     let mut dummy = false;
     let mut tokens = Tokens::new(args);
@@ -1147,6 +1265,7 @@ fn parse_window(args: &[String]) -> Result<Command, String> {
 /// unwrapped a malformed duration to the 60-second default (and a
 /// missing one); the duration is now validated, with the documented
 /// 1..=3600 clamp kept.
+#[cfg(feature = "presentation")]
 fn parse_soak(args: &[String]) -> Result<Command, String> {
     let mut seconds: Option<u64> = None;
     let mut real = false;
@@ -1310,6 +1429,17 @@ fn main() {
     match command {
         Command::Help => {
             println!("{HELP}");
+            // E10: the headless build's own note — appended after the
+            // shared text, so the default configuration's help output
+            // stays byte-identical.
+            #[cfg(not(feature = "presentation"))]
+            println!(
+                "This build is HEADLESS (built without the presentation feature): the \
+                 window, render, corner, scene, player, playable, combat, encounter, \
+                 soak, and render-benchmark modes are compile-time absent; the \
+                 simulation, persistence, replay, and selftest modes above remain \
+                 available."
+            );
         }
         Command::Stdin => {
             println!(
@@ -1405,6 +1535,7 @@ fn main() {
             // never CI thresholds).
             engine_slice::behavior_measurement::run_behavior_measurements();
         }
+        #[cfg(feature = "presentation")]
         Command::Benchmark(Benchmark::RippleVisibility) => {
             // The sign-off review's pre-puddle diagnostic: the
             // matched density A/B (the shipped 320:1 admission vs
@@ -1437,6 +1568,7 @@ fn main() {
             // profile).
             engine_slice::sustained_load::run_capacity_envelope();
         }
+        #[cfg(feature = "presentation")]
         Command::Benchmark(Benchmark::Render) => {
             // The 2026-11-12 quality audit's F-02/F-05 render-path
             // CPU benchmark — the per-frame derived-render costs in
@@ -1445,6 +1577,7 @@ fn main() {
             // authoritative GPU benchmark).
             engine_slice::render_benchmark::run();
         }
+        #[cfg(feature = "presentation")]
         Command::Benchmark(Benchmark::Encounter) => {
             if let Err(error) = engine_slice::encounter_benchmark::run() {
                 eprintln!("error: {error}");
@@ -1541,11 +1674,31 @@ fn main() {
                         std::process::exit(1);
                     }
                 }
-            } else if let Err(message) = engine_slice::persist_demo::run_persist_demo(options) {
-                eprintln!("error: {message}");
-                std::process::exit(1);
+            } else {
+                // E10: the GRAPHICAL campaign (the render loop, the
+                // wall-clock integrated soak) is presentation-only;
+                // the headless build refuses it here — after the
+                // resolved-settings print, before any store or
+                // window is touched.
+                #[cfg(feature = "presentation")]
+                {
+                    if let Err(message) = engine_slice::persist_demo::run_persist_demo(options) {
+                        eprintln!("error: {message}");
+                        std::process::exit(1);
+                    }
+                }
+                #[cfg(not(feature = "presentation"))]
+                {
+                    eprintln!(
+                        "error: the graphical campaign requires the `presentation` feature \
+                         (this engine-slice build is headless; run \
+                         --demo-persist <dir> --headless for the headless campaign lifecycle)"
+                    );
+                    std::process::exit(1);
+                }
             }
         }
+        #[cfg(feature = "presentation")]
         Command::Scene(scene) => {
             // THE P4 SECOND SCENE'S CLI ROUTE (the design's §7, open
             // question 1's shape): the garage route with its own
@@ -1554,19 +1707,20 @@ fn main() {
             if let Err(e) = engine_slice::garage_demo::run(
                 scene.frames,
                 scene.wet,
-                scene.present,
-                scene.validation,
+                scene.present.to_renderer(),
+                scene.validation.to_renderer(),
             ) {
                 eprintln!("error: {e}");
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "presentation")]
         Command::Corner(corner) => {
             if let Err(e) = engine_slice::corner_demo::run(
                 corner.night,
                 corner.fps,
-                corner.present,
-                corner.validation,
+                corner.present.to_renderer(),
+                corner.validation.to_renderer(),
                 corner.populated,
                 corner.proxy_reference,
                 corner.proxy_instanced,
@@ -1589,6 +1743,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "presentation")]
         Command::Render(options) => {
             if let Err(message) = engine_slice::render_demo::run_render_demo(options) {
                 eprintln!("error: {message}");
@@ -1601,6 +1756,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "presentation")]
         Command::Player(options) => {
             if let Err(message) = engine_slice::player_demo::run_player_demo(options) {
                 eprintln!("error: {message}");
@@ -1622,6 +1778,7 @@ fn main() {
                 engine_slice::player_demo::run_player_headless(ticks, script)
             );
         }
+        #[cfg(feature = "presentation")]
         Command::Playable(options) => {
             if let Err(message) = engine_slice::playable_demo::run_playable_demo(options) {
                 eprintln!("error: {message}");
@@ -1641,6 +1798,7 @@ fn main() {
             // window).
             println!("{}", engine_slice::playable_demo::run_playable_headless());
         }
+        #[cfg(feature = "presentation")]
         Command::Encounter(encounter) => {
             // [cycle4-D] The integrated encounter (the crossfire
             // courtyard): the Cycle-4 capability-D demonstration —
@@ -1694,6 +1852,7 @@ fn main() {
                 engine_slice::encounter_demo::run_encounter_wave_failure_headless()
             );
         }
+        #[cfg(feature = "presentation")]
         Command::Combat(options) => {
             // [cycle3-P6] The integrated playable combat encounter
             // (the arena): movement + camera + fire + the adversary
@@ -1723,6 +1882,7 @@ fn main() {
                 engine_slice::combat_demo::run_combat_failure_headless()
             );
         }
+        #[cfg(feature = "presentation")]
         Command::Window { dummy } => {
             // Headless smoke: 180 frames (~3 s at the 60 fps target).
             let frame_limit = if dummy { Some(180) } else { None };
@@ -1737,6 +1897,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(feature = "presentation")]
         Command::Soak { seconds, real } => {
             if let Err(message) = window_demo::run_soak(seconds, real) {
                 eprintln!("error: {message}");
@@ -1836,6 +1997,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "presentation")]
     fn player_options_defaults_match_the_demo_contract() {
         let options = engine_slice::player_demo::PlayerOptions::default();
         assert_eq!(options.fps, 60);
@@ -1843,11 +2005,11 @@ mod tests {
         assert!(options.overlay);
         assert_eq!(
             options.present,
-            engine_renderer::PresentModePreference::Auto
+            engine_slice::presentation_options::PresentModePreference::Auto
         );
         assert_eq!(
             options.validation,
-            engine_renderer::ValidationPreference::Auto
+            engine_slice::presentation_options::ValidationPreference::Auto
         );
     }
 
@@ -2023,7 +2185,7 @@ mod tests {
                 assert!(demo.options.evidence.is_some());
                 assert_eq!(
                     demo.options.validation,
-                    engine_renderer::ValidationPreference::On
+                    engine_slice::presentation_options::ValidationPreference::On
                 );
             }
             _ => panic!("the graphical soak form must parse"),
@@ -2031,6 +2193,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "presentation")]
     fn corner_relational_and_unknown_option_rules_preserved() {
         // Corner's pre-E11 strictness, message for message (the
         // relational rules fire before the weather value check).
@@ -2065,6 +2228,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "presentation")]
     fn shared_graphics_parsers_validate_every_mode() {
         // One parser, the same refusals in every graphical mode (the
         // old cascade silently kept the defaults here).
@@ -2100,6 +2264,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "presentation")]
     fn soak_and_perf_sweep_value_contracts() {
         // The soak duration: malformed text refused (the old parser
         // silently unwrapped to 60), the 1..=3600 clamp kept.

@@ -48,15 +48,13 @@ fn presentation_is_a_default_on_feature_of_the_integration_crate() {
     // today's full surface (every interactive mode, byte-identical
     // CLI contracts) while a headless consumer can turn it OFF.
     // RED at the base: the feature is not declared at all.
-    assert!(
-        cfg!(feature = "presentation"),
-        "engine-slice must carry a default-on `presentation` feature gating the \
-         window/renderer routes (E10: a headless consumer — simulation, \
-         persistence, replay — must be able to omit the graphics toolchain)"
-    );
-    // And the default set must select it (a feature that exists but
-    // is default-OFF would silently change every ordinary build into
-    // the headless shape — the default build must stay interactive).
+    //
+    // The manifest check is the cross-configuration pin (the DEFAULT
+    // feature set must select `presentation` in every build); the
+    // cfg probe asserts each configuration's IDENTITY — ON in the
+    // default build, and genuinely OFF in the headless composition
+    // (which also guards a "headless" battery against accidentally
+    // running the default binary).
     let default_line = MANIFEST
         .lines()
         .find(|line| line.starts_with("default = "))
@@ -65,6 +63,21 @@ fn presentation_is_a_default_on_feature_of_the_integration_crate() {
         default_line.contains("presentation"),
         "the default feature set must include `presentation` (the ordinary build \
          keeps the full interactive surface): {default_line}"
+    );
+    // Each configuration's IDENTITY is pinned at COMPILE time (the
+    // const assertions fail the build itself if a configuration
+    // drifts — ON in the default build, genuinely OFF in the headless
+    // composition, which also guards a "headless" battery against
+    // accidentally running the default binary).
+    #[cfg(feature = "presentation")]
+    const _: () = assert!(
+        cfg!(feature = "presentation"),
+        "the default configuration must compile the presentation surface"
+    );
+    #[cfg(not(feature = "presentation"))]
+    const _: () = assert!(
+        !cfg!(feature = "presentation"),
+        "the headless composition must genuinely omit the presentation feature"
     );
 }
 

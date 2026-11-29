@@ -71,7 +71,11 @@
 //! dead-ahead discipline): the player trace stays libm-free and
 //! cross-platform bit-stable under `engine-core/player-trace/1`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// E10: the interactive loop's wall-clock anchors (the headless
+// scripts pace on the tick counter, never the wall clock).
+#[cfg(feature = "presentation")]
+use std::time::Instant;
 
 use engine_core::adversary::{AdversaryConfig, AdversaryState, AdversaryWorld};
 use engine_core::{
@@ -79,20 +83,34 @@ use engine_core::{
     HitResolution, MissKind, MoveIntent, PlayerDriver, PlayerState, Spine, StaticCollider, Tick,
     camera_pose_obstructed, health_full, look_direction, player_box,
 };
+// E10: the interactive arena's presentation imports — the two
+// deterministic HEADLESS scenarios below (winnable, failure) share
+// the arena, the config, the state, and the evidence, never the
+// renderer, the shell, or the audio cues.
+#[cfg(feature = "presentation")]
 use engine_renderer::scene::SceneVertex;
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+// E10: the option fields carry the always-compiled preference
+// mirror (the fields themselves are presentation-gated with the
+// interactive half).
+#[cfg(feature = "presentation")]
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
+#[cfg(feature = "presentation")]
 use engine_shell::{
     Audio, AudioStatus, Cue, DriverPreference, InputSnapshot, Keycode, MouseButton, ShellApp,
     ShellConfig,
 };
 
 use crate::combat_adoption::FireRoster;
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
+#[cfg(feature = "presentation")]
 use crate::math;
-use crate::playable_demo::{map_playable_input, playable_player_config};
+#[cfg(feature = "presentation")]
+use crate::playable_demo::map_playable_input;
+use crate::playable_demo::playable_player_config;
+#[cfg(feature = "presentation")]
 use crate::player_controls::{Action, PlayerControls};
 
 // ==================================================== the arena layout
@@ -1269,6 +1287,9 @@ fn ray_box_entry(
 /// look, camera toggle — the SAME mapping, so the corrected mouse
 /// controls hold) plus the fire edge.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+// E10: the shell-snapshot input mapping is the interactive
+// half's.
+#[cfg(feature = "presentation")]
 pub struct CombatMappedInput {
     pub intent: MoveIntent,
     /// A fresh left-mouse press this frame (edge-triggered; holding
@@ -1280,6 +1301,7 @@ pub struct CombatMappedInput {
 /// Maps a shell snapshot onto the combat intents: the playable
 /// mapping verbatim (WASD, Space, Shift, mouse look, C camera, the
 /// focus-loss neutralization) plus left-mouse fire.
+#[cfg(feature = "presentation")]
 pub fn map_combat_input(snapshot: &InputSnapshot, sprint_held: bool) -> CombatMappedInput {
     let playable = map_playable_input(snapshot, sprint_held);
     let neutral = snapshot.focus_lost || snapshot.minimized;
@@ -1528,6 +1550,7 @@ fn encounter_evidence(demo: &CombatDemo, scenario: &str, done_tick: u64) -> Stri
 /// Demo options; CLI parsing lives in the binary (the playable
 /// pattern).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "presentation")]
 pub struct CombatOptions {
     pub fps: u32,
     pub present: PresentModePreference,
@@ -1536,6 +1559,7 @@ pub struct CombatOptions {
     pub validation: ValidationPreference,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for CombatOptions {
     fn default() -> Self {
         CombatOptions {
@@ -1591,6 +1615,7 @@ pub fn overlay_ascii(line: &str) -> String {
 /// change event plays `Cue::WeaponSwitch`; a per-adversary defeat
 /// event (the multi-adversary partial-victory line, distinct from
 /// the encounter's terminal) plays `Cue::AdversaryDefeated`.
+#[cfg(feature = "presentation")]
 fn play_cues_for(audio: &mut Audio, line: &str) {
     if line.starts_with("fire refused") {
         return;
@@ -1622,6 +1647,7 @@ fn play_cues_for(audio: &mut Audio, line: &str) {
 /// Appends an axis-aligned box as non-indexed triangle vertices (the
 /// playable demo's rectangle generalization — same face order,
 /// winding, and shading).
+#[cfg(feature = "presentation")]
 fn push_rect_box(vertices: &mut Vec<SceneVertex>, min: [f32; 3], max: [f32; 3], color: [f32; 3]) {
     let shade = |multiplier: f32| {
         [
@@ -1681,6 +1707,8 @@ fn push_rect_box(vertices: &mut Vec<SceneVertex>, min: [f32; 3], max: [f32; 3], 
 /// everywhere, and SEAT C's audio cues wired at the event
 /// observation points (the encounter remains fully playable silent —
 /// gameplay never gates on audio).
+// E10: the interactive arena demo — presentation-only.
+#[cfg(feature = "presentation")]
 pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
     let shell_config = ShellConfig {
         title: "Sektor7 original engine — Cycle 3 P6 combat encounter".to_string(),
@@ -1700,8 +1728,8 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
     let mut event_cursor: usize = 0;
 
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         // The composition fix at integration: D's scene separation added
         // this field after F's branch diverged — the combat demo is a game

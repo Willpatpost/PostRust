@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! The Cycle-4 capability-D encounter regressions: the lifecycle
 //! guarantees (the Cycle-3.1 invariants hold in the integrated
 //! encounter), the ratified EVENT-TIMESTAMPS contract's conformance

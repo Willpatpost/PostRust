@@ -19,8 +19,24 @@ build = "build.rs"
 # the recovery, the worker spawn) fails visibly with the typed
 # MediumError::SqliteNotBuilt refusal naming the missing feature —
 # NEVER a silent local downgrade.
-default = ["sqlite"]
+default = ["sqlite", "presentation"]
 sqlite = ["engine-persist/sqlite"]
+# E10 (the project-review headless-consumer finding, layered on the
+# same owner-approved independent-provider shape): the window and
+# renderer routes — every SDL shell mode, the Vulkan render demos,
+# and the interactive halves of the mixed demos — live behind a
+# DEFAULT-ON `presentation` feature that OWNS the crate's two
+# graphics dependency edges (engine-renderer and engine-shell are
+# OPTIONAL below: they resolve only through this feature). The
+# ordinary build is UNCHANGED (default = sqlite + presentation —
+# the full interactive surface, byte-identical CLI contracts); the
+# HEADLESS composition is `--no-default-features --features sqlite`
+# (simulation, persistence, replay — no SDL/CMake/Vulkan toolchain,
+# no naga shader build; see DECISION-E10-headless-presentation.md).
+# A `--no-default-features` build is BOTH local-only AND headless:
+# the store-selection refusal and the presentation refusal are
+# separate typed errors, each naming its own missing feature.
+presentation = ["dep:engine-renderer", "dep:engine-shell"]
 # Test-only (the T2-B isolation corrective, extended by the RMD-03
 # corrective to forward into engine-persist): the crossing's
 # process-death crash-test seams — compile-time EXCLUDED from every
@@ -49,8 +65,14 @@ engine-core = { path = "../engine-core" }
 # saving is real at the integration tier, not just the library
 # tier).
 engine-persist = { path = "../engine-persist", default-features = false }
-engine-renderer = { path = "../engine-renderer" }
-engine-shell = { path = "../engine-shell" }
+# E10: the two graphics dependencies are OPTIONAL — they resolve
+# only through the default-on `presentation` feature above, so the
+# headless composition (`--no-default-features --features sqlite`)
+# compiles neither SDL nor the renderer's naga shader build. The
+# DEFAULT configuration resolves exactly today's feature set (both
+# crates present, full interactive surface).
+engine-renderer = { path = "../engine-renderer", optional = true }
+engine-shell = { path = "../engine-shell", optional = true }
 
 [dev-dependencies]
 # Test-only: direct row access for the S6-C4 worker-backed SQLite
