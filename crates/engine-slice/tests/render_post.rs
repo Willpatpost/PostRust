@@ -160,6 +160,21 @@ fn quantized(color: [f32; 3]) -> [u8; 3] {
     color.map(|c| (255. * c.clamp(0., 1.)).round() as u8)
 }
 
+/// (D-G5-3, the ratified intended delta surfacing on the first
+/// automated lavapipe run — CI runs 46293900492's Post gates) The
+/// composed path's presentation encode: post.wgsl's final store
+/// applies the linear→sRGB transfer (`presentation_encode` in the
+/// shader, which cites `textures.rs::srgb_encode_unit` as THE CPU
+/// reference), so the battery's post-path oracles mirror the same
+/// encode here. The plain sky path (`tonemap_rgb` sites) is
+/// untouched — D-G5-3's own scope. The observed delta verifies the
+/// arithmetic exactly: the pre-encode expectation [217, 224, 231]
+/// presents as [238, 241, 244] — each channel the OETF of the old
+/// value (12.92x | 1.055·x^{1/2.4}−0.055).
+fn presentation_encoded(color: [f32; 3]) -> [f32; 3] {
+    color.map(engine_renderer::textures::srgb_encode_unit)
+}
+
 /// The documented tolerance: the chain is textureLoad-exact and the
 /// composite's scene fetch is a 1:1 bilinear at pixel centers (a
 /// pure texel read), so the remaining error budgets are the f16
@@ -326,7 +341,7 @@ fn post_pixels_match_post_rs_and_the_disc_blooms() {
     let oracle = |x: u32, y: u32| -> [u8; 4] {
         let hdr_texel = hdr[(y * size.0 + x) as usize];
         let bloom = bloom_at_pixel(&mip, size, (x, y));
-        let presented = quantized(post_pixel(hdr_texel, bloom));
+        let presented = quantized(presentation_encoded(post_pixel(hdr_texel, bloom)));
         [presented[0], presented[1], presented[2], 255]
     };
 
@@ -863,7 +878,7 @@ fn post_discriminator_asymmetric_disc_and_bloom_lift() {
     let oracle = |x: u32, y: u32| -> [u8; 4] {
         let hdr_texel = hdr[(y * size.0 + x) as usize];
         let bloom = bloom_at_pixel(&mip, size, (x, y));
-        let presented = quantized(post_pixel(hdr_texel, bloom));
+        let presented = quantized(presentation_encoded(post_pixel(hdr_texel, bloom)));
         [presented[0], presented[1], presented[2], 255]
     };
 
@@ -1259,7 +1274,7 @@ fn post_edge_cases_tiny_extents_and_ambient_feed() {
         let oracle = |x: u32, y: u32| -> [u8; 4] {
             let hdr_texel = hdr[(y * size.0 + x) as usize];
             let bloom = bloom_at_pixel(&mip, size, (x, y));
-            let presented = quantized(post_pixel(hdr_texel, bloom));
+            let presented = quantized(presentation_encoded(post_pixel(hdr_texel, bloom)));
             [presented[0], presented[1], presented[2], 255]
         };
 
@@ -1366,7 +1381,7 @@ fn post_edge_cases_tiny_extents_and_ambient_feed() {
         let hdr = vec![ambient; (size.0 * size.1) as usize];
         let mip = bloom_mip_from_hdr(&hdr, size);
         let bloom = bloom_at_pixel(&mip, size, (size.0 / 2, size.1 / 2));
-        let presented = quantized(post_pixel(ambient, bloom));
+        let presented = quantized(presentation_encoded(post_pixel(ambient, bloom)));
         [presented[0], presented[1], presented[2], 255]
     };
 
@@ -1522,7 +1537,10 @@ fn depth_fallbacks_and_the_post_lifecycle() {
         for y in 0..size.1 {
             for x in 0..size.0 {
                 let bloom = bloom_at_pixel(&mip, size, (x, y));
-                let presented = quantized(post_pixel(hdr[(y * size.0 + x) as usize], bloom));
+                let presented = quantized(presentation_encoded(post_pixel(
+                    hdr[(y * size.0 + x) as usize],
+                    bloom,
+                )));
                 image.push([presented[0], presented[1], presented[2], 255]);
             }
         }
@@ -3803,7 +3821,7 @@ fn check_torso_wall_through_the_chain(
         for x in 8..size.0 - 8 {
             let hdr_texel = hdr[(y * size.0 + x) as usize];
             let bloom = bloom_at_pixel(&mip, size, (x, y));
-            let presented = quantized(post_pixel(hdr_texel, bloom));
+            let presented = quantized(presentation_encoded(post_pixel(hdr_texel, bloom)));
             let expected = [presented[0], presented[1], presented[2], 255];
             let pixel = image.pixel_rgba(x, y);
             let error = expected
