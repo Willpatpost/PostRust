@@ -8,7 +8,9 @@
 use std::time::Duration;
 
 use crate::npc::NpcConfig;
-use crate::region::{PresenceScenario, RegionConfig, stage4_state_fingerprint_hex};
+use crate::region::{
+    PresenceScenario, RegionConfig, stage4_config_fingerprint_hex, stage4_state_fingerprint_hex,
+};
 use crate::sim::{SimConfig, SimDriver};
 
 /// Runs the simulation to `target_ticks` campaign ticks under a synthetic
@@ -168,9 +170,12 @@ pub fn run_sim_demo(
                     + spine.held_count() as u64,
         );
         println!(
-            "  fingerprints: stage4={} · held={}",
+            "  fingerprints: stage4={} · held={} · cfg={}",
             stage4_state_fingerprint_hex(spine, director),
             spine.held_fingerprint_hex(),
+            // SIM-05: the behavioral-configuration digest — the
+            // authoritative Stage 4 comparison is state PLUS behavior.
+            stage4_config_fingerprint_hex(spine, director),
         );
     }
     Ok(())

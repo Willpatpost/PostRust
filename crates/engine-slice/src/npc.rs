@@ -574,6 +574,32 @@ impl NpcWorld {
             });
         }
     }
+
+    /// Stage 4 behavioral-configuration fingerprint (domain
+    /// "engine-slice/npc-config/1" — SIM-05, project review simulation
+    /// audit): the workload configuration's future-driving settings —
+    /// seed, near/far classification, base cadence, the LOD cadence
+    /// factors, and the region-LOD switch — the fields the save codec
+    /// writes as behavioral identity (npc.rs's Batch 4 section) that
+    /// BOTH state domains omit: the frozen `npc-world/1` domain
+    /// (never touched) and `npc-spatial`. ADDITIVE only: the existing
+    /// state digests and their historical pins are unchanged; consumed
+    /// by the `stage4-config` combined domain.
+    pub fn config_fingerprint(&self, fp: &mut Fingerprinter) {
+        fp.write_str("engine-slice/npc-config/1");
+        fp.write_u64(self.config.seed);
+        let mut near_mask = 0u64;
+        for (index, near) in self.config.near_regions.iter().enumerate() {
+            if *near {
+                near_mask |= 1 << index;
+            }
+        }
+        fp.write_u64(near_mask);
+        fp.write_u64(self.config.activity_period);
+        fp.write_u64(self.config.simplify_factor);
+        fp.write_u64(self.config.commitment_window);
+        fp.write_u8(u8::from(self.config.region_lods_enabled));
+    }
 }
 
 /// Installs the initial schedule for every NPC identity: one event per

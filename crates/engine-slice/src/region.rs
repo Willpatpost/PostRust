@@ -1344,6 +1344,39 @@ impl RegionDirector {
         }
         self.ledger.fingerprint(fp);
     }
+
+    /// Stage 4 behavioral-configuration fingerprint (domain
+    /// "engine-slice/region-config/1" — SIM-05, project review
+    /// simulation audit): the director configuration's future-driving
+    /// settings — the region centers, the LOD thresholds, hysteresis
+    /// bands, and lookahead, and the adaptive reconstruction threshold
+    /// — exactly the behavioral configuration the save codec writes
+    /// (region.rs's Batch 4 section) that the `region-state/3` state
+    /// domain omits. Canonical scalar fields through the existing
+    /// [`Fingerprinter`]; floats as normalized bit patterns (see
+    /// [`canonical_f64_bits`]). ADDITIVE only: the state digest, its
+    /// domain, and its historical pins are unchanged; consumed by the
+    /// `stage4-config` combined domain.
+    pub fn config_fingerprint(&self, fp: &mut Fingerprinter) {
+        fp.write_str("engine-slice/region-config/1");
+        for (x, y) in &self.config.centers {
+            fp.write_u64(canonical_f64_bits(*x));
+            fp.write_u64(canonical_f64_bits(*y));
+        }
+        let lod = &self.config.lod;
+        for value in [
+            lod.full_enter,
+            lod.full_exit,
+            lod.simplified_enter,
+            lod.simplified_exit,
+            lod.event_enter,
+            lod.event_exit,
+            lod.lookahead,
+        ] {
+            fp.write_u64(canonical_f64_bits(value));
+        }
+        fp.write_u64(self.config.adaptive_threshold);
+    }
 }
 
 impl RegionDirector {
@@ -1740,6 +1773,20 @@ fn read_consequence_id(dec: &mut Decoder) -> Result<ConsequenceId, SaveError> {
     Ok(ConsequenceId::new(region, episode, npc))
 }
 
+/// The canonical digest form of a validated configuration float
+/// (SIM-05): the bit pattern, with signed zero normalized (+0.0 and
+/// −0.0 behave identically in every comparison the decision path
+/// makes, so behaviorally equal configurations digest equally).
+/// Non-finite values never reach here — the [`RegionConfig`] boundary
+/// refuses them at construction and restore.
+fn canonical_f64_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0f64.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
 /// The authoritative Stage 4 combined state fingerprint (domain
 /// "engine-slice/stage4-state/1"): the spine's lane-state fingerprint
 /// (which includes the frozen `npc-world/1` domain), the held-state
@@ -1759,6 +1806,30 @@ pub fn stage4_state_fingerprint(spine: &Spine<NpcWorld>, director: &RegionDirect
 
 pub fn stage4_state_fingerprint_hex(spine: &Spine<NpcWorld>, director: &RegionDirector) -> String {
     format!("{:016x}", stage4_state_fingerprint(spine, director))
+}
+
+/// The authoritative Stage 4 behavioral-CONFIGURATION fingerprint
+/// (domain "engine-slice/stage4-config/1" — SIM-05, project review
+/// simulation audit): the world's `npc-config/1` domain and the
+/// director's `region-config/1` domain together — every future-driving
+/// setting the compared pair carries. ADDITIVE alongside
+/// [`stage4_state_fingerprint`], whose value, domain, and CI pins are
+/// unchanged: the state digest alone equated two fresh directors over
+/// the same spine whose different `adaptive_threshold` selects
+/// different reconstruction methods on the same future activation
+/// (reproduced pre-fix: equal `stage4=…` digests for the default and
+/// `u64::MAX` thresholds). The authoritative Stage 4 comparison is
+/// BOTH digests — state plus behavior.
+pub fn stage4_config_fingerprint(spine: &Spine<NpcWorld>, director: &RegionDirector) -> u64 {
+    let mut fp = Fingerprinter::new();
+    fp.write_str("engine-slice/stage4-config/1");
+    spine.world().config_fingerprint(&mut fp);
+    director.config_fingerprint(&mut fp);
+    fp.finish()
+}
+
+pub fn stage4_config_fingerprint_hex(spine: &Spine<NpcWorld>, director: &RegionDirector) -> String {
+    format!("{:016x}", stage4_config_fingerprint(spine, director))
 }
 
 pub(crate) fn lod_byte(level: LodLevel) -> u8 {

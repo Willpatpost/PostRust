@@ -5,7 +5,11 @@
 //! applied credits, reconstruction labels), the restored pair's
 //! continuation invisibility (director + spine + world restored
 //! together, reactivations continuing identically), and the
-//! fail-closed corruption corpus for the section's own gates.
+//! fail-closed corruption corpus for the section's own gates. SIM-05
+//! (project review simulation audit): the behavioral-configuration
+//! digest battery — the versioned `stage4-config` domain that
+//! discriminates configuration the state domains intentionally
+//! exclude.
 
 use engine_core::{
     Decoder, Diagnostics, Encoder, Fingerprinter, Level, LodConfig, LodConfigError, PresenceSample,
@@ -13,7 +17,8 @@ use engine_core::{
 };
 use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT};
 use engine_slice::region::{
-    CenterAxis, RegionConfig, RegionConfigError, RegionDirector, stage4_state_fingerprint,
+    CenterAxis, ReconstructionMethod, RegionConfig, RegionConfigError, RegionDirector,
+    stage4_config_fingerprint, stage4_state_fingerprint,
 };
 use engine_slice::sim::{SimConfig, SimDriver};
 
@@ -341,4 +346,340 @@ fn restore_names_the_non_finite_center_and_coordinate() {
             ),
         }
     }
+}
+
+// ---- SIM-05 (project review simulation audit): the versioned ----
+// ---- behavioral-configuration digest.                         ----
+//
+// `stage4_state_fingerprint` hashes current levels and checkpoints
+// but omits the behavioral configuration the save codecs write — the
+// director's centers, hysteresis, and adaptive reconstruction
+// threshold, the world's cadence factors and region-LOD switch. Two
+// fresh directors over the same spine with different
+// `adaptive_threshold` produced EQUAL Stage 4 digests (reproduced
+// pre-fix: `a6c24c073977cf08` for both the default and `u64::MAX`),
+// while those thresholds select different reconstruction methods on
+// the same future activation. The `stage4-config/1` domain below is
+// the additive answer: state PLUS behavior is the authoritative
+// comparison, with the state domain's values and CI pins untouched.
+
+#[test]
+fn region_config_digest_discriminates_every_parameter() {
+    // One-field mutations for every included parameter of the
+    // director's behavioral configuration — one region-center
+    // coordinate per axis, each LOD scalar, the adaptive threshold —
+    // each produce a different digest.
+    let baseline_director =
+        RegionDirector::new(RegionConfig::default()).expect("the default config is valid");
+    let mut fp = Fingerprinter::new();
+    baseline_director.config_fingerprint(&mut fp);
+    let baseline = fp.finish();
+    let digest_of = |config: RegionConfig| {
+        let director = RegionDirector::new(config).expect("the mutated config stays valid");
+        let mut fp = Fingerprinter::new();
+        director.config_fingerprint(&mut fp);
+        fp.finish()
+    };
+    let default_centers = RegionConfig::default().centers;
+    let default_lod = RegionConfig::default().lod;
+    let mutations: Vec<(&str, RegionConfig)> = vec![
+        (
+            "center x",
+            RegionConfig {
+                centers: [
+                    default_centers[0],
+                    default_centers[1],
+                    default_centers[2],
+                    (default_centers[3].0 + 1.0, default_centers[3].1),
+                    default_centers[4],
+                    default_centers[5],
+                    default_centers[6],
+                    default_centers[7],
+                ],
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "center y",
+            RegionConfig {
+                centers: [
+                    default_centers[0],
+                    default_centers[1],
+                    default_centers[2],
+                    (default_centers[3].0, default_centers[3].1 + 1.0),
+                    default_centers[4],
+                    default_centers[5],
+                    default_centers[6],
+                    default_centers[7],
+                ],
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "full_enter",
+            RegionConfig {
+                lod: LodConfig {
+                    full_enter: default_lod.full_enter + 1.0,
+                    ..default_lod
+                },
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "full_exit",
+            RegionConfig {
+                lod: LodConfig {
+                    full_exit: default_lod.full_exit + 1.0,
+                    ..default_lod
+                },
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "simplified_enter",
+            RegionConfig {
+                lod: LodConfig {
+                    simplified_enter: default_lod.simplified_enter + 1.0,
+                    ..default_lod
+                },
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "simplified_exit",
+            RegionConfig {
+                lod: LodConfig {
+                    simplified_exit: default_lod.simplified_exit + 1.0,
+                    ..default_lod
+                },
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "event_enter",
+            RegionConfig {
+                lod: LodConfig {
+                    event_enter: default_lod.event_enter + 1.0,
+                    ..default_lod
+                },
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "event_exit",
+            RegionConfig {
+                lod: LodConfig {
+                    event_exit: default_lod.event_exit + 1.0,
+                    ..default_lod
+                },
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "lookahead",
+            RegionConfig {
+                lod: LodConfig {
+                    lookahead: default_lod.lookahead + 1.0,
+                    ..default_lod
+                },
+                ..RegionConfig::default()
+            },
+        ),
+        (
+            "adaptive_threshold",
+            RegionConfig {
+                adaptive_threshold: RegionConfig::default().adaptive_threshold + 1,
+                ..RegionConfig::default()
+            },
+        ),
+    ];
+    assert_eq!(mutations.len(), 10, "every included parameter is covered");
+    for (name, config) in mutations {
+        assert_ne!(digest_of(config), baseline, "{name} changes the digest");
+    }
+}
+
+#[test]
+fn npc_config_digest_discriminates_every_parameter() {
+    // One-field mutations for every included parameter of the world's
+    // behavioral configuration — seed, near/far classification, base
+    // cadence, both LOD cadence factors, and the region-LOD switch
+    // (the fields the npc save codec writes that both state domains
+    // omit).
+    let digest_of = |config: NpcConfig| {
+        let world = NpcWorld::new(config);
+        let mut fp = Fingerprinter::new();
+        world.config_fingerprint(&mut fp);
+        fp.finish()
+    };
+    let baseline = digest_of(NpcConfig::default());
+    let default_config = NpcConfig::default();
+    let mut near_flipped = NpcConfig::default();
+    near_flipped.near_regions[2] = true;
+    let mutations: Vec<(&str, NpcConfig)> = vec![
+        (
+            "seed",
+            NpcConfig {
+                seed: default_config.seed + 1,
+                ..NpcConfig::default()
+            },
+        ),
+        ("near_regions", near_flipped),
+        (
+            "activity_period",
+            NpcConfig {
+                activity_period: default_config.activity_period + 1,
+                ..NpcConfig::default()
+            },
+        ),
+        (
+            "simplify_factor",
+            NpcConfig {
+                simplify_factor: default_config.simplify_factor + 1,
+                ..NpcConfig::default()
+            },
+        ),
+        (
+            "commitment_window",
+            NpcConfig {
+                commitment_window: default_config.commitment_window + 1,
+                ..NpcConfig::default()
+            },
+        ),
+        (
+            "region_lods_enabled",
+            NpcConfig {
+                region_lods_enabled: true,
+                ..NpcConfig::default()
+            },
+        ),
+    ];
+    assert_eq!(mutations.len(), 6, "every included parameter is covered");
+    for (name, config) in mutations {
+        assert_ne!(digest_of(config), baseline, "{name} changes the digest");
+    }
+}
+
+#[test]
+fn config_digests_survive_save_restore_round_trips() {
+    // The SIM-05 acceptance check: equal digests after round trips —
+    // the director through its own section bytes, the world's
+    // configuration through the spine's world section.
+    let driver = scenario_driver();
+    let director = driver.director().expect("director");
+    let mut enc = Encoder::new();
+    director.save(&mut enc);
+    let bytes = enc.into_bytes();
+    let restored =
+        RegionDirector::restore(&mut Decoder::new(&bytes)).expect("the director restores");
+    let mut a = Fingerprinter::new();
+    director.config_fingerprint(&mut a);
+    let mut b = Fingerprinter::new();
+    restored.config_fingerprint(&mut b);
+    assert_eq!(
+        a.finish(),
+        b.finish(),
+        "the director config digest round-trips"
+    );
+    let spine_bytes = driver.spine().save_bytes();
+    let spine = Spine::<NpcWorld>::restore(&spine_bytes, Diagnostics::new(Level::Off))
+        .expect("the spine restores");
+    let mut c = Fingerprinter::new();
+    driver.spine().world().config_fingerprint(&mut c);
+    let mut d = Fingerprinter::new();
+    spine.world().config_fingerprint(&mut d);
+    assert_eq!(
+        c.finish(),
+        d.finish(),
+        "the world config digest round-trips"
+    );
+}
+
+#[test]
+fn altered_adaptive_threshold_changes_a_later_activation() {
+    // The audit's executable witness and its discriminant. Two fresh
+    // directors over the same spine schedule, `adaptive_threshold`
+    // default (10) vs `u64::MAX`: while dormant, their STATE digests
+    // are EQUAL — the state domain excludes the configuration, which
+    // is exactly the SIM-05 gap (reproduced pre-fix as the whole
+    // comparison) and is preserved here with its CI pins — while
+    // their CONFIG digests differ. Then the same later activation:
+    // the default threshold's work estimate selects Synthesis,
+    // `u64::MAX` selects Replay — different reconstruction methods on
+    // the same future activation — and only then do the state digests
+    // diverge.
+    let build = |adaptive_threshold: u64| {
+        let mut driver = SimDriver::with_regions(
+            NpcConfig::default(),
+            SimConfig::default(),
+            RegionConfig {
+                adaptive_threshold,
+                ..RegionConfig::default()
+            },
+            &[near()],
+        )
+        .expect("the driver constructs");
+        // Accrue real activity near region 0, then go fully dormant
+        // for a span whose per-NPC work estimate (~17 activities at
+        // the Full cadence) crosses the default threshold (10).
+        driver.run_headless(150);
+        driver.set_presence(vec![far()]);
+        driver.run_headless(100);
+        driver
+    };
+    let mut default_threshold = build(10);
+    let mut max_threshold = build(u64::MAX);
+    // The witness, on the dormant pair: equal state digests (the
+    // documented, pin-preserving residual), unequal config digests
+    // (the fix).
+    assert_eq!(
+        stage4_state_fingerprint(
+            default_threshold.spine(),
+            default_threshold.director().expect("director")
+        ),
+        stage4_state_fingerprint(
+            max_threshold.spine(),
+            max_threshold.director().expect("director")
+        ),
+        "the state domain excludes the configuration (pins preserved)"
+    );
+    assert_ne!(
+        stage4_config_fingerprint(
+            default_threshold.spine(),
+            default_threshold.director().expect("director")
+        ),
+        stage4_config_fingerprint(
+            max_threshold.spine(),
+            max_threshold.director().expect("director")
+        ),
+        "the behavioral-config digest discriminates the thresholds"
+    );
+    // The discriminant: the same reactivation, different methods.
+    let reactivate = |driver: &mut SimDriver| {
+        driver.set_presence(vec![near()]);
+        driver.run_headless(1);
+    };
+    reactivate(&mut default_threshold);
+    reactivate(&mut max_threshold);
+    assert_eq!(
+        default_threshold.director().expect("director").states()[0].last_method,
+        Some(ReconstructionMethod::Synthesis),
+        "the default threshold selects synthesis on the later activation"
+    );
+    assert_eq!(
+        max_threshold.director().expect("director").states()[0].last_method,
+        Some(ReconstructionMethod::Replay),
+        "the u64::MAX threshold selects replay on the same activation"
+    );
+    assert_ne!(
+        stage4_state_fingerprint(
+            default_threshold.spine(),
+            default_threshold.director().expect("director")
+        ),
+        stage4_state_fingerprint(
+            max_threshold.spine(),
+            max_threshold.director().expect("director")
+        ),
+        "the altered threshold leads to a different outcome"
+    );
 }

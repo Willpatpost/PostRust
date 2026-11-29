@@ -97,7 +97,9 @@ use crate::orchestration::{
     CloseReport, CompletionDisposition, OrchestratedSession, PublicationHandle, PublicationOutcome,
     SessionPhase, SubmitRefusal,
 };
-use crate::region::{RegionConfig, RegionDirector, stage4_state_fingerprint_hex};
+use crate::region::{
+    RegionConfig, RegionDirector, stage4_config_fingerprint_hex, stage4_state_fingerprint_hex,
+};
 use crate::region_render::{build_region_scene_into, camera_presence, levels_compact};
 use crate::sim::SimConfig;
 use crate::soak_evidence::{
@@ -521,6 +523,10 @@ pub struct LaunchReport {
     pub recovered_at_tick: Option<Tick>,
     /// A recovered campaign's restored stage-4 fingerprint.
     pub recovered_fingerprint: Option<String>,
+    /// A recovered campaign's restored stage-4 behavioral-configuration
+    /// fingerprint (SIM-05): the authoritative Stage 4 comparison is
+    /// state PLUS behavior.
+    pub recovered_config_fingerprint: Option<String>,
 }
 
 struct TrackedPublication {
@@ -727,14 +733,16 @@ impl HeadlessReport {
         if let Some(anchor) = self.launch.anchor_revision {
             println!("  recovery anchor: {anchor}");
         }
-        if let (Some(tick), fingerprint) = (
+        if let (Some(tick), fingerprint, config) = (
             self.launch.recovered_at_tick,
             self.launch.recovered_fingerprint.as_deref(),
+            self.launch.recovered_config_fingerprint.as_deref(),
         ) {
             println!(
-                "  recovered at tick {} · restored fingerprint {}",
+                "  recovered at tick {} · restored fingerprint {} · restored cfg {}",
                 tick.as_u64(),
-                fingerprint.unwrap_or("?")
+                fingerprint.unwrap_or("?"),
+                config.unwrap_or("?")
             );
         }
         if let Some(failure) = &self.application_failure {
@@ -1095,6 +1103,10 @@ impl PersistDemo {
                     session.spine(),
                     session.director(),
                 )),
+                recovered_config_fingerprint: Some(stage4_config_fingerprint_hex(
+                    session.spine(),
+                    session.director(),
+                )),
             };
             let mut demo = Self::empty(session, timing, period_ns);
             demo.presence = vec![DEMO_PRESENCE];
@@ -1144,6 +1156,7 @@ impl PersistDemo {
                 anchor_revision: Some(anchor),
                 recovered_at_tick: None,
                 recovered_fingerprint: None,
+                recovered_config_fingerprint: None,
             };
             let mut demo = Self::empty(session, timing, period_ns);
             demo.founded = true;
@@ -2714,14 +2727,16 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
         if let Some(anchor) = launch.anchor_revision {
             println!("  recovery anchor verified: {anchor}");
         }
-        if let (Some(tick), fingerprint) = (
+        if let (Some(tick), fingerprint, config) = (
             launch.recovered_at_tick,
             launch.recovered_fingerprint.as_deref(),
+            launch.recovered_config_fingerprint.as_deref(),
         ) {
             println!(
-                "  recovered at tick {} · restored fingerprint {}",
+                "  recovered at tick {} · restored fingerprint {} · restored cfg {}",
                 tick.as_u64(),
-                fingerprint.unwrap_or("?")
+                fingerprint.unwrap_or("?"),
+                config.unwrap_or("?")
             );
         }
         println!(
