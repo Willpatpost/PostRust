@@ -873,6 +873,22 @@ jobs:
           # inference, to be confirmed by this candidate's CI run.
           expected=1772
           if [ "$(uname -s)" != "Linux" ]; then expected=1719; fi
+          # G5 (project-review campaign, 2026-11-29): the R2 color
+          # and sampling contract battery — MEASURED on the merged
+          # tree 53216d8 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1772 -> 1786 passed and 40 -> 41
+          # result lines (the NEW color_contract binary: 14 tests, 0
+          # ignored — engine-renderer's integration battery, which
+          # the main shard's workspace command carries alongside the
+          # renderer-release shard per the AUDIT-5 shard-enumeration
+          # lesson; the per-binary log diff vs the P4-tree main log
+          # proves this shard moved ONLY the new binary). Ignored 2
+          # unchanged. non-Linux 1719 -> 1733 = the same +14
+          # platform-uniform (pure arithmetic) — inference, to be
+          # confirmed by this candidate's CI run.
+          expected=1786
+          if [ "$(uname -s)" != "Linux" ]; then expected=1733; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -892,7 +908,11 @@ jobs:
           # result lines (the NEW window_state binary's line; MEASURED
           # at 7e89def — all three literals checked against the awk
           # actuals: passed 1734, ignored 2, results 40).
-          expected_results=40
+          # G5 (project-review campaign, 2026-11-29): 40 -> 41 main
+          # result lines (the NEW color_contract binary's line;
+          # MEASURED at 53216d8 — all three literals checked against
+          # the awk actuals: passed 1786, ignored 2, results 41).
+          expected_results=41
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
           results=$(grep -c 'test result:' tests-main.log || true)
@@ -1035,8 +1055,20 @@ jobs:
           # inference, to be confirmed by this candidate's CI run; a
           # mismatch is corrected from actuals, never by weakening a
           # test.
-          expected=256
-          expected_results=3
+          # G5 (project-review campaign, 2026-11-29): the R2 color
+          # and sampling contract battery — MEASURED on the merged
+          # tree 53216d8 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 256 -> 270 passed and 3 -> 4 result
+          # lines (the NEW color_contract binary: 14 tests, 0
+          # ignored — the pure contract functions, CPU-verifiable;
+          # the lib's 252 unchanged: the procedural set is the D-G5-1
+          # grandfather, device behavior byte-identical). Windows =
+          # the same +14 platform-uniform (pure f32/u8 arithmetic —
+          # no cfg gates) — inference, to be confirmed by this
+          # candidate's CI run.
+          expected=270
+          expected_results=4
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
           # --locked --offline, this step's own awk, exit 0):
