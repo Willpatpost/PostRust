@@ -1249,9 +1249,57 @@ fn first_use_release_presents_through_the_transition_validation_clean() {
         let outcome = submit_plain_scene_frame(&mut renderer, &matrix, size);
         assert!(outcome.presented, "the post-failure frame presents");
     }
+
+    // Keep the same window and renderer through a resize and a minimize/restore
+    // cycle. Some drivers accept the first submission at the new size and
+    // others require a retry, so use the same dispositions as the live demos.
+    let present = |app: &mut ShellApp, renderer: &mut Renderer| {
+        for _ in 0..100 {
+            assert!(!app.frame().window_minimized);
+            let size = app.window().size_in_pixels();
+            let frame = submit_plain_scene_frame(renderer, &lifecycle_matrix(size), size);
+            if frame.presented {
+                return;
+            }
+            assert!(frame.deferred || frame.present_out_of_date, "{frame:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("presentation did not resume");
+    };
+    let mut window = app.window().clone();
+    let frames_before = renderer.stats().frames_presented;
+    let recreations_before = renderer.stats().swapchain_recreations;
+    window.set_size(320, 288).expect("resize the rig window");
+    window.sync();
+    assert_ne!(window.size_in_pixels(), size);
+    present(&mut app, &mut renderer);
+    assert!(renderer.stats().swapchain_recreations > recreations_before);
+
+    let wait_minimized = |app: &mut ShellApp, expected| {
+        for _ in 0..100 {
+            if app.frame().window_minimized == expected {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("window did not report minimized={expected}");
+    };
+    assert!(window.minimize());
+    wait_minimized(&mut app, true);
+    assert!(app.frame().window_minimized);
+    assert!(window.restore());
+    wait_minimized(&mut app, false);
+    present(&mut app, &mut renderer);
+
     stats = renderer.stats();
     assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
+    assert_eq!(stats.frames_presented, frames_before + 2);
+    println!(
+        "resize and restore presented on {} with {} swapchain recreations and {} validation errors",
+        stats.gpu_name, stats.swapchain_recreations, stats.validation_errors,
+    );
     drop(renderer);
+    drop(window);
     drop(app);
     println!("T06 L5: the first-use transition release and the direct arm both validation-clean");
 }

@@ -92,7 +92,7 @@ fn settled_walking_driver() -> PlayerDriver {
         driver.state().on_ground,
         "the player never landed within 600 ticks"
     );
-    driver.run_headless(1, |_| forward());
+    driver.advance(Duration::from_nanos(TICK_PERIOD_NS), forward());
     driver
 }
 
@@ -210,11 +210,8 @@ fn rotation_takes_the_shortest_arc_not_the_naive_lerp() {
 
 /// The fractional remainder of the fixed-step accumulator, exposed:
 /// zero on a fresh driver; a quarter after a quarter-period advance;
-/// monotone within the tick window; and the exact-boundary rule —
-/// when the accumulator sits EXACTLY on a completed tick (every
-/// 60 Hz-render/60 Hz-tick frame, and every headless tick-then-render
-/// read) the render alpha is 1: the presented pose IS the current
-/// state, never the previous one.
+/// monotone within a live tick window, including across the boundary
+/// where the next window starts.
 #[test]
 fn driver_exposes_the_accumulators_fractional_remainder() {
     let mut driver = driver_at_spawn();
@@ -239,25 +236,34 @@ fn driver_exposes_the_accumulators_fractional_remainder() {
         "three quarters never make a tick due"
     );
 
-    // The exact boundary: a whole period advances exactly one tick
-    // and leaves the accumulator at zero — the presented pose is the
-    // CURRENT (just-completed) state.
-    let mut boundary = driver_at_spawn();
-    boundary.advance(Duration::from_nanos(TICK_PERIOD_NS), idle());
-    assert_eq!(boundary.interpolation_fraction(), 0.0);
-    assert_eq!(
-        boundary.render_alpha(),
-        1.0,
-        "the exact-boundary rule: at accumulator zero the presented \
-         pose is the current state"
-    );
-    assert_eq!(boundary.presentation_state(), *boundary.state());
+    let mut boundary = settled_walking_driver();
+    let period = Duration::from_nanos(TICK_PERIOD_NS);
+    let half = period / 2;
+    let mut last_z = boundary.presentation_state().position[2];
+    assert_eq!(boundary.render_alpha(), 0.0);
+    for _ in 0..6 {
+        boundary.advance(half, forward());
+        let shown_z = boundary.presentation_state().position[2];
+        assert!(shown_z < last_z, "forward motion reversed or paused");
+        last_z = shown_z;
+    }
+
+    boundary.run_headless(1, |_| forward());
+    let scripted = boundary.presentation_state();
+    assert_eq!(scripted.position, boundary.state().position);
+    boundary.advance(half, forward());
+    assert_eq!(boundary.presentation_state().position, scripted.position);
+    boundary.advance(half, forward());
+    assert_eq!(boundary.presentation_state().position, scripted.position);
+    boundary.advance(half, forward());
+    assert!(boundary.presentation_state().position[2] < scripted.position[2]);
 }
 
 /// While ticks are OUTSTANDING (the bounded catch-up clamp left due
 /// ticks unexecuted), the render alpha pins to 1: the presentation
 /// falls back to the current authoritative pose — it never
-/// extrapolates ahead of the simulation.
+/// extrapolates ahead of the simulation. The last catch-up tick
+/// resumes interpolation from the last shown pose.
 #[test]
 fn render_alpha_pins_to_one_while_ticks_are_outstanding() {
     let mut driver = PlayerDriver::with_catchup(
@@ -267,7 +273,10 @@ fn render_alpha_pins_to_one_while_ticks_are_outstanding() {
         60,
         1,
     );
-    driver.advance(Duration::from_nanos(3 * TICK_PERIOD_NS), idle());
+    driver.advance(
+        Duration::from_nanos(3 * TICK_PERIOD_NS + QUARTER_NS),
+        forward(),
+    );
     assert_eq!(driver.executed_ticks_total(), 1, "the catch-up cap");
     assert_eq!(driver.outstanding_ticks(), 2, "the retained obligation");
     assert_eq!(driver.render_alpha(), 1.0);
@@ -275,6 +284,21 @@ fn render_alpha_pins_to_one_while_ticks_are_outstanding() {
         driver.presentation_state(),
         *driver.state(),
         "behind the simulation the presentation is the current pose"
+    );
+
+    driver.advance(Duration::ZERO, forward());
+    assert_eq!(driver.outstanding_ticks(), 1);
+    let last_shown = driver.presentation_state().position[2];
+
+    driver.advance(Duration::ZERO, forward());
+    assert_eq!(driver.outstanding_ticks(), 0);
+    assert_eq!(driver.previous_state().position[2], last_shown);
+    assert_eq!(driver.render_alpha(), driver.interpolation_fraction());
+    let resumed = driver.presentation_state().position[2];
+    assert!(resumed < last_shown, "catch-up completion moves forward");
+    assert!(
+        resumed > driver.state().position[2],
+        "live interpolation resumes"
     );
 }
 
@@ -443,10 +467,13 @@ fn third_person_follow_interpolates_and_defers_pending_look() {
     driver.state_mut().toggle_camera_mode();
     driver.snap_presentation();
     // One TP tick with a look delta: yaw 0 → 0.2.
-    driver.run_headless(1, |_| MoveIntent {
-        look: (0.2, 0.0),
-        ..idle()
-    });
+    driver.advance(
+        Duration::from_nanos(TICK_PERIOD_NS),
+        MoveIntent {
+            look: (0.2, 0.0),
+            ..idle()
+        },
+    );
     let previous_yaw = driver.previous_state().yaw;
     let current_yaw = driver.state().yaw;
     assert!((current_yaw - 0.2).abs() < 1e-6);

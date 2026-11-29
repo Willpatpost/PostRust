@@ -27,12 +27,12 @@ tick) and exposes the accumulator's fractional remainder
 `engine_core::player::interpolate_player_state(previous, current,
 alpha)` lerps translation, takes the shortest arc on rotation, and
 snaps on a camera-mode mismatch; `PlayerDriver::presentation_state`
-applies it at `render_alpha` — the fractional remainder, pinned to
-1.0 while ticks are outstanding (behind the sim, never ahead: no
-extrapolation) and at an exact tick boundary (accumulator zero: the
-presented instant IS the just-completed tick, so every
-60 Hz-render/60 Hz-tick frame and every headless tick-then-render
-read keeps today's zero-lag behavior verbatim). The demos'
+applies it at `render_alpha`. Live frames use the fractional remainder,
+including zero at the start of each tick window. Each window starts where
+the previous one ends, so a sub-tick read after an exact boundary does not
+jump backward. Outstanding ticks still present the current pose. Explicit
+scripted steps also present the current pose and hold it until another live
+tick opens a new interpolation window. The demos'
 presentation seams — `player_demo::presented_player_state` (the
 camera AND the third-person body proxy) and `EncounterFrame::camera`
 — read it; the authoritative simulation, traces, fingerprints,

@@ -25,14 +25,14 @@
 #      control: each shard step's tee target and its three parse
 #      expressions read the SAME log file, and the three shards'
 #      Linux pins sum to EXACTLY the superseded aggregate main-shard
-#      pin (1935/2/48) — a shard pin cannot move without its
+#      pin (1937/2/48 - the astra integration merge moved the renderer shard 369 -> 371) — a shard pin cannot move without its
 #      siblings reconciling.
 #   4. (bc11, 2026-11-29) The heavy-suite sharding's decomposition
 #      control: the ONE serial heavy Tests step became the
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (858/68/91), and the three --test lists must partition the
+#      (860/68/91 - the astra integration merge added the +1 pp_b1_backup g1 / +1 cli_corpus g3 platform-independent tests), and the three --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
 #
@@ -178,13 +178,13 @@ n=$(grep -c 'expected_results=' "$wf")
 # read the SAME log (a log-name drift would parse a stale or empty
 # file and silently miscount), and the three shards' Linux pins must
 # decompose the superseded aggregate main-shard pin EXACTLY (the sum
-# control: core + persist + renderer = 1935 passed / 2 ignored / 48
+# control: core + persist + renderer = 1937 passed (the astra integration merge: renderer 369 -> 371) / 2 ignored / 48
 # result lines — the P5-era aggregate pin at bca4c05, confirmed green
 # by run 46308852852 at the bc9 base tree f2b5a94 and re-measured
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=1935
+aggregate_passed=1937
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -273,7 +273,7 @@ else
 fi
 
 # The renderer shard's macOS leg: PLATFORM-UNIFORM — the step must
-# carry NO platform branch at all (369/0/9 everywhere; a uname/case
+# carry NO platform branch at all (371/0/9 everywhere - the astra merge +2 platform-independent unit tests, a uname/case
 # here would be an undocumented platform claim).
 blk=$(sed -n "/- name: Tests (shard renderer /,/RESULT-LINE MISMATCH/p" "$wf")
 if printf '%s\n' "$blk" | grep -q 'uname'; then
@@ -371,7 +371,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 858 ] && note "the three heavy-group passed pins sum to the superseded aggregate (858)" || failed "heavy-group passed pins sum to $heavy_sum_p, the superseded aggregate pin is 858"
+[ "$heavy_sum_p" -eq 860 ] && note "the three heavy-group passed pins sum to the superseded aggregate plus the astra merge deltas (860)" || failed "heavy-group passed pins sum to $heavy_sum_p, the superseded aggregate pin is 860"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
@@ -421,8 +421,8 @@ for g in g1 g2 g3; do
   dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   dsum=$((dsum + dp))
 done
-if [ "$dsum" -eq 858 ]; then
-  failed "a moved group pin still summed to 858 (the sum control cannot bite)"
+if [ "$dsum" -eq 860 ]; then
+  failed "a moved group pin still summed to 860 (the sum control cannot bite)"
 else
   note "a moved group pin breaks the sum control (doctored sum $dsum)"
 fi
