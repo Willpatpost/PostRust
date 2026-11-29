@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use crate::combat_adoption::FireRoster;
 use crate::encounter_demo::{
-    EncounterDemo, EncounterOutcome, EncounterPhase, PLAYER_ID, build_arena, encounter_targets,
+    EncounterDemo, EncounterOutcome, EncounterPhase, PLAYER_ID, StaticArchitecture, append_box,
+    box_corners, encounter_targets, visit_encounter_dynamic_boxes,
 };
 use crate::encounter_events::{PresentationEvent, RayImpact};
 use crate::encounter_hud::CombatHud;
@@ -29,6 +30,11 @@ pub struct EncounterFrame {
     round: u32,
     sight: Option<(SightKey, [f32; 3])>,
     targets: Vec<Combatant>,
+    /// E8: the RETAINED static architecture — the courtyard boxes,
+    /// rotated cover pieces, and floor markings expanded once per
+    /// builder (first use) instead of on every presented frame. See
+    /// [`assemble_world_batch`] for the per-frame assembly.
+    statics: StaticArchitecture,
 }
 
 #[derive(PartialEq)]
@@ -204,7 +210,13 @@ impl EncounterFrame {
             &self.projection,
             &math::camera_view(pose.position, pose.yaw, pose.pitch, pose.roll),
         );
-        build_arena(&mut self.world, demo, box_proxy);
+        // E8: the static architecture is RETAINED — expanded once per
+        // builder on first use, never regenerated per presented frame
+        // (the audit's finding). The per-frame work is the segment
+        // copies plus the DYNAMIC expansion, byte-identical to the
+        // legacy rebuild (the differential battery's bar).
+        self.statics.ensure_built();
+        assemble_world_batch(&self.statics, demo, box_proxy, &mut self.world);
         self.foreground.clear();
         (pose, aspect)
     }
@@ -217,7 +229,11 @@ impl EncounterFrame {
 
     pub fn prepare(&mut self, demo: &EncounterDemo, extent: (u32, u32)) {
         let (pose, aspect) = self.arena(demo, extent, false);
-        courtyard_markings(&mut self.world);
+        // E8: the markings are the static architecture's TRAILING
+        // segment — copied from the retained range. The base copied
+        // the same bytes from the markings table every frame; the
+        // content and the batch position are unchanged.
+        self.world.extend_from_slice(self.statics.markings());
         self.base_only = false;
         self.visuals
             .append(&mut self.world, &mut self.foreground, demo, pose, aspect);
@@ -254,47 +270,112 @@ impl EncounterFrame {
             + self.hud.vertices.capacity()
                 * std::mem::size_of::<engine_renderer::overlay::OverlayVertex>()
     }
+
+    /// E8: the retained static architecture — the frame builder's own
+    /// public data for the static-reuse witnesses and the measurement
+    /// harness (the three segments, the byte size, and the
+    /// regeneration counter that makes the audit's per-frame
+    /// re-expansion countable).
+    pub fn static_architecture(&self) -> &StaticArchitecture {
+        &self.statics
+    }
+
+    /// E8: the assembled world batch, read-only — the differential
+    /// surface the static-reuse battery byte-compares against the
+    /// unchanged legacy recompute path (`draw` submits this same
+    /// slice to the renderer).
+    pub fn world_vertices(&self) -> &[SceneVertex] {
+        &self.world
+    }
+
+    /// E8: one prepared frame's CPU-side submission accounting —
+    /// [`Self::draw`]'s own inputs, counted from the frame builder's
+    /// data. The measurement harness's recorded bytes-submitted and
+    /// draw-call columns come from here.
+    pub fn submission_accounting(&self) -> FrameSubmissionAccounting {
+        let static_vertices = self.statics.boxes().len()
+            + self.statics.cover().len()
+            + if self.base_only {
+                0
+            } else {
+                self.statics.markings().len()
+            };
+        let hud_vertices = if self.base_only {
+            0
+        } else {
+            self.hud.vertices.len()
+        };
+        FrameSubmissionAccounting {
+            world_vertices: self.world.len(),
+            foreground_vertices: self.foreground.len(),
+            hud_vertices,
+            static_vertices,
+            dynamic_vertices: self.world.len() - static_vertices + self.foreground.len(),
+            bytes: (self.world.len() + self.foreground.len()) * std::mem::size_of::<SceneVertex>()
+                + hud_vertices * std::mem::size_of::<engine_renderer::overlay::OverlayVertex>(),
+            draw_calls: u32::from(!self.world.is_empty())
+                + u32::from(!self.foreground.is_empty())
+                + u32::from(!self.base_only && hud_vertices > 0),
+        }
+    }
 }
 
-/// Marks the two actual wake lines and supplies low-contrast ground references.
-/// The ground plane supports movement; the accepted hitscan world includes only
-/// the courtyard colliders. Open markings leave clear rays visible below it.
-fn courtyard_markings(out: &mut Vec<SceneVertex>) {
-    static MARKINGS: std::sync::OnceLock<Vec<SceneVertex>> = std::sync::OnceLock::new();
-    out.extend_from_slice(MARKINGS.get_or_init(|| {
-        let mut mesh = Vec::new();
-        let mut strip = |x0: f32, z0: f32, x1: f32, z1: f32, col| {
-            for pos in [
-                [x0, 0., z1],
-                [x0, 0., z0],
-                [x1, 0., z0],
-                [x0, 0., z1],
-                [x1, 0., z0],
-                [x1, 0., z1],
-            ] {
-                mesh.push(SceneVertex { pos, col });
-            }
-        };
-        let gray = [0.15, 0.18, 0.20];
-        for x in (-12..=12).step_by(4) {
-            strip(x as f32, -15.7, x as f32 + 0.028, 9.7, gray);
-        }
-        for z in (-12..=8).step_by(4) {
-            strip(-12.7, z as f32, 12.7, z as f32 + 0.028, gray);
-        }
-        for (z, color) in [
-            (crate::encounter_demo::ACTIVATION_Z, [0.23, 0.50, 0.51]),
-            (
-                crate::encounter_demo::ACTIVATION_LINE_B_Z,
-                [0.49, 0.34, 0.16],
-            ),
-        ] {
-            for x in (-12..12).step_by(2) {
-                strip(x as f32, z, x as f32 + 1., z + 0.08, color);
-            }
-        }
-        mesh
-    }));
+/// E8: one prepared frame's CPU-side submission accounting — the
+/// layer batches the frame submits (`draw`'s own inputs), counted
+/// from the frame builder's own data. The bytes are the vertex bytes
+/// the submission carries (the region path's two mapped layer copies
+/// plus the overlay's); the draw calls are the STRUCTURAL count —
+/// the region pass draws the world batch and the foreground layer as
+/// one draw each and the overlay pass one (the recorder's exact
+/// non-empty conditions), constant in the geometry's size. The
+/// static/dynamic split is the audit's measurement axis: the static
+/// vertices are the retained architecture's segments inside the
+/// world batch (base-only frames exclude the markings), the dynamic
+/// vertices everything else plus the foreground layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameSubmissionAccounting {
+    /// The world batch's vertex count (static + dynamic).
+    pub world_vertices: usize,
+    /// The foreground layer's vertex count.
+    pub foreground_vertices: usize,
+    /// The HUD overlay's vertex count (0 on base-only frames).
+    pub hud_vertices: usize,
+    /// The retained static architecture's vertices inside the world
+    /// batch.
+    pub static_vertices: usize,
+    /// The dynamic vertices: the world batch's non-static vertices
+    /// plus the foreground layer.
+    pub dynamic_vertices: usize,
+    /// The vertex bytes the submission carries (world + foreground +
+    /// HUD).
+    pub bytes: usize,
+    /// The structural draw-call count (see the type's doc).
+    pub draw_calls: u32,
+}
+
+/// E8: assembles one presented frame's world batch from the RETAINED
+/// static architecture plus the per-frame DYNAMIC expansion — the
+/// frame's own `arena` mechanism as a PURE function (no renderer, no
+/// camera), so the measurement harness can drive it at any static or
+/// dynamic scale and the differential battery can compare it
+/// byte-for-byte against the unchanged legacy recompute
+/// (`build_arena`). The batch order is the legacy order exactly: the
+/// courtyard boxes LEAD, the dynamic adversary/proxy bodies follow,
+/// the rotated cover pieces trail — the markings segment is the
+/// caller's (`prepare` appends it after this assembly, exactly where
+/// the legacy path copied it).
+pub fn assemble_world_batch(
+    statics: &StaticArchitecture,
+    demo: &EncounterDemo,
+    box_proxy: bool,
+    out: &mut Vec<SceneVertex>,
+) {
+    out.clear();
+    out.extend_from_slice(statics.boxes());
+    visit_encounter_dynamic_boxes(demo, box_proxy, |min, max, color| {
+        append_box(out, box_corners(min, max), color);
+    });
+    out.extend_from_slice(statics.cover());
 }
 
 fn cues_for(event: &PresentationEvent, mut play: impl FnMut(Cue)) {

@@ -213,18 +213,23 @@ fn dynamic_stream_is_unchanged_and_independent_of_static_scale() {
     }
     // The real frame's accounting carries the same split: base-only
     // excludes the markings segment, so the world batch is exactly
-    // the retained statics plus the dynamic bodies.
+    // the retained statics plus the dynamic bodies — the four
+    // adversary bodies AND the third-person player proxy (the
+    // base-only reference workload draws the proxy box; the full
+    // presentation replaces it with the operator mesh).
+    statics.regenerate();
+    let static_without_markings = statics.boxes().len() + statics.cover().len();
     let mut frame = EncounterFrame::default();
     frame.prepare_base(&demo, EXTENT);
     let accounting = frame.submission_accounting();
     assert_eq!(
-        accounting.static_vertices,
-        statics.boxes().len() + statics.cover().len() - 240 * VERTICES_PER_BOX,
+        accounting.static_vertices, static_without_markings,
         "base-only carries the courtyard boxes and cover, never the markings"
     );
     assert_eq!(
         accounting.world_vertices,
-        accounting.static_vertices + dynamic
+        accounting.static_vertices + dynamic + VERTICES_PER_BOX,
+        "the adversary bodies plus the third-person player proxy"
     );
     // The full frame carries the markings segment too.
     frame.prepare(&demo, EXTENT);
@@ -267,7 +272,7 @@ fn submission_accounting_reports_bytes_and_structural_draw_calls() {
     let mut first = third_person_active(4);
     first.driver.state_mut().camera_mode = CameraMode::FirstPerson;
     let mut first_frame = EncounterFrame::default();
-    first_frame.prepare(&mut first, EXTENT);
+    first_frame.prepare(&first, EXTENT);
     let fp = first_frame.submission_accounting();
     assert!(
         fp.foreground_vertices > 0,
@@ -278,7 +283,7 @@ fn submission_accounting_reports_bytes_and_structural_draw_calls() {
     // Base-only: no markings, no visuals, no HUD — one world draw.
     let base = third_person_active(4);
     let mut base_frame = EncounterFrame::default();
-    base_frame.prepare_base(&mut base, EXTENT);
+    base_frame.prepare_base(&base, EXTENT);
     let bo = base_frame.submission_accounting();
     assert_eq!(bo.hud_vertices, 0);
     assert_eq!(bo.foreground_vertices, 0);
