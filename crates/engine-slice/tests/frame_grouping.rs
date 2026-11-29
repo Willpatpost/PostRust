@@ -107,8 +107,7 @@ fn the_same_elapsed_time_completes_identically_regardless_of_frame_grouping() {
          past the pad — the same elapsed time must complete identically"
     );
     assert_eq!(
-        grouped.gatehouse.complete,
-        split.gatehouse.complete,
+        grouped.gatehouse.complete, split.gatehouse.complete,
         "the completion outcome is a function of elapsed time and input, \
          never of frame grouping"
     );
@@ -130,11 +129,7 @@ fn the_same_elapsed_time_completes_identically_regardless_of_frame_grouping() {
     // The completion event timestamps the consuming tick in both
     // groupings (the live path's increment-first labels).
     let (split_tick, split_line) = split.gatehouse.events.last().expect("the GOAL event");
-    let (grouped_tick, grouped_line) = grouped
-        .gatehouse
-        .events
-        .last()
-        .expect("the GOAL event");
+    let (grouped_tick, grouped_line) = grouped.gatehouse.events.last().expect("the GOAL event");
     assert!(split_line.contains("GOAL") && grouped_line.contains("GOAL"));
     assert_eq!(split_tick, grouped_tick);
 }
@@ -229,16 +224,24 @@ fn a_press_on_a_catch_up_batch_lands_on_its_first_executed_tick() {
 /// under the PUBLIC `with_catchup` constructor with a wider bound:
 /// the seam's mid-batch world-change contract is bound-independent,
 /// and the production bound is exercised by the test above.
+///
+/// The stance clears the switch pillar (which stands ON the
+/// centerline by design — the scripted run detours around it): the
+/// player walks the x = −0.6 line, whose 0.35 m box half-width
+/// stays west of the pillar's −0.15 face, while the switch at the
+/// batch's first tick (z = −4.35) remains in range (0.89 m < 2.5 m)
+/// and inside the 45° cone (dot 0.734 ≥ 0.7071) with a clear line
+/// above the pillar's 2.6 m top.
 #[test]
 fn a_gate_toggled_on_the_first_tick_of_a_catch_up_batch_governs_the_following_steps() {
     let mut demo = PlayableDemo::new();
-    at_switch(&mut demo);
+    grounded_at(&mut demo, [-0.6, 1.2 + engine_core::player::SKIN, -4.15]);
     demo.driver = engine_core::PlayerDriver::with_catchup(
         *demo.driver.state(),
         *demo.driver.config(),
         gatehouse_world(false),
         DEMO_TICK_HZ,
-        32,
+        40,
     );
 
     let sprint_forward = MoveIntent {
@@ -246,10 +249,10 @@ fn a_gate_toggled_on_the_first_tick_of_a_catch_up_batch_governs_the_following_st
         sprint: true,
         ..idle()
     };
-    let step = demo.advance_frame(32 * TICK, sprint_forward, true);
+    let step = demo.advance_frame(40 * TICK, sprint_forward, true);
     assert_eq!(
         u64::from(step.executed_ticks),
-        32,
+        40,
         "the widened bound grants the whole batch"
     );
 
@@ -262,9 +265,9 @@ fn a_gate_toggled_on_the_first_tick_of_a_catch_up_batch_governs_the_following_st
 
     // The gate mouth spans z ∈ [-10, -9.5]. With the world change
     // installed between the batch's steps, the player passes the
-    // mouth (the measured end is z = -10.8, airborne past the far
-    // face); with the defect the closed gate blocked the batch at
-    // its near face (z ≈ -9.15) and the swap arrived only afterwards.
+    // mouth (the measured end is z = -12.15, past the far face);
+    // with the defect the closed gate blocked the batch at its near
+    // face (z ≈ -9.15) and the swap arrived only afterwards.
     assert!(
         demo.driver.state().position[2] <= -10.0,
         "the opened gate governed the batch's subsequent steps — the \
