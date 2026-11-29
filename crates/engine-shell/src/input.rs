@@ -103,6 +103,11 @@ pub struct InputState {
     focus_lost: bool,
     minimized: bool,
     restored: bool,
+    /// The window's persistent minimized state (E2, project review):
+    /// NOT cleared at poll — it survives empty polls and holds the
+    /// FINAL window event's word in event order (a minimize followed
+    /// by a restore in one batch ends the batch restored).
+    window_minimized: bool,
     quit_requested: bool,
 }
 
@@ -128,6 +133,7 @@ impl InputState {
             focus_lost: false,
             minimized: false,
             restored: false,
+            window_minimized: false,
             quit_requested: false,
         }
     }
@@ -212,12 +218,25 @@ impl InputState {
             }
             WindowEvent::Minimized => {
                 self.minimized = true;
+                // The persistent state (E2): the window IS minimized
+                // from this event's position in event order until a
+                // restore arrives — carried across empty polls, so a
+                // later poll with no window events still reports the
+                // window the demos must not present for.
+                self.window_minimized = true;
                 // A minimized window receives no input; apply the same
                 // anti-stuck-key discipline as focus loss (Stage 2).
                 self.keys_held.clear();
                 self.look_delta = (0.0, 0.0);
             }
-            WindowEvent::Restored => self.restored = true,
+            WindowEvent::Restored => {
+                self.restored = true;
+                // The persistent state follows event order: a restore
+                // after a minimize in the same batch ends the batch
+                // restored (and a lone restore while already restored
+                // changes nothing).
+                self.window_minimized = false;
+            }
             _ => {}
         }
     }
@@ -257,15 +276,11 @@ impl InputState {
             focus_lost: self.focus_lost,
             minimized: self.minimized,
             restored: self.restored,
-            // WITNESS SCAFFOLD (E2, project review — the red-witness
-            // commit): the field's contract above is what the fixed
-            // shell must report; today the shell carries NO state
-            // across polls (the per-poll edges are cleared below —
-            // exactly the audit's defect), so the scaffold publishes
-            // `false` and the window-state witnesses are red on this
-            // tree. The implementation commit replaces this with the
-            // persistent event-order state.
-            window_minimized: false,
+            // The persistent window state (E2): copied, never cleared —
+            // it holds the final window event's word across empty
+            // polls, so the presentation decision reads the window,
+            // not the transition.
+            window_minimized: self.window_minimized,
             quit_requested: self.quit_requested,
         };
         self.look_delta = (0.0, 0.0);

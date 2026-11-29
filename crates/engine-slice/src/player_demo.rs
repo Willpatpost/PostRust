@@ -380,7 +380,7 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         if snapshot.keys_pressed.contains(&Keycode::O) {
             renderer.set_overlay_enabled(!renderer.overlay_enabled());
         }
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
 
         // Movement advances on the full raw interval — render pacing
         // never gates the fixed-step tick (the charter requirement);
@@ -391,7 +391,7 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         }
         driver.advance(split.sim_advance, mapped.intent);
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             // No presentation, but the movement clock keeps its
             // obligation: due-but-unexecuted ticks stay accrued and
             // reported, never silently discarded.

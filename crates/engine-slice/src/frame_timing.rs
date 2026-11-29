@@ -52,10 +52,13 @@ impl FrameTiming {
     }
 
     /// Marks the frame boundary at `now`. `rendering` is false on
-    /// frames where nothing will present (minimized window): the
-    /// simulation still advances by the full interval — the campaign
-    /// clock keeps running while the application runs; there is no
-    /// silent pause policy.
+    /// frames where nothing will present (the window's persistent
+    /// minimized state — E2: the shell snapshot's
+    /// `window_minimized`, never the per-poll minimize edge, so one
+    /// minimize followed by any number of empty polls suspends every
+    /// one of them until a restore): the simulation still advances
+    /// by the full interval — the campaign clock keeps running while
+    /// the application runs; there is no silent pause policy.
     pub fn begin_frame(&mut self, now: Instant, rendering: bool) -> FrameSplit {
         let raw = now - self.last_frame_start;
         self.last_frame_start = now;

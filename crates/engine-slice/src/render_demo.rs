@@ -373,15 +373,17 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
         // Frame-boundary timing (corrective finding A): the simulation
         // accrues the FULL raw interval — rendering stalls and minimized
         // periods included, never silently discarded; camera movement is
-        // capped against post-stall view jumps. `rendering` is false
-        // while the window is minimized, but the campaign clock keeps
-        // advancing while the application runs.
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        // capped against post-stall view jumps. `rendering` follows the
+        // window's PERSISTENT minimized state (E2: the state, not the
+        // per-poll edge — one minimize then empty polls stays suspended
+        // until a restore), but the campaign clock keeps advancing while
+        // the application runs.
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
         // Full frame interval — includes the previous iteration's
         // pacing sleep; distinct from the CPU work measurement below.
         frame_intervals.record(split.sim_advance);
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             // Rendering is unavailable, but the application is still
             // running: the campaign clock advances by the full interval
             // — no silent pause policy (corrective finding A). Poll

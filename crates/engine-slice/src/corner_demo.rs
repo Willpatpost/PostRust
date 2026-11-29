@@ -1403,8 +1403,8 @@ fn run_free_look(
         // never teleports the view). The accumulator collects sim
         // time and drives the crowd/rain/day/night clocks per tick
         // at exactly 1/60 per tick.
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
-        if snapshot.minimized {
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
+        if snapshot.window_minimized {
             // The campaign clock never silently pauses (the
             // no-silent-discard rule): minimized time ACCRUES in the
             // accumulator — the world catches up, bounded by the cap,
