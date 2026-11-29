@@ -17,12 +17,17 @@
 //! * **Never merges divergent histories.** A target whose head is
 //!   not on the source chain is refused; a source that moved between
 //!   the copy and the cutover is refused at the raw recheck.
-//! * **Seal before activate.** The legacy directory receives the
-//!   `MIGRATED` tombstone (create-new; new binaries refuse to open
-//!   it — older binaries cannot be made to honor it, the ratified
-//!   documented operational limitation) before the database's
-//!   provenance row is written; the activation happens only over a
-//!   verified seal.
+//! * **Seal before activate — atomically (PERSIST-07).** The legacy
+//!   directory receives the `MIGRATED` tombstone (new binaries refuse
+//!   to open it — older binaries cannot be made to honor it, the
+//!   ratified documented operational limitation) before the
+//!   database's provenance row is written; the seal's bytes are
+//!   written and synced to a temporary and published by an atomic
+//!   no-overwrite link, so an interruption before publication leaves
+//!   the source normally openable and an ordinary re-run completes —
+//!   the activation happens only over a seal whose directory entry
+//!   is proven flushed (an unproven flush is the typed refusal
+//!   before the activation).
 //! * **The archive never takes the new database or the live
 //!   journal** — the mandatory layout check proves it first.
 //! * **A completed migration is identified, never assumed
@@ -53,6 +58,15 @@ use crate::sqlite::SqliteMedium;
 pub const MIGRATED_DOMAIN: &str = "sektor7/engine-persist/migrated/1";
 const MIGRATED_VERSION: u32 = 1;
 
+/// The unpublished temporary seal's name (PERSIST-07): the seal's
+/// bytes are written and synced HERE first, then published by an
+/// atomic no-overwrite link — so an interruption before publication
+/// leaves the final marker ABSENT (the store still opens normally)
+/// and a re-run simply replaces the temporary. The local opener
+/// refuses only the exact `MIGRATED` name, so this staging file
+/// never blocks anything.
+const MIGRATED_TMP_MARKER: &str = "MIGRATED.tmp";
+
 /// The migration's typed failures — fail-closed everywhere: the
 /// source is never sealed on a failure path, the target is never
 /// activated, and no partial state is ever silently promoted.
@@ -77,6 +91,23 @@ pub enum MigrationError {
     /// The `MIGRATED` tombstone is present but unparseable — the
     /// seal's evidence is corrupt; nothing is guessed.
     TombstoneCorrupt { detail: String },
+    /// The `MIGRATED` seal already exists where the cutover was
+    /// about to publish one — a prior seal is the caller's checked
+    /// precondition (the composed entry routes a sealed source to
+    /// the resume path first); it is never overwritten.
+    AlreadySealed { detail: String },
+    /// A flush could not be proven (the temporary seal's bytes, or
+    /// the directory entry the seal's publication or the archive's
+    /// rename made): the operation refuses BEFORE reporting durable
+    /// completion or activating the target — the `backup.rs`
+    /// durability precedent (PERSIST-07). The on-disk state is
+    /// complete but unproven; a re-run is the typed retry (the
+    /// possible states still allow exactly one authority).
+    Durability {
+        op: &'static str,
+        path: String,
+        source: std::io::Error,
+    },
     /// The source chain carries a checkpoint gap (a compacted
     /// source: a record the migration's parent-following traversal
     /// needs is absent, reclaimed under a skip table the migration
@@ -110,6 +141,15 @@ impl std::fmt::Display for MigrationError {
             MigrationError::TombstoneCorrupt { detail } => {
                 write!(f, "the MIGRATED tombstone is corrupt: {detail}")
             }
+            MigrationError::AlreadySealed { detail } => {
+                write!(f, "the source already carries a MIGRATED seal: {detail}")
+            }
+            MigrationError::Durability { op, path, source } => {
+                write!(
+                    f,
+                    "durability could not be proven during {op} at {path}: {source}"
+                )
+            }
             MigrationError::CompactedSource { detail } => {
                 write!(
                     f,
@@ -130,6 +170,7 @@ impl std::error::Error for MigrationError {
         match self {
             MigrationError::Medium(error) => Some(error),
             MigrationError::Io { source, .. } => Some(source),
+            MigrationError::Durability { source, .. } => Some(source),
             _ => None,
         }
     }
@@ -267,24 +308,107 @@ fn decode_tombstone(bytes: &[u8]) -> Result<Hash, MigrationError> {
     Ok(head)
 }
 
-/// Writes the seal: the `MIGRATED` tombstone, create-new (an existing
-/// tombstone is a prior seal — the caller checks first), fsynced,
-/// with the store root's directory sync attempted best-effort (the
-/// same Windows caveat as every directory sync).
+/// The platform's real directory-sync arm — the backup.rs:287-306
+/// precedent (CA-20), which this seal protocol follows: Unix opens
+/// the directory read-only and `fsync`s it; Windows opens it with
+/// write access AND `FILE_FLAG_BACKUP_SEMANTICS` and flushes that
+/// handle (std's `OpenOptions::custom_flags` — the read-only idiom
+/// opens but then FAILS the flush with access-denied there, so it
+/// never synced anything, silently). Failures PROPAGATE: a directory
+/// entry that cannot be proven flushed is never reported as durable
+/// completion (the caller classifies before activating).
+fn sync_directory_entry(dir: &Path) -> Result<(), std::io::Error> {
+    #[cfg(unix)]
+    {
+        let handle = File::open(dir)?;
+        handle.sync_all()?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let handle = OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)?;
+        handle.sync_all()?;
+        Ok(())
+    }
+}
+
+/// The classified durability refusal (PERSIST-07, the
+/// `classify_durability_failure` precedent): a flush failure becomes
+/// the typed [`MigrationError::Durability`] the caller sees BEFORE
+/// the activation — never a swallowed `let _`, never a success on an
+/// unproven flush. The path is folded into the carried I/O error's
+/// message (the OS error alone names no file).
+fn durability_err(op: &'static str, path: &Path, source: std::io::Error) -> MigrationError {
+    let detailed = std::io::Error::new(source.kind(), format!("{}: {source}", path.display()));
+    MigrationError::Durability {
+        op,
+        path: path.display().to_string(),
+        source: detailed,
+    }
+}
+
+/// Writes the seal (PERSIST-07's atomic publication): the
+/// `MIGRATED` tombstone's bytes are written and SYNCED to a
+/// temporary first, then published by a no-overwrite hard link
+/// (atomic — the final marker name never exists with partial bytes),
+/// the spent temporary removed, and the store root's directory entry
+/// flushed through the platform's real directory-sync arm. The
+/// caller holds the source's `HEAD.lock` across the whole sequence
+/// (the no-overwrite check is race-free against every binary that
+/// honors the lock). A pre-existing final marker is the typed
+/// [`MigrationError::AlreadySealed`] refusal; a flush failure is the
+/// typed [`MigrationError::Durability`] refusal — the caller
+/// classifies it BEFORE activating the database, leaving the state
+/// recoverable by an ordinary re-run.
 fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
-    let path = root.join(MIGRATED_MARKER);
+    let final_path = root.join(MIGRATED_MARKER);
+    let tmp_path = root.join(MIGRATED_TMP_MARKER);
+    // The unpublished temporary: REPLACED, never appended — a
+    // leftover from an interrupted seal is garbage by definition
+    // (the final marker was never published, so the source was never
+    // sealed).
     let mut file = OpenOptions::new()
         .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|e| io_err("create MIGRATED", &path, e))?;
+        .create(true)
+        .truncate(true)
+        .open(&tmp_path)
+        .map_err(|e| io_err("create MIGRATED.tmp", &tmp_path, e))?;
     file.write_all(&tombstone_bytes(head))
-        .map_err(|e| io_err("write MIGRATED", &path, e))?;
+        .map_err(|e| io_err("write MIGRATED.tmp", &tmp_path, e))?;
+    // The seal's BYTES are durable before the publication — the
+    // crash window between creation and content no longer exists.
     file.sync_all()
-        .map_err(|e| io_err("sync MIGRATED", &path, e))?;
+        .map_err(|e| durability_err("sync MIGRATED.tmp", &tmp_path, e))?;
     drop(file);
-    let _ = File::open(root).and_then(|dir| dir.sync_all());
-    Ok(())
+    // The publication: atomic and no-overwrite (a hard link fails if
+    // the destination exists) — the marker appears fully written or
+    // not at all, and a prior seal is never clobbered.
+    if final_path.exists() {
+        return Err(MigrationError::AlreadySealed {
+            detail: format!(
+                "{} already seals this source — a prior seal is the resume \
+                 path's evidence, never overwritten",
+                final_path.display()
+            ),
+        });
+    }
+    fs::hard_link(&tmp_path, &final_path)
+        .map_err(|e| io_err("publish MIGRATED", &final_path, e))?;
+    // The spent temporary: best-effort removal (the seal is already
+    // published; a surviving temporary is replaced by the next run
+    // and cleaned by the resume).
+    let _ = fs::remove_file(&tmp_path);
+    // The publication's directory entry, flushed through the
+    // platform's real arm and CLASSIFIED: a failure refuses before
+    // the activation (the caller's gate), leaving a published,
+    // content-durable seal that an ordinary re-run resumes.
+    sync_directory_entry(root)
+        .map_err(|e| durability_err("sync the seal's directory entry", root, e))
 }
 
 /// Reads a chain record for the migration's parent-following
@@ -476,7 +600,12 @@ pub fn cutover_seal_activate(
 /// (a fresh unique name per call; the directory is renamed whole,
 /// tombstone and all). The layout check (performed at the entry) is
 /// what makes this safe for the database and journal that stay
-/// behind.
+/// behind. The rename's directory entry is flushed through the
+/// platform's real directory-sync arm and CLASSIFIED (PERSIST-07,
+/// the backup.rs precedent): a flush failure is the typed
+/// [`MigrationError::Durability`] refusal — the rename happened but
+/// is unproven, and the ordinary re-run reports the completed
+/// migration through the archive it finds.
 pub fn archive_legacy(legacy_root: &Path) -> Result<PathBuf, MigrationError> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -488,8 +617,14 @@ pub fn archive_legacy(legacy_root: &Path) -> Result<PathBuf, MigrationError> {
         n += 1;
         candidate = archive_path(legacy_root, stamp, n);
     }
+    let parent = legacy_root
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
     fs::rename(legacy_root, &candidate)
         .map_err(|e| io_err("archive the legacy store", legacy_root, e))?;
+    sync_directory_entry(&parent)
+        .map_err(|e| durability_err("sync the archive rename's directory entry", &parent, e))?;
     Ok(candidate)
 }
 
@@ -681,6 +816,12 @@ pub fn migrate_local_to_sqlite(
         let bytes =
             fs::read(&tombstone_path).map_err(|e| io_err("read MIGRATED", &tombstone_path, e))?;
         let sealed_head = decode_tombstone(&bytes)?;
+        // The stale unpublished temporary (PERSIST-07): the seal is
+        // published, so a surviving `MIGRATED.tmp` is the spent
+        // staging file from the publication — removed best-effort so
+        // it never travels into the archive (the seal itself is
+        // never touched).
+        let _ = fs::remove_file(legacy_root.join(MIGRATED_TMP_MARKER));
         // The target's lifecycle state decides the opener (the
         // review corrective): a PENDING target (the interruption
         // between the seal and the activation) opens in migration

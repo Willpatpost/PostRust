@@ -1032,3 +1032,248 @@ fn compacted_source_gap_refused_before_target_creation() {
     assert!(matches!(again, MigrationError::CompactedSource { .. }));
     assert!(!target_db.exists());
 }
+
+// ------------------------------------------- (PERSIST-07) the atomic
+// seal: the interruption window between the marker's creation and
+// its durable content no longer exists — the seal's bytes are staged
+// and synced in a temporary the opener ignores, then published by an
+// atomic no-overwrite link, and the publication's directory entry is
+// classified before the activation.
+
+/// The sealed-but-unactivated fixture the interruption states build
+/// on: the copy complete in a pending target, nothing sealed yet.
+fn copied_unsealed(dir: &TestDir, campaign: &str) -> crate::medium::ChainSummary {
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let mut legacy = legacy_store(&legacy_root, campaign, 3);
+    let expected = legacy.validate().unwrap();
+    let mut target = SqliteMedium::open_migration_target(&target_db).unwrap();
+    let copied = migrate::copy_legacy_chain(&mut legacy, &mut target).unwrap();
+    assert_eq!(copied.appended, 4);
+    drop(legacy);
+    drop(target);
+    expected
+}
+
+/// The tombstone's canonical wire bytes, encoded independently (the
+/// wire format pinned — the seal_without_activation precedent).
+fn tombstone_wire_bytes(head: &[u8]) -> Vec<u8> {
+    let mut enc = Encoder::new();
+    enc.write_str(migrate::MIGRATED_DOMAIN);
+    enc.write_u32(1);
+    enc.write_bytes(head);
+    enc.into_bytes()
+}
+
+/// The unpublished temporary's interruption states — empty, garbage,
+/// and a fully valid staged seal (the crash between the temporary's
+/// sync and the publication) — all leave the SOURCE normally
+/// openable (the PERSIST-07 defect's first half: the opener refused
+/// on a partially written final marker) and an ordinary re-run
+/// completes the migration.
+#[test]
+fn unpublished_seal_states_never_block_the_opener_or_retry() {
+    for (label, partial) in [("empty", Vec::new()), ("garbage", b"not-a-seal".to_vec())] {
+        let dir = TestDir::new(&format!("p7-tmp-{label}"));
+        let legacy_root = dir.0.join("store");
+        let target_db = dir.0.join("store.db");
+        let journal = dir.0.join("journal.t1");
+        let expected = copied_unsealed(&dir, "p7-tmp-campaign");
+        // THE INTERRUPTED SEAL: the final marker never published; the
+        // staged temporary holds whatever the interruption left.
+        std::fs::write(legacy_root.join("MIGRATED.tmp"), partial).unwrap();
+        assert!(!legacy_root.join("MIGRATED").is_file());
+        // THE OPENER IS NOT BLOCKED (the defect: a partially written
+        // final marker refused the open while the resume needed the
+        // marker to decode — no automatic recovery): the staged
+        // temporary is not the marker.
+        let mut source = LocalFileMedium::open(&legacy_root).unwrap();
+        assert_eq!(source.validate().unwrap(), expected);
+        drop(source);
+        // THE ORDINARY RE-RUN: replaces the temporary, publishes,
+        // activates, archives — the automatic recovery path.
+        let report = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap();
+        assert_eq!(report.copied, 0, "the copy was already complete");
+        assert!(!report.resumed, "the fresh path ran to completion");
+        assert_eq!(report.target_summary, expected);
+        let archive = report.archived_to.as_ref().unwrap();
+        assert!(archive.join("MIGRATED").is_file(), "the seal published");
+        assert!(
+            !archive.join("MIGRATED.tmp").exists(),
+            "the spent temporary is gone"
+        );
+        assert!(!legacy_root.exists());
+        let mut target = SqliteMedium::open(&target_db).unwrap();
+        assert_eq!(target.validate().unwrap(), expected);
+    }
+    // THE VALID STAGED SEAL — the crash between the temporary's sync
+    // and the publication: the bytes are exactly publishable, and
+    // the re-run publishes precisely them.
+    let dir = TestDir::new("p7-tmp-valid");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let journal = dir.0.join("journal.t1");
+    let expected = copied_unsealed(&dir, "p7-tmp-campaign");
+    let staged = tombstone_wire_bytes(expected.head.as_bytes());
+    std::fs::write(legacy_root.join("MIGRATED.tmp"), &staged).unwrap();
+    let mut source = LocalFileMedium::open(&legacy_root).unwrap();
+    assert_eq!(source.validate().unwrap(), expected);
+    drop(source);
+    let report = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap();
+    assert_eq!(report.copied, 0);
+    assert_eq!(report.target_summary, expected);
+    let archive = report.archived_to.as_ref().unwrap();
+    assert_eq!(
+        std::fs::read(archive.join("MIGRATED")).unwrap(),
+        staged,
+        "the staged bytes are exactly what was published"
+    );
+    assert!(!archive.join("MIGRATED.tmp").exists());
+    let mut target = SqliteMedium::open(&target_db).unwrap();
+    assert_eq!(target.validate().unwrap(), expected);
+}
+
+/// The published seal's fail-closed boundary: a `MIGRATED` marker
+/// that does not decode (the OLD protocol's interruption state —
+/// create-then-write, killed between — which the atomic publication
+/// makes unreachable) is never guessed or replaced: the opener
+/// refuses and the resume fails typed, for the operator's decision.
+#[test]
+fn published_corrupt_seal_still_refuses_fail_closed() {
+    let dir = TestDir::new("p7-corrupt");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let journal = dir.0.join("journal.t1");
+    let _ = copied_unsealed(&dir, "p7-corrupt-campaign");
+    // The unreachable-under-the-new-protocol state, pinned as the
+    // boundary: a published marker with undecodable bytes.
+    std::fs::write(legacy_root.join("MIGRATED"), b"truncated").unwrap();
+    assert!(matches!(
+        LocalFileMedium::open(&legacy_root),
+        Err(MediumError::Sealed { .. })
+    ));
+    let refusal = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap_err();
+    assert!(
+        matches!(refusal, MigrationError::TombstoneCorrupt { .. }),
+        "a corrupt published seal is never guessed: {refusal:?}"
+    );
+    // Nothing was archived, nothing activated.
+    assert!(legacy_root.exists());
+    assert!(legacy_root.join("MIGRATED").is_file());
+    assert!(matches!(
+        SqliteMedium::open(&target_db),
+        Err(MediumError::MigrationPending { .. })
+    ));
+    assert!(find_no_archive(&dir.0, "store"));
+}
+
+/// The spent temporary left beside a PUBLISHED seal (the crash
+/// between the publication and the temporary's removal): the resume
+/// validates the seal, cleans the temporary, and completes — the
+/// archive never carries the staging file.
+#[test]
+fn stale_temporary_is_cleaned_by_the_seal_resume() {
+    let dir = TestDir::new("p7-stale-tmp");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let journal = dir.0.join("journal.t1");
+    let expected = copied_unsealed(&dir, "p7-stale-campaign");
+    // THE PUBLISHED SEAL plus the spent temporary.
+    std::fs::write(
+        legacy_root.join("MIGRATED"),
+        tombstone_wire_bytes(expected.head.as_bytes()),
+    )
+    .unwrap();
+    std::fs::write(legacy_root.join("MIGRATED.tmp"), b"spent").unwrap();
+    let report = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap();
+    assert!(report.resumed);
+    assert_eq!(report.copied, 0);
+    assert_eq!(report.target_summary, expected);
+    let archive = report.archived_to.as_ref().unwrap();
+    assert!(archive.join("MIGRATED").is_file());
+    assert!(
+        !archive.join("MIGRATED.tmp").exists(),
+        "the stale temporary never traveled into the archive"
+    );
+}
+
+/// A write failure at the seal's staging (a directory squatting the
+/// temporary's name — the create fails typed on every platform,
+/// root or not) refuses with the typed I/O error, leaves the source
+/// UNSEALED and normally openable (the single authority), the target
+/// pending, and the ordinary re-run completes once the obstruction
+/// is gone.
+#[test]
+fn seal_staging_write_failure_is_typed_and_source_stays_live() {
+    let dir = TestDir::new("p7-write-failure");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let journal = dir.0.join("journal.t1");
+    let expected = copied_unsealed(&dir, "p7-write-failure-campaign");
+    // THE INJECTED WRITE FAILURE: the staging path cannot be created.
+    std::fs::create_dir(legacy_root.join("MIGRATED.tmp")).unwrap();
+    let refusal = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap_err();
+    assert!(
+        matches!(
+            refusal,
+            MigrationError::Io {
+                op: "create MIGRATED.tmp",
+                ..
+            }
+        ),
+        "the staging failure is the typed I/O refusal: {refusal:?}"
+    );
+    // Exactly one authority: the source is unsealed and live; the
+    // target refuses gameplay (pending).
+    assert!(!legacy_root.join("MIGRATED").is_file());
+    let mut source = LocalFileMedium::open(&legacy_root).unwrap();
+    assert_eq!(source.validate().unwrap(), expected);
+    drop(source);
+    assert!(matches!(
+        SqliteMedium::open(&target_db),
+        Err(MediumError::MigrationPending { .. })
+    ));
+    // THE TYPED RETRY: the obstruction removed, the ordinary re-run
+    // completes.
+    std::fs::remove_dir(legacy_root.join("MIGRATED.tmp")).unwrap();
+    let report = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap();
+    assert_eq!(report.copied, 0);
+    assert_eq!(report.target_summary, expected);
+    assert!(report.archived_to.is_some());
+    let mut target = SqliteMedium::open(&target_db).unwrap();
+    assert_eq!(target.validate().unwrap(), expected);
+}
+
+/// The seal's publication is no-overwrite: a cutover onto an already
+/// sealed source is the typed [`MigrationError::AlreadySealed`]
+/// refusal, never an overwrite of the prior evidence.
+#[test]
+fn cutover_refuses_to_overwrite_an_existing_seal() {
+    let dir = TestDir::new("p7-already-sealed");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let expected = copied_unsealed(&dir, "p7-seal-campaign");
+    std::fs::write(
+        legacy_root.join("MIGRATED"),
+        tombstone_wire_bytes(expected.head.as_bytes()),
+    )
+    .unwrap();
+    let before = std::fs::read(legacy_root.join("MIGRATED")).unwrap();
+    assert!(matches!(
+        LocalFileMedium::open(&legacy_root),
+        Err(MediumError::Sealed { .. })
+    ));
+    let mut target = SqliteMedium::open_migration_target(&target_db).unwrap();
+    let refusal =
+        migrate::cutover_seal_activate(&legacy_root, &expected.head, &mut target).unwrap_err();
+    assert!(
+        matches!(refusal, MigrationError::AlreadySealed { .. }),
+        "the prior seal is never overwritten: {refusal:?}"
+    );
+    // The prior seal stands byte-identical; the target unactivated.
+    assert_eq!(std::fs::read(legacy_root.join("MIGRATED")).unwrap(), before);
+    assert!(matches!(
+        SqliteMedium::open(&target_db),
+        Err(MediumError::MigrationPending { .. })
+    ));
+}
