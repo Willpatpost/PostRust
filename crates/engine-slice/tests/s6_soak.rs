@@ -611,7 +611,7 @@ fn an_unable_to_drain_debt_is_reported_not_discarded() {
     );
     assert_eq!(
         demo.ticks_due_total(),
-        demo.session().clock().as_u64() + u64::from(demo.outstanding_ticks()),
+        demo.session().clock().as_u64() + demo.outstanding_ticks(),
         "ticks due == campaign clock + outstanding"
     );
     // The debt remains drainable through the accepted path, and the

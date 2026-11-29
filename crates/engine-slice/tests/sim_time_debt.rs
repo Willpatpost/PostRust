@@ -72,17 +72,17 @@ fn two_to_32_due_ticks_stay_executed_and_outstanding() {
         "the catch-up bound grants its per-frame share of the 2^32 due ticks"
     );
     assert_eq!(
-        u64::from(step.outstanding_ticks),
+        step.outstanding_ticks,
         (1u64 << 32) - 8,
         "the ungranted remainder is retained and reported"
     );
     assert_eq!(
-        u64::from(driver.outstanding_ticks()),
+        driver.outstanding_ticks(),
         (1u64 << 32) - 8,
         "the retained obligation is visible on the driver"
     );
     assert_eq!(
-        driver.spine().clock().as_u64() + u64::from(driver.outstanding_ticks()),
+        driver.spine().clock().as_u64() + driver.outstanding_ticks(),
         driver.ticks_due_total(),
         "clock + outstanding == ticks due — the no-discard invariant at the boundary"
     );
@@ -172,7 +172,7 @@ fn partitioned_advances_hold_the_no_discard_invariant() {
         driver.advance(Duration::from_nanos(take));
         advanced_ns += take;
         assert_eq!(
-            driver.spine().clock().as_u64() + u64::from(driver.outstanding_ticks()),
+            driver.spine().clock().as_u64() + driver.outstanding_ticks(),
             driver.ticks_due_total(),
             "the invariant holds after {} ns advanced (partition {})",
             advanced_ns,
@@ -185,7 +185,7 @@ fn partitioned_advances_hold_the_no_discard_invariant() {
     for _ in 0..5 {
         driver.advance(Duration::ZERO);
         assert_eq!(
-            driver.spine().clock().as_u64() + u64::from(driver.outstanding_ticks()),
+            driver.spine().clock().as_u64() + driver.outstanding_ticks(),
             driver.ticks_due_total()
         );
     }
@@ -285,7 +285,7 @@ fn a_second_tick_failure_then_drain_charges_each_tick_once() {
         "the batch's second tick refuses (the armed append fault)"
     );
     let clock = demo.session().clock().as_u64();
-    let outstanding = u64::from(demo.outstanding_ticks());
+    let outstanding = demo.outstanding_ticks();
     let due = demo.ticks_due_total();
     assert_eq!(
         clock + outstanding,
