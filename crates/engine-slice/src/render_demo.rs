@@ -533,6 +533,9 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
                     diagnostics.reconstructed_activities,
                     diagnostics.captured_deltas,
                     diagnostics.reapplied_deltas,
+                    // E12: both reads share the activation window's ONE
+                    // cached sorted copy — one sort per new sample, not
+                    // a clone+sort per read (identical statistics).
                     director.activation_latency_percentile(0.50),
                     director.activation_latency_percentile(0.95),
                 ));

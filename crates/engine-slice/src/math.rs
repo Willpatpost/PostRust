@@ -139,6 +139,177 @@ pub fn percentile(samples: &[f64], quantile: f64) -> f64 {
     sorted[index]
 }
 
+/// A fixed-capacity ring of `f64` samples with exact nearest-rank
+/// percentiles computed from ONE sorted scratch copy per observation,
+/// cached until the next sample arrives (E12 — the project-review
+/// exact-window finding). The SHARED helper for the equivalent
+/// recent-window statistics — the sim driver's two 600-sample per-tick
+/// histories and the region director's two 128-entry latency windows —
+/// with the capacity chosen per statistic.
+///
+/// **What it replaces**: those windows were `Vec<f64>`s that pushed at
+/// the back and drained the front past the bound — at steady state
+/// every push shifted the whole retained tail ((capacity − 1) `f64`
+/// moves ≈ 9,600 B per tick across the sim's two 600-sample windows) —
+/// and every percentile call cloned and sorted the whole window
+/// (the regions overlay read p50 and p95 separately on EVERY displayed
+/// frame: two clone+sorts of an unchanged window per frame).
+///
+/// **Determinism (the house bar)**: the ring produces IDENTICAL
+/// statistics to the existing nearest-rank definition ([`percentile`])
+/// over the same retained window — the same multiset, the same
+/// `total_cmp` comparator, the same rank arithmetic — pinned by the
+/// differential tests below on empty, partial and wrapped windows
+/// including ties. No recorded fingerprint or save byte moves (the
+/// windows are observational, never fingerprinted, never saved).
+///
+/// **The cache**: the sorted copy materializes ONCE per new sample
+/// (only when a rank is actually observed) and serves every subsequent
+/// rank read until the next push — [`Self::sorts_performed`] counts
+/// the materializations so tests can pin "one sort per activation,
+/// zero per displayed frame". The cache lives behind interior
+/// mutability so the percentile read stays `&self` — it is an
+/// observation, not a mutation, and the public API of every consumer
+/// (`SimDriver::tick_ms_percentile`, `RegionDirector::
+/// activation_latency_percentile`, …) is `&self`; the borrow is
+/// uncontended and scoped to one read.
+#[derive(Debug)]
+pub struct ExactWindowStats {
+    /// The ring storage — capacity-fixed, allocated once at
+    /// construction, never grown (steady-state pushes allocate
+    /// nothing).
+    window: Vec<f64>,
+    /// The fixed capacity (the window's bound).
+    capacity: usize,
+    /// The next write position (mod capacity).
+    write: usize,
+    /// Samples currently held (≤ capacity).
+    filled: usize,
+    /// Lifetime push count (the observational total, distinct from
+    /// the retained window's length).
+    total_pushed: u64,
+    /// The sorted scratch copy — the ONE materialization per observed
+    /// sample, in oldest→newest arrival order before sorting.
+    sorted: std::cell::RefCell<Vec<f64>>,
+    /// Whether `sorted` currently mirrors the live window (a push
+    /// clears it).
+    cache_valid: std::cell::Cell<bool>,
+    /// Observational: sorted-copy materializations since construction
+    /// (the E12 "sorts per activation" count).
+    sorts: std::cell::Cell<u64>,
+}
+
+impl ExactWindowStats {
+    /// Constructs the ring with the given fixed capacity. The window
+    /// and the scratch copy are each allocated exactly once, here.
+    pub fn with_capacity(capacity: usize) -> Self {
+        ExactWindowStats {
+            window: vec![0.0; capacity],
+            capacity,
+            write: 0,
+            filled: 0,
+            total_pushed: 0,
+            sorted: std::cell::RefCell::new(Vec::with_capacity(capacity)),
+            cache_valid: std::cell::Cell::new(false),
+            sorts: std::cell::Cell::new(0),
+        }
+    }
+
+    /// The fixed capacity (the window's bound).
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Samples currently retained (≤ [`Self::capacity`]).
+    pub fn len(&self) -> usize {
+        self.filled
+    }
+
+    /// True when no sample is retained.
+    pub fn is_empty(&self) -> bool {
+        self.filled == 0
+    }
+
+    /// The lifetime push count — every sample ever written, distinct
+    /// from the retained window's length (the "exact sample counts"
+    /// observational total).
+    pub fn total_pushed(&self) -> u64 {
+        self.total_pushed
+    }
+
+    /// Writes one sample. O(1): the oldest entry is overwritten in
+    /// place once the window is full — no shift, no allocation (the
+    /// legacy form moved the whole retained tail on every push).
+    /// Invalidates the cached sorted copy.
+    pub fn push(&mut self, sample: f64) {
+        if self.capacity == 0 {
+            // A zero-capacity window retains nothing (the legacy
+            // drain-to-zero shape); the push still counts.
+            self.total_pushed += 1;
+            return;
+        }
+        self.window[self.write] = sample;
+        self.write = (self.write + 1) % self.capacity;
+        if self.filled < self.capacity {
+            self.filled += 1;
+        }
+        self.total_pushed += 1;
+        self.cache_valid.set(false);
+    }
+
+    /// The retained window in arrival order, oldest first — the exact
+    /// shape the legacy `Vec` + front-drain held (the differential
+    /// oracle's data source; allocates, so it is for tests and
+    /// diagnostics, never the hot path).
+    pub fn samples_in_arrival_order(&self) -> Vec<f64> {
+        let mut samples = Vec::with_capacity(self.filled);
+        let start = (self.write + self.capacity - self.filled) % self.capacity;
+        for offset in 0..self.filled {
+            samples.push(self.window[(start + offset) % self.capacity]);
+        }
+        samples
+    }
+
+    /// Sorted-copy materializations since construction — the E12
+    /// count: ONE per observed new sample, ZERO per rank read between
+    /// arrivals (the legacy form sorted on every percentile call).
+    pub fn sorts_performed(&self) -> u64 {
+        self.sorts.get()
+    }
+
+    /// Exact nearest-rank percentile over the retained window — the
+    /// IDENTICAL definition as [`percentile`] (the same comparator,
+    /// the same rank arithmetic, 0.0 on the empty window), computed
+    /// from the ONE cached sorted copy.
+    pub fn percentile(&self, quantile: f64) -> f64 {
+        if self.filled == 0 {
+            return 0.0;
+        }
+        self.ensure_sorted();
+        let sorted = self.sorted.borrow();
+        let index = ((quantile * sorted.len() as f64).ceil() as usize)
+            .saturating_sub(1)
+            .min(sorted.len() - 1);
+        sorted[index]
+    }
+
+    /// Materializes the sorted scratch copy if the cache is stale —
+    /// the single sort per observed new sample. The copy is written
+    /// oldest→newest (the legacy Vec's order) through the arrival-view
+    /// iterator, into the retained-capacity scratch.
+    fn ensure_sorted(&self) {
+        if self.cache_valid.get() {
+            return;
+        }
+        let mut sorted = self.sorted.borrow_mut();
+        sorted.clear();
+        sorted.extend(self.samples_in_arrival_order());
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        self.sorts.set(self.sorts.get() + 1);
+        self.cache_valid.set(true);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -310,9 +481,7 @@ mod tests {
             (128, (0..200).map(|i| f64::from(i % 31)).collect()),
             (
                 600,
-                (0..937)
-                    .map(|i| 1.0 + f64::from(i % 97) * 0.01)
-                    .collect(),
+                (0..937).map(|i| 1.0 + f64::from(i % 97) * 0.01).collect(),
             ),
             (8, vec![f64::NAN, 1.0, f64::NAN, 2.0, 0.0, f64::NAN, 7.0]),
         ];

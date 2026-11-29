@@ -783,6 +783,88 @@ impl Distribution {
     }
 }
 
+/// The scripted route's measurement series (E3 — the project-review
+/// frame-budget finding): FOUR distinct quantities the audit separates,
+/// where the loop previously reported two.
+///
+/// - **poll-to-present** (`cpu` before): the frame's CPU work from the
+///   poll through the present call's return, including Vulkan waits.
+///   This series ENDS AT PRESENT — deliberately insensitive to
+///   post-present work (the audit's demonstrated blind spot: a change
+///   could make the populated route more expensive while this series
+///   stayed flat).
+/// - **post-present crowd work** (NEW): the crowd's locomotion tick
+///   after the present call (plus the frame's tail bookkeeping) — the
+///   work the poll-to-present series cannot see.
+/// - **whole-iteration processing** (NEW): poll through the end of the
+///   post-present crowd work, EXCLUDING the pacing sleep — the
+///   iteration's true processing cost, distinct from the paced
+///   interval, which can absorb post-present work inside its sleep.
+/// - **paced interval** (`intervals` before): consecutive present
+///   returns — includes the PREVIOUS frame's post-present work AND the
+///   pacing sleep (their sum, not the parts).
+///
+/// GPU timestamp attribution is unchanged and separate: query results
+/// belong to their submission slot (the `lag`-shifted window), never to
+/// the frame that happens to drain them.
+struct RouteSeries {
+    poll_to_present: Distribution,
+    post_present: Distribution,
+    whole_iteration: Distribution,
+    paced_interval: Distribution,
+}
+
+impl RouteSeries {
+    fn new(frames: usize) -> Self {
+        Self {
+            poll_to_present: Distribution::new(frames),
+            post_present: Distribution::new(frames),
+            whole_iteration: Distribution::new(frames),
+            paced_interval: Distribution::new(frames),
+        }
+    }
+
+    /// Records one presented frame from the loop's own timestamps:
+    /// `frame_start` (the poll begins), `present_end` (the present call
+    /// returned — where the poll-to-present series stops), and
+    /// `processing_end` (after the post-present crowd work — where the
+    /// whole-iteration series stops), plus `previous_present` (the
+    /// previous frame's `present_end`, the paced interval's origin).
+    /// The pacing sleep is never inside the first three segments.
+    fn record_frame(
+        &mut self,
+        frame_start: Instant,
+        present_end: Instant,
+        processing_end: Instant,
+        previous_present: Instant,
+    ) {
+        let ms = |from: Instant, to: Instant| (to - from).as_secs_f64() * 1000.0;
+        self.poll_to_present.record(ms(frame_start, present_end));
+        self.post_present.record(ms(present_end, processing_end));
+        self.whole_iteration.record(ms(frame_start, processing_end));
+        self.paced_interval
+            .record(ms(previous_present, present_end));
+    }
+
+    /// Prints the series report. The post-present line prints only in
+    /// the populated route (the crowd exists only there); every line
+    /// carries its exact sample count.
+    fn report(&self, populated: bool) {
+        self.poll_to_present
+            .report("CPU frame work (poll through present, includes Vulkan waits)");
+        if populated {
+            self.post_present.report(
+                "post-present crowd work (the locomotion tick after present — excluded from the poll-to-present line above)",
+            );
+        }
+        self.whole_iteration.report(
+            "whole-iteration processing (poll through the post-present crowd work, excludes pacing)",
+        );
+        self.paced_interval
+            .report("frame interval (consecutive present returns, includes pacing)");
+    }
+}
+
 // Read the OS process high-water mark once, after the final submission.
 #[cfg(target_os = "linux")]
 fn peak_resident_kib() -> Option<u64> {
@@ -1121,8 +1203,11 @@ pub fn run(
     let mut pose = *poses.peek().unwrap();
     let measured = WARMUP..WARMUP + count;
     let lag = FRAMES_IN_FLIGHT as usize;
-    let mut cpu = Distribution::new(count);
-    let mut intervals = Distribution::new(count);
+    // E3: the route's measurement series — poll-to-present, the
+    // post-present crowd work, whole-iteration processing, and the
+    // paced present-to-present interval (see [`RouteSeries`]: four
+    // distinct quantities, exact sample counts).
+    let mut series = RouteSeries::new(count);
     let mut gpu = Distribution::new(count);
     let mut previous = Instant::now();
 
@@ -1240,9 +1325,13 @@ pub fn run(
             // the k-th presented frame shows the crowd after k ticks.
             crowd.step(DEMO_CLOCK_DT_F32);
         }
+        // E3: the post-present boundary — everything above the present
+        // call (the crowd's locomotion tick) lands in its own series
+        // and inside whole-iteration processing, never inside the
+        // poll-to-present CPU number.
+        let processing_end = Instant::now();
         if measured.contains(&i) {
-            cpu.record((end - frame_start).as_secs_f64() * 1000.);
-            intervals.record((end - previous).as_secs_f64() * 1000.);
+            series.record_frame(frame_start, end, processing_end, previous);
         }
         // Query results belong to the previous submission in this slot.
         // Hold the exit pose for two drain submissions outside the CPU capture.
@@ -1307,8 +1396,10 @@ pub fn run(
         }
     }
     let peak = peak_resident_kib().map_or_else(|| "unavailable".into(), |v| format!("{v} KiB"));
-    cpu.report("CPU frame work (poll through present, includes Vulkan waits)");
-    intervals.report("frame interval (consecutive present returns, includes pacing)");
+    // E3: the four separated series (the post-present line prints only
+    // in the populated route); the GPU series keeps its submission-slot
+    // attribution below.
+    series.report(populated);
     gpu.report("GPU render pass");
     println!(
         "peak process resident memory: {peak}; Vulkan allocations: {:?}",
@@ -2355,33 +2446,43 @@ mod tests {
             plain.poll_to_present.exact_ms, delayed.poll_to_present.exact_ms,
             "the poll-to-present CPU series cannot see post-present crowd work"
         );
-        assert!(plain
-            .poll_to_present
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(2_000))));
+        assert!(
+            plain
+                .poll_to_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(2_000)))
+        );
         // post-present crowd work: moves by exactly the delay.
-        assert!(plain
-            .post_present
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(1_000))));
-        assert!(delayed
-            .post_present
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(4_000))));
+        assert!(
+            plain
+                .post_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(1_000)))
+        );
+        assert!(
+            delayed
+                .post_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(4_000)))
+        );
         // whole-iteration processing: moves by exactly the delay.
-        assert!(plain
-            .whole_iteration
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(3_000))));
-        assert!(delayed
-            .whole_iteration
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(6_000))));
+        assert!(
+            plain
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(3_000)))
+        );
+        assert!(
+            delayed
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(6_000)))
+        );
         // The uncapped present-to-present interval includes the
         // PREVIOUS frame's post-present work: frame 0's interval
         // starts at the origin (the loop's own `previous`
@@ -2391,12 +2492,16 @@ mod tests {
             delayed.paced_interval.exact_ms[0],
             ms(Duration::from_micros(2_000))
         );
-        assert!(delayed.paced_interval.exact_ms[1..]
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(6_000))));
-        assert!(plain.paced_interval.exact_ms[1..]
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(3_000))));
+        assert!(
+            delayed.paced_interval.exact_ms[1..]
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(6_000)))
+        );
+        assert!(
+            plain.paced_interval.exact_ms[1..]
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(3_000)))
+        );
 
         // The REAL-crowd arm: the post-present segment is the loop's
         // own `crowd.step` — a real LocomotionCrowd stepped between
@@ -2439,28 +2544,39 @@ mod tests {
         // the 3 ms delay hid inside the sleep — the work 3 ms/6 ms
         // fits the period with headroom.
         for series in [&plain, &delayed] {
-            assert_eq!(series.paced_interval.exact_ms[0], ms(Duration::from_micros(2_000)));
-            assert!(series.paced_interval.exact_ms[1..]
-                .iter()
-                .all(|v| *v == ms(period)));
+            assert_eq!(
+                series.paced_interval.exact_ms[0],
+                ms(Duration::from_micros(2_000))
+            );
+            assert!(
+                series.paced_interval.exact_ms[1..]
+                    .iter()
+                    .all(|v| *v == ms(period))
+            );
         }
         // ... while whole-iteration processing and the post-present
         // series still move by exactly the delay.
-        assert!(plain
-            .whole_iteration
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(3_000))));
-        assert!(delayed
-            .whole_iteration
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(6_000))));
-        assert!(delayed
-            .post_present
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(4_000))));
+        assert!(
+            plain
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(3_000)))
+        );
+        assert!(
+            delayed
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(6_000)))
+        );
+        assert!(
+            delayed
+                .post_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(4_000)))
+        );
         assert_eq!(
             plain.poll_to_present.exact_ms, delayed.poll_to_present.exact_ms,
             "and the CPU series remains insensitive, as designed"
@@ -2500,15 +2616,19 @@ mod tests {
             disabled.poll_to_present.exact_ms, enabled.poll_to_present.exact_ms,
             "the synthetic workload holds the poll→present segment fixed across the pair"
         );
-        assert!(enabled
-            .post_present
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(1_000))));
-        assert!(enabled
-            .whole_iteration
-            .exact_ms
-            .iter()
-            .all(|v| *v == ms(Duration::from_micros(3_000))));
+        assert!(
+            enabled
+                .post_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(1_000)))
+        );
+        assert!(
+            enabled
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(3_000)))
+        );
     }
 }

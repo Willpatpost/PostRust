@@ -17,21 +17,36 @@
 //!   shape — the F-05 instrumentation text cost).
 //! - **Overlay percentile pair** (`math::percentile` at p50 and p95
 //!   over the 600-sample frame-time window — the clone+sort the
-//!   audit flags; F-05).
+//!   audit flags; F-05) — kept as the LEGACY microbenchmark.
 //! - **Overlay vertex rebuild** (`build_overlay_vertices` over the
 //!   formatted text — the glyph quad regeneration; F-05).
+//! - **The ACTIVE overlay timing path** (E3 — the project-review
+//!   frame-budget finding): the live frame loop reads its overlay
+//!   percentiles from the bounded whole-run histogram
+//!   (`TimingSamples::record` + `percentile_ms`), not the
+//!   clone-and-sort form — measured over the same window so the
+//!   budget row reflects the path the renderer actually runs.
+//! - **The regions-overlay activation-percentile pair** (E3+E12): the
+//!   render demo's regions block reads p50 AND p95 of the 128-entry
+//!   activation-latency window on every displayed frame — the LEGACY
+//!   clone-and-sort pair beside the LANDED fixed-capacity-ring form
+//!   (one cached sorted copy per new sample).
 //!
 //! The results are interpreted against the 60/144/240 FPS CPU frame
 //! budgets (16.7 / 6.9 / 4.2 ms) — the per-frame instrumentation
 //! share, not the total frame cost (presentation, GPU waits, and the
-//! simulation itself are outside this module's scope).
+//! simulation itself are outside this module's scope). E3: the
+//! advertised budget row derives from the ADOPTED builder (the
+//! caller-held scratch form) and the ACTIVE timing/overlay path; the
+//! legacy microbenchmarks above stay for comparison.
 
 use std::time::{Duration, Instant};
 
+use engine_core::timing::TimingSamples;
 use engine_renderer::overlay::{AtlasText, build_legacy_overlay_into};
 
 use crate::benchmark::{report, scenario_pair};
-use crate::math;
+use crate::math::{self, ExactWindowStats};
 use crate::npc::{NPC_COUNT, NpcWorld, POSITION_DISCARDED, REGION_COUNT, REGION_GRID};
 use crate::region::RegionConfig;
 use crate::region_render::build_region_scene_into;
@@ -194,7 +209,8 @@ pub fn run() {
 
     // C. F-05 — the overlay percentile pair: math::percentile at p95
     //    and p50 over the 600-sample frame-time window (the clone +
-    //    sort the audit flags), exactly as the frame loop calls them.
+    //    sort the audit flags), exactly as the frame loop called them
+    //    before E3. KEPT as the legacy microbenchmark for comparison.
     let samples: Vec<f64> = (0..600).map(|i| 1.0 + f64::from(i % 97) * 0.01).collect();
     let mut percentile_pair = Vec::new();
     for i in 0..2200 {
@@ -213,8 +229,103 @@ pub fn run() {
         }
     }
     report(
-        "overlay percentile pair (math::percentile p95+p50, per frame)",
+        "overlay percentile pair (LEGACY math::percentile p95+p50, per frame)",
         &mut percentile_pair,
+    );
+
+    // C2. E3 — the ACTIVE overlay timing path: the live frame loop
+    //     records its CPU work into the bounded whole-run histogram
+    //     and reads the overlay's percentiles back from it
+    //     (`TimingSamples::record` + `percentile_ms`) — the form the
+    //     renderer actually runs, where the legacy pair above
+    //     clone-and-sorts. Measured over the same 600-sample window
+    //     (one record + the p95/p50 pair per displayed frame, the
+    //     histogram accumulating across the run exactly as a real
+    //     session's does), so the budget row below reflects the
+    //     active path.
+    let mut active_samples = TimingSamples::default();
+    let mut active_pair = Vec::new();
+    for i in 0..2200 {
+        let start = Instant::now();
+        active_samples.record(Duration::from_secs_f64(samples[i % samples.len()] / 1000.0));
+        let p95 = active_samples.percentile_ms(0.95);
+        let p50 = active_samples.percentile_ms(0.50);
+        std::hint::black_box((p95, p50));
+        active_pair.push(start.elapsed());
+        if i < 200 {
+            active_pair.pop();
+        }
+        if i == 2199 {
+            println!(
+                "  (active-path fixture check: p50 {p50:.3} / p95 {p95:.3} over {} recorded samples — bucket upper bounds)",
+                active_samples.sample_count()
+            );
+        }
+    }
+    report(
+        "overlay percentile pair (the ACTIVE bounded-histogram path: TimingSamples record + p95/p50, per frame)",
+        &mut active_pair,
+    );
+
+    // C3. E3+E12 — the regions-overlay activation-percentile pair: the
+    //     render demo's regions block reads p50 AND p95 of the
+    //     128-entry activation-latency window on EVERY displayed frame
+    //     with the overlay enabled. The LEGACY form (math::percentile
+    //     over a Vec — two clone+sorts per displayed frame) beside the
+    //     LANDED form (the fixed-capacity ring's cached sorted copy —
+    //     one sort per new sample, cache-hit reads between arrivals).
+    //     Reported for comparison; the budget row keeps the plain
+    //     overlay scope (the regions overlay adds this pair when on).
+    let activation_window: Vec<f64> = (0..128).map(|i| 0.4 + f64::from(i % 23) * 0.01).collect();
+    let mut legacy_act_pair = Vec::new();
+    for i in 0..2200 {
+        let start = Instant::now();
+        let p50 = math::percentile(&activation_window, 0.50);
+        let p95 = math::percentile(&activation_window, 0.95);
+        std::hint::black_box((p50, p95));
+        legacy_act_pair.push(start.elapsed());
+        if i < 200 {
+            legacy_act_pair.pop();
+        }
+    }
+    report(
+        "regions-overlay act-lat pair (LEGACY math::percentile p50+p95 over the 128-entry window, per displayed frame)",
+        &mut legacy_act_pair,
+    );
+    let mut activation_ring = ExactWindowStats::with_capacity(128);
+    for sample in &activation_window {
+        activation_ring.push(*sample);
+    }
+    let mut ring_act_pair = Vec::new();
+    for i in 0..2200 {
+        let start = Instant::now();
+        let p50 = activation_ring.percentile(0.50);
+        let p95 = activation_ring.percentile(0.95);
+        std::hint::black_box((p50, p95));
+        ring_act_pair.push(start.elapsed());
+        if i < 200 {
+            ring_act_pair.pop();
+        }
+    }
+    report(
+        "regions-overlay act-lat pair (the LANDED ring cache: p50+p95, per displayed frame)",
+        &mut ring_act_pair,
+    );
+    // The A/B equality the audit demands: identical statistics.
+    assert_eq!(
+        math::percentile(&activation_window, 0.50).to_bits(),
+        activation_ring.percentile(0.50).to_bits(),
+        "the ring's p50 is identical to the legacy definition"
+    );
+    assert_eq!(
+        math::percentile(&activation_window, 0.95).to_bits(),
+        activation_ring.percentile(0.95).to_bits(),
+        "the ring's p95 is identical to the legacy definition"
+    );
+    println!(
+        "  A/B equality: the ring's cached reads produce the identical p50/p95 over the {}-entry window ({} sorts total across the whole measurement, not per frame)",
+        activation_window.len(),
+        activation_ring.sorts_performed()
     );
 
     // D. Compare the two full CPU geometry builders, including NDC and the
@@ -277,37 +388,86 @@ pub fn run() {
         median_us(&legacy_times) - median_us(&atlas_times)
     );
 
-    // The budget interpretation: the measured overlay-on
-    // instrumentation share against the CPU frame budgets. (The
-    // region build runs regardless of the overlay; the three F-05
-    // components run only when the overlay is enabled.)
+    // The budget interpretation (E3 — the project-review frame-budget
+    // finding): the advertised share now derives from the ADOPTED
+    // builder (the caller-held scratch form the production frame loops
+    // use — section A2) and the ACTIVE timing/overlay path (the
+    // bounded-histogram percentile pair the live overlay reads —
+    // section C2). The legacy microbenchmarks above (the allocating
+    // baseline builder, the clone-and-sort percentile pair) stay for
+    // comparison, carried in the row as echoes only.
     let median_ms = |v: &[Duration]| {
         let mut s = v.to_vec();
         s.sort_unstable();
         s[s.len() / 2].as_secs_f64() * 1e3
     };
-    let region_ms = median_ms(&region_build);
-    let overlay_ms = median_ms(&overlay_format) + median_ms(&percentile_pair);
-    // The vertex rebuild is a renderer-side cost of the overlay text
-    // (it runs inside the renderer's draw path when the overlay is
-    // enabled) — counted in the overlay-on share.
-    let overlay_on_extra = overlay_ms + median_ms(&atlas_times);
-    println!(
-        "frame-budget share (medians): region scene {region_ms:.3} ms/frame; overlay-on extra {overlay_on_extra:.3} ms/frame (format {:.3} + percentiles {:.3} + vertices {:.3})",
-        median_ms(&overlay_format),
-        median_ms(&percentile_pair),
-        median_ms(&atlas_times),
-    );
-    for (fps, budget) in [(60u32, 16.7f64), (144, 6.9), (240, 4.2)] {
-        let share = (region_ms + overlay_on_extra) / budget * 100.0;
-        let share_off = region_ms / budget * 100.0;
-        println!(
-            "  @{fps} FPS ({budget:.1} ms budget): overlay-on CPU share ~{share:.2}% (overlay-off ~{share_off:.2}% — the overlay costs ~{overlay_on_extra:.3} ms/frame of the budget)",
-        );
+    for line in frame_budget_lines(&FrameBudgetInputs {
+        region_scratch_ms: median_ms(&region_scratch_build),
+        region_baseline_ms: median_ms(&region_build),
+        overlay_format_ms: median_ms(&overlay_format),
+        overlay_percentile_active_ms: median_ms(&active_pair),
+        overlay_percentile_legacy_ms: median_ms(&percentile_pair),
+        overlay_vertices_ms: median_ms(&atlas_times),
+    }) {
+        println!("{line}");
     }
     println!(
         "NOTE: these are this host's CPU-side costs of the derived render path in isolation — the full frame cost (presentation, GPU waits, simulation, durability I/O) is separate"
     );
+}
+
+/// The E3 budget-row inputs — the measured medians the advertised
+/// frame-budget share derives from. The row MUST carry the ADOPTED
+/// builder and the ACTIVE timing/overlay path; the legacy
+/// microbenchmark medians ride along as comparison echoes only, never
+/// as the share basis (the pre-E3 defect: the row's region component
+/// was the allocating BASELINE distribution and its percentile
+/// component the clone-and-sort pair — neither is the path the
+/// renderer runs).
+pub(crate) struct FrameBudgetInputs {
+    /// The ADOPTED region builder (the caller-held scratch form).
+    pub region_scratch_ms: f64,
+    /// The legacy allocating baseline (comparison echo only).
+    pub region_baseline_ms: f64,
+    /// The overlay text formatting (the frame loop's `format!` chain).
+    pub overlay_format_ms: f64,
+    /// The ACTIVE overlay percentile pair (the bounded histogram the
+    /// live frame loop reads).
+    pub overlay_percentile_active_ms: f64,
+    /// The legacy clone-and-sort percentile pair (comparison echo
+    /// only).
+    pub overlay_percentile_legacy_ms: f64,
+    /// The overlay vertex rebuild (the atlas glyph form).
+    pub overlay_vertices_ms: f64,
+}
+
+/// The advertised frame-budget share lines (E3): the main row naming
+/// its basis (the adopted builder + the active timing/overlay path,
+/// with the legacy echoes inline), then the 60/144/240 FPS share
+/// interpretations. The share arithmetic derives from
+/// `region_scratch_ms` and the ACTIVE overlay components ONLY.
+pub(crate) fn frame_budget_lines(inputs: &FrameBudgetInputs) -> Vec<String> {
+    let overlay_ms = inputs.overlay_format_ms + inputs.overlay_percentile_active_ms;
+    let overlay_on_extra = overlay_ms + inputs.overlay_vertices_ms;
+    let mut lines = Vec::with_capacity(4);
+    lines.push(format!(
+        "frame-budget share (medians — the ADOPTED builder + ACTIVE timing/overlay path, E3): region scene {:.3} ms/frame (the adopted scratch form; the legacy allocating baseline prints {:.3} above for comparison); overlay-on extra {:.3} ms/frame (format {:.3} + percentiles {:.3} active / {:.3} legacy + vertices {:.3})",
+        inputs.region_scratch_ms,
+        inputs.region_baseline_ms,
+        overlay_on_extra,
+        inputs.overlay_format_ms,
+        inputs.overlay_percentile_active_ms,
+        inputs.overlay_percentile_legacy_ms,
+        inputs.overlay_vertices_ms,
+    ));
+    for (fps, budget) in [(60u32, 16.7f64), (144, 6.9), (240, 4.2)] {
+        let share = (inputs.region_scratch_ms + overlay_on_extra) / budget * 100.0;
+        let share_off = inputs.region_scratch_ms / budget * 100.0;
+        lines.push(format!(
+            "  @{fps} FPS ({budget:.1} ms budget): overlay-on CPU share ~{share:.2}% (overlay-off ~{share_off:.2}% — the overlay costs ~{overlay_on_extra:.3} ms/frame of the budget)",
+        ));
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -339,9 +499,7 @@ mod tests {
         assert_eq!(lines.len(), 4, "the main row plus the three FPS budgets");
         // The overlay-on extra derives from format + ACTIVE pair + vertices.
         let overlay_on_extra = 1.0 + 0.05 + 0.25;
-        assert!(lines[0].contains(&format!(
-            "overlay-on extra {overlay_on_extra:.3} ms/frame"
-        )));
+        assert!(lines[0].contains(&format!("overlay-on extra {overlay_on_extra:.3} ms/frame")));
         assert!(lines[0].contains("region scene 2.000 ms/frame"));
         // The @60 FPS share recomputes from the ADOPTED builder + the
         // active overlay path — NOT from the baseline + legacy values.
@@ -365,7 +523,7 @@ mod tests {
         }
         // The legacy microbenchmarks stay for comparison — their
         // medians are echoed, never the basis.
-        assert!(lines[0].contains("legacy baseline 10.000"));
+        assert!(lines[0].contains("baseline prints 10.000"));
         assert!(lines[0].contains("0.050 active / 0.500 legacy"));
     }
 }

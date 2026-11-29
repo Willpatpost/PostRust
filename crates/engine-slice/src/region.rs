@@ -25,9 +25,17 @@ use engine_core::{
 };
 use engine_persist::ConsequenceId;
 
+use crate::math::ExactWindowStats;
 use crate::npc::{
     NPC_COUNT, NpcWorld, POSITION_DISCARDED, REGION_COUNT, REGION_GRID, routine_payload_parts,
 };
+
+/// The latency-history window (E12): each observational latency window
+/// retains the most recent 128 entries — the bound the Vec+drain form
+/// held (the audit's 128-entry activation window). The ring form
+/// overwrites in place; the statistics are identical to the existing
+/// nearest-rank definition (pinned by the differential tests).
+const LATENCY_HISTORY_WINDOW: usize = 128;
 
 /// In-memory capture-before-discard ledger (E-07/I1 in miniature):
 /// keyed captures with pending/applied status and an applied-key ledger
@@ -751,11 +759,21 @@ pub struct RegionDirector {
     states: Vec<RegionState>,
     ledger: CaptureLedger,
     diagnostics: RegionDiagnostics,
-    activation_latencies_ms: Vec<f64>,
+    /// Observational activation latencies (S6-C1): one entry per
+    /// capture-bearing activation, bounded to the most recent
+    /// [`LATENCY_HISTORY_WINDOW`] entries. Never fingerprinted, never
+    /// saved. E12: a fixed-capacity ring — the push overwrites the
+    /// oldest entry in place (the legacy form shifted the retained
+    /// tail on every activation), and the percentiles come from ONE
+    /// cached sorted copy (the legacy form cloned and sorted the whole
+    /// window on every percentile call — twice per displayed frame in
+    /// the regions overlay).
+    activation_latencies_ms: ExactWindowStats,
     /// Observational deactivation latencies (S6-C1 — the activation
     /// counterpart): one entry per capture-bearing deactivation,
     /// bounded like the activation history. Never fingerprinted.
-    deactivation_latencies_ms: Vec<f64>,
+    /// E12: the same fixed-capacity ring form.
+    deactivation_latencies_ms: ExactWindowStats,
     /// The bounded observational per-transition evidence log (S6-C1
     /// HOLD-4) — drained by the evidence path, never fingerprinted,
     /// never authoritative state.
@@ -785,8 +803,8 @@ impl RegionDirector {
             states: (0..REGION_COUNT).map(|_| RegionState::empty()).collect(),
             ledger: CaptureLedger::default(),
             diagnostics: RegionDiagnostics::default(),
-            activation_latencies_ms: Vec::new(),
-            deactivation_latencies_ms: Vec::new(),
+            activation_latencies_ms: ExactWindowStats::with_capacity(LATENCY_HISTORY_WINDOW),
+            deactivation_latencies_ms: ExactWindowStats::with_capacity(LATENCY_HISTORY_WINDOW),
             transition_log: std::collections::VecDeque::new(),
             transition_log_overflowed: 0,
             fail_next_apply_region: None,
@@ -926,10 +944,6 @@ impl RegionDirector {
         self.diagnostics.deactivations += 1;
         self.deactivation_latencies_ms
             .push(install_start.elapsed().as_secs_f64() * 1000.0);
-        let len = self.deactivation_latencies_ms.len();
-        if len > 128 {
-            self.deactivation_latencies_ms.drain(0..len - 128);
-        }
     }
 
     pub fn diagnostics(&self) -> RegionDiagnostics {
@@ -937,21 +951,20 @@ impl RegionDirector {
     }
 
     /// Observational activation-latency percentiles (milliseconds).
+    /// E12: computed from the ring's ONE cached sorted copy — identical
+    /// to the previous clone-and-sort definition over the same 128-entry
+    /// window (pinned by the differential tests); the regions overlay's
+    /// p50+p95 reads between activations cost zero further sorts.
     pub fn activation_latency_percentile(&self, quantile: f64) -> f64 {
-        if self.activation_latencies_ms.is_empty() {
-            return 0.0;
-        }
-        crate::math::percentile(&self.activation_latencies_ms, quantile)
+        self.activation_latencies_ms.percentile(quantile)
     }
 
     /// Observational deactivation-latency percentiles (milliseconds) —
     /// the capture-before-discard boundary's own cost (S6-C1), never
-    /// presented as activation or spine time.
+    /// presented as activation or spine time. E12: the same cached-ring
+    /// form as [`Self::activation_latency_percentile`].
     pub fn deactivation_latency_percentile(&self, quantile: f64) -> f64 {
-        if self.deactivation_latencies_ms.is_empty() {
-            return 0.0;
-        }
-        crate::math::percentile(&self.deactivation_latencies_ms, quantile)
+        self.deactivation_latencies_ms.percentile(quantile)
     }
 
     /// Records one per-transition evidence entry (S6-C1 HOLD-4) —
@@ -1141,10 +1154,6 @@ impl RegionDirector {
         self.diagnostics.deactivations += 1;
         self.deactivation_latencies_ms
             .push(deactivation_start.elapsed().as_secs_f64() * 1000.0);
-        let len = self.deactivation_latencies_ms.len();
-        if len > 128 {
-            self.deactivation_latencies_ms.drain(0..len - 128);
-        }
     }
 
     /// Reactivation (corrective findings A and C): commit the captured
@@ -1300,10 +1309,6 @@ impl RegionDirector {
         }
         self.activation_latencies_ms
             .push(start.elapsed().as_secs_f64() * 1000.0);
-        let len = self.activation_latencies_ms.len();
-        if len > 128 {
-            self.activation_latencies_ms.drain(0..len - 128);
-        }
     }
 
     /// Stage 4 authoritative region-state fingerprint (domain
@@ -1933,6 +1938,11 @@ mod tests {
         }
         // The overlay read pattern: p50 + p95 on every displayed frame
         // (240 frames ≈ 4 s at 60 Hz) with NO new activation between.
+        // `sorts_before` already includes the differential reads'
+        // single materialization (the cache is still valid) — the
+        // overlay's 480 further reads over the UNCHANGED window cost
+        // ZERO additional sorts: 0 per displayed frame, where the
+        // pre-E12 form cloned and sorted TWICE per displayed frame.
         let director = driver.director().expect("director");
         let sorts_before = director.activation_latencies_ms.sorts_performed();
         for _ in 0..240 {
@@ -1943,21 +1953,31 @@ mod tests {
         }
         assert_eq!(
             director.activation_latencies_ms.sorts_performed(),
-            sorts_before + 1,
-            "480 rank reads over unchanged samples, ONE sorted copy — 0 sorts per displayed frame (was 2/frame: p50 and p95 each cloned+sorted)"
+            sorts_before,
+            "480 rank reads over unchanged samples, ZERO new sorts — 0 sorts per displayed frame (was 2/frame: p50 and p95 each cloned+sorted)"
         );
-        // The next activation invalidates the cache exactly once more.
+        // The next activation invalidates the cache exactly once more:
+        // ONE sort per new sample (per activation), never per read.
         let target = director.diagnostics().activations;
-        drop(director);
         let mut guard = 0;
-        while driver.director().expect("director").diagnostics().activations == target
+        while driver
+            .director()
+            .expect("director")
+            .diagnostics()
+            .activations
+            == target
             && guard < 600
         {
             driver.run_headless(1);
             guard += 1;
         }
         assert!(
-            driver.director().expect("director").diagnostics().activations > target,
+            driver
+                .director()
+                .expect("director")
+                .diagnostics()
+                .activations
+                > target,
             "the cycling tour performed one more activation within {guard} ticks"
         );
         let _ = driver
@@ -1970,7 +1990,7 @@ mod tests {
                 .expect("director")
                 .activation_latencies_ms
                 .sorts_performed(),
-            sorts_before + 2,
+            sorts_before + 1,
             "exactly one sort per activation (the new sample), not per read"
         );
     }
