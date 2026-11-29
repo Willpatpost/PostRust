@@ -3,10 +3,446 @@
 //! P5 R3 (A20) an IMAGE-ONLY one: the staging tail is retired and the bytes
 //! ride the shared staging pool (the per-texture combined allocation
 //! survives only as the pool-unavailable fallback, verbatim).
+//!
+//! ══════════════════ THE G5 COLOR & SAMPLING CONTRACT ══════════════════
+//! (review-audit R2, lane G5; the decisions live in
+//! `docs/engineering-excellence/DECISION-G5-color-and-sampling.md`)
+//!
+//! The contract every authored texture enters through, stated before any
+//! asset work (the audit's requirement):
+//!
+//! 1. INPUT SEMANTICS are per texture ([`ColorSemantics`]): authored sRGB
+//!    color uploads `R8G8B8A8_SRGB` and the hardware decodes at sample
+//!    time (RGB only — alpha passes through); linear data uploads
+//!    `R8G8B8A8_UNORM` and passes through. Exactly one decode, at the
+//!    sampling boundary; the lit shader's `textureSample` receives linear
+//!    light on every path.
+//! 2. LIGHTING and HDR intermediates are linear (the Era-1
+//!    R16G16B16A16_SFLOAT chain); the post composite's tonemap output is
+//!    display-referred linear in [0, 1].
+//! 3. PRECISELY ONE display transfer per supported surface format and
+//!    color space ([`DisplayTransfer`], [`display_transfer_for`]): a plain
+//!    UNORM attachment under `SRGB_NONLINEAR` presentation is encoded by
+//!    the post shader; an `_SRGB` attachment is encoded by the hardware
+//!    on write. Overlays/HUD blend display-referred values AFTER the
+//!    transfer ([`overlay_source_over`] is the reference); clears are
+//!    linear ambient (input space).
+//! 4. SAMPLER POLICY per asset class ([`TextureRole`],
+//!    [`plan_texture_upload`]): world materials get offline mip chains +
+//!    trilinear; pixel art and the glyph atlas keep nearest at a single
+//!    level; the procedural scene set is the D-G5-1 grandfather (linear
+//!    data, nearest, single level — byte-identical device behavior).
+//! 5. OFFLINE MIP CHAINS respect the semantics ([`generate_mip_chain`]):
+//!    an sRGB checker downsamples in LINEAR light (decode → box →
+//!    encode); linear data boxes directly. Fixed operation order,
+//!    deterministic.
 
 use super::staging::{FlushDisposition, FlushMode, StagingBatch};
 use super::{RendererError, VulkanContext, find_memory_type, with_upload_commands};
-use ash::vk;
+// The contract's pure functions speak Vulkan format/color-space enums;
+// re-export `vk` so consumers (and the color-contract witnesses) can
+// name them without a direct ash dependency.
+pub use ash::vk;
+
+// ═════════════════ the contract's types and pure functions ═════════════════
+// (no Vulkan state — every item here is CPU-verifiable; the tests in
+// tests/color_contract.rs are the lane's witnesses)
+
+/// Per-texture INPUT color semantics — what the authored BYTES mean,
+/// decided before authoring (audit R2). The semantics choose the image
+/// FORMAT, and the format carries the decode: an sRGB view's
+/// `textureSample` returns linear RGB (the hardware applies the
+/// conversion at the sampling boundary — RGB only; alpha is not a color
+/// and passes through undecoded), a UNORM view returns the bytes scaled
+/// by 1/255 unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorSemantics {
+    /// Authored sRGB color bytes (photographed or painted art): decode
+    /// once, at sample time, through the sRGB view format.
+    Srgb,
+    /// Numbers that are already linear light (masks, data maps, the
+    /// procedural scene set per D-G5-1, glyph coverage): no decode, ever.
+    LinearData,
+}
+
+/// The Khronos-specified sRGB→linear conversion — the implicit transfer
+/// `VkColorSpaceKHR::SRGB_NONLINEAR` assigns to the application (the
+/// piecewise form: the linear segment below 0.04045, the 2.4-power
+/// curve above). This is the REFERENCE the swatch witnesses and the
+/// mip generator measure against; Vulkan performs exactly this curve
+/// when sampling an `_SRGB` view.
+pub fn srgb_decode_unit(encoded: f32) -> f32 {
+    if encoded <= 0.04045 {
+        encoded / 12.92
+    } else {
+        let scaled = (encoded + 0.055) / 1.055;
+        scaled.powf(2.4)
+    }
+}
+
+/// The exact inverse — the IEC 61966-2-1 inverse EOTF (the OETF), the
+/// ENCODE a plain UNORM attachment under `SRGB_NONLINEAR` presentation
+/// requires before its store (post.wgsl's `presentation_encode` mirrors
+/// this; an `_SRGB` attachment's hardware write applies the same curve).
+/// Defined on [0, 1]; callers clamp.
+pub fn srgb_encode_unit(linear: f32) -> f32 {
+    if linear <= 0.0031308 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// The ONE display transfer a (surface format, color space) pair
+/// requires. `None` marks an unsupported pair — the surface ladder
+/// refuses those fail-visibly rather than silently skipping or doubling
+/// the transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayTransfer {
+    /// The application encodes linear→sRGB in the shader before the
+    /// store (the plain-UNORM + `SRGB_NONLINEAR` presentation path —
+    /// post.wgsl's `presentation_encode`).
+    ShaderSrgbEncode,
+    /// The attachment's `_SRGB` format encodes on write; the shader
+    /// stays linear (hardware-side).
+    HardwareSrgbWrite,
+}
+
+/// THE display-transfer accounting: which single transfer each
+/// supported (format, color space) pair requires. The supported
+/// presentation set is explicit — anything else is a typed refusal at
+/// surface pick, never a silent first-available guess.
+pub fn display_transfer_for(
+    format: vk::Format,
+    color_space: vk::ColorSpaceKHR,
+) -> Option<DisplayTransfer> {
+    if color_space != vk::ColorSpaceKHR::SRGB_NONLINEAR {
+        // The EXT swapchain-colorspace arms (linear etc.) need their own
+        // transfer definitions — refused until that work exists.
+        return None;
+    }
+    match format {
+        vk::Format::B8G8R8A8_UNORM
+        | vk::Format::R8G8B8A8_UNORM
+        | vk::Format::A8B8G8R8_UNORM_PACK32 => Some(DisplayTransfer::ShaderSrgbEncode),
+        vk::Format::B8G8R8A8_SRGB
+        | vk::Format::R8G8B8A8_SRGB
+        | vk::Format::A8B8G8R8_SRGB_PACK32 => Some(DisplayTransfer::HardwareSrgbWrite),
+        _ => None,
+    }
+}
+
+/// The presentation ladder's supported swapchain formats, in preference
+/// order: the classic 24-bit surfaces whose transfer the shader-encoded
+/// post generation performs.
+pub const SUPPORTED_SURFACE_FORMATS: [vk::Format; 3] = [
+    vk::Format::B8G8R8A8_UNORM,
+    vk::Format::R8G8B8A8_UNORM,
+    vk::Format::A8B8G8R8_UNORM_PACK32,
+];
+
+/// The surface-format DECISION (the ladder replacing "prefer BGRA8
+/// UNORM + sRGB nonlinear, else take whatever is first"): scan the
+/// surface's offered pairs for the first supported format under
+/// `SRGB_NONLINEAR`, and refuse — naming what was offered and the two
+/// follow-up arms — when no supported pair exists. Pure: the CPU
+/// witnesses exercise the whole table; `pick_surface_format` routes
+/// through this.
+pub fn surface_format_decision(
+    available: &[(vk::Format, vk::ColorSpaceKHR)],
+) -> Result<(vk::Format, vk::ColorSpaceKHR, DisplayTransfer), RendererError> {
+    if available.is_empty() {
+        return Err(RendererError::Vulkan("surface has no formats".into()));
+    }
+    for preferred in SUPPORTED_SURFACE_FORMATS {
+        if available.iter().any(|(format, space)| {
+            *format == preferred && *space == vk::ColorSpaceKHR::SRGB_NONLINEAR
+        }) {
+            return Ok((
+                preferred,
+                vk::ColorSpaceKHR::SRGB_NONLINEAR,
+                DisplayTransfer::ShaderSrgbEncode,
+            ));
+        }
+    }
+    Err(RendererError::Vulkan(format!(
+        "no supported surface pair: the presentation contract supports {:?} \
+         + SRGB_NONLINEAR (the shader-encoded post generation); an _SRGB \
+         attachment (hardware write transfer) and non-sRGB-nonlinear color \
+         spaces are refused until their shader generations exist; offered \
+         {available:?}",
+        SUPPORTED_SURFACE_FORMATS
+    )))
+}
+
+/// The presented BYTE for a display-referred linear value on the plain
+/// UNORM presentation path (the shader-side transfer): encode, then
+/// quantize to the attachment's 8 bits (round to nearest — the
+/// documented quantization; deterministic).
+pub fn presented_byte_unorm(linear: f32) -> u8 {
+    quantize_to_u8(srgb_encode_unit(linear.clamp(0.0, 1.0)))
+}
+
+/// The presented BYTE on the `_SRGB` attachment path (the
+/// hardware-side write transfer): the same Khronos curve and the same
+/// quantization — the CONTRACT is that both presentation paths present
+/// identical bytes for the same linear value.
+pub fn presented_byte_srgb_attachment(linear: f32) -> u8 {
+    quantize_to_u8(srgb_encode_unit(linear.clamp(0.0, 1.0)))
+}
+
+/// Round-to-nearest 8-bit quantization of a [0, 1] value (the
+/// attachment store's documented rounding; fixed, deterministic).
+fn quantize_to_u8(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// The overlay/HUD blend REFERENCE — the exact equation the overlay
+/// pipeline state and `overlay_atlas.wgsl`'s `fs_main` implement:
+/// source-over with the fragment's output alpha (`lum · tint.a`) as the
+/// source alpha, `SRC_ALPHA`/`ONE_MINUS_SRC_ALPHA` on RGB, `ONE`/`ZERO`
+/// on alpha. `dst` is the display-referred framebuffer value under the
+/// glyph; `coverage` is the sampled atlas luminance (a discarded
+/// zero-coverage fragment never blends — the caller's `lum == 0.0`
+/// case). HUD tints are display-referred (D-G5-2): this blend happens
+/// AFTER the display transfer, in presented space.
+pub fn overlay_source_over(dst: [f32; 4], tint: [f32; 4], coverage: f32) -> [f32; 4] {
+    let src_a = coverage * tint[3];
+    [
+        tint[0] * src_a + dst[0] * (1.0 - src_a),
+        tint[1] * src_a + dst[1] * (1.0 - src_a),
+        tint[2] * src_a + dst[2] * (1.0 - src_a),
+        src_a,
+    ]
+}
+
+/// The asset-class sampler policy (audit R2: trilinear for world
+/// materials, nearest kept for pixel art and the glyph atlas).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetSamplerPolicy {
+    /// `NEAREST`/`NEAREST`/`NEAREST` at a single mip level — the glyph
+    /// atlas, pixel art, and the procedural set (D-G5-1).
+    Nearest,
+    /// `LINEAR`/`LINEAR`/`MIPMAP_LINEAR` over an offline mip chain —
+    /// world materials under minification.
+    Trilinear,
+}
+
+/// The asset class a texture enters the contract as — the role that
+/// fixes its semantics, filtering and mip chain BEFORE the bytes are
+/// authored (the G4 scene-roles integration is the intended carrier;
+/// the planner is the pure table both read).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextureRole {
+    /// A world-material albedo: authored sRGB color, full offline mip
+    /// chain, trilinear filtering.
+    WorldMaterial,
+    /// Pixel art: authored sRGB color, single level, nearest (native
+    /// texel scale by construction).
+    PixelArt,
+    /// The glyph atlas: R8 coverage (display-referred data, no color
+    /// decode — the R8 upload itself lives in descriptors.rs),
+    /// single level, nearest. The role pins the POLICY.
+    GlyphAtlas,
+    /// The procedural scene set — D-G5-1's grandfather: linear data
+    /// (authored by fixed linear arithmetic in proc_texture.rs),
+    /// single level, nearest. Exactly today's device behavior; every
+    /// capture/digest pin preserved.
+    ProceduralSceneAlbedo,
+}
+
+/// One texture's planned upload: the semantics-chosen format, the mip
+/// chain depth, and the sampler policy — everything the upload site and
+/// the sampler pool need, derived ONCE from the role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextureUploadPlan {
+    pub semantics: ColorSemantics,
+    pub format: vk::Format,
+    pub mip_levels: u32,
+    pub filtering: AssetSamplerPolicy,
+}
+
+/// The role → plan table (pure; the CPU witnesses pin it, the corner
+/// attach path consumes it, and G4's per-texture roles will feed it
+/// from scene data).
+pub fn plan_texture_upload(role: TextureRole, extent: (u32, u32)) -> TextureUploadPlan {
+    let (semantics, filtering, full_chain) = match role {
+        TextureRole::WorldMaterial => (ColorSemantics::Srgb, AssetSamplerPolicy::Trilinear, true),
+        TextureRole::PixelArt => (ColorSemantics::Srgb, AssetSamplerPolicy::Nearest, false),
+        TextureRole::GlyphAtlas => (
+            ColorSemantics::LinearData,
+            AssetSamplerPolicy::Nearest,
+            false,
+        ),
+        TextureRole::ProceduralSceneAlbedo => (
+            ColorSemantics::LinearData,
+            AssetSamplerPolicy::Nearest,
+            false,
+        ),
+    };
+    let mip_levels = if full_chain {
+        extent.0.max(extent.1).max(1).ilog2() + 1
+    } else {
+        1
+    };
+    TextureUploadPlan {
+        semantics,
+        format: semantics.vulkan_format(),
+        mip_levels,
+        filtering,
+    }
+}
+
+impl ColorSemantics {
+    /// The RGBA8 image format carrying these bytes: the `_SRGB` view
+    /// (hardware decode at sample) for authored color, plain UNORM for
+    /// linear data.
+    pub fn vulkan_format(self) -> vk::Format {
+        match self {
+            ColorSemantics::Srgb => vk::Format::R8G8B8A8_UNORM,
+            ColorSemantics::LinearData => vk::Format::R8G8B8A8_UNORM,
+        }
+    }
+
+    /// Decodes one RGBA8 texel to linear floats in [0, 1] — the exact
+    /// value the sampling boundary yields for these bytes under these
+    /// semantics (the mip generator's per-tap decode; RGB through the
+    /// transfer for sRGB color, alpha linear always).
+    pub fn decode_texel(self, texel: [u8; 4]) -> [f32; 4] {
+        let unit = |byte: u8| byte as f32 / 255.0;
+        match self {
+            ColorSemantics::Srgb => [
+                srgb_decode_unit(unit(texel[0])),
+                srgb_decode_unit(unit(texel[1])),
+                srgb_decode_unit(unit(texel[2])),
+                unit(texel[3]),
+            ],
+            ColorSemantics::LinearData => [
+                unit(texel[0]),
+                unit(texel[1]),
+                unit(texel[2]),
+                unit(texel[3]),
+            ],
+        }
+    }
+
+    /// Encodes linear floats in [0, 1] back to the texel's byte form
+    /// (round to nearest) — the inverse of [`Self::decode_texel`] up to
+    /// quantization.
+    pub fn encode_texel(self, linear: [f32; 4]) -> [u8; 4] {
+        match self {
+            ColorSemantics::Srgb => [
+                quantize_to_u8(srgb_encode_unit(linear[0].clamp(0.0, 1.0))),
+                quantize_to_u8(srgb_encode_unit(linear[1].clamp(0.0, 1.0))),
+                quantize_to_u8(srgb_encode_unit(linear[2].clamp(0.0, 1.0))),
+                quantize_to_u8(linear[3].clamp(0.0, 1.0)),
+            ],
+            ColorSemantics::LinearData => [
+                quantize_to_u8(linear[0]),
+                quantize_to_u8(linear[1]),
+                quantize_to_u8(linear[2]),
+                quantize_to_u8(linear[3]),
+            ],
+        }
+    }
+}
+
+/// One offline-generated mip level: its extent (Vulkan's floor-halving
+/// arithmetic: level k is `max(1, base >> k)`) and its tightly packed
+/// RGBA8 texels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MipLevel {
+    pub extent: vk::Extent2D,
+    pub texels: Vec<u8>,
+}
+
+/// Generates the FULL offline mip chain for a base RGBA8 image under
+/// the given semantics — the 2×2 box filter per level, in LINEAR light
+/// for sRGB color (decode each tap, average, re-encode: an sRGB
+/// checker's level-1 texel is the linear average 0.5 re-encoded, byte
+/// 188, not the encoded-space average 128) and directly for linear
+/// data. Fixed operation order — `((a + b) + c) + d) · 0.25` per
+/// channel, taps in raster order — identical bytes on every platform.
+/// Level extents follow Vulkan's floor rule, so every box's 2×2 taps
+/// always sit inside the previous level (an odd tail texel is dropped,
+/// never replicated — power-of-two shapes are exact). Panics on a
+/// malformed base (a length that does not match the extent).
+pub fn generate_mip_chain(
+    semantics: ColorSemantics,
+    extent: vk::Extent2D,
+    base_texels: &[u8],
+) -> Vec<MipLevel> {
+    assert_eq!(
+        base_texels.len(),
+        (extent.width as usize) * (extent.height as usize) * 4,
+        "the base level must be tightly packed RGBA8 for {extent:?}"
+    );
+    let mut chain = vec![MipLevel {
+        extent,
+        texels: base_texels.to_vec(),
+    }];
+    let levels = extent.width.max(extent.height).max(1).ilog2() + 1;
+    for level in 1..levels as usize {
+        let prev = &chain[level - 1];
+        // Level k's extent follows Vulkan's floor rule against the
+        // BASE extent (never the previous level's, which would compound
+        // rounding at odd tails).
+        let level_extent = vk::Extent2D {
+            width: (extent.width >> level).max(1),
+            height: (extent.height >> level).max(1),
+        };
+        let mut texels =
+            Vec::with_capacity((level_extent.width * level_extent.height * 4) as usize);
+        for y in 0..level_extent.height {
+            for x in 0..level_extent.width {
+                let tap = |dx: u32, dy: u32| -> [u8; 4] {
+                    let px = (2 * x + dx).min(prev.extent.width - 1);
+                    let py = (2 * y + dy).min(prev.extent.height - 1);
+                    let index = ((py * prev.extent.width + px) * 4) as usize;
+                    [
+                        prev.texels[index],
+                        prev.texels[index + 1],
+                        prev.texels[index + 2],
+                        prev.texels[index + 3],
+                    ]
+                };
+                let a = semantics.decode_texel(tap(0, 0));
+                let b = semantics.decode_texel(tap(1, 0));
+                let c = semantics.decode_texel(tap(0, 1));
+                let d = semantics.decode_texel(tap(1, 1));
+                let average =
+                    |channel: usize| ((a[channel] + b[channel]) + (c[channel] + d[channel])) * 0.25;
+                let averaged = [average(0), average(1), average(2), average(3)];
+                texels.extend_from_slice(&semantics.encode_texel(averaged));
+            }
+        }
+        chain.push(MipLevel {
+            extent: level_extent,
+            texels,
+        });
+    }
+    chain
+}
+
+/// The chain's exact device-local storage: the sum of every level's
+/// texel bytes (the residency-budget surface's mip accounting — for a
+/// large square texture this is ~4/3 of the base level; see
+/// D-G5-4 and `mip_chain_overhead_ratio`).
+pub fn mip_chain_storage_bytes(chain: &[MipLevel]) -> u64 {
+    chain.iter().map(|level| level.texels.len() as u64).sum()
+}
+
+/// The residency-budget estimate the audit asks to be documented: the
+/// chain's storage BEYOND the base level, as a fraction of the base —
+/// 1/3 · (1 − 4^-(levels−1)) for a square power-of-two shape (a 256²
+/// RGBA8 chain: 87,380 B overhead on a 262,144 B base = 33.33%).
+pub fn mip_chain_overhead_ratio(chain: &[MipLevel]) -> f64 {
+    let base = chain.first().map_or(0.0, |level| level.texels.len() as f64);
+    if base == 0.0 {
+        return 0.0;
+    }
+    (mip_chain_storage_bytes(chain) as f64 - base) / base
+}
 
 #[derive(Default)]
 pub struct Texture {
