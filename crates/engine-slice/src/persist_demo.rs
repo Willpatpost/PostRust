@@ -2972,11 +2972,15 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
             break;
         }
 
-        let split = frame_timing.begin_frame(frame_start, !snapshot.minimized);
+        // `rendering` follows the window's PERSISTENT minimized state
+        // (E2, the X3 carry): the state, not the per-poll edge — one
+        // minimize then empty polls stays suspended until a restore;
+        // the campaign clock keeps accruing either way.
+        let split = frame_timing.begin_frame(frame_start, !snapshot.window_minimized);
         frame_intervals.record(split.sim_advance);
         evidence_sample_index += 1;
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             // The campaign clock keeps advancing while the application
             // runs — no silent pause policy (the accepted discipline).
             let sim_start = Instant::now();

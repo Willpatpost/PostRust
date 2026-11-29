@@ -1259,7 +1259,11 @@ pub fn run_playable_demo(options: PlayableOptions) -> Result<(), String> {
         if snapshot.keys_pressed.contains(&Keycode::O) {
             renderer.set_overlay_enabled(!renderer.overlay_enabled());
         }
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        // `rendering` follows the window's PERSISTENT minimized state
+        // (E2, the X3 carry): the state, not the per-poll edge — one
+        // minimize then empty polls stays suspended until a restore;
+        // movement keeps its tick obligation either way.
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
 
         let mapped = map_playable_input(&snapshot, sprint_held);
         if mapped.toggle_camera {
@@ -1277,7 +1281,7 @@ pub fn run_playable_demo(options: PlayableOptions) -> Result<(), String> {
         // tick path does.
         demo.advance_frame(split.sim_advance, mapped.intent, mapped.interact_pressed);
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
