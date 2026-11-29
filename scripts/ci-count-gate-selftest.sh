@@ -15,12 +15,21 @@
 #      summary parses to zero and fails (compilation success is never
 #      counted as coverage); pipefail propagates a nonzero cargo exit
 #      through tee.
-#   2. Workflow-agreement cases: the heavy and main shard steps in
-#      engine-ci.yml derive their printed triples AND their enforced
-#      assertions from the same centralized expectation variables —
-#      the drift that produced 74/64/72 cannot silently return.
+#   2. Workflow-agreement cases: the heavy shard, the three bc9
+#      per-crate shard steps (core/persist/renderer) and the
+#      renderer-release step in engine-ci.yml derive their printed
+#      triples AND their enforced assertions from the same
+#      centralized expectation variables — the drift that produced
+#      74/64/72 cannot silently return.
+#   3. (bc9, 2026-11-29) The per-crate sharding's decomposition
+#      control: each shard step's tee target and its three parse
+#      expressions read the SAME log file, and the three shards'
+#      Linux pins sum to EXACTLY the superseded aggregate main-shard
+#      pin (1935/2/48) — a shard pin cannot move without its
+#      siblings reconciling.
 #
-# Runs locally and as a CI step (bash + awk + grep only).
+# Runs locally and as a CI step (bash + awk + grep only; no bash-4
+# constructs — the macOS bash 3.2 discipline).
 
 set -u
 cd "$(dirname "$0")/.."
@@ -95,25 +104,33 @@ set +o pipefail
 echo "workflow agreement (engine-ci.yml):"
 wf=.github/workflows/engine-ci.yml
 
-# The heavy and main echo lines must print the centralized variables,
+# The heavy echo line must print the centralized variables,
 # not literals (a literal here is how 74 drifted from 64 and 72).
 if grep -q 'echo "heavy shard: \$passed passed, \$ignored ignored, \$results test-result lines (expected \$expected / \$expected_ignored / \$expected_results)"' "$wf"; then
   note "heavy echo derives from the centralized variables"
 else
   failed "heavy echo no longer derives from the centralized variables"
 fi
-if grep -q 'echo "main shard: \$passed passed, \$ignored ignored, \$results test-result lines (expected \$expected / \$expected_ignored / \$expected_results)"' "$wf"; then
-  note "main echo derives from the centralized variables"
-else
-  failed "main echo no longer derives from the centralized variables"
-fi
+
+# (bc9, 2026-11-29) The main-shard Tests step was sharded by crate
+# into the tests-shard job's three per-shard steps (core / persist /
+# renderer); each shard's echo must print the centralized variables
+# (the same duplicate-literal drift class, now per shard).
+for s in core persist renderer; do
+  if grep -q "echo \"shard $s: \$passed passed, \$ignored ignored, \$results test-result lines (expected \$expected / \$expected_ignored / \$expected_results)\"" "$wf"; then
+    note "shard-$s echo derives from the centralized variables"
+  else
+    failed "shard-$s echo no longer derives from the centralized variables"
+  fi
+done
 
 # Every shard's ignored and result-line assertions must enforce the
-# same variables the echo prints (currently 2 shards x 2 gates).
+# same variables the echo prints (heavy + the three bc9 shards x 2
+# gates; the renderer-release shard pins no ignored count).
 n=$(grep -c '\[ "\$ignored" -eq "\$expected_ignored" \]' "$wf")
-[ "$n" -eq 2 ] && note "both ignored gates enforce \$expected_ignored" || failed "expected 2 ignored gates on \$expected_ignored, found $n"
+[ "$n" -eq 4 ] && note "all four ignored gates enforce \$expected_ignored (heavy + three bc9 shards)" || failed "expected 4 ignored gates on \$expected_ignored (heavy + three bc9 shards), found $n"
 n=$(grep -c '\[ "\$results" -eq "\$expected_results" \]' "$wf")
-[ "$n" -eq 3 ] && note "all three result-line gates enforce \$expected_results" || failed "expected 3 result-line gates on \$expected_results (heavy/main/renderer-release), found $n"
+[ "$n" -eq 5 ] && note "all five result-line gates enforce \$expected_results (heavy/renderer-release/three bc9 shards)" || failed "expected 5 result-line gates on \$expected_results (heavy/renderer-release/three bc9 shards), found $n"
 
 # The renderer-release shard derives its echo and gates from the
 # centralized variables too (the T05 completion of the T01 class).
@@ -123,14 +140,57 @@ else
   failed "renderer-release echo no longer derives from the centralized variables"
 fi
 n=$(grep -c '\[ "\$passed" -eq "\$expected" \]' "$wf")
-[ "$n" -eq 3 ] && note "all three passed gates enforce \$expected" || failed "expected 3 passed gates on \$expected (heavy/main/renderer-release), found $n"
+[ "$n" -eq 5 ] && note "all five passed gates enforce \$expected (heavy/renderer-release/three bc9 shards)" || failed "expected 5 passed gates on \$expected (heavy/renderer-release/three bc9 shards), found $n"
 
 # The centralized variables must be defined exactly once per shard
 # step, after the passed pin (the one-authoritative-set rule).
 n=$(grep -c 'expected_ignored=' "$wf")
-[ "$n" -eq 2 ] && note "expected_ignored defined once per shard (heavy/main)" || failed "expected 2 expected_ignored definitions, found $n"
+[ "$n" -eq 4 ] && note "expected_ignored defined once per shard (heavy + three bc9 shards)" || failed "expected 4 expected_ignored definitions, found $n"
 n=$(grep -c 'expected_results=' "$wf")
-[ "$n" -eq 3 ] && note "expected_results defined once per shard (heavy/main/renderer-release)" || failed "expected 3 expected_results definitions, found $n"
+[ "$n" -eq 5 ] && note "expected_results defined once per shard (heavy/renderer-release/three bc9 shards)" || failed "expected 5 expected_results definitions, found $n"
+
+# (bc9, 2026-11-29) The per-crate sharding's structural checks, per
+# shard step: the tee target and all three parse expressions must
+# read the SAME log (a log-name drift would parse a stale or empty
+# file and silently miscount), and the three shards' Linux pins must
+# decompose the superseded aggregate main-shard pin EXACTLY (the sum
+# control: core + persist + renderer = 1935 passed / 2 ignored / 48
+# result lines — the P5-era aggregate pin at bca4c05, confirmed green
+# by run 46308852852 at the bc9 base tree f2b5a94 and re-measured
+# per shard on the dev pod with the workflow's own awk; a shard pin
+# that moves without its siblings reconciling fails here — the same
+# forced-touchpoint discipline as the workflow's own count gates).
+aggregate_passed=1935
+aggregate_ignored=2
+aggregate_results=48
+shard_sum_p=0
+shard_sum_i=0
+shard_sum_r=0
+for s in core persist renderer; do
+  blk=$(sed -n "/- name: Tests (shard $s /,/RESULT-LINE MISMATCH/p" "$wf")
+  if [ -n "$blk" ]; then note "shard-$s step found"; else failed "shard-$s step not found"; continue; fi
+  log=$(printf '%s\n' "$blk" | sed -n 's/.*tee \(tests-shard-[a-z]*\.log\).*/\1/p' | head -1)
+  if [ -n "$log" ]; then
+    n=$(printf '%s\n' "$blk" | grep -cF "$log" || true)
+    [ "$n" -eq 4 ] && note "shard-$s tee and all three parses read $log" || failed "shard-$s log $log referenced $n times (want exactly 4: one tee + three parses)"
+  else
+    failed "shard-$s tee log not found"
+  fi
+  ep=$(printf '%s\n' "$blk" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
+  ei=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_ignored=\([0-9][0-9]*\)$/\1/p' | head -1)
+  er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
+  if [ -n "$ep" ] && [ -n "$ei" ] && [ -n "$er" ]; then
+    note "shard-$s Linux pins: $ep passed / $ei ignored / $er result lines"
+    shard_sum_p=$((shard_sum_p + ep))
+    shard_sum_i=$((shard_sum_i + ei))
+    shard_sum_r=$((shard_sum_r + er))
+  else
+    failed "shard-$s pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
+  fi
+done
+[ "$shard_sum_p" -eq "$aggregate_passed" ] && note "the three shard passed pins sum to the superseded aggregate ($aggregate_passed)" || failed "shard passed pins sum to $shard_sum_p, the superseded aggregate pin is $aggregate_passed"
+[ "$shard_sum_i" -eq "$aggregate_ignored" ] && note "the three shard ignored pins sum to the superseded aggregate ($aggregate_ignored)" || failed "shard ignored pins sum to $shard_sum_i, the superseded aggregate pin is $aggregate_ignored"
+[ "$shard_sum_r" -eq "$aggregate_results" ] && note "the three shard result-line pins sum to the superseded aggregate ($aggregate_results)" || failed "shard result-line pins sum to $shard_sum_r, the superseded aggregate pin is $aggregate_results"
 
 if [ "$failures" -ne 0 ]; then
   printf 'ci-count-gate-selftest: %d FAILURE(S)\n' "$failures"
