@@ -25,9 +25,13 @@ Every state claim below carries its SHA; re-verify against
   merge into it under the orchestrator's review; **main is never touched, no
   merges into main until the owner's explicit final GO**.
 - **Program law:** the repo's standing discipline governs where the charter is
-  silent — `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` plus `docs/CURRENT-STATUS.md`'s
-  update rule (which carries a branch notice pointing readers here).
-  Charter §1 grants exactly one exception: the baseline preservation tag.
+  silent — the swept `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` plus the old
+  `docs/CURRENT-STATUS.md` update rule (both archived at their final
+  revision,
+  [`ba46501`](https://github.com/Willpatpost/PostRust/blob/ba46501147b8b35314a7c74bd9c9f431f68b0ad0/docs/AUTONOMOUS-CYCLE-PROTOCOL.md)
+  — the status page's last shape carries the branch notice pointing readers
+  here). Charter §1 grants exactly one exception: the baseline preservation
+  tag.
 - **The re-audit record (the governing continuation mandate):**
   - The Sol re-audit (2026-11-27, registered at `600bff2`): the program is NOT
     complete — scores 6.0–8.3 against the 9/10 bar; the verified improvements
@@ -171,7 +175,6 @@ references in older records describe the baseline tree, not this one.
 | `INDEPENDENT-AUDIT-be910bf.md` | the astra independent audit (the IA findings) |
 | `AGENTS.md` | session/agent registry: role, model, base, worktree, status |
 | `OVERNIGHT-LOG.md` | the ODU orchestrator's durable engineering log (per-landing records, STATE AT DAWN handoffs) |
-| `briefs/` | per-package implementation briefs (each lane's contract) |
 | `designs/` | the architecture decision records: B05, B07, P2, P3, P4, P5 |
 | `audits/` | independent audit reports (per area), committed as program evidence |
 

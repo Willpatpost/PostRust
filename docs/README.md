@@ -5,3 +5,8 @@ start at its `README.md`. Everything else from the earlier development eras
 (the stage/cycle/era/PP records, the old status and decision documents) was
 swept on 2026-11-28 at the owner's direction (lightweight priority); the git
 history preserves every byte.
+
+The maintained entry documents today: this index, the root `README.md`, and
+`PLAYER-INPUT.md` (the player-controls guide the demo driver's `--help`
+prints). The swept set keeps its final shape at commit `ba46501` — readable
+by SHA per the recoverable-by-SHA rule; the sweep itself is commit `9012f4a`.
