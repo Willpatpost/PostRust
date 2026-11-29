@@ -2,10 +2,15 @@ name: engine-ci
 
 on:
   push:
-    # CI-trigger hygiene after the 6-D and flake-corrective merges:
-    # both feature branches are merged and deleted — the push filter
-    # carries only living branches.
-    branches: [main, stage5, macos-port]
+    # CI-trigger hygiene (the 2026-11-29 reconciliation, owner-directed):
+    # stage5 (the old sprint) and macos-port (simultaneous development,
+    # no pushed branch) removed as dead entries — origin carries only
+    # main and the integration branch; the integration branch is NOW IN
+    # the filter so its landings auto-verify cross-platform (the campaign
+    # discovered ~25 integrations had run with no CI because this filter
+    # never included it — the exact-head dispatch pattern remains for
+    # chosen verification points).
+    branches: [main, refactor/engineering-excellence]
     paths:
       - "crates/**"
       - "build/**"
