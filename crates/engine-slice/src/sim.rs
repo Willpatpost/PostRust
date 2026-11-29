@@ -104,23 +104,230 @@ impl SimConfig {
 pub struct SimStep {
     pub executed_ticks: u32,
     /// Due ticks accrued but not yet executed — a retained obligation
-    /// that drains when catch-up capacity allows.
-    pub outstanding_ticks: u32,
+    /// that drains when catch-up capacity allows. u64 (SIM-01, the
+    /// project-review simulation audit): exact across the whole
+    /// tick-rate range — a u32 narrowing would wrap exactly 2³² due
+    /// ticks to zero and stall the clock.
+    pub outstanding_ticks: u64,
     pub campaign_tick: Tick,
+    /// True when the requested elapsed time exceeded the remaining
+    /// supported time domain ([`FixedStepClock::MAX_TOTAL_ADVANCE_NS`])
+    /// and was clamped to the boundary — reported, never silent (the
+    /// player driver's R4b discipline, `engine-core` `DriveStep`).
+    pub domain_clamped: bool,
+}
+
+/// The maximum accepted tick rate (SIM-01): 1 GHz, the last rate whose
+/// nanosecond period is representable (≥ 1 ns). A public rate above
+/// this bound is clamped here — exactly the player driver's
+/// `engine-core::player::MAX_TICK_HZ` guard — so a public `u32` rate
+/// can never construct a zero period (1,000,000,001 Hz divided the
+/// period to zero and the next accounting division panicked).
+pub const MAX_TICK_HZ: u32 = 1_000_000_000;
+
+/// The minimum accepted tick rate (SIM-01): a zero rate is accepted as
+/// 1 Hz — the historical `.max(1)` behavior, preserved.
+pub const MIN_TICK_HZ: u32 = 1;
+
+/// The supported elapsed-time domain (SIM-01): total accepted
+/// advancement is bounded to `u64::MAX` nanoseconds, so the wide due
+/// counts stay exactly representable in the public u64 accounting —
+/// an advance beyond the remaining domain is clamped to the boundary
+/// and REPORTED (`SimStep::domain_clamped`), never silently discarded.
+pub const MAX_TOTAL_ADVANCE_NS: u128 = u64::MAX as u128;
+
+/// The fixed-step time/debt contract (SIM-01, the project-review
+/// simulation audit) — the single owner of the accepted tick rate,
+/// the elapsed-time domain, the retained tick debt, and the per-call
+/// bounded grant. Published for the frame-grouping (S3) and
+/// presentation-snapshot (S7) consumers: every due-tick decision is
+/// made in the WIDE type (u128 accumulator arithmetic, u64 public
+/// counts) and the per-call grant is capped BEFORE the u32 conversion,
+/// so exactly 2³² due ticks can never wrap to zero executed and zero
+/// outstanding. Mirrors the player driver's guarded accumulator
+/// (`engine-core` `player.rs` R4b) while keeping the NPC and player
+/// rates fully separate.
+#[derive(Debug, Clone)]
+pub struct FixedStepClock {
+    /// The nanosecond period of one logical tick — always ≥ 1 ns
+    /// (the rate clamp in [`Self::new`] guarantees it).
+    period_ns: u128,
+    /// The per-call execution bound (the catch-up cap, as configured —
+    /// a zero cap legitimately retains all debt as outstanding).
+    max_grant: u32,
+    /// Retained due-but-unexecuted time (the debt), always < one
+    /// period beyond the integral outstanding count.
+    accumulator_ns: u128,
+    /// Total elapsed time accepted via advancement, bounded to
+    /// [`MAX_TOTAL_ADVANCE_NS`] — timing state only, never
+    /// fingerprinted (authorization §3).
+    total_advanced_ns: u128,
+    /// Ticks executed via the headless path (no elapsed-time accrual).
+    headless_ticks: u64,
+}
+
+/// One advancement's grant decision: the wide due count at the
+/// boundary, the bounded per-call grant, and the explicit
+/// domain-exhaustion report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockAdvance {
+    /// Ticks due at this boundary, before any settlement — wide, so
+    /// the executed/outstanding split below is exact at every rate.
+    pub due: u64,
+    /// The bounded per-call grant: `due` capped by the configured
+    /// catch-up bound — capped in the WIDE type before the u32
+    /// conversion, so the grant is always exact.
+    pub granted: u32,
+    /// True when the requested elapsed time exceeded the remaining
+    /// supported time domain and was clamped to the boundary.
+    pub domain_clamped: bool,
+}
+
+/// The headless execution outcome (SIM-01): the full requested width,
+/// or an explicit refusal made BEFORE any accounting — a request that
+/// would exceed the u64 tick-accounting domain is never silently
+/// narrowed to zero executed ticks while its due total is charged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadlessRun {
+    /// Every requested tick executed and accounted.
+    Completed,
+    /// The request exceeded the supported tick domain — refused
+    /// before any accounting (nothing executed, nothing charged).
+    RefusedDomainExhausted,
+}
+
+impl FixedStepClock {
+    /// Constructs the clock, clamping the rate into
+    /// [`MIN_TICK_HZ`]..=[`MAX_TICK_HZ`] (the period's
+    /// representability guard — both `SimDriver` constructors route
+    /// through here, SIM-01's both-constructors boundary).
+    pub fn new(tick_rate_hz: u32, max_grant_per_call: u32) -> Self {
+        let rate = tick_rate_hz.clamp(MIN_TICK_HZ, MAX_TICK_HZ);
+        FixedStepClock {
+            period_ns: u128::from(1_000_000_000u64) / u128::from(rate),
+            max_grant: max_grant_per_call,
+            accumulator_ns: 0,
+            total_advanced_ns: 0,
+            headless_ticks: 0,
+        }
+    }
+
+    /// The nanosecond period of one logical tick (always ≥ 1 ns).
+    pub fn period_ns(&self) -> u128 {
+        self.period_ns
+    }
+
+    /// Accrued due-but-unexecuted ticks right now — the retained
+    /// obligation, wide (SIM-01): exact at every rate, never a
+    /// wrapped u32.
+    pub fn outstanding(&self) -> u64 {
+        (self.accumulator_ns / self.period_ns) as u64
+    }
+
+    /// Ticks due from every source: elapsed-time advancement
+    /// (executed or outstanding) plus headless execution. Saturating
+    /// only beyond the documented domain (u64::MAX ticks — never
+    /// wraps; the player driver's precedent).
+    pub fn ticks_due_total(&self) -> u64 {
+        ((self.total_advanced_ns / self.period_ns) as u64).saturating_add(self.headless_ticks)
+    }
+
+    /// Ticks executed via the headless path.
+    pub fn headless_ticks(&self) -> u64 {
+        self.headless_ticks
+    }
+
+    /// Accepts elapsed time and derives the bounded grant. The due
+    /// count is computed in the wide type and the grant is capped in
+    /// the wide type BEFORE the u32 conversion (SIM-01: the audit's
+    /// exact counterexample — 2³² due ticks at the 1 GHz bound —
+    /// executes the catch-up share and retains the remainder as a
+    /// reported obligation instead of wrapping both to zero).
+    /// Elapsed time beyond the remaining supported domain is clamped
+    /// to the boundary and reported via `domain_clamped`.
+    pub fn advance_ns(&mut self, elapsed_ns: u128) -> ClockAdvance {
+        let remaining_domain = MAX_TOTAL_ADVANCE_NS - self.total_advanced_ns;
+        let granted_time = elapsed_ns.min(remaining_domain);
+        let domain_clamped = granted_time < elapsed_ns;
+        self.total_advanced_ns += granted_time;
+        self.accumulator_ns += granted_time;
+        let due = (self.accumulator_ns / self.period_ns) as u64;
+        let granted = u128::from(due).min(u128::from(self.max_grant)) as u32;
+        ClockAdvance {
+            due,
+            granted,
+            domain_clamped,
+        }
+    }
+
+    /// Charges `ticks` executed ticks against the retained debt — the
+    /// infallible batch settlement (the executor ran every granted
+    /// tick).
+    pub fn settle(&mut self, ticks: u32) {
+        self.accumulator_ns -= u128::from(ticks) * self.period_ns;
+    }
+
+    /// Charges ONE executed tick against the retained debt — the
+    /// fallible executor's commit-boundary settlement (SIM-01): the
+    /// tick's `session.tick` returned Ok, the clock advanced, so the
+    /// debt is charged exactly once at that boundary; a later failure
+    /// in the same batch can never leave the committed tick in the
+    /// clock AND in the accrued debt.
+    pub fn settle_one(&mut self) {
+        self.settle(1);
+    }
+
+    /// Charges ONE headless-executed tick — the fallible executor's
+    /// commit-boundary headless accounting (each successfully advanced
+    /// headless tick counts exactly once).
+    pub fn charge_headless_tick(&mut self) {
+        self.headless_ticks = self.headless_ticks.saturating_add(1);
+    }
+
+    /// True when a headless request of `ticks` fits the remaining u64
+    /// tick-accounting domain — the BEFORE-accounting refusal check
+    /// (SIM-01: out-of-domain input is refused before it is charged).
+    pub fn headless_request_fits(&self, ticks: u64) -> bool {
+        ((self.total_advanced_ns / self.period_ns) as u64)
+            .checked_add(self.headless_ticks)
+            .and_then(|due| due.checked_add(ticks))
+            .is_some()
+    }
+
+    /// Executes the full requested headless width through `step` in
+    /// u32-bounded chunks — the infallible seam (SIM-01): the request
+    /// is either consumed in full (chunk sums to exactly `ticks`) or
+    /// refused BEFORE any accounting. The accounting is charged up
+    /// front only because this seam's executor cannot fail; the
+    /// fallible persisted driver instead charges each tick at its
+    /// commit boundary ([`Self::settle_one`] /
+    /// [`Self::charge_headless_tick`]).
+    pub fn run_headless_steps<F>(&mut self, ticks: u64, mut step: F) -> HeadlessRun
+    where
+        F: FnMut(u32),
+    {
+        if !self.headless_request_fits(ticks) {
+            return HeadlessRun::RefusedDomainExhausted;
+        }
+        self.headless_ticks = self.headless_ticks.saturating_add(ticks);
+        let mut remaining = ticks;
+        while remaining > 0 {
+            let chunk = remaining.min(u64::from(u32::MAX)) as u32;
+            step(chunk);
+            remaining -= u64::from(chunk);
+        }
+        HeadlessRun::Completed
+    }
 }
 
 /// Fixed-timestep driver over the NPC spine.
 pub struct SimDriver {
     spine: Spine<NpcWorld>,
     config: SimConfig,
-    period_ns: u128,
-    accumulator_ns: u128,
-    /// Total elapsed time accepted via `advance` — timing state only,
-    /// excluded from fingerprints exactly like the accumulator
-    /// (authorization §3).
-    total_advanced_ns: u128,
-    /// Ticks executed via `run_headless` (no elapsed-time accrual).
-    headless_ticks: u64,
+    /// The time/debt contract (SIM-01) — owns the accepted rate, the
+    /// elapsed-time domain, the retained debt, the per-call bounded
+    /// grant, and the headless accounting.
+    clock: FixedStepClock,
     /// Bounded history of per-tick execution durations in milliseconds
     /// — one entry per logical tick, including ticks inside catch-up
     /// batches (corrective finding D). Observational only, never
@@ -161,14 +368,10 @@ impl SimDriver {
             config.effective_near_reserve(),
         );
         install_initial_schedules(&mut spine, &npc_config);
-        let rate = config.tick_rate_hz.max(1);
         SimDriver {
             spine,
+            clock: FixedStepClock::new(config.tick_rate_hz, config.max_catchup_per_frame),
             config,
-            period_ns: u128::from(1_000_000_000u64) / u128::from(rate),
-            accumulator_ns: 0,
-            total_advanced_ns: 0,
-            headless_ticks: 0,
             tick_ms_history: Vec::new(),
             director_ms_history: Vec::new(),
             director: None,
@@ -198,14 +401,10 @@ impl SimDriver {
         let mut director = RegionDirector::new(region_config)
             .map_err(|error| format!("region config: {error:?}"))?;
         director.apply(&mut spine, initial_presence);
-        let rate = config.tick_rate_hz.max(1);
         Ok(SimDriver {
             spine,
+            clock: FixedStepClock::new(config.tick_rate_hz, config.max_catchup_per_frame),
             config,
-            period_ns: u128::from(1_000_000_000u64) / u128::from(rate),
-            accumulator_ns: 0,
-            total_advanced_ns: 0,
-            headless_ticks: 0,
             tick_ms_history: Vec::new(),
             director_ms_history: Vec::new(),
             director: Some(director),
@@ -280,36 +479,87 @@ impl SimDriver {
         self.config
     }
 
-    /// Accrued due-but-unexecuted ticks right now (retained obligation).
-    pub fn outstanding_ticks(&self) -> u32 {
-        (self.accumulator_ns / self.period_ns) as u32
+    /// Accrued due-but-unexecuted ticks right now (retained
+    /// obligation) — u64 (SIM-01): exact across the whole tick-rate
+    /// range, never a wrapped u32.
+    pub fn outstanding_ticks(&self) -> u64 {
+        self.clock.outstanding()
+    }
+
+    /// The fixed-step time/debt contract (SIM-01) — the published
+    /// seam for the frame-grouping (S3) and presentation-snapshot
+    /// (S7) consumers: the accepted rate, the elapsed-time domain,
+    /// the retained debt, and the bounded per-call grant.
+    pub fn clock(&self) -> &FixedStepClock {
+        &self.clock
+    }
+
+    /// The nanosecond period of one logical tick under the ACCEPTED
+    /// (clamped) rate — the demo loops' cap arithmetic uses this
+    /// instead of recomputing a period from the raw configured rate
+    /// (SIM-01: a rate above 1 GHz recomputed locally would divide to
+    /// zero).
+    pub fn tick_period_ns(&self) -> u64 {
+        self.clock.period_ns() as u64
     }
 
     /// Advances the simulation by elapsed monotonic time. The elapsed
     /// duration only accrues due ticks — it never enters logical state.
     /// When more ticks are due than the catch-up bound allows, the
-    /// remainder stays accrued and is reported as outstanding.
+    /// remainder stays accrued and is reported as outstanding. The
+    /// due count is wide and the grant is capped in the wide type
+    /// before its u32 conversion (SIM-01): exactly 2³² due ticks at
+    /// the 1 GHz bound grant the catch-up share and retain the rest,
+    /// never the u32-wrapped zero/zero stall. Elapsed time beyond the
+    /// remaining supported time domain is clamped and reported via
+    /// `domain_clamped`.
     pub fn advance(&mut self, elapsed: Duration) -> SimStep {
-        self.total_advanced_ns += elapsed.as_nanos();
-        self.accumulator_ns += elapsed.as_nanos();
-        let due = (self.accumulator_ns / self.period_ns) as u32;
-        let executed = due.min(self.config.max_catchup_per_frame);
-        self.run_ticks(executed);
+        let step = self.clock.advance_ns(elapsed.as_nanos());
+        self.run_ticks(step.granted);
         // Only executed ticks consume the accumulator: the unexecuted
         // obligation is retained, drains later, and is always reported.
-        self.accumulator_ns -= u128::from(executed) * self.period_ns;
+        self.clock.settle(step.granted);
         SimStep {
-            executed_ticks: executed,
-            outstanding_ticks: due - executed,
+            executed_ticks: step.granted,
+            outstanding_ticks: step.due - u64::from(step.granted),
             campaign_tick: self.spine.clock(),
+            domain_clamped: step.domain_clamped,
         }
     }
 
     /// Runs exactly `ticks` fixed ticks — the headless deterministic
-    /// path (same spine logic; no real-time input at all).
-    pub fn run_headless(&mut self, ticks: u64) {
-        self.headless_ticks += ticks;
-        self.run_ticks(ticks as u32);
+    /// path (same spine logic; no real-time input at all). The full
+    /// u64 width is consumed in u32-bounded chunks through the
+    /// clock's seam, or the request is refused BEFORE any accounting
+    /// when it would exceed the supported tick domain (SIM-01: the
+    /// old `ticks as u32` narrowing executed zero ticks while
+    /// accounting the whole request — 2³² requested, clock zero).
+    pub fn run_headless(&mut self, ticks: u64) -> HeadlessRun {
+        // Disjoint field borrows: the clock owns the accounting while
+        // the per-tick body owns the spine, director, presence, and
+        // histories.
+        let SimDriver {
+            clock,
+            spine,
+            director,
+            presence,
+            presence_scenario,
+            tick_ms_history,
+            director_ms_history,
+            ..
+        } = self;
+        clock.run_headless_steps(ticks, |chunk| {
+            for _ in 0..chunk {
+                Self::tick_once(
+                    spine,
+                    director,
+                    presence,
+                    presence_scenario.as_ref(),
+                    tick_ms_history,
+                    director_ms_history,
+                );
+            }
+        })
     }
 
     /// Ticks due since start, from every source: elapsed-time
@@ -319,62 +569,82 @@ impl SimDriver {
     /// (corrective finding A): every tick due from advanced time is
     /// either executed or outstanding, never silently dropped.
     pub fn ticks_due_total(&self) -> u64 {
-        (self.total_advanced_ns / self.period_ns) as u64 + self.headless_ticks
+        self.clock.ticks_due_total()
     }
 
     fn run_ticks(&mut self, ticks: u32) {
-        // Per-tick instrumentation (corrective finding D): each history
-        // entry is one logical tick, so the percentiles represent real
-        // tick costs including catch-up batches — not batch averages.
-        // Stage 4 final-review finding B: the tick-boundary work
-        // (scripted-presence sampling + RegionDirector application) is
-        // timed separately from spine execution and reported under its
-        // own label — spine tick timing is never presented as
-        // RegionDirector overhead.
         for _ in 0..ticks {
-            // Batch 2 corrective finding B: scripted presence is a
-            // function of the LOGICAL tick — each completed tick
-            // consumes the sample at its own index, so multi-tick
-            // catch-up batches inside one frame cannot blur transition
-            // history across cadences. Camera presence (set per frame
-            // by the graphical loop) is a live external input and stays
-            // frame-sampled by design.
-            let boundary_start = std::time::Instant::now();
-            if let (Some(scenario), Some(centers)) = (
-                &self.presence_scenario,
-                self.director
-                    .as_ref()
-                    .map(|director| director.config().centers),
-            ) {
-                // The retained-capacity single-sample form (the batch-2
-                // review's P2: no fresh Vec per applicable scripted
-                // tick — the same reuse as set_presence_sample).
-                let sample = scenario.sample_at(self.spine.clock().as_u64(), &centers);
-                self.presence.clear();
-                self.presence.push(sample);
-            }
-            // Stage 4 tick-boundary transitions: the director reshapes
-            // the queues from the current presence BEFORE the tick.
-            // Absent a director this path is identical to the previous
-            // behavior — no director, no per-tick work, so every
-            // baseline is preserved mechanically.
-            if let Some(director) = self.director.as_mut() {
-                director.apply(&mut self.spine, &self.presence);
-            }
-            let director_ms = boundary_start.elapsed().as_secs_f64() * 1000.0;
-            let start = std::time::Instant::now();
-            self.spine.run_tick();
-            let tick_ms = start.elapsed().as_secs_f64() * 1000.0;
-            self.tick_ms_history.push(tick_ms);
-            let len = self.tick_ms_history.len();
-            if len > 600 {
-                self.tick_ms_history.drain(0..len - 600);
-            }
-            self.director_ms_history.push(director_ms);
-            let len = self.director_ms_history.len();
-            if len > 600 {
-                self.director_ms_history.drain(0..len - 600);
-            }
+            Self::tick_once(
+                &mut self.spine,
+                &mut self.director,
+                &mut self.presence,
+                self.presence_scenario.as_ref(),
+                &mut self.tick_ms_history,
+                &mut self.director_ms_history,
+            );
+        }
+    }
+
+    /// One logical tick's full body — the shared per-tick work of the
+    /// elapsed-time grant path and the headless chunked path (SIM-01's
+    /// refactor: identical behavior, byte-identical logical state).
+    ///
+    /// Per-tick instrumentation (corrective finding D): each history
+    /// entry is one logical tick, so the percentiles represent real
+    /// tick costs including catch-up batches — not batch averages.
+    /// Stage 4 final-review finding B: the tick-boundary work
+    /// (scripted-presence sampling + RegionDirector application) is
+    /// timed separately from spine execution and reported under its
+    /// own label — spine tick timing is never presented as
+    /// RegionDirector overhead.
+    fn tick_once(
+        spine: &mut Spine<NpcWorld>,
+        director: &mut Option<RegionDirector>,
+        presence: &mut Vec<PresenceSample>,
+        presence_scenario: Option<&PresenceScenario>,
+        tick_ms_history: &mut Vec<f64>,
+        director_ms_history: &mut Vec<f64>,
+    ) {
+        // Batch 2 corrective finding B: scripted presence is a
+        // function of the LOGICAL tick — each completed tick
+        // consumes the sample at its own index, so multi-tick
+        // catch-up batches inside one frame cannot blur transition
+        // history across cadences. Camera presence (set per frame
+        // by the graphical loop) is a live external input and stays
+        // frame-sampled by design.
+        let boundary_start = std::time::Instant::now();
+        if let (Some(scenario), Some(centers)) = (
+            presence_scenario,
+            director.as_ref().map(|director| director.config().centers),
+        ) {
+            // The retained-capacity single-sample form (the batch-2
+            // review's P2: no fresh Vec per applicable scripted
+            // tick — the same reuse as set_presence_sample).
+            let sample = scenario.sample_at(spine.clock().as_u64(), &centers);
+            presence.clear();
+            presence.push(sample);
+        }
+        // Stage 4 tick-boundary transitions: the director reshapes
+        // the queues from the current presence BEFORE the tick.
+        // Absent a director this path is identical to the previous
+        // behavior — no director, no per-tick work, so every
+        // baseline is preserved mechanically.
+        if let Some(director) = director.as_mut() {
+            director.apply(spine, presence);
+        }
+        let director_ms = boundary_start.elapsed().as_secs_f64() * 1000.0;
+        let start = std::time::Instant::now();
+        spine.run_tick();
+        let tick_ms = start.elapsed().as_secs_f64() * 1000.0;
+        tick_ms_history.push(tick_ms);
+        let len = tick_ms_history.len();
+        if len > 600 {
+            tick_ms_history.drain(0..len - 600);
+        }
+        director_ms_history.push(director_ms);
+        let len = director_ms_history.len();
+        if len > 600 {
+            director_ms_history.drain(0..len - 600);
         }
     }
 
@@ -416,5 +686,146 @@ impl SimDriver {
             .saturating_sub(1)
             .min(sorted.len() - 1);
         sorted[index]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both rate guards (SIM-01): a zero rate is accepted as 1 Hz
+    /// (the historical `.max(1)`), and a rate above 1 GHz clamps to
+    /// the last representable period — 1,000,000,001 Hz used to
+    /// divide the period to zero and panic the first accounting
+    /// division.
+    #[test]
+    fn the_rate_clamp_guards_the_period() {
+        assert_eq!(FixedStepClock::new(0, 8).period_ns(), 1_000_000_000);
+        assert_eq!(FixedStepClock::new(1, 8).period_ns(), 1_000_000_000);
+        assert_eq!(
+            FixedStepClock::new(1_000_000_000, 8).period_ns(),
+            1,
+            "1 GHz is the last representable period"
+        );
+        assert_eq!(
+            FixedStepClock::new(1_000_000_001, 8).period_ns(),
+            1,
+            "an out-of-domain public rate clamps — never a zero period"
+        );
+        assert_eq!(FixedStepClock::new(u32::MAX, 8).period_ns(), 1);
+    }
+
+    /// The audit's exact boundary (SIM-01): at the 1 GHz period,
+    /// advancing exactly 2³² nanoseconds computes exactly 2³² due
+    /// ticks — the grant is the catch-up share, the remainder is
+    /// retained and reported, and settlement leaves the invariant
+    /// exact. The pre-fix u32 cast wrapped both to zero.
+    #[test]
+    fn two_to_32_due_ticks_grant_and_retain_exactly() {
+        let mut clock = FixedStepClock::new(1_000_000_000, 8);
+        let step = clock.advance_ns(1 << 32);
+        assert_eq!(step.due, 1 << 32, "the wide due count is exact");
+        assert_eq!(step.granted, 8, "the catch-up bound grants its share");
+        assert!(!step.domain_clamped);
+        clock.settle(step.granted);
+        assert_eq!(clock.outstanding(), (1u64 << 32) - 8);
+        assert_eq!(clock.ticks_due_total(), 1 << 32);
+        // A zero-duration grant still drains the retained debt.
+        let step = clock.advance_ns(0);
+        assert_eq!(step.due, (1u64 << 32) - 8);
+        assert_eq!(step.granted, 8);
+    }
+
+    /// The elapsed-time domain (SIM-01): advancement beyond the
+    /// remaining supported domain is clamped to the boundary and
+    /// REPORTED, never silently discarded.
+    #[test]
+    fn the_elapsed_time_domain_clamps_and_reports() {
+        let mut clock = FixedStepClock::new(1, 8); // 1 Hz, period 1e9
+        let step = clock.advance_ns(MAX_TOTAL_ADVANCE_NS + 7);
+        assert!(
+            step.domain_clamped,
+            "the overflow past the domain is reported"
+        );
+        // The domain boundary is u64::MAX NANOSECONDS — at the 1 Hz
+        // period that is u64::MAX / 1e9 due ticks (the domain bounds
+        // accepted elapsed time, not the tick count; the tick-count
+        // bound is exercised at the 1 GHz period below).
+        let boundary_due = (MAX_TOTAL_ADVANCE_NS / 1_000_000_000u128) as u64;
+        assert_eq!(step.due, boundary_due, "the boundary itself is exact");
+        // The exhausted domain: every further advance reports the
+        // clamp and grants nothing new.
+        let step = clock.advance_ns(1);
+        assert!(step.domain_clamped);
+        assert_eq!(step.due, boundary_due);
+    }
+
+    /// The 2³² headless accounting with a chunk-counting executor
+    /// (SIM-01): the full requested width is consumed — the chunks
+    /// sum to exactly 2³² — and the accounting invariant holds. The
+    /// pre-fix `ticks as u32` narrowing executed zero ticks while
+    /// charging the whole request.
+    #[test]
+    fn headless_two_to_32_consumes_the_full_width_via_chunks() {
+        let mut clock = FixedStepClock::new(10, 8);
+        let mut executed: u64 = 0;
+        let mut chunks = 0;
+        let run = clock.run_headless_steps(1 << 32, |chunk| {
+            executed += u64::from(chunk);
+            chunks += 1;
+        });
+        assert_eq!(run, HeadlessRun::Completed);
+        assert_eq!(
+            executed,
+            1u64 << 32,
+            "the fake executor consumed every tick"
+        );
+        assert!(chunks > 1, "the width is chunked, never narrowed");
+        assert_eq!(clock.headless_ticks(), 1 << 32);
+        assert_eq!(clock.ticks_due_total(), 1 << 32);
+        assert_eq!(clock.outstanding(), 0);
+    }
+
+    /// The out-of-domain headless refusal (SIM-01): a request that
+    /// would exceed the u64 tick-accounting domain is refused BEFORE
+    /// any accounting — nothing executed, nothing charged.
+    #[test]
+    fn an_out_of_domain_headless_request_is_refused_before_accounting() {
+        let mut clock = FixedStepClock::new(1_000_000_000, 8);
+        // Fill the time domain: u64::MAX nanoseconds at the 1 ns
+        // period is exactly u64::MAX due ticks.
+        let step = clock.advance_ns(MAX_TOTAL_ADVANCE_NS);
+        assert_eq!(step.due, u64::MAX);
+        let mut executed = 0;
+        let run = clock.run_headless_steps(1, |chunk| executed += u64::from(chunk));
+        assert_eq!(
+            run,
+            HeadlessRun::RefusedDomainExhausted,
+            "one more tick would overflow the accounting domain"
+        );
+        assert_eq!(executed, 0, "nothing executed");
+        assert_eq!(clock.headless_ticks(), 0, "nothing accounted");
+        assert_eq!(clock.ticks_due_total(), u64::MAX);
+    }
+
+    /// The per-commit settlement (SIM-01): charging one tick at a
+    /// time leaves the retained debt exactly `due − committed` — the
+    /// fallible persisted driver's double-charge guard.
+    #[test]
+    fn per_commit_settlement_charges_each_tick_once() {
+        let mut clock = FixedStepClock::new(10, 8);
+        let period = clock.period_ns();
+        let step = clock.advance_ns(5 * period); // exactly 5 due
+        assert_eq!(step.due, 5);
+        for committed in 1..=5u64 {
+            clock.settle_one();
+            assert_eq!(clock.outstanding(), 5 - committed);
+            assert_eq!(clock.ticks_due_total(), 5);
+        }
+        // Charging beyond the debt is impossible through the grant
+        // path; the headless commit counter is separate and exact.
+        clock.charge_headless_tick();
+        assert_eq!(clock.headless_ticks(), 1);
+        assert_eq!(clock.ticks_due_total(), 6);
     }
 }

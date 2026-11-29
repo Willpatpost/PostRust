@@ -23,9 +23,11 @@ fn advance_to<F>(target: u64, config: SimConfig, frame_at: F) -> u64
 where
     F: Fn(u64) -> Duration,
 {
-    let rate = config.tick_rate_hz;
     let mut driver = SimDriver::new(NpcConfig::default(), config);
-    let period_ns = 1_000_000_000u64 / u64::from(rate.max(1));
+    // SIM-01: the cap arithmetic uses the driver's published period
+    // and the full-width remaining count — never a locally recomputed
+    // period or a u32 narrowing.
+    let period_ns = driver.tick_period_ns();
     let mut index = 0u64;
     loop {
         let clock = driver.spine().clock().as_u64();
@@ -33,12 +35,16 @@ where
             break;
         }
         let outstanding = driver.outstanding_ticks();
-        let remaining = (target - clock) as u32;
+        let remaining = target - clock;
         if outstanding >= remaining {
-            driver.run_headless(u64::from(remaining));
+            driver.run_headless(remaining);
             break;
         }
-        let cap = Duration::from_nanos(u64::from(remaining - outstanding) * period_ns);
+        let cap = Duration::from_nanos(
+            remaining
+                .saturating_sub(outstanding)
+                .saturating_mul(period_ns),
+        );
         driver.advance(frame_at(index).min(cap));
         index += 1;
     }
@@ -114,7 +120,7 @@ fn catch_up_bound_retains_reports_and_eventually_executes_overflow() {
     );
     assert_eq!(driver.spine().clock().as_u64(), 50);
     assert_eq!(
-        driver.spine().clock().as_u64() + u64::from(driver.outstanding_ticks()),
+        driver.spine().clock().as_u64() + driver.outstanding_ticks(),
         driver.ticks_due_total(),
         "the accounting invariant holds end-to-end"
     );
@@ -305,14 +311,17 @@ fn different_seeds_produce_different_logical_states() {
             break;
         }
         let outstanding = other_driver.outstanding_ticks();
-        let remaining = (200 - clock) as u32;
+        let remaining = 200 - clock;
         if outstanding >= remaining {
-            other_driver.run_headless(u64::from(remaining));
+            other_driver.run_headless(remaining);
             break;
         }
-        let rate = other_driver.config().tick_rate_hz;
-        let period_ns = 1_000_000_000u64 / u64::from(rate.max(1));
-        let cap = Duration::from_nanos(u64::from(remaining - outstanding) * period_ns);
+        let period_ns = other_driver.tick_period_ns();
+        let cap = Duration::from_nanos(
+            remaining
+                .saturating_sub(outstanding)
+                .saturating_mul(period_ns),
+        );
         other_driver.advance(frame.min(cap));
         index += 1;
     }
