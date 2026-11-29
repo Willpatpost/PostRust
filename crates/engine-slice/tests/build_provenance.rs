@@ -58,8 +58,8 @@ use std::process::Command;
 mod build_provenance;
 
 use build_provenance::{
-    ENV_EXPLICIT_REVISION, ENV_EXPLICIT_TREE_STATUS, ProvenanceSource, TreeStatus, cargo_directives,
-    resolve,
+    ENV_EXPLICIT_REVISION, ENV_EXPLICIT_TREE_STATUS, ProvenanceSource, TreeStatus,
+    cargo_directives, resolve,
 };
 use engine_slice::persist_demo::{DemoOptions, run_persist_demo_headless};
 use engine_slice::soak_evidence::EvidenceConfig;
@@ -145,8 +145,9 @@ fn no_env(_name: &str) -> Option<String> {
 fn scaffold_repository(root: &Path) -> PathBuf {
     let repo = root.join("repo");
     std::fs::create_dir_all(repo.join("crates").join("engine-slice")).unwrap();
-    git_in(&repo, &["init", "-q", "-b", "main"])
-        .unwrap_or_else(|| panic!("git is available — the provenance battery exercises real repositories"));
+    git_in(&repo, &["init", "-q", "-b", "main"]).unwrap_or_else(|| {
+        panic!("git is available — the provenance battery exercises real repositories")
+    });
     commit(&repo, "founding");
     repo.join("crates").join("engine-slice")
 }
@@ -447,7 +448,9 @@ fn the_stamp_rebuilds_when_the_archival_environment_changes() {
     let provenance = resolve(&crate_root, &no_env, &real_git);
     let directives = cargo_directives(&provenance);
     assert!(
-        directives.contains(&format!("cargo:rerun-if-env-changed={ENV_EXPLICIT_REVISION}")),
+        directives.contains(&format!(
+            "cargo:rerun-if-env-changed={ENV_EXPLICIT_REVISION}"
+        )),
         "a new archival revision must force a rebuild: {directives:?}"
     );
     assert!(
@@ -457,20 +460,57 @@ fn the_stamp_rebuilds_when_the_archival_environment_changes() {
         "a new archival tree status must force a rebuild: {directives:?}"
     );
     assert!(
-        directives
-            .iter()
-            .any(|directive| directive == &format!("cargo:rerun-if-changed={}", crate_root.display())
-                || same_path(
-                    Path::new(directive.strip_prefix("cargo:rerun-if-changed=").unwrap_or(directive)),
-                    &crate_root,
-                )),
+        directives.iter().any(|directive| directive
+            == &format!("cargo:rerun-if-changed={}", crate_root.display())
+            || same_path(
+                Path::new(
+                    directive
+                        .strip_prefix("cargo:rerun-if-changed=")
+                        .unwrap_or(directive)
+                ),
+                &crate_root,
+            )),
         "the package's own files must stay watched (an edit flips the tree \
          status): {directives:?}"
     );
     assert!(
-        directives.iter().any(|directive| directive.starts_with("cargo:rerun-if-changed=")),
+        directives
+            .iter()
+            .any(|directive| directive.starts_with("cargo:rerun-if-changed=")),
         "the repository state must be watched: {directives:?}"
     );
+}
+
+/// The stamped `cargo:rustc-env` exports — the exact names and
+/// value vocabulary `persist_demo`'s `env!()` sites read: the
+/// commit, the tree TRICHOTOMY word, and the source disclosure.
+/// The Git-free export shape is pinned too: `unknown` commit,
+/// `unknown` tree, `unavailable` source — the words the manifest
+/// disclosure relies on.
+#[test]
+fn the_stamps_carry_the_trichotomy_and_the_disclosure() {
+    let cleaner = TestDir::new("stamp-shape");
+    let crate_root = scaffold_repository(&cleaner.root);
+    let provenance = resolve(&crate_root, &no_env, &real_git);
+    let exports = build_provenance::rustc_env_exports(&provenance);
+    assert_eq!(exports[0].0, "S7_GIT_COMMIT");
+    assert_eq!(exports[0].1, provenance.commit);
+    assert_eq!(exports[1].0, "S7_GIT_DIRTY");
+    assert_eq!(exports[1].1, TreeStatus::Clean.as_str());
+    assert_eq!(exports[2].0, "S7_GIT_PROVENANCE");
+    assert_eq!(exports[2].1, ProvenanceSource::Git.as_str());
+
+    let export_root = cleaner
+        .root
+        .join("export")
+        .join("crates")
+        .join("engine-slice");
+    std::fs::create_dir_all(&export_root).unwrap();
+    let provenance = resolve(&export_root, &no_env, &real_git);
+    let exports = build_provenance::rustc_env_exports(&provenance);
+    assert_eq!(exports[0].1, "unknown");
+    assert_eq!(exports[1].1, TreeStatus::Unknown.as_str());
+    assert_eq!(exports[2].1, ProvenanceSource::Unavailable.as_str());
 }
 
 /// RED at the extraction — the disclosure contract on the real

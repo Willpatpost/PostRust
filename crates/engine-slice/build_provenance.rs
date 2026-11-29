@@ -4,20 +4,34 @@
 //! `tests/build_provenance.rs` over real temporary repositories
 //! instead of only through full cargo rebuilds.
 //!
-//! EXTRACTION STATE (the E5 red-witness commit): this module
-//! reproduces the pre-E5 `build.rs` behavior verbatim, defects
-//! included, so the witness battery runs red against the REAL
-//! algorithm rather than a re-implementation of it:
+//! Two derivation paths, in precedence order:
 //!
-//! * the cargo watch path is the crate-root-relative
-//!   `../../../.git/HEAD`, which resolves ABOVE this repository
-//!   from `crates/engine-slice/` (and in a linked worktree the
-//!   `.git` entry is a FILE, so the path never exists at all);
-//! * a FAILED `git status` and an EMPTY `git status --porcelain`
-//!   follow the same path, so an unavailable tree status is
-//!   recorded as CLEAN;
-//! * the environment is ignored — an archival build job has no way
-//!   to supply the revision it built from.
+//! 1. **Archival runs** — the build job supplies the exact revision
+//!    and tree status through [`ENV_EXPLICIT_REVISION`] /
+//!    [`ENV_EXPLICIT_TREE_STATUS`], stamped VERBATIM (never
+//!    re-derived from the local checkout). Both are registered
+//!    with cargo's environment change tracking, so a new revision
+//!    forces a rebuild of everything downstream of the stamp.
+//!
+//! 2. **Local work** — git resolves the commit (`rev-parse HEAD`)
+//!    and the tree status (`status --porcelain`) with the honest
+//!    TRICHOTOMY: clean, dirty, or UNKNOWN (a failed invocation is
+//!    unavailable, never silently clean). The cargo watch set is
+//!    resolved through git itself — including LINKED WORKTREES,
+//!    where `.git` is a file pointing into the main repository:
+//!    `rev-parse --absolute-git-dir` lands in the per-worktree git
+//!    dir, and the symbolic HEAD's ref file (where a branch-tip
+//!    advance actually writes) lives in the shared common dir. The
+//!    package's own files are watched too, so an edit that flips
+//!    the tree status re-stamps a rebuild from newly-dirty sources
+//!    (the pre-directive default's package-wide sensitivity, kept
+//!    explicit).
+//!
+//! A Git-free source export resolves nothing: the commit stamps
+//! `unknown`, the tree status UNKNOWN, the source UNAVAILABLE —
+//! the disclosure the evidence manifest and soak summary carry, so
+//! a measurement artifact either identifies its built revision or
+//! explicitly discloses that it cannot.
 //!
 //! The hardware runbooks verify the RUNTIME checkout independently
 //! (`git rev-parse HEAD` + `git status --porcelain` before the run)
@@ -28,14 +42,12 @@
 use std::path::{Path, PathBuf};
 
 /// The env var an ARCHIVAL build job sets to stamp the exact
-/// revision it built from (E5: supplied by the job, never guessed
-/// from the local checkout).
-#[allow(dead_code)] // (the E5 fix consumes this; the witnesses exercise it now)
+/// revision it built from (supplied by the job, never guessed from
+/// the local checkout).
 pub const ENV_EXPLICIT_REVISION: &str = "S7_BUILD_REVISION";
 
 /// The env var an archival build job sets to stamp the tree status
 /// of the revision it built from (`clean`, `dirty` or `unknown`).
-#[allow(dead_code)] // (the E5 fix consumes this; the witnesses exercise it now)
 pub const ENV_EXPLICIT_TREE_STATUS: &str = "S7_BUILD_TREE_STATUS";
 
 /// The stamped commit when git cannot resolve one (an exported
@@ -45,7 +57,6 @@ pub const UNKNOWN_COMMIT: &str = "unknown";
 
 /// The clean/dirty/unknown trichotomy (E5): an unavailable tree
 /// status is UNKNOWN, never silently clean.
-#[allow(dead_code)] // (Unknown/parse are the fix's surface; the witnesses pin them now)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeStatus {
     /// `git status --porcelain` succeeded with empty output.
@@ -60,7 +71,6 @@ pub enum TreeStatus {
 impl TreeStatus {
     /// The stamped value (the manifest and summary carry these
     /// words).
-    #[allow(dead_code)] // (the E5 fix consumes this; the witnesses exercise it now)
     pub fn as_str(self) -> &'static str {
         match self {
             TreeStatus::Clean => "clean",
@@ -72,7 +82,6 @@ impl TreeStatus {
     /// Parses the archival job's explicit status; anything missing
     /// or unrecognized is UNKNOWN (the honest default — the job's
     /// word is taken verbatim or not at all).
-    #[allow(dead_code)] // (the E5 fix consumes this; the witnesses exercise it now)
     pub fn parse(text: &str) -> TreeStatus {
         match text {
             "clean" => TreeStatus::Clean,
@@ -84,7 +93,6 @@ impl TreeStatus {
 
 /// Where the stamped provenance came from — the evidence manifest
 /// discloses this alongside the values.
-#[allow(dead_code)] // (ExplicitEnv/Partial/as_str are the fix's surface; the witnesses pin them now)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProvenanceSource {
     /// The archival build job supplied the revision and status.
@@ -99,7 +107,6 @@ pub enum ProvenanceSource {
 }
 
 impl ProvenanceSource {
-    #[allow(dead_code)] // (the E5 fix consumes this; the witnesses exercise it now)
     pub fn as_str(self) -> &'static str {
         match self {
             ProvenanceSource::ExplicitEnv => "explicit",
@@ -121,7 +128,8 @@ pub struct BuildProvenance {
     pub source: ProvenanceSource,
     /// The paths whose change must re-run the build script
     /// (`cargo:rerun-if-changed`); empty when nothing observable
-    /// moves the stamp.
+    /// moves the stamp (an explicit archival revision — the env
+    /// vars own the rebuild).
     pub watch_paths: Vec<PathBuf>,
 }
 
@@ -135,73 +143,148 @@ pub type EnvFn<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// fails (an UNAVAILABLE result, never a clean one).
 pub type GitFn<'a> = &'a dyn Fn(&[&str], &Path) -> Option<String>;
 
-/// The pre-E5 watch path, kept verbatim: from the crate root it
-/// resolves ABOVE this repository (`crates/engine-slice/../../..`
-/// is one directory above the repository root).
-const LEGACY_WATCH_RELATIVE: &str = "../../../.git/HEAD";
-
-/// Resolves the build provenance — the pre-E5 algorithm, extracted
-/// verbatim (see the module docs for the defects the witnesses
-/// pin).
+/// Resolves the build provenance: the explicit archival override
+/// first, then git over the build checkout.
 pub fn resolve(crate_root: &Path, env: EnvFn<'_>, git: GitFn<'_>) -> BuildProvenance {
-    let _ = env; // the pre-E5 stamp ignored the environment entirely
+    // (1) Archival runs: the build job's explicit revision and tree
+    // status, stamped verbatim. Cargo's environment change
+    // tracking (the directives below) makes a new revision force a
+    // rebuild; no git state is watched on this path.
+    if let Some(revision) = env(ENV_EXPLICIT_REVISION)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        let tree = env(ENV_EXPLICIT_TREE_STATUS)
+            .map(|value| TreeStatus::parse(value.trim()))
+            .unwrap_or(TreeStatus::Unknown);
+        return BuildProvenance {
+            commit: revision,
+            tree,
+            source: ProvenanceSource::ExplicitEnv,
+            watch_paths: Vec::new(),
+        };
+    }
+    // (2) Local work: git over the checkout containing the crate.
     let commit = git(&["rev-parse", "HEAD"], crate_root)
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| UNKNOWN_COMMIT.to_string());
-    // THE CONFLATION (E5): a failed invocation and an empty output
-    // both land here as "not dirty" — unavailable reads as clean.
-    let dirty = git(&["status", "--porcelain"], crate_root)
-        .is_some_and(|status| !status.is_empty());
-    let legacy = crate_root.join(LEGACY_WATCH_RELATIVE);
-    let watch_paths = if legacy.exists() {
-        vec![legacy]
-    } else {
-        Vec::new()
+    // The trichotomy: a successful empty porcelain is CLEAN, a
+    // successful non-empty one is DIRTY, and a FAILED invocation is
+    // UNKNOWN — unavailable never reads as clean (the pre-E5
+    // conflation the witnesses pin).
+    let tree = match git(&["status", "--porcelain"], crate_root) {
+        Some(status) if status.is_empty() => TreeStatus::Clean,
+        Some(_) => TreeStatus::Dirty,
+        None => TreeStatus::Unknown,
     };
-    let source = if commit == UNKNOWN_COMMIT {
-        ProvenanceSource::Unavailable
-    } else {
-        ProvenanceSource::Git
+    let source = match (commit != UNKNOWN_COMMIT, tree != TreeStatus::Unknown) {
+        (true, true) => ProvenanceSource::Git,
+        (true, false) | (false, true) => ProvenanceSource::Partial,
+        (false, false) => ProvenanceSource::Unavailable,
     };
+    let watch_paths = local_watch_paths(crate_root, git);
     BuildProvenance {
         commit,
-        tree: if dirty {
-            TreeStatus::Dirty
-        } else {
-            TreeStatus::Clean
-        },
+        tree,
         source,
         watch_paths,
     }
 }
 
-/// The `cargo:` directives `build.rs` prints for one resolution —
-/// exactly the pre-E5 set: the single legacy watch path, and only
-/// when it exists (in this repository's layout it never does, so
-/// cargo falls back to the package-wide default and a branch-tip
-/// advance that touches no crate file never re-stamps).
-pub fn cargo_directives(provenance: &BuildProvenance) -> Vec<String> {
-    provenance
-        .watch_paths
-        .iter()
-        .map(|path| format!("cargo:rerun-if-changed={}", path.display()))
-        .collect()
+/// The cargo watch set for the git-resolved path. The package's
+/// own files come first: an edit flips the tree status, so a
+/// rebuild from newly-dirty sources must re-stamp. The repository
+/// state follows, resolved THROUGH the `.git` entry — in a linked
+/// worktree that is a gitdir FILE, so only `rev-parse` can find
+/// the real git dir.
+fn local_watch_paths(crate_root: &Path, git: GitFn<'_>) -> Vec<PathBuf> {
+    let mut watch = vec![crate_root.to_path_buf()];
+    let Some(git_dir) = absolute_path(
+        git(&["rev-parse", "--absolute-git-dir"], crate_root),
+        crate_root,
+    ) else {
+        // No repository above the crate (a Git-free export): the
+        // stamp is static and only the package files can move a
+        // re-stamp (which stays honest — unavailable stays
+        // unavailable).
+        return watch;
+    };
+    // The per-worktree (or main-repository) HEAD: checked-out
+    // branch switches and detached-HEAD commits rewrite this file.
+    let head = git_dir.join("HEAD");
+    watch.push(head.clone());
+    // HEAD is typically a SYMBOLIC ref (`ref: refs/heads/<branch>`),
+    // which stays byte-identical while the checked-out branch's tip
+    // advances — the cached-build defect. Resolve the ref it names
+    // through `--git-path` (which applies the per-worktree/shared
+    // mapping: branch refs live in the shared COMMON dir), and also
+    // watch packed-refs, where a packed tip is rewritten.
+    if let Ok(content) = std::fs::read_to_string(&head)
+        && let Some(refname) = content
+            .strip_prefix("ref: ")
+            .map(str::trim)
+            .filter(|refname| !refname.is_empty())
+    {
+        if let Some(ref_path) = absolute_path(
+            git(&["rev-parse", "--git-path", refname], crate_root),
+            crate_root,
+        ) {
+            watch.push(ref_path);
+        }
+        if let Some(common_dir) = absolute_path(
+            git(&["rev-parse", "--git-common-dir"], crate_root),
+            crate_root,
+        ) {
+            watch.push(common_dir.join("packed-refs"));
+        }
+    }
+    watch
 }
 
-/// The `cargo:rustc-env` stamps `build.rs` prints — exactly the
-/// pre-E5 pair (`S7_GIT_DIRTY` is the boolean `true`/`false`, with
-/// no third state for an unavailable status).
+/// Makes a git-reported path absolute (git may answer relative to
+/// the invocation's working directory — the crate root here),
+/// canonicalized when it exists so the directives name one path
+/// per file.
+fn absolute_path(text: Option<String>, base: &Path) -> Option<PathBuf> {
+    let text = text.filter(|text| !text.is_empty())?;
+    let joined = base.join(text);
+    Some(std::fs::canonicalize(&joined).unwrap_or(joined))
+}
+
+/// The `cargo:` directives `build.rs` prints for one resolution.
+/// The environment change tracking is ALWAYS registered — the
+/// documented mechanism by which an archival job's new revision
+/// forces a rebuild — followed by one `rerun-if-changed` per
+/// watched path (none on the explicit path, where the env vars own
+/// the rebuild).
+pub fn cargo_directives(provenance: &BuildProvenance) -> Vec<String> {
+    let mut directives = vec![
+        format!("cargo:rerun-if-env-changed={ENV_EXPLICIT_REVISION}"),
+        format!("cargo:rerun-if-env-changed={ENV_EXPLICIT_TREE_STATUS}"),
+    ];
+    directives.extend(
+        provenance
+            .watch_paths
+            .iter()
+            .map(|path| format!("cargo:rerun-if-changed={}", path.display())),
+    );
+    directives
+}
+
+/// The `cargo:rustc-env` stamps `build.rs` prints: the commit, the
+/// tree-status TRICHOTOMY (`clean`/`dirty`/`unknown` — the
+/// pre-E5 boolean could not represent an unavailable status), and
+/// the provenance-source disclosure.
 pub fn rustc_env_exports(provenance: &BuildProvenance) -> Vec<(String, String)> {
     vec![
         ("S7_GIT_COMMIT".to_string(), provenance.commit.clone()),
         (
             "S7_GIT_DIRTY".to_string(),
-            if provenance.tree == TreeStatus::Dirty {
-                "true"
-            } else {
-                "false"
-            }
-            .to_string(),
+            provenance.tree.as_str().to_string(),
+        ),
+        (
+            "S7_GIT_PROVENANCE".to_string(),
+            provenance.source.as_str().to_string(),
         ),
     ]
 }

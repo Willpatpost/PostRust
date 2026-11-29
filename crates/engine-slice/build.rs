@@ -1,11 +1,23 @@
-//! Build-time provenance for the S6-C3 soak runner: the exact git
-//! commit and clean/dirty status the binary was BUILT FROM (best
-//! effort — `unknown` when git is unavailable, e.g. an exported
-//! source tree). This is the "built-from" record the soak summary
-//! and evidence manifest carry; the hardware runbooks verify the
-//! RUNTIME checkout independently (`git rev-parse HEAD` + `git
-//! status --porcelain` before the run), because a cached build can
-//! outlive a checkout change.
+//! Build-time provenance for the S6-C3 soak runner: the revision
+//! and tree status the binary was BUILT FROM. Archival build jobs
+//! supply the exact revision (`S7_BUILD_REVISION` /
+//! `S7_BUILD_TREE_STATUS`, stamped verbatim, with cargo
+//! environment change tracking so a new revision forces a
+//! rebuild); local work resolves both from git with the honest
+//! clean/dirty/UNKNOWN trichotomy (a failed invocation is
+//! unavailable, never silently clean) and watches the repository
+//! state resolved through the `.git` entry — including linked
+//! worktrees, where `.git` is a file pointing into the main
+//! repository — so a branch-tip advance re-stamps the cached
+//! build instead of publishing an older commit. A Git-free source
+//! export stamps `unknown`/`unknown`/`unavailable` explicitly.
+//!
+//! This is the "built-from" record the soak summary and evidence
+//! manifest carry; the hardware runbooks verify the RUNTIME
+//! checkout independently (`git rev-parse HEAD` + `git status
+//! --porcelain` before the run), because a cached build can
+//! outlive a checkout change — binary provenance and runtime
+//! checkout metadata stay separate by design.
 //!
 //! The stamping logic lives in `build_provenance.rs` (E5) so
 //! `tests/build_provenance.rs` exercises it over real temporary
@@ -21,7 +33,11 @@ mod build_provenance;
 /// successful invocation — EMPTY output included — `None` when git
 /// is missing or the invocation fails).
 fn real_git(args: &[&str], cwd: &Path) -> Option<String> {
-    let output = Command::new("git").args(args).current_dir(cwd).output().ok()?;
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -32,11 +48,8 @@ fn real_git(args: &[&str], cwd: &Path) -> Option<String> {
 
 fn main() {
     let crate_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let provenance = build_provenance::resolve(
-        &crate_root,
-        &|name| std::env::var(name).ok(),
-        &real_git,
-    );
+    let provenance =
+        build_provenance::resolve(&crate_root, &|name| std::env::var(name).ok(), &real_git);
     for directive in build_provenance::cargo_directives(&provenance) {
         println!("{directive}");
     }
