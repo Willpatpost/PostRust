@@ -2695,8 +2695,23 @@ jobs:
           # unchanged. Windows 828 = the same +5 platform-uniform
           # (pure spine/crossing arithmetic — no cfg gates) —
           # inference, to be confirmed by this candidate's CI run.
-          expected=828
-          if [ "$(uname -s)" != "Linux" ]; then expected=828; fi
+          # X6 (project-review campaign, 2026-11-29): the E10
+          # presentation-feature witnesses — MEASURED on the merged
+          # tree e388f40 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 828 -> 833 passed and 85 -> 87 result
+          # lines (the NEW presentation_feature binary: 2 tests — the
+          # manifest feature-graph pins; the NEW headless_surface
+          # binary: 3 default-config tests — the E11-refusal + mirror
+          # parity + feature-independent DemoOptions arms; the
+          # per-binary log diff vs the s5-tree heavy log proves this
+          # shard moved ONLY the two new binaries). Ignored 66
+          # unchanged. Windows/non-Linux 833 = the same +5
+          # platform-uniform (manifest reads, parser refusals and
+          # enum parity — no GPU, no cfg gates) — inference, to be
+          # confirmed by this candidate's CI run.
+          expected=833
+          if [ "$(uname -s)" != "Linux" ]; then expected=833; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
@@ -2769,7 +2784,12 @@ jobs:
           # MEASURED at e878bf6 — ALL literals checked against the
           # awk actuals per the AUDIT-4 lesson: passed 828, ignored
           # 66, results 85).
-          expected_results=85
+          # X6 (project-review campaign, 2026-11-29): 85 -> 87 heavy
+          # result lines (the NEW presentation_feature and
+          # headless_surface binaries' lines; MEASURED at e388f40 —
+          # ALL literals checked against the awk actuals per the
+          # AUDIT-4 lesson: passed 833, ignored 66, results 87).
+          expected_results=87
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
