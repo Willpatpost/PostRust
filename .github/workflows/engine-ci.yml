@@ -765,8 +765,19 @@ jobs:
           # result-lines and renderer-release literals — the passed
           # gate caught the omission (the system working as
           # designed); recorded honestly here.
-          expected=1712
-          if [ "$(uname -s)" != "Linux" ]; then expected=1661; fi
+          # P2 batch (2026-11-29, review-p2 merged a7657e5): +12
+          # engine-persist lib tests (the PERSIST-04/06/07 migrate
+          # battery, platform-uniform) + 2 Linux-only residency-witness
+          # tests (tests/p2_migration_residency.rs, cfg sqlite+linux)
+          # and +1 result line (the new binary — empty off Linux, its
+          # result line platform-uniform). Linux 1726/2/39 MEASURED on
+          # the merged tree with this step's own awk; Windows 1673 =
+          # 1661 + the same 12 platform-uniform lib tests (the
+          # residency pair executes only on Linux) — inference, to be
+          # confirmed by this candidate's CI run; a mismatch is
+          # corrected from actuals, never by weakening a test.
+          expected=1726
+          if [ "$(uname -s)" != "Linux" ]; then expected=1673; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -782,7 +793,7 @@ jobs:
           # printed expectation was wrong, the same duplicate-literal
           # drift class).
           expected_ignored=2
-          expected_results=38
+          expected_results=39
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
           results=$(grep -c 'test result:' tests-main.log || true)
@@ -990,11 +1001,18 @@ jobs:
           nodefault=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-nodefault.log)
           results=$(grep -c 'test result:' tests-nodefault.log || true)
           excluded=$((plain - nodefault))
-          expected_excluded=132
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=133; fi
+          # P2 batch (2026-11-29, review-p2 merged a7657e5): the
+          # migrate battery grew 14 -> 26 (PERSIST-04/06/07) and the
+          # new p2_migration_residency binary adds 2 Linux-only
+          # witness tests: plain 757 -> 771, local-only 625 unchanged,
+          # excluded 132 -> 146 Linux MEASURED at the merged tree;
+          # non-Linux 133 -> 145 = the same +12 platform-uniform lib
+          # exclusions (the residency binary is empty off Linux).
+          expected_excluded=146
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=145; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
-          [ "$results" -eq 11 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 11 (the lib + the ten sqlite-free integration binaries + the doctest)"; exit 1; }
+          [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
           # The integration-tier threading: the local-only demo
           # driver must COMPILE (its own sqlite feature OFF).
           cargo check -p engine-slice --no-default-features

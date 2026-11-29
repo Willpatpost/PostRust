@@ -29,10 +29,10 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 | PERSIST-01 | P1 | lane-review-p1, `ee/review-p1` | LANDED (VERIFIED + AUDIT-1 ACCEPT) | Lane `ef238bf` → merged `0e816b1`; teeth-checked by orchestrator; heavy pin 725/66/75 measured; AUDIT-1: conformance + acceptance + pins MATCH (report in campaign logs); remaining: owner's Windows MediumSource re-run + exact-head CI |
 | PERSIST-02 | P3 | unassigned | OPEN | Audit witness (bound SQLite `Incoherent`); next: failing bound-backup capture |
 | PERSIST-03 | P4 | unassigned | OPEN | Derived residency arithmetic; next: publication workload baseline |
-| PERSIST-04 | P2 | unassigned | OPEN | Audit witness (wrong campaign `resumed = true`); next: archived-seal identity check |
+| PERSIST-04 | P2 | lane-review-p2, `ee/review-p2` | LANDED (VERIFIED) | Lane `d972b79` → merged `a7657e5`; teeth-checked (provenance gate neutralized → 2 wrong-campaign tests red); absent target leaves FS byte-identical; report `reports/review-p2-520bf05.md` |
 | PERSIST-05 | P5 | unassigned | OPEN | T13/T14 revert `74328f0` convergence blocker; next: reproduce death-retry vs clean-twin divergence first |
-| PERSIST-06 | P2 | unassigned | OPEN | Source-derived peak; next: streaming migration copy |
-| PERSIST-07 | P2 | unassigned | OPEN | Source-traced interruption window; next: kill/inject before/after seal publication |
+| PERSIST-06 | P2 | lane-review-p2, `ee/review-p2` | LANDED (VERIFIED) | Lane `654fc7b` → merged `a7657e5`; teeth-checked (bound removed → +44928 KiB red, restored → +3840 KiB green); CompactedSource typed refusal before target creation; main 1726/2/39 + persist exclusion 146 MEASURED |
+| PERSIST-07 | P2 | lane-review-p2, `ee/review-p2` | LANDED (VERIFIED) | Lane `520bf05` → merged `a7657e5`; teeth-checked (rename-publication → the no-overwrite test red); staged+synced MIGRATED.tmp, atomic hard-link publication, classified durability; Windows owner-rig arm named |
 | SIM-01 | S1 | lane-review-s1, `ee/review-s1` | RUNNING | Audit witness (2³² due: zero executed/outstanding); next: accumulator contract tests |
 | SIM-02 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED + AUDIT-2 ACCEPT) | Lane `64a200a` → merged `1e9df3f`; teeth-checked (raw conversion → 2 red); heavy pin 736/66/75 MEASURED; report `reports/s2-d5752c9.md`; AUDIT-2: prescription character-for-character, gates re-run 173/173 + 10/10 + 11/11, pins recomputed MATCH (`reports/audit-2.md`) |
 | SIM-03 | S4 | unassigned | OPEN | Measured ledger growth (91,856 records @ 600 ticks); next: history-consumer census |
