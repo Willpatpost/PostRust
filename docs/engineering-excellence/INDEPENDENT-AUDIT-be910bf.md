@@ -1,3 +1,9 @@
+> **FROZEN RECORD (2026-11-29):** this document belongs to the completed pre-handover
+> program (closed at the owner's clean-slate handover, 2026-11-28/29). All findings are
+> dispositioned in `FINDINGS.md`. The governing campaign mandate is now the
+> project-review audit (`audits/project-review.md`) with its live register
+> (`REVIEW-REGISTER.md`). Preserved verbatim as program evidence.
+
 # Independent audit of PostRust engineering excellence
 
 **Withhold acceptance at `be910bf`.** A classification retry can make a valid memory-lane journal impossible to reopen. A save/restore round trip can change which event an unchanged public scheduler call suspends. The 5k and 20k entity measurements also overstate the population doing recurring work. Each affects a claim the charter treats as material. [Acceptance criteria](https://github.com/Willpatpost/PostRust/blob/be910bf7fcd2b3d41e83de16ce42ad6c4caeaf5c/docs/engineering-excellence/DIRECTIVE.md#L279-L281)

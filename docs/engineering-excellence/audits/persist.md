@@ -1,3 +1,9 @@
+> **FROZEN RECORD (2026-11-29):** this document belongs to the completed pre-handover
+> program (closed at the owner's clean-slate handover, 2026-11-28/29). All findings are
+> dispositioned in `FINDINGS.md`. The governing campaign mandate is now the
+> project-review audit (`audits/project-review.md`) with its live register
+> (`REVIEW-REGISTER.md`). Preserved verbatim as program evidence.
+
 # engine-persist audit (P0, read‑only)
 - **Auditor:** gpt-oss-120b, date 2026-11-26, base `00a637c` (= baseline `5b93167` for crates/)
 

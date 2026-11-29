@@ -1,3 +1,9 @@
+> **FROZEN RECORD (2026-11-29):** the pre-handover program's integration log, closed at
+> the clean-slate handover. KEPT LIVE-READABLE because the project-review audit cites it
+> for the T13/T14 eviction revert record (`74328f0`) and the P5 lane's Step 0 reproduces
+> that convergence divergence. The governing mandate is `audits/project-review.md`;
+> the live register is `REVIEW-REGISTER.md`.
+
 # PostRust — Overnight Engineering Log (ODU orchestrator)
 
 Durable public-safe engineering history for the ODU-hosted campaign, per the

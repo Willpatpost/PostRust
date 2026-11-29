@@ -5,6 +5,12 @@ status, evidence. Orchestrator = the coordinator session (glm-5.3-w4a8,
 main checkout `C:\Users\Willp\Code\GitHub\PostRust` on
 `refactor/engineering-excellence`).
 
+> **Historical-artifact note (2026-11-29):** pre-handover rows below reference working
+> files removed at the docs reconciliation (the executed designs, FOOTPRINT,
+> DECISION-A06, INVESTIGATION-R07, OVERNIGHT-DIRECTIVE) — each is recoverable at the
+> row's recorded commit SHAs; the frozen records live on in FINDINGS.md/EVIDENCE.md/
+> OVERNIGHT-LOG.md and the pre-handover audits/*.
+
 | Agent | Role / Model | Base | Worktree / Branch | Package | Status |
 |---|---|---|---|---|---|
 | orchestrator (rig session, 2026-11-26..28) | integration coordinator / glm-5.3-w4a8 | 5b93167 | main checkout, `refactor/engineering-excellence` | all | RETIRED — the owner handoff of 2026-11-28 transferred the integration-writer role to the ODU session below |

@@ -82,8 +82,9 @@ engine-core            no dependencies (the zero-registry-dep spine)
 ```
 
 Every crate is consumable through its public API; the measured
-minimal-consumer builds are recorded in
-[`docs/engineering-excellence/FOOTPRINT.md`](docs/engineering-excellence/FOOTPRINT.md).
+minimal-consumer builds are recorded in the program's frozen footprint
+measurement (B15/E-11, preserved in git history at `72d636b` —
+`docs/engineering-excellence/FOOTPRINT.md` at that revision).
 
 Historical records reference the `engine/` prefix from the
 Sektor7-era layout; PostRust was extracted from

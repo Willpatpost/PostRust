@@ -1,3 +1,9 @@
+> **FROZEN RECORD (2026-11-29):** this document belongs to the completed pre-handover
+> program (closed at the owner's clean-slate handover, 2026-11-28/29). All findings are
+> dispositioned in `FINDINGS.md`. The governing campaign mandate is now the
+> project-review audit (`audits/project-review.md`) with its live register
+> (`REVIEW-REGISTER.md`). Preserved verbatim as program evidence.
+
 # Independent engineering audit of PostRust
 
 **Audited implementation** `95408c97657d86e6ed286f749f85041b52fb1f9e`, tree `208a3a968e9815d46a6575f689c43bbb225356ab`. This includes the B08 change on integration base `8d4c3a3570f0824fad7bda103499aa7bfa748a3e`. Source citations refer to that immutable revision. Review branch `codex/full-engine-audit`. The original program baseline is `5b93167`.

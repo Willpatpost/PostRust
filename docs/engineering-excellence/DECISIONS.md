@@ -107,3 +107,18 @@ register digest):
    configurability + typed observable admission retained; mandatory
    consequence-bearing gameplay events never discarded for a performance
    budget.
+
+## D-EE-12 (2026-11-29, owner-directed): the clean-slate handover to the project-review campaign
+
+The owner retired the overnight-campaign orchestrator (2026-11-28/29) and delivered the
+project-review audit ("astra ultra audit", `audits/project-review.md`, 38 findings,
+committed `0d0bef8`) with `PROJECT-REVIEW-IMPLEMENTATION-PLAN.md`; that campaign is the
+governing mandate and its register (`REVIEW-REGISTER.md`) the live status authority.
+Execution runs as a relay of orchestrator sessions: lease-based rotation at clean
+boundaries, all campaign state on disk, verify-before-merge with orchestrator teeth
+checks, CI pins only from measured actuals, and a recursive independent-audit series.
+Prior-program decisions D-EE-01..11 stand unchanged. Current-campaign decision vehicles:
+`DECISION-E9-*`, `DECISION-E10-*`, `DECISION-E11-*`, `DECISION-G5-*`, `DECISION-G8-*`
+(owner ratification pending where marked). The pre-handover records are frozen; the
+executed working designs of the prior campaign were removed at the 2026-11-29 docs
+reconciliation (recoverable via commit permalinks).
