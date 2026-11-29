@@ -2156,4 +2156,112 @@ mod tests {
              an investigation, never a silent repin"
         );
     }
+
+    // ------------------------------------------------- R8 red witnesses
+    // (project-review campaign, finding R8 — the audit's two EXECUTED
+    // witnesses, committed BEFORE the fix as the campaign's red
+    // discipline demands: each witness has a REPRODUCTION test that
+    // pins the defect's measured shape AT THIS TREE (green — the
+    // defect is real) and a DESIRED-CONTRACT test that fails here
+    // and lands green with the fix. The reproductions are REMOVED by
+    // the implementing commit — their scenarios become refusals —
+    // with the measured before-states quoted in the report.)
+
+    /// R8 WITNESS A — THE REPRODUCTION (green at this tree): the
+    /// audit's exact caller — joint 0 reparented to parent 1.
+    /// [`compose_joint_matrices`] reads its zero-initialized output
+    /// in forward joint order, so joint 0 composes through joint
+    /// 1's still-all-zero world matrix: joint 0's world matrix is
+    /// ALL ZERO, and every joint chained to the poisoned root
+    /// collapses with it (the whole humanoid tree — measured: all
+    /// 11 joints all-zero). The desired contract beside this test
+    /// (refusal of the documented parent-before-child invariant)
+    /// is RED until the fix.
+    #[test]
+    fn r8_witness_parent_one_joint_zero_world_matrix() {
+        let mut skeleton = humanoid_skeleton();
+        skeleton[0].parent = Some(1); // the audit caller's exact change.
+        let worlds = compose_joint_matrices(&skeleton, &rest_pose());
+        let zero = [[0.0f32; 4]; 4];
+        assert_eq!(
+            worlds[0], zero,
+            "joint 0's world matrix is all-zero — the audit's measured witness A"
+        );
+        // The collapse propagates: every joint's chain reaches the
+        // poisoned root through forward-order reads of unwritten
+        // slots (the audit's :391/:433 trace).
+        for (idx, world) in worlds.iter().enumerate() {
+            assert_eq!(
+                *world, zero,
+                "joint {idx}: the malformed topology collapses the whole tree"
+            );
+        }
+    }
+
+    /// R8 WITNESS A — THE DESIRED CONTRACT (RED at this tree): the
+    /// composer must REFUSE the documented parent-before-child
+    /// invariant violation (a parent index at or after the child,
+    /// which is also every cycle and every out-of-bounds parent in
+    /// a finite parent graph) instead of silently composing zeros.
+    /// Green when the composer enforces its invariant loudly.
+    #[test]
+    #[should_panic(expected = "does not precede it")]
+    fn r8_compose_must_refuse_a_parent_after_child() {
+        let mut skeleton = humanoid_skeleton();
+        skeleton[0].parent = Some(1);
+        let _ = compose_joint_matrices(&skeleton, &rest_pose());
+    }
+
+    /// R8 WITNESS B — THE REPRODUCTION (green at this tree): the
+    /// audit's zero-duration clip over the shipped keyframes.
+    /// [`sample_pose`] reduces t modulo the duration BEFORE any
+    /// timeline check — `0.0.rem_euclid(0.0)` is NaN, and the NaN
+    /// seeds every interpolation: MEASURED at this tree, 11 of 11
+    /// joints interpolate nonfinite translations. The desired
+    /// contract beside this test (a total, finite sampler) is RED
+    /// until the fix.
+    #[test]
+    fn r8_witness_zero_duration_clip_nonfinite_translations() {
+        let walk = walk_clip();
+        let clip = Clip {
+            duration: 0.0,
+            keyframes: walk.keyframes,
+        };
+        let pose = sample_pose(&clip, 0.0);
+        let mut nonfinite_joints = 0;
+        for joint_pose in &pose {
+            if joint_pose.delta_pos.iter().any(|&d| !d.is_finite()) {
+                nonfinite_joints += 1;
+            }
+        }
+        assert_eq!(
+            nonfinite_joints, HUMANOID_JOINTS,
+            "11 of 11 joints interpolate nonfinite translations — the audit's measured witness B"
+        );
+    }
+
+    /// R8 WITNESS B — THE DESIRED CONTRACT (RED at this tree): the
+    /// sampler stays TOTAL — every joint's translation is finite
+    /// for the zero-duration clip (the rest pose, the empty-clip
+    /// branch's own precedent). Green when the duration is admitted
+    /// ahead of the timeline arithmetic.
+    #[test]
+    fn r8_sample_pose_must_stay_total_at_zero_duration() {
+        let walk = walk_clip();
+        let clip = Clip {
+            duration: 0.0,
+            keyframes: walk.keyframes,
+        };
+        let pose = sample_pose(&clip, 0.0);
+        for (joint, joint_pose) in pose.iter().enumerate() {
+            for axis in 0..3 {
+                assert!(
+                    joint_pose.delta_pos[axis].is_finite(),
+                    "joint {joint} axis {axis}: {} — the zero-duration hazard \
+                     (11 of 11 joints nonfinite at this tree)",
+                    joint_pose.delta_pos[axis]
+                );
+            }
+        }
+    }
 }
