@@ -933,8 +933,21 @@ jobs:
           # ONLY the new binary). Windows/non-Linux 1780 = the same
           # +14 platform-uniform — inference, to be confirmed by this
           # candidate's CI run.
-          expected=1833
-          if [ "$(uname -s)" != "Linux" ]; then expected=1780; fi
+          # S6 (project-review campaign, 2026-11-29): the SIM-08
+          # coarse-oversized batteries — MEASURED on the merged tree
+          # 64f35c3 (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1833 -> 1840 passed (the engine-core
+          # lib's seven two-level-oversized witnesses: fanout,
+          # second-level structure, canonical order, K-slope — on
+          # both index sites; the per-binary log diff vs the g7-tree
+          # main log proves the shard moved ONLY the engine-core lib
+          # line 449 -> 456). Windows/non-Linux 1787 = the same +7
+          # platform-uniform (pure arithmetic witnesses, no cfg
+          # gates) — inference, to be confirmed by this candidate's
+          # CI run.
+          expected=1840
+          if [ "$(uname -s)" != "Linux" ]; then expected=1787; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -972,6 +985,10 @@ jobs:
           # MEASURED at 50c8fa3 — ALL literals checked against the
           # awk actuals per the AUDIT-4 lesson: passed 1833, ignored
           # 2, results 44).
+          # S6 (project-review campaign, 2026-11-29): 44 unchanged
+          # (in-module engine-core lib tests only, no new binaries);
+          # MEASURED at 64f35c3 — ALL literals checked against the
+          # awk actuals: passed 1840, ignored 2, results 44.
           expected_results=44
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
