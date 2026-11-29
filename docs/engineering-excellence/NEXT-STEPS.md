@@ -12,8 +12,8 @@ every "suggestion" in §5 is subordinate to the owner-ratified forward plan
 
 The campaign stands **38/38 findings closed + audited** (the recursive audit chain
 AUDIT-1..11, all ACCEPT or ACCEPT-WITH-NOTES, every material finding corrected
-in-tree, zero open correctives) through integration HEAD `aad7bf3`
-(== `origin/refactor/engineering-excellence`; the AUDIT-11 register-verdicts commit on
+in-tree, zero open correctives) through the campaign-close HEAD `aad7bf3`
+(the AUDIT-11 register-verdicts commit on
 top of the last finding's landing wave: P5/PERSIST-05 merged `bca4c05` + steer fold
 `137d0bc` + companion `b27414b`). The P5 wave is CI-verified (run `46297191422` at
 `b27414b`, all five jobs green).
@@ -87,10 +87,9 @@ was ever taken without owner direction.
 ## 5. Suggested next candidates
 
 **Suggestions only, owner decides — and explicitly SUBORDINATE to the owner's
-ratified forward plan** (`docs/engineering-excellence/FUTURE-APP.md` and
-`docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md`, decision record D-EE-13 in
-`DECISIONS.md` — landing on the branch in parallel with this lane; referenced by name
-here, links reconciled when the SHA lands). Where that plan and a suggestion touch the
+ratified forward plan** ([FUTURE-APP.md](FUTURE-APP.md) and
+[FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md), decision record D-EE-13 in
+[DECISIONS.md](DECISIONS.md) — landed on the branch as `2e641b9`). Where that plan and a suggestion touch the
 same surface, the owner's plan governs; the candidates below are simply what the
 campaign record already prices and points at:
 

@@ -7,9 +7,9 @@ the DECISION docs' parked boundaries, and the lane reports' flagged engine ideas
 entry restates the record (WHAT / WHY / THE BAR / POINTERS); **nothing here is a new
 promise or a new design** — work starts only when the owner dispatches it. The
 owner-ratified FORWARD plan is the future-work pair
-`docs/engineering-excellence/FUTURE-APP.md` and
-`docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md` with its decision record
-D-EE-13 in `DECISIONS.md` (see §5) — this board is the campaign-record inventory
+[FUTURE-APP.md](FUTURE-APP.md) and
+[FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md) with its decision record
+D-EE-13 in [DECISIONS.md](DECISIONS.md) (see §5) — this board is the campaign-record inventory
 beneath it, not a rival of it.
 
 **Pointer convention (inherited from the register):** `reports/<name>.md` and
@@ -181,11 +181,11 @@ bars = owner rig, §1). Each entry names its natural landing surface as the reco
 
 ## 5. Owner future-work docs — the ratified forward plan
 
-The owner + epoch-1 concluded the engine-future discussion and are pushing (in parallel
-with this lane, landing on the branch after this lane's base `aad7bf3`):
+The owner + epoch-1 concluded the engine-future discussion; the pair landed on the
+branch as `2e641b9` (additive, after this lane's base `aad7bf3`):
 
-- `docs/engineering-excellence/FUTURE-APP.md` — the engine-app/editor product plan.
-- `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md` — the scripting ladder +
+- [FUTURE-APP.md](FUTURE-APP.md) — the engine-app/editor product plan.
+- [FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md) — the scripting ladder +
   dependency elimination.
 - D-EE-13 (a new row in [DECISIONS.md](DECISIONS.md)) — the decision record for that
   forward plan.
@@ -193,5 +193,4 @@ with this lane, landing on the branch after this lane's base `aad7bf3`):
 These are the OWNER-RATIFIED seed content for future work (the owner's own words: add
 all of it to the doc for future work). This board deliberately does NOT duplicate them;
 §1–§4 are the campaign-record inventory the owner can draw from when executing that
-plan. The files are referenced by name here (not linked) because they postdate this
-lane's base — links are reconciled when the SHA lands.
+plan. Links reconciled at integration: the future-work pair landed as `2e641b9`.
