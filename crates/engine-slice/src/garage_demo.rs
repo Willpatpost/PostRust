@@ -175,6 +175,7 @@ pub fn run(
                 scene: Some(engine_renderer::SceneFrame {
                     light,
                     shadows: Some(engine_renderer::ShadowFrame { bias, bounds }),
+                    population_snapshot: None,
                     population: Some(population),
                     sky: Some(sky),
                     post: true,

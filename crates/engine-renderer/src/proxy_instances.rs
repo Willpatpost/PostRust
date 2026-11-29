@@ -356,8 +356,11 @@ fn append_instance_bytes(bytes: &mut Vec<u8>, instance: &ProxyInstance) {
 
 /// The FNV-1a 64-bit constants (the repo's standard — the packed-
 /// bytes pin below and the pose sequence digest use the same pair).
-const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+/// R7: crate-visible — the pose half's fold (animation.rs) and the
+/// adapter's standalone pose digest (submission.rs) share this ONE
+/// home (the pair existed twice before; a third copy would drift).
+pub(crate) const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+pub(crate) const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// R1 (D-EE-11) — the INSTANCE population's content digest: FNV-1a
 /// over the SAME byte stream [`repack_populations`] writes (through
@@ -508,6 +511,23 @@ pub(crate) fn ensure_instance_capacity(
     Ok(())
 }
 
+/// R7 — writes one instance's bytes at `offset` (the sparse-update
+/// path's element replacement): the SAME emission the packing, the
+/// content digest, and [`write_instance_bytes_at`]'s span accounting
+/// consume — the byte layout exists exactly once. The caller
+/// guarantees `offset + INSTANCE_STRIDE <= buffer.len()` (the
+/// snapshot's packed halves are pre-sized).
+pub fn write_instance_bytes_at(buffer: &mut [u8], offset: usize, instance: &ProxyInstance) {
+    let mut cursor = offset;
+    emit_instance_bytes(
+        |chunk| {
+            buffer[cursor..cursor + chunk.len()].copy_from_slice(chunk);
+            cursor += chunk.len();
+        },
+        instance,
+    );
+}
+
 /// The shared validation half (P5 §3.3, A18/R2): the capacity check
 /// plus the per-instance field validation, in the repack's own fixed
 /// chained order (npc then vehicle then rain — the refusal payloads'
@@ -561,6 +581,41 @@ pub fn repack_populations_generation(
     generation: u64,
     buffer_generation: &mut u64,
 ) -> Result<GenerationDecision, InstancePackError> {
+    repack_populations_generation_combined(
+        buffer,
+        npc,
+        vehicle,
+        rain,
+        capacity,
+        generation,
+        buffer_generation,
+        None,
+    )
+}
+
+/// R7 — the combined fallback: the generation-gated repack with the
+/// content digest FOLDED into the same emit pass. `digest` is the
+/// sink: `Some(&mut u64)` folds the FNV-1a over the packed bytes as
+/// they are emitted (the digest equals [`population_digest`] of the
+/// same inputs by construction — one pass, not two); `None` packs
+/// exactly like the plain form (no digest work — the census's
+/// packing leg stays the packing alone, and the adapter supplies
+/// `None` whenever it already computed the digest this frame or the
+/// generation-zero admission omitted it). Validation, capacity
+/// refusal, the reuse gate, and the emitted bytes are IDENTICAL to
+/// [`repack_populations_generation`] — the one implementation the
+/// plain form delegates to.
+#[allow(clippy::too_many_arguments)]
+pub fn repack_populations_generation_combined(
+    buffer: &mut Vec<u8>,
+    npc: &[ProxyInstance],
+    vehicle: &[ProxyInstance],
+    rain: &[ProxyInstance],
+    capacity: usize,
+    generation: u64,
+    buffer_generation: &mut u64,
+    digest: Option<&mut u64>,
+) -> Result<GenerationDecision, InstancePackError> {
     let total = validate_population(npc, vehicle, rain, capacity)?;
     if generation != 0
         && *buffer_generation == generation
@@ -570,8 +625,30 @@ pub fn repack_populations_generation(
     }
     buffer.clear();
     buffer.reserve(total * INSTANCE_STRIDE);
-    for instance in npc.iter().chain(vehicle).chain(rain) {
-        append_instance_bytes(buffer, instance);
+    match digest {
+        Some(sink) => {
+            // The fold: the same chunks the packing writes feed the
+            // hash — the digest of the packed bytes, one pass.
+            let mut hash = FNV_OFFSET_BASIS;
+            for instance in npc.iter().chain(vehicle).chain(rain) {
+                emit_instance_bytes(
+                    |chunk| {
+                        buffer.extend_from_slice(chunk);
+                        for &byte in chunk {
+                            hash ^= byte as u64;
+                            hash = hash.wrapping_mul(FNV_PRIME);
+                        }
+                    },
+                    instance,
+                );
+            }
+            *sink = hash;
+        }
+        None => {
+            for instance in npc.iter().chain(vehicle).chain(rain) {
+                append_instance_bytes(buffer, instance);
+            }
+        }
     }
     *buffer_generation = generation;
     Ok(GenerationDecision::Repacked)

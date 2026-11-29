@@ -65,11 +65,17 @@ use std::time::{Duration, Instant};
 // repack family and its MAX_POSE_BLOCKS capacity mirror are the
 // renderer's GPU packing layer and keep the renderer import.
 use engine_animation::POSE_STRIDE;
+use engine_renderer::ProxyPopulation;
 use engine_renderer::animation::{MAX_POSE_BLOCKS, repack_poses};
+use engine_renderer::population_snapshot::{
+    InstanceReplacement, PopulationStore, PopulationUpdate, PoseReplacement, SparseSlotRecords,
+    write_instance_region_sparse, write_pose_region_sparse,
+};
 use engine_renderer::proxy_indirect::INDIRECT_SLOT_BYTES;
 use engine_renderer::proxy_instances::{
     INSTANCE_STRIDE, InstanceTransform, MAX_INSTANCES, ProxyInstance, repack_populations,
 };
+use engine_renderer::{PopulationGenerations, population_admission};
 
 use crate::corner_population::{Block, Phase, evaluate_population_poses};
 
@@ -145,10 +151,26 @@ impl DirtyFraction {
 ///   The 0% row is the between-tick unchanged-population frame —
 ///   its after-leg cost is the protocol's headline (~the gate
 ///   checks; nothing regenerated, nothing copied).
+/// - R7's ADMISSION leg — `admission_after` — the SUBMISSION
+///   ADAPTER itself (the populated half's whole flow through the
+///   public `engine_renderer::population_admission` seam: the
+///   material check, both capacity preflights, the identity gate,
+///   the content digests, the pose-index scan, and the repacks),
+///   timed BESIDE the packing legs so the two numbers are
+///   interpreted independently (the acceptance's ask: the census's
+///   repack legs call the lower-level repacks directly and bypass
+///   the production digests — this leg is the delta). The probe
+///   population clamps each instance's pose index into the cell's
+///   palette (the authored sequential indices exceed the dedup
+///   palette; the adapter's admission predicate would refuse them —
+///   the byte counts are unaffected, 96 B per instance either way).
 ///
 /// `generation_skips` counts the gated-out operations in the after
 /// leg (repack reuses + write skips) — the protocol's observable
-/// saving, assertable by the tests.
+/// saving, assertable by the tests. `hashed_instance_bytes` is the
+/// LAST measured frame's instance content-digest bytes (the
+/// compatibility path's per-frame identity evidence — the R7
+/// admission's counted, never timed, work).
 pub struct MatrixRow {
     pub population: &'static str,
     pub dirty: &'static str,
@@ -160,6 +182,11 @@ pub struct MatrixRow {
     pub instance_repack_after: TimingStats,
     pub pose_evaluation_after: TimingStats,
     pub slot_write_after: TimingStats,
+    /// R7: the admission probe's timing (the adapter beside the
+    /// packing).
+    pub admission_after: TimingStats,
+    /// R7: the last measured frame's instance digest bytes.
+    pub hashed_instance_bytes: u64,
     pub generation_skips: usize,
     /// The frame's packed instance bytes (npc + vehicles).
     pub instance_bytes: usize,
@@ -364,6 +391,36 @@ fn run_cell(
     const STATIC_INSTANCE_GENERATION: u64 = 1;
     let mut pose_generation = 1_u64;
     let mut generation_skips = 0_usize;
+    // R7 — the admission probe's own state (independent of the
+    // after leg's, so the two timings interpret independently): the
+    // probe's retained buffers and identity records, and the probe
+    // population's instance list (the cell's instances with pose
+    // indices clamped into the cell's palette — the authored
+    // sequential indices exceed the dedup palette and the adapter's
+    // admission predicate would refuse them; 96 B per instance
+    // either way, so the timing and the digest byte counts are
+    // unaffected — see MatrixRow's docs).
+    let mut probe_instance_bytes: Vec<u8> = Vec::new();
+    let mut probe_pose_bytes: Vec<u8> = Vec::new();
+    let mut probe_generations = PopulationGenerations::default();
+    let mut admission_times: Vec<Duration> = Vec::with_capacity(warmup + samples);
+    let mut hashed_instance_bytes = 0_u64;
+    // The cell's steady palette size (the §3.2(e) dedup shape: 1
+    // shared rest block + the walkers' blocks; the identity mapping
+    // at 100%).
+    let palette_len = match fraction {
+        DirtyFraction::Zero => 1,
+        DirtyFraction::StanderMix => 1 + walkers,
+        DirtyFraction::Full => spec.npc.len().max(1),
+    };
+    let probe_npc: Vec<ProxyInstance> = spec
+        .npc
+        .iter()
+        .map(|instance| ProxyInstance {
+            pose_index: instance.pose_index % palette_len as u32,
+            ..*instance
+        })
+        .collect();
 
     for frame in 0..warmup + samples {
         // ---------------- BEFORE leg (the R0 operations) ----------------
@@ -495,6 +552,38 @@ fn run_cell(
             generation_skips += 1;
         }
         write_after_times.push(started.elapsed());
+        // ---------------- R7 — the ADMISSION leg ----------------
+        // The submission adapter's populated half (the production
+        // flow through the public census seam): material check,
+        // capacity preflights, identity gate, content digests,
+        // pose-index scan, repacks — the delta the packing legs
+        // alone never show. The generations mirror the after leg's
+        // protocol (static instances, the pose generation bumping
+        // exactly on the dirty axis).
+        let started = Instant::now();
+        let probe_population = ProxyPopulation {
+            npc: &probe_npc,
+            npc_poses: &poses,
+            npc_material: 0,
+            vehicle: &spec.vehicles,
+            vehicle_material: 1,
+            rain: &[],
+            rain_material: 2,
+            instance_generation: STATIC_INSTANCE_GENERATION,
+            pose_generation: if poses_dirty { pose_generation } else { 1 },
+        };
+        let admission = population_admission(
+            MAX_INSTANCES,
+            MAX_POSE_BLOCKS,
+            3,
+            &probe_population,
+            &mut probe_instance_bytes,
+            &mut probe_pose_bytes,
+            &mut probe_generations,
+        )
+        .expect("the census probe populations are valid by construction");
+        admission_times.push(started.elapsed());
+        hashed_instance_bytes = admission.hashed_instance_bytes;
     }
     instance_times.drain(..warmup);
     pose_times.drain(..warmup);
@@ -502,6 +591,7 @@ fn run_cell(
     instance_after_times.drain(..warmup);
     pose_after_times.drain(..warmup);
     write_after_times.drain(..warmup);
+    admission_times.drain(..warmup);
 
     let row = MatrixRow {
         population: spec.label,
@@ -514,13 +604,16 @@ fn run_cell(
         instance_repack_after: timing_stats(&mut instance_after_times),
         pose_evaluation_after: timing_stats(&mut pose_after_times),
         slot_write_after: timing_stats(&mut write_after_times),
+        admission_after: timing_stats(&mut admission_times),
+        hashed_instance_bytes,
         generation_skips,
         instance_bytes: instance_bytes.len(),
         pose_bytes: pose_bytes.len(),
     };
     println!(
         "  {} x {}: {}/{} walk/stand — BEFORE repack {:.2} / pose {:.2} / write {:.2} us; \
-         AFTER repack {:.2} / pose {:.2} / write {:.2} us (skips {}) \
+         AFTER repack {:.2} / pose {:.2} / write {:.2} us (skips {}); \
+         R7 ADMISSION {:.2} us (digest {} B) \
          (inst {} B, pose {} B)",
         row.population,
         row.dirty,
@@ -533,6 +626,8 @@ fn run_cell(
         row.pose_evaluation_after.median_us,
         row.slot_write_after.median_us,
         row.generation_skips,
+        row.admission_after.median_us,
+        row.hashed_instance_bytes,
         row.instance_bytes,
         row.pose_bytes
     );
@@ -545,6 +640,405 @@ fn run_cell(
 /// release, so the whole table is a few seconds).
 pub fn run_default_matrix() -> Vec<MatrixRow> {
     run_repack_matrix(&census_populations(), 200, 200)
+}
+
+/// R7 — one sparse-matrix row: a (population × scenario) cell's
+/// per-frame CPU through the SNAPSHOT path (the renderer-owned
+/// immutable population, the bounded update API, and the per-slot
+/// revision-tracked writes), with the operation counts the
+/// acceptance asks for (hashed / packed / uploaded bytes — COUNTED
+/// here, never timed in the gate; the timings are the rig's
+/// recorded row). The counters accumulate over the MEASURED frames
+/// only (the warmup brings both frame slots to the current
+/// revision — a `warmup < 2` call leaves the second slot's first
+/// full copy inside the measured window).
+pub struct SparseRow {
+    pub population: &'static str,
+    pub scenario: &'static str,
+    /// The submit-side admission (the handle resolution, the upload
+    /// assembly, and the per-slot decision inputs — the adapter's
+    /// snapshot branch, device-free).
+    pub admission: TimingStats,
+    /// The bounded update API's per-frame cost (the no-op on the
+    /// static scenario — nothing changed, nothing minted).
+    pub mutation: TimingStats,
+    /// The per-slot region writes (the span applications, the full
+    /// copies, and the indirect block), the census's sink-buffer
+    /// convention.
+    pub slot_write: TimingStats,
+    /// The content-digest bytes fed — ALWAYS 0 on this path (no
+    /// digest exists; the store-minted revision IS the identity).
+    pub hashed_bytes: u64,
+    /// The CPU packed bytes the mutations regenerated.
+    pub packed_bytes: u64,
+    /// The region bytes written (spans + full copies + indirect).
+    pub uploaded_bytes: u64,
+    /// The span bytes written (the instance half's dirty spans).
+    pub uploaded_span_bytes: u64,
+    /// The full-copy writes (the layout/dense/unknown fallbacks).
+    pub uploaded_full_copies: usize,
+    /// The skip decisions (the stable halves, the between-mutation
+    /// frames).
+    pub skips: usize,
+}
+
+/// The sparse matrix's scenario axis (the acceptance's cells).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SparseScenario {
+    /// The immutable population: no mutation, every frame the same
+    /// revision — the between-tick shape, the path's headline.
+    Static,
+    /// 1% of the instances re-edited per frame (ceil(count/100) —
+    /// the smallest nonzero share at 24): the dirty-span writes.
+    OnePercentDirty,
+    /// Every pose block re-evaluated per frame (the walk cycle
+    /// advancing): the pose half's revision-gated whole-region
+    /// writes (the G4-F-2 boundary), the instance half still
+    /// skipping.
+    FullyAnimated,
+}
+
+impl SparseScenario {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Static => "static",
+            Self::OnePercentDirty => "1% dirty",
+            Self::FullyAnimated => "fully animated",
+        }
+    }
+}
+
+/// The sparse matrix's populations: the corner's own 24 (the
+/// acceptance's 24 point) and the synthetic 1k / 4k.
+fn sparse_populations() -> Vec<PopulationSpec> {
+    let mut specs = Vec::new();
+    specs.push(census_populations().remove(1));
+    for count in [1000_usize, MAX_INSTANCES] {
+        specs.push(PopulationSpec {
+            label: if count == MAX_INSTANCES {
+                "4k (at cap)"
+            } else {
+                "1k"
+            },
+            npc: synthetic_population(count),
+            vehicles: Vec::new(),
+            stander_mix: corner_mix_pattern(),
+        });
+    }
+    specs
+}
+
+/// One walking pose block at clip time `t` (the engine-animation
+/// public surface — the same composition the demos drive).
+fn walker_block(t: f32) -> Block {
+    let skeleton = engine_renderer::humanoid_skeleton();
+    let pose = engine_renderer::sample_pose(&engine_renderer::walk_clip(), t);
+    let joint_worlds = engine_renderer::compose_joint_matrices(&skeleton, &pose);
+    engine_renderer::skin_matrices(&joint_worlds, &skeleton)
+}
+
+/// R7 — the acceptance's sparse matrix: static, 1%-dirty, and fully
+/// animated scenarios at the 24/1k/4k populations through the
+/// PRODUCTION snapshot store, records, and write decisions (the
+/// same functions the frame flow's upload site consumes; only the
+/// mapped regions are sink buffers — the census's standing
+/// convention). No timing thresholds: the gate asserts the counted
+/// bytes, the rig records the timings.
+pub fn run_sparse_matrix(warmup: usize, samples: usize) -> Vec<SparseRow> {
+    println!(
+        "R7 — the sparse matrix (the snapshot path): CPU us/frame per leg + counted \
+         bytes, {samples} samples after {warmup} warmup"
+    );
+    let mut rows = Vec::new();
+    for spec in sparse_populations() {
+        for scenario in [
+            SparseScenario::Static,
+            SparseScenario::OnePercentDirty,
+            SparseScenario::FullyAnimated,
+        ] {
+            rows.push(run_sparse_cell(&spec, scenario, warmup, samples));
+        }
+    }
+    rows
+}
+
+/// One sparse cell. The submit leg mirrors the upload site's sparse
+/// branch (the instance region through `write_instance_region_sparse`,
+/// the indirect block through the records' count-identity gate, the
+/// pose region through `write_pose_region_sparse`), over the frame
+/// flow's own ping-pong.
+fn run_sparse_cell(
+    spec: &PopulationSpec,
+    scenario: SparseScenario,
+    warmup: usize,
+    samples: usize,
+) -> SparseRow {
+    let count = spec.npc.len();
+    // The pose fixture: the static scenarios carry the shared rest
+    // block (every pose index 0); the animated scenario carries the
+    // identity palette (one block per npc, advanced per frame — the
+    // evaluation happens OUTSIDE the mutation timer: the caller
+    // evaluates, then updates).
+    let rest = engine_renderer::rest_pose_block();
+    let (poses, pose_index_of) = match scenario {
+        SparseScenario::Static | SparseScenario::OnePercentDirty => (vec![rest], 0_u32),
+        SparseScenario::FullyAnimated => (
+            (0..count)
+                .map(|i| walker_block(i as f32 * 0.031))
+                .collect::<Vec<Block>>(),
+            u32::MAX, // the identity mapping: index i (patched below)
+        ),
+    };
+    let instances: Vec<ProxyInstance> = spec
+        .npc
+        .iter()
+        .enumerate()
+        .map(|(i, instance)| ProxyInstance {
+            pose_index: if pose_index_of == u32::MAX {
+                i as u32
+            } else {
+                pose_index_of
+            },
+            ..*instance
+        })
+        .collect();
+    let vehicles = spec.vehicles.clone();
+    let mut store = PopulationStore::new();
+    let handle = store
+        .retain(
+            &ProxyPopulation {
+                npc: &instances,
+                npc_poses: &poses,
+                npc_material: 0,
+                vehicle: &vehicles,
+                vehicle_material: 1,
+                rain: &[],
+                rain_material: 2,
+                instance_generation: 0,
+                pose_generation: 0,
+            },
+            MAX_INSTANCES,
+            MAX_POSE_BLOCKS,
+        )
+        .expect("the census sparse populations are valid by construction");
+    // The write half's modeled state (the census's sink convention).
+    let mut records = SparseSlotRecords::new();
+    let mut instance_sink = vec![0_u8; MAX_INSTANCES * INSTANCE_STRIDE];
+    let mut pose_sink = vec![0_u8; MAX_POSE_BLOCKS * POSE_STRIDE];
+    let (npc_vertices, vehicle_vertices, rain_vertices) = proxy_mesh_vertex_counts();
+    const INSTANCE_EPOCH: u64 = 1;
+    const POSE_EPOCH: u64 = 1;
+    // The 1% fixture: ceil(count/100) re-edited instances at fixed
+    // spread indices, advancing values (the steady 1%-dirty shape).
+    let edit_count = count.div_ceil(100);
+    let edited: Vec<ProxyInstance> = (0..edit_count)
+        .map(|i| {
+            let base = &spec.npc[i * count / edit_count.max(1)];
+            ProxyInstance {
+                transform: InstanceTransform {
+                    pos: [
+                        base.transform.pos[0] + 3.0,
+                        0.02,
+                        base.transform.pos[2] - 3.0,
+                    ],
+                    ..base.transform
+                },
+                pose_index: 0,
+                ..*base
+            }
+        })
+        .collect();
+    let mut admission_times: Vec<Duration> = Vec::with_capacity(warmup + samples);
+    let mut mutation_times: Vec<Duration> = Vec::with_capacity(warmup + samples);
+    let mut write_times: Vec<Duration> = Vec::with_capacity(warmup + samples);
+    let hashed_bytes = 0_u64;
+    let mut packed_bytes = 0_u64;
+    let mut uploaded_bytes = 0_u64;
+    let mut uploaded_span_bytes = 0_u64;
+    let mut uploaded_full_copies = 0_usize;
+    let mut skips = 0_usize;
+    for frame in 0..warmup + samples {
+        let measured = frame >= warmup;
+        let slot = frame % engine_renderer::config::FRAMES_IN_FLIGHT as usize;
+        // ---- the mutation (the bounded update API) ----
+        // (the animated scenario's caller-side evaluation happens
+        // BEFORE the timer: the caller evaluates, then updates)
+        let animated_advanced: Vec<Block> = if matches!(scenario, SparseScenario::FullyAnimated) {
+            let t = 0.017 * frame as f32;
+            (0..count)
+                .map(|i| walker_block(i as f32 * 0.031 + t))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let started = Instant::now();
+        let work = match scenario {
+            SparseScenario::Static => store
+                .update(
+                    handle,
+                    PopulationUpdate {
+                        npc: &[],
+                        vehicle: &[],
+                        rain: &[],
+                        poses: &[],
+                        ranges: &[],
+                    },
+                )
+                .expect("the no-op update is clean"),
+            SparseScenario::OnePercentDirty => {
+                let replacements: Vec<InstanceReplacement> = (0..edit_count)
+                    .map(|i| InstanceReplacement {
+                        index: (i * count / edit_count.max(1)) as u32,
+                        instance: &edited[i],
+                    })
+                    .collect();
+                store
+                    .update(
+                        handle,
+                        PopulationUpdate {
+                            npc: &replacements,
+                            vehicle: &[],
+                            rain: &[],
+                            poses: &[],
+                            ranges: &[],
+                        },
+                    )
+                    .expect("the census edits are valid by construction")
+            }
+            SparseScenario::FullyAnimated => {
+                let replacements: Vec<PoseReplacement> = (0..count)
+                    .map(|i| PoseReplacement {
+                        index: i as u32,
+                        block: &animated_advanced[i],
+                    })
+                    .collect();
+                store
+                    .update(
+                        handle,
+                        PopulationUpdate {
+                            npc: &[],
+                            vehicle: &[],
+                            rain: &[],
+                            poses: &replacements,
+                            ranges: &[],
+                        },
+                    )
+                    .expect("the census pose advances are valid by construction")
+            }
+        };
+        mutation_times.push(started.elapsed());
+        if measured {
+            packed_bytes += work.packed_bytes as u64;
+        }
+        // ---- the submit (the admission, then the slot writes) ----
+        let started = Instant::now();
+        let snapshot = store.resolve(handle).expect("the handle resolves");
+        let revision = snapshot.revision();
+        let identity = snapshot.identity();
+        let counts = [
+            snapshot.npc_count(),
+            snapshot.vehicle_count(),
+            snapshot.rain_count(),
+        ];
+        let instance_bytes = snapshot.instance_bytes();
+        let pose_bytes = snapshot.pose_bytes();
+        let log = snapshot.log();
+        admission_times.push(started.elapsed());
+        let started = Instant::now();
+        let plan = write_instance_region_sparse(
+            &mut records,
+            &mut instance_sink,
+            instance_bytes,
+            slot,
+            identity,
+            INSTANCE_EPOCH,
+            revision,
+            log,
+        );
+        let instance_written = plan.written_bytes(instance_bytes.len());
+        let mut frame_skips = 0_usize;
+        let mut frame_full = 0_usize;
+        let mut frame_span_bytes = 0_u64;
+        match plan {
+            engine_renderer::population_snapshot::SparseWritePlan::Skip => frame_skips += 1,
+            engine_renderer::population_snapshot::SparseWritePlan::Spans(_) => {
+                frame_span_bytes = instance_written as u64;
+            }
+            engine_renderer::population_snapshot::SparseWritePlan::FullCopy => frame_full += 1,
+        }
+        // The indirect command block (the count-identity gate).
+        let mut indirect_written = 0_usize;
+        if records.indirect_needed(slot, identity, counts, INSTANCE_EPOCH, revision) {
+            let block = engine_renderer::proxy_indirect::pack_indirect_block(
+                npc_vertices,
+                counts[0],
+                vehicle_vertices,
+                counts[1],
+                rain_vertices,
+                counts[2],
+            );
+            instance_sink[..INDIRECT_SLOT_BYTES].copy_from_slice(&block[..]);
+            indirect_written = INDIRECT_SLOT_BYTES;
+            records.record_indirect(slot, counts, INSTANCE_EPOCH, revision);
+        } else {
+            frame_skips += 1;
+        }
+        // The pose half (the whole-region write boundary).
+        let pose_plan = write_pose_region_sparse(
+            &mut records,
+            &mut pose_sink,
+            pose_bytes,
+            slot,
+            identity,
+            POSE_EPOCH,
+            revision,
+            log,
+        );
+        let pose_written = pose_plan.written_bytes(pose_bytes.len());
+        match pose_plan {
+            engine_renderer::population_snapshot::SparseWritePlan::Skip => frame_skips += 1,
+            _ => frame_full += 1,
+        }
+        write_times.push(started.elapsed());
+        if measured {
+            uploaded_bytes += (instance_written + pose_written + indirect_written) as u64;
+            uploaded_span_bytes += frame_span_bytes;
+            uploaded_full_copies += frame_full;
+            skips += frame_skips;
+        }
+    }
+    admission_times.drain(..warmup);
+    mutation_times.drain(..warmup);
+    write_times.drain(..warmup);
+    let row = SparseRow {
+        population: spec.label,
+        scenario: scenario.label(),
+        admission: timing_stats(&mut admission_times),
+        mutation: timing_stats(&mut mutation_times),
+        slot_write: timing_stats(&mut write_times),
+        hashed_bytes,
+        packed_bytes,
+        uploaded_bytes,
+        uploaded_span_bytes,
+        uploaded_full_copies,
+        skips,
+    };
+    println!(
+        "  {} x {}: admission {:.2} / mutation {:.2} / write {:.2} us — \
+         hashed {} / packed {} / uploaded {} B (spans {} B, {} full copies, {} skips)",
+        row.population,
+        row.scenario,
+        row.admission.median_us,
+        row.mutation.median_us,
+        row.slot_write.median_us,
+        row.hashed_bytes,
+        row.packed_bytes,
+        row.uploaded_bytes,
+        row.uploaded_span_bytes,
+        row.uploaded_full_copies,
+        row.skips
+    );
+    row
 }
 
 #[cfg(test)]

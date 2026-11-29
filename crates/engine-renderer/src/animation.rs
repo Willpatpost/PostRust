@@ -173,6 +173,32 @@ pub fn repack_poses_generation(
     generation: u64,
     buffer_generation: &mut u64,
 ) -> Result<GenerationDecision, PosePackError> {
+    repack_poses_generation_combined(
+        buffer,
+        blocks,
+        capacity,
+        generation,
+        buffer_generation,
+        None,
+    )
+}
+
+/// R7 — the combined fallback's pose mirror: the generation-gated
+/// repack with the content digest FOLDED into the same pack pass
+/// (`Some(&mut u64)` folds the FNV-1a over the packed pose bytes —
+/// the digest equals the adapter's standalone pose digest of the
+/// same blocks by construction; `None` packs exactly like the plain
+/// form). Validation, capacity refusal, the reuse gate, and the
+/// emitted bytes are IDENTICAL to [`repack_poses_generation`] — the
+/// one implementation the plain form delegates to.
+pub fn repack_poses_generation_combined(
+    buffer: &mut Vec<u8>,
+    blocks: &[[[[f32; 4]; 4]; HUMANOID_JOINTS]],
+    capacity: usize,
+    generation: u64,
+    buffer_generation: &mut u64,
+    digest: Option<&mut u64>,
+) -> Result<GenerationDecision, PosePackError> {
     ensure_pose_capacity(capacity, blocks.len())?;
     if generation != 0
         && *buffer_generation == generation
@@ -182,9 +208,26 @@ pub fn repack_poses_generation(
     }
     buffer.clear();
     buffer.reserve(blocks.len() * POSE_STRIDE);
-    for block in blocks.iter() {
-        let bytes = pack_pose_bytes(block);
-        buffer.extend_from_slice(&bytes);
+    match digest {
+        Some(sink) => {
+            use crate::proxy_instances::{FNV_OFFSET_BASIS, FNV_PRIME};
+            let mut hash = FNV_OFFSET_BASIS;
+            for block in blocks.iter() {
+                let bytes = pack_pose_bytes(block);
+                buffer.extend_from_slice(&bytes);
+                for &byte in &bytes {
+                    hash ^= byte as u64;
+                    hash = hash.wrapping_mul(FNV_PRIME);
+                }
+            }
+            *sink = hash;
+        }
+        None => {
+            for block in blocks.iter() {
+                let bytes = pack_pose_bytes(block);
+                buffer.extend_from_slice(&bytes);
+            }
+        }
     }
     *buffer_generation = generation;
     Ok(GenerationDecision::Repacked)

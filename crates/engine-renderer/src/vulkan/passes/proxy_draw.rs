@@ -99,6 +99,21 @@ pub(crate) enum ProxyKind {
     Rain,
 }
 
+/// R7 — the snapshot-sourced upload's sparse metadata: the retained
+/// snapshot's identity (the slot records' lineage check), its
+/// current content revision (the identity the per-slot records
+/// track — globally unique, minted by the store), and the bounded
+/// dirty-span log (the lagging slots' repair evidence the upload
+/// site's sparse branch consumes). `None` on every
+/// compatibility-path upload (the borrowed inputs' own stamps and
+/// records govern that path).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SparsePopulationUpload<'a> {
+    pub identity: u64,
+    pub revision: u64,
+    pub log: &'a crate::population_snapshot::RevisionLog,
+}
+
 /// One populated frame's proxy submission request: the safe layer's
 /// repacked instance bytes, the repacked POSE bytes (the npc kind's
 /// skin-matrix blocks in pose-index order), the per-kind counts,
@@ -151,6 +166,13 @@ pub(crate) struct ProxyFrameUpload<'a> {
     /// always-dirty) — the upload site gates this slot's pose-block
     /// write on it.
     pub pose_generation: u64,
+    /// R7 — the sparse path's metadata ([`SparsePopulationUpload`]):
+    /// `Some` when the bytes come from a renderer-retained snapshot
+    /// (the upload site's sparse branch: per-slot revision tracking
+    /// with dirty-span writes and the full-copy fallbacks), `None`
+    /// on every borrowed-input upload (the compatibility branch's
+    /// own stamps and records).
+    pub sparse: Option<SparsePopulationUpload<'a>>,
 }
 
 /// The per-kind pipelines one populated recording needs, for ONE
@@ -683,6 +705,32 @@ impl ProxyResources {
                 .byte_add(slot * self.slot_bytes as usize)
                 .cast::<u8>();
             core::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
+        }
+    }
+
+    /// R7 — this slot's mapped instance region as RAW PARTS (the
+    /// base pointer and the carve's slot width): the sparse path's
+    /// write site builds the `&mut [u8]` inside its own unsafe block
+    /// and hands it to the ONE shared region writer,
+    /// [`crate::population_snapshot::write_instance_region_sparse`]
+    /// (spans or full copy, decided and recorded inside).
+    ///
+    /// # Safety
+    /// The caller must own `slot` — its fence wait already passed
+    /// (the previous reader finished). The region's extent is the
+    /// carve's own slot width; the span bounds are the store's
+    /// mint-time invariants (`apply_spans` re-checks in debug).
+    pub(super) unsafe fn slot_region_raw(&self, slot: usize) -> (*mut u8, usize) {
+        // SAFETY: the documented caller contract — this slot's fence
+        // wait passed, and the mapping is live for the carve's
+        // lifetime (the resource invariants manifest).
+        unsafe {
+            (
+                self.instances_mapped
+                    .byte_add(slot * self.slot_bytes as usize)
+                    .cast::<u8>(),
+                self.slot_bytes as usize,
+            )
         }
     }
 

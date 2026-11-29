@@ -95,6 +95,7 @@ fn garage_submission<'a>(
                 bias: garage_bias(),
                 bounds: engine_slice::garage_scene::garage_bounds(),
             }),
+            population_snapshot: None,
             population,
             sky: sky.then(garage_sky),
             post,

@@ -487,6 +487,16 @@ pub struct Renderer {
     /// dirty-generation protocol; the per-frame-slot write half
     /// lives in the frame state's stamps.
     population_generations: PopulationGenerations,
+    /// R7 — the renderer-owned population store: the retained
+    /// immutable snapshots behind
+    /// [`Self::retain_population`]/[`Self::update_population`]/
+    /// [`Self::release_population`] (generational handles, bounded
+    /// live occupancy, the globally-unique revision counter, and
+    /// each snapshot's dirty-span log). The snapshot submission
+    /// path reads it per frame (a handle resolution and the packed
+    /// halves' borrow — no validation, no digest, no repack on a
+    /// stable population).
+    population_store: crate::population_snapshot::PopulationStore,
     proxy_draw_mode: ProxyDrawMode,
     /// The TEST-ONLY ripple debug mode (finding 15b's separation
     /// fixtures — see [`RippleDebugMode`]). The one retained
@@ -817,6 +827,7 @@ impl Renderer {
             instance_bytes: Vec::new(),
             pose_bytes: Vec::new(),
             population_generations: PopulationGenerations::default(),
+            population_store: crate::population_snapshot::PopulationStore::new(),
             proxy_draw_mode: ProxyDrawMode::default(),
             ripple_debug: RippleDebugMode::Off,
             arena_budgets,
@@ -1222,6 +1233,7 @@ impl Renderer {
             &mut self.instance_bytes,
             &mut self.pose_bytes,
             &mut self.population_generations,
+            &self.population_store,
         )?;
         // T05 (strict audit IV) — THE STAMP INVALIDATION AT
         // SUBMISSION TIME: the adapter's regeneration report says
@@ -1284,6 +1296,56 @@ impl Renderer {
     /// `Instanced` mode).
     pub fn set_proxy_draw_mode(&mut self, mode: ProxyDrawMode) {
         self.proxy_draw_mode = mode;
+    }
+
+    /// R7 — retains a fully validated immutable copy of `population`
+    /// as a renderer-owned snapshot and returns its GENERATIONAL
+    /// handle (submit it through
+    /// [`FrameSubmission::scene`]'s `population_snapshot` field).
+    /// The counts reject against the renderer's CONFIGURED
+    /// capacities ahead of any packing; every element validates and
+    /// both halves pack ONCE (the borrowed-input path's own repack
+    /// discipline, one implementation); the material indices stay
+    /// per-submit facts (validated against the attached scene's
+    /// table at submission, like the borrowed path — the attached
+    /// table can change). A stable snapshot then submits with ZERO
+    /// per-frame population work (the R7 headline).
+    pub fn retain_population(
+        &mut self,
+        population: &ProxyPopulation<'_>,
+    ) -> Result<crate::population_snapshot::PopulationHandle, RendererError> {
+        self.population_store.retain(
+            population,
+            self.arena_budgets.instance as usize,
+            self.arena_budgets.pose as usize,
+        )
+    }
+
+    /// R7 — the bounded update API: validates the changed elements
+    /// and the affected pose references IMMEDIATELY (the whole batch
+    /// before anything mints — an unsuccessful update establishes
+    /// nothing), applies, mints ONE content revision, and records
+    /// the dirty spans (lagging frame slots receive exactly those
+    /// bytes; layout changes and dense edits take the full-copy
+    /// fallback). See
+    /// [`crate::population_snapshot::PopulationUpdate`].
+    pub fn update_population(
+        &mut self,
+        handle: crate::population_snapshot::PopulationHandle,
+        update: crate::population_snapshot::PopulationUpdate<'_>,
+    ) -> Result<crate::population_snapshot::PopulationWork, RendererError> {
+        self.population_store.update(handle, update)
+    }
+
+    /// R7 — drops a retained snapshot (the store slot recycles at a
+    /// NEW generation — the stale handle refuses on every later
+    /// use). In-flight slots holding this snapshot's bytes are
+    /// repaired by the next source's full copy.
+    pub fn release_population(
+        &mut self,
+        handle: crate::population_snapshot::PopulationHandle,
+    ) -> Result<(), RendererError> {
+        self.population_store.release(handle)
     }
 
     /// The current proxy submission mode.

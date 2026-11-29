@@ -49,6 +49,7 @@ pub mod lit_scene;
 pub mod overlay;
 pub mod planar;
 pub mod populated_meshes;
+pub mod population_snapshot;
 pub mod post;
 pub mod proc_texture;
 pub mod proxy_indirect;
@@ -86,6 +87,13 @@ pub use engine_animation::{
     skin_vertex, walk_clip,
 };
 pub use populated_meshes::skinned_humanoid_mesh;
+pub use population_snapshot::{
+    ByteSpan, InstanceReplacement, MAX_DIRTY_SPANS, MAX_LIVE_SNAPSHOTS, PopulationHandle,
+    PopulationRangeEdit, PopulationStore, PopulationUpdate, PopulationWork, PoseBlock,
+    PoseReplacement, ProxyKind, REVISION_LOG_ENTRIES, SpanSet, SparseSlotRecords, SparseWritePlan,
+    apply_spans, sparse_pose_write_plan, sparse_write_plan, write_instance_region_sparse,
+    write_pose_region_sparse,
+};
 pub use renderer::{
     AllocationStats, FrameResult, GeometryStats, ProxyDrawMode, ProxyPopulation,
     RIPPLE_ROUGHEN_GAIN, RIPPLE_UV_GAIN, RenderStats, Renderer, RippleDebugMode, SceneLayer,
@@ -98,7 +106,7 @@ pub use scene_description::{
     triangle_list_boundary,
 };
 pub use submission::{
-    DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, SceneBounds, SceneFrame,
-    ShadowFrame, WetFrame,
+    DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, PopulationAdmission,
+    PopulationGenerations, SceneBounds, SceneFrame, ShadowFrame, WetFrame, population_admission,
 };
 pub use vulkan::{CaptureFormat, CapturedFrame, RendererError};
