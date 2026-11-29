@@ -10,8 +10,16 @@ use std::time::Duration;
 use engine_core::spine::{ConsequenceFreedom, RetentionPolicy};
 use engine_core::{PresenceSample, Spine, Tick};
 
+use crate::math::ExactWindowStats;
 use crate::npc::{NpcConfig, NpcWorld, install_initial_schedules};
 use crate::region::{PresenceScenario, RegionConfig, RegionDirector};
+
+/// The per-tick history window (E12): each history retains the most
+/// recent 600 samples — the bound the Vec+drain form held. The ring
+/// form overwrites in place (no per-tick shift); the statistics are
+/// identical to the existing nearest-rank definition (pinned by the
+/// differential tests).
+pub const TICK_HISTORY_WINDOW: usize = 600;
 
 /// Default simulation tick rate for the Stage 3 NPC scheduling
 /// demonstration: 10 Hz. This is a *demo default, not an engine-wide
@@ -419,8 +427,11 @@ pub struct SimDriver {
     /// Bounded history of per-tick execution durations in milliseconds
     /// — one entry per logical tick, including ticks inside catch-up
     /// batches (corrective finding D). Observational only, never
-    /// fingerprinted.
-    tick_ms_history: Vec<f64>,
+    /// fingerprinted. E12: a fixed-capacity ring (the most recent
+    /// [`TICK_HISTORY_WINDOW`] samples, overwritten in place — no
+    /// per-tick shift; percentiles from ONE cached sorted copy,
+    /// identical to the previous clone-and-sort definition).
+    tick_ms_history: ExactWindowStats,
     /// Bounded history of per-tick tick-boundary durations in
     /// milliseconds — the scripted-presence sampling plus
     /// RegionDirector application (transition processing) that precedes
@@ -428,8 +439,8 @@ pub struct SimDriver {
     /// presented as RegionDirector overhead (Stage 4 final-review
     /// finding B). One entry per logical tick (0.0 when no director
     /// exists — the true empty-boundary cost). Observational only,
-    /// never fingerprinted.
-    director_ms_history: Vec<f64>,
+    /// never fingerprinted. E12: the same fixed-capacity ring form.
+    director_ms_history: ExactWindowStats,
     /// Stage 4 region director — absent in the Stage 3 baseline
     /// configuration, so every historical fingerprint is preserved
     /// mechanically when no director exists.
@@ -461,8 +472,8 @@ impl SimDriver {
             spine,
             clock: FixedStepClock::new(config.tick_rate_hz, config.max_catchup_per_frame),
             config,
-            tick_ms_history: Vec::new(),
-            director_ms_history: Vec::new(),
+            tick_ms_history: ExactWindowStats::with_capacity(TICK_HISTORY_WINDOW),
+            director_ms_history: ExactWindowStats::with_capacity(TICK_HISTORY_WINDOW),
             director: None,
             presence: Vec::new(),
             presence_scenario: None,
@@ -499,8 +510,8 @@ impl SimDriver {
             spine,
             clock: FixedStepClock::new(config.tick_rate_hz, config.max_catchup_per_frame),
             config,
-            tick_ms_history: Vec::new(),
-            director_ms_history: Vec::new(),
+            tick_ms_history: ExactWindowStats::with_capacity(TICK_HISTORY_WINDOW),
+            director_ms_history: ExactWindowStats::with_capacity(TICK_HISTORY_WINDOW),
             director: Some(director),
             presence: initial_presence.to_vec(),
             presence_scenario: None,
@@ -690,14 +701,17 @@ impl SimDriver {
     /// (scripted-presence sampling + RegionDirector application) is
     /// timed separately from spine execution and reported under its
     /// own label — spine tick timing is never presented as
-    /// RegionDirector overhead.
+    /// RegionDirector overhead. E12: the histories are fixed-capacity
+    /// rings — the push overwrites the oldest sample in place once
+    /// full (the legacy form shifted the whole retained tail on every
+    /// tick); the statistics are unchanged.
     fn tick_once(
         spine: &mut Spine<NpcWorld>,
         director: &mut Option<RegionDirector>,
         presence: &mut Vec<PresenceSample>,
         presence_scenario: Option<&PresenceScenario>,
-        tick_ms_history: &mut Vec<f64>,
-        director_ms_history: &mut Vec<f64>,
+        tick_ms_history: &mut ExactWindowStats,
+        director_ms_history: &mut ExactWindowStats,
     ) {
         // Batch 2 corrective finding B: scripted presence is a
         // function of the LOGICAL tick — each completed tick
@@ -731,15 +745,7 @@ impl SimDriver {
         spine.run_tick();
         let tick_ms = start.elapsed().as_secs_f64() * 1000.0;
         tick_ms_history.push(tick_ms);
-        let len = tick_ms_history.len();
-        if len > 600 {
-            tick_ms_history.drain(0..len - 600);
-        }
         director_ms_history.push(director_ms);
-        let len = director_ms_history.len();
-        if len > 600 {
-            director_ms_history.drain(0..len - 600);
-        }
     }
 
     /// Observational per-tick SPINE EXECUTION duration percentiles
@@ -747,17 +753,13 @@ impl SimDriver {
     /// tick-boundary work (scripted-presence sampling +
     /// RegionDirector application) is reported separately by
     /// [`Self::director_ms_percentile`]; neither is ever presented as
-    /// the other (Stage 4 final-review finding B).
+    /// the other (Stage 4 final-review finding B). E12: computed from
+    /// the ring's ONE cached sorted copy — identical to the previous
+    /// clone-and-sort definition over the same 600-sample window
+    /// (pinned by the differential tests), one sort per new sample
+    /// instead of one per call.
     pub fn tick_ms_percentile(&self, quantile: f64) -> f64 {
-        if self.tick_ms_history.is_empty() {
-            return 0.0;
-        }
-        let mut sorted = self.tick_ms_history.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let index = ((quantile * sorted.len() as f64).ceil() as usize)
-            .saturating_sub(1)
-            .min(sorted.len() - 1);
-        sorted[index]
+        self.tick_ms_history.percentile(quantile)
     }
 
     pub fn tick_sample_count(&self) -> usize {
@@ -769,17 +771,10 @@ impl SimDriver {
     /// application (transition processing) — the work that precedes
     /// spine execution. 0.0 throughout when no director exists.
     /// Reported under its own label, never as spine execution time
-    /// (Stage 4 final-review finding B).
+    /// (Stage 4 final-review finding B). E12: the same cached-ring
+    /// form as [`Self::tick_ms_percentile`].
     pub fn director_ms_percentile(&self, quantile: f64) -> f64 {
-        if self.director_ms_history.is_empty() {
-            return 0.0;
-        }
-        let mut sorted = self.director_ms_history.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let index = ((quantile * sorted.len() as f64).ceil() as usize)
-            .saturating_sub(1)
-            .min(sorted.len() - 1);
-        sorted[index]
+        self.director_ms_history.percentile(quantile)
     }
 }
 
@@ -975,5 +970,68 @@ mod tests {
         clock.charge_headless_tick();
         assert_eq!(clock.headless_ticks(), 1);
         assert_eq!(clock.ticks_due_total(), 6);
+    }
+
+    /// E12 at the wired driver — the differential oracle over the
+    /// driver's OWN per-tick histories: [`SimDriver::tick_ms_percentile`]
+    /// and [`SimDriver::director_ms_percentile`] must stay IDENTICAL
+    /// to the existing nearest-rank definition
+    /// ([`crate::math::percentile`], the clone-and-sort oracle)
+    /// computed over the same retained window — pinned on the EMPTY
+    /// window (the legacy 0.0 form), a PARTIAL window, and a WRAPPED
+    /// window (more ticks than the 600-sample bound, so the ring has
+    /// overwritten its oldest entries).
+    #[test]
+    fn driver_tick_percentiles_match_the_nearest_rank_definition() {
+        let mut driver = SimDriver::new(NpcConfig::default(), SimConfig::default());
+        // The empty window: 0.0 at every quantile — the legacy form.
+        for quantile in [0.5f64, 0.95, 1.0] {
+            assert_eq!(
+                driver.tick_ms_percentile(quantile).to_bits(),
+                0.0f64.to_bits()
+            );
+            assert_eq!(
+                driver.director_ms_percentile(quantile).to_bits(),
+                0.0f64.to_bits()
+            );
+        }
+        assert_eq!(driver.tick_sample_count(), 0);
+        // A partial window: 7 ticks, both histories below the bound.
+        driver.run_headless(7);
+        let tick_window = driver.tick_ms_history.samples_in_arrival_order();
+        let director_window = driver.director_ms_history.samples_in_arrival_order();
+        assert_eq!(tick_window.len(), 7);
+        assert_eq!(director_window.len(), 7);
+        for quantile in [0.5f64, 0.95, 1.0] {
+            assert_eq!(
+                driver.tick_ms_percentile(quantile).to_bits(),
+                crate::math::percentile(&tick_window, quantile).to_bits(),
+                "partial window, q={quantile}"
+            );
+            assert_eq!(
+                driver.director_ms_percentile(quantile).to_bits(),
+                crate::math::percentile(&director_window, quantile).to_bits(),
+                "partial window, q={quantile}"
+            );
+        }
+        // A WRAPPED window: 707 total ticks over the 600-sample bound.
+        driver.run_headless(700);
+        assert_eq!(driver.tick_sample_count(), 600, "the bound holds exactly");
+        let tick_window = driver.tick_ms_history.samples_in_arrival_order();
+        let director_window = driver.director_ms_history.samples_in_arrival_order();
+        assert_eq!(tick_window.len(), 600);
+        assert_eq!(director_window.len(), 600);
+        for quantile in [0.25f64, 0.5, 0.95, 0.99, 1.0] {
+            assert_eq!(
+                driver.tick_ms_percentile(quantile).to_bits(),
+                crate::math::percentile(&tick_window, quantile).to_bits(),
+                "wrapped window, q={quantile}"
+            );
+            assert_eq!(
+                driver.director_ms_percentile(quantile).to_bits(),
+                crate::math::percentile(&director_window, quantile).to_bits(),
+                "wrapped window, q={quantile}"
+            );
+        }
     }
 }
