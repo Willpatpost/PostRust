@@ -904,6 +904,15 @@ impl ReflectionResources {
     /// reflection framebuffers bind it; the wet mode's documented
     /// dependency on the post state's existence, never its chain).
     ///
+    /// R11 — the mirrored-camera culling and the indexed form, both
+    /// ADDITIVE: `visible` is the MIRRORED camera's culling plan
+    /// (computed independently from the true camera's — the mirror
+    /// sees a different half-space); `None` — the flat default —
+    /// draws each reflected role whole, byte-identical. A plan draws
+    /// each role's INTERSECTION with the surviving spans (a role
+    /// the mirror cannot see draws nothing). An indexed scene binds
+    /// its index buffer and issues `cmd_draw_indexed`.
+    ///
     /// # Safety
     /// `cmd` must be recording, before the scene pass; `slot`'s
     /// mirrored params were written after the slot's fence wait;
@@ -922,7 +931,8 @@ impl ReflectionResources {
         slot: usize,
         extent: vk::Extent2D,
         clear_color: [f32; 4],
-        reflected: &[Range<u32>; 2],
+        reflected: &[crate::scene_description::GroundRole],
+        visible: Option<&crate::scene_culling::SurvivingRanges<'_>>,
     ) {
         let targets = self
             .targets
@@ -975,35 +985,43 @@ impl ReflectionResources {
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.lit_reflected);
             ctx.device
                 .cmd_bind_vertex_buffers(cmd, 0, &[vertices], &[0]);
+            // R11: an indexed scene fetches through its index buffer
+            // (the roles' spans or their surviving intersections —
+            // the same winding-flipped TRIANGLE_LIST pipeline).
+            if let Some((index_buffer, index_type)) = corner.index_binding() {
+                ctx.device
+                    .cmd_bind_index_buffer(cmd, index_buffer, 0, index_type);
+            }
             // The building ranges only (the masses the mirror
             // reflects — the ground is the mirror's glass, never
-            // drawn). R4: the material comes from the REFERENCED
-            // PRIMITIVE — the draw-table range that owns the
-            // reflected range's geometry (`owning_material` below)
-            // — never the role array's position ALONE. The
-            // admission's reflected-range/primitive agreement
-            // (scene_description.rs) guarantees the resolution is
-            // `1 + position` on every admitted description — the
-            // sets are laid out per MATERIAL (0-based:
-            // material·slots + slot), so the building material N
-            // binds its OWN set (the first version handed the
-            // buildings the ground's asphalt texture — the mirror
-            // rendered dark asphalt walls); this resolution is the
-            // recorder's half of the same contract, so a range the
-            // admission did not check renders with its OWN
-            // material instead of silently sampling another's
-            // albedo (the audit's swapped-pairs defect). An empty
-            // range at a position no non-empty primitive contains
-            // falls back to the position's material (the range
-            // draws zero vertices; no set is observed).
-            for (position, range) in reflected.iter().enumerate() {
-                let material = owning_material(draws, range).unwrap_or(1 + position as u32);
+            // drawn). R4: the material comes from the role's
+            // REFERENCED PRIMITIVE — the admitted primitive whose
+            // stream range owns the reflected role's geometry
+            // (`owning_material` below) — never the role array's
+            // position ALONE. The admission's reflected-range/
+            // primitive agreement (scene_description.rs) guarantees
+            // the resolution lands on the referenced primitive on
+            // every admitted description — the sets are laid out per
+            // MATERIAL (0-based: material·slots + slot), so the
+            // building material N binds its OWN set (the first
+            // version handed the buildings the ground's asphalt
+            // texture — the mirror rendered dark asphalt walls);
+            // this resolution is the recorder's half of the same
+            // contract, so a range the admission did not check
+            // renders with its OWN material instead of silently
+            // sampling another's albedo (the audit's swapped-pairs
+            // defect). An empty role at a position no non-empty
+            // primitive contains falls back to the REFERENCED
+            // primitive (the range draws zero vertices; no set is
+            // observed).
+            for (position, role) in reflected.iter().enumerate() {
+                let material = owning_material(draws, &role.range).unwrap_or(role.primitive);
                 debug_assert_eq!(
-                    material,
-                    1 + position as u32,
-                    "the admitted reflected range {range:?} disagrees with its \
-                     position's material — the admission's range/primitive \
-                     agreement was bypassed"
+                    material, role.primitive,
+                    "the admitted reflected role {position} ({:?}) disagrees with its \
+                     referenced primitive — the admission's range/primitive agreement \
+                     was bypassed",
+                    role.range
                 );
                 let set = targets.reflected_sets[material as usize * slots + slot];
                 ctx.device.cmd_bind_descriptor_sets(
@@ -1014,13 +1032,36 @@ impl ReflectionResources {
                     &[set],
                     &[slot as u32 * self.params_stride],
                 );
-                // CA-15 (F15): the range is a validated
-                // triangle-list boundary pair (the admission's
-                // GroundRoles check) — this draw assembles exactly
-                // the primitives the lit pass drew over the same
-                // vertices.
-                ctx.device
-                    .cmd_draw(cmd, range.end - range.start, 1, range.start, 0);
+                // R11 — the MIRRORED camera's culling, additive: no
+                // plan draws the role whole (the landed draw,
+                // byte-identical); a plan draws the role's
+                // intersections with the surviving spans (a mass the
+                // mirrored camera cannot see draws nothing — the
+                // spans are ordered and disjoint, so the
+                // intersections are exact and allocation-free).
+                let surviving: &[Range<u32>] = match visible {
+                    Some(plan) => plan.merged,
+                    None => std::slice::from_ref(&role.range),
+                };
+                for span in surviving {
+                    let start = role.range.start.max(span.start);
+                    let end = role.range.end.min(span.end);
+                    let count = end.saturating_sub(start);
+                    if count == 0 {
+                        continue;
+                    }
+                    // CA-15 (F15): the role's boundaries are
+                    // validated triangle-list boundary pairs (the
+                    // admission's ground-role checks) and the
+                    // planner's spans preserve the alignment — this
+                    // draw assembles exactly the primitives the lit
+                    // pass drew over the same stream.
+                    if corner.index_binding().is_some() {
+                        ctx.device.cmd_draw_indexed(cmd, count, 1, start, 0, 0);
+                    } else {
+                        ctx.device.cmd_draw(cmd, count, 1, start, 0);
+                    }
+                }
             }
             ctx.device.cmd_end_render_pass(cmd);
         }
@@ -1144,6 +1185,16 @@ impl ReflectionResources {
     /// CORNER's own FrameParams regions (the TRUE view-projection
     /// and eye — the ground draws at its true position).
     ///
+    /// R11, additive: the receiver is OPTIONAL (`None` on a dry
+    /// scene — no receiver role, the re-draw records nothing), and
+    /// an indexed scene issues its receiver draw through the bound
+    /// index buffer (the SAME stream positions — the EQUAL-depth
+    /// property holds through either fetch path: the same
+    /// primitives, the same depths). The receiver is deliberately
+    /// NEVER culled: it is the composite's target (one quad — the
+    /// audit's own small-object note), and a receiver the true
+    /// camera cannot see rasterizes nothing regardless.
+    ///
     /// # Safety
     /// `cmd` must be recording INSIDE the scene pass, after the
     /// corner mesh draws; `slot`'s corner FrameParams region holds
@@ -1156,8 +1207,11 @@ impl ReflectionResources {
         cmd: vk::CommandBuffer,
         slot: usize,
         in_hdr: bool,
-        receiver: Range<u32>,
+        receiver: Option<Range<u32>>,
     ) {
+        let Some(receiver) = receiver else {
+            return;
+        };
         let targets = self
             .targets
             .as_ref()
@@ -1197,14 +1251,31 @@ impl ReflectionResources {
             );
             ctx.device
                 .cmd_bind_vertex_buffers(cmd, 0, &[vertices], &[0]);
+            // R11: an indexed scene's receiver draw fetches through
+            // the bound index buffer (the same stream positions).
+            if let Some((index_buffer, index_type)) = corner.index_binding() {
+                ctx.device
+                    .cmd_bind_index_buffer(cmd, index_buffer, 0, index_type);
+            }
             // CA-15 (F15): the receiver is a validated
             // triangle-list boundary pair (the admission's
-            // GroundRoles check) — the EQUAL-depth re-draw
+            // ground-role check) — the EQUAL-depth re-draw
             // rasterizes exactly the primitives the lit pass drew
-            // over the same vertices, so the depth equality the
+            // over the same stream, so the depth equality the
             // receiver relies on holds.
-            ctx.device
-                .cmd_draw(cmd, receiver.end - receiver.start, 1, receiver.start, 0);
+            if corner.index_binding().is_some() {
+                ctx.device.cmd_draw_indexed(
+                    cmd,
+                    receiver.end - receiver.start,
+                    1,
+                    receiver.start,
+                    0,
+                    0,
+                );
+            } else {
+                ctx.device
+                    .cmd_draw(cmd, receiver.end - receiver.start, 1, receiver.start, 0);
+            }
         }
     }
 

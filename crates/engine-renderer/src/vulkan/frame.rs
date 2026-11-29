@@ -172,6 +172,15 @@ pub(crate) struct FrameState {
     pub timestamps_written: [bool; FRAMES_IN_FLIGHT as usize],
     /// A present reported suboptimal — recreate before the next frame.
     pub needs_recreate: bool,
+    /// R11: the retained culling scratch — one buffer set per
+    /// INDEPENDENT consumer (the camera for the lit/shadowed
+    /// passes, the light for the shadow depth pass, the mirrored
+    /// camera for the wet reflection), cleared and refilled by the
+    /// pure planner each frame the attached scene carries spatial
+    /// groups. The flat default (no groups) never touches it, and
+    /// the steady state never reallocates (the scratch reuse the
+    /// audit's change item names).
+    pub(crate) cull: crate::scene_culling::CullScratch,
     /// T06 (strict audit IV, §4.4): the FIRST-USE tracking — per
     /// swapchain image, whether that image has EVER been presented
     /// or render-submitted (a rendered image ends the frame in
@@ -356,6 +365,11 @@ impl FrameState {
             frame_slot: 0,
             image_index: 0,
             capture: CaptureState::dead(),
+            // R11: the retained culling scratch (one buffer set per
+            // independent consumer — camera, light, mirrored
+            // camera; reused across frames, never reallocated in
+            // the steady state; untouched by the flat default).
+            cull: crate::scene_culling::CullScratch::default(),
         };
         if let Err(error) = state.build(ctx, swapchain_image_count) {
             state.destroy(ctx);
@@ -2096,6 +2110,62 @@ fn record_command_buffer(
     let view_proj = &frame_inputs.view_proj;
     let foreground = frame_inputs.foreground;
 
+    // R11 — the frame's SCENE-VISIBILITY PLANS, computed ONCE per
+    // frame for all three independent consumers (the audit's
+    // "independently for the camera, light and mirrored camera"),
+    // through the retained scratch (the reuse — no steady-state
+    // allocation) and the PURE planner. A scene without spatial
+    // groups (the flat default, every legacy attach) plans NOTHING:
+    // every plan is `None` and every pass draws its landed whole
+    // ranges, byte-identical. The plans borrow the scratch's
+    // buffers; their last use precedes the readback handshake
+    // below, so the later `frames` mutations never overlap the
+    // borrow (the disjoint-field discipline the borrow checker
+    // proves here).
+    let (camera_visibility, light_visibility, mirror_visibility) = match ctx.corner.as_ref() {
+        Some(corner) if !corner.groups().is_empty() => {
+            let groups = corner.groups();
+            let table = corner.stream_table();
+            let camera = Some(crate::scene_culling::plan_visible_ranges(
+                &mut frames.cull.camera,
+                groups,
+                table,
+                &crate::scene_culling::FrustumPlanes::from_view_proj(view_proj),
+            ));
+            // The LIGHT's own frustum — the depth pass's caster
+            // view (the cascade's matrix, INDEPENDENT of the main
+            // camera: an off-camera caster inside the light's view
+            // still contributes — the conservative direction).
+            let light = shadowed.map(|params| {
+                crate::scene_culling::plan_visible_ranges(
+                    &mut frames.cull.light,
+                    groups,
+                    table,
+                    &crate::scene_culling::FrustumPlanes::from_view_proj(&params.light_view_proj),
+                )
+            });
+            // The MIRRORED camera — the wet reflection's own view
+            // (the planar mirror's matrix over the frame camera,
+            // the same pure math `reflection_draw::write_frame`
+            // applies to the uniform).
+            let mirror = wet.map(|camera| {
+                crate::scene_culling::plan_visible_ranges(
+                    &mut frames.cull.mirror,
+                    groups,
+                    table,
+                    &crate::scene_culling::FrustumPlanes::from_view_proj(
+                        &crate::planar::mirrored_view_projection(
+                            &camera.view_proj,
+                            corner.ground_plane_y(),
+                        ),
+                    ),
+                )
+            });
+            (camera, light, mirror)
+        }
+        _ => (None, None, None),
+    };
+
     // Record.
     let command = frames.command_buffers[slot];
     let framebuffer = swapchain.framebuffers[image_index as usize];
@@ -2186,6 +2256,9 @@ fn record_command_buffer(
                 pipes.proxy.as_ref(),
                 ctx.skinned_retained.as_ref(),
                 proxy,
+                // R11: the LIGHT frustum's plan (None on the flat
+                // default — the landed whole-mesh draw).
+                light_visibility.as_ref(),
             );
         }
 
@@ -2215,7 +2288,10 @@ fn record_command_buffer(
                 slot,
                 extent,
                 clear_color,
-                &corner.reflected_ranges(),
+                corner.reflected_roles(),
+                // R11: the MIRRORED camera's plan (None on the flat
+                // default — the landed whole reflected roles).
+                mirror_visibility.as_ref(),
             );
             // THE B14/R5 DEPTH-PAIR WAW: the barrier's depth entry
             // rides exactly the frames whose scene pass is the HDR
@@ -2268,6 +2344,9 @@ fn record_command_buffer(
                 // plan (the HDR variant here — the post chain's scene
                 // pass is the one a wet post frame records through).
                 ground: plan.ground,
+                // R11: the SAME camera plan the main pass's recorder
+                // consumes (one camera, one plan, both variants).
+                visible: camera_visibility.as_ref(),
             };
             // SAFETY: the command buffer is recording past the
             // shadow depth pass; this slot's fence wait passed (the
@@ -2334,6 +2413,9 @@ fn record_command_buffer(
                 proxy,
                 proxy_sets,
                 ground,
+                // R11: the CAMERA's plan (None on the flat default —
+                // the landed whole material ranges).
+                camera_visibility.as_ref(),
             ) {
                 Some(calls) => {
                     outcome.proxy_draw_calls = calls;

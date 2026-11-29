@@ -221,7 +221,7 @@ fn quads_stop_duplicating_their_shared_corners() {
     assert_eq!(total, 66, "eleven quads at six vertices per quad");
     assert_eq!(unique, 44, "four unique vertices per quad suffice");
     assert_eq!(
-        total * 3 / 2,
+        total * 2 / 3,
         unique,
         "the audit's defect shape: one third of the flat stream is duplicated corners"
     );
@@ -341,7 +341,7 @@ fn the_pure_culling_planner_exists() {
          survives — the conservative direction)"
     );
     assert!(
-        model.contains("pub fn plan_visible_ranges("),
+        model.contains("pub fn plan_visible_ranges"),
         "the surviving-range planner exists (pure, differentially testable: culled vs \
          unculled draw lists equal exactly on visible ranges)"
     );

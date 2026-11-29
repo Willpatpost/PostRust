@@ -1,6 +1,7 @@
 //! Static triangle lists grouped by material. Each 32-byte vertex carries
 //! world position, outward unit face normal and planar UVs (one tile per 4 m).
 use crate::lit_scene::SceneBox;
+use crate::scene_description::IndexStream;
 use bytemuck::{Pod, Zeroable};
 use std::ops::Range;
 
@@ -112,4 +113,95 @@ pub fn mesh_from_boxes(
         })
         .collect();
     (vertices, draws)
+}
+
+/// R11: indexes a flat vertex list by WHOLE-VERTEX equality — the
+/// public form of the audit's "preserve imported vertex splits":
+/// only byte-identical vertices merge (position AND normal AND UV
+/// all equal — the duplicated corners `quad()` emits, which share
+/// all three), while a UV-seam or per-face-normal split (the same
+/// position, any differing attribute) stays SEPARATE vertices the
+/// stream references individually. NO WELDING: the vertex buffer's
+/// content is never rewritten, only deduplicated exactly — an
+/// importer hand-authoring its own stream follows the same rule
+/// (the admission is bounds-checking only).
+///
+/// The width follows the unique count (the audit's optional 16/32
+/// bits): `U16` while every reference fits a `u16` (≤ 65 536 unique
+/// vertices), `U32` beyond. The returned stream EXPANDS to exactly
+/// the input list ([`IndexStream::expand_against`] over
+/// `0..stream.len()`) — the indexed-vs-nonindexed differential's
+/// construction, and the proof the two authoring forms draw the
+/// same triangles in the same order.
+///
+/// Pure mechanism, device-free: the caller owns the authoring
+/// decision (a tiny procedural scene may reasonably keep the flat
+/// list — the audit's own note — and the crossover arithmetic in
+/// `crate::scene_culling` records when the indexed form pays).
+pub fn indexed_from_flat(vertices: &[LitVertex]) -> (Vec<LitVertex>, IndexStream) {
+    let mut unique: Vec<LitVertex> = Vec::with_capacity(vertices.len());
+    let mut lookup: std::collections::HashMap<[u8; size_of::<LitVertex>()], u32> =
+        std::collections::HashMap::with_capacity(vertices.len());
+    let mut push_index = |stream: &mut Vec<u32>, vertex: &LitVertex| {
+        let key = bytemuck::bytes_of(vertex)
+            .try_into()
+            .expect("32-byte vertex");
+        let next = unique.len() as u32;
+        let index = *lookup.entry(key).or_insert_with(|| {
+            unique.push(*vertex);
+            next
+        });
+        stream.push(index);
+    };
+    let mut wide: Vec<u32> = Vec::with_capacity(vertices.len());
+    for vertex in vertices {
+        push_index(&mut wide, vertex);
+    }
+    let stream = if unique.len() <= usize::from(u16::MAX) + 1 {
+        IndexStream::U16(wide.into_iter().map(|index| index as u16).collect())
+    } else {
+        IndexStream::U32(wide)
+    };
+    (unique, stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R11: the exact-equality indexer collapses the quad builder's
+    /// duplicated corners — six full vertices per quad become FOUR
+    /// unique references (the audit's defect count, recovered as
+    /// authoring data: 66 flat positions, 44 unique vertices, the
+    /// 66-index u16 stream) — and the width selection takes the
+    /// NARROW form while every reference fits a u16.
+    #[test]
+    fn the_indexer_collapses_quad_corners_to_four() {
+        let boxes = [
+            crate::lit_scene::SceneBox {
+                min: [6.0, 0.0, 6.0],
+                max: [24.0, 18.0, 24.0],
+                material: 1,
+            },
+            crate::lit_scene::SceneBox {
+                min: [-24.0, 0.0, -24.0],
+                max: [-6.0, 9.0, -6.0],
+                material: 2,
+            },
+        ];
+        let (flat, _) = mesh_from_boxes(&boxes, 24.0, 0.0, 3);
+        let (unique, stream) = indexed_from_flat(&flat);
+        assert_eq!(
+            flat.len(),
+            66,
+            "six full vertices per quad (the audit's count)"
+        );
+        assert_eq!(unique.len(), 44, "four unique vertices per quad suffice");
+        assert_eq!(stream.len(), 66, "one reference per flat position");
+        assert!(
+            matches!(stream, IndexStream::U16(_)),
+            "the narrow width while every reference fits a u16"
+        );
+        assert_eq!(stream.byte_len(), 132, "two bytes per u16 index");
+    }
 }

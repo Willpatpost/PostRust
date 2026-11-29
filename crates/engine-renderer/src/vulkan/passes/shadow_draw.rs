@@ -761,12 +761,22 @@ impl ShadowResources {
     }
 
     /// Records the depth-only shadow pass for this slot: clear to
-    /// 1.0, draw the whole corner mesh once through the light
-    /// matrix, then the populated proxy casts (npc skins, vehicle
-    /// plain) through the shadow map. Must run BEFORE the main pass
-    /// in the same command buffer (the pass's final subpass
-    /// dependency orders the map's writes before the main pass's
-    /// fragment reads).
+    /// 1.0, draw the corner mesh once through the light matrix,
+    /// then the populated proxy casts (npc skins, vehicle plain)
+    /// through the shadow map. Must run BEFORE the main pass in the
+    /// same command buffer (the pass's final subpass dependency
+    /// orders the map's writes before the main pass's fragment
+    /// reads).
+    ///
+    /// R11 — the surviving-range and indexed forms, both ADDITIVE:
+    /// `visible` is the LIGHT frustum's culling plan (computed
+    /// INDEPENDENTLY of the camera's — an off-camera caster inside
+    /// the light's view still contributes, the audit's conservative
+    /// direction); `None` — the flat default, every scene without
+    /// spatial groups — issues the LANDED single whole-stream draw,
+    /// byte-identical. A plan draws the merged surviving spans (one
+    /// draw per span). An indexed scene binds its index buffer and
+    /// issues `cmd_draw_indexed` (whole-stream or per-span).
     ///
     /// # Safety
     /// `cmd` must be recording (pre-main-pass); `slot`'s map is
@@ -785,17 +795,18 @@ impl ShadowResources {
         proxy: Option<&proxy_draw::ProxyResources>,
         retained: Option<&skinned_draw::SkinnedRetained>,
         upload: Option<&proxy_draw::ProxyFrameUpload<'_>>,
+        visible: Option<&crate::scene_culling::SurvivingRanges<'_>>,
     ) {
-        // The whole attached mesh, one draw: the count is the TYPED
-        // admission's whole-mesh fact (CA-14/CA-15 — the retained
-        // DrawTable's `whole_mesh_vertex_count`, a validated
-        // triangle-list boundary, not a re-derivation from the raw
-        // table): the ranges are contiguous, covering, and
+        // The whole attached stream, one draw on the flat default:
+        // the count is the TYPED admission's whole-stream fact
+        // (CA-14/CA-15 — the retained stream table's covering end, a
+        // validated triangle-list boundary in the live stream's
+        // space): the ranges are contiguous, covering, and
         // triangle-aligned, so `[0, count)` assembles exactly the
         // primitive set the lit pass's per-material ranges
         // assemble.
         let (vertices, _) = corner.mesh();
-        let total = corner.whole_mesh_vertex_count();
+        let total = corner.draw_stream_len();
         let clear = [vk::ClearValue {
             depth_stencil: vk::ClearDepthStencilValue {
                 depth: 1.0,
@@ -844,7 +855,44 @@ impl ShadowResources {
             ctx.device.cmd_set_scissor(cmd, 0, &[render_area]);
             ctx.device
                 .cmd_bind_vertex_buffers(cmd, 0, &[vertices], &[0]);
-            ctx.device.cmd_draw(cmd, total, 1, 0, 0);
+            // R11: an indexed scene fetches through its index buffer
+            // (the whole stream or the surviving spans — the same
+            // TRIANGLE_LIST input assembly, the same primitive set).
+            if let Some((index_buffer, index_type)) = corner.index_binding() {
+                ctx.device
+                    .cmd_bind_index_buffer(cmd, index_buffer, 0, index_type);
+            }
+            match visible {
+                // The flat default: the LANDED single whole-stream
+                // draw, byte-identical (an indexed scene's
+                // whole-stream `cmd_draw_indexed` — the same span,
+                // the same count, through the fetch path).
+                None => match corner.index_binding() {
+                    Some(_) => {
+                        ctx.device.cmd_draw_indexed(cmd, total, 1, 0, 0, 0);
+                    }
+                    None => {
+                        ctx.device.cmd_draw(cmd, total, 1, 0, 0);
+                    }
+                },
+                // The light frustum's surviving spans: one draw per
+                // merged span (the conservative plan — off-camera
+                // casters inside the light's view survive it).
+                Some(plan) => {
+                    for range in plan.merged {
+                        let count = range.end - range.start;
+                        if count == 0 {
+                            continue;
+                        }
+                        if corner.index_binding().is_some() {
+                            ctx.device
+                                .cmd_draw_indexed(cmd, count, 1, range.start, 0, 0);
+                        } else {
+                            ctx.device.cmd_draw(cmd, count, 1, range.start, 0);
+                        }
+                    }
+                }
+            }
 
             // The proxy casts (npc skins, vehicle plain) if the
             // shadowed-populated path is active.

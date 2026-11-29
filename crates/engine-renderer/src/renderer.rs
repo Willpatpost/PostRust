@@ -13,7 +13,7 @@ use crate::config::{
 };
 use crate::overlay::{AtlasText, OverlayVertex};
 use crate::scene::SceneVertex;
-use crate::scene_description::{SceneDescription, SceneHandle};
+use crate::scene_description::{SceneDescription, SceneHandle, SceneProgram};
 use crate::submission::{
     FrameInputs, FrameSubmission, PopulationGenerations, SubmissionPolicy, adapt_frame,
 };
@@ -659,11 +659,16 @@ struct AttachedScene {
 /// deferred one).
 fn attach_description(
     ctx: &mut VulkanContext,
-    description: SceneDescription,
+    program: SceneProgram,
 ) -> Result<(AttachedScene, Option<vulkan::UploadTicketAggregate>), RendererError> {
-    description.validate()?;
-    let material_count = description.materials.len() as u32;
-    let ticket = ctx.attach_scene_resources(&description)?;
+    // R11: the generalized admission — the whole program contract
+    // (the legacy checks the description path ran, PLUS the
+    // indexed-extension contracts when the program carries them).
+    // The distilled form is re-derived idempotently inside the
+    // resource build (the landed double-validation precedent).
+    program.admit()?;
+    let material_count = program.materials.len() as u32;
+    let ticket = ctx.attach_scene_resources(&program)?;
     Ok((
         AttachedScene {
             handle: SceneHandle { material_count },
@@ -1017,7 +1022,31 @@ impl Renderer {
     /// every corner gate attach their own description through this
     /// call, and the second scene (engine-slice's garage) proves the
     /// fresh-renderer boundary.
+    ///
+    /// R11: the COMPATIBILITY entry — the legacy description cannot
+    /// express an index stream or spatial groups, so this call
+    /// lifts it into the generalized program
+    /// ([`SceneDescription::into_program`], the additive default:
+    /// no indices, no groups) and runs the ONE attach transaction
+    /// every authoring tier shares. Indexed/culled scenes attach
+    /// through [`Self::attach_program`].
     pub fn attach_scene(&mut self, scene: SceneDescription) -> Result<SceneHandle, RendererError> {
+        self.attach_program(scene.into_program())
+    }
+
+    /// R11 (the rendering audit's "a large authored world cannot use
+    /// the renderer's existing demo-only indexed draw through this
+    /// scene interface"): the GENERALIZED attach entry — the
+    /// authored program with the OPTIONAL indexed-geometry extension
+    /// (the 16/32-bit index stream, the index draw table, the
+    /// primitives' local bounds, and the spatial groups the
+    /// conservative CPU culling consumes; `indexed: None` is exactly
+    /// the legacy shape). The SAME transaction as
+    /// [`Self::attach_scene`]: the quarantine reconciliation, the
+    /// replacement gate, the ledger generation, the staged resource
+    /// build, the drain-before-publish ordering, and the retirement
+    /// — one attach path, two authoring tiers.
+    pub fn attach_program(&mut self, program: SceneProgram) -> Result<SceneHandle, RendererError> {
         // CA-13 (F13/A14) + T06: the lifecycle entry gate — attach is
         // a device-touching entry (uploads, pipeline creation); a
         // latched loss or a poison refuses without touching the
@@ -1118,7 +1147,7 @@ impl Renderer {
         // replacement's abort arm additionally RESTORES the held-out
         // old scene (the ledger's abandon: the failed number burns,
         // the live generation never displaced).
-        let (attached, tickets) = match attach_description(&mut self.ctx, scene) {
+        let (attached, tickets) = match attach_description(&mut self.ctx, program) {
             Ok(attached) => attached,
             Err(error) => {
                 self.abort_replacement(old_scene, generation);

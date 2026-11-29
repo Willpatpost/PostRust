@@ -1,16 +1,25 @@
 //! Device-lifetime scene resources (P4 S2: generalized from the
 //! corner constants to the ATTACHED
-//! [`SceneDescription`](crate::scene_description::SceneDescription)
-//! — the design's "the existing CornerResources machinery
-//! generalized"). Mesh, material blocks and descriptors survive
-//! pipeline replacement; only the fenced frame slot is writable.
-//! The name keeps its history (the corner was the first — and so
-//! far only — attached scene); the CONTENT is caller data now.
+//! [`SceneProgram`](crate::scene_description::SceneProgram) — the
+//! design's "the existing CornerResources machinery generalized";
+//! R11 keeps the ONE build path for both authoring tiers, the
+//! legacy description bridging in through
+//! [`SceneDescription::into_program`](crate::scene_description::SceneDescription::into_program)).
+//! Mesh, material blocks and descriptors survive pipeline
+//! replacement; only the fenced frame slot is writable. The name
+//! keeps its history (the corner was the first — and so far only —
+//! attached scene); the CONTENT is caller data now. R11 adds the
+//! OPTIONAL index buffer (uploaded through the same staging
+//! transaction), the LIVE draw stream's per-material table, and the
+//! retained spatial groups the frame flow's conservative CPU
+//! culling consumes — every one of them EMPTY/`None` on the landed
+//! nonindexed shape, so every existing attach is byte-identical.
 use super::descriptors::create_sets_sized;
 use super::staging::{
-    FlushDisposition, FlushMode, STAGING_CHUNK_BUDGET_BYTES, UploadTicketAggregate,
+    FlushDisposition, FlushMode, STAGING_CHUNK_BUDGET_BYTES, STAGING_REGION_ALIGN,
+    UploadTicketAggregate,
 };
-use super::textures::{TextureRole, plan_texture_upload, texel_bytes};
+use super::textures::{TextureUploadPlan, plan_texture_upload, texel_bytes};
 use super::{
     RendererError, SamplerPool, Texture, VulkanContext, create_device_local_buffer_pair,
     create_device_local_buffer_staged, create_device_local_buffer_with_data, create_mapped_buffer,
@@ -21,7 +30,7 @@ use crate::lit_scene::{LightParams, Material};
 use crate::resource_growth::{
     UploadItem, attach_needs_chunks, attach_staging_total, plan_upload_chunks,
 };
-use crate::scene_description::{DrawTable, GroundRoles, SceneDescription};
+use crate::scene_description::{GroundPlan, GroundRole, PrimitiveGroup, SceneProgram};
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
 use std::mem::offset_of;
@@ -80,12 +89,14 @@ impl FrameParams {
     }
 }
 
-/// R10: one chunk-plan item's destination — the mesh (item 0) or
-/// the texture at the table index (the pure plan's `slice.item`
-/// indexes the item list this enum zips).
+/// R10: one chunk-plan item's destination — the mesh (item 0), the
+/// R11 index buffer (item 1, an indexed scene only), or the texture
+/// at the table index (the pure plan's `slice.item` indexes the
+/// item list this enum zips).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChunkTarget {
     Mesh,
+    Indices,
     Texture(usize),
 }
 
@@ -106,23 +117,40 @@ pub(crate) struct CornerResources {
     stride: u32,
     vertices: vk::Buffer,
     vertex_memory: vk::DeviceMemory,
-    /// The attached mesh's per-material draw table (CA-14/CA-15's
-    /// typed admission — [`SceneMesh::admit_draws`]'s retained
-    /// [`DrawTable`]: one range per material, contiguous, covering,
-    /// non-inverted, and TRIANGLE-ALIGNED at every boundary, so the
-    /// lit loop's per-range draws and the depth pass's whole-mesh
-    /// draw assemble the same primitive set).
-    draws: DrawTable,
+    /// R11: the OPTIONAL index buffer — the uploaded
+    /// [`crate::scene_description::IndexStream`] with its Vulkan
+    /// index type (`None` on the landed nonindexed shape; the lit,
+    /// depth and reflection draws bind it and issue
+    /// `cmd_draw_indexed` when present).
+    indices: Option<(vk::Buffer, vk::DeviceMemory, vk::IndexType)>,
+    /// R11: the LIVE draw stream's per-material table — the vertex
+    /// ranges on the landed nonindexed shape (IDENTICAL to
+    /// `draws.ranges()`, the additive byte-identity) and the INDEX
+    /// ranges on an indexed scene (the admitted primitives'
+    /// [`crate::scene_description::AdmittedPrimitive::indices`]).
+    /// Every stream-space consumer — the culling planner's material
+    /// table, the reflection's material resolution, the ground
+    /// roles — reads THIS table.
+    stream_table: Vec<Range<u32>>,
+    /// R11: the flat default's lit pairs — `(material, whole stream
+    /// range)` in material order, the EXACT list the unculled lit
+    /// loop draws (the no-plan arm of [`Self::draw`]; one pair per
+    /// material, byte-identical to the landed loop's
+    /// sets-zip-ranges sequence).
+    default_lit: Vec<(u32, Range<u32>)>,
+    /// R11: the admitted SPATIAL GROUPS (the conservative CPU
+    /// culling's granularity; EMPTY on the flat default — the frame
+    /// flow plans nothing and every draw is whole).
+    groups: Vec<PrimitiveGroup>,
     /// The attached material table (kept for the downstream
     /// pass-family builders — the shadow/reflection material tails
     /// and the albedo-index mapping — and the table-length checks
     /// that used to read `lit_scene::materials()` directly).
     materials: Vec<Material>,
-    /// The attached wet ground roles (the receiver and reflected
-    /// ranges the recorder and reflection state consume — the
-    /// values `receiver_range()`/`reflected_ranges()` used to
-    /// derive from the draw table).
-    ground: GroundRoles,
+    /// The attached wet ground plan (R4's generalized form — `None`
+    /// on a DRY scene: no receiver, no reflected roles, the redraws
+    /// draw nothing; the legacy bridge always lifts a plan).
+    ground: Option<GroundPlan>,
 }
 
 impl CornerResources {
@@ -142,10 +170,10 @@ impl CornerResources {
     /// after every chunk succeeded).
     pub fn new(
         ctx: &VulkanContext,
-        description: &SceneDescription,
+        program: &SceneProgram,
     ) -> Result<(Self, Option<UploadTicketAggregate>), RendererError> {
         let mut state = Self::default();
-        let ticket = match state.build(ctx, description) {
+        let ticket = match state.build(ctx, program) {
             Ok(ticket) => ticket,
             Err(e) => {
                 state.destroy(ctx);
@@ -158,18 +186,42 @@ impl CornerResources {
     fn build(
         &mut self,
         ctx: &VulkanContext,
-        description: &SceneDescription,
+        program: &SceneProgram,
     ) -> Result<Option<UploadTicketAggregate>, RendererError> {
-        let materials = &description.materials;
+        let materials = &program.materials;
         self.materials = materials.clone();
         // CA-14/CA-15: the TYPED admission — the same whole
-        // validation `SceneDescription::validate` performed at
-        // attach (idempotent, pure, attach-time-cheap), producing
-        // the retained DrawTable. The description is pre-validated
-        // by the attach path, so this cannot refuse; running it
-        // here keeps the RETAINED table typed by construction.
-        self.draws = description.mesh.admit_draws(materials.len())?;
-        self.ground = description.ground.clone();
+        // validation `SceneProgram::admit` performed at attach
+        // (idempotent, pure, attach-time-cheap), producing the
+        // retained DrawTable. The program is pre-admitted by the
+        // attach path, so this cannot refuse; running it here keeps
+        // the RETAINED table typed by construction. R11: the whole
+        // ADMITTED form is re-derived the same way — the vertex
+        // table, the OPTIONAL index stream and its table, the
+        // primitives' local bounds, the spatial groups, and the
+        // generalized ground plan (the double-validation the landed
+        // build already practiced, extended to the program's whole
+        // contract).
+        let admitted = program.admit()?;
+        // R11: the stream's Vulkan index type (None on the flat
+        // default — no buffer, no type).
+        let index_type = admitted.indices.as_ref().map(|stream| match stream {
+            crate::scene_description::IndexStream::U16(_) => vk::IndexType::UINT16,
+            crate::scene_description::IndexStream::U32(_) => vk::IndexType::UINT32,
+        });
+        self.stream_table = admitted
+            .primitives
+            .iter()
+            .map(|primitive| primitive.draw_range().clone())
+            .collect();
+        self.default_lit = self
+            .stream_table
+            .iter()
+            .enumerate()
+            .map(|(material, range)| (material as u32, range.clone()))
+            .collect();
+        self.groups = admitted.groups.clone();
+        self.ground = admitted.ground.clone();
         // P5 R3 (A20, design §4.3): the attach's whole staging phase —
         // the mesh VBO and EVERY albedo texture — rides ONE pool
         // batch (one submit, one fence). The flush is DEFERRED and
@@ -218,42 +270,46 @@ impl CornerResources {
         // CA-14 (Q06): the TYPED extent — the upload consumes the
         // same shape the admission matched the bytes against (the
         // description's `albedo_extent`, single-sourced from the
-        // generator's constants through `TextureExtent`).
-        let extent = description.albedo_extent();
-        // G5 (audit R2, D-G5-1): the color/sampling contract's plan for
-        // the ATTACHED set — semantics, format, mip depth and sampler
-        // policy decided per texture BEFORE the upload. The
-        // description carries no per-texture roles yet (G4's scene
-        // work is the carrier), so the whole set enters through the
-        // grandfathered procedural role: LINEAR data, UNORM format,
-        // single level, nearest — exactly the pre-G5 device behavior,
-        // every capture/digest pin preserved. A role-bearing
-        // description (G4) swaps this constant for per-texture data
-        // and gains the sRGB decode and offline chains through the
-        // same planner.
-        let upload_plan = plan_texture_upload(
-            TextureRole::ProceduralSceneAlbedo,
-            (extent.width, extent.height),
-        );
-        let mesh_bytes = bytemuck::cast_slice(&description.mesh.vertices);
-        let texture_lens: Vec<u64> = description
-            .textures
+        // generator's constants through `TextureExtent`). R11: the
+        // generalized tier's PER-ASSET form — every asset's plan
+        // derives from its OWN role and extent
+        // ([`plan_texture_upload`]); the legacy bridge's
+        // grandfathered set (every asset PROC_ALBEDO, single level)
+        // produces the IDENTICAL plans and bytes the uniform form
+        // issued, so every existing attach's staging demand, chunk
+        // plan and recorded copies are byte-identical.
+        let upload_plans: Vec<TextureUploadPlan> = program
             .textures
             .iter()
-            .map(|bytes| bytes.len() as u64)
+            .map(|asset| plan_texture_upload(asset.role, (asset.extent.width, asset.extent.height)))
+            .collect();
+        let mesh_bytes = bytemuck::cast_slice(&program.mesh.vertices);
+        // R11: the index stream's bytes (None on the flat default —
+        // zero demand, the additive byte-identity).
+        let index_bytes: &[u8] = admitted
+            .indices
+            .as_ref()
+            .map_or(&[][..], |stream| stream.bytes());
+        let texture_lens: Vec<u64> = program
+            .textures
+            .iter()
+            .map(|asset| asset.bytes.len() as u64)
             .collect();
         let mut staging_batch = ctx.begin_staging_batch()?;
-        // The POOLED demand: the mesh plus every texture the plan
-        // stages through the pool — a chain-bearing plan (the G5
-        // world-material role) rides `upload_mip_chain`'s OWN
-        // submit instead, so its bytes never touch the joint cap
-        // (and never enter the reserve).
-        let pooled_texture_lens: &[u64] = if upload_plan.mip_levels > 1 {
-            &[]
-        } else {
-            &texture_lens
-        };
-        let pooled_total = attach_staging_total(mesh_bytes.len() as u64, pooled_texture_lens);
+        // The POOLED demand: the mesh, the R11 index buffer, and
+        // every texture the plan stages through the pool — a
+        // chain-bearing plan (the G5 world-material role) rides
+        // `upload_mip_chain`'s OWN submit instead, so its bytes
+        // never touch the joint cap (and never enter the reserve).
+        let pooled_texture_lens: Vec<u64> = program
+            .textures
+            .iter()
+            .zip(&upload_plans)
+            .filter(|(_, plan)| plan.mip_levels <= 1)
+            .map(|(asset, _)| asset.bytes.len() as u64)
+            .collect();
+        let pooled_total = attach_staging_total(mesh_bytes.len() as u64, &pooled_texture_lens)
+            + (index_bytes.len() as u64).next_multiple_of(STAGING_REGION_ALIGN);
         let chunked = staging_batch.is_some() && attach_needs_chunks(pooled_total);
         let mut aggregate = UploadTicketAggregate::default();
         if chunked {
@@ -267,39 +323,47 @@ impl CornerResources {
             // joint cap nor ride the chunk plan. The single-level
             // textures are the plan's items, in texture order.
             let mut staged: Vec<Option<Texture>> = (0..texture_lens.len()).map(|_| None).collect();
-            let extent_2d = vk::Extent2D {
-                width: extent.width,
-                height: extent.height,
-            };
-            let row_bytes = extent.width as u64 * texel_bytes(upload_plan.format)?;
-            let mut items: Vec<UploadItem> = Vec::with_capacity(texture_lens.len() + 1);
-            let mut targets: Vec<ChunkTarget> = Vec::with_capacity(texture_lens.len() + 1);
+            let mut items: Vec<UploadItem> = Vec::with_capacity(texture_lens.len() + 2);
+            let mut targets: Vec<ChunkTarget> = Vec::with_capacity(texture_lens.len() + 2);
             // The mesh first (the monolithic path's own order).
             items.push(UploadItem {
                 bytes: mesh_bytes.len() as u64,
                 grain: 1,
             });
             targets.push(ChunkTarget::Mesh);
-            for (index, bytes) in texture_lens.iter().enumerate() {
-                if upload_plan.mip_levels > 1 {
+            // R11: the index buffer second (an indexed scene's
+            // whole-stream draw fetches through it; a buffer's grain
+            // is 1 — any byte boundary).
+            if !index_bytes.is_empty() {
+                items.push(UploadItem {
+                    bytes: index_bytes.len() as u64,
+                    grain: 1,
+                });
+                targets.push(ChunkTarget::Indices);
+            }
+            for (index, (asset, plan)) in program.textures.iter().zip(&upload_plans).enumerate() {
+                if plan.mip_levels > 1 {
                     // The chain form rides its own submit (pool-free).
                     let chain = super::textures::generate_mip_chain(
-                        upload_plan.semantics,
-                        extent_2d,
-                        &description.textures.textures[index],
+                        plan.semantics,
+                        vk::Extent2D {
+                            width: asset.extent.width,
+                            height: asset.extent.height,
+                        },
+                        &asset.bytes,
                     );
-                    staged[index] =
-                        Some(Texture::upload_mip_chain(ctx, upload_plan.format, &chain)?);
+                    staged[index] = Some(Texture::upload_mip_chain(ctx, plan.format, &chain)?);
                     continue;
                 }
                 items.push(UploadItem {
-                    bytes: *bytes,
-                    grain: row_bytes.max(1),
+                    bytes: asset.bytes.len() as u64,
+                    grain: (asset.extent.width as u64 * texel_bytes(plan.format)?).max(1),
                 });
                 targets.push(ChunkTarget::Texture(index));
             }
             let chunk_plan = plan_upload_chunks(&items, STAGING_CHUNK_BUDGET_BYTES);
             let mut mesh_created = false;
+
             for chunk in &chunk_plan.chunks {
                 let mut batch = ctx.begin_staging_batch()?.ok_or_else(|| {
                     RendererError::Vulkan(
@@ -315,6 +379,7 @@ impl CornerResources {
                 // The destinations created beside THIS chunk (the
                 // SubmittedUnwaited arm's quarantine-detach list).
                 let mut chunk_mesh = false;
+                let mut chunk_indices = false;
                 let mut chunk_textures: Vec<usize> = Vec::new();
                 for slice in &chunk.slices {
                     let target = targets[slice.item];
@@ -361,14 +426,63 @@ impl CornerResources {
                             // CA-01 fault knob: the vertex pair exists.
                             ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
                         }
+                        ChunkTarget::Indices => {
+                            // R11: the index buffer — the mesh pair's
+                            // own shape with INDEX_BUFFER usage (the
+                            // lit/depth/reflection draws fetch through
+                            // it on an indexed scene). The FIRST slice
+                            // creates the pair at the stream's FULL
+                            // size; later chunks only register and copy
+                            // into their own offsets (the stuck-chunk
+                            // quarantine's ownership, the mesh's own
+                            // discipline).
+                            let (buffer, memory) = match self.indices {
+                                Some((buffer, memory, _)) => (buffer, memory),
+                                None => {
+                                    let created = create_device_local_buffer_pair(
+                                        batch.ctx(),
+                                        vk::BufferUsageFlags::INDEX_BUFFER,
+                                        index_bytes.len() as vk::DeviceSize,
+                                    )?;
+                                    let index_type =
+                                        index_type.expect("the staged stream implies the type");
+                                    self.indices = Some((created.0, created.1, index_type));
+
+                                    chunk_indices = true;
+                                    created
+                                }
+                            };
+                            batch.register_destination(
+                                super::staging::StagingDestination::Buffer { buffer, memory },
+                            );
+                            let region = batch.stage(&index_bytes[start..end])?;
+                            batch.record_buffer_copy(
+                                buffer,
+                                slice.byte_range.start as vk::DeviceSize,
+                                region,
+                            );
+                            // CA-01 fault knob: the scene's vertex-data
+                            // site (the index buffer is the mesh's own
+                            // lifecycle class — created beside it,
+                            // released beside it).
+                            ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
+                        }
                         ChunkTarget::Texture(index) => {
+                            let asset = &program.textures[index];
+                            let plan = &upload_plans[index];
+                            let extent_2d = vk::Extent2D {
+                                width: asset.extent.width,
+                                height: asset.extent.height,
+                            };
+                            let row_bytes =
+                                (asset.extent.width as u64 * texel_bytes(plan.format)?).max(1);
                             if staged[index].is_none() {
                                 // The image WHOLE (the tiles copy into
                                 // their own row offsets); the packing
                                 // check re-runs inside.
                                 staged[index] = Some(Texture::create_pooled_image(
                                     ctx,
-                                    upload_plan.format,
+                                    plan.format,
                                     extent_2d,
                                     texture_lens[index],
                                 )?);
@@ -398,15 +512,14 @@ impl CornerResources {
                             // (the slice's grain is the row bytes).
                             let row_start = (slice.byte_range.start / row_bytes) as u32;
                             let rows = ((end - start) as u64 / row_bytes) as u32;
-                            let region =
-                                batch.stage(&description.textures.textures[index][start..end])?;
+                            let region = batch.stage(&asset.bytes[start..end])?;
                             let first = slice.byte_range.start == 0;
                             let last = slice.byte_range.end == texture_lens[index];
                             batch.record_tiled_texture_copy(super::staging::TiledTextureCopySpec {
                                 image: texture.image,
                                 extent: vk::Extent3D {
-                                    width: extent.width,
-                                    height: extent.height,
+                                    width: asset.extent.width,
+                                    height: asset.extent.height,
                                     depth: 1,
                                 },
                                 row_start,
@@ -436,6 +549,9 @@ impl CornerResources {
                         if chunk_mesh {
                             self.vertices = vk::Buffer::null();
                             self.vertex_memory = vk::DeviceMemory::null();
+                        }
+                        if chunk_indices {
+                            self.indices = None;
                         }
                         for index in chunk_textures {
                             staged[index] = None;
@@ -475,48 +591,56 @@ impl CornerResources {
             // here fires with it created, exercising this build's own
             // partial-failure release below.
             ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
-            for bytes in &description.textures.textures {
+            // R11: the index buffer rides the SAME batch, directly
+            // after the mesh (an indexed scene's whole-stream draws
+            // fetch through it; `None` on the flat default stages
+            // nothing — the additive byte-identity).
+            if !index_bytes.is_empty() {
+                let (buffer, memory) = match &mut staging_batch {
+                    Some(batch) => create_device_local_buffer_staged(
+                        batch,
+                        vk::BufferUsageFlags::INDEX_BUFFER,
+                        index_bytes,
+                    ),
+                    None => create_device_local_buffer_with_data(
+                        ctx,
+                        vk::BufferUsageFlags::INDEX_BUFFER,
+                        index_bytes,
+                    ),
+                }?;
+                let index_type = index_type.expect("the staged stream implies the type");
+                self.indices = Some((buffer, memory, index_type));
+                // CA-01 fault knob: the scene's vertex-data site (the
+                // index pair exists beside the mesh pair).
+                ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
+            }
+            for (asset, plan) in program.textures.iter().zip(&upload_plans) {
                 // G5: the plan's DEPTH selects the upload form — a
                 // single-level plan (the grandfathered procedural role,
                 // pixel art, the glyph atlas) rides the existing pooled
                 // single-level path byte-identically; a chain-bearing
-                // plan (a world-material role, once descriptions carry
-                // roles) generates its OFFLINE chain under the plan's
-                // semantics and uploads it through the mip-chain form.
-                // The staged batch stays open either way (the chain
-                // form's own submit is independent of it — see
-                // upload_mip_chain's doc).
-                let texture = if upload_plan.mip_levels > 1 {
+                // plan (a world-material role) generates its OFFLINE
+                // chain under the plan's semantics and uploads it
+                // through the mip-chain form. The staged batch stays
+                // open either way (the chain form's own submit is
+                // independent of it — see upload_mip_chain's doc).
+                let extent_2d = vk::Extent2D {
+                    width: asset.extent.width,
+                    height: asset.extent.height,
+                };
+                let texture = if plan.mip_levels > 1 {
                     let chain = super::textures::generate_mip_chain(
-                        upload_plan.semantics,
-                        vk::Extent2D {
-                            width: extent.width,
-                            height: extent.height,
-                        },
-                        bytes,
+                        plan.semantics,
+                        extent_2d,
+                        &asset.bytes,
                     );
-                    Texture::upload_mip_chain(ctx, upload_plan.format, &chain)?
+                    Texture::upload_mip_chain(ctx, plan.format, &chain)?
                 } else {
                     match &mut staging_batch {
-                        Some(batch) => Texture::upload_in(
-                            batch,
-                            ctx,
-                            upload_plan.format,
-                            vk::Extent2D {
-                                width: extent.width,
-                                height: extent.height,
-                            },
-                            bytes,
-                        ),
-                        None => Texture::upload(
-                            ctx,
-                            upload_plan.format,
-                            vk::Extent2D {
-                                width: extent.width,
-                                height: extent.height,
-                            },
-                            bytes,
-                        ),
+                        Some(batch) => {
+                            Texture::upload_in(batch, ctx, plan.format, extent_2d, &asset.bytes)
+                        }
+                        None => Texture::upload(ctx, plan.format, extent_2d, &asset.bytes),
                     }?
                 };
                 self.textures.push(texture);
@@ -532,8 +656,17 @@ impl CornerResources {
         // grandfathered role serves the nearest REPEAT sampler exactly
         // as before; a trilinear world-material role creates its
         // sampler here, lazily (the census counts it only when a role
-        // needs it).
-        let scene_sampler = self.sampler.ensure_for(ctx, upload_plan.filtering)?;
+        // needs it). R11: the policy is the FIRST asset's plan (the
+        // attach's own sampler policy — the legacy uniform set's
+        // single plan, the identical value).
+        let scene_sampler = self.sampler.ensure_for(
+            ctx,
+            upload_plans
+                .first()
+                .map_or(crate::textures::AssetSamplerPolicy::Nearest, |plan| {
+                    plan.filtering
+                }),
+        )?;
 
         // SAFETY: query the same live device that owns the mapped UBO.
         let limits = unsafe {
@@ -686,6 +819,20 @@ impl CornerResources {
     /// shadow state's per-slot sets for the shadowed path) and
     /// `frame_offset` the FrameParams dynamic offset matching those
     /// sets' uniform buffer.
+    ///
+    /// R11 — the surviving-range and indexed forms, both ADDITIVE:
+    /// `visible` is the frame's CAMERA culling plan (the material-
+    /// sorted surviving ranges); `None` — the flat default, every
+    /// scene without spatial groups — draws the retained
+    /// `default_lit` pairs, the EXACT one-bind-one-draw-per-material
+    /// sequence the landed loop recorded (byte-identical command
+    /// stream). A plan draws only the surviving subranges (one bind
+    /// and draw per `(material, range)` pair, the same call shape).
+    /// An indexed scene binds its index buffer once and issues
+    /// `cmd_draw_indexed` per range (the pipelines' TRIANGLE_LIST
+    /// input assembly is index-agnostic — the same primitive set
+    /// through either fetch path).
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         ctx: &VulkanContext,
@@ -693,18 +840,34 @@ impl CornerResources {
         layout: vk::PipelineLayout,
         sets: &[vk::DescriptorSet],
         frame_offset: u32,
+        visible: Option<&crate::scene_culling::SurvivingRanges<'_>>,
     ) {
-        // SAFETY: the bound vertex buffer is the attached mesh's own;
-        // all draws refer to complete triangle ranges in it (the
-        // typed admission's contracts: one range per material,
-        // contiguous, covering, and TRIANGLE-ALIGNED at every
-        // boundary — CA-15). The
-        // sets' frame regions were written after the slot's fence
-        // wait (the caller's write, the coherent-buffer discipline).
+        // SAFETY: the bound vertex buffer is the attached mesh's own
+        // (and the index buffer, when the scene carries one, is the
+        // admitted stream's own — every index validated in-bounds at
+        // admission); all draws refer to complete triangle ranges in
+        // the live stream (the typed admission's contracts: one
+        // range per material, contiguous, covering, and
+        // TRIANGLE-ALIGNED at every boundary — CA-15 — preserved
+        // through the culling planner's whole-span intersections).
+        // The sets' frame regions were written after the slot's
+        // fence wait (the caller's write, the coherent-buffer
+        // discipline).
         unsafe {
             ctx.device
                 .cmd_bind_vertex_buffers(cmd, 0, &[self.vertices], &[0]);
-            for (set, range) in sets.iter().zip(self.draws.ranges()) {
+            if let Some(index_type) = self.index_type() {
+                let (buffer, _) = self.index_binding().expect("the type implies the pair");
+                ctx.device.cmd_bind_index_buffer(cmd, buffer, 0, index_type);
+            }
+            let lit: &[(u32, Range<u32>)] = match visible {
+                Some(plan) => plan.lit,
+                None => &self.default_lit,
+            };
+            for &(material, ref range) in lit {
+                let Some(set) = sets.get(material as usize) else {
+                    continue;
+                };
                 ctx.device.cmd_bind_descriptor_sets(
                     cmd,
                     vk::PipelineBindPoint::GRAPHICS,
@@ -713,8 +876,13 @@ impl CornerResources {
                     &[*set],
                     &[frame_offset],
                 );
-                ctx.device
-                    .cmd_draw(cmd, range.end - range.start, 1, range.start, 0);
+                if self.index_type().is_some() {
+                    ctx.device
+                        .cmd_draw_indexed(cmd, range.end - range.start, 1, range.start, 0, 0);
+                } else {
+                    ctx.device
+                        .cmd_draw(cmd, range.end - range.start, 1, range.start, 0);
+                }
             }
         }
     }
@@ -792,57 +960,85 @@ impl CornerResources {
         self.uniforms
     }
 
-    /// The attached mesh's vertex buffer and its material-grouped
-    /// draw ranges (the typed admission's per-material view — the
-    /// shadow state's depth-only pass and the reflection's redraws
-    /// draw through them).
+    /// The attached mesh's vertex buffer and the LIVE draw stream's
+    /// per-material ranges (the typed admission's stream-space view
+    /// — the vertex ranges on the flat default, VERBATIM the landed
+    /// fact; the INDEX ranges on an indexed scene). The shadow
+    /// state's depth-only pass, the reflection's receiver/redraws
+    /// and the mirror pass's material resolution draw through them.
     pub(crate) fn mesh(&self) -> (vk::Buffer, &[Range<u32>]) {
-        (self.vertices, self.draws.ranges())
+        (self.vertices, &self.stream_table)
     }
 
-    /// CA-15 (F15): the whole-mesh vertex count as a TYPED
-    /// admission fact — the shadow depth pass's whole-buffer draw
-    /// (`[0, count)`) reads this instead of re-deriving it from the
-    /// raw table. The admission guarantees the count is a
-    /// triangle-list boundary (a multiple of
-    /// [`crate::scene_description::VERTICES_PER_TRIANGLE`]), so the
-    /// single whole-mesh draw assembles exactly the primitive set
-    /// the lit pass's per-material ranges assemble.
-    pub(crate) fn whole_mesh_vertex_count(&self) -> u32 {
-        self.draws.whole_mesh_vertex_count()
+    /// R11: the optional index binding — the uploaded stream's
+    /// buffer and its Vulkan index type (U16/U32), `None` on the
+    /// landed nonindexed shape.
+    pub(crate) fn index_binding(&self) -> Option<(vk::Buffer, vk::IndexType)> {
+        let (buffer, _, index_type) = self.indices?;
+        Some((buffer, index_type))
+    }
+
+    /// R11: the index TYPE alone (the draw arms that already hold
+    /// the buffer).
+    fn index_type(&self) -> Option<vk::IndexType> {
+        self.index_binding().map(|(_, index_type)| index_type)
+    }
+
+    /// R11: the LIVE draw stream's whole length — the vertex count
+    /// on the flat default (the depth pass's whole-mesh draw count,
+    /// the typed admission fact), the index stream's length on an
+    /// indexed scene (the whole-stream `cmd_draw_indexed` count).
+    /// The stream table's covering contract makes its last end the
+    /// stream's length in EITHER space.
+    pub(crate) fn draw_stream_len(&self) -> u32 {
+        self.stream_table.last().map_or(0, |range| range.end)
+    }
+
+    /// R11: the admitted SPATIAL GROUPS (the conservative CPU
+    /// culling's granularity; EMPTY on the flat default — the frame
+    /// flow plans nothing and every draw is whole).
+    pub(crate) fn groups(&self) -> &[PrimitiveGroup] {
+        &self.groups
+    }
+
+    /// R11: the LIVE draw stream's per-material table (the culling
+    /// planner's material sort source).
+    pub(crate) fn stream_table(&self) -> &[Range<u32>] {
+        &self.stream_table
     }
 
     /// The ground quad's draw range — the planar mirror's RECEIVER:
     /// the range the wet re-draw re-rasterizes (EQUAL depth) with
-    /// the mirrored scene sampled at the same screen position. The
-    /// ATTACHED scene's own planar intent, stated where the content
-    /// is authored (finding 20, phase C: the recorder assumed range
-    /// zero was the reflector; the caller supplies the range and
-    /// the recorder is a primitive over it — since S2 the range
-    /// lives in the description's [`GroundRoles`], not the draw
-    /// table's implicit slot zero).
-    pub(crate) fn receiver_range(&self) -> Range<u32> {
-        self.ground.receiver.clone()
+    /// the mirrored scene sampled at the same screen position, in
+    /// the LIVE draw stream's coordinates. The ATTACHED scene's own
+    /// planar intent (`None` on a DRY scene — no receiver, the
+    /// re-draw draws nothing); since S2 the range lives in the
+    /// description's ground roles, since R4 in the generalized
+    /// ground plan the bridge lifts them into.
+    pub(crate) fn receiver_range(&self) -> Option<Range<u32>> {
+        self.ground.as_ref().map(|plan| plan.receiver.range.clone())
     }
 
-    /// The reflected building masses' draw ranges, in MATERIAL
-    /// ORDER: position i is material 1+i (the recorder's reflected
-    /// descriptor sets are laid out per material — set index
-    /// material·slots + slot — so the order is the contract between
-    /// this accessor and the reflection state's own set layout).
-    /// The masses the planar mirror reflects toward the receiver —
-    /// the ATTACHED scene's planar intent (finding 20, phase C;
-    /// since S2 the ranges live in the description's
-    /// [`GroundRoles`]).
-    pub(crate) fn reflected_ranges(&self) -> [Range<u32>; 2] {
-        self.ground.reflected.clone()
+    /// The reflected building masses' ROLES (the generalized
+    /// ground plan's own shape: each role's referenced PRIMITIVE —
+    /// whose material the mirror pass textures it with, the
+    /// admission's agreement — and its stream range). The masses
+    /// the planar mirror reflects toward the receiver — the
+    /// ATTACHED scene's planar intent; EMPTY on a dry scene (a
+    /// mirror that reflects nothing).
+    pub(crate) fn reflected_roles(&self) -> &[GroundRole] {
+        self.ground.as_ref().map_or(&[], |plan| &plan.reflected)
     }
 
     /// The wet ground's mirror-plane height (the receiver's world
     /// plane — the reflection camera's mirrored math reflects
-    /// across it; the corner authoring's ground plate at y = 0).
+    /// across it; the corner authoring's ground plate at y = 0; 0.0
+    /// on a dry scene, whose wet frames draw nothing in the mirror
+    /// anyway).
     pub(crate) fn ground_plane_y(&self) -> f32 {
-        self.ground.receiver_plane_y
+        self.ground
+            .as_ref()
+            .map_or(0.0, |plan| plan.receiver_plane_y)
     }
 
     /// The albedo texture view for a material index (the shadowed
@@ -876,6 +1072,17 @@ impl CornerResources {
             ctx.device.free_memory(self.uniform_memory, None);
             ctx.device.destroy_buffer(self.vertices, None);
             ctx.device.free_memory(self.vertex_memory, None);
+            // R11: the index pair, when the scene carried one (the
+            // quarantine arms null/detach it — the same partial-
+            // construction discipline the mesh pair carries).
+            if let Some((index_buffer, index_memory, _)) = self.indices.take() {
+                if index_buffer != vk::Buffer::null() {
+                    ctx.device.destroy_buffer(index_buffer, None);
+                }
+                if index_memory != vk::DeviceMemory::null() {
+                    ctx.device.free_memory(index_memory, None);
+                }
+            }
         }
         self.sampler.destroy(ctx);
         for texture in &mut self.textures {

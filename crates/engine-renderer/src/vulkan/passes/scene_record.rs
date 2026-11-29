@@ -302,6 +302,9 @@ unsafe fn record_proxy_sequence(
 ///   redraw records between the opaque kinds and the translucent
 ///   rain kind, or right after the mesh on a proxy-less frame;
 ///   `GroundRedrawPass::None` is the dry frame)
+/// - `visible`: the CAMERA culling plan (R11 — the material-sorted
+///   surviving ranges; `None` on the flat default, when the draws
+///   are the landed whole material ranges, byte-identical)
 ///
 /// # Return
 ///
@@ -347,6 +350,7 @@ pub(crate) unsafe fn record_corner_scene(
     proxy: Option<&crate::vulkan::proxy_draw::ProxyFrameUpload<'_>>,
     proxy_sets: Option<[vk::DescriptorSet; 3]>,
     ground: GroundRedrawPass,
+    visible: Option<&crate::scene_culling::SurvivingRanges<'_>>,
 ) -> Option<u32> {
     // 1. sky draw — the main pass's `if let (Some(sky_state), Some(params))`
     //    and HDR's `if let (Some(sky_state), Some(params), Some(pipeline))`.
@@ -408,7 +412,7 @@ pub(crate) unsafe fn record_corner_scene(
         unsafe {
             ctx.device
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, shadowed_pipeline);
-            corner_resources.draw(ctx, cmd, layout, &sets, frame_offset);
+            corner_resources.draw(ctx, cmd, layout, &sets, frame_offset, visible);
         }
         // THE WET RECEIVER PLACEMENT (finding 14): the ground
         // re-draw slots between the scene's OPAQUE draws and the
@@ -580,6 +584,7 @@ pub(crate) unsafe fn record_corner_scene(
             pipes.lit_layout,
             corner_resources.sets(),
             slot as u32 * corner_resources.frame_stride(),
+            visible,
         );
 
         // THE WET RECEIVER PLACEMENT (finding 14 — the shadowed arm's

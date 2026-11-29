@@ -137,6 +137,11 @@ pub(crate) struct PostFrameInputs<'a> {
     /// the frame flow's mirrored-scene pass and barrier already
     /// preceded the scene pass; `None` keeps a dry frame off it.
     pub ground: super::scene_record::GroundRedrawPass,
+    /// R11: the CAMERA culling plan (the material-sorted surviving
+    /// ranges) — the SAME plan the main pass's scene recorder
+    /// consumes (one camera, one plan, both pass variants); `None`
+    /// is the flat default (whole material ranges, byte-identical).
+    pub visible: Option<&'a crate::scene_culling::SurvivingRanges<'a>>,
 }
 
 /// The extent-bound half of the post state: the per-slot HDR and
@@ -1574,6 +1579,7 @@ impl PostResources {
                 inputs.proxy,
                 inputs.proxy_sets,
                 ground,
+                inputs.visible,
             ) {
                 Some(calls) => {
                     proxy_calls = calls;
