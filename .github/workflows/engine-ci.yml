@@ -889,6 +889,24 @@ jobs:
           # confirmed by this candidate's CI run.
           expected=1786
           if [ "$(uname -s)" != "Linux" ]; then expected=1733; fi
+          # G4 (project-review campaign, 2026-11-29): the R4
+          # replaceable-scenes battery — MEASURED on the merged tree
+          # bcc27bf (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1786 -> 1809 passed and 41 -> 42
+          # result lines (the lib's 252 -> 264, the R4 generalized
+          # tier's +12 in-file battery, plus the NEW
+          # scene_replacement binary: 11 tests, 0 ignored — both
+          # engine-renderer surfaces this shard's workspace command
+          # carries alongside the renderer-release shard per the
+          # AUDIT-5 shard-enumeration lesson; the per-binary log
+          # diff vs the G5-tree main log proves this shard moved
+          # ONLY those two surfaces). Ignored 2 unchanged. non-Linux
+          # 1733 -> 1756 = the same +23 platform-uniform (pure
+          # source-reading and arithmetic witnesses — no cfg gates)
+          # — inference, to be confirmed by this candidate's CI run.
+          expected=1809
+          if [ "$(uname -s)" != "Linux" ]; then expected=1756; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -912,7 +930,11 @@ jobs:
           # result lines (the NEW color_contract binary's line;
           # MEASURED at 53216d8 — all three literals checked against
           # the awk actuals: passed 1786, ignored 2, results 41).
-          expected_results=41
+          # G4 (project-review campaign, 2026-11-29): 41 -> 42 main
+          # result lines (the NEW scene_replacement binary's line;
+          # MEASURED at bcc27bf — all three literals checked against
+          # the awk actuals: passed 1809, ignored 2, results 42).
+          expected_results=42
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
           results=$(grep -c 'test result:' tests-main.log || true)
@@ -1067,8 +1089,21 @@ jobs:
           # the same +14 platform-uniform (pure f32/u8 arithmetic —
           # no cfg gates) — inference, to be confirmed by this
           # candidate's CI run.
-          expected=270
-          expected_results=4
+          # G4 (project-review campaign, 2026-11-29): the R4
+          # replaceable-scenes battery — MEASURED on the merged tree
+          # bcc27bf (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 270 -> 293 passed and 4 -> 5 result
+          # lines (the lib's 252 -> 264 — the R4 generalized tier's
+          # +12 in-file battery — plus the NEW scene_replacement
+          # binary: 11 tests, 0 ignored; the per-binary log diff vs
+          # the G5-tree renderer-release log proves the shard moved
+          # ONLY those two surfaces). Windows = the same +23
+          # platform-uniform (pure arithmetic and source-reading
+          # witnesses — no cfg gates) — inference, to be confirmed by
+          # this candidate's CI run.
+          expected=293
+          expected_results=5
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
           # --locked --offline, this step's own awk, exit 0):
