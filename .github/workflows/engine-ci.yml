@@ -922,8 +922,19 @@ jobs:
           # platform-uniform (pure arithmetic witnesses — no cfg
           # gates) — inference, to be confirmed by this candidate's
           # CI run.
-          expected=1819
-          if [ "$(uname -s)" != "Linux" ]; then expected=1766; fi
+          # G7 (project-review campaign, 2026-11-29): the R7 sparse
+          # submission battery — MEASURED on the merged tree 50c8fa3
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 1819 -> 1833 passed and 43 -> 44 result lines (the
+          # NEW population_sparse binary: 14 tests, 0 ignored; engine
+          # lib 449 and every other binary unmoved; the per-binary
+          # log diff vs the s5-tree main log proves the shard moved
+          # ONLY the new binary). Windows/non-Linux 1780 = the same
+          # +14 platform-uniform — inference, to be confirmed by this
+          # candidate's CI run.
+          expected=1833
+          if [ "$(uname -s)" != "Linux" ]; then expected=1780; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -956,7 +967,12 @@ jobs:
           # binary's line; MEASURED at e878bf6 — all three literals
           # checked against the awk actuals: passed 1819, ignored 2,
           # results 43).
-          expected_results=43
+          # G7 (project-review campaign, 2026-11-29): 43 -> 44 main
+          # result lines (the NEW population_sparse binary's line;
+          # MEASURED at 50c8fa3 — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 1833, ignored
+          # 2, results 44).
+          expected_results=44
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
           results=$(grep -c 'test result:' tests-main.log || true)
@@ -1124,8 +1140,21 @@ jobs:
           # platform-uniform (pure arithmetic and source-reading
           # witnesses — no cfg gates) — inference, to be confirmed by
           # this candidate's CI run.
-          expected=293
-          expected_results=5
+          # G7 (project-review campaign, 2026-11-29): the R7 sparse
+          # submission battery — MEASURED on the merged tree 50c8fa3
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 293 -> 307 passed and 5 -> 6 result lines (the NEW
+          # population_sparse binary: 14 tests, 0 ignored — the
+          # generational-handles/store/spans witnesses incl. the
+          # always-upload byte-identity oracle; renderer lib 264
+          # UNMOVED; the per-binary log diff proves the shard moved
+          # ONLY the new binary). Windows = the same +14
+          # platform-uniform (pure arithmetic — no cfg gates, no GPU;
+          # the pose carve is CPU-modeled) — inference, to be
+          # confirmed by this candidate's CI run.
+          expected=307
+          expected_results=6
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
           # --locked --offline, this step's own awk, exit 0):
@@ -2724,8 +2753,20 @@ jobs:
           # 842 = the same +9 platform-uniform (deterministic sim
           # driving + synthetic instants — no cfg gates, no GPU) —
           # inference, to be confirmed by this candidate's CI run.
-          expected=842
-          if [ "$(uname -s)" != "Linux" ]; then expected=842; fi
+          # G7 (project-review campaign, 2026-11-29): the R7 census
+          # gate tests — MEASURED on the merged tree 50c8fa3 (Linux,
+          # --locked --offline, this step's own awk, exit 0, zero
+          # failures, the raw log archived in the campaign logs
+          # dir): 842 -> 844 passed and 66 -> 67 ignored, result
+          # lines 87 UNCHANGED (the census_repack binary: 2 -> 4
+          # passed, 1 -> 2 ignored — the new sparse-matrix admission
+          # gates + the ignored measurement leg; no new binaries).
+          # The per-binary log diff vs the x4-tree heavy log proves
+          # this shard moved ONLY census_repack. Windows/non-Linux
+          # 844 = the same +2 platform-uniform — inference, to be
+          # confirmed by this candidate's CI run.
+          expected=844
+          if [ "$(uname -s)" != "Linux" ]; then expected=844; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
@@ -2754,7 +2795,8 @@ jobs:
           # at the era-8128ae2 64; the dual-platform CI actual at the
           # exact head a2e6e86 — run 46125284171, both heavy jobs —
           # measured 720 / 60 / 72 IDENTICAL on ubuntu and windows).
-          expected_ignored=66
+          # G7 (2026-11-29): census_repack measurement leg +1 ignored (66 -> 67; MEASURED at 50c8fa3).
+          expected_ignored=67
           # S3 corrective (AUDIT-4 finding, 2026-11-29): b662ad8 moved
           # the heavy passed literal 752 -> 758 but MISSED this
           # result-lines literal — its own message, comment, register
