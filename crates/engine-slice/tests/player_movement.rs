@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! Cycle 1 P3 integration battery — the player prototype's
 //! application-level guards. All headless: no SDL initialization, no
 //! GPU, no process spawns — plain library calls over the public

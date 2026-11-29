@@ -30,17 +30,28 @@
 
 use crate::corner_population::{Block, WALK_STRIDE_SECONDS};
 use engine_core::npc_locomotion::{LOOPING, NpcLocomotion, Route, RouteLeg, start_route};
+// E10: the routes, the locomotion population, and the locomotion
+// pose blocks below are SIMULATION-SIDE (plain engine-core types —
+// the behavior spine and the memory lane drive them headlessly);
+// only the ProxyInstance views (`corner_instances*`) and the
+// swept-band battery (which reads the renderer's own camera route)
+// are presentation, gated where they appear.
+#[cfg(feature = "presentation")]
 use engine_renderer::lit_scene::camera_route;
+#[cfg(feature = "presentation")]
 use engine_renderer::proxy_instances::{InstanceTransform, ProxyInstance};
 
 /// The 2D footprint half-diagonal for a v2 pedestrian (the v2 humanoid's
 /// worst corner: upper arms at |x| 0.33, z 0.06 → half-diagonal ~0.335;
 /// lower legs smaller; rounded up to 0.36 for safety margin).
+#[cfg(feature = "presentation")]
 const FOOTPRINT: f32 = 0.36;
 /// The building masses begin where BOTH coordinates reach 6 m (the corner
 /// blocks; the road edge is 4 m, the sidewalk spans between).
+#[cfg(feature = "presentation")]
 const BUILDING_LINE: f32 = 6.0;
 /// The road edge (min(|x|,|z|) < 4 is road).
+#[cfg(feature = "presentation")]
 const ROAD_EDGE: f32 = 4.0;
 /// Walking speed (m/s).
 const WALK_SPEED: f32 = 1.4;
@@ -559,7 +570,13 @@ pub fn corner_population_locomotion() -> (Vec<Route>, Vec<NpcLocomotion>, Vec<bo
 /// bridge): `InstanceTransform { pos: [state.position[0], 0.02,
 /// state.position[1]], turn: state.facing, scale: 1.0 }` (the 0.02 feet
 /// seam, the table's convention), tint from the authored palette (the
-/// street palette is unchanged), pose_index i (sequential).
+/// street palette is unchanged), and the STANDER-DEDUP pose index
+/// (P5 §3.2(e)): standers (`speed == 0`) share palette block 0 (the
+/// cached rest), walker j carries `1 + j` — the same
+/// [`crate::corner_population::stander_dedup_block_indices`] rule
+/// `evaluate_population_poses_locomotion`'s palette emits, so the
+/// instance list and the block list agree by construction.
+#[cfg(feature = "presentation")]
 pub fn corner_instances_into(
     states: &[NpcLocomotion],
     table_tints: &[[f32; 3]],
@@ -575,8 +592,27 @@ pub fn corner_instances_into(
         out.len(),
         "states and output instances are parallel"
     );
-
+    // The stander-dedup mapping, computed ZERO-ALLOC (the R2-corrective
+    // finding: the Vec-based helper form allocated exactly 2 heap objects
+    // per warmed frame — measured and pinned in the rig batteries' own
+    // scopes, then re-based to zero by this fix as the documented repin).
+    // The rule EXACTLY as stander_dedup_block_indices: a stander maps to
+    // the shared rest block 0; with standers present, walker j (in table
+    // order) maps to 1 + j; with NO standers, walker j maps to j (the
+    // identity mapping — byte-identical for all-walking populations).
+    let any_stander = states.iter().any(|state| state.speed == 0.0);
+    let mut walker_ordinal = 0u32;
     for (i, state) in states.iter().enumerate() {
+        let block = if state.speed == 0.0 {
+            0
+        } else if any_stander {
+            walker_ordinal += 1;
+            walker_ordinal
+        } else {
+            let index = walker_ordinal;
+            walker_ordinal += 1;
+            index
+        };
         out[i] = ProxyInstance {
             transform: InstanceTransform {
                 pos: [state.position[0], 0.02, state.position[1]],
@@ -585,12 +621,13 @@ pub fn corner_instances_into(
             },
             tint: table_tints[i],
             alpha: 1.0,
-            pose_index: i as u32,
+            pose_index: block,
         };
     }
 }
 
 /// The allocating convenience form (tests): builds the Vec then calls the into form.
+#[cfg(feature = "presentation")]
 pub fn corner_instances(states: &[NpcLocomotion], table_tints: &[[f32; 3]]) -> Vec<ProxyInstance> {
     let mut out = Vec::with_capacity(states.len());
     out.resize(
@@ -610,34 +647,50 @@ pub fn corner_instances(states: &[NpcLocomotion], table_tints: &[[f32; 3]]) -> V
     out
 }
 
-/// Evaluates the population's pose blocks IN PLACE (one block per NPC,
-/// pose-index order — entry i's block is block i, matching the table's
-/// sequential pose_index pin), reusing the buffer's capacity. Zero allocation
-/// after the first frame.
+/// Evaluates the population's pose PALETTE IN PLACE (P5 §3.2(e),
+/// the shared animation palette — was one block per NPC): the
+/// emitted blocks are `[rest] ∪ {walker blocks}` in entry order —
+/// block 0 the shared cached rest (IFF at least one npc stands),
+/// walker j's own block at `1 + j`, matching the pose indices
+/// [`corner_instances_into`] writes (the same
+/// [`crate::corner_population::stander_dedup_block_indices`] rule
+/// over `speed == 0`). Reuses the buffer's capacity: zero
+/// allocation after the first frame. The per-npc skin matrices are
+/// IDENTICAL to the pre-dedup evaluation (the identity proof's test
+/// below).
 pub fn evaluate_population_poses_locomotion(states: &[NpcLocomotion], out: &mut Vec<Block>) {
-    use engine_renderer::animation::{
-        compose_joint_matrices, humanoid_skeleton, rest_pose_block, sample_pose, skin_matrices,
-        walk_clip,
+    use engine_animation::asset::humanoid_admitted_rig;
+    use engine_animation::{
+        compose_joint_matrices, rest_pose_block, sample_pose, skin_matrices_bound, walk_clip,
     };
 
     let clip = walk_clip();
-    let skeleton = humanoid_skeleton();
+    // R8 (project-review): the skeleton and its inverse bind are
+    // ADMITTED ONCE and retained for the process lifetime — this
+    // batch, and every batch after it, borrows the retained rig
+    // (bit-identical to the per-batch SkinBind::from_skeleton this
+    // function used to reconstruct: the same fixed operation order
+    // over the same fixture, pinned by the FNV tests below and the
+    // measurement battery in tests/skeletal_assets.rs).
+    let rig = humanoid_admitted_rig();
+    let (skeleton, bind) = (&rig.skeleton, &rig.bind);
 
     out.clear();
     out.reserve(states.len());
-
+    let any_stander = states.iter().any(|state| state.speed == 0.0);
+    // Block 0: the ONE shared rest block (the standers' own bytes,
+    // bit-exact by the rest-identity proof — deduplicated).
+    if any_stander {
+        out.push(rest_pose_block());
+    }
     for state in states {
-        let block = if state.speed == 0.0 {
-            // Standing: the rest pose.
-            rest_pose_block()
-        } else {
+        if state.speed != 0.0 {
             // Walking: sample the pose at (phase * stride), then skin.
             let t = state.stride_phase * WALK_STRIDE_SECONDS;
             let pose = sample_pose(&clip, t);
-            let joint_worlds = compose_joint_matrices(&skeleton, &pose);
-            skin_matrices(&joint_worlds, &skeleton)
-        };
-        out.push(block);
+            let joint_worlds = compose_joint_matrices(skeleton, &pose);
+            out.push(skin_matrices_bound(&joint_worlds, bind));
+        }
     }
 }
 
@@ -645,6 +698,7 @@ pub fn evaluate_population_poses_locomotion(states: &[NpcLocomotion], out: &mut 
 /// One sampled swept position, tagged with the route it belongs to
 /// (the swept LANE COMPLEX is the unit: same-route different-NPC
 /// coexistence is the temporal campaign's job, not the sweep's).
+#[cfg(feature = "presentation")]
 struct SweepSample {
     route: usize,
     pos: [f32; 2],
@@ -653,6 +707,7 @@ struct SweepSample {
 /// Samples every route's legs at 0.25-unit steps INCLUDING both
 /// endpoints, at the centerline and at +-spread_width when the
 /// route carries a spread (flanks: spread 0 -> centerline only).
+#[cfg(feature = "presentation")]
 fn sample_route_swept(routes: &[Route]) -> Vec<SweepSample> {
     let mut result = Vec::new();
 
@@ -725,12 +780,15 @@ pub struct SweepSummary {
 }
 
 /// The sedans' axis-aligned half extents at their turns.
+#[cfg(feature = "presentation")]
 const SEDAN_HALF_WIDTH: f32 = 0.98;
+#[cfg(feature = "presentation")]
 const SEDAN_HALF_LENGTH: f32 = 2.20;
 
 /// The sedan boxes with their half extents (from corner_population's VEHICLE_TABLE).
 /// Westbound at (9, 2) turn 49152 → half extents (2.20, 0.98).
 /// Northbound at (2, 9) turn 0 → (0.98, 2.20).
+#[cfg(feature = "presentation")]
 fn sedan_box(turn: u16, pos: [f32; 2]) -> ([f32; 2], [f32; 2]) {
     // At turn 0 or 32768: half_width in x, half_length in z
     // At turn 16384 or 49152: half_length in x, half_width in z
@@ -741,6 +799,7 @@ fn sedan_box(turn: u16, pos: [f32; 2]) -> ([f32; 2], [f32; 2]) {
     }
 }
 
+#[cfg(feature = "presentation")]
 fn point_box_distance(px: f32, pz: f32, cx: f32, cz: f32, hx: f32, hz: f32) -> f32 {
     let dx = (px - cx).abs() - hx;
     let dz = (pz - cz).abs() - hz;
@@ -753,6 +812,7 @@ fn point_box_distance(px: f32, pz: f32, cx: f32, cz: f32, hx: f32, hz: f32) -> f
 /// as a margin at or below its bound (a lane creeping into the road
 /// produces a NEGATIVE `road_margin`, not a skipped sample — every
 /// flank sample is measured unconditionally).
+#[cfg(feature = "presentation")]
 pub fn sweep_battery(routes: &[Route]) -> SweepSummary {
     let samples = sample_route_swept(routes);
     let sample_count = samples.len();
@@ -876,6 +936,7 @@ pub fn sweep_battery(routes: &[Route]) -> SweepSummary {
 // ------------------------------------------------------- helpers
 /// The distance from (x, z) to the nearest building-quadrant region
 /// {|u| >= 6 AND |v| >= 6}.
+#[cfg(feature = "presentation")]
 fn quadrant_distance(x: f32, z: f32) -> f32 {
     let mut best = f32::INFINITY;
     for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
@@ -887,6 +948,7 @@ fn quadrant_distance(x: f32, z: f32) -> f32 {
 }
 
 /// The exact point-to-segment distance in 2D.
+#[cfg(feature = "presentation")]
 fn point_segment_distance(point: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let ab = [b[0] - a[0], b[1] - a[1]];
     let ap = [point[0] - a[0], point[1] - a[1]];
@@ -966,6 +1028,7 @@ mod tests {
 
     /// THE POPULATION CONSTRUCTOR: builds the routes, 24 states, and mask.
     #[test]
+    #[cfg(feature = "presentation")]
     fn population_construction_is_pinned() {
         let (routes, states, present) = corner_population_locomotion();
 
@@ -1096,6 +1159,7 @@ mod tests {
     /// (the MEASURED column is this tree's own run; movement beyond
     /// rounding is an investigation, never a silent repin).
     #[test]
+    #[cfg(feature = "presentation")]
     fn sweep_battery_green() {
         let (routes, _, _) = corner_population_locomotion();
         let summary = sweep_battery(&routes);
@@ -1244,6 +1308,7 @@ mod tests {
 
     /// THE INSTANCES CONSTRUCTOR: produces valid proxy instances.
     #[test]
+    #[cfg(feature = "presentation")]
     fn instances_and_into_form() {
         let (_, states, _) = corner_population_locomotion();
         let tints = crate::corner_population::corner_npc_tints();
@@ -1251,6 +1316,12 @@ mod tests {
 
         // Test the allocating form's fields
         assert_eq!(instances_allocating.len(), 24, "one instance per NPC");
+        let mapping = crate::corner_population::stander_dedup_block_indices(
+            &states
+                .iter()
+                .map(|state| state.speed == 0.0)
+                .collect::<Vec<_>>(),
+        );
         for (i, instance) in instances_allocating.iter().enumerate() {
             let state = &states[i];
             assert_eq!(
@@ -1267,7 +1338,12 @@ mod tests {
             );
             assert_eq!(instance.transform.turn, state.facing, "instance {i} turn");
             assert_eq!(instance.transform.scale, 1.0, "instance {i} scale");
-            assert_eq!(instance.pose_index, i as u32, "instance {i} pose_index");
+            // P5 §3.2(e): the stander-dedup mapping (was the
+            // identity `i` — the versioned claim's history).
+            assert_eq!(
+                instance.pose_index, mapping[i],
+                "instance {i} pose_index follows the dedup mapping"
+            );
             assert_eq!(instance.tint, tints[i], "instance {i} tint");
         }
 
@@ -1313,7 +1389,7 @@ mod tests {
     /// THE POSE EVALUATION LOCOMOTION: matches the phase-column path.
     #[test]
     fn pose_evaluation_matches_the_phase_column_path() {
-        use engine_renderer::animation::{
+        use engine_animation::{
             compose_joint_matrices, rest_pose_block, sample_pose, skin_matrices, walk_clip,
         };
 
@@ -1330,7 +1406,7 @@ mod tests {
         evaluate_population_poses_locomotion(&[states[8]], &mut blocks);
         let t = 0.0 * WALK_STRIDE_SECONDS;
         let clip = walk_clip();
-        let skeleton = engine_renderer::animation::humanoid_skeleton();
+        let skeleton = engine_animation::humanoid_skeleton();
         let pose = sample_pose(&clip, t);
         let joint_worlds = compose_joint_matrices(&skeleton, &pose);
         let expected = skin_matrices(&joint_worlds, &skeleton);
@@ -1356,7 +1432,7 @@ mod tests {
     /// THE POSE BYTES FNV PINS: the packed pose bytes' FNV-1a at frames 0, 33, 300.
     #[test]
     fn pose_bytes_fnv_pins() {
-        use engine_renderer::animation::pack_pose_bytes;
+        use engine_animation::pack_pose_bytes;
 
         let (_, states, _) = corner_population_locomotion();
         let mut blocks = Vec::new();
@@ -1397,14 +1473,96 @@ mod tests {
         println!("POSE_FNV_33={frame33}");
         println!("POSE_FNV_300={frame300}");
 
-        // The measured-actual FNV-1a digests (the placeholder-pin discipline: measured at this tree)
-        const PINNED_0: u64 = 3836824830651730592;
-        const PINNED_33: u64 = 14640098374474969127;
-        const PINNED_300: u64 = 15375200366290321505;
+        // The measured-actual FNV-1a digests (the placeholder-pin
+        // discipline: measured at this tree). History: REPINNED in
+        // P5 R2 (A18, the §3.2(e) stander dedup) — the palette is
+        // `[rest] ∪ {walker blocks}` where the pre-dedup digest
+        // hashed one block per npc (the standers' redundant rest
+        // copies removed); the pin fired on the change exactly as
+        // designed, and the per-npc skin matrices are proven
+        // identical by `locomotion_dedup_preserves_every_npcs_skin_
+        /// matrices`.
+        const PINNED_0: u64 = 17_667_891_731_665_696_896; // R2 MEASURED (the dedup palette), frozen.
+        const PINNED_33: u64 = 6_063_901_512_547_130_183; // R2 MEASURED (the dedup palette), frozen.
+        const PINNED_300: u64 = 17_999_475_867_621_276_545; // R2 MEASURED (the dedup palette), frozen.
 
         assert_eq!(frame0, PINNED_0, "frame 0's pose-bytes digest moved");
         assert_eq!(frame33, PINNED_33, "frame 33's pose-bytes digest moved");
         assert_eq!(frame300, PINNED_300, "frame 300's pose-bytes digest moved");
+    }
+
+    /// P5 §3.2(e) — THE LOCOMOTION SKIN-MATRIX IDENTITY PROOF (the
+    /// dedup's pixel-compatibility witness, the phase-column twin of
+    /// corner_population's): for EVERY npc over an advancing
+    /// sequence, the palette block the instance list's dedup
+    /// `pose_index` selects is BIT-IDENTICAL to the block the
+    /// pre-dedup per-npc evaluation produced for that npc — same
+    /// skin matrices per npc ⟹ same pixels, so the ink gates hold
+    /// digit for digit through the dedup.
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn locomotion_dedup_preserves_every_npcs_skin_matrices() {
+        use engine_animation::{
+            SkinBind, compose_joint_matrices, humanoid_skeleton, rest_pose_block, sample_pose,
+            skin_matrices_bound, walk_clip,
+        };
+
+        let (routes, mut states, present) = corner_population_locomotion();
+        let clip = walk_clip();
+        let skeleton = humanoid_skeleton();
+        let bind = SkinBind::from_skeleton(&skeleton);
+        let tints = crate::corner_population::corner_npc_tints();
+        let mut palette = Vec::new();
+        let mut instances = Vec::new();
+        instances.resize(
+            24,
+            ProxyInstance {
+                transform: InstanceTransform {
+                    pos: [0.0, 0.0, 0.0],
+                    turn: 0,
+                    scale: 0.0,
+                },
+                tint: [0.0, 0.0, 0.0],
+                alpha: 1.0,
+                pose_index: 0,
+            },
+        );
+        for step in 0..128_u64 {
+            evaluate_population_poses_locomotion(&states, &mut palette);
+            corner_instances_into(&states, &tints, &mut instances);
+            for (index, state) in states.iter().enumerate() {
+                // The pre-dedup per-npc evaluation (the reference
+                // oracle): the stander's rest copy, the walker's own
+                // sampled block at its CURRENT phase.
+                let own = if state.speed == 0.0 {
+                    rest_pose_block()
+                } else {
+                    let t = state.stride_phase * WALK_STRIDE_SECONDS;
+                    let pose = sample_pose(&clip, t);
+                    let joint_worlds = compose_joint_matrices(&skeleton, &pose);
+                    skin_matrices_bound(&joint_worlds, &bind)
+                };
+                let block_index = instances[index].pose_index as usize;
+                assert!(
+                    block_index < palette.len(),
+                    "step {step}, npc {index}: the index selects a supplied block"
+                );
+                assert_eq!(
+                    palette[block_index], own,
+                    "step {step}, npc {index}: the palette block is the npc's own \
+                     skin matrices (the dedup preserves the pixels)"
+                );
+            }
+            engine_core::npc_locomotion::advance_batch(
+                &routes,
+                &mut states,
+                &present,
+                1.0 / 60.0,
+                None,
+                0.3,
+                1.75,
+            );
+        }
     }
 
     // Import helpers from engine_core for advance_batch (used in pose_bytes_fnv_pins test)
@@ -1448,6 +1606,7 @@ mod tests {
     /// (crosser 8 southbound mid-crosswalk at z ~ 1.83, the camera at
     /// x = -4.57 exiting the west arm) — 2.3x the 0.8 gate.
     #[test]
+    #[cfg(feature = "presentation")]
     fn full_crossings_clear_the_camera_on_the_shared_clock() {
         use engine_core::npc_locomotion::advance_batch;
 

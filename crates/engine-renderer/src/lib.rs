@@ -44,37 +44,74 @@ pub mod animation;
 pub mod config;
 pub use vulkan::{descriptors, textures};
 pub mod glyph_atlas;
-mod lit_mesh;
+pub mod lit_mesh;
 pub mod lit_scene;
 pub mod overlay;
 pub mod planar;
 pub mod populated_meshes;
+pub mod population_snapshot;
 pub mod post;
 pub mod proc_texture;
 pub mod proxy_indirect;
 pub mod proxy_instances;
 pub mod proxy_mesh;
+pub mod resource_growth;
 pub mod scene;
+pub mod scene_culling;
 pub mod shadow_filter;
 pub mod shadows;
 pub mod sky;
 
 mod renderer;
+mod scene_contract_design;
+mod scene_description;
+mod submission;
 mod vulkan;
 
-pub use animation::{
-    BOX_JOINT, Clip, HUMANOID_BOXES, HUMANOID_JOINTS, Joint, JointPose, Keyframe, MAX_POSE_BLOCKS,
-    POSE_STRIDE, PosePackError, SkinnedVertex, compose_joint_matrices, humanoid_skeleton,
-    pack_pose_bytes, pose_sequence_digest, posed_box_bounds, repack_poses, rest_pose_block,
-    sample_pose, skin_matrices, skin_vertex, skinned_humanoid_mesh, walk_clip,
-};
+// The root animation surface (E-S3, DECISION-A06 §4's recommended arm):
+// every `engine_renderer::<Symbol>` path stays STABLE — the 19 pure-core
+// items re-pointed at `engine_animation` (their home since E-S1), the
+// packing items still at the `animation` module (defined there), and the
+// mesh derivation at `populated_meshes` (its home since E-S1). The
+// `animation` module's own public path now carries ONLY the packing
+// layer; `SkinBind`/`skin_matrices_bound` remain module-path-only in
+// `engine_animation` (the §3 P6 API-pass fold, unchanged here).
+pub use animation::{MAX_POSE_BLOCKS, PosePackError, repack_poses, repack_poses_bounded};
 pub use config::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig,
+    CaptureSurfacePreference, DemoScenePreference, DepthFormatPreference, InstanceCapacity,
+    LifecycleFaultSite, PoseCapacity, PresentModePreference, RegionCapacity, RenderConfig,
     TargetFaultSite, TargetFaultStage, ValidationPreference,
+};
+pub use engine_animation::{
+    BOX_JOINT, Clip, HUMANOID_BOXES, HUMANOID_JOINTS, Joint, JointPose, Keyframe, POSE_STRIDE,
+    SkinnedVertex, compose_joint_matrices, humanoid_skeleton, pack_pose_bytes,
+    pose_sequence_digest, posed_box_bounds, rest_pose_block, sample_pose, skin_matrices,
+    skin_vertex, walk_clip,
+};
+pub use populated_meshes::skinned_humanoid_mesh;
+pub use population_snapshot::{
+    ByteSpan, InstanceReplacement, MAX_DIRTY_SPANS, MAX_LIVE_SNAPSHOTS, PopulationHandle,
+    PopulationRangeEdit, PopulationStore, PopulationUpdate, PopulationWork, PoseBlock,
+    PoseReplacement, ProxyKind, REVISION_LOG_ENTRIES, SpanSet, SparseSlotRecords, SparseWritePlan,
+    apply_spans, sparse_pose_write_plan, sparse_write_plan, write_instance_region_sparse,
+    write_pose_region_sparse,
 };
 pub use renderer::{
     AllocationStats, FrameResult, GeometryStats, ProxyDrawMode, ProxyPopulation,
     RIPPLE_ROUGHEN_GAIN, RIPPLE_UV_GAIN, RenderStats, Renderer, RippleDebugMode, SceneLayer,
     ShadowMapReadback, SkyFrame,
 };
-pub use vulkan::{CaptureFormat, CapturedFrame, RendererError};
+pub use scene_description::{
+    AdmittedPrimitive, AdmittedScene, DrawTable, GroundPlan, GroundRole, GroundRoles, IndexStream,
+    IndexedGeometry, LitVertex, PASS_FAMILY_MATERIAL_COUNT, PrimitiveGroup, SceneDescription,
+    SceneGeneration, SceneHandle, SceneLedger, SceneMesh, SceneProgram, TextureAsset,
+    TextureExtent, VERTICES_PER_TRIANGLE, triangle_list_boundary,
+};
+pub use submission::{
+    DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, PopulationAdmission,
+    PopulationGenerations, SceneBounds, SceneFrame, ShadowFrame, WetFrame, population_admission,
+};
+pub use vulkan::{
+    CaptureFormat, CaptureFrameEvent, CaptureHandshake, CapturedFrame, RendererError,
+    capture_publication,
+};

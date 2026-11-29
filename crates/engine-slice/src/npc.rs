@@ -15,14 +15,21 @@ use engine_core::{
     SaveError, SaveWorld, Schedule, Spine, Tick, World,
 };
 
-/// Eight logical region identifiers (Stage 3 metadata for later
-/// stages) — authoritative in engine-core (the shared wire-format
-/// constant; V2-W F4's authenticated retention).
-pub use engine_core::REGION_COUNT;
+/// The demo's authored region layout: eight logical regions (Stage 3
+/// metadata for later stages). A05, the world-configuration boundary
+/// (P2 L8): this is the DEMO'S OWN workload policy — no longer an
+/// engine-wide constant re-exported from engine-core. The value
+/// equals the v1 wire format's fixed interpretation
+/// (`engine_core::WorldConfig::V1_FORMAT`), so every historical save
+/// stays byte-compatible — the parity is pinned by
+/// `tests/world_config_boundary.rs`, and the engine's configured
+/// format (`npc-world-save/2`) accepts any authored value.
+pub const REGION_COUNT: usize = 8;
 
-/// The Stage 4 workload: 1,000 stable NPC identities — authoritative
-/// in engine-core (the shared wire-format bound).
-pub use engine_core::NPC_COUNT;
+/// The demo's authored workload: 1,000 stable NPC identities (Stage
+/// 4). The demo's own policy (A05 — see [`REGION_COUNT`]); equal to
+/// the v1 wire interpretation for byte-compatible saves.
+pub const NPC_COUNT: usize = 1000;
 
 /// Real-execution milestone period: every MILESTONE_PERIOD-th actual
 /// activity is an irreversible consequence. Milestones arise ONLY from
@@ -31,10 +38,12 @@ pub use engine_core::NPC_COUNT;
 /// consequences).
 pub const MILESTONE_PERIOD: u64 = 16;
 
-/// Side length of the per-NPC region-local position grid (bounds and
-/// travel-reachability invariants; derived render proxies) —
-/// authoritative in engine-core (the shared wire-format bound).
-pub use engine_core::REGION_GRID;
+/// The demo's authored side length of the per-NPC region-local
+/// position grid (bounds and travel-reachability invariants; derived
+/// render proxies). The demo's own policy (A05 — see
+/// [`REGION_COUNT`]); equal to the v1 wire interpretation for
+/// byte-compatible saves.
+pub const REGION_GRID: u8 = 16;
 
 /// How the workload handler chains activities (Stage 4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,7 +182,11 @@ pub fn routine_payload_parts(payload: u64) -> Option<(usize, u64)> {
 /// and reconstruction restores it from the region checkpoint.
 pub const ROUTINE_CURSOR_DISCARDED: u64 = u64::MAX;
 
-/// Sentinel for a dormant NPC's discarded grid position.
+/// Sentinel for a dormant NPC's discarded grid position — wire-format
+/// DATA in both save versions (the one off-grid exemption every
+/// position-bounds gate sanctions), so it stays the engine-core value
+/// rather than a demo-authored one (A05 moves workload POLICY, not
+/// wire values).
 pub use engine_core::POSITION_DISCARDED;
 
 /// Sentinel for a dormant NPC's discarded represented-through boundary
@@ -445,6 +458,12 @@ impl NpcWorld {
     /// boundary (`from_due + missed × period`), so a later
     /// reconstruction resumes from there and this span is never
     /// re-represented. Returns the synthesized count.
+    ///
+    /// SIM-02: the displacement is clamped in the wide unsigned type
+    /// to the largest distance that can affect an on-grid coordinate
+    /// BEFORE the signed conversion — constant-time synthesis at any
+    /// dormancy length, with short-span behavior preserved exactly
+    /// (the clamp is invisible under the final coordinate clamp).
     pub fn synthesize_routine_span(
         &mut self,
         npc: usize,
@@ -460,7 +479,17 @@ impl NpcWorld {
         // in a seeded direction — bounded by `missed`, so reachability
         // holds by construction.
         let direction = mix64(self.config.seed ^ ((npc as u64) << 32) ^ cursor ^ 0x5151) % 4;
-        let travel = (missed / 2) as i16;
+        // SIM-02 (project review, simulation audit): clamp travel in
+        // the WIDE unsigned type to the largest displacement that can
+        // affect an on-grid coordinate — `REGION_GRID − 1` cells;
+        // beyond it the final coordinate clamp saturates identically —
+        // and only then convert to the signed type, applying the
+        // direction once. The raw `missed / 2` u64→i16 conversion
+        // wrapped at the 65,536-miss boundary (−32,768: a checked-build
+        // panic in the displacement arithmetic, an unchecked reversal
+        // to the opposite edge) and truncated to zero at 131,072
+        // (eliminating the displacement entirely).
+        let travel = (missed / 2).min(u64::from(REGION_GRID) - 1) as i16;
         let (x, y) = self.positions[npc];
         let (dx, dy) = match direction {
             0 => (travel, 0),
@@ -544,6 +573,32 @@ impl NpcWorld {
                 LodLevel::Dormant => 3,
             });
         }
+    }
+
+    /// Stage 4 behavioral-configuration fingerprint (domain
+    /// "engine-slice/npc-config/1" — SIM-05, project review simulation
+    /// audit): the workload configuration's future-driving settings —
+    /// seed, near/far classification, base cadence, the LOD cadence
+    /// factors, and the region-LOD switch — the fields the save codec
+    /// writes as behavioral identity (npc.rs's Batch 4 section) that
+    /// BOTH state domains omit: the frozen `npc-world/1` domain
+    /// (never touched) and `npc-spatial`. ADDITIVE only: the existing
+    /// state digests and their historical pins are unchanged; consumed
+    /// by the `stage4-config` combined domain.
+    pub fn config_fingerprint(&self, fp: &mut Fingerprinter) {
+        fp.write_str("engine-slice/npc-config/1");
+        fp.write_u64(self.config.seed);
+        let mut near_mask = 0u64;
+        for (index, near) in self.config.near_regions.iter().enumerate() {
+            if *near {
+                near_mask |= 1 << index;
+            }
+        }
+        fp.write_u64(near_mask);
+        fp.write_u64(self.config.activity_period);
+        fp.write_u64(self.config.simplify_factor);
+        fp.write_u64(self.config.commitment_window);
+        fp.write_u8(u8::from(self.config.region_lods_enabled));
     }
 }
 

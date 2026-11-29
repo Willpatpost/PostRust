@@ -16,6 +16,15 @@
 //! cleared and unconsumed mouse deltas are discarded, so stuck keys and
 //! stale look deltas cannot survive a focus change; fresh input is
 //! required after focus is regained.
+//!
+//! Key-identity contract: the intent surface is keyed by `Keycode` —
+//! SDL's layout-mapped virtual key. Key events carrying only a
+//! scancode (`keycode: None`, a key with no layout mapping) have no
+//! intent identity and are silently dropped — presses, releases, and
+//! repeats alike (CA-23: the repeat counter is a mapped-key count,
+//! symmetric with the mapped-only press/release edge lists);
+//! scancode-level (physical-key, layout-independent) input is out of
+//! scope.
 
 use std::collections::HashSet;
 
@@ -38,8 +47,11 @@ pub struct InputSnapshot {
     pub keys_pressed: Vec<Keycode>,
     /// Keys that transitioned to released in this snapshot.
     pub keys_released: Vec<Keycode>,
-    /// Key-repeat events observed in this snapshot. Repeats are counted,
-    /// never reported as fresh presses.
+    /// Key-repeat events of layout-mapped keys observed in this
+    /// snapshot. Repeats are counted, never reported as fresh
+    /// presses; a keycode-less (scancode-only) repeat carries no
+    /// intent identity and is dropped like every other
+    /// keycode-less event (CA-23).
     pub key_repeats: u32,
     /// Mouse buttons pressed in this snapshot.
     pub mouse_pressed: Vec<MouseButton>,
@@ -51,11 +63,24 @@ pub struct InputSnapshot {
     pub focus_gained: bool,
     /// Focus lost in this snapshot (held keys were cleared).
     pub focus_lost: bool,
-    /// Window minimized in this snapshot (held keys were cleared). Stage 2:
-    /// the render loop suspends presentation while minimized.
+    /// Window minimized in this snapshot (held keys were cleared).
+    /// Per-poll NOTIFICATION edge: it fires on the poll that drained
+    /// a `Minimized` event and is cleared after — an edge-pair alone
+    /// cannot tell a caller whether the window is STILL minimized.
     pub minimized: bool,
-    /// Window restored from minimization in this snapshot.
+    /// Window restored from minimization in this snapshot (the same
+    /// per-poll notification shape as [`Self::minimized`]).
     pub restored: bool,
+    /// The window's CURRENT minimized state — the final window
+    /// event's word in event order, CARRIED ACROSS POLLS (E2,
+    /// project review): one `Minimized` event followed by any number
+    /// of empty polls still reads minimized here, until a `Restored`
+    /// event arrives. This is the presentation decision's reading
+    /// (the demo loops' rendering/camera-time gate); the
+    /// `minimized`/`restored` edges above remain the notification
+    /// surface for callers that need to know a transition happened
+    /// (the input clearing, diagnostics).
+    pub window_minimized: bool,
     /// A quit was requested (window close or SDL quit); sticky once set.
     pub quit_requested: bool,
 }
@@ -78,6 +103,11 @@ pub struct InputState {
     focus_lost: bool,
     minimized: bool,
     restored: bool,
+    /// The window's persistent minimized state (E2, project review):
+    /// NOT cleared at poll — it survives empty polls and holds the
+    /// FINAL window event's word in event order (a minimize followed
+    /// by a restore in one batch ends the batch restored).
+    window_minimized: bool,
     quit_requested: bool,
 }
 
@@ -103,6 +133,7 @@ impl InputState {
             focus_lost: false,
             minimized: false,
             restored: false,
+            window_minimized: false,
             quit_requested: false,
         }
     }
@@ -130,14 +161,25 @@ impl InputState {
         match event {
             Event::Quit { .. } => self.quit_requested = true,
             Event::Window { win_event, .. } => self.process_window(*win_event),
+            // CA-23 (the doc/code alignment): the key-identity
+            // contract governs repeats too. The match arm binds
+            // `keycode: Some(key)` FIRST — a keycode-less
+            // (scancode-only) event has no intent identity and falls
+            // to the catch-all below, dropped whole, including its
+            // repeats; the pre-fix shape incremented the repeat
+            // counter before the keycode check, counting
+            // identity-less events the module doc promises to
+            // silently drop. Repeats are a MAPPED-KEY count,
+            // symmetric with the mapped-only
+            // `keys_pressed`/`keys_released` edges.
             Event::KeyDown {
-                keycode, repeat, ..
+                keycode: Some(key),
+                repeat,
+                ..
             } => {
                 if *repeat {
                     self.key_repeats += 1;
-                } else if let Some(key) = keycode
-                    && self.keys_held.insert(*key)
-                {
+                } else if self.keys_held.insert(*key) {
                     self.keys_pressed.push(*key);
                 }
             }
@@ -176,14 +218,42 @@ impl InputState {
             }
             WindowEvent::Minimized => {
                 self.minimized = true;
+                // The persistent state (E2): the window IS minimized
+                // from this event's position in event order until a
+                // restore arrives — carried across empty polls, so a
+                // later poll with no window events still reports the
+                // window the demos must not present for.
+                self.window_minimized = true;
                 // A minimized window receives no input; apply the same
                 // anti-stuck-key discipline as focus loss (Stage 2).
                 self.keys_held.clear();
                 self.look_delta = (0.0, 0.0);
             }
-            WindowEvent::Restored => self.restored = true,
+            WindowEvent::Restored => {
+                self.restored = true;
+                // The persistent state follows event order: a restore
+                // after a minimize in the same batch ends the batch
+                // restored (and a lone restore while already restored
+                // changes nothing).
+                self.window_minimized = false;
+            }
             _ => {}
         }
+    }
+
+    /// The shell calls this between polls, before dispatching the next batch.
+    /// Each drained edge list can then grow directly in the caller's storage.
+    pub(crate) fn reuse_edge_buffers(&mut self, previous: &mut InputSnapshot) {
+        fn reuse<T>(drained: &mut Vec<T>, previous: &mut Vec<T>) {
+            debug_assert!(drained.is_empty());
+            previous.clear();
+            std::mem::swap(drained, previous);
+        }
+
+        reuse(&mut self.keys_pressed, &mut previous.keys_pressed);
+        reuse(&mut self.keys_released, &mut previous.keys_released);
+        reuse(&mut self.mouse_pressed, &mut previous.mouse_pressed);
+        reuse(&mut self.mouse_released, &mut previous.mouse_released);
     }
 
     /// Drains the accumulators into a snapshot for this frame.
@@ -206,6 +276,11 @@ impl InputState {
             focus_lost: self.focus_lost,
             minimized: self.minimized,
             restored: self.restored,
+            // The persistent window state (E2): copied, never cleared —
+            // it holds the final window event's word across empty
+            // polls, so the presentation decision reads the window,
+            // not the transition.
+            window_minimized: self.window_minimized,
             quit_requested: self.quit_requested,
         };
         self.look_delta = (0.0, 0.0);
@@ -216,5 +291,78 @@ impl InputState {
         self.minimized = false;
         self.restored = false;
         snapshot
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdl3::keyboard::{Mod, Scancode};
+
+    /// CA-23 — the repeat count follows the key-identity contract:
+    /// one MAPPED repeat counts; one UNMAPPED (keycode-less) repeat
+    /// is dropped whole — no counter movement, no press — exactly
+    /// like an ordinary unmapped press. The pre-fix shape incremented
+    /// the repeat counter BEFORE the keycode check, so the
+    /// scancode-only repeat was counted while the module doc promised
+    /// keycode-less events are "silently dropped"; this test fails on
+    /// that pre-fix shape (the second poll would read
+    /// `key_repeats: 1`).
+    ///
+    /// Driven through the identical production `process` branch
+    /// rather than SDL's event queue: the sdl3 wrapper's queue
+    /// conversion refuses `keycode: None` (`to_ll` returns None for a
+    /// keyboard event without a keycode), so a keycode-less KeyDown
+    /// cannot be synthesized through the pump at all — real hardware
+    /// delivers such events for keys with no layout mapping, which is
+    /// exactly the shape the contract covers.
+    #[test]
+    fn repeat_counting_follows_the_key_identity_contract() {
+        let key_down = |keycode: Option<Keycode>, repeat: bool| Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode,
+            scancode: Some(Scancode::W),
+            keymod: Mod::empty(),
+            repeat,
+            which: 0,
+            raw: 0,
+        };
+        let mut state = InputState::new();
+
+        // One mapped press, then one mapped repeat — each in its own
+        // snapshot, the pump cadence.
+        state.process(&key_down(Some(Keycode::W), false));
+        let snapshot = state.poll();
+        assert_eq!(snapshot.keys_pressed, vec![Keycode::W], "the press lands");
+        state.process(&key_down(Some(Keycode::W), true));
+        let snapshot = state.poll();
+        assert_eq!(snapshot.key_repeats, 1, "a mapped repeat counts");
+        assert!(snapshot.keys_pressed.is_empty(), "a repeat is not a press");
+        assert_eq!(snapshot.move_forward, 1, "the key remains held");
+
+        // One unmapped repeat (keycode-less — the audit's witness
+        // shape): no intent identity, dropped whole before the
+        // counter.
+        state.process(&key_down(None, true));
+        let snapshot = state.poll();
+        assert_eq!(
+            snapshot.key_repeats, 0,
+            "a keycode-less repeat is silently dropped"
+        );
+        assert!(snapshot.keys_pressed.is_empty());
+
+        // One ordinary unmapped press: equally invisible — no
+        // counter, no edge, and the mapped key's held state is
+        // untouched.
+        state.process(&key_down(None, false));
+        let snapshot = state.poll();
+        assert_eq!(snapshot.key_repeats, 0);
+        assert!(snapshot.keys_pressed.is_empty());
+        assert!(state.is_held(Keycode::W));
+        assert_eq!(
+            snapshot.move_forward, 1,
+            "the keycode-less events changed nothing observable"
+        );
     }
 }

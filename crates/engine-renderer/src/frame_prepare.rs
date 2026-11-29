@@ -20,13 +20,30 @@
 //! those arms — the public poll-and-retry contract
 //! (`FrameResult::deferred`, `FrameResult::recreated`) must survive any
 //! future reshaping of this seam.
+//!
+//! **Stage S3 (P4 D2 §4.2/§4.4):** the per-frame pass uses arrive as
+//! the frame's EXPLICIT declaration — the [`FramePlan`] carried by the
+//! [`InternalFrame`] — instead of the positional
+//! `Option`/slice parameters each preparation path re-threaded. The
+//! lazy-ensure dispatcher and the extent-target ensures below read
+//! the plan's bits; the ONE derivation lives in `frame_plan` (at the
+//! `InternalFrame` construction since A04), and this module's two
+//! entry points are two of its three consumers (the third is
+//! `prepare_frame`'s own `Recreated`-arm re-entry).
+//!
+//! **Stage A04 (P4 D2 §3.4):** the parameter set collapsed to the
+//! four owning states plus the two §3.4 values — [`FramePolicy`]
+//! (construction-time config, `Copy`) and [`InternalFrame`] (the
+//! validated input bundle carrying the plan). The request-side
+//! `capture_pending` bit stays a LIVE read — `frames.capture.pending`
+//! is prepare-mutable (a refused capture ensure clears it
+//! mid-frame), so freezing it in the plan would change the
+//! refused-capture-then-recreate path's behavior; it is read at
+//! entry here (the same value the caller passed per call before the
+//! collapse — nothing runs between the call and the entry).
 
-use crate::config::DemoScenePreference;
-use crate::scene::SceneVertex;
-use crate::vulkan::proxy_draw;
-use crate::vulkan::reflection_draw::WetCamera;
-use crate::vulkan::shadow_draw::ShadowFrameParams;
-use crate::vulkan::sky_draw::SkyFrameParams;
+use crate::vulkan::frame::{FramePolicy, InternalFrame};
+use crate::vulkan::frame_plan::FramePlan;
 
 /// Result of the preparation phase, indicating what action the frame
 /// coordinator should take next.
@@ -75,26 +92,21 @@ pub(crate) enum FramePreparationResult {
 /// All Vulkan operations happen while the context and states are valid.
 /// The caller must ensure no synchronization state (fences, semaphores)
 /// is modified until this function returns.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_frame(
     ctx: &mut crate::vulkan::VulkanContext,
     swapchain: &mut crate::vulkan::SwapchainState,
     pipes: &mut crate::vulkan::PipelineState,
     frames: &mut crate::vulkan::FrameState,
-    window_size: (u32, u32),
-    present_preference: crate::config::PresentModePreference,
-    replace_pipelines: bool,
-    demo_scene: DemoScenePreference,
-    proxy: Option<&proxy_draw::ProxyFrameUpload<'_>>,
-    shadowed: Option<&ShadowFrameParams>,
-    sky: Option<&SkyFrameParams>,
-    post: bool,
-    wet: Option<&WetCamera>,
-    region_vertices: &[SceneVertex],
-    foreground_vertices: &[SceneVertex],
-    capture_pending: bool,
+    policy: FramePolicy,
+    frame: &InternalFrame<'_>,
 ) -> Result<FramePreparationResult, crate::vulkan::RendererError> {
     let slot = frames.frame_slot;
+    let window_size = frame.inputs.window_size;
+    let plan = &frame.plan;
+    // The request-side capture bit — a LIVE read at entry (see the
+    // module docs: the value the caller passed per call before A04;
+    // prepare-mutable below, never frozen in the plan).
+    let capture_pending = frames.capture.pending;
 
     // Minimized windows report a zero extent — present nothing.
     if window_size.0 == 0 || window_size.1 == 0 {
@@ -133,48 +145,43 @@ pub(crate) fn prepare_frame(
     // decision — the pre-acquire preparation discipline (finding 3's
     // stranded-frame corrective, and finding 6's replacement-variant
     // completeness). Each ensure_* is idempotent (an existence check),
-    // so calling it twice (before and after recreation) is safe.
+    // so calling it twice (before and after recreation) is safe. The
+    // uses arrive as the frame's plan (S3: the ONE derivation, this
+    // and the two re-run sites below its three consumers). P5 §1.3:
+    // the policy's arena caps ride along — the carves size by the
+    // plan's demand counts under them.
+    // R10: the ladder takes the frame slots' FENCES — the growth
+    // window's shared drain waits them (the pose tier's set rewrite,
+    // the versioned arenas' pressure arm), never the device.
     pipes.ensure_frame_targets_and_resources(
         ctx,
         swapchain,
         slot,
-        proxy,
-        shadowed,
-        sky,
-        post,
-        wet,
-        region_vertices,
-        foreground_vertices,
+        plan,
+        policy,
+        &frames.in_flight,
     )?;
 
     // A previous present reported suboptimal — recreate before drawing
     // (verification requirement: suboptimal must eventually trigger
     // recreation).
     if crate::vulkan::consume_recreate(&mut frames.needs_recreate) {
-        crate::vulkan::recreate_swapchain(
-            ctx,
-            swapchain,
-            pipes,
-            frames,
-            window_size,
-            present_preference,
-            replace_pipelines,
-            demo_scene,
-        )?;
+        crate::vulkan::recreate_swapchain(ctx, swapchain, pipes, frames, window_size, policy)?;
         // The generation that draws carries every active variant —
         // calling the helper here ensures sky, reflection, and HDR
         // variant pipelines exist on the new generation (finding 6).
+        // The plan is the SAME declaration re-consumed (S3: one
+        // derivation, this is the second consumer).
+        // R10: the ladder takes the frame slots' FENCES — the growth
+        // window's shared drain waits them (the pose tier's set rewrite,
+        // the versioned arenas' pressure arm), never the device.
         pipes.ensure_frame_targets_and_resources(
             ctx,
             swapchain,
             slot,
-            proxy,
-            shadowed,
-            sky,
-            post,
-            wet,
-            region_vertices,
-            foreground_vertices,
+            plan,
+            policy,
+            &frames.in_flight,
         )?;
         return Ok(FramePreparationResult::Recreated);
     }
@@ -208,28 +215,11 @@ pub(crate) fn prepare_frame(
     // proof in post_draw's module header. The swapchain generation
     // replaces the view handle for cache invalidation (corrective
     // finding 7): Vulkan permits handle reuse, so a numerical view
-    // handle could recur after destruction.
-    if post && let Some(post_state) = &mut pipes.post {
-        post_state.ensure_targets(
-            ctx,
-            swapchain.extent,
-            &swapchain.views,
-            swapchain.generation,
-        )?;
-    }
-    if wet.is_some()
-        && let (Some(post_state), Some(reflection_state), Some(corner)) =
-            (&pipes.post, &mut pipes.reflection, ctx.corner.as_ref())
-    {
-        reflection_state.ensure_targets(
-            ctx,
-            swapchain.extent,
-            corner,
-            post_state.hdr_render_pass(),
-            swapchain.generation,
-            swapchain.depth_format,
-        )?;
-    }
+    // handle could recur after destruction. S3: the duplicated
+    // post/wet target pair this path and the out-of-date path each
+    // carried is ONE helper now (`ensure_extent_targets`), driven by
+    // the plan's bits.
+    ensure_extent_targets(ctx, pipes, swapchain, plan)?;
 
     Ok(FramePreparationResult::Proceeded)
 }
@@ -250,25 +240,20 @@ pub(crate) fn prepare_frame(
 /// - `FramePreparationResult::Recreated` if swapchain was rebuilt
 /// - `FramePreparationResult::Deferred` if probe decision is deferred
 /// - `FramePreparationResult::Proceeded` if preparation succeeded
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_after_recreation(
     ctx: &mut crate::vulkan::VulkanContext,
     swapchain: &mut crate::vulkan::SwapchainState,
     pipes: &mut crate::vulkan::PipelineState,
     frames: &mut crate::vulkan::FrameState,
-    window_size: (u32, u32),
-    present_preference: crate::config::PresentModePreference,
-    replace_pipelines: bool,
-    demo_scene: DemoScenePreference,
-    proxy: Option<&proxy_draw::ProxyFrameUpload<'_>>,
-    shadowed: Option<&ShadowFrameParams>,
-    sky: Option<&SkyFrameParams>,
-    post: bool,
-    wet: Option<&WetCamera>,
-    region_vertices: &[SceneVertex],
-    foreground_vertices: &[SceneVertex],
-    capture_pending: bool,
+    policy: FramePolicy,
+    frame: &InternalFrame<'_>,
 ) -> Result<FramePreparationResult, crate::vulkan::RendererError> {
+    let window_size = frame.inputs.window_size;
+    let plan = &frame.plan;
+    // The request-side capture bit — a LIVE read at entry (the same
+    // value the caller passed per call before A04; see the module
+    // docs for why it is never frozen in the plan).
+    let capture_pending = frames.capture.pending;
     // The out-of-date inline recreation ALSO probes first (the
     // batch-3 review's directive: every recreation path checks
     // surface availability before recreating) — a mid-transition
@@ -293,16 +278,7 @@ pub(crate) fn prepare_after_recreation(
         return Ok(FramePreparationResult::Deferred);
     }
 
-    crate::vulkan::recreate_swapchain(
-        ctx,
-        swapchain,
-        pipes,
-        frames,
-        window_size,
-        present_preference,
-        replace_pipelines,
-        demo_scene,
-    )?;
+    crate::vulkan::recreate_swapchain(ctx, swapchain, pipes, frames, window_size, policy)?;
 
     // The generation that draws carries every active variant —
     // re-running the state-ensure helper here creates sky,
@@ -310,19 +286,19 @@ pub(crate) fn prepare_after_recreation(
     // generation (finding 6: the replacement replicates only
     // proxy/indirect/shadow/post; without this call the first
     // frame after THIS recreation silently skips sky and wet
-    // passes).
+    // passes). The plan is the SAME declaration re-consumed (S3:
+    // one derivation, this is the third consumer).
     let slot = frames.frame_slot;
+    // R10: the ladder takes the frame slots' FENCES — the growth
+    // window's shared drain waits them (the pose tier's set rewrite,
+    // the versioned arenas' pressure arm), never the device.
     pipes.ensure_frame_targets_and_resources(
         ctx,
         swapchain,
         slot,
-        proxy,
-        shadowed,
-        sky,
-        post,
-        wet,
-        region_vertices,
-        foreground_vertices,
+        plan,
+        policy,
+        &frames.in_flight,
     )?;
 
     // The targets were ensured pre-acquire against the OLD
@@ -331,16 +307,91 @@ pub(crate) fn prepare_after_recreation(
     // stranded-frame corrective; the same frame-sync discipline,
     // still before any acquire of the new chain). The swapchain
     // generation replaces the view handle for cache invalidation
-    // (corrective finding 7).
-    if post && let Some(post_state) = &mut pipes.post {
+    // (corrective finding 7). S3: the duplicated post/wet target
+    // pair this path and prepare_frame each carried is ONE helper
+    // now (`ensure_extent_targets`), driven by the plan's bits.
+    ensure_extent_targets(ctx, pipes, swapchain, plan)?;
+    // The capture ensure is repeated here too (the same frame-sync
+    // discipline: a failure here cannot strand a frame). NOTE the
+    // position: THIS path ensures the capture destination AFTER the
+    // extent targets where `prepare_frame` ensures it BEFORE them —
+    // the order is observable through the refusal state when a
+    // later fatal ensure fails (a refused capture records
+    // `last_refusal` and clears `pending`; an extent-target failure
+    // errors the frame), so each path keeps its own documented
+    // order rather than sharing one folded sequence.
+    if capture_pending && let Err(error) = frames.capture.ensure(ctx, swapchain) {
+        frames.capture.pending = false;
+        frames.capture.last_refusal = Some(error);
+    }
+
+    Ok(FramePreparationResult::Proceeded)
+}
+
+/// The extent-bound target ensures the frame's post and wet passes
+/// need — ONE implementation for both preparation paths (P4 D2
+/// §4.4, stage S3): the post chain's HDR/bloom/framebuffer bundle
+/// and the wet reflection's offscreen mirrored-scene target, both
+/// rebuilt only when the swapchain's extent or view generation
+/// changed (which only a recreation — already device-idle — can
+/// cause; the rebuild-safety proofs live in the owning modules'
+/// headers). Before S3 this pair existed twice, verbatim, in
+/// `prepare_frame` and `prepare_after_recreation`.
+///
+/// THE B14/R5 COORDINATED STALE RELEASE (the shared-depth
+/// ownership rule): both families' framebuffers bind views of the
+/// SHARED per-slot depth images (the aliasing), so a stale-key
+/// release must take the families' bundles FIRST — their
+/// framebuffers and their own depth views — and the shared images
+/// LAST; no family may release its own stale bundle unilaterally
+/// (the other family's framebuffers could still hold views of the
+/// images being destroyed). The three releases below run in exactly
+/// that order on the same key, before either family's build.
+///
+/// The CAPTURE destination ensure deliberately stays OUT (each path
+/// calls it at its own position — `prepare_frame` before this pair,
+/// `prepare_after_recreation` after it; the order difference is
+/// observable through the capture refusal state when a later fatal
+/// ensure fails, so folding it in would change one path's
+/// behavior).
+fn ensure_extent_targets(
+    ctx: &mut crate::vulkan::VulkanContext,
+    pipes: &mut crate::vulkan::PipelineState,
+    swapchain: &crate::vulkan::SwapchainState,
+    plan: &FramePlan,
+) -> Result<(), crate::vulkan::RendererError> {
+    // THE B14/R5 COORDINATED STALE RELEASE: post bundle, reflection
+    // bundle, then the shared depth images (every family framebuffer
+    // and depth view dies before the images it views — the
+    // object-lifetime rule the sharing makes load-bearing). All
+    // three keys move together (only a recreation changes them), so
+    // this is all-or-nothing per recreation; a no-op on the steady
+    // key.
+    if let Some(post_state) = &mut pipes.post {
+        post_state.release_stale_targets(ctx, swapchain.extent, swapchain.generation);
+    }
+    if let Some(reflection_state) = &mut pipes.reflection {
+        reflection_state.release_stale_targets(ctx, swapchain.extent, swapchain.generation);
+    }
+    if let Some(shared_depth) = &mut pipes.shared_depth {
+        shared_depth.release_if_stale(
+            ctx,
+            (swapchain.extent.width, swapchain.extent.height),
+            swapchain.generation,
+        );
+    }
+    if plan.uses.post
+        && let Some(post_state) = &mut pipes.post
+    {
         post_state.ensure_targets(
             ctx,
             swapchain.extent,
             &swapchain.views,
             swapchain.generation,
+            &mut pipes.shared_depth,
         )?;
     }
-    if wet.is_some()
+    if plan.uses.wet
         && let (Some(post_state), Some(reflection_state), Some(corner)) =
             (&pipes.post, &mut pipes.reflection, ctx.corner.as_ref())
     {
@@ -351,14 +402,8 @@ pub(crate) fn prepare_after_recreation(
             post_state.hdr_render_pass(),
             swapchain.generation,
             swapchain.depth_format,
+            &mut pipes.shared_depth,
         )?;
     }
-    // The capture ensure is repeated here too (the same frame-sync
-    // discipline: a failure here cannot strand a frame).
-    if capture_pending && let Err(error) = frames.capture.ensure(ctx, swapchain) {
-        frames.capture.pending = false;
-        frames.capture.last_refusal = Some(error);
-    }
-
-    Ok(FramePreparationResult::Proceeded)
+    Ok(())
 }

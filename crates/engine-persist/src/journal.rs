@@ -111,18 +111,35 @@
 //! Linux carries the full fsync contract, Windows the process-crash
 //! tier — never presented as power-loss durability (the SQLite
 //! fallback decision remains the lead's).
+//!
+//! **The streaming scan (B02's bounded working set):** every scan
+//! path — open, bound open, bound creation admission, `scan_file`,
+//! `scan_bound_file`, and the ambiguous-write reread — reads the
+//! file through the framed streaming reader: the fixed header probe
+//! first (a bounded prefix), then one length-framed record at a
+//! time, each record's bytes landing in a reused buffer bounded by
+//! the largest record the documented field maxima can compose. A
+//! scan's working set is the decoded state plus ONE frame — never
+//! the file (the 4 GiB ceiling stays a fail-closed cap, never a
+//! working-set budget). The whole-file classification walk this
+//! replaced remains in-tree, compile-time isolated to tests, as the
+//! differential oracle's reference: the streaming reader's outputs
+//! — states and error surfaces alike — are pinned byte-identical to
+//! it over an adversarial corpus
+//! (`journal_streaming_differential`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use engine_core::{Decoder, Encoder, SaveError};
 use sha2::{Digest, Sha256};
 
 use crate::consequence::ConsequenceId;
-use crate::envelope::{ConsequenceEnvelope, DurabilityClass, SourcePosition};
+use crate::envelope::{ClassifiedSpan, ConsequenceEnvelope, DurabilityClass, SourcePosition};
 use crate::fault::FaultAction;
 use crate::hash::{Hash, hash_object};
 use crate::medium::SyncTier;
@@ -147,9 +164,60 @@ pub const MAX_JOURNAL_FRONTIER: u64 = 1 << 16;
 pub const MAX_JOURNAL_ENVELOPE_BYTES: u64 = 1 << 20;
 pub const MAX_JOURNAL_PLAN_BYTES: u64 = 1 << 20;
 pub const MAX_JOURNAL_DETAIL_BYTES: u64 = 1 << 16;
-/// Documented maximum for the journal file itself (the scan reads it
-/// once per open/recovery — bounded, never in a hot path; growth
-/// beyond this fails closed rather than allocating unbounded).
+/// (B02, lane P3-L5) The largest record the writer can ever produce
+/// — the documented per-field maxima summed over the largest frame
+/// shape (the commit record). Strict decode consumes a frame
+/// EXACTLY, one bounded field at a time, so a frame declaring more
+/// than this can never decode: the streaming reader treats such a
+/// declaration as the undecodable frame it is and skips its bytes
+/// WITHOUT buffering them — the identical `Undecodable` walk-past
+/// the whole-file reader's failed decode produced, without the
+/// frame ever landing in memory. This is the streaming reader's
+/// per-frame working-set bound (a derived consequence of the wire
+/// maxima above, not a new format rule: no encoder or decoder
+/// enforces it as a limit).
+const MAX_JOURNAL_RECORD_BYTES: u64 = (8 + JOURNAL_RECORD_DOMAIN.len() as u64) // the domain tag
+    + 1 // schema
+    + 1 // kind
+    + (8 + Hash::WIDTH) // the prev-hash field
+    + (8 + Hash::WIDTH) // the commit's transaction id
+    + 8 // sequence
+    + 8 // record_count
+    + (8 + Hash::WIDTH) // the capture-set digest
+    + (8 + MAX_JOURNAL_IDENTITIES * 16) // identities
+    + (1 + 8 + Hash::WIDTH + 8) // position (the Some(head) maximum)
+    + 1 // the classification discriminant
+    + (8 + MAX_JOURNAL_DEPENDENCIES * (8 + Hash::WIDTH)) // dependencies
+    + (8 + MAX_JOURNAL_FRONTIER * 12) // frontier entries
+    + (8 + MAX_JOURNAL_PLAN_BYTES); // plan
+/// (B02, lane P3-L5) The streaming header probe's length for the
+/// legacy header: the larger of the fixed header itself and the
+/// largest domain tag the wire decoder accepts (plus its length
+/// prefix). The whole-file reader handed `read_header` the ENTIRE
+/// file; the decoder's domain read can fail with a
+/// remaining-dependent error (a corrupted domain-length field
+/// claiming more bytes than the slice holds), so a shorter probe
+/// would turn some of the whole-file reader's `Domain`/`Utf8`
+/// refusals into `Limit` refusals with different detail strings. At
+/// this probe length the domain read's own `MAX_TAG_LEN` bound is
+/// the binding limit whenever the file outgrows the probe (and a
+/// file shorter than the probe yields its full content — the L1
+/// `read_prefix` contract), so every `read_header` outcome, error
+/// detail included, is byte-identical to the whole-file reader's.
+/// The probe over-reads the fixed header; the walk rewinds to the
+/// header's end.
+const LEGACY_HEADER_PROBE_LEN: usize = 8 + engine_core::wire::MAX_TAG_LEN as usize;
+// The probe must dominate the fixed header's own length (it does
+// with every realistic domain; a compile-time refusal if that ever
+// changes — the probe would need to grow with the header).
+const _: () = assert!(LEGACY_HEADER_PROBE_LEN > 8 + JOURNAL_DOMAIN.len());
+/// Documented maximum for the journal file itself — the fail-closed
+/// ceiling every scan enforces (the open-time length check plus the
+/// streaming reader's read budget; growth beyond it refuses typed
+/// rather than allocating or scanning unbounded). Since the P3-L5
+/// streaming reader landed, no scan path holds the file: this is a
+/// ceiling, never a working-set budget (the per-frame bound is
+/// [`MAX_JOURNAL_RECORD_BYTES`]).
 pub const MAX_JOURNAL_FILE_BYTES: u64 = 1 << 32;
 
 fn check_journal_length(length: u64) -> Result<u64, JournalError> {
@@ -164,9 +232,30 @@ fn check_journal_length(length: u64) -> Result<u64, JournalError> {
     Ok(length)
 }
 
-/// Reads journal bytes for scanning, hashing, or checking the bound header.
-/// The same open handle supplies the metadata and the read. The reader also
-/// enforces the ceiling if a writer grows the file during an unlocked scan.
+/// Reads a bounded prefix of the journal file (for header-only uses):
+/// at most `len` bytes — a file shorter than the requested prefix
+/// yields its FULL content (exactly what a whole-file read would have
+/// given the header parser, so legacy and torn shapes keep their
+/// existing semantics; the bound only saves the read when the file is
+/// larger). Enforces the 4 GiB file ceiling.
+pub fn read_prefix(path: &Path, len: usize) -> Result<Vec<u8>, JournalError> {
+    let read_error = |e| io_err("read journal prefix", path, e);
+    let file = File::open(path).map_err(read_error)?;
+    let _ = check_journal_length(file.metadata().map_err(read_error)?.len())?;
+    let mut bytes = Vec::with_capacity(len);
+    file.take(len as u64)
+        .read_to_end(&mut bytes)
+        .map_err(read_error)?;
+    Ok(bytes)
+}
+
+/// Reads the WHOLE journal file into one exact-reserved `Vec` — the
+/// bounded read for callers that legitimately need every byte (the
+/// backup manifest's journal hash) and the differential oracle's
+/// reference scans. The scan paths do NOT use this (P3-L5): they
+/// stream through the framed reader with a per-frame buffer. The
+/// reader also enforces the ceiling if a writer grows the file
+/// during an unlocked read.
 pub fn read_journal_bytes(path: &Path) -> Result<Vec<u8>, JournalError> {
     let read_error = |e| io_err("read journal", path, e);
     let mut file = File::open(path).map_err(read_error)?;
@@ -187,6 +276,63 @@ pub fn read_journal_bytes(path: &Path) -> Result<Vec<u8>, JournalError> {
     }
     Ok(bytes)
 }
+
+/// (CA-18) The streaming whole-file hash — the SAME byte digest and
+/// length [`read_journal_bytes`] would return, computed through one
+/// bounded buffer instead of one file-sized `Vec`. The manifest's
+/// journal binding needs every byte READ (the SHA-256 is over the
+/// complete file), never every byte HELD: this is the last
+/// whole-file consumer (P3-L5 left the backup's hash sites as the
+/// documented legitimate whole-file reads; this retires the
+/// materialization while keeping the read).
+///
+/// **Semantics identical to the whole-file shape, by construction:**
+/// the metadata-first ceiling check at the same position
+/// (`check_journal_length` on `metadata().len()`), the read budgeted
+/// against the cap with the same fail-closed growth refusal (a file
+/// that exceeds [`MAX_JOURNAL_FILE_BYTES`] during the read refuses
+/// with the same typed `Limit` error the whole-file reader's
+/// tail-probe produced — both refuse, neither truncates), and the
+/// digest over exactly the bytes `read_journal_bytes` would have
+/// returned. The truncation behavior is therefore also identical: a
+/// truncated file hashes to its truncated bytes (the MANIFEST
+/// binding catches the mismatch downstream — the coherence check,
+/// unchanged). Working set: one [`HASH_STREAM_CHUNK_BYTES`] buffer
+/// regardless of file length, against the whole-file reader's
+/// exact-reserved O(file) allocation.
+pub fn hash_journal_file(path: &Path) -> Result<(Hash, u64), JournalError> {
+    let read_error = |e| io_err("hash journal", path, e);
+    let file = File::open(path).map_err(read_error)?;
+    check_journal_length(file.metadata().map_err(read_error)?.len())?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; HASH_STREAM_CHUNK_BYTES];
+    // The budget mirrors the whole-file reader's take-cap, plus one
+    // byte so an over-cap growth surfaces as the typed refusal rather
+    // than a silent truncation of the hashed prefix.
+    let mut reader = file.take(MAX_JOURNAL_FILE_BYTES + 1);
+    let mut hashed: u64 = 0;
+    loop {
+        let read = reader.read(&mut buffer).map_err(read_error)?;
+        if read == 0 {
+            break;
+        }
+        hashed += read as u64;
+        if hashed > MAX_JOURNAL_FILE_BYTES {
+            // The same refusal the whole-file reader's tail probe
+            // produced (identical error bytes: the cap + 1 value).
+            check_journal_length(MAX_JOURNAL_FILE_BYTES + 1)?;
+        }
+        digest.update(&buffer[..read]);
+    }
+    let hash = Hash::from_bytes(digest.finalize().as_slice())
+        .expect("the sha-256 digest is exactly the hash width");
+    Ok((hash, hashed))
+}
+
+/// (CA-18) The streaming hash's buffer — one bounded working set for
+/// any journal length (the FrameReader discipline applied to the raw
+/// byte digest; the value is a standard chunk, not a format rule).
+const HASH_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
 /// The stable transaction identity — the SHA-256 over the stable
 /// identity material (consequential identities, classification,
@@ -403,6 +549,211 @@ pub struct JournalScan {
     pub cancellations: Vec<RecordedCancellation>,
     /// The trailing state observed by the scan.
     pub tail: TailState,
+}
+
+// (PERSIST-03 instrumentation) The journal bytes consumed by
+// whole-file classifications on THIS THREAD — every streaming walk (the opens,
+// the ambiguous-write rereads, `T1Journal::scan_file`) and the
+// test-gated whole-file reference adds the bytes it actually
+// walked. This is the capture-path measurement surface: a snapshot
+// capture that reparses the journal adds the file's bytes here,
+// while a capture served from the live journal's retained frontier
+// adds nothing. Thread-local BY DESIGN: every classification runs on
+// its calling thread (the capture path, the scans, and each test own
+// their thread), so a measurement window around one caller's
+// captures reads exactly that caller's journal work — never a
+// concurrently running test's. A running total for diagnostics —
+// never an input to any decision, never a behavioral surface.
+thread_local! {
+    static CLASSIFIED_BYTES_TOTAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// (PERSIST-03 instrumentation) This thread's current
+/// [`CLASSIFIED_BYTES_TOTAL`] reading.
+#[doc(hidden)]
+pub fn classified_bytes_total() -> u64 {
+    CLASSIFIED_BYTES_TOTAL.with(|total| total.get())
+}
+
+// (PERSIST-03 instrumentation) Adds `bytes` to this thread's
+// classification total (the walk cores' single accounting point).
+#[doc(hidden)]
+fn classified_bytes_add(bytes: u64) {
+    CLASSIFIED_BYTES_TOTAL.with(|total| total.set(total.get().saturating_add(bytes)));
+}
+
+/// (PERSIST-03) One immutable append-order node of a journal
+/// generation's committed-identity segment: every committed
+/// transaction — including one later durably canceled; membership is
+/// the committed set, never the actionable subset, exactly the
+/// [`JournalScan::committed`] treatment the pre-PERSIST-03 capture
+/// scanned — extends the chain by exactly one node, and no node is
+/// ever mutated or removed, so a retained handle's named prefix is
+/// stable for the handle's whole life across later commits, refresh
+/// rebuilds, and the journal instance's own drop. The per-node
+/// allocation (the `Arc` header plus the identity and the
+/// predecessor link — see [`FRONTIER_NODE_BYTES`]) is the
+/// generation's ONE shared copy of the identity history; the
+/// pre-PERSIST-03 shape copied the full set into every capture and
+/// every completion record (the audit's n(n+1)/2 retained payload).
+struct FrontierNode {
+    id: TransactionId,
+    prev: Option<Arc<FrontierNode>>,
+}
+
+/// (PERSIST-03, the CA-17 formula discipline) The estimated per-node
+/// allocation behind one [`Arc<FrontierNode>`]: the two reference
+/// counts plus the node's own identity-and-link bytes. An ESTIMATE —
+/// the allocator's exact overhead is its own business — structurally
+/// testable through [`JournalFrontier::segment_retained_bytes`].
+const FRONTIER_NODE_BYTES: u64 =
+    (2 * std::mem::size_of::<u64>() + std::mem::size_of::<FrontierNode>()) as u64;
+
+/// (PERSIST-03) The immutable journal-generation witness: a shared
+/// append-only committed-identity segment (the [`FrontierNode`]
+/// chain) plus the prefix length a capture names, carrying the
+/// generation's identity — the journal path (a rotation creates a
+/// new generation file and a new segment; a recovered or reopened
+/// campaign builds its own chain over the same generation's
+/// records). Cloning a handle is O(1): the segment is shared behind
+/// `Arc`s and never copied, and a handle names a PREFIX of the
+/// append order (the committed count at capture), so later commits
+/// never change what an earlier handle materializes.
+///
+/// **The generation-lifetime agreement with the rotation authority
+/// (PERSIST-01's landed semantics):** a retired generation's FILE
+/// lifetime stays solely the rotation/reclamation protocol's — these
+/// handles are decoded in-memory evidence that never open, lock, or
+/// retain the file, so a retained frontier survives the generation's
+/// reclamation exactly as long as its last handle does, and never
+/// blocks a deletion. The AUTHORITY to PUBLISH a fresh frontier
+/// belongs to the authenticated live journal only (the crossing's
+/// validation boundary refuses a `Lost` or `DurabilityUnresolved`
+/// journal — PERSIST-01's rebind suspension); the handles themselves
+/// are passive evidence.
+#[derive(Clone)]
+pub struct JournalFrontier {
+    head: Option<Arc<FrontierNode>>,
+    count: u64,
+    generation: Arc<PathBuf>,
+}
+
+impl fmt::Debug for JournalFrontier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JournalFrontier")
+            .field("count", &self.count)
+            .field("generation", &self.generation.display().to_string())
+            .field("newest", &self.head.as_ref().map(|node| node.id))
+            .finish()
+    }
+}
+
+impl JournalFrontier {
+    /// The number of committed identities this handle's prefix names.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// Whether the named prefix is empty.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The generation identity the segment belongs to (the journal
+    /// path — the same file the witness was published from).
+    pub fn journal_path(&self) -> &Path {
+        &self.generation
+    }
+
+    /// Whether `id` is within this handle's named prefix (a walk of
+    /// at most `count` nodes; no allocation).
+    pub fn contains(&self, id: TransactionId) -> bool {
+        let mut node = self.head.as_deref();
+        while let Some(current) = node {
+            if current.id == id {
+                return true;
+            }
+            node = current.prev.as_deref();
+        }
+        false
+    }
+
+    /// The full-history membership view — the committed-transaction
+    /// identity set, exactly the set the pre-PERSIST-03 capture
+    /// scanned and retained (identity, never ordering). Materialized
+    /// on demand from the shared segment: O(count) time and
+    /// allocation, O(1) retained. Callers that only need membership
+    /// against a known id use [`Self::contains`].
+    pub fn to_set(&self) -> BTreeSet<TransactionId> {
+        let mut ids = BTreeSet::new();
+        let mut node = self.head.as_deref();
+        while let Some(current) = node {
+            ids.insert(current.id);
+            node = current.prev.as_deref();
+        }
+        ids
+    }
+
+    /// The named prefix's identities in journal append order (the
+    /// walk is newest-first; the reversal is the materialization
+    /// cost). The ordering is diagnostic — membership semantics are
+    /// identity-based.
+    pub fn append_order_ids(&self) -> Vec<TransactionId> {
+        let mut ids = Vec::with_capacity(self.count as usize);
+        let mut node = self.head.as_deref();
+        while let Some(current) = node {
+            ids.push(current.id);
+            node = current.prev.as_deref();
+        }
+        ids.reverse();
+        ids
+    }
+
+    /// (PERSIST-03 measurement surface) Whether two handles name the
+    /// same physical head node — i.e. they were captured at the same
+    /// committed count of the same chain (an later capture of the
+    /// same generation has a DIFFERENT head: its prefix includes the
+    /// newer commits, while the two chains still SHARE every older
+    /// node through the `prev` links — physical sharing that
+    /// [`Self::retained_bytes_of`] dedups by node, never by head).
+    pub fn shares_segment(&self, other: &Self) -> bool {
+        match (&self.head, &other.head) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// (PERSIST-03 measurement surface, the CA-17 formula discipline)
+    /// The estimated retained bytes of a SET of handles — the honest
+    /// union: one handle's worth of retained fields per record, each
+    /// DISTINCT segment node counted exactly once no matter how many
+    /// handles' prefixes include it (handles captured at different
+    /// times share every node older than the later capture), and one
+    /// generation path witness per distinct journal path. Linear in
+    /// records plus the union's node count — never the per-record
+    /// full-chain sum the head-equality heuristic would overcount.
+    pub fn retained_bytes_of(handles: &[&JournalFrontier]) -> u64 {
+        // The retained handle itself: the clone-stable witness fields
+        // plus the amortized Arc header share.
+        const HANDLE_BYTES: u64 =
+            std::mem::size_of::<JournalFrontier>() as u64 + 2 * std::mem::size_of::<u64>() as u64;
+        // The shared generation path witness (the PathBuf and its Arc
+        // header), counted once per distinct journal path.
+        const GENERATION_BYTES: u64 = 64;
+        let mut nodes: BTreeSet<usize> = BTreeSet::new();
+        let mut generations: BTreeSet<&Path> = BTreeSet::new();
+        for handle in handles {
+            let mut node = handle.head.as_ref();
+            while let Some(current) = node {
+                nodes.insert(Arc::as_ptr(current) as *const () as usize);
+                node = current.prev.as_ref();
+            }
+            generations.insert(handle.generation.as_path());
+        }
+        HANDLE_BYTES * handles.len() as u64
+            + FRONTIER_NODE_BYTES * nodes.len() as u64
+            + GENERATION_BYTES * generations.len() as u64
+    }
 }
 
 /// Typed journal failures. `AmbiguousCommit` and
@@ -1092,6 +1443,262 @@ pub fn read_bound_header(
     })
 }
 
+// ----------------- the streaming framed reader (B02, lane P3-L5)
+//
+// The frame format is streaming-shaped by construction: every frame
+// is `[u64 little-endian length][record bytes]` — the length
+// PREFIXES its record — and the record chain hashes run forward from
+// the header's anchor, so one sequential pass with a per-frame
+// buffer reproduces the whole-file walk's every decision. This
+// block is the bounded-buffer replacement for the whole-file
+// `read_journal_bytes` in every scan path; the whole-file walk it
+// replaced survives below, test-gated, as the differential oracle.
+
+/// The 8-byte frame length prefix's read outcome.
+enum LengthPrefix {
+    /// The scan ended cleanly: the file or the read budget is
+    /// exactly exhausted (the whole-file loop's `offset ==
+    /// bytes.len()`).
+    End,
+    /// A partial prefix — the classical torn tail (the whole-file
+    /// walk's `remaining < 8` arm, take-cap truncation included).
+    Torn,
+    /// The complete prefix and the payload length it declares.
+    Full(u64),
+}
+
+/// One frame's read outcome.
+enum FrameOutcome {
+    /// The complete frame; its record bytes are in the reused
+    /// per-frame buffer.
+    Buffered,
+    /// The complete frame, consumed WITHOUT buffering: its declared
+    /// size exceeds [`MAX_JOURNAL_RECORD_BYTES`], so no strict decode
+    /// could ever accept it — the identical `Undecodable` walk-past
+    /// the whole-file reader's failed decode produced, without the
+    /// bytes ever landing in memory.
+    Skipped,
+    /// The declared payload exceeds the scan budget or the bytes the
+    /// file actually holds — the whole-file `frame_end`'s `None`.
+    Torn,
+}
+
+/// (B02, P3-L5) THE STREAMING FRAMED READER — the bounded-buffer
+/// journal read. One open read handle (the single-writer lock lives
+/// on the sidecar, so the data file's bytes are never range-locked
+/// and every scan reads through its own handle); the walk cursor
+/// counts consumed bytes, budgeted against the 4 GiB ceiling exactly
+/// as the whole-file reader's `take` cap was; the end-of-walk length
+/// observation is the whole-file reader's `bytes.len()` (with the
+/// grew-past-the-ceiling probe). The working set is ONE frame's
+/// bytes plus the I/O buffer — never the file.
+///
+/// **The equivalence contract (the differential oracle's
+/// subject):** on identical bytes, every classification decision,
+/// every `JournalState`/`JournalScan` field, and every
+/// `JournalError` surface is byte-identical to the whole-file
+/// reader's, pinned by the differential corpus. The one deliberate
+/// divergence lives inside the untimestampable concurrent-growth
+/// race PAST the ceiling: the whole-file reader probed before
+/// classifying anything, the streaming reader classifies as it
+/// reads, so a file that both exceeds the cap AND carries
+/// committed-history damage can surface a different fail-closed
+/// error depending on which reader ran — both refuse, neither
+/// truncates, and no static fixture (the oracle's domain) can
+/// distinguish them. A mid-read I/O failure likewise surfaces where
+/// the walk meets it rather than before the first frame; on every
+/// readable file the two are indistinguishable.
+struct FrameReader {
+    reader: BufReader<File>,
+    path: PathBuf,
+    /// The walk cursor — bytes consumed so far (the whole-file
+    /// walk's `offset`). Never exceeds [`MAX_JOURNAL_FILE_BYTES`].
+    consumed: u64,
+    /// (test instrumentation) the largest frame this reader ever
+    /// buffered — the working-set bound's observable (the
+    /// differential corpus asserts it stays under
+    /// [`MAX_JOURNAL_RECORD_BYTES`] even over giant-declared frames).
+    #[cfg(test)]
+    peak_frame_bytes: u64,
+}
+
+impl FrameReader {
+    /// Opens the data file and enforces the file-length ceiling on
+    /// the observed length, exactly where the whole-file read
+    /// enforced it. The whole-file reader's exact-reserve step has
+    /// no streaming counterpart (there is no file-sized allocation
+    /// to reserve); its failure mapping is preserved per frame
+    /// ([`Self::read_frame`]'s bounded reserve).
+    fn open(path: &Path) -> Result<Self, JournalError> {
+        let read_error = |e| io_err("read journal", path, e);
+        let file = File::open(path).map_err(read_error)?;
+        check_journal_length(file.metadata().map_err(read_error)?.len())?;
+        Ok(FrameReader {
+            reader: BufReader::new(file),
+            path: path.to_path_buf(),
+            consumed: 0,
+            #[cfg(test)]
+            peak_frame_bytes: 0,
+        })
+    }
+
+    /// The whole-file reader's read-error surface (`read journal`
+    /// at this path) — byte-identical, so the differential oracle's
+    /// error comparisons see the same strings.
+    fn read_error(&self, source: io::Error) -> JournalError {
+        io_err("read journal", &self.path, source)
+    }
+
+    /// The walk cursor (bytes consumed so far).
+    fn consumed(&self) -> u64 {
+        self.consumed
+    }
+
+    /// Reads at most `len` bytes — the header probe: a file shorter
+    /// than the probe yields its FULL content (the L1
+    /// [`read_prefix`] contract — exactly the bytes the whole-file
+    /// reader would have handed the header parser).
+    fn read_probe(&mut self, len: usize) -> Result<Vec<u8>, JournalError> {
+        let mut bytes = Vec::with_capacity(len);
+        let mut chunk = [0u8; 8192];
+        while bytes.len() < len {
+            let want = (len - bytes.len()).min(chunk.len());
+            let read = self
+                .reader
+                .read(&mut chunk[..want])
+                .map_err(|e| self.read_error(e))?;
+            if read == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..read]);
+            self.consumed += read as u64;
+        }
+        Ok(bytes)
+    }
+
+    /// Repositions the walk cursor: the legacy header probe may
+    /// over-read the fixed header (the probe is sized for error
+    /// identity, not for the header alone), so the walk rewinds to
+    /// the header's end before the first frame.
+    fn seek_to(&mut self, offset: u64) -> Result<(), JournalError> {
+        self.reader
+            .seek(SeekFrom::Start(offset))
+            .map_err(|e| self.read_error(e))?;
+        self.consumed = offset;
+        Ok(())
+    }
+
+    /// Reads the next frame's 8-byte length prefix (budgeted: a
+    /// prefix the remaining scan budget cannot hold whole is the
+    /// torn tail the whole-file `take` truncation produced).
+    fn read_length_prefix(&mut self) -> Result<LengthPrefix, JournalError> {
+        let mut prefix = [0u8; 8];
+        let budget = MAX_JOURNAL_FILE_BYTES - self.consumed;
+        let want = usize::try_from(budget.min(8)).expect("at most 8");
+        let mut read = 0;
+        while read < want {
+            let n = self
+                .reader
+                .read(&mut prefix[read..want])
+                .map_err(|e| self.read_error(e))?;
+            if n == 0 {
+                break;
+            }
+            read += n;
+            self.consumed += n as u64;
+        }
+        if read == 0 {
+            Ok(LengthPrefix::End)
+        } else if read < 8 {
+            Ok(LengthPrefix::Torn)
+        } else {
+            Ok(LengthPrefix::Full(u64::from_le_bytes(prefix)))
+        }
+    }
+
+    /// Reads one frame's declared payload into the reused `buf` —
+    /// or past it, unbuffered, when the declaration exceeds
+    /// [`MAX_JOURNAL_RECORD_BYTES`] (no strict decode could accept
+    /// such a frame; the classification is the whole-file reader's
+    /// decode failure, and the bytes never land in memory).
+    fn read_frame(
+        &mut self,
+        declared: u64,
+        buf: &mut Vec<u8>,
+    ) -> Result<FrameOutcome, JournalError> {
+        let budget = MAX_JOURNAL_FILE_BYTES - self.consumed;
+        if declared > budget {
+            // The frame declares past the scan's ceiling — the torn
+            // tail the whole-file `take` cap produced.
+            return Ok(FrameOutcome::Torn);
+        }
+        if declared > MAX_JOURNAL_RECORD_BYTES {
+            let mut remaining = declared;
+            while remaining > 0 {
+                let take = {
+                    // The path-only error mapping keeps this borrow
+                    // disjoint from the buffer's lifetime (fill_buf's
+                    // slice borrows the reader through the arm).
+                    let chunk = self
+                        .reader
+                        .fill_buf()
+                        .map_err(|e| io_err("read journal", &self.path, e))?;
+                    if chunk.is_empty() {
+                        return Ok(FrameOutcome::Torn);
+                    }
+                    chunk
+                        .len()
+                        .min(usize::try_from(remaining).unwrap_or(usize::MAX))
+                };
+                self.reader.consume(take);
+                self.consumed += take as u64;
+                remaining -= take as u64;
+            }
+            return Ok(FrameOutcome::Skipped);
+        }
+        let len = usize::try_from(declared).expect("≤ MAX_JOURNAL_RECORD_BYTES");
+        buf.clear();
+        buf.try_reserve(len)
+            .map_err(|_| self.read_error(io::Error::from(io::ErrorKind::OutOfMemory)))?;
+        buf.resize(len, 0);
+        let mut filled = 0;
+        while filled < len {
+            let n = self
+                .reader
+                .read(&mut buf[filled..])
+                .map_err(|e| self.read_error(e))?;
+            if n == 0 {
+                return Ok(FrameOutcome::Torn);
+            }
+            filled += n;
+            self.consumed += n as u64;
+        }
+        #[cfg(test)]
+        self.record_peak(len as u64);
+        Ok(FrameOutcome::Buffered)
+    }
+
+    #[cfg(test)]
+    fn record_peak(&mut self, len: u64) {
+        self.peak_frame_bytes = self.peak_frame_bytes.max(len);
+    }
+
+    /// The whole-file reader's `bytes.len()`: the file's actual
+    /// length, observed once at the end of the walk. A length beyond
+    /// the ceiling is the grew-past-the-cap probe — the whole-file
+    /// reader's post-read check, the same fail-closed refusal.
+    fn file_length(&mut self) -> Result<u64, JournalError> {
+        let actual = self
+            .reader
+            .seek(SeekFrom::End(0))
+            .map_err(|e| self.read_error(e))?;
+        if actual > MAX_JOURNAL_FILE_BYTES {
+            check_journal_length(MAX_JOURNAL_FILE_BYTES + 1)?;
+        }
+        Ok(actual.min(MAX_JOURNAL_FILE_BYTES))
+    }
+}
+
 /// (V2-W F4) The bound-journal scan: the identity-verifying
 /// read-only classification. An ABSENT file is a typed missing-
 /// evidence refusal — never the empty-journal fallback (once the
@@ -1106,7 +1713,56 @@ pub fn read_bound_header(
 /// creation resolution remains the exclusive province of the
 /// PRE-BINDING creation path (`T1Journal::open_bound_creating`'s
 /// initialization of a journal whose binding was never published).
+/// (P3-L5) The scan STREAMS: the bound header probe (a bounded
+/// prefix — the header parser is pure byte comparison, so the probe
+/// is exactly the header's length), then the framed walk with a
+/// per-frame buffer; the whole-file body this replaced is preserved
+/// verbatim below as the differential oracle.
 pub fn scan_bound_file(
+    path: impl AsRef<Path>,
+    founding: &crate::hash::Hash,
+    root_id: &crate::hash::Hash,
+) -> Result<JournalScan, JournalError> {
+    let path = path.as_ref();
+    let mut reader = FrameReader::open(path)?;
+    let header = bound_header_bytes(founding, root_id);
+    match read_bound_header(&reader.read_probe(header.len())?, founding, root_id)? {
+        BoundHeaderState::Fresh => Err(JournalError::Io {
+            op: "read bound journal",
+            path: path.display().to_string(),
+            source: io::Error::from(io::ErrorKind::NotFound),
+        }),
+        BoundHeaderState::TornCreation { byte_len } => Err(JournalError::CorruptHeader {
+            detail: format!(
+                "torn bound header — damaged evidence, never an inert scan \
+                 (prefix of {byte_len} bytes)"
+            ),
+        }),
+        BoundHeaderState::Matching { header_hash } => {
+            let state = classify_streaming(
+                JournalState::empty_bound(header_hash, header.len() as u64),
+                &mut reader,
+                header_hash,
+            )?;
+            Ok(JournalScan {
+                committed: state.committed,
+                cancellations: state.cancellations,
+                tail: state.observed_tail,
+            })
+        }
+    }
+}
+
+/// (P3-L5) THE DIFFERENTIAL ORACLE'S WHOLE-FILE REFERENCE — the
+/// exact pre-streaming `scan_bound_file` body (the whole-file read,
+/// the whole-file `classify_bound`), compile-time isolated to tests.
+/// The differential corpus (`journal_streaming_differential`)
+/// asserts this function's output byte-identical to the production
+/// streaming path's on identical fixtures — states and error
+/// surfaces. Retained for exactly as long as the oracle is; never a
+/// production path.
+#[cfg(test)]
+fn scan_bound_file_whole_file(
     path: impl AsRef<Path>,
     founding: &crate::hash::Hash,
     root_id: &crate::hash::Hash,
@@ -1161,6 +1817,16 @@ struct JournalState {
     /// The hash of the last validly processed record (the chain
     /// anchor for the next append).
     chain_prev: Hash,
+    /// (PERSIST-03) The append-order committed-identity segment —
+    /// the shared immutable chain every `JournalFrontier` handle
+    /// names a prefix of. Maintained beside `committed` at every
+    /// site that admits one (the classification walks and
+    /// `append_transaction`); a refresh rebuild replaces it wholesale
+    /// (earlier handles keep the earlier chain alive through their
+    /// `Arc`s — the old generation's decoded evidence).
+    frontier_head: Option<Arc<FrontierNode>>,
+    /// (PERSIST-03) The segment's length (the committed count).
+    frontier_count: u64,
 }
 
 impl JournalState {
@@ -1176,6 +1842,8 @@ impl JournalState {
             tail_resolved: true,
             next_sequence: 1,
             chain_prev: header_hash,
+            frontier_head: None,
+            frontier_count: 0,
         }
     }
 
@@ -1193,7 +1861,21 @@ impl JournalState {
             tail_resolved: true,
             next_sequence: 1,
             chain_prev: header_hash,
+            frontier_head: None,
+            frontier_count: 0,
         }
+    }
+
+    /// (PERSIST-03) Extends the append-order identity segment by one
+    /// committed transaction — one immutable node linked in front of
+    /// the current head. O(1); outstanding handles are untouched
+    /// (they name earlier prefixes).
+    fn frontier_push(&mut self, id: TransactionId) {
+        self.frontier_head = Some(Arc::new(FrontierNode {
+            id,
+            prev: self.frontier_head.take(),
+        }));
+        self.frontier_count += 1;
     }
 }
 
@@ -1203,15 +1885,22 @@ struct Damage {
     kind: TailKind,
 }
 
-/// The classification walk — the documented rules of the module
-/// docs, applied in one sequential pass.
+/// (P3-L5) The whole-file classification walk — the differential
+/// oracle's reference (compile-time isolated to tests; the
+/// production walk is [`classify_streaming`]). The documented rules
+/// of the module docs, applied in one sequential pass over the
+/// whole file's bytes.
+#[cfg(test)]
 fn classify(bytes: &[u8], header_hash: Hash) -> Result<JournalState, JournalError> {
     let state = JournalState::empty(header_hash);
     classify_from(state, bytes, header_hash, header_bytes().len())
 }
 
-/// (V2-W F4) The bound-journal classification walk — the identical
-/// documented rules over the bound header's anchor and length.
+/// (P3-L5) The whole-file bound-journal classification walk — the
+/// differential oracle's reference (test-gated; the production walk
+/// is [`classify_streaming`]). The identical documented rules over
+/// the bound header's anchor and length.
+#[cfg(test)]
 fn classify_bound(
     bytes: &[u8],
     header_hash: Hash,
@@ -1221,6 +1910,11 @@ fn classify_bound(
     classify_from(state, bytes, header_hash, header_len)
 }
 
+/// (P3-L5) The whole-file strict bound state — the differential
+/// oracle's reference for the bound open and the ambiguous-write
+/// reread (test-gated; the production path is
+/// [`strict_bound_state_streaming`]).
+#[cfg(test)]
 fn strict_bound_state(
     bytes: &[u8],
     founding: &Hash,
@@ -1241,14 +1935,22 @@ fn strict_bound_state(
     }
 }
 
+/// (P3-L5) The whole-file walk's frame-boundary arithmetic — the
+/// oracle's companion (test-gated; the streaming reader expresses
+/// the same boundary as "declared length vs. the bytes actually
+/// available until EOF, budgeted by the ceiling").
+#[cfg(test)]
 fn frame_end(payload_start: usize, declared: u64, file_len: usize) -> Option<u64> {
     let end = (payload_start as u64).checked_add(declared)?;
     (end <= file_len as u64).then_some(end)
 }
 
-/// The shared sequential walk (both header shapes): the state's
-/// append_offset carries the header length; the chain anchors at the
-/// header's hash.
+/// (P3-L5) The whole-file shared sequential walk — the differential
+/// oracle's core (compile-time isolated to tests; the production
+/// walk is [`classify_streaming`], decision for decision). The
+/// state's append_offset carries the header length; the chain
+/// anchors at the header's hash.
+#[cfg(test)]
 fn classify_from(
     mut state: JournalState,
     bytes: &[u8],
@@ -1415,6 +2117,7 @@ fn classify_from(
                     frontier,
                     plan,
                 });
+                state.frontier_push(id);
                 pending_ids.clear();
                 state.next_sequence += 1;
                 last_valid_end = frame_end;
@@ -1507,7 +2210,395 @@ fn classify_from(
             state.inert_ids.remove(&identity);
         }
     }
+    // (PERSIST-03 instrumentation) this whole-file classification
+    // consumed the file's bytes.
+    classified_bytes_add(bytes.len() as u64);
     Ok(state)
+}
+
+/// (P3-L5) THE STREAMING CLASSIFICATION WALK — the whole-file
+/// [`classify_from`] walk's documented rules over the streaming
+/// reader, decision for decision: the same damage-first-wins rule,
+/// the same chain re-anchoring at validating commits, the same
+/// fail-closed corruption rules with the same `at` offsets (each
+/// frame's start) and the same trailing classification over the
+/// file's actual length. The state's `append_offset` carries the
+/// header length and the reader's cursor sits there (the header
+/// probe consumed exactly that much, or was rewound to it); the
+/// chain anchors at the header's hash; the per-frame buffer is
+/// reused across frames and bounded by
+/// [`MAX_JOURNAL_RECORD_BYTES`] — the whole file never lands in
+/// memory.
+fn classify_streaming(
+    mut state: JournalState,
+    reader: &mut FrameReader,
+    header_hash: Hash,
+) -> Result<JournalState, JournalError> {
+    let mut expected_prev = header_hash;
+    let mut chain_ok = true;
+    let mut damage: Option<Damage> = None;
+    // The pending (uncommitted) capture group.
+    let mut pending: Vec<ConsequenceEnvelope> = Vec::new();
+    let mut pending_ids: Vec<ConsequenceId> = Vec::new();
+    let mut pending_digest = Sha256::new();
+    let mut last_valid_end = reader.consumed();
+    // The reused per-frame buffer: one frame's bytes at most.
+    let mut record_buf: Vec<u8> = Vec::new();
+
+    loop {
+        let frame_start = reader.consumed();
+        let declared = match reader.read_length_prefix()? {
+            LengthPrefix::End => break,
+            LengthPrefix::Torn => {
+                // A partial length prefix — the classical torn tail.
+                damage = Some(Damage {
+                    offset: frame_start,
+                    kind: TailKind::TornFrame,
+                });
+                break;
+            }
+            LengthPrefix::Full(len) => len,
+        };
+        if declared == 0 {
+            // A zero-length frame is the documented zero-fill
+            // artifact (or garbage): damage, walked past.
+            if damage.is_none() {
+                damage = Some(Damage {
+                    offset: frame_start,
+                    kind: TailKind::Undecodable,
+                });
+            }
+            chain_ok = false;
+            continue;
+        }
+        let record_bytes: &[u8] = match reader.read_frame(declared, &mut record_buf)? {
+            FrameOutcome::Torn => {
+                // The frame claims more bytes than the budget or the
+                // file holds — torn.
+                damage = Some(Damage {
+                    offset: frame_start,
+                    kind: TailKind::TornFrame,
+                });
+                break;
+            }
+            FrameOutcome::Skipped => {
+                // A declaration no bounded-field decode could accept:
+                // the whole-file reader's undecodable walk-past,
+                // without the bytes.
+                if damage.is_none() {
+                    damage = Some(Damage {
+                        offset: frame_start,
+                        kind: TailKind::Undecodable,
+                    });
+                }
+                chain_ok = false;
+                continue;
+            }
+            FrameOutcome::Buffered => record_buf.as_slice(),
+        };
+        let (prev, record) = match decode_record(record_bytes) {
+            Ok(decoded) => decoded,
+            Err(_) => {
+                if damage.is_none() {
+                    damage = Some(Damage {
+                        offset: frame_start,
+                        kind: TailKind::Undecodable,
+                    });
+                }
+                chain_ok = false;
+                continue;
+            }
+        };
+        if chain_ok && prev != expected_prev {
+            if damage.is_none() {
+                damage = Some(Damage {
+                    offset: frame_start,
+                    kind: TailKind::ChainDamage,
+                });
+            }
+            chain_ok = false;
+            continue;
+        }
+        let record_hash = hash_object(record_bytes);
+        match record {
+            JournalRecord::Capture { envelope_bytes } => {
+                match ConsequenceEnvelope::decode(&envelope_bytes) {
+                    Ok(envelope) => {
+                        state.inert_ids.insert(envelope.id);
+                        pending_ids.push(envelope.id);
+                        pending.push(envelope);
+                        pending_digest.update(record_bytes);
+                    }
+                    Err(_) => {
+                        // The frame decodes as a record but the
+                        // envelope inside is damaged.
+                        if damage.is_none() {
+                            damage = Some(Damage {
+                                offset: frame_start,
+                                kind: TailKind::Undecodable,
+                            });
+                        }
+                        chain_ok = false;
+                    }
+                }
+            }
+            JournalRecord::Commit {
+                id,
+                sequence,
+                record_count,
+                digest,
+                identities,
+                position,
+                classification,
+                dependencies,
+                frontier,
+                plan,
+            } => {
+                // A decodable commit record whose semantic checks
+                // fail is post-write corruption of committed history
+                // (the single-writer, no-append-past-tail discipline
+                // makes a mismatch unreachable at write time): fail
+                // closed, evidence preserved.
+                let fail_closed = |rule: &'static str| {
+                    Err(JournalError::CorruptCommitted {
+                        at: frame_start,
+                        rule,
+                    })
+                };
+                if sequence != state.next_sequence {
+                    return fail_closed(if sequence < state.next_sequence {
+                        "sequence-regression"
+                    } else {
+                        "sequence-gap"
+                    });
+                }
+                if record_count != pending.len() as u64 {
+                    return fail_closed("count-mismatch");
+                }
+                if digest.as_bytes()[..] != pending_digest.finalize_reset()[..] {
+                    return fail_closed("digest-mismatch");
+                }
+                if identities != pending_ids {
+                    return fail_closed("identity-set-mismatch");
+                }
+                let derived = derive_transaction_id(&identities, classification, &plan);
+                if id != derived {
+                    return fail_closed("identity-derivation");
+                }
+                if state.committed_index.contains_key(&id) {
+                    return fail_closed("duplicate-transaction-id");
+                }
+                if let Some(site) = damage {
+                    // A fully validating commit after earlier damage:
+                    // the writer wrote this commit over a clean file,
+                    // so the damage modified committed history.
+                    return Err(JournalError::CorruptCommitted {
+                        at: site.offset,
+                        rule: "damage-within-committed-history",
+                    });
+                }
+                let frame_end = reader.consumed();
+                state.committed_index.insert(id, state.committed.len());
+                state.committed.push(CommittedTransaction {
+                    id,
+                    sequence,
+                    record_count,
+                    digest,
+                    envelopes: std::mem::take(&mut pending),
+                    position,
+                    classification,
+                    dependencies,
+                    frontier,
+                    plan,
+                });
+                state.frontier_push(id);
+                pending_ids.clear();
+                state.next_sequence += 1;
+                last_valid_end = frame_end;
+                state.append_offset = frame_end;
+                // A validated commit proves its own bytes; the chain
+                // re-anchors here — and the append chain anchors at
+                // the last durable record (an unresolved tail's
+                // captures are truncated before any append).
+                chain_ok = true;
+                expected_prev = record_hash;
+                state.chain_prev = record_hash;
+                continue;
+            }
+            JournalRecord::Cancellation {
+                target,
+                sequence,
+                reason,
+                detail,
+            } => {
+                let fail_closed = |rule: &'static str| {
+                    Err(JournalError::CorruptCommitted {
+                        at: frame_start,
+                        rule,
+                    })
+                };
+                if sequence != state.next_sequence {
+                    return fail_closed(if sequence < state.next_sequence {
+                        "sequence-regression"
+                    } else {
+                        "sequence-gap"
+                    });
+                }
+                if !state.committed_index.contains_key(&target) {
+                    return fail_closed("cancel-unknown-target");
+                }
+                if state.canceled_ids.contains(&target) {
+                    return fail_closed("cancel-duplicate-target");
+                }
+                if let Some(site) = damage {
+                    return Err(JournalError::CorruptCommitted {
+                        at: site.offset,
+                        rule: "damage-within-committed-history",
+                    });
+                }
+                state.canceled_ids.insert(target);
+                state.cancellations.push(RecordedCancellation {
+                    sequence,
+                    target,
+                    reason,
+                    detail,
+                });
+                state.next_sequence += 1;
+                let frame_end = reader.consumed();
+                last_valid_end = frame_end;
+                state.append_offset = frame_end;
+                chain_ok = true;
+                expected_prev = record_hash;
+                state.chain_prev = record_hash;
+                continue;
+            }
+        }
+        expected_prev = record_hash;
+    }
+
+    // The trailing classification: damage or pending captures beyond
+    // the last valid record are the inert tail (never actionable,
+    // never acknowledged). Committed history ended at
+    // `last_valid_end`; the file's actual length — observed once at
+    // the walk's end, ceiling-probed — is the whole-file reader's
+    // `bytes.len()` (the saturating subtraction only guards the
+    // uncontracted shrink-during-scan race; on every quiescent file
+    // the actual length covers every walk position).
+    let file_len = reader.file_length()?;
+    if let Some(site) = damage {
+        state.observed_tail = TailState::Inert {
+            byte_len: file_len.saturating_sub(last_valid_end),
+            kind: site.kind,
+        };
+    } else if !pending.is_empty() {
+        state.observed_tail = TailState::Inert {
+            byte_len: file_len.saturating_sub(last_valid_end),
+            kind: TailKind::MissingCommit,
+        };
+    } else {
+        state.observed_tail = TailState::Clean;
+    }
+    state.tail_resolved = state.append_offset == file_len;
+    // Identities that landed in committed transactions are not
+    // `Readable`-tail state.
+    for transaction in &state.committed {
+        for identity in transaction.envelopes.iter().map(|e| e.id) {
+            state.inert_ids.remove(&identity);
+        }
+    }
+    // (PERSIST-03 instrumentation) this streaming classification
+    // consumed the bytes up to the reader's final cursor.
+    classified_bytes_add(reader.consumed());
+    Ok(state)
+}
+
+/// (P3-L5) The legacy header's streaming classification: the rewind
+/// over the header probe's over-read (see
+/// [`LEGACY_HEADER_PROBE_LEN`]), then the walk. The whole-file
+/// [`classify`] remains in-tree, test-gated, as this path's
+/// differential oracle.
+fn classify_legacy_streaming(
+    reader: &mut FrameReader,
+    header_hash: Hash,
+) -> Result<JournalState, JournalError> {
+    reader.seek_to(header_bytes().len() as u64)?;
+    classify_streaming(JournalState::empty(header_hash), reader, header_hash)
+}
+
+/// (P3-L5) The strict bound classification's streaming form — the
+/// whole-file [`strict_bound_state`]'s decisions and refusal
+/// strings: the bound header probe at exactly the header's length
+/// (the bound header parser is pure byte comparison — no decoder,
+/// no over-read), then the walk. The whole-file function remains
+/// in-tree, test-gated, as this path's differential oracle.
+fn strict_bound_state_streaming(
+    reader: &mut FrameReader,
+    founding: &Hash,
+    root_id: &Hash,
+) -> Result<JournalState, JournalError> {
+    let header = bound_header_bytes(founding, root_id);
+    match read_bound_header(&reader.read_probe(header.len())?, founding, root_id)? {
+        BoundHeaderState::Matching { header_hash } => classify_streaming(
+            JournalState::empty_bound(header_hash, header.len() as u64),
+            reader,
+            header_hash,
+        ),
+        BoundHeaderState::Fresh => Err(JournalError::CorruptHeader {
+            detail: "the bound journal is empty — no complete header".into(),
+        }),
+        BoundHeaderState::TornCreation { byte_len } => Err(JournalError::CorruptHeader {
+            detail: format!("torn bound header — damaged evidence (prefix of {byte_len} bytes)"),
+        }),
+    }
+}
+
+/// (P3-L5) THE DIFFERENTIAL ORACLE'S WHOLE-FILE REFERENCE for the
+/// legacy `T1Journal::scan_file` — the exact pre-streaming body
+/// (the whole-file read, the whole-file `classify`), compile-time
+/// isolated to tests. The differential corpus
+/// (`journal_streaming_differential`) asserts this function's
+/// output byte-identical to the production streaming path's on
+/// identical fixtures — states and error surfaces. (The production
+/// `scan_file` lives inside the `T1Journal` impl; its reference
+/// sits here with the other classification helpers.) Retained for
+/// exactly as long as the oracle is; never a production path.
+#[cfg(test)]
+fn scan_file_whole_file(path: impl AsRef<Path>) -> Result<JournalScan, JournalError> {
+    let path = path.as_ref();
+    let bytes = match read_journal_bytes(path) {
+        Ok(bytes) => bytes,
+        Err(JournalError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+            return Ok(JournalScan {
+                committed: Vec::new(),
+                cancellations: Vec::new(),
+                tail: TailState::Clean,
+            });
+        }
+        Err(error) => return Err(error),
+    };
+    match read_header(&bytes)? {
+        HeaderState::Fresh => Ok(JournalScan {
+            committed: Vec::new(),
+            cancellations: Vec::new(),
+            tail: TailState::Clean,
+        }),
+        HeaderState::TornCreation { byte_len } => Ok(JournalScan {
+            committed: Vec::new(),
+            cancellations: Vec::new(),
+            tail: TailState::Inert {
+                byte_len,
+                kind: TailKind::TornCreation,
+            },
+        }),
+        HeaderState::Valid { header_hash } => {
+            let state = classify(&bytes, header_hash)?;
+            Ok(JournalScan {
+                committed: state.committed,
+                cancellations: state.cancellations,
+                tail: state.observed_tail,
+            })
+        }
+    }
 }
 
 /// The stable-identity derivation (shared by the writer and the
@@ -1563,6 +2654,11 @@ pub struct T1Journal {
     /// A commit or cancellation may have reached disk despite an I/O failure.
     needs_reconciliation: bool,
     state: JournalState,
+    /// (PERSIST-03) This instance's shared generation identity for
+    /// every [`JournalFrontier`](crate::journal::JournalFrontier) it
+    /// publishes — the journal path, one `Arc` for the instance's
+    /// whole life (a rotation or a recovery creates its own).
+    frontier_generation: Arc<PathBuf>,
     /// The sessions's caller-observed acknowledgments — never
     /// persisted, never claimed for a prior session.
     acknowledged: BTreeSet<TransactionId>,
@@ -1612,7 +2708,7 @@ impl T1Journal {
         // lacks; every write seeks to the end first (the journal is
         // append-only by design under the single-writer lock).
         let lock = open_lock_file(&path)?;
-        let bytes = read_journal_bytes(&path)?;
+        let mut reader = FrameReader::open(&path)?;
         let mut journal = T1Journal {
             path: path.clone(),
             file,
@@ -1620,6 +2716,7 @@ impl T1Journal {
             binding: None,
             needs_reconciliation: false,
             state: JournalState::empty(Hash::ZERO),
+            frontier_generation: Arc::new(path.clone()),
             acknowledged: BTreeSet::new(),
             fault,
             sync_count: 0,
@@ -1627,7 +2724,7 @@ impl T1Journal {
             next_sync_handle: None,
             platform_tier: platform_tier(),
         };
-        match read_header(&bytes)? {
+        match read_header(&reader.read_probe(LEGACY_HEADER_PROBE_LEN)?)? {
             HeaderState::Fresh | HeaderState::TornCreation { .. } => {
                 // (Re-)initialize: the header is one write + one fsync,
                 // so a crash can only have left a prefix — nothing
@@ -1647,7 +2744,7 @@ impl T1Journal {
                 journal.state = JournalState::empty(hash_object(&header));
             }
             HeaderState::Valid { header_hash } => {
-                journal.state = classify(&bytes, header_hash)?;
+                journal.state = classify_legacy_streaming(&mut reader, header_hash)?;
                 journal.resolve_tail()?;
             }
         }
@@ -1710,7 +2807,7 @@ impl T1Journal {
                 detail: "the bound journal is absent — an ordinary open never creates it".into(),
             })?;
         let lock = open_lock_file(&path)?;
-        let bytes = read_journal_bytes(&path)?;
+        let mut reader = FrameReader::open(&path)?;
         let mut journal = T1Journal {
             path: path.clone(),
             file,
@@ -1718,6 +2815,7 @@ impl T1Journal {
             binding: Some((*founding, *root_id)),
             needs_reconciliation: false,
             state: JournalState::empty_bound(Hash::ZERO, 0),
+            frontier_generation: Arc::new(path.clone()),
             acknowledged: BTreeSet::new(),
             fault: None,
             sync_count: 0,
@@ -1725,7 +2823,7 @@ impl T1Journal {
             next_sync_handle: None,
             platform_tier: platform_tier(),
         };
-        journal.state = strict_bound_state(&bytes, founding, root_id)?;
+        journal.state = strict_bound_state_streaming(&mut reader, founding, root_id)?;
         journal.resolve_tail()?;
         Ok(journal)
     }
@@ -1889,7 +2987,7 @@ impl T1Journal {
         created_here: bool,
     ) -> Result<Self, JournalError> {
         let lock = open_lock_file(path)?;
-        let bytes = read_journal_bytes(path)?;
+        let mut reader = FrameReader::open(path)?;
         let mut journal = T1Journal {
             path: path.to_path_buf(),
             file,
@@ -1897,6 +2995,7 @@ impl T1Journal {
             binding: Some((*founding, *root_id)),
             needs_reconciliation: false,
             state: JournalState::empty_bound(Hash::ZERO, 0),
+            frontier_generation: Arc::new(path.to_path_buf()),
             acknowledged: BTreeSet::new(),
             fault: None,
             sync_count: 0,
@@ -1905,7 +3004,7 @@ impl T1Journal {
             platform_tier: platform_tier(),
         };
         let header = bound_header_bytes(founding, root_id);
-        match read_bound_header(&bytes, founding, root_id)? {
+        match read_bound_header(&reader.read_probe(header.len())?, founding, root_id)? {
             BoundHeaderState::Fresh => {
                 if !created_here {
                     // (Option B) An EXISTING zero-byte file is
@@ -1960,7 +3059,11 @@ impl T1Journal {
                 // with the bytes preserved (never silently adopted
                 // as a fresh campaign's authoritative root, never
                 // truncated).
-                let state = classify_bound(&bytes, header_hash, header.len())?;
+                let state = classify_streaming(
+                    JournalState::empty_bound(header_hash, header.len() as u64),
+                    &mut reader,
+                    header_hash,
+                )?;
                 if !state.committed.is_empty()
                     || !state.cancellations.is_empty()
                     || state.observed_tail != TailState::Clean
@@ -1985,10 +3088,15 @@ impl T1Journal {
     /// writer, because the writer's exclusive lock lives on the
     /// sidecar file — the data file's bytes are never range-locked).
     /// An absent file is an empty journal: nothing pending.
+    /// (P3-L5) The scan STREAMS: the header probe (a bounded
+    /// prefix), then the framed walk with a per-frame buffer — the
+    /// file never lands in memory. The whole-file body this
+    /// replaced is preserved verbatim (test-gated) as
+    /// `scan_file_whole_file`, the differential oracle's reference.
     pub fn scan_file(path: impl AsRef<Path>) -> Result<JournalScan, JournalError> {
         let path = path.as_ref();
-        let bytes = match read_journal_bytes(path) {
-            Ok(bytes) => bytes,
+        let mut reader = match FrameReader::open(path) {
+            Ok(reader) => reader,
             Err(JournalError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 return Ok(JournalScan {
                     committed: Vec::new(),
@@ -1998,7 +3106,7 @@ impl T1Journal {
             }
             Err(error) => return Err(error),
         };
-        match read_header(&bytes)? {
+        match read_header(&reader.read_probe(LEGACY_HEADER_PROBE_LEN)?)? {
             HeaderState::Fresh => Ok(JournalScan {
                 committed: Vec::new(),
                 cancellations: Vec::new(),
@@ -2013,7 +3121,7 @@ impl T1Journal {
                 },
             }),
             HeaderState::Valid { header_hash } => {
-                let state = classify(&bytes, header_hash)?;
+                let state = classify_legacy_streaming(&mut reader, header_hash)?;
                 Ok(JournalScan {
                     committed: state.committed,
                     cancellations: state.cancellations,
@@ -2188,6 +3296,7 @@ impl T1Journal {
             .committed_index
             .insert(id, self.state.committed.len());
         self.state.committed.push(transaction);
+        self.state.frontier_push(id);
         self.state.next_sequence += 1;
         self.state.chain_prev = commit_hash;
         self.acknowledged.insert(id);
@@ -2292,9 +3401,67 @@ impl T1Journal {
         &self.state.committed
     }
 
+    /// One committed transaction's source position, by identity —
+    /// the committed-index lookup (O(log n), where the alternative is
+    /// a linear scan of every committed transaction per queried id).
+    /// `None` for an identity outside the committed set — the same
+    /// absence a linear search of [`Self::transactions`] produces.
+    pub fn transaction_position(&self, id: TransactionId) -> Option<SourcePosition> {
+        let index = *self.state.committed_index.get(&id)?;
+        Some(self.state.committed[index].position)
+    }
+
     /// The validated cancellation records, in sequence order.
     pub fn cancellations(&self) -> &[RecordedCancellation] {
         &self.state.cancellations
+    }
+
+    /// (R07) The decoded committed history's estimated resident bytes
+    /// — the in-memory T1 state THIS session holds, the largest
+    /// per-identity bookkeeping surface: per committed transaction,
+    /// the fixed `CommittedTransaction` skeleton, the COMPLETE
+    /// envelopes (the fixed struct plus the sub-span and dependency
+    /// heap), the plan bytes, the frontier entries, and the causal
+    /// dependencies; per cancellation, the record plus its detail;
+    /// plus the committed-index, canceled-id, and session
+    /// acknowledgment lookups (the BTree node share amortized per
+    /// entry). The CA-17 formula discipline throughout: an ESTIMATE
+    /// (std's exact node occupancy is its own business), structurally
+    /// testable — linear in the generation's committed transactions
+    /// at fixed live obligations, bounded generationally by the
+    /// rotation's retirement (the reopened journal decodes the
+    /// smaller generation). The on-disk journal remains the
+    /// authority; this state is the session's decoded view of it.
+    pub fn decoded_residency_bytes(&self) -> u64 {
+        const BTREE_ENTRY_OVERHEAD: u64 = 48;
+        let envelope_fixed = std::mem::size_of::<ConsequenceEnvelope>() as u64;
+        let span = std::mem::size_of::<ClassifiedSpan>() as u64;
+        let id = std::mem::size_of::<ConsequenceId>() as u64;
+        let mut total = 0;
+        for transaction in &self.state.committed {
+            total += std::mem::size_of::<CommittedTransaction>() as u64;
+            for envelope in &transaction.envelopes {
+                total += envelope_fixed
+                    + envelope.sub_spans.capacity() as u64 * span
+                    + envelope.dependencies.capacity() as u64 * id;
+            }
+            total += transaction.plan.capacity() as u64;
+            total += transaction.frontier.capacity() as u64
+                * std::mem::size_of::<FrontierEntry>() as u64;
+            total += transaction.dependencies.capacity() as u64
+                * std::mem::size_of::<TransactionId>() as u64;
+        }
+        for cancellation in &self.state.cancellations {
+            total += std::mem::size_of::<RecordedCancellation>() as u64
+                + cancellation.detail.capacity() as u64;
+        }
+        total += (std::mem::size_of::<TransactionId>() as u64
+            + std::mem::size_of::<usize>() as u64
+            + BTREE_ENTRY_OVERHEAD)
+            * self.state.committed_index.len() as u64;
+        total += (std::mem::size_of::<TransactionId>() as u64 + BTREE_ENTRY_OVERHEAD)
+            * (self.state.canceled_ids.len() + self.acknowledged.len()) as u64;
+        total
     }
 
     /// The observed trailing state (diagnostic truth — retained even
@@ -2405,18 +3572,11 @@ impl T1Journal {
     }
 
     fn refresh_from_disk(&mut self) -> Result<(), JournalError> {
-        let bytes = read_journal_bytes(&self.path)?;
-        let state = match self.binding {
-            Some((founding, root_id)) => strict_bound_state(&bytes, &founding, &root_id)?,
-            None => match read_header(&bytes)? {
-                HeaderState::Valid { header_hash } => classify(&bytes, header_hash)?,
-                _ => {
-                    return Err(JournalError::CorruptHeader {
-                        detail: "an open journal lost its complete header".into(),
-                    });
-                }
-            },
-        };
+        // (P3-L5) The reread STREAMS (the header probe plus the
+        // framed walk — the file never lands in memory); the
+        // classification and every refusal surface are the
+        // whole-file shape's, pinned by the differential oracle.
+        let state = self.classify_current()?;
         // A complete frame may be visible in the OS cache after a failed
         // flush. A fresh successful barrier is required before exposing it.
         if self.needs_reconciliation {
@@ -2427,6 +3587,81 @@ impl T1Journal {
         self.resolve_tail()?;
         self.needs_reconciliation = false;
         Ok(())
+    }
+
+    /// (PERSIST-03) The read-only classification of the journal's
+    /// CURRENT bytes — the validation boundary's required reread:
+    /// the same streaming walk the open and the ambiguous-write
+    /// refresh use ([`Self::refresh_from_disk`]'s classification
+    /// half, extracted verbatim), WITHOUT the refresh's barrier,
+    /// tail truncation, or adoption into the live state. A pure
+    /// observation of the file as it stands: an inert tail is
+    /// reported in the returned state's `observed_tail` (never
+    /// resolved here), and the caller decides what to do with the
+    /// truth. The walk counts into
+    /// [`CLASSIFIED_BYTES_TOTAL`](crate::journal::CLASSIFIED_BYTES_TOTAL)
+    /// like every classification.
+    fn classify_current(&self) -> Result<JournalState, JournalError> {
+        let mut reader = FrameReader::open(&self.path)?;
+        match self.binding {
+            Some((founding, root_id)) => {
+                strict_bound_state_streaming(&mut reader, &founding, &root_id)
+            }
+            None => match read_header(&reader.read_probe(LEGACY_HEADER_PROBE_LEN)?)? {
+                HeaderState::Valid { header_hash } => {
+                    classify_legacy_streaming(&mut reader, header_hash)
+                }
+                _ => Err(JournalError::CorruptHeader {
+                    detail: "an open journal lost its complete header".into(),
+                }),
+            },
+        }
+    }
+
+    /// (PERSIST-03) The immutable committed-identity frontier of THIS
+    /// journal generation — the shared append-only segment and the
+    /// prefix a capture names. **The explicit validation boundary**
+    /// (the capture path's contract, replacing the pre-PERSIST-03
+    /// whole-file `scan_file` per capture): the live state is served
+    /// ONLY when the file agrees with it — the journal's own
+    /// verified end (`append_offset`) equals the file's current
+    /// length AND no ambiguous write is outstanding
+    /// (`needs_reconciliation` clear). Otherwise the REQUIRED REREAD
+    /// runs: a read-only [`Self::classify_current`] whose classified
+    /// truth backs the frontier (exactly the bytes the old scan
+    /// would have read — an ambiguous-commit window's possibly
+    /// present frame is included, a foreign truncation's absence is
+    /// reproduced, a mid-frame cut fails closed), never adopted into
+    /// the live state and never mutating the file. The fast path
+    /// costs one `stat` — zero classifications; the reread costs one
+    /// classification (measured by
+    /// [`classified_bytes_total`](crate::journal::classified_bytes_total)).
+    ///
+    /// The pointer resolution, the authority gate, and the
+    /// generation agreement (the live journal must BE the
+    /// pointer-selected active generation) live one level up, at the
+    /// crossing's `committed_frontier` — this method trusts its
+    /// caller to have validated those.
+    pub fn committed_frontier(&self) -> Result<JournalFrontier, JournalError> {
+        let file_len = fs::metadata(&self.path)
+            .map_err(|e| io_err("stat journal", &self.path, e))?
+            .len();
+        if self.needs_reconciliation || file_len != self.state.append_offset {
+            // THE REQUIRED REREAD: the file disagrees with the live
+            // state's verified end, or an ambiguous write may have
+            // reached disk — observe the file's own truth, read-only.
+            let state = self.classify_current()?;
+            return Ok(JournalFrontier {
+                head: state.frontier_head,
+                count: state.frontier_count,
+                generation: Arc::clone(&self.frontier_generation),
+            });
+        }
+        Ok(JournalFrontier {
+            head: self.state.frontier_head.clone(),
+            count: self.state.frontier_count,
+            generation: Arc::clone(&self.frontier_generation),
+        })
     }
 
     fn sync_commit(&mut self, id: TransactionId) -> Result<(), JournalError> {
@@ -3775,4 +5010,442 @@ mod tests {
         assert_eq!(scan.committed[0].record_count, 2);
         assert_eq!(scan.committed[0].receipt(), receipt);
     }
+
+    // ------------------------------------------- (CA-18) the streaming
+    // whole-file hash: the same digest and length the whole-file
+    // reader produces, through one bounded buffer (the backup's
+    // manifest binding — the last whole-file consumer).
+
+    /// Deterministic non-uniform bytes (a tiny LCG — no dependency,
+    /// no OS entropy; the content only needs to be non-uniform so a
+    /// dropped or doubled chunk can never hash to the same digest).
+    fn stream_bytes(len: usize) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(len);
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        while bytes.len() < len {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            bytes.extend_from_slice(&state.to_le_bytes());
+        }
+        bytes.truncate(len);
+        bytes
+    }
+
+    fn write_stream_file(dir: &TestDir, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.0.join(name);
+        fs::write(&path, bytes).expect("write the measurement file");
+        path
+    }
+
+    #[test]
+    fn streaming_hash_equals_the_whole_file_reader_over_arbitrary_lengths() {
+        let dir = TestDir::new("ca18-hash-equality");
+        // The chunk boundaries and their off-by-one legs, the
+        // megabyte regime, and the multi-chunk regime — the digest
+        // must not depend on how the bounded reads tile the file.
+        let lengths = [
+            0usize,
+            1,
+            100,
+            HASH_STREAM_CHUNK_BYTES - 1,
+            HASH_STREAM_CHUNK_BYTES,
+            HASH_STREAM_CHUNK_BYTES + 1,
+            2 * HASH_STREAM_CHUNK_BYTES + 7,
+            1024 * 1024,
+            5 * 1024 * 1024,
+        ];
+        for (index, len) in lengths.iter().enumerate() {
+            let bytes = stream_bytes(*len);
+            let path = write_stream_file(&dir, &format!("shape-{index}.bin"), &bytes);
+            let (streamed, streamed_len) = hash_journal_file(&path).unwrap();
+            let whole = read_journal_bytes(&path).unwrap();
+            assert_eq!(
+                streamed_len,
+                whole.len() as u64,
+                "the length binding at {len} bytes"
+            );
+            assert_eq!(streamed, hash_object(&whole), "the digest at {len} bytes");
+        }
+    }
+
+    #[test]
+    fn streaming_hash_equals_the_whole_file_reader_on_journals_and_truncations() {
+        let dir = TestDir::new("ca18-hash-journals");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        for index in 1..=12u64 {
+            journal.append_transaction(&tx_input(index)).unwrap();
+        }
+        drop(journal);
+        let whole = read_journal_bytes(&path).unwrap();
+        let (streamed, streamed_len) = hash_journal_file(&path).unwrap();
+        assert_eq!(streamed_len, whole.len() as u64);
+        assert_eq!(streamed, hash_object(&whole));
+        // TRUNCATION BEHAVIOR IDENTICAL: a truncated copy hashes to
+        // exactly the bytes present on BOTH paths — the manifest
+        // binding catches the mismatch downstream (the coherence
+        // check, unchanged). Every truncation offset class: the
+        // header region, a frame-boundary neighborhood, mid-file,
+        // and the exact-tail legs.
+        let length = whole.len();
+        for offset in [
+            0usize,
+            1,
+            13,
+            101,
+            4096.min(length),
+            6_500.min(length),
+            length / 2,
+            length - 1,
+            length,
+        ] {
+            let truncated =
+                write_stream_file(&dir, &format!("trunc-{offset}.t1"), &whole[..offset]);
+            let (streamed, streamed_len) = hash_journal_file(&truncated).unwrap();
+            let reference = read_journal_bytes(&truncated).unwrap();
+            assert_eq!(
+                streamed_len,
+                reference.len() as u64,
+                "truncation at {offset}"
+            );
+            assert_eq!(streamed, hash_object(&reference), "truncation at {offset}");
+        }
+    }
+
+    #[test]
+    fn streaming_hash_refuses_the_over_ceiling_file_identically() {
+        let dir = TestDir::new("ca18-hash-ceiling");
+        let path = dir.0.join("over-ceiling.t1");
+        // A sparse file at the ceiling + 1 (instant on NTFS — no
+        // physical bytes): both readers route through the same
+        // metadata-first `check_journal_length` refusal before any
+        // byte is read (the L5 ceiling-pin shape — a real over-cap
+        // artifact is a multi-gigabyte file).
+        let file = File::create(&path).unwrap();
+        file.set_len(MAX_JOURNAL_FILE_BYTES + 1).unwrap();
+        drop(file);
+        let streamed = format!("{:?}", hash_journal_file(&path).unwrap_err());
+        let whole = format!("{:?}", read_journal_bytes(&path).unwrap_err());
+        assert_eq!(
+            streamed, whole,
+            "the same typed refusal, error bytes included"
+        );
+    }
+
+    /// (CA-18) THE PEAK-ALLOCATION MEASUREMENT SEAM — the honest RSS
+    /// proxy: a `#[global_allocator]` wrapper around
+    /// `std::alloc::System` that tracks the CURRENT THREAD's live
+    /// allocated bytes (and their peak) while a [`PeakAllocScope`]
+    /// guard is alive. The same pattern — and the same SAFETY
+    /// argument — as the shell's in-file host counter (audio.rs) and
+    /// slice's `tests/common` seam, placed here (inside
+    /// `#[cfg(test)]`) so the hash path's allocation law is measured
+    /// through the identical code without a new test binary.
+    ///
+    /// SAFETY (the `unsafe impl GlobalAlloc`): every method delegates
+    /// to `std::alloc::System` unchanged, inheriting its guarantees;
+    /// the counting state is `thread_local!` `Cell`s updated with no
+    /// allocation inside the allocator path (no reentrancy hazard);
+    /// `thread_local!` access inside `alloc` is sound for the
+    /// pre-initialized const form used here (a `Cell<bool>` fast-path
+    /// read without destructors, so no registration/alloc can occur
+    /// on first access). The workspace denies `unsafe_code`; this
+    /// test-support module needs the one `unsafe impl GlobalAlloc` a
+    /// counting allocator IS — the scoped allow keeps the deny
+    /// everywhere else (the shipped library code carries none).
+    mod hash_stream_alloc_seam {
+        #![allow(unsafe_code)]
+
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::Cell;
+
+        thread_local! {
+            static MEASURING: Cell<bool> = const { Cell::new(false) };
+            static LIVE: Cell<u64> = const { Cell::new(0) };
+            static PEAK: Cell<u64> = const { Cell::new(0) };
+        }
+
+        #[global_allocator]
+        static HASH_STREAM_ALLOC: HashStreamAlloc = HashStreamAlloc;
+
+        /// Enables peak-live-bytes counting for the current thread
+        /// until dropped. The counters start at zero on creation.
+        pub struct PeakAllocScope;
+
+        impl PeakAllocScope {
+            pub fn new() -> Self {
+                LIVE.with(|live| live.set(0));
+                PEAK.with(|peak| peak.set(0));
+                MEASURING.with(|measuring| measuring.set(true));
+                PeakAllocScope
+            }
+
+            /// The peak live allocated bytes counted so far in this
+            /// scope.
+            pub fn peak(&self) -> u64 {
+                PEAK.with(|peak| peak.get())
+            }
+        }
+
+        impl Drop for PeakAllocScope {
+            fn drop(&mut self) {
+                MEASURING.with(|measuring| measuring.set(false));
+            }
+        }
+
+        struct HashStreamAlloc;
+
+        impl HashStreamAlloc {
+            fn charge(&self, size: usize) {
+                MEASURING.with(|measuring| {
+                    if measuring.get() {
+                        LIVE.with(|live| {
+                            let charged = live.get().saturating_add(size as u64);
+                            live.set(charged);
+                            PEAK.with(|peak| {
+                                if charged > peak.get() {
+                                    peak.set(charged);
+                                }
+                            });
+                        });
+                    }
+                });
+            }
+
+            fn discharge(&self, size: usize) {
+                MEASURING.with(|measuring| {
+                    if measuring.get() {
+                        LIVE.with(|live| live.set(live.get().saturating_sub(size as u64)));
+                    }
+                });
+            }
+        }
+
+        unsafe impl GlobalAlloc for HashStreamAlloc {
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                self.charge(layout.size());
+                unsafe { System.alloc(layout) }
+            }
+
+            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+                self.discharge(layout.size());
+                unsafe { System.dealloc(ptr, layout) }
+            }
+
+            unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
+                self.discharge(old_layout.size());
+                self.charge(new_size);
+                unsafe { System.realloc(ptr, old_layout, new_size) }
+            }
+
+            unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+                self.charge(layout.size());
+                unsafe { System.alloc_zeroed(layout) }
+            }
+        }
+    }
+
+    /// (CA-18) THE MEASUREMENT ROW (pod-observational): the peak
+    /// thread-attributed allocated bytes during the journal hash, at
+    /// growing file lengths — flat for the streaming hash (one
+    /// bounded buffer, which is itself a stack array), O(file) for
+    /// the whole-file reader it replaces (the exact-reserved Vec).
+    #[test]
+    fn streaming_hash_working_set_is_bounded_over_growing_journal_lengths() {
+        let dir = TestDir::new("ca18-hash-working-set");
+        for len in [1024 * 1024usize, 8 * 1024 * 1024, 32 * 1024 * 1024] {
+            let bytes = stream_bytes(len);
+            let path = write_stream_file(&dir, &format!("row-{len}.bin"), &bytes);
+            let scope = hash_stream_alloc_seam::PeakAllocScope::new();
+            let (hash, hashed_len) = hash_journal_file(&path).unwrap();
+            let streaming_peak = scope.peak();
+            drop(scope);
+            assert_eq!(hashed_len, len as u64);
+            assert_eq!(hash, hash_object(&bytes));
+            // ONE BOUNDED WORKING SET at every length: the 64 KiB
+            // read buffer is a stack array, so the heap peak is only
+            // std's own path/metadata internals — bounded far below
+            // the buffer itself, and flat in the file length.
+            assert!(
+                streaming_peak < HASH_STREAM_CHUNK_BYTES as u64,
+                "the streaming peak {streaming_peak} B must stay bounded at {len} B"
+            );
+            // The whole-file reader's own row at the same length (the
+            // before measurement): the exact-reserved file-sized Vec.
+            let scope = hash_stream_alloc_seam::PeakAllocScope::new();
+            let whole = read_journal_bytes(&path).unwrap();
+            let whole_file_peak = scope.peak();
+            drop(scope);
+            assert!(
+                whole_file_peak >= len as u64,
+                "the whole-file reader exact-reserves the file ({whole_file_peak} B at {len} B)"
+            );
+            drop(whole);
+            println!(
+                "ca18 measurement row: journal length {len} B — streaming-hash peak \
+                 {streaming_peak} B, whole-file-reader peak {whole_file_peak} B"
+            );
+        }
+    }
+
+    // ------------------------------------------- (PERSIST-03) the frontier
+
+    /// The scan-oracle set of a journal path (the pre-PERSIST-03
+    /// capture's exact membership source).
+    fn scan_set(path: &Path) -> BTreeSet<TransactionId> {
+        T1Journal::scan_file(path)
+            .unwrap()
+            .committed
+            .iter()
+            .map(|transaction| transaction.id)
+            .collect()
+    }
+
+    #[test]
+    fn frontier_segments_share_and_name_stable_prefixes() {
+        let dir = TestDir::new("frontier-prefixes");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        let early = journal.committed_frontier().unwrap();
+        assert_eq!(early.count(), 1);
+        assert_eq!(early.to_set(), scan_set(&path));
+        assert!(early.contains(first.id));
+        // Further appends never move an outstanding handle's prefix.
+        let second = journal.append_transaction(&tx_input(2)).unwrap();
+        let third = journal.append_transaction(&tx_input(3)).unwrap();
+        assert_eq!(early.count(), 1, "the early handle's prefix is frozen");
+        assert!(!early.contains(second.id));
+        assert!(!early.contains(third.id));
+        let full = journal.committed_frontier().unwrap();
+        assert_eq!(full.count(), 3);
+        assert_eq!(full.to_set(), scan_set(&path));
+        assert_eq!(
+            full.append_order_ids(),
+            vec![first.id, second.id, third.id],
+            "the segment names journal append order"
+        );
+        // The two handles share ONE physical segment (the retention
+        // estimate's dedup key) and the generation identity is the
+        // journal path.
+        assert!(full.shares_segment(&journal.committed_frontier().unwrap()));
+        assert_eq!(full.journal_path(), path);
+        // An idempotent duplicate append adds no second node.
+        journal.append_transaction(&tx_input(2)).unwrap();
+        assert_eq!(journal.committed_frontier().unwrap().count(), 3);
+        // A reopened journal builds its own chain over the same
+        // generation's records — the same membership, a distinct
+        // segment.
+        drop(journal);
+        let reopened = T1Journal::open(&path).unwrap();
+        let recovered = reopened.committed_frontier().unwrap();
+        assert_eq!(recovered.to_set(), scan_set(&path));
+        assert!(!recovered.shares_segment(&full), "distinct chains");
+        assert_eq!(recovered.journal_path(), path);
+    }
+
+    #[test]
+    fn committed_frontier_keeps_canceled_then_committed_membership() {
+        let dir = TestDir::new("frontier-canceled");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        let canceled = journal.append_transaction(&tx_input(1)).unwrap();
+        journal
+            .append_cancellation(
+                canceled.id,
+                CancellationReason::ApplicationPolicy,
+                b"frontier-test",
+            )
+            .unwrap();
+        let surviving = journal.append_transaction(&tx_input(2)).unwrap();
+        // Membership is the committed set — a durably canceled
+        // transaction stays in the frontier, exactly the scan's
+        // treatment (the pre-PERSIST-03 capture included it).
+        let frontier = journal.committed_frontier().unwrap();
+        assert_eq!(frontier.count(), 2);
+        assert!(frontier.contains(canceled.id));
+        assert!(frontier.contains(surviving.id));
+        assert_eq!(frontier.to_set(), scan_set(&path));
+    }
+
+    #[test]
+    fn committed_frontier_rereads_when_the_file_disagrees() {
+        let dir = TestDir::new("frontier-file-disagrees");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&tx_input(2)).unwrap();
+        let oracle = scan_set(&path);
+        // Foreign bytes past the journal's verified end (the sidecar
+        // lock is advisory on Unix — the data file's bytes are never
+        // range-locked by design): the file now disagrees with the
+        // live state.
+        {
+            let mut foreign = OpenOptions::new().append(true).open(&path).unwrap();
+            foreign.write_all(&[0u8; 32]).unwrap();
+        }
+        let disagreed_len = fs::metadata(&path).unwrap().len();
+        let before = classified_bytes_total();
+        let frontier = journal.committed_frontier().unwrap();
+        let reread = classified_bytes_total() - before;
+        assert!(reread > 0, "the disagreement triggered the reread");
+        assert_eq!(
+            frontier.to_set(),
+            oracle,
+            "the reread reproduced the scan's membership (the foreign bytes \
+             are an inert tail)"
+        );
+        // Read-only: the live state is untouched (the tail is NOT
+        // truncated, the foreign bytes stay, the membership stands).
+        assert_eq!(journal.transactions().len(), 2);
+        assert_eq!(
+            fs::metadata(&path).unwrap().len(),
+            disagreed_len,
+            "the reread never mutated the file"
+        );
+    }
+
+    #[test]
+    fn committed_frontier_serves_the_ambiguous_window_like_the_scan() {
+        let dir = TestDir::new("frontier-ambiguous");
+        let path = dir.journal();
+        let input = tx_input(1);
+        let mut journal = faulted(&path, JournalFaultPoint::CommitWritten).unwrap();
+        // The commit frame is fully written; the injected failure
+        // fires before the sync acknowledgment returns — the classic
+        // ambiguous window with `needs_reconciliation` set.
+        assert!(matches!(
+            journal.append_transaction(&input),
+            Err(JournalError::AmbiguousCommit { .. })
+        ));
+        let id = input.transaction_id().unwrap();
+        // The LIVE state excludes the unresolved frame (never a
+        // guessed commitment)...
+        assert!(!journal.is_committed(id));
+        // ...while the frontier's REQUIRED REREAD reports the file's
+        // own truth — exactly what the pre-PERSIST-03 scan (and the
+        // differential oracle `scan_file`) reads over the same bytes.
+        let frontier = journal.committed_frontier().unwrap();
+        assert_eq!(frontier.to_set(), scan_set(&path));
+        assert!(
+            frontier.contains(id),
+            "the possibly-present frame is included"
+        );
+        // Read-only: the reread never adopted the frame into the
+        // live state and never fabricated an acknowledgment.
+        assert!(!journal.is_committed(id));
+        assert!(!journal.acknowledged_this_session(id));
+    }
 }
+
+/// (P3-L5, B02) THE STREAMING READER'S DIFFERENTIAL ORACLE — the
+/// lane's mandatory test shape, in its own file: the corpus
+/// generator and the equivalence assertions proving the production
+/// streaming scan/open/refresh paths byte-identical to the
+/// whole-file reader (preserved in-tree, test-gated, as the
+/// reference). See the module's own documentation for the corpus
+/// discipline and the in-module placement rationale.
+#[cfg(test)]
+#[path = "journal_streaming_differential.rs"]
+mod journal_streaming_differential;

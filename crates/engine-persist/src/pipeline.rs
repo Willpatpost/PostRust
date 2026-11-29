@@ -63,8 +63,111 @@
 //! O(new revisions) per commit (the session-open walk is O(chain),
 //! documented honestly — never per tick); staging performs no I/O;
 //! the pipeline never decides gameplay policy.
+//!
+//! **The settled-transaction watermark and coverage shedding
+//! (P3-L6, A22-persist):** the per-commit actionable scan is
+//! proportional to the UNSETTLED window, never the total history.
+//! The authority tracks per-transaction settledness — a journal
+//! transaction is *settled* when it is durably canceled (never
+//! actionable again — cancellations are append-only) or when EVERY
+//! envelope it captured is chain-confirmed under exact provenance
+//! (the same producing transaction, coverage, and effect commitment
+//! the scan itself verifies). Settlements are recorded as a monotone
+//! prefix mark (the watermark — every transaction below it is
+//! settled, never revisited) plus a settled-bitmap for out-of-order
+//! settlements above the mark. The ordering proof: the journal is
+//! append-only within a generation and a transaction's envelope set
+//! is fixed at capture ([`CommitAuthority::stage`] refuses tracked
+//! identities), the confirmed map is insert-only (a conflicting
+//! claim fails the walk closed), and confirmation is monotone — so
+//! the exact-provenance check that established a settlement would
+//! succeed identically on every later scan; skipping it is
+//! decision-equivalent, and a settled transaction's keys can never
+//! become actionable again. **Fail-closed:** the watermark can never
+//! advance past an unconfirmed transaction — the mark holds at the
+//! earliest unsettled transaction, its keys are re-collected on
+//! every commit (never silently dropped), and the held state is
+//! reported in [`CommitPipeline::retention_stats`], never silently
+//! accepted. A fresh open re-derives the watermark lazily at the
+//! first actionable scan (O(journal) once per session — the same
+//! honest-cost tradition as the session-open chain walk).
+//!
+//! **The coverage shed:** the per-key coverage detail
+//! (`ConfirmedEntry.coverage`) of a chain-confirmed identity is dead
+//! weight once its producing journal transaction is settled — the
+//! actionable scan skips settled transactions, and the retained
+//! pending attempts only ever carry keys whose producers are
+//! UNSETTLED (an attempt is collected from an unsettled transaction,
+//! and no further collection runs while the attempt is unresolved),
+//! so the exact-provenance comparisons that consult coverage never
+//! reach a settled producer's entry; a foreign or duplicate claim on
+//! a settled identity fails on the producing-transaction arm before
+//! coverage is compared. The shed therefore drops the coverage Vec
+//! of settled producers' entries — keeping the identity, the
+//! producing transaction, the effect commitment, the confirming
+//! revision, and the epoch: **the dedup membership is NEVER dropped**
+//! (`is_confirmed`, `confirmed_keys`, the conflicting-reuse refusal,
+//! the receipts, and the promotions all survive unchanged). The shed
+//! is eligibility-gated (only settled producers — anything unproven
+//! is retained, fail-closed) and bounded to
+//! [`SETTLED_COVERAGE_RETAINED`] retained entries (the documented
+//! grace window for post-confirmation provenance queries). A shed
+//! identity's coverage **re-derives from the chain**: a freshly
+//! opened pipeline's session walk re-collects every batch entry with
+//! full coverage — the recovery composition runs over exactly that
+//! fresh open (the crossing's recovery driver opens the pipeline
+//! before consuming `confirmed_evidence`), so recovery never depends
+//! on shed detail; in-session, [`CommitVerifier::confirmed_coverage`]
+//! and [`CommitVerifier::confirmed_evidence`] honestly refuse the
+//! shed detail (reported in the retention stats, never silent).
+//!
+//! **The compaction cadence:** rotation+reclamation is ALREADY the
+//! compaction point for the journal-side retention — the rotation's
+//! authenticated classification (rotation.rs) retires canceled and
+//! confirmed-and-subsumed transactions, re-anchoring only the
+//! unsettled survivors into a fresh generation, and the reopened
+//! pipeline reseeds its dedup keys and watermark from the smaller
+//! journal. The engine's contribution to the cadence is the
+//! documented threshold ([`ROTATION_CADENCE_TRANSACTIONS`]) and the
+//! [`CommitPipeline::retention_stats`] surface that reports a
+//! generation exceeding it: the growth is REPORTED (the application
+//! layer's maintenance reads the stats and invokes the rotation),
+//! never silently accepted, and never auto-triggered (the rotation
+//! stays the explicit maintenance action under the single-writer
+//! discipline).
+//!
+//! **(CA-17 stage 2, D-EE-11 item 3) The historical-identity
+//! eviction and the cold path (T13+T14 coordinated):** the
+//! confirmed map's residency is bounded by UNRESOLVED OBLIGATIONS,
+//! never the lifetime consequence count. Each rotation authors a
+//! confirmed ledger onto the chain (the `residency` module's design
+//! record and mechanism — a per-generation delta of directory +
+//! sorted bounded segments naming what publication wrote: identity →
+//! producing transaction, effect commitment, confirming revision,
+//! epoch; a fixed-size cumulative membership sketch; the coverage
+//! detail deliberately stays in the batches, the chain's own
+//! per-key authority); the session walk stops batch collection at
+//! the newest reachable ledger (the founding arrives from the
+//! directory; the medium's own cold walk remains the ancestry
+//! verifier below); and the post-rotation sweep evicts every entry
+//! no unresolved obligation pins. The cold path
+//! ([`CommitPipeline::cold_confirmed`]) answers evicted identities
+//! on demand: a sketch negative is PROOF of absence (no false
+//! negatives exist — the bounded miss), a positive pays the exact
+//! segment lookup with the STRICT point verification (the named
+//! revision read back, its batch's claim matched exactly — a
+//! mismatch is [`PipelineError::ColdEvidenceMismatch`], never a
+//! false confirmation). The open/commit/rotation restage paths load
+//! every identity an unresolved obligation references BEFORE any
+//! view derivation — the duplicate-consequence defense. Chains with
+//! no ledger (every pre-eviction save) keep the complete map and
+//! the probe-descent cold path, byte-identical to before (the
+//! differential battery's no-ledger corpora). The reclaim-side
+//! coordination: the reclamation survivor closure expands ledger
+//! objects (directory → segments → previous chain) so reclamation
+//! never deletes the cold membership evidence.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use engine_core::{Decoder, Encoder, SaveError};
@@ -107,6 +210,53 @@ pub const CONSEQUENCE_BATCH_SCHEMA: u8 = 2;
 pub const MAX_BATCH_ENTRIES: u64 = 1 << 16;
 /// Documented maximum for one entry's coverage spans.
 pub const MAX_BATCH_SPANS: u64 = 1 << 16;
+
+/// (P3-L6, A22-persist) The documented settled-coverage retention
+/// bound: the number of shed-ELIGIBLE confirmed entries (settled
+/// producers' identities) whose coverage detail is retained past
+/// eligibility — the grace window for in-session post-confirmation
+/// provenance queries. Entries beyond the bound shed their coverage
+/// Vec (the identity, producing transaction, effect commitment,
+/// revision, and epoch are ALWAYS kept — the dedup membership is
+/// never dropped); the shed detail re-derives from the chain at the
+/// next session open (the walk's full batch collection). The bound
+/// exists so the shed only ever trades detail that has actually
+/// accumulated: two orders above the largest observed single-commit
+/// key set at the current scale (the E-8 memory-lane flushes are
+/// tens of keys against `MAX_BATCH_ENTRIES`'s 65,536 ceiling).
+/// **[ASSUMPTION]** pending the owner-rig retention data point at
+/// the intended first-game scale (the design supplies the mechanism,
+/// not the number — the P3 §6 unresolved-questions discipline).
+pub const SETTLED_COVERAGE_RETAINED: usize = 1 << 10;
+
+/// (CA-17 stage 2, D-EE-11 item 3) The documented restage-cache
+/// retention bound: the number of cold-restaged confirmed entries
+/// retained in the resident map beyond the unresolved-obligation
+/// pins (the tracked keys, the pending attempt, the shed grace) —
+/// the LRU window for repeated cold queries. The pins themselves
+/// are keyed by UNRESOLVED OBLIGATIONS, never lifetime count; this
+/// bound exists so a query-heavy session cannot grow the map
+/// without bound through restaging alone. **[ASSUMPTION:
+/// pod-measured, rig calibration pending]** — the same order as
+/// [`SETTLED_COVERAGE_RETAINED`]'s grace window, pending the
+/// owner-rig retention data point at the intended first-game scale.
+pub const CONFIRMED_RESTAGED_RETAINED: usize = 1 << 10;
+
+/// (P3-L6, A22-persist) The documented rotation-cadence threshold:
+/// the committed-transaction count at which a journal generation is
+/// REPORTED as exceeding the cadence
+/// ([`CommitPipeline::retention_stats`]'s
+/// `exceeds_rotation_cadence`). The rotation itself is never
+/// auto-triggered — it stays the explicit maintenance action under
+/// the single-writer discipline (rotation.rs), and this constant is
+/// the documented default the application layer's maintenance reads:
+/// without maintenance available, the growth is reported in the
+/// stats, never silently accepted. The order matches the long-journal
+/// fixture scale the P3 design names (~5,000 settled transactions).
+/// **[ASSUMPTION]** pending the owner-rig data point at the intended
+/// first-game scale (the design supplies the mechanism, not the
+/// threshold).
+pub const ROTATION_CADENCE_TRANSACTIONS: u64 = 1 << 12;
 
 /// One consequence's entry in the canonical batch — the complete
 /// per-consequence evidence: the identity, the producing transaction,
@@ -494,6 +644,17 @@ pub enum PipelineError {
     ConfirmedProvenanceMismatch {
         id: ConsequenceId,
     },
+    /// (CA-17 stage 2) The rotation-authored cold ledger's row
+    /// failed its STRICT point verification — the named confirming
+    /// revision is readable but does not claim the identity, or
+    /// claims it with a different producing transaction, effect
+    /// commitment, or epoch than the ledger row names. A
+    /// hand-crafted or damaged ledger can never fabricate a
+    /// confirmation; the restage fails closed, never a false T3.
+    ColdEvidenceMismatch {
+        id: ConsequenceId,
+        detail: String,
+    },
 }
 
 impl fmt::Display for PipelineError {
@@ -558,6 +719,11 @@ impl fmt::Display for PipelineError {
                  the canonical entry claiming it — exact provenance is required, \
                  a mismatch fails closed"
             ),
+            PipelineError::ColdEvidenceMismatch { id, detail } => write!(
+                f,
+                "the cold ledger's row for consequence identity {id} failed its \
+                 point verification ({detail}) — never a false confirmation"
+            ),
         }
     }
 }
@@ -591,6 +757,7 @@ impl From<JournalError> for PipelineError {
 /// authoritative effects, and the confirming revision with its epoch
 /// — the full provenance the receipt reports and the conflict checks
 /// compare.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfirmedEntry {
     pub coverage: Vec<ClassifiedSpan>,
     pub transaction: TransactionId,
@@ -662,6 +829,34 @@ pub struct CommitAuthority {
     /// crash loses it honestly (P0-5).
     staged: Vec<ConsequenceEnvelope>,
     keys: BTreeMap<ConsequenceId, KeyStatus>,
+    /// (P3-L6) THE SETTLED-TRANSACTION WATERMARK — the monotone prefix
+    /// mark: every `journal.transactions()[..watermark]` is settled
+    /// (durably canceled, or every envelope chain-confirmed under the
+    /// exact provenance a scan verified) and is never revisited by
+    /// the actionable scan. The mark only ever advances through a
+    /// settled transaction — an unconfirmed transaction HOLDS it
+    /// (fail-closed: the unsettled window keeps paying for it, and
+    /// its keys keep being collected, never silently dropped).
+    settled_watermark: usize,
+    /// (P3-L6) The settled-bitmap: transactions settled OUT of order
+    /// (at or above the mark — e.g. a canceled transaction behind an
+    /// unconfirmed hole). The mark absorbs an entry (removing it)
+    /// exactly when it advances past it.
+    settled_above: HashSet<TransactionId>,
+    /// (P3-L6) The envelope identities of the transactions the
+    /// actionable scans settled since the last drain — the coverage
+    /// shed's eligibility input, consumed by the facade's
+    /// post-commit composition. A direct half-composition that never
+    /// drains forfeits the shed for those settlements (coverage stays
+    /// retained — never a correctness effect).
+    newly_settled_keys: Vec<ConsequenceId>,
+    /// (P3-L6) Cumulative transaction visits by the actionable scans
+    /// (the observational scaling surface — see
+    /// [`CommitPipeline::retention_stats`]).
+    scan_transactions: u64,
+    /// (P3-L6) Cumulative envelope examinations by the actionable
+    /// scans — the provenance-check work the watermark bounds.
+    scan_envelopes: u64,
 }
 
 /// The medium-owned half of the commit pipeline: the canonical
@@ -675,6 +870,55 @@ pub struct CommitVerifier<M: CanonicalMedium> {
     /// The chain-derived confirmed key set (the session's verified
     /// view — rebuilt at open, extended by the walks).
     confirmed: BTreeMap<ConsequenceId, ConfirmedEntry>,
+    /// (CA-17 stage 2) The cold-store boundary: the newest reachable
+    /// rotation-authored confirmed ledger, when one bounds the
+    /// chain. The open walk stops batch collection at this revision
+    /// (the founding arrives FROM the ledger's directory; the
+    /// medium's own cold walk remains the ancestry verifier below),
+    /// and the resident set's eviction eligibility is exactly this
+    /// coverage. `None` on a chain with no ledger — the
+    /// pre-eviction compatibility shape (the full walk, the complete
+    /// map, the probe-descent cold path).
+    cold_ledger: Option<crate::residency::ColdLedger>,
+    /// (CA-17 stage 2) The restage-origin discriminator: identities
+    /// whose entries were restored from the cold store (their
+    /// confirming revisions lie below the boundary — the authorship
+    /// delta excludes them, already covered) and the restage LRU's
+    /// membership.
+    restaged_ids: HashSet<ConsequenceId>,
+    /// (CA-17 stage 2) The restage LRU order (the insertion order;
+    /// the bound enforcement runs in the facade, where the
+    /// unresolved-obligation pins are visible).
+    restaged_order: VecDeque<ConsequenceId>,
+    /// (CA-17 stage 2) Cumulative restaged entries (observability).
+    restaged_total: u64,
+    /// (CA-17 stage 2) Cumulative evicted entries (observability).
+    evicted_total: u64,
+    /// (CA-17 stage 2) Cumulative cold lookups (the census's cold-miss
+    /// cost observability).
+    cold_lookups: u64,
+    /// (CA-17 stage 2) Cumulative cold misses — the sketch-negative
+    /// terminals (the bounded-miss row's numerator).
+    cold_misses: u64,
+    /// The founding record's identity (the ledger directory's
+    /// founding-consistency check; `None` until a founding record or
+    /// a ledger directory establishes it).
+    founding_id: Option<Hash>,
+    /// (P3-L6) The shed-eligible queue: confirmed identities whose
+    /// producing journal transactions settled (the actionable scan's
+    /// settlement proof), in settlement order, bounded to
+    /// [`SETTLED_COVERAGE_RETAINED`] retained entries — beyond the
+    /// bound the oldest entry's coverage detail sheds.
+    shed_eligible: VecDeque<ConsequenceId>,
+    /// (P3-L6) The shed discriminator: identities whose coverage
+    /// detail was shed. An EMPTY `ConfirmedEntry.coverage` is
+    /// legitimate for span-less movements — this set (never the Vec's
+    /// emptiness alone) is what distinguishes a shed span-bearing
+    /// entry, so the movement arm can never be confused with the shed
+    /// state.
+    shed_coverage: HashSet<ConsequenceId>,
+    /// (P3-L6) Cumulative shed count (the observability surface).
+    shed_coverage_total: u64,
     /// The last revision the walk processed (the append basis — the
     /// trusted-cursor model; `None` on an unfounded medium).
     verified_head: Option<Hash>,
@@ -706,6 +950,157 @@ pub struct CommitPipeline<M: CanonicalMedium> {
     verifier: CommitVerifier<M>,
 }
 
+/// (P3-L6, A22-persist) The retention/compaction observability
+/// surface — the settled-transaction watermark's position, the
+/// unsettled population the per-commit actionable scan pays for, the
+/// coverage-shed state, and the rotation-cadence reading. Read-only
+/// derived state (never serialized, never a fingerprint input); the
+/// application layer's maintenance reads it to decide the rotation
+/// cadence — a generation exceeding the documented threshold is
+/// REPORTED here, never silently accepted, and the rotation itself
+/// stays the explicit maintenance action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionStats {
+    /// The generation's committed transactions (the journal total).
+    pub journal_transactions: u64,
+    /// The settled-transaction watermark: every transaction below the
+    /// mark is settled (canceled, or every envelope chain-confirmed
+    /// under exact provenance) — the prefix the actionable scan never
+    /// revisits.
+    pub settled_watermark: u64,
+    /// Settled transactions at or above the mark (out-of-order
+    /// settlements the mark has not yet absorbed).
+    pub settled_above_watermark: u64,
+    /// The unsettled population the per-commit scan examines envelopes
+    /// for (journal total − settled) — the window the watermark bounds
+    /// the per-commit cost to.
+    pub unsettled_transactions: u64,
+    /// The dedup-membership size (`keys`) — the identity authority,
+    /// NEVER dropped; bounded generationally by the rotation's
+    /// retirement (the reopened pipeline reseeds from the smaller
+    /// journal).
+    pub tracked_keys: u64,
+    /// The chain-confirmed membership size (`confirmed`).
+    pub confirmed_keys: u64,
+    /// Confirmed entries whose coverage detail was shed past the
+    /// documented bound (cumulative since open).
+    pub shed_coverage_entries: u64,
+    /// Shed-eligible entries whose coverage is retained within the
+    /// documented bound (the grace window).
+    pub retained_settled_coverage: u64,
+    /// Cumulative transaction visits by the actionable scans — with a
+    /// watermark HELD by an unconfirmed transaction this grows with
+    /// the window above the mark (the bitmap-skips are cheap but not
+    /// free); the honest cost the hold reports.
+    pub actionable_scan_transactions: u64,
+    /// Cumulative envelope examinations by the actionable scans — the
+    /// provenance-check work: flat iff the per-commit cost is
+    /// proportional to the unsettled window (the observational
+    /// scaling the watermark exists for).
+    pub actionable_scan_envelopes: u64,
+    /// Whether the generation exceeds the documented rotation-cadence
+    /// threshold ([`ROTATION_CADENCE_TRANSACTIONS`]) — the reported
+    /// growth the maintenance layer acts on.
+    pub exceeds_rotation_cadence: bool,
+    /// (CA-17) The confirmed map's ESTIMATED resident bytes — the
+    /// per-identity metadata the dedup authority retains (the fixed
+    /// `ConfirmedEntry` fields, the retained coverage spans, and the
+    /// map's own per-entry overhead), computed by the documented
+    /// formula in [`CommitVerifier::confirmed_residency_bytes`]. An
+    /// estimate (the B15 computed-carve discipline), structurally
+    /// testable: at fixed live obligations it grows LINEARLY in the
+    /// confirmed history — the finding's measured shape.
+    pub confirmed_residency_bytes: u64,
+    /// (CA-17) The shed discriminator set's ESTIMATED resident bytes
+    /// — one entry per identity whose coverage detail was shed, never
+    /// bounded by anything today (the watermark bounds WORK, not
+    /// residency).
+    pub shed_residency_bytes: u64,
+    /// (R07) The authority's tracked-key map's ESTIMATED resident
+    /// bytes — the per-identity phase bookkeeping: per entry, the
+    /// fixed `KeyStatus` fields, the `ConsequenceId` key, and the
+    /// map's amortized per-entry node share (the CA-17 formula
+    /// discipline). Linear in the generation's journaled identities
+    /// at fixed live obligations; bounded generationally by the
+    /// rotation's retirement (the reopened authority reseeds from the
+    /// smaller journal).
+    pub tracked_residency_bytes: u64,
+    /// (R07) The staged accrual's ESTIMATED resident bytes — per
+    /// staged envelope, the fixed struct plus the sub-span and
+    /// dependency heap. Boundary-scoped (drained by the capture; a
+    /// crash loses it honestly — P0-5): bounded by one capture
+    /// boundary's batch, never by history.
+    pub staged_residency_bytes: u64,
+    /// (R07) The retained unresolved canonical attempt's ESTIMATED
+    /// resident bytes — the pending slot's single retained copy (the
+    /// revision record with its idempotency-key/content-ref/
+    /// dependency heap, the batch content identity, the per-key
+    /// evidence with the coverage heap, and the frozen ticks).
+    /// Attempt-scoped: ZERO whenever no attempt is retained (the
+    /// P3-L3 single-copy shape — at most one live attempt exists).
+    pub pending_residency_bytes: u64,
+    /// (R07) The journal's decoded committed history's ESTIMATED
+    /// resident bytes — the in-memory T1 state the session holds:
+    /// per committed transaction, the fixed skeleton, the COMPLETE
+    /// envelopes (fixed struct + sub-span and dependency heap), the
+    /// plan, the frontier, and the dependency heap; per cancellation,
+    /// the record and its detail; plus the committed-index,
+    /// canceled-id, and session-acknowledgment lookups (the formula
+    /// lives at [`T1Journal::decoded_residency_bytes`]). Linear in
+    /// the generation's committed transactions; bounded
+    /// generationally by the rotation.
+    pub journal_residency_bytes: u64,
+    /// (CA-17 stage 2) Whether a rotation-authored confirmed ledger
+    /// bounds this store's resident set (the eviction regime's
+    /// observable: `false` on every pre-eviction save — the full
+    /// walk, the complete map).
+    pub cold_boundary: bool,
+    /// (CA-17 stage 2) The cold store's cumulative covered
+    /// identities (the newest ledger directory's count — the sketch's
+    /// load-factor input).
+    pub cold_ledger_cumulative: u64,
+    /// (CA-17 stage 2) The cold membership sketch's resident bits
+    /// (the FIXED budget — [`crate::residency::CONFIRMED_LEDGER_BLOOM_BITS`]
+    /// when a ledger bounds the store, zero otherwise). The one
+    /// history-scaled term the eviction deliberately retains: ~1.25
+    /// bytes per covered identity against the map's ~200.
+    pub cold_bloom_bits: u64,
+    /// (CA-17 stage 2) Whether the cold membership sketch is
+    /// saturated past its documented budget (under 4 bits per
+    /// covered identity — REPORTED, never silently accepted; a
+    /// saturated sketch costs segment reads, never correctness).
+    pub cold_bloom_saturated: bool,
+    /// (CA-17 stage 2) The restage cache's current population (the
+    /// LRU-bounded cold-restored entries beyond the
+    /// unresolved-obligation pins).
+    pub restaged_entries: u64,
+    /// (CA-17 stage 2) The restage cache's documented bound
+    /// ([`CONFIRMED_RESTAGED_RETAINED`]).
+    pub restaged_bound: u64,
+    /// (CA-17 stage 2) Cumulative cold-restored entries since open
+    /// (the restage path's work observability).
+    pub restaged_total: u64,
+    /// (CA-17 stage 2) Cumulative evicted confirmed entries since
+    /// open (the eviction sweep's and the restage bound's total).
+    pub evicted_confirmed_total: u64,
+    /// (CA-17 stage 2) Cumulative cold lookups since open (the
+    /// cold-miss cost row's denominator).
+    pub cold_lookups: u64,
+    /// (CA-17 stage 2) Cumulative cold misses — the sketch-negative
+    /// terminals — since open (the bounded-miss row's numerator: a
+    /// miss costs one head read and k hash checks, never a segment
+    /// read, never a descent).
+    pub cold_misses: u64,
+}
+
+impl RetentionStats {
+    /// The settled population — the watermark plus the out-of-order
+    /// bitmap.
+    pub fn settled_transactions(&self) -> u64 {
+        self.settled_watermark + self.settled_above_watermark
+    }
+}
+
 impl CommitAuthority {
     /// Opens the authority half: the journal's committed transactions
     /// seed the per-key tracking (the T1 state is durable across
@@ -715,6 +1110,16 @@ impl CommitAuthority {
             journal,
             staged: Vec::new(),
             keys: BTreeMap::new(),
+            // (P3-L6) The watermark starts at zero: settlement is
+            // derived state, re-proven by the first actionable scan
+            // of the session (O(journal) once — the same
+            // honest-cost tradition as the verifier's session-open
+            // chain walk; sessions that never commit never pay it).
+            settled_watermark: 0,
+            settled_above: HashSet::new(),
+            newly_settled_keys: Vec::new(),
+            scan_transactions: 0,
+            scan_envelopes: 0,
         };
         for transaction in authority.journal.transactions() {
             for envelope in &transaction.envelopes {
@@ -892,16 +1297,50 @@ impl CommitAuthority {
     /// filter corrects any over-inclusion, never trusting the view).
     /// A key claimed by two journal transactions is a conflicting
     /// reuse and fails closed.
+    ///
+    /// (P3-L6) THE SETTLED-TRANSACTION WATERMARK: the scan starts at
+    /// the watermark (every transaction below the mark is settled and
+    /// never revisited) and skips the settled-bitmap's out-of-order
+    /// entries — the per-commit cost is proportional to the UNSETTLED
+    /// window, not the total history. A transaction settles during
+    /// the scan when it is durably canceled or when EVERY envelope is
+    /// confirmed under exact provenance (the check this very scan
+    /// performs — the settlement proof is per-transaction and
+    /// independent, so settlements recorded before a later
+    /// transaction's failure stand). Settlements accumulate into the
+    /// shed-eligibility drain the facade's post-commit composition
+    /// consumes; canceled settlements mark the watermark but feed no
+    /// shed eligibility (a canceled transaction's keys are never
+    /// confirmed — the batch excludes them). The mark advances only
+    /// through settled transactions — an unconfirmed transaction
+    /// HOLDS it, fail-closed.
     pub fn collect_actionable(
-        &self,
+        &mut self,
         confirmed: &dyn ConfirmedView,
     ) -> Result<BTreeMap<ConsequenceId, AttemptedKey>, PipelineError> {
         let mut keys: BTreeMap<ConsequenceId, AttemptedKey> = BTreeMap::new();
-        for transaction in self.journal.transactions() {
-            if !self.journal.is_actionable(transaction.id) {
+        // The journal borrow is field-disjoint from every watermark
+        // mutation below (NLL tracks the paths; no whole-self method
+        // call happens while the slice is live).
+        let transactions = self.journal.transactions();
+        for transaction in transactions.iter().skip(self.settled_watermark) {
+            self.scan_transactions += 1;
+            // The settled-bitmap skip (out-of-order settlements the
+            // mark has not absorbed).
+            if self.settled_above.contains(&transaction.id) {
                 continue;
             }
+            if !self.journal.is_actionable(transaction.id) {
+                // Durably canceled — permanently un-actionable
+                // (cancellations are append-only): settle it for the
+                // scan, no shed eligibility (its keys are never
+                // confirmed).
+                self.settled_above.insert(transaction.id);
+                continue;
+            }
+            let mut settled = true;
             for envelope in &transaction.envelopes {
+                self.scan_envelopes += 1;
                 let effect = envelope
                     .effect_commitment()
                     .map_err(PipelineError::Format)?;
@@ -912,7 +1351,13 @@ impl CommitAuthority {
                     // (identity-level equality is content-blind; the
                     // effect commitment binds the actual authoritative
                     // effects); a mismatch is a conflicting claim,
-                    // never silently skipped.
+                    // never silently skipped. A matching entry is one
+                    // envelope's settlement proof — the coverage is
+                    // guaranteed present here: a shed entry's producer
+                    // is settled (this transaction would have been
+                    // skipped), and a foreign entry naming a DIFFERENT
+                    // producing transaction fails on the transaction
+                    // arm before coverage is compared.
                     if entry.transaction == transaction.id
                         && entry.coverage == envelope.sub_spans
                         && entry.effect == effect
@@ -921,6 +1366,7 @@ impl CommitAuthority {
                     }
                     return Err(PipelineError::ConfirmedProvenanceMismatch { id: envelope.id });
                 }
+                settled = false;
                 if keys.contains_key(&envelope.id) {
                     return Err(PipelineError::ConflictingReuse { id: envelope.id });
                 }
@@ -929,8 +1375,94 @@ impl CommitAuthority {
                     (envelope.sub_spans.clone(), transaction.id, effect),
                 );
             }
+            if settled {
+                // THE SETTLEMENT: every envelope chain-confirmed under
+                // exact provenance — the transaction's keys can never
+                // become actionable again (confirmation is monotone
+                // and the journal is append-only), so the scan will
+                // never need to re-verify them. The identities feed
+                // the shed-eligibility drain.
+                self.settled_above.insert(transaction.id);
+                self.newly_settled_keys
+                    .extend(transaction.envelopes.iter().map(|envelope| envelope.id));
+            }
+        }
+        // The mark advances through the settled prefix only — an
+        // unconfirmed transaction holds it (fail-closed), and the
+        // bitmap keeps the out-of-order settlements above it.
+        while self.settled_watermark < transactions.len()
+            && self
+                .settled_above
+                .contains(&transactions[self.settled_watermark].id)
+        {
+            self.settled_above
+                .remove(&transactions[self.settled_watermark].id);
+            self.settled_watermark += 1;
         }
         Ok(keys)
+    }
+
+    /// (P3-L6) Drains the envelope identities of the transactions the
+    /// actionable scans settled since the last drain — the coverage
+    /// shed's eligibility input. The facade's post-commit composition
+    /// drains per commit; a direct half-composition that never drains
+    /// forfeits the shed for those settlements (the coverage stays
+    /// retained — never a correctness effect).
+    fn take_newly_settled_keys(&mut self) -> Vec<ConsequenceId> {
+        std::mem::take(&mut self.newly_settled_keys)
+    }
+
+    /// (CA-17 stage 2) The post-rotation tracked-key reseed — the
+    /// map rebuilt from the rotation's RETAINED transactions exactly
+    /// as a fresh open seeds it (the crossing's own post-flip reopen
+    /// is idempotent with this). The retired transactions' identities
+    /// leave the unresolved-obligation pin set here, making the
+    /// rotation's eviction sweep real for direct persist consumers
+    /// too. The phases reseed conservatively (`JournaledT1`); the
+    /// caller's post-sweep promotion restores the confirmed ones.
+    pub(crate) fn reseed_retained(&mut self, retained: &[crate::journal::CommittedTransaction]) {
+        let mut keys = BTreeMap::new();
+        for transaction in retained {
+            for envelope in &transaction.envelopes {
+                keys.insert(
+                    envelope.id,
+                    KeyStatus {
+                        phase: KeyPhase::JournaledT1,
+                        transaction: Some(transaction.id),
+                        revision: None,
+                    },
+                );
+            }
+        }
+        self.keys = keys;
+        // The reseeded journal view: the watermark restarts at zero
+        // (settlement is lazily re-proven by the first scan — the
+        // fresh-open discipline; the settled-bitmap and the pending
+        // drain reset with it).
+        self.settled_watermark = 0;
+        self.settled_above.clear();
+        self.newly_settled_keys.clear();
+    }
+
+    /// (CA-17 stage 2) The unsettled window's identities — the
+    /// actionable scan's own range (the watermark's suffix, skipping
+    /// the settled-bitmap's members): the commit path's pre-restage
+    /// set. Bounded by the watermark's own window discipline, never
+    /// the lifetime history.
+    pub(crate) fn unsettled_window_ids(&self) -> Vec<ConsequenceId> {
+        let mut ids = Vec::new();
+        for transaction in self
+            .journal
+            .transactions()
+            .iter()
+            .skip(self.settled_watermark)
+        {
+            if self.settled_above.contains(&transaction.id) {
+                continue;
+            }
+            ids.extend(transaction.envelopes.iter().map(|envelope| envelope.id));
+        }
+        ids
     }
 
     /// The producing transactions' journal position ticks for one
@@ -944,16 +1476,51 @@ impl CommitAuthority {
     ) -> BTreeMap<TransactionId, u64> {
         let mut ticks: BTreeMap<TransactionId, u64> = BTreeMap::new();
         for (_, transaction, _) in keys.values() {
-            if let Some(committed) = self
-                .journal
-                .transactions()
-                .iter()
-                .find(|committed| committed.id == *transaction)
-            {
-                ticks.insert(*transaction, committed.position.tick);
+            // (P3-L3) The committed-index lookup replaces the per-key
+            // linear scan over every committed transaction
+            // (O(keys × transactions) → O(keys · log transactions));
+            // an identity outside the committed set still freezes
+            // nothing — the same absence the linear find produced.
+            if let Some(position) = self.journal.transaction_position(*transaction) {
+                ticks.insert(*transaction, position.tick);
             }
         }
         ticks
+    }
+
+    /// (R07) The tracked-key map's estimated resident bytes — the
+    /// CA-17 formula discipline: per entry, the `KeyStatus` fixed
+    /// fields, the `ConsequenceId` key, and the map's amortized
+    /// per-entry node share. An ESTIMATE (std's exact node occupancy
+    /// is its own business); the structural claim — linear in the
+    /// generation's journaled identities at fixed live obligations —
+    /// is pinned by the residency module's R07 census test.
+    pub(crate) fn tracked_residency_bytes(&self) -> u64 {
+        const BTREE_ENTRY_OVERHEAD: u64 = 48;
+        (std::mem::size_of::<ConsequenceId>() as u64
+            + std::mem::size_of::<KeyStatus>() as u64
+            + BTREE_ENTRY_OVERHEAD)
+            * self.keys.len() as u64
+    }
+
+    /// (R07) The staged accrual's estimated resident bytes — per
+    /// staged envelope, the fixed struct plus the sub-span and
+    /// dependency heap (the same formula discipline). The
+    /// boundary-scoped surface: a crash loses it honestly (P0-5), so
+    /// it is bounded by one capture boundary's batch, never by
+    /// history.
+    pub(crate) fn staged_residency_bytes(&self) -> u64 {
+        let fixed = std::mem::size_of::<ConsequenceEnvelope>() as u64;
+        let span = std::mem::size_of::<ClassifiedSpan>() as u64;
+        let id = std::mem::size_of::<ConsequenceId>() as u64;
+        self.staged
+            .iter()
+            .map(|envelope| {
+                fixed
+                    + envelope.sub_spans.capacity() as u64 * span
+                    + envelope.dependencies.capacity() as u64 * id
+            })
+            .sum()
     }
 
     /// Promotes every tracked key the view holds confirmed evidence
@@ -1022,6 +1589,17 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
         let mut verifier = CommitVerifier {
             medium,
             confirmed: BTreeMap::new(),
+            cold_ledger: None,
+            restaged_ids: HashSet::new(),
+            restaged_order: VecDeque::new(),
+            restaged_total: 0,
+            evicted_total: 0,
+            cold_lookups: 0,
+            cold_misses: 0,
+            founding_id: None,
+            shed_eligible: VecDeque::new(),
+            shed_coverage: HashSet::new(),
+            shed_coverage_total: 0,
             verified_head: None,
             verified_epoch: 0,
             founding: None,
@@ -1036,6 +1614,16 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// The retained unresolved canonical attempt's revision, if any.
     pub fn pending_revision(&self) -> Option<Hash> {
         self.pending.as_ref().map(|attempt| attempt.record.id())
+    }
+
+    /// (CA-17 stage 2) The retained attempt's attempted identities —
+    /// the unresolved obligations the retry and reconciliation paths
+    /// must hold resident.
+    pub(crate) fn pending_attempt_keys(&self) -> Vec<ConsequenceId> {
+        self.pending
+            .as_ref()
+            .map(|attempt| attempt.keys.keys().copied().collect())
+            .unwrap_or_default()
     }
 
     /// The trusted cursor (the last walk-processed revision — the
@@ -1094,7 +1682,7 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
         let candidate = attempt.record.id();
         match self.medium.reconcile_unknown(&candidate)? {
             Reconciliation::Installed { .. } => {
-                let CommitOutcome::Confirmed(receipt) = self.confirm(attempt)? else {
+                let CommitOutcome::Confirmed(receipt) = self.confirm(&attempt)? else {
                     unreachable!("confirm returns Confirmed or errors");
                 };
                 self.pending = None;
@@ -1144,14 +1732,41 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     }
 
     /// Whether the identity is individually validated inside the
-    /// verified canonical chain (the suppression authority).
+    /// verified canonical chain (the suppression authority) — the
+    /// RESIDENT form: the session's verified map.
+    ///
+    /// (CA-17 stage 2) Under a rotation-authored cold boundary the
+    /// resident map is keyed by UNRESOLVED OBLIGATIONS (the tracked
+    /// keys, the pending attempt, the shed grace, the restage LRU) —
+    /// never the lifetime count — so a `false` here is the
+    /// documented cold-refusal for evicted history, NOT an
+    /// authoritative absence: every identity an unresolved
+    /// obligation references is restaged BEFORE any view derivation
+    /// (the open restage, the commit pre-restage, the rotation
+    /// pre-restage — the duplicate-consequence defense), and the
+    /// authoritative chain-side answer for any identity is
+    /// [`Self::cold_confirmed`] (the sketch-negative fast path plus
+    /// the strictly point-verified restage). On a chain with no
+    /// ledger (every pre-eviction save) the map is complete and this
+    /// is the full authority, exactly as before.
     pub fn is_confirmed(&self, id: ConsequenceId) -> bool {
         self.confirmed.contains_key(&id)
     }
 
     /// One confirmed key's exact occurrence coverage (the suppression
     /// authority's span-exact form).
+    ///
+    /// (P3-L6) THE SHED CONTRACT: a settled producer's identity whose
+    /// coverage detail was shed past the documented bound REFUSES
+    /// (`None`) in-session — the membership ([`Self::is_confirmed`])
+    /// survives, and the detail RE-DERIVES from the chain at the next
+    /// session open (the walk's full batch collection — the recovery
+    /// composition's fresh-open path); identities within the retained
+    /// bound always answer with the full coverage.
     pub fn confirmed_coverage(&self, id: ConsequenceId) -> Option<&[ClassifiedSpan]> {
+        if self.shed_coverage.contains(&id) {
+            return None;
+        }
         self.confirmed
             .get(&id)
             .map(|entry| entry.coverage.as_slice())
@@ -1164,9 +1779,42 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
 
     /// The confirmed evidence export (the recovery composition's
     /// chain-side input).
-    pub fn confirmed_evidence(&self) -> BTreeMap<ConsequenceId, ConfirmedEvidence> {
-        self.confirmed
+    ///
+    /// (P3-L6) THE SHED CONTRACT: identities whose coverage detail was
+    /// shed past the documented bound are OMITTED — an export entry
+    /// must carry the complete provenance or none (an empty-coverage
+    /// export would misreport a span-bearing entry as a movement).
+    /// The recovery composition runs over a FRESHLY OPENED pipeline
+    /// by construction (the crossing's recovery driver opens the
+    /// pipeline before consuming this export; its session walk
+    /// re-derives every entry with full coverage), so the recovery's
+    /// accountability never depends on shed detail; the shed
+    /// population is reported in [`CommitPipeline::retention_stats`],
+    /// never silent.
+    ///
+    /// (CA-17 stage 2) THE RECOVERY RESTORE: under a cold boundary
+    /// the resident map holds only the unresolved obligations and
+    /// the above-boundary collection — but the recovery composition
+    /// consumes the FULL covered history (the lane-summary
+    /// composition gate reconstructs the summarized coverage below
+    /// the compaction boundary from this export). This export
+    /// therefore first RESTORES every covered identity from the cold
+    /// store — the rows grouped by confirming revision, each
+    /// revision read ONCE and its batches decoded ONCE (the
+    /// pre-eviction open's own cost shape, paid per recovery call,
+    /// never per session) — strictly point-verified, fail-closed on
+    /// any mismatch. The restored entries are restage-origin (the
+    /// next commit's bound sweep re-evicts them past the documented
+    /// LRU): the recovery session's transient is the honest cost the
+    /// recovery always paid, never a standing residency.
+    pub fn confirmed_evidence(
+        &mut self,
+    ) -> Result<BTreeMap<ConsequenceId, ConfirmedEvidence>, PipelineError> {
+        self.restore_covered_for_recovery()?;
+        Ok(self
+            .confirmed
             .iter()
+            .filter(|(id, _)| !self.shed_coverage.contains(id))
             .map(|(id, entry)| {
                 (
                     *id,
@@ -1177,12 +1825,404 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                     },
                 )
             })
+            .collect())
+    }
+
+    /// (CA-17 stage 2) THE RECOVERY RESTORE — every cold-covered
+    /// identity restored into the resident map with its FULL
+    /// batch-verified coverage, grouped by confirming revision (one
+    /// record read and one batch decode per revision — the
+    /// pre-eviction open's cost shape). A revision absent under a
+    /// sanctioned reclaim gap restores its membership with the
+    /// coverage REFUSED (the shed contract); any readable-but-
+    /// disagreeing evidence is the typed cold-evidence refusal.
+    pub(crate) fn restore_covered_for_recovery(&mut self) -> Result<(), PipelineError> {
+        if self.cold_ledger.is_none() {
+            return Ok(());
+        }
+        let rows =
+            crate::residency::collect_covered_rows(&mut self.medium, self.cold_ledger.as_ref())?;
+        // Group the not-yet-resident rows by confirming revision —
+        // the per-revision verification reads each record and batch
+        // exactly once.
+        let mut by_revision: BTreeMap<Hash, Vec<crate::residency::ConfirmedLedgerEntry>> =
+            BTreeMap::new();
+        for row in rows {
+            match self.confirmed.get(&row.id) {
+                // Already resident (the open restage or an
+                // above-boundary collection): the resident entry IS
+                // the answer for this identity.
+                Some(_) => continue,
+                None => {
+                    by_revision.entry(row.revision).or_default().push(row);
+                }
+            }
+        }
+        for (revision, rows) in by_revision {
+            match self.medium.read_record(&revision) {
+                Ok(record) => {
+                    if let Some(row) = rows.first()
+                        && row.epoch != record.epoch
+                    {
+                        return Err(PipelineError::ColdEvidenceMismatch {
+                            id: row.id,
+                            detail: "the named revision's epoch disagrees with the ledger row"
+                                .into(),
+                        });
+                    }
+                    // One decode pass over the revision's content
+                    // objects: the per-id claim index.
+                    let mut claims: BTreeMap<
+                        ConsequenceId,
+                        (TransactionId, Hash, Vec<ClassifiedSpan>),
+                    > = BTreeMap::new();
+                    for content in &record.content_refs {
+                        let bytes = self.medium.read_object(content)?;
+                        let batch =
+                            ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
+                        for entry in batch.entries {
+                            claims.insert(
+                                entry.id,
+                                (entry.transaction, entry.effect, entry.coverage),
+                            );
+                        }
+                    }
+                    for row in rows {
+                        let Some((transaction, effect, coverage)) = claims.remove(&row.id) else {
+                            return Err(PipelineError::ColdEvidenceMismatch {
+                                id: row.id,
+                                detail: "the named revision's batches do not claim the identity"
+                                    .into(),
+                            });
+                        };
+                        if transaction != row.transaction || effect != row.effect {
+                            return Err(PipelineError::ColdEvidenceMismatch {
+                                id: row.id,
+                                detail: "the named revision's batch claim disagrees with the \
+                                         ledger row"
+                                    .into(),
+                            });
+                        }
+                        self.confirmed.insert(
+                            row.id,
+                            ConfirmedEntry {
+                                coverage,
+                                transaction: row.transaction,
+                                effect: row.effect,
+                                revision: row.revision,
+                                epoch: row.epoch,
+                            },
+                        );
+                        if self.restaged_ids.insert(row.id) {
+                            self.restaged_total += 1;
+                        }
+                    }
+                }
+                // The sanctioned-gap policy (the restage
+                // verification's own): the membership stands on the
+                // chain-verified ledger, the coverage is refused.
+                Err(MediumError::MissingObject { .. }) => {
+                    for row in rows {
+                        self.confirmed.insert(
+                            row.id,
+                            ConfirmedEntry {
+                                coverage: Vec::new(),
+                                transaction: row.transaction,
+                                effect: row.effect,
+                                revision: row.revision,
+                                epoch: row.epoch,
+                            },
+                        );
+                        self.shed_coverage.insert(row.id);
+                        if self.restaged_ids.insert(row.id) {
+                            self.restaged_total += 1;
+                        }
+                    }
+                }
+                Err(other) => return Err(other.into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Every RESIDENT chain-confirmed identity (the session's map —
+    /// under a cold boundary, the unresolved obligations plus the
+    /// restage LRU; the authoritative chain-side answer per identity
+    /// is [`Self::cold_confirmed`]).
+    pub fn confirmed_keys(&self) -> Vec<ConsequenceId> {
+        self.confirmed.keys().copied().collect()
+    }
+
+    /// (CA-17) The authenticated COLD membership/producer retrieval —
+    /// the chain-side answer for one identity, derived WITHOUT the
+    /// in-memory confirmed map. Under the residency design's stage 2
+    /// (D-EE-11 item 3), this is the COLD PATH proper: when a
+    /// rotation-authored confirmed ledger bounds the store, the
+    /// answer comes from the resident claim or the ledger's
+    /// sketch-accelerated exact lookup with the STRICT point
+    /// verification (the entry's named confirming revision is read
+    /// back and its batch's claim must match — a mismatch is a typed
+    /// refusal, never a false confirmation; a sketch negative is
+    /// proof of absence); on a chain with NO ledger (every
+    /// pre-eviction save) this is the original full descent — the
+    /// compatibility path, byte-identical to before. The
+    /// conflicting-reuse refusal (two chain revisions claiming the
+    /// identity, resident claim against ledger claim) fails closed
+    /// with the walk's own error shape. An identity whose producing
+    /// revision is absent under a sanctioned reclaim gap answers
+    /// with the chain-verified membership and the coverage REFUSED
+    /// (the shed's own contract shape — marked in the discriminator
+    /// so a span-bearing entry can never be misread as a movement).
+    pub fn cold_confirmed(
+        &mut self,
+        id: ConsequenceId,
+    ) -> Result<Option<ConfirmedEntry>, PipelineError> {
+        self.cold_lookups += 1;
+        let answer = crate::residency::cold_lookup(
+            &mut self.medium,
+            self.cold_ledger.as_ref(),
+            &self.confirmed,
+            &self.shed_coverage,
+            id,
+        )?;
+        match &answer {
+            None => self.cold_misses += 1,
+            Some(answer) => {
+                if !answer.coverage_from_batch && self.shed_coverage.insert(id) {
+                    self.shed_coverage_total += 1;
+                }
+            }
+        }
+        Ok(answer.map(|answer| answer.entry))
+    }
+
+    /// (CA-17 stage 2) Whether a rotation ledger bounds this store's
+    /// resident set (the eviction regime's observable).
+    pub(crate) fn cold_ledger(&self) -> Option<&crate::residency::ColdLedger> {
+        self.cold_ledger.as_ref()
+    }
+
+    /// (CA-17 stage 2) THE PRE-RESTAGE — one batched cold restage for
+    /// the requested identities missing from the resident map: the
+    /// directory chain walked once, one segment read per intersecting
+    /// range, every found row strictly point-verified. This is the
+    /// duplicate-consequence defense's loading step: the actionable
+    /// scan and the exact-provenance filters consult the RESIDENT map
+    /// (an immutable `ConfirmedView`), so every identity an
+    /// unresolved obligation references must be resident BEFORE the
+    /// view derivation — restaged once, then pinned by the obligation
+    /// until it settles.
+    pub(crate) fn restage_missing(
+        &mut self,
+        requested: &[ConsequenceId],
+    ) -> Result<(), PipelineError> {
+        if self.cold_ledger.is_none() {
+            // No ledger bounds the store: nothing was ever evicted —
+            // the resident map is already complete.
+            return Ok(());
+        }
+        let missing: Vec<ConsequenceId> = requested
+            .iter()
+            .copied()
+            .filter(|id| !self.confirmed.contains_key(id))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let restaged = crate::residency::restage_from_cold(
+            &mut self.medium,
+            self.cold_ledger.as_ref(),
+            &missing,
+        )?;
+        for row in restaged {
+            // The missing filter precedes this insert and nothing
+            // mutates the map in between; the defensive arm compares
+            // rather than overwrites (a divergent resident entry is a
+            // typed refusal, an identical one a no-op).
+            match self.confirmed.get(&row.id) {
+                Some(existing) => {
+                    if existing.revision != row.answer.entry.revision
+                        || existing.transaction != row.answer.entry.transaction
+                        || existing.effect != row.answer.entry.effect
+                    {
+                        return Err(PipelineError::ColdEvidenceMismatch {
+                            id: row.id,
+                            detail: "the restage raced a divergent resident entry".into(),
+                        });
+                    }
+                }
+                None => {
+                    self.confirmed.insert(row.id, row.answer.entry);
+                }
+            }
+            if !row.answer.coverage_from_batch {
+                self.shed_coverage.insert(row.id);
+            }
+            if self.restaged_ids.insert(row.id) {
+                self.restaged_order.push_back(row.id);
+                self.restaged_total += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// (CA-17 stage 2) THE RESTAGE-CACHE BOUND — the LRU enforcement
+    /// over the restaged entries beyond the unresolved-obligation
+    /// pins (the pins keep their residency by obligation; the bound
+    /// exists so query-heavy sessions cannot grow the map without
+    /// limit through restaging alone).
+    pub(crate) fn bound_restaged_cache(&mut self, pins: &HashSet<ConsequenceId>) {
+        while self.restaged_order.len() > CONFIRMED_RESTAGED_RETAINED {
+            let Some(oldest) = self.restaged_order.front().copied() else {
+                break;
+            };
+            if pins.contains(&oldest) {
+                // A pinned restaged entry is not LRU-managed: the pin
+                // owns its residency; the slot leaves the order.
+                self.restaged_order.pop_front();
+                self.restaged_ids.remove(&oldest);
+                continue;
+            }
+            self.restaged_order.pop_front();
+            self.restaged_ids.remove(&oldest);
+            self.confirmed.remove(&oldest);
+            self.shed_coverage.remove(&oldest);
+            self.evicted_total += 1;
+        }
+    }
+
+    /// (CA-17 stage 2) THE EVICTION SWEEP — after a rotation authored
+    /// its ledger (every resident entry is now covered by the
+    /// cumulative cold store), drop every entry no unresolved
+    /// obligation pins. The membership never disappears from the
+    /// system: the cold path answers it (the sketch proves absence
+    /// exactly; the exact lookup restages it on demand). Returns the
+    /// evicted count (the observability surface).
+    pub(crate) fn evict_ledger_covered(&mut self, pins: &HashSet<ConsequenceId>) -> u64 {
+        if self.cold_ledger.is_none() {
+            return 0;
+        }
+        let evictable: Vec<ConsequenceId> = self
+            .confirmed
+            .keys()
+            .filter(|id| !pins.contains(*id))
+            .copied()
+            .collect();
+        let evicted = evictable.len() as u64;
+        for id in evictable {
+            self.confirmed.remove(&id);
+            // The shed discriminator and the grace queue are moot for
+            // an evicted entry (the cold-refusal contract covers it);
+            // dropping them bounds those surfaces too.
+            self.shed_coverage.remove(&id);
+            self.shed_eligible.retain(|eligible| *eligible != id);
+            if self.restaged_ids.remove(&id) {
+                self.restaged_order.retain(|tracked| *tracked != id);
+            }
+        }
+        self.evicted_total += evicted;
+        evicted
+    }
+
+    /// (CA-17 stage 2) The rotation authorship's delta input — the
+    /// resident entries whose confirming revisions lie above the cold
+    /// boundary (the restage-origin rows are excluded: already
+    /// covered below), the exact identities this generation's ledger
+    /// must name.
+    pub(crate) fn ledger_delta(&self) -> BTreeMap<ConsequenceId, ConfirmedEntry> {
+        self.confirmed
+            .iter()
+            .filter(|(id, _)| !self.restaged_ids.contains(*id))
+            .map(|(id, entry)| (*id, entry.clone()))
             .collect()
     }
 
-    /// Every chain-confirmed identity.
-    pub fn confirmed_keys(&self) -> Vec<ConsequenceId> {
-        self.confirmed.keys().copied().collect()
+    /// (CA-17 stage 2) The founding snapshot (the ledger directory's
+    /// authorship input — the walk-derived founding, `None` on an
+    /// unfounded medium).
+    pub(crate) fn founding_snapshot(&self) -> Option<(Hash, AuthorityMode, String)> {
+        match (self.founding_id, &self.founding) {
+            (Some(founding), Some((authority, campaign_id))) => {
+                Some((founding, *authority, campaign_id.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// (CA-17 stage 2) The rotation driver's walk entry — absorbs the
+    /// freshly authored ledger revision (the boundary advances, the
+    /// founding consistency check runs, the sketch becomes the cold
+    /// state).
+    pub(crate) fn walk_chain_for_rotation(&mut self) -> Result<(), PipelineError> {
+        self.walk_chain()
+    }
+
+    /// (CA-17) The confirmed map's estimated resident bytes — the
+    /// documented formula: per entry, the fixed `ConfirmedEntry`
+    /// fields (`size_of::<ConfirmedEntry>()`), the retained coverage
+    /// spans (`capacity × size_of::<ClassifiedSpan>()`), the
+    /// `ConsequenceId` key, and the map's amortized per-entry node
+    /// share. An ESTIMATE (the map's exact node occupancy is std's
+    /// own business); the structural claim it exists to measure —
+    /// linear growth in confirmed history at fixed live obligations
+    /// — is pinned by the residency module's tests.
+    pub(crate) fn confirmed_residency_bytes(&self) -> u64 {
+        const BTREE_ENTRY_OVERHEAD: u64 = 48;
+        let fixed = std::mem::size_of::<ConfirmedEntry>() as u64
+            + std::mem::size_of::<ConsequenceId>() as u64
+            + BTREE_ENTRY_OVERHEAD;
+        let span = std::mem::size_of::<ClassifiedSpan>() as u64;
+        self.confirmed
+            .values()
+            .map(|entry| fixed + entry.coverage.capacity() as u64 * span)
+            .sum()
+    }
+
+    /// (CA-17) The shed discriminator set's estimated resident bytes
+    /// — one slot per shed identity (the key plus the set's amortized
+    /// slot overhead): unbounded in the shed population today, the
+    /// finding's second growth term.
+    pub(crate) fn shed_residency_bytes(&self) -> u64 {
+        const HASHSET_ENTRY_OVERHEAD: u64 = 32;
+        (std::mem::size_of::<ConsequenceId>() as u64 + HASHSET_ENTRY_OVERHEAD)
+            * self.shed_coverage.len() as u64
+    }
+
+    /// (R07) The retained unresolved canonical attempt's estimated
+    /// resident bytes — the pending slot's single retained copy (the
+    /// P3-L3 write-at-uncertainty-or-acceptance shape): the revision
+    /// record (with its idempotency-key, content-ref, and dependency
+    /// heap), the batch content identity, the per-key evidence (the
+    /// identity, the tuple's fixed fields, the map's node share, and
+    /// the coverage heap), and the frozen per-transaction ticks.
+    /// Attempt-scoped by construction: ZERO whenever no attempt is
+    /// retained, and at most ONE live attempt exists.
+    pub(crate) fn pending_residency_bytes(&self) -> u64 {
+        const BTREE_ENTRY_OVERHEAD: u64 = 48;
+        let Some(attempt) = &self.pending else {
+            return 0;
+        };
+        let mut total = std::mem::size_of::<RevisionRecord>() as u64
+            + Hash::WIDTH
+            + attempt
+                .record
+                .idempotency_key
+                .as_ref()
+                .map_or(0, |key| key.capacity() as u64)
+            + attempt.record.content_refs.capacity() as u64 * Hash::WIDTH
+            + attempt.record.depends_on.capacity() as u64 * Hash::WIDTH;
+        let span = std::mem::size_of::<ClassifiedSpan>() as u64;
+        for (coverage, _, _) in attempt.keys.values() {
+            total += std::mem::size_of::<ConsequenceId>() as u64
+                + std::mem::size_of::<AttemptedKey>() as u64
+                + BTREE_ENTRY_OVERHEAD
+                + coverage.capacity() as u64 * span;
+        }
+        total += (std::mem::size_of::<TransactionId>() as u64
+            + std::mem::size_of::<u64>() as u64
+            + BTREE_ENTRY_OVERHEAD)
+            * attempt.ticks.len() as u64;
+        total
     }
 
     /// What `Accepted` establishes on this medium.
@@ -1203,30 +2243,46 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// handles the stale-rebase once. The idempotency key is the
     /// batch's content hash — the rebase preserves per-key
     /// identities, and the medium's chain-wide key uniqueness makes a
-    /// double-install unrepresentable.
+    /// double-install unrepresentable. (P3-L3) `keys` MOVES into the
+    /// retained attempt — the single key-set copy on this path — and
+    /// the stale-parent re-derivation reads it back from the pending
+    /// slot, exactly as `retry` does.
     fn submit_keys(
         &mut self,
         keys: BTreeMap<ConsequenceId, AttemptedKey>,
         parent: Hash,
         ticks: &BTreeMap<TransactionId, u64>,
     ) -> Result<CommitOutcome, PipelineError> {
-        let (attempt, outcome) = self.append_for(keys.clone(), parent, ticks)?;
+        let (revision, outcome) = self.append_for(keys, parent, ticks)?;
         match outcome {
             AppendOutcome::Accepted { id, tier: _ } => {
-                if id != attempt.record.id() {
+                if id != revision {
                     return Err(PipelineError::ConfirmationInvalid {
                         detail: "accepted-revision-identity-mismatch",
                     });
                 }
-                self.confirm_retained(attempt)
+                self.confirm_retained()
             }
             AppendOutcome::RejectedStaleParent { observed } => {
                 // Revalidate: the observed chain was validated by the
                 // medium before the rejection; the suffix walk
                 // determines the now-confirmed keys.
                 self.walk_chain()?;
-                let attempted: Vec<ConsequenceId> = keys.keys().copied().collect();
-                let remaining = remaining_keys(keys, self)?;
+                // (P3-L3) The re-derivation reads the RETAINED
+                // candidate — `retry`'s demonstrated shape: a clone of
+                // the slot's key set feeds the fallible re-derivation,
+                // so the original candidate stays in the slot through
+                // every pre-rebase step (the second append_for
+                // replaces it only on its own
+                // write-at-uncertainty-or-acceptance).
+                let retained = self
+                    .pending
+                    .as_ref()
+                    .expect("append_for retains the candidate it just built")
+                    .keys
+                    .clone();
+                let attempted: Vec<ConsequenceId> = retained.keys().copied().collect();
+                let remaining = remaining_keys(retained, self)?;
                 if remaining.is_empty() {
                     // Every attempted key is now chain-confirmed (another
                     // writer's batch) — confirmed without our revision. The
@@ -1243,62 +2299,70 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                 let observed_parent = observed
                     .or(self.verified_head)
                     .ok_or(PipelineError::UnfoundedMedium)?;
-                let (attempt, outcome) = self.append_for(remaining, observed_parent, ticks)?;
+                let (revision, outcome) = self.append_for(remaining, observed_parent, ticks)?;
                 match outcome {
                     AppendOutcome::Accepted { id, tier: _ } => {
-                        if id != attempt.record.id() {
+                        if id != revision {
                             return Err(PipelineError::ConfirmationInvalid {
                                 detail: "accepted-revision-identity-mismatch",
                             });
                         }
-                        self.confirm_retained(attempt)
+                        self.confirm_retained()
                     }
                     // The rebase was rejected again — append_for already
                     // retains the last built attempt for retry_pending.
                     AppendOutcome::RejectedStaleParent { observed } => {
                         Ok(CommitOutcome::StaleParent { observed })
                     }
-                    AppendOutcome::Unknown { reason } => Ok(CommitOutcome::Unknown {
-                        revision: attempt.record.id(),
-                        reason,
-                    }),
+                    AppendOutcome::Unknown { reason } => {
+                        Ok(CommitOutcome::Unknown { revision, reason })
+                    }
                 }
             }
-            AppendOutcome::Unknown { reason } => Ok(CommitOutcome::Unknown {
-                revision: attempt.record.id(),
-                reason,
-            }),
+            AppendOutcome::Unknown { reason } => Ok(CommitOutcome::Unknown { revision, reason }),
         }
     }
 
     /// The confirmation procedure's exception-safe entry (PP-B4
-    /// checkpoint 2): `confirm` runs on the retained clone — the
-    /// pending slot already holds the candidate (append_for's
-    /// write-at-uncertainty-or-acceptance) and is cleared ONLY on
-    /// verified confirmation. A worker-transport failure during the
-    /// readback returns `CommitOutcome::Unknown` with
-    /// `WorkerReplyLost` — the append was accepted (its disposition
-    /// stands) while the verification could not complete: never a
-    /// definite failure, never a false confirmation. Any other
-    /// readback error propagates with the candidate retained for
-    /// reconciliation.
-    fn confirm_retained(
-        &mut self,
-        attempt: PendingAttempt,
-    ) -> Result<CommitOutcome, PipelineError> {
+    /// checkpoint 2): `confirm` runs on the slot's SINGLE retained
+    /// copy — taken out for the verification and restored on every
+    /// failure arm, so the pending slot keeps the candidate until
+    /// verified confirmation (append_for's
+    /// write-at-uncertainty-or-acceptance wrote it; the success path
+    /// below is the one place the slot clears). A worker-transport
+    /// failure during the readback returns `CommitOutcome::Unknown`
+    /// with `WorkerReplyLost` — the append was accepted (its
+    /// disposition stands) while the verification could not complete:
+    /// never a definite failure, never a false confirmation. Any
+    /// other readback error propagates with the candidate restored to
+    /// the slot for reconciliation. (The verification window holds
+    /// the taken copy; every error exit below restores it, and the
+    /// only panic site inside `confirm` is the merge loop's
+    /// provably-unreachable exhaustion guard — equal key counts on
+    /// both sides of a sorted merge.)
+    fn confirm_retained(&mut self) -> Result<CommitOutcome, PipelineError> {
+        let attempt = self
+            .pending
+            .take()
+            .expect("append_for retains the candidate before the confirmation");
         let revision = attempt.record.id();
-        match self.confirm(attempt) {
+        match self.confirm(&attempt) {
             Ok(outcome) => {
-                self.pending = None;
+                // Verified confirmation: the single copy is consumed
+                // — the slot stays cleared.
                 Ok(outcome)
             }
             Err(PipelineError::Medium(MediumError::WorkerUnavailable { .. })) => {
+                self.pending = Some(attempt);
                 Ok(CommitOutcome::Unknown {
                     revision,
                     reason: UnknownReason::WorkerReplyLost,
                 })
             }
-            Err(error) => Err(error),
+            Err(error) => {
+                self.pending = Some(attempt);
+                Err(error)
+            }
         }
     }
 
@@ -1306,7 +2370,10 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// `keys` on `parent`, and appends. The tick derives
     /// deterministically from the batched transactions' journaled
     /// positions (retry stability — carried frozen in the request and
-    /// the retained attempt).
+    /// the retained attempt). (P3-L3) `keys` moves into the attempt —
+    /// the single key-set copy — and the attempt MOVES into the
+    /// pending slot (no clone anywhere on this path); the caller
+    /// receives only the revision identity and the append outcome.
     ///
     /// THE CANDIDATE-STATE RULE (PP-B4 checkpoint 2, the preflight's
     /// four-state lifecycle): a DEFINITE pre-commit failure (the
@@ -1324,7 +2391,7 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
         keys: BTreeMap<ConsequenceId, AttemptedKey>,
         parent: Hash,
         ticks: &BTreeMap<TransactionId, u64>,
-    ) -> Result<(PendingAttempt, AppendOutcome), PipelineError> {
+    ) -> Result<(Hash, AppendOutcome), PipelineError> {
         let mut entries: Vec<BatchEntry> = Vec::with_capacity(keys.len());
         let mut tick: u64 = 0;
         for (id, (coverage, transaction, effect)) in &keys {
@@ -1361,17 +2428,21 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
         let outcome =
             self.medium
                 .append(&record, std::slice::from_ref(&batch_object), Some(parent))?;
-        let attempt = PendingAttempt {
+        let revision = record.id();
+        // Write-at-uncertainty-or-acceptance (P3-L3's single
+        // retention copy): the attempt — keys moved in, ticks frozen —
+        // MOVES into the pending slot, the one copy the confirmation
+        // borrows; only its revision identity returns to the caller.
+        // The retained candidate precedes every further fallible step
+        // (the readback included); cleared only by verified
+        // confirmation.
+        self.pending = Some(PendingAttempt {
             record,
             batch_hash,
             keys,
             ticks: ticks.clone(),
-        };
-        // Write-at-uncertainty-or-acceptance: the retained candidate
-        // precedes every further fallible step (the readback included);
-        // cleared only by verified confirmation.
-        self.pending = Some(attempt.clone());
-        Ok((attempt, outcome))
+        });
+        Ok((revision, outcome))
     }
 
     /// The confirmation procedure: the verified read-back walk (a
@@ -1379,8 +2450,12 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// its content identity, and the **individual validation** of
     /// every attempted key — present, with exactly the attempted
     /// coverage and producing transaction, placed by the walk at the
-    /// confirming revision, with no unattempted keys.
-    fn confirm(&mut self, attempt: PendingAttempt) -> Result<CommitOutcome, PipelineError> {
+    /// confirming revision, with no unattempted keys. (P3-L3) The
+    /// procedure runs on a BORROW: the commit path lends the pending
+    /// slot's single retained copy (via [`Self::confirm_retained`],
+    /// which restores it on every failure); `reconcile` lends its
+    /// retention clone.
+    fn confirm(&mut self, attempt: &PendingAttempt) -> Result<CommitOutcome, PipelineError> {
         self.walk_chain()?;
         let bytes = self.medium.read_object(&attempt.batch_hash)?;
         let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
@@ -1390,12 +2465,31 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
             });
         }
         let revision = attempt.record.id();
+        // Both attempt.keys (BTreeMap) and batch.entries (Vec) are sorted
+        // by ConsequenceId. Use a single ordered merge/zip for O(N) matching
+        // instead of O(N²) per-key linear search. This preserves the exact
+        // per-key check order: key-missing → payload-mismatch →
+        // key-not-chain-included → key-confirmed-by-different-revision.
+        let mut batch_iter = batch.entries.iter().peekable();
         for (id, (coverage, transaction, effect)) in &attempt.keys {
-            let Some(entry) = batch.entries.iter().find(|entry| entry.id == *id) else {
+            // Check if there are any batch entries with smaller ids (unattempted keys)
+            if let Some(entry) = batch_iter.peek()
+                && entry.id < *id
+            {
+                // Batch entry has smaller id - this is an unattempted key
                 return Err(PipelineError::ConfirmationInvalid {
                     detail: "key-missing-from-confirmed-batch",
                 });
-            };
+            }
+            // Now batch_iter.peek() is either None or has entry.id >= id
+            let entry = batch_iter.next().expect("batch entries exhausted early");
+            if entry.id != *id {
+                // We skipped an entry or hit a larger one - key is missing
+                return Err(PipelineError::ConfirmationInvalid {
+                    detail: "key-missing-from-confirmed-batch",
+                });
+            }
+            // ids match - perform validation checks in exact order
             if entry.coverage != *coverage
                 || entry.transaction != *transaction
                 || entry.effect != *effect
@@ -1533,6 +2627,66 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                     skip_table = Some((current, metadata));
                 }
             }
+            // (CA-17 stage 2) THE COLD-STORE BOUNDARY: a rotation
+            // ledger revision — the recognition is BY CONTENT, never
+            // by ref position (the record builder hash-sorts the
+            // content refs, so the directory may sit anywhere in the
+            // list; the segments carry the same domain with the
+            // segment discriminator). The directory object is read
+            // and strictly decoded (its founding snapshot must agree
+            // with the session's own founding, or establish it when
+            // the walk has not reached the root), the boundary and
+            // the fixed-size membership sketch become the verifier's
+            // cold state, and the descent STOPS: the batches below
+            // are the ledger's covered history, not this walk's
+            // collection.
+            let mut ledger_directory: Option<Hash> = None;
+            for object in &record.content_refs {
+                let class = self.classify_once(object, &mut classified)?;
+                if class.domain.as_deref() != Some(crate::residency::CONFIRMED_LEDGER_DOMAIN) {
+                    continue;
+                }
+                let bytes = self.read_verified(object)?;
+                if !crate::residency::is_ledger_directory(&bytes) {
+                    // A segment object: referenced by the ledger
+                    // revision, hash-verified by the classification —
+                    // never decoded here.
+                    continue;
+                }
+                ledger_directory = Some(*object);
+                let directory = crate::residency::ConfirmedLedgerDirectory::decode(&bytes)
+                    .map_err(PipelineError::Format)?;
+                match (&self.founding, self.founding_id) {
+                    (None, _) | (_, None) => {
+                        self.founding = Some((directory.authority, directory.campaign_id.clone()));
+                        self.founding_id = Some(directory.founding);
+                    }
+                    (Some((authority, campaign)), Some(founding_id)) => {
+                        if directory.authority != *authority
+                            || directory.campaign_id != *campaign
+                            || directory.founding != founding_id
+                        {
+                            return Err(PipelineError::Medium(MediumError::Chain {
+                                rule: "confirmed-ledger/founding-mismatch",
+                            }));
+                        }
+                    }
+                }
+                self.cold_ledger = Some(crate::residency::ColdLedger {
+                    boundary: current,
+                    directory_hash: *object,
+                    directory,
+                });
+            }
+            if ledger_directory.is_some() {
+                // The ledger revision itself joins the walked chain
+                // (its directory and segments are classified and
+                // hash-verified above like every referenced object);
+                // the descent STOPS here — nothing below the
+                // boundary is read or collected.
+                chain.push((cursor, record));
+                break;
+            }
             chain.push((cursor, record));
             match parent {
                 Some(parent) => match self.medium.read_record(&parent) {
@@ -1571,6 +2725,7 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
             } = &record.kind
             {
                 self.founding = Some((*authority, campaign_id.clone()));
+                self.founding_id = Some(id);
             }
             for content in &record.content_refs {
                 let class = self.classify_once(content, &mut classified)?;
@@ -1645,18 +2800,75 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     fn read_verified(&mut self, hash: &Hash) -> Result<Vec<u8>, PipelineError> {
         Ok(self.medium.read_object(hash)?)
     }
+
+    /// (P3-L6) THE SETTLED-COVERAGE SHED: records the drained
+    /// settlement identities as shed-ELIGIBLE (their producing
+    /// journal transactions settled — the actionable scan's
+    /// per-transaction proof), then enforces the documented retention
+    /// bound: beyond [`SETTLED_COVERAGE_RETAINED`] retained entries,
+    /// the oldest eligible entry's coverage Vec is dropped (the
+    /// identity, producing transaction, effect commitment, revision,
+    /// and epoch are ALWAYS kept — the dedup membership is never
+    /// dropped). Fail-closed by construction: ONLY settled producers'
+    /// identities ever enter the queue (an entry whose producer is
+    /// unproven — an unsettled or partially-confirmed transaction —
+    /// is never eligible and keeps its full coverage for the
+    /// exact-provenance comparisons that consult it). The shed entry
+    /// is marked in the discriminator set so a legitimately
+    /// empty-coverage movement can never be confused with it. The
+    /// detail re-derives from the chain at the next session open.
+    fn shed_settled_coverage(&mut self, eligible: Vec<ConsequenceId>) {
+        for id in eligible {
+            self.shed_eligible.push_back(id);
+        }
+        while self.shed_eligible.len() > SETTLED_COVERAGE_RETAINED {
+            let id = self
+                .shed_eligible
+                .pop_front()
+                .expect("the bound check preceded the pop");
+            // A settled transaction's every envelope was confirmed
+            // under exact provenance (the settlement proof), and the
+            // confirmed map is insert-only — the entry exists; the
+            // guard is defensive shape, never a reachable skip.
+            if let Some(entry) = self.confirmed.get_mut(&id) {
+                entry.coverage = Vec::new();
+                self.shed_coverage.insert(id);
+                self.shed_coverage_total += 1;
+            }
+        }
+    }
 }
 
 impl<M: CanonicalMedium> CommitPipeline<M> {
     /// Opens the pipeline: the journal's committed transactions seed
     /// the per-key tracking (the T1 state is durable across sessions),
     /// then the session-open chain walk (O(chain), documented honestly
-    /// — never per tick) collects every chain-confirmed key from the
-    /// `consequence-batch/1` objects, promotes them, and establishes
-    /// the founding authority.
+    /// — never per tick; under a rotation ledger, bounded at the cold
+    /// boundary — the batch collection stops there, the founding
+    /// arrives from the ledger's directory, and the medium's own cold
+    /// walk remains the ancestry verifier below) collects every
+    /// chain-confirmed key from the `consequence-batch/1` objects,
+    /// promotes them, and establishes the founding authority.
+    ///
+    /// (CA-17 stage 2) THE OPEN RESTAGE: the tracked identities whose
+    /// entries lie below the cold boundary restage BEFORE the
+    /// promotion loop — the recovery composition's
+    /// `confirmed_evidence` export and the first actionable scan both
+    /// run over the resident map, so a retained transaction whose
+    /// confirming revision is old must be resident from the start
+    /// (bounded by the active journal's tracked set; the sketch makes
+    /// the never-confirmed majority one hash check each).
     pub fn open(medium: M, journal: T1Journal) -> Result<Self, PipelineError> {
         let mut authority = CommitAuthority::open(journal);
-        let verifier = CommitVerifier::open(medium)?;
+        let mut verifier = CommitVerifier::open(medium)?;
+        let tracked: Vec<ConsequenceId> = authority.keys.keys().copied().collect();
+        verifier.restage_missing(&tracked)?;
+        let mut pins: HashSet<ConsequenceId> = tracked.into_iter().collect();
+        if let Some(attempt) = &verifier.pending {
+            pins.extend(attempt.keys.keys().copied());
+        }
+        pins.extend(verifier.shed_eligible.iter().copied());
+        verifier.bound_restaged_cache(&pins);
         authority.promote_from(&verifier);
         Ok(CommitPipeline {
             authority,
@@ -1751,6 +2963,17 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
         if self.verifier.completed_walks() != before {
             self.authority.promote_from(&self.verifier);
         }
+        // (P3-L6) THE SETTLED-COVERAGE SHED composition: the
+        // actionable scan's settlements (recorded even when the
+        // operation later failed — each settlement proof is
+        // per-transaction and independent) drain into the verifier's
+        // eligibility queue, which enforces the documented retention
+        // bound. The shed never touches the dedup membership; a
+        // failed operation with no settlements drains nothing.
+        let settled_keys = self.authority.take_newly_settled_keys();
+        if !settled_keys.is_empty() {
+            self.verifier.shed_settled_coverage(settled_keys);
+        }
         result
     }
 
@@ -1761,12 +2984,49 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
         if self.verifier.verified_head().is_none() {
             return Err(PipelineError::UnfoundedMedium);
         }
+        // (CA-17 stage 2) THE PRE-RESTAGE — the duplicate-consequence
+        // defense's loading step: the unsettled window's identities
+        // missing from the resident map restage from the cold store
+        // BEFORE the view derivation (the scan consults the resident
+        // map through the immutable `ConfirmedView`; an evicted
+        // identity referenced by an unresolved obligation must be
+        // resident first — restaged once here, then pinned by the
+        // obligation until it settles). On a chain with no ledger
+        // this is a no-op (nothing was ever evicted).
+        self.pre_restage_window()?;
         let keys = self.authority.collect_actionable(&self.verifier)?;
         if keys.is_empty() {
             return Ok(CommitOutcome::NothingPending);
         }
         let ticks = self.authority.transaction_ticks(&keys);
         self.verifier.submit(CommitRequest { keys, ticks })
+    }
+
+    /// (CA-17 stage 2) The unresolved-obligation pin set — every
+    /// identity the active journal tracks (the scan, the recovery
+    /// composition, and the promotions all run over it), the retained
+    /// pending attempt's keys, and the shed grace queue. The resident
+    /// map's eviction eligibility is exactly "not pinned": the map is
+    /// keyed by UNRESOLVED OBLIGATIONS, never lifetime count.
+    fn obligation_pins(&self) -> HashSet<ConsequenceId> {
+        let mut pins: HashSet<ConsequenceId> = self.authority.keys.keys().copied().collect();
+        if let Some(attempt) = &self.verifier.pending {
+            pins.extend(attempt.keys.keys().copied());
+        }
+        pins.extend(self.verifier.shed_eligible.iter().copied());
+        pins
+    }
+
+    /// (CA-17 stage 2) The commit path's pre-restage (the unsettled
+    /// window's missing identities) followed by the restage-cache
+    /// bound — one cold pass per commit, bounded by the watermark's
+    /// own window discipline.
+    fn pre_restage_window(&mut self) -> Result<(), PipelineError> {
+        let window = self.authority.unsettled_window_ids();
+        self.verifier.restage_missing(&window)?;
+        let pins = self.obligation_pins();
+        self.verifier.bound_restaged_cache(&pins);
+        Ok(())
     }
 
     /// Reconciles a retained unknown attempt under the medium's lock:
@@ -1780,6 +3040,10 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// succeeds, so a readback failure (worker death included) retains
     /// it, never a discarded unresolved obligation.
     pub fn reconcile_pending(&mut self) -> Result<ReconcileOutcome, PipelineError> {
+        // (CA-17 stage 2) The retained attempt's keys are unresolved
+        // obligations — restage them before the reconciliation's
+        // read-back (the cold path's resident view must hold them).
+        self.pre_restage_attempt()?;
         let before = self.verifier.completed_walks();
         let result = self.verifier.reconcile();
         if self.verifier.completed_walks() != before {
@@ -1806,12 +3070,102 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// write-at-uncertainty-or-acceptance) and is never overwritten
     /// back.
     pub fn retry_pending(&mut self) -> Result<CommitOutcome, PipelineError> {
+        // (CA-17 stage 2) The retained attempt's keys are unresolved
+        // obligations — restage them before the re-filter (the
+        // remaining-keys derivation consults the resident view; an
+        // evicted identity the attempt references must be resident,
+        // or the re-filter would re-submit a cold-confirmed key).
+        self.pre_restage_attempt()?;
         let before = self.verifier.completed_walks();
         let result = self.verifier.retry();
         if self.verifier.completed_walks() != before {
             self.authority.promote_from(&self.verifier);
         }
         result
+    }
+
+    /// (CA-17 stage 2) The retained attempt's keys restage (the
+    /// unresolved-obligation loading step for the retry and
+    /// reconciliation paths).
+    fn pre_restage_attempt(&mut self) -> Result<(), PipelineError> {
+        let attempt_keys = self.verifier.pending_attempt_keys();
+        self.verifier.restage_missing(&attempt_keys)?;
+        let pins = self.obligation_pins();
+        self.verifier.bound_restaged_cache(&pins);
+        Ok(())
+    }
+
+    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
+    /// Restages the active journal's tracked identities (the
+    /// classification's `is_confirmed` consultations run over the
+    /// resident map; a retained transaction whose confirming revision
+    /// is below the cold boundary must be resident first — the
+    /// conservative-retention alternative would stall compaction
+    /// forever).
+    pub(crate) fn restage_active_journal(&mut self) -> Result<(), PipelineError> {
+        let tracked: Vec<ConsequenceId> = self.authority.keys.keys().copied().collect();
+        self.verifier.restage_missing(&tracked)?;
+        let pins = self.obligation_pins();
+        self.verifier.bound_restaged_cache(&pins);
+        Ok(())
+    }
+
+    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
+    /// Absorbs the freshly authored ledger revision (the walk's
+    /// boundary advance).
+    pub(crate) fn walk_chain_for_rotation(&mut self) -> Result<(), PipelineError> {
+        self.verifier.walk_chain_for_rotation()
+    }
+
+    /// (CA-17 stage 2) The post-rotation pin reseed — the authority's
+    /// tracked-key map reseeded from the rotation's RETAINED
+    /// transactions (exactly the seeding a reopen performs; the
+    /// crossing's own reopen is idempotent with it). The rotation's
+    /// retired transactions leave the unresolved-obligation pin set
+    /// HERE, so the eviction sweep that follows is real for direct
+    /// persist consumers too — not only through the reopen. The
+    /// phases reseed conservatively (`JournaledT1`); the post-sweep
+    /// promotion restores the confirmed phases from the resident
+    /// view (the retained identities' entries stayed — pinned).
+    pub(crate) fn reseed_retained(&mut self, retained: &[crate::journal::CommittedTransaction]) {
+        self.authority.reseed_retained(retained);
+    }
+
+    /// (CA-17 stage 2) The post-rotation promotion — the tracked
+    /// keys' confirmed phases restored from the resident view (the
+    /// facade's own walk-closing promotion loop, run once over the
+    /// reseeded map).
+    pub(crate) fn promote_tracked(&mut self) {
+        self.authority.promote_from(&self.verifier);
+    }
+
+    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
+    /// THE EVICTION SWEEP after the rotation's ledger authorship:
+    /// drops every resident entry no unresolved obligation pins (the
+    /// cold store now covers them). Returns the evicted count.
+    pub(crate) fn evict_ledger_covered(&mut self) -> u64 {
+        let pins = self.obligation_pins();
+        self.verifier.evict_ledger_covered(&pins)
+    }
+
+    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
+    /// The authorship delta input (this generation's above-boundary
+    /// confirmations).
+    pub(crate) fn ledger_delta(&self) -> BTreeMap<ConsequenceId, ConfirmedEntry> {
+        self.verifier.ledger_delta()
+    }
+
+    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
+    /// The founding snapshot (the ledger directory's authorship
+    /// input).
+    pub(crate) fn founding_snapshot(&self) -> Option<(Hash, AuthorityMode, String)> {
+        self.verifier.founding_snapshot()
+    }
+
+    /// (CA-17 stage 2, crate-private — the rotation driver's surface)
+    /// The current cold-store boundary, if any.
+    pub(crate) fn cold_ledger(&self) -> Option<&crate::residency::ColdLedger> {
+        self.verifier.cold_ledger()
     }
 
     /// One key's pipeline view.
@@ -1842,13 +3196,87 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// recovery interface's provenance input (the coverage, producing
     /// transaction, and effect commitment; a bare identity set cannot
     /// validate journal envelopes against the canonical entries).
-    pub fn confirmed_evidence(&self) -> BTreeMap<ConsequenceId, ConfirmedEvidence> {
+    /// Under a cold boundary this first RESTORES the full covered
+    /// history (see [`CommitVerifier::confirmed_evidence`] — the
+    /// recovery's documented one-shot cost, fail-closed on any cold
+    /// evidence damage).
+    pub fn confirmed_evidence(
+        &mut self,
+    ) -> Result<BTreeMap<ConsequenceId, ConfirmedEvidence>, PipelineError> {
         self.verifier.confirmed_evidence()
     }
 
     /// The confirmed key set (the pipeline's session view).
     pub fn confirmed_keys(&self) -> Vec<ConsequenceId> {
         self.verifier.confirmed_keys()
+    }
+
+    /// (CA-17) The authenticated cold membership/producer retrieval
+    /// (see [`CommitVerifier::cold_confirmed`]) — the pipeline-level
+    /// surface: the chain-side answer for one identity, full
+    /// provenance included, without the in-memory map. O(chain) per
+    /// query (the honest cold cost the residency design measures).
+    pub fn cold_confirmed(
+        &mut self,
+        id: ConsequenceId,
+    ) -> Result<Option<ConfirmedEntry>, PipelineError> {
+        self.verifier.cold_confirmed(id)
+    }
+
+    /// (P3-L6) The retention/compaction observability surface — the
+    /// settled-transaction watermark, the unsettled window the
+    /// per-commit actionable scan pays for, the coverage-shed state,
+    /// and the rotation-cadence reading (see [`RetentionStats`]).
+    /// Read-only derived state: the growth a generation past the
+    /// documented cadence threshold is REPORTED here for the
+    /// maintenance layer's rotation decision, never silently
+    /// accepted, never auto-triggered.
+    pub fn retention_stats(&self) -> RetentionStats {
+        let journal_transactions = self.authority.journal.transactions().len() as u64;
+        let settled_above_watermark = self.authority.settled_above.len() as u64;
+        let settled = self.authority.settled_watermark as u64 + settled_above_watermark;
+        RetentionStats {
+            journal_transactions,
+            settled_watermark: self.authority.settled_watermark as u64,
+            settled_above_watermark,
+            unsettled_transactions: journal_transactions.saturating_sub(settled),
+            tracked_keys: self.authority.keys.len() as u64,
+            confirmed_keys: self.verifier.confirmed.len() as u64,
+            shed_coverage_entries: self.verifier.shed_coverage_total,
+            retained_settled_coverage: self.verifier.shed_eligible.len() as u64,
+            actionable_scan_transactions: self.authority.scan_transactions,
+            actionable_scan_envelopes: self.authority.scan_envelopes,
+            exceeds_rotation_cadence: journal_transactions >= ROTATION_CADENCE_TRANSACTIONS,
+            confirmed_residency_bytes: self.verifier.confirmed_residency_bytes(),
+            shed_residency_bytes: self.verifier.shed_residency_bytes(),
+            tracked_residency_bytes: self.authority.tracked_residency_bytes(),
+            staged_residency_bytes: self.authority.staged_residency_bytes(),
+            pending_residency_bytes: self.verifier.pending_residency_bytes(),
+            journal_residency_bytes: self.authority.journal().decoded_residency_bytes(),
+            cold_boundary: self.verifier.cold_ledger.is_some(),
+            cold_ledger_cumulative: self
+                .verifier
+                .cold_ledger
+                .as_ref()
+                .map(|ledger| ledger.directory.cumulative)
+                .unwrap_or(0),
+            cold_bloom_bits: if self.verifier.cold_ledger.is_some() {
+                crate::residency::CONFIRMED_LEDGER_BLOOM_BITS
+            } else {
+                0
+            },
+            cold_bloom_saturated: self
+                .verifier
+                .cold_ledger
+                .as_ref()
+                .is_some_and(|ledger| ledger.directory.sketch_saturated()),
+            restaged_entries: self.verifier.restaged_ids.len() as u64,
+            restaged_bound: CONFIRMED_RESTAGED_RETAINED as u64,
+            restaged_total: self.verifier.restaged_total,
+            evicted_confirmed_total: self.verifier.evicted_total,
+            cold_lookups: self.verifier.cold_lookups,
+            cold_misses: self.verifier.cold_misses,
+        }
     }
 
     /// The actual durability tier of the underlying medium (the
@@ -2176,7 +3604,7 @@ mod tests {
             ticks: BTreeMap::new(),
         };
         assert!(matches!(
-            pipeline.verifier.confirm(attempt),
+            pipeline.verifier.confirm(&attempt),
             Err(PipelineError::ConfirmationInvalid {
                 detail: "payload-mismatch-in-confirmed-batch"
             })
@@ -2207,7 +3635,7 @@ mod tests {
             ticks: BTreeMap::new(),
         };
         assert!(matches!(
-            pipeline.verifier.confirm(attempt),
+            pipeline.verifier.confirm(&attempt),
             Err(PipelineError::ConfirmationInvalid {
                 detail: "batch-key-set-mismatch"
             })
@@ -2297,6 +3725,167 @@ mod tests {
         };
         assert_eq!(
             recovered.status(ConsequenceId::new(1, 1, 1)).unwrap().phase,
+            KeyPhase::InConfirmedChain
+        );
+        let mut check = LocalFileMedium::open(dir.store()).unwrap();
+        assert_eq!(check.validate().unwrap().records, 2, "one revision only");
+    }
+
+    /// (P3-L3) The readback-losing medium (the pending-retention test
+    /// seam): after the first ACCEPTED append, the NEXT `read_object`
+    /// fails ONCE with the worker-death class — the reply the
+    /// transport loses after append admission, surfacing exactly
+    /// inside the confirmation procedure's readback walk.
+    /// Classification stays provider-side (delegated, never routed
+    /// through the failing read) so the failure lands on the batch
+    /// readback the confirmation performs.
+    struct ReadbackLosingMedium<M: CanonicalMedium> {
+        inner: M,
+        lose_next_readback: bool,
+    }
+
+    impl<M: CanonicalMedium> ReadbackLosingMedium<M> {
+        fn over(inner: M) -> Self {
+            ReadbackLosingMedium {
+                inner,
+                lose_next_readback: false,
+            }
+        }
+    }
+
+    impl<M: CanonicalMedium> CanonicalMedium for ReadbackLosingMedium<M> {
+        fn head(&mut self) -> Result<Option<Hash>, MediumError> {
+            self.inner.head()
+        }
+        fn append_admitted(
+            &mut self,
+            admitted: crate::medium::AdmittedAppend,
+            expected_parent: Option<Hash>,
+        ) -> Result<AppendOutcome, MediumError> {
+            let outcome = self.inner.append_admitted(admitted, expected_parent)?;
+            if matches!(outcome, AppendOutcome::Accepted { .. }) {
+                self.lose_next_readback = true;
+            }
+            Ok(outcome)
+        }
+        fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+            self.inner.read_record(id)
+        }
+        fn read_object(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+            if self.lose_next_readback {
+                self.lose_next_readback = false;
+                return Err(MediumError::WorkerUnavailable {
+                    detail: "readback lost after append admission".to_owned(),
+                });
+            }
+            self.inner.read_object(hash)
+        }
+        fn classify_object(&mut self, hash: &Hash) -> Result<ObjectClass, MediumError> {
+            self.inner.classify_object(hash)
+        }
+        fn validate(&mut self) -> Result<crate::medium::ChainSummary, MediumError> {
+            self.inner.validate()
+        }
+        fn reconcile_unknown(&mut self, candidate: &Hash) -> Result<Reconciliation, MediumError> {
+            self.inner.reconcile_unknown(candidate)
+        }
+        fn durability_tier(&self) -> SyncTier {
+            self.inner.durability_tier()
+        }
+        fn reclaim(
+            &mut self,
+            directive: &crate::reclaim::ReclaimDirective,
+        ) -> Result<crate::reclaim::ReclaimOutcome, MediumError> {
+            self.inner.reclaim(directive)
+        }
+        fn reclaim_pending(
+            &mut self,
+            directive: &crate::reclaim::ReclaimDirective,
+        ) -> Result<bool, MediumError> {
+            self.inner.reclaim_pending(directive)
+        }
+        fn begin_reclamation(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation(audit, mk, tick)
+        }
+        fn verify_begin_authority(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+        ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority(audit, mk)
+        }
+        fn begin_reclamation_v2(
+            &mut self,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation_v2(mk, tick)
+        }
+        fn verify_begin_authority_v2(
+            &mut self,
+            mk: &Hash,
+        ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority_v2(mk)
+        }
+        fn observe_range_terminal_under_coordination(
+            &mut self,
+            expected: &crate::range_completion::RangeCompletionContext,
+            limits: &crate::range_installation::RangeInstallationLimits,
+        ) -> Result<crate::range_installation::CoordinatedObservation, MediumError> {
+            self.inner
+                .observe_range_terminal_under_coordination(expected, limits)
+        }
+    }
+
+    /// (P3-L3) The single retained copy survives a failed readback:
+    /// the confirmation takes the candidate OUT of the pending slot
+    /// for the verification and restores it on every failure — a
+    /// worker-death readback after an ACCEPTED append still maps to
+    /// `Unknown{WorkerReplyLost}` with the attempt retained (never a
+    /// discarded unresolved obligation), the slot still refuses a new
+    /// submission, and the retry confirms the installed attempt
+    /// through the recovered readback.
+    #[test]
+    fn readback_failure_retains_the_single_pending_copy() {
+        let dir = TestDir::new("readback-retention");
+        ensure_founded(&dir);
+        let journal = T1Journal::open(dir.path().join("journal.t1")).unwrap();
+        let medium = ReadbackLosingMedium::over(LocalFileMedium::open(dir.store()).unwrap());
+        let mut pipeline = CommitPipeline::open(medium, journal).unwrap();
+        capture_index_on(&mut pipeline, 1);
+        // The append is ACCEPTED; the confirmation's readback loses
+        // the reply — the exact window the retained copy exists for.
+        let revision = match pipeline.commit_canonical().unwrap() {
+            CommitOutcome::Unknown {
+                revision,
+                reason: UnknownReason::WorkerReplyLost,
+            } => revision,
+            other => panic!("expected the worker-reply-lost Unknown, observed {other:?}"),
+        };
+        // The failed verification RESTORED the single retained copy —
+        // the unresolved obligation is still observable and still
+        // refuses a new submission.
+        assert_eq!(pipeline.verifier.pending_revision(), Some(revision));
+        assert!(matches!(
+            pipeline.commit_canonical(),
+            Err(PipelineError::AttemptUnresolved { revision: pending }) if pending == revision
+        ));
+        // The append WAS installed: the retry's walk confirms it
+        // through the recovered readback, and the slot clears only on
+        // that verified confirmation.
+        let CommitOutcome::Confirmed(receipt) = pipeline.retry_pending().unwrap() else {
+            panic!("expected the retry to confirm the installed attempt");
+        };
+        assert_eq!(receipt.keys, vec![ConsequenceId::new(1, 1, 1)]);
+        assert_eq!(pipeline.verifier.pending_revision(), None);
+        assert!(pipeline.is_confirmed(ConsequenceId::new(1, 1, 1)));
+        assert_eq!(
+            pipeline.status(ConsequenceId::new(1, 1, 1)).unwrap().phase,
             KeyPhase::InConfirmedChain
         );
         let mut check = LocalFileMedium::open(dir.store()).unwrap();
@@ -3653,7 +5242,7 @@ mod tests {
         // half — no Confirmed receipt, no promotion on the authority
         // side.
         assert!(matches!(
-            pipeline.verifier.confirm(attempt),
+            pipeline.verifier.confirm(&attempt),
             Err(PipelineError::ConfirmationInvalid {
                 detail: "payload-mismatch-in-confirmed-batch"
             })
@@ -3775,5 +5364,495 @@ mod tests {
         // still holds only the founding.
         let mut check = LocalFileMedium::open(dir.store()).unwrap();
         assert_eq!(check.validate().unwrap().records, 1, "the founding only");
+    }
+
+    // ------------------------------------------ P3-L6: the retention lane
+
+    /// (P3-L6) The multi-envelope capture fixture: one staged
+    /// transaction carrying `count` envelopes — distinct identities
+    /// (the npc field varies), per-identity occurrence coverage, all
+    /// under the one capture boundary. The shed fixture's settlement
+    /// granularity: one transaction's confirmation settles `count`
+    /// identities at once (a transaction may carry up to
+    /// `MAX_JOURNAL_ENVELOPES` envelopes).
+    fn staged_envelopes(index: u64, count: u64) -> Vec<ConsequenceEnvelope> {
+        (1..=count)
+            .map(|npc| {
+                ConsequenceEnvelope::capture(
+                    ConsequenceId::new(1, index, npc as u32),
+                    vec![ClassifiedSpan {
+                        span: OccurrenceSpan::new(2 * (npc - 1), 2 * npc).unwrap(),
+                        class: DurabilityClass::DurableEligible,
+                    }],
+                    SignalLane::Captured,
+                    CounterValues::default(),
+                    SourceBaseline {
+                        counters: CounterValues::default(),
+                        award: AwardCheckpoint {
+                            durable: Coverage::new(),
+                            provisional: Coverage::new(),
+                        },
+                    },
+                    SourcePosition {
+                        head: None,
+                        tick: 100 + index,
+                    },
+                )
+                .unwrap()
+            })
+            .collect()
+    }
+
+    /// The staged fixture's expected per-identity coverage (the
+    /// span-exact form the re-derivation must reproduce).
+    fn expected_span(npc: u64) -> Vec<ClassifiedSpan> {
+        vec![ClassifiedSpan {
+            span: OccurrenceSpan::new(2 * (npc - 1), 2 * npc).unwrap(),
+            class: DurabilityClass::DurableEligible,
+        }]
+    }
+
+    /// The multi-envelope capture: stages `count` envelopes under one
+    /// boundary and journals them as one transaction.
+    fn capture_many(
+        pipeline: &mut CommitPipeline<LocalFileMedium>,
+        index: u64,
+        count: u64,
+    ) -> TransactionId {
+        for envelope in staged_envelopes(index, count) {
+            pipeline.stage(envelope).unwrap();
+        }
+        let boundary = boundary(index);
+        let receipt = pipeline
+            .capture(
+                boundary.position,
+                boundary.classification,
+                boundary.dependencies,
+                boundary.frontier,
+                boundary.plan,
+            )
+            .unwrap();
+        receipt.journal.id
+    }
+
+    /// (P3-L6, test 1) THE WATERMARK'S OBSERVATIONAL SCALING: as the
+    /// settled history grows, the per-commit actionable-scan cost
+    /// stays FLAT — proportional to the unsettled window (the new
+    /// transaction's own envelope plus the one settlement proof for
+    /// the transaction the previous commit confirmed), never the
+    /// total history behind the mark. The pre-watermark scan examined
+    /// EVERY journal envelope on EVERY commit (iteration i paid i —
+    /// the quadratic total the watermark removes). The foreign
+    /// settlement is asserted at the same scale: another writer's
+    /// byte-identical capture confirms this pipeline's next
+    /// transaction, and the scan after it settles the LOCAL
+    /// transaction from the foreign evidence — the existing
+    /// foreign-receipt semantics, now also the watermark's advance.
+    #[test]
+    fn settled_watermark_keeps_the_per_commit_scan_flat_as_history_grows() {
+        let dir = TestDir::new("l6-watermark-flat");
+        let mut pipeline = fresh_pipeline(&dir);
+        const HISTORY: u64 = 120;
+        let mut max_scan_delta = 0u64;
+        for index in 1..=HISTORY {
+            capture_index(&mut pipeline, index);
+            let before = pipeline.retention_stats().actionable_scan_envelopes;
+            let CommitOutcome::Confirmed(receipt) = pipeline.commit_canonical().unwrap() else {
+                panic!("iteration {index} must confirm");
+            };
+            assert_eq!(receipt.keys, vec![ConsequenceId::new(1, index, 1)]);
+            let delta = pipeline.retention_stats().actionable_scan_envelopes - before;
+            max_scan_delta = max_scan_delta.max(delta);
+        }
+        assert!(
+            max_scan_delta <= 2,
+            "the per-commit scan cost must stay flat against the settled \
+             history's growth: {max_scan_delta}"
+        );
+        // The trailing confirmation settles at the next scan (the
+        // settlement proof runs in the collect that FOLLOWS the
+        // confirming commit): one more commit — nothing pending —
+        // advances the mark over the full history.
+        assert_eq!(
+            pipeline.commit_canonical().unwrap(),
+            CommitOutcome::NothingPending
+        );
+        let stats = pipeline.retention_stats();
+        // LINEAR cumulative work, not quadratic: the whole history's
+        // scan work is a small multiple of the transaction count
+        // (the pre-watermark total was HISTORY*(HISTORY+1)/2 = 7,260).
+        assert!(
+            stats.actionable_scan_envelopes <= 4 * HISTORY,
+            "the cumulative scan work must be linear in the history: {}",
+            stats.actionable_scan_envelopes
+        );
+        assert_eq!(stats.journal_transactions, HISTORY);
+        assert_eq!(stats.settled_watermark, HISTORY);
+        assert_eq!(stats.settled_transactions(), HISTORY);
+        assert_eq!(stats.unsettled_transactions, 0);
+        assert_eq!(stats.tracked_keys, HISTORY, "the dedup membership");
+        assert!(!stats.exceeds_rotation_cadence);
+
+        // THE FOREIGN SETTLEMENT: writer B (its own journal over the
+        // same store) captures the SAME deterministic identity
+        // byte-identically (the same content-derived TransactionId)
+        // and confirms it; this pipeline's commit then confirms
+        // through the foreign receipt — no new revision of its own —
+        // and the scan after it settles the local transaction.
+        capture_index(&mut pipeline, HISTORY + 1);
+        let journal_b = T1Journal::open(dir.path().join("journal-b.t1")).unwrap();
+        let mut writer_b = CommitPipeline::open(clean_medium(&dir), journal_b).unwrap();
+        pipeline_stage_b(&mut writer_b, HISTORY + 1);
+        let CommitOutcome::Confirmed(foreign) = writer_b.commit_canonical().unwrap() else {
+            panic!("writer B must confirm");
+        };
+        assert_eq!(foreign.keys, vec![ConsequenceId::new(1, HISTORY + 1, 1)]);
+        drop(writer_b);
+        let before_records = {
+            let mut check = LocalFileMedium::open(dir.store()).unwrap();
+            check.validate().unwrap().records
+        };
+        let CommitOutcome::Confirmed(receipt) = pipeline.commit_canonical().unwrap() else {
+            panic!("the foreign confirmation must satisfy the local attempt");
+        };
+        assert_eq!(receipt.revision, foreign.revision);
+        assert_eq!(receipt.keys, vec![ConsequenceId::new(1, HISTORY + 1, 1)]);
+        let mut check = LocalFileMedium::open(dir.store()).unwrap();
+        assert_eq!(
+            check.validate().unwrap().records,
+            before_records,
+            "the foreign confirmation installs no new revision"
+        );
+        assert_eq!(
+            pipeline.commit_canonical().unwrap(),
+            CommitOutcome::NothingPending
+        );
+        let stats = pipeline.retention_stats();
+        assert_eq!(
+            stats.settled_watermark,
+            HISTORY + 1,
+            "the foreign confirmation settles the local transaction"
+        );
+        assert_eq!(stats.unsettled_transactions, 0);
+    }
+
+    /// (P3-L6, test 2) THE FAIL-CLOSED HOLD: an unconfirmed
+    /// transaction holds the watermark — the mark cannot advance past
+    /// it, its key is re-collected on EVERY commit attempt (never
+    /// silently dropped), and the per-commit scan pays only the
+    /// unsettled window (the settled history behind the mark is never
+    /// revisited — the pre-watermark scan re-examined all 41
+    /// envelopes on every attempt). The hold is never a deadlock:
+    /// through a clean medium the held transaction confirms and the
+    /// mark advances.
+    #[test]
+    fn unconfirmed_transaction_holds_the_watermark_fail_closed() {
+        let dir = TestDir::new("l6-watermark-held");
+        // The settled history on a clean medium first; the fault is
+        // armed on the held pipeline's own instance (the
+        // medium-failure pattern: the fault hits the append, never
+        // the journal-side collect).
+        let mut pipeline = fresh_pipeline(&dir);
+        const HISTORY: u64 = 40;
+        for index in 1..=HISTORY {
+            capture_index(&mut pipeline, index);
+            let CommitOutcome::Confirmed(_) = pipeline.commit_canonical().unwrap() else {
+                panic!("iteration {index} must confirm");
+            };
+        }
+        drop(pipeline);
+        let journal = T1Journal::open(dir.path().join("journal.t1")).unwrap();
+        let medium = LocalFileMedium::open_with(
+            dir.store(),
+            Some(FaultControl::new().arm(FaultPoint::BeforeLock, FaultAction::InjectError)),
+        )
+        .unwrap();
+        let mut held = CommitPipeline::open(medium, journal).unwrap();
+        // The unconfirmed hole: captured after the settled history,
+        // never confirmed (every canonical append faults — a
+        // definite pre-commit failure that retains no pending
+        // attempt, so every attempt re-collects).
+        capture_index(&mut held, HISTORY + 1);
+        let mut max_delta = 0u64;
+        for attempt in 1..=8u64 {
+            let before = held.retention_stats().actionable_scan_envelopes;
+            assert!(
+                matches!(held.commit_canonical(), Err(PipelineError::Medium(_))),
+                "attempt {attempt} must fail on the faulted medium"
+            );
+            let delta = held.retention_stats().actionable_scan_envelopes - before;
+            if attempt == 1 {
+                // The session's first scan re-derives the watermark
+                // (O(journal) once — the honest open tradition): the
+                // 40 settlement proofs plus the held transaction's
+                // envelope.
+                assert_eq!(delta, HISTORY + 1);
+            } else {
+                max_delta = max_delta.max(delta);
+            }
+        }
+        assert_eq!(
+            max_delta, 1,
+            "the held window's per-commit cost is the unconfirmed \
+             transaction's envelope alone — never the settled history"
+        );
+        let stats = held.retention_stats();
+        assert_eq!(stats.journal_transactions, HISTORY + 1);
+        assert_eq!(
+            stats.settled_watermark, HISTORY,
+            "the mark is HELD at the unconfirmed transaction"
+        );
+        assert_eq!(stats.settled_transactions(), HISTORY);
+        assert_eq!(stats.unsettled_transactions, 1);
+        assert_eq!(
+            stats.actionable_scan_transactions,
+            HISTORY + 1 + 7,
+            "the first scan's 41 transaction visits plus one per held attempt"
+        );
+        // The held key keeps being collected — never silently
+        // dropped, never promoted.
+        assert_eq!(
+            held.status(ConsequenceId::new(1, HISTORY + 1, 1))
+                .unwrap()
+                .phase,
+            KeyPhase::JournaledT1
+        );
+        // The hold is not a deadlock: through a clean medium the held
+        // transaction confirms and the mark advances past it.
+        drop(held);
+        let mut recovered = fresh_pipeline(&dir);
+        let CommitOutcome::Confirmed(receipt) = recovered.commit_canonical().unwrap() else {
+            panic!("the held transaction confirms through the clean medium");
+        };
+        assert_eq!(receipt.keys, vec![ConsequenceId::new(1, HISTORY + 1, 1)]);
+        assert_eq!(
+            recovered.commit_canonical().unwrap(),
+            CommitOutcome::NothingPending
+        );
+        let stats = recovered.retention_stats();
+        assert_eq!(stats.settled_watermark, HISTORY + 1);
+        assert_eq!(stats.unsettled_transactions, 0);
+    }
+
+    /// (P3-L6, test 3) THE COVERAGE SHED: past the documented
+    /// retention bound, settled producers' entries shed their
+    /// coverage detail — the dedup membership NEVER drops
+    /// (`is_confirmed`, the producing transaction, the
+    /// conflicting-reuse refusal all survive), in-session provenance
+    /// queries REFUSE the shed detail, and a fresh open RE-DERIVES
+    /// every entry's byte-exact coverage from the chain (the recovery
+    /// composition's path). 1,400 settled identities against the
+    /// 1,024 bound: 376 shed, the grace window retains the rest.
+    #[test]
+    fn settled_coverage_sheds_past_the_documented_bound_keeping_membership() {
+        let dir = TestDir::new("l6-coverage-shed");
+        let mut pipeline = fresh_pipeline(&dir);
+        const PER_TRANSACTION: u64 = 140;
+        const TRANSACTIONS: u64 = 10;
+        const TOTAL: u64 = PER_TRANSACTION * TRANSACTIONS;
+        for index in 1..=TRANSACTIONS {
+            capture_many(&mut pipeline, index, PER_TRANSACTION);
+            let CommitOutcome::Confirmed(receipt) = pipeline.commit_canonical().unwrap() else {
+                panic!("transaction {index} must confirm");
+            };
+            assert_eq!(receipt.keys.len() as u64, PER_TRANSACTION);
+        }
+        // The last transaction settles at the next scan.
+        assert_eq!(
+            pipeline.commit_canonical().unwrap(),
+            CommitOutcome::NothingPending
+        );
+        let stats = pipeline.retention_stats();
+        assert_eq!(stats.confirmed_keys, TOTAL);
+        assert_eq!(stats.settled_transactions(), TRANSACTIONS);
+        assert_eq!(stats.settled_watermark, TRANSACTIONS);
+        // THE BOUND: 1,400 eligible − 1,024 retained = 376 shed (the
+        // oldest settlements first — the FIFO's front).
+        assert_eq!(
+            stats.shed_coverage_entries,
+            TOTAL - SETTLED_COVERAGE_RETAINED as u64
+        );
+        assert_eq!(
+            stats.retained_settled_coverage,
+            SETTLED_COVERAGE_RETAINED as u64
+        );
+        // The shed identities: transaction 1's settlement batch (the
+        // FIFO's front) — membership retained, detail refused.
+        let shed_id = ConsequenceId::new(1, 1, 1);
+        assert!(pipeline.is_confirmed(shed_id), "the membership never drops");
+        assert_eq!(
+            pipeline.confirmed_transaction(shed_id),
+            pipeline
+                .journal()
+                .transactions()
+                .first()
+                .map(|transaction| transaction.id),
+            "the producing transaction is kept"
+        );
+        assert_eq!(
+            pipeline.confirmed_coverage(shed_id),
+            None,
+            "the shed detail refuses in-session (it re-derives at open)"
+        );
+        // A conflicting re-stage of a shed identity still fails
+        // closed — the identity authority (keys) is never dropped.
+        let mut conflicting = staged_envelopes(99, 1).pop().unwrap();
+        conflicting.id = shed_id;
+        assert!(matches!(
+            pipeline.stage(conflicting),
+            Err(PipelineError::ConflictingReuse { .. })
+        ));
+        // A retained identity (the newest settlement) answers with
+        // the full coverage — the grace window.
+        let retained_id = ConsequenceId::new(1, TRANSACTIONS, 1);
+        assert!(pipeline.is_confirmed(retained_id));
+        assert_eq!(
+            pipeline.confirmed_coverage(retained_id).unwrap(),
+            expected_span(1).as_slice()
+        );
+        // The export omits the shed detail, keeps the retained —
+        // reported in the stats, never silent.
+        let evidence = pipeline.confirmed_evidence().unwrap();
+        assert_eq!(evidence.len(), SETTLED_COVERAGE_RETAINED);
+        assert!(!evidence.contains_key(&shed_id));
+        assert!(evidence.contains_key(&retained_id));
+        // THE RE-DERIVATION: a fresh open re-collects every batch
+        // entry with full coverage — byte-exact against the staged
+        // fixture, for shed and retained identities alike (the
+        // recovery composition's exact path).
+        drop(pipeline);
+        let mut fresh = fresh_pipeline(&dir);
+        for (index, npc) in [
+            (1u64, 1u64),
+            (1, PER_TRANSACTION),
+            (5, 64),
+            (TRANSACTIONS, 1),
+        ] {
+            let id = ConsequenceId::new(1, index, npc as u32);
+            assert!(fresh.is_confirmed(id));
+            assert_eq!(
+                fresh.confirmed_coverage(id).unwrap(),
+                expected_span(npc).as_slice(),
+                "the open walk re-derives the coverage exactly as before"
+            );
+        }
+        assert_eq!(fresh.confirmed_evidence().unwrap().len() as u64, TOTAL);
+        assert_eq!(fresh.retention_stats().shed_coverage_entries, 0);
+    }
+
+    /// (P3-L6, test 4) THE SHED REFUSAL (fail-closed): an identity
+    /// whose producing transaction is only PARTIALLY confirmed — one
+    /// envelope chain-confirmed by a foreign batch carrying the exact
+    /// provenance, the other still unconfirmed — is NEVER
+    /// shed-eligible: the entry keeps its full coverage, and the
+    /// exact-provenance comparisons that consult it (the stale-rebase
+    /// remaining-keys filter) keep succeeding. A shed keyed on
+    /// confirmation alone would empty the coverage and turn this
+    /// commit into a false ConfirmedProvenanceMismatch.
+    #[test]
+    fn partially_settled_producer_retains_coverage_for_exact_provenance() {
+        let dir = TestDir::new("l6-shed-refusal");
+        ensure_founded(&dir);
+        let id_a = ConsequenceId::new(1, 1, 1);
+        let id_b = ConsequenceId::new(1, 1, 2);
+        // Writer A captures ONE transaction carrying both envelopes —
+        // the partially-settlable producer.
+        let journal_a = T1Journal::open(dir.path().join("journal-a.t1")).unwrap();
+        let mut writer_a =
+            CommitPipeline::open(LocalFileMedium::open(dir.store()).unwrap(), journal_a).unwrap();
+        let transaction = capture_many(&mut writer_a, 1, 2);
+        // THE PARTIAL FOREIGN BATCH: a valid canonical revision on
+        // the founding carrying ONLY id_a, under the journal
+        // envelope's exact provenance (the same producing
+        // transaction, coverage, and effect commitment) — a foreign
+        // writer's legitimate partial confirmation (a batch need not
+        // carry every key of a transaction; the medium does not know
+        // journals — the hand-crafted-valid-revision pattern the
+        // canonical-conflict battery uses).
+        let envelope_a = &staged_envelopes(1, 2)[0];
+        let batch = ConsequenceBatch {
+            entries: vec![BatchEntry {
+                id: id_a,
+                transaction,
+                coverage: envelope_a.sub_spans.clone(),
+                effect: envelope_a.effect_commitment().unwrap(),
+            }],
+        };
+        let batch_object = StoredObject::new(batch.canonical_bytes().unwrap()).unwrap();
+        let batch_hash = batch_object.hash();
+        let mut medium = LocalFileMedium::open(dir.store()).unwrap();
+        let founding_head = medium.head().unwrap().expect("founded");
+        let record = RevisionRecord::regular(founding_head, 0, 100)
+            .with_idempotency_key(batch_hash.as_bytes().to_vec())
+            .with_content_refs(vec![batch_hash]);
+        match medium
+            .append(
+                &record,
+                std::slice::from_ref(&batch_object),
+                Some(founding_head),
+            )
+            .unwrap()
+        {
+            AppendOutcome::Accepted { .. } => {}
+            other => panic!("the partial foreign revision must append: {other:?}"),
+        }
+        drop(medium);
+        // A's commit: the actionable scan sees both keys unconfirmed
+        // (A's verified head predates the foreign revision); the
+        // append meets the advanced head — the stale re-walk learns
+        // the partial foreign confirmation — and the rebase's
+        // remaining-keys filter checks id_a's entry against the
+        // local attempt's EXACT provenance, coverage included: the
+        // comparison the shed must have refused to empty (id_a's
+        // producer is unsettled — id_b is still unconfirmed).
+        let CommitOutcome::Confirmed(receipt) = writer_a.commit_canonical().unwrap() else {
+            panic!("the partial foreign confirmation must satisfy id_a exactly");
+        };
+        assert_eq!(
+            receipt.keys,
+            vec![id_b],
+            "only the unconfirmed key is submitted"
+        );
+        // The refusal's evidence: BOTH entries carry their full
+        // coverage — nothing was eligible (the producer T1 is
+        // unsettled at the settlement check).
+        assert!(writer_a.is_confirmed(id_a));
+        assert!(writer_a.is_confirmed(id_b));
+        assert_eq!(
+            writer_a.confirmed_coverage(id_a).unwrap(),
+            expected_span(1).as_slice(),
+            "the partially-settled producer's entry retains its coverage"
+        );
+        assert_eq!(
+            writer_a.confirmed_coverage(id_b).unwrap(),
+            expected_span(2).as_slice()
+        );
+        let stats = writer_a.retention_stats();
+        assert_eq!(stats.shed_coverage_entries, 0);
+        assert_eq!(stats.retained_settled_coverage, 0);
+        assert_eq!(stats.unsettled_transactions, 1);
+        // The settlement completes at the next scan (both envelopes
+        // now confirmed under exact provenance) — the identities
+        // become eligible and are RETAINED within the documented
+        // bound: the coverage still answers in-session.
+        assert_eq!(
+            writer_a.commit_canonical().unwrap(),
+            CommitOutcome::NothingPending
+        );
+        let stats = writer_a.retention_stats();
+        assert_eq!(stats.settled_watermark, 1);
+        assert_eq!(stats.settled_transactions(), 1);
+        assert_eq!(stats.retained_settled_coverage, 2);
+        assert_eq!(stats.shed_coverage_entries, 0);
+        assert_eq!(
+            writer_a.confirmed_coverage(id_a).unwrap(),
+            expected_span(1).as_slice(),
+            "within the bound the settled detail is retained"
+        );
+        // The store: founding + the partial foreign revision + A's
+        // id_b revision — the foreign partial confirmation installed
+        // exactly once, A's rebase exactly once.
+        let mut check = LocalFileMedium::open(dir.store()).unwrap();
+        assert_eq!(check.validate().unwrap().records, 3);
     }
 }

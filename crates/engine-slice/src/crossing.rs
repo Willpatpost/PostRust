@@ -3,35 +3,41 @@
 //! simulation (NpcWorld, RegionDirector, the Spine) to the Batch 1–3
 //! persistence machinery. This module carries the protocol's
 //! preparatory half: the [`DeactivationPlan`] object — built from
-//! READ-ONLY sources only (the `Spine::collect_matching` preparation
-//! query plus the shared checkpoint gathering), carried whole inside
+//! READ-ONLY sources only (the `Spine::collect_class` preparation
+//! query — the class-keyed form of `Spine::collect_matching`'s
+//! output, served from the warmed class membership since SIM-04 —
+//! plus the shared checkpoint gathering), carried whole inside
 //! the journal transaction's plan blob (KB-class), and installed
-//! id-exactly at phase 5 via `Spine::suspend_ids`. The pipeline-free
-//! Stage 4 path never constructs plans, so its behavior and every
-//! frozen fingerprint are mechanically untouched.
+//! id-exactly at phase 5 via `Spine::suspend_ids_staged` (the staged
+//! exact-ID form — every id and its membership validated BEFORE any
+//! move, the move itself through keyed lookups; the generic
+//! `Spine::suspend_ids` remains available and output-identical).
+//! The pipeline-free Stage 4 path never constructs plans, so its
+//! behavior and every frozen fingerprint are mechanically untouched.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use engine_core::wire::{MAX_COLLECTION_COUNT, MAX_TAG_LEN};
 use engine_core::{
     CompactionError, Decoder, Diagnostics, Encoder, Event, EventClass, EventId, Field, HistoryKind,
-    Level, LodLevel, ObligationView, SaveError, Schedule, Spine, Tick,
+    Level, LodLevel, ObligationView, ReconstructionError, SaveError, Schedule, Spine, Tick,
 };
 
+use engine_persist::journal::JournalFrontier;
 use engine_persist::{
     AppendOutcome, AuthorityMode, AwardCheckpoint, AwardState, CHECKPOINT_METADATA_DOMAIN,
     CONSEQUENCE_BATCH_DOMAIN, CanonicalMedium, CaptureReceipt, CheckpointMetadata, ClassifiedSpan,
     CommitOutcome, CommitPipeline, ConfirmedEvidence, ConsequenceEnvelope, ConsequenceId,
-    CounterValues, Coverage, DurabilityClass, FrontierEntry, Hash, JournalRotation, JournalScan,
-    KeyPhase, MediumError, OccurrenceSpan, PipelineError, PointerDurability,
-    RECLAMATION_COMPLETE_DOMAIN, RECLAMATION_LEDGER_DOMAIN, ReclaimUnit, ReclaimedIndexEntry,
-    ReclamationComplete, ReclamationLedger, ReconcileOutcome, Reconciliation, RecoveryAnchor,
-    RecoveryError, RevisionRecord, SignalLane, SkipEntry, SourceBaseline, SourcePosition,
-    StoredObject, T1Journal, TailState, active_journal_path, chain_range_digest,
-    compute_digest_seed, publish_checkpoint_mk, publish_reclamation_ledger,
-    read_journal_generations, reconcile, retire_journal_generations, rotate_session_journal,
+    CounterValues, Coverage, DurabilityClass, FrontierEntry, Hash, JournalRotation, KeyPhase,
+    MediumError, OccurrenceSpan, PipelineError, PointerDurability, RECLAMATION_COMPLETE_DOMAIN,
+    RECLAMATION_LEDGER_DOMAIN, ReclaimUnit, ReclaimedIndexEntry, ReclamationComplete,
+    ReclamationLedger, ReconcileOutcome, Reconciliation, RecoveryAnchor, RecoveryError,
+    RevisionRecord, SignalLane, SkipEntry, SourceBaseline, SourcePosition, StoredObject, T1Journal,
+    TailState, active_journal_path, chain_range_digest, compute_digest_seed, publish_checkpoint_mk,
+    publish_reclamation_ledger, read_journal_generations, reconcile_from_parts,
+    retire_journal_generations, rotate_session_journal,
 };
 
 use crate::npc::{NPC_COUNT, NpcWorld, POSITION_DISCARDED, REGION_COUNT, REGION_GRID};
@@ -80,9 +86,11 @@ pub struct DeactivationPlan {
     /// The deactivation tick (the dormant span's label start).
     pub tick: Tick,
     /// The collected obligations in the spine's canonical `(due, seq)`
-    /// order — exactly what [`Spine::collect_matching`] with the
-    /// region's class predicate returned at preparation; phase 5
-    /// suspends exactly these ids.
+    /// order — exactly what the spine's class-keyed preparation query
+    /// ([`Spine::collect_class`], the class form of
+    /// [`Spine::collect_matching`]'s output) returned for the
+    /// region's class at preparation; phase 5 suspends exactly these
+    /// ids.
     pub obligations: Vec<PlanObligation>,
     /// The checkpoint entries (ascending `EventId` order — the legacy
     /// checkpoint's form; the shared gathering produces identical
@@ -108,9 +116,11 @@ impl DeactivationPlan {
     pub const DOMAIN: &'static str = "engine-slice/deactivation-plan/2";
 
     /// Builds the plan from read-only sources (phases 1–2): the
-    /// collected obligations — the caller passes
-    /// [`Spine::collect_matching`]'s output for the region's class
-    /// predicate — plus the world's current state and the director's
+    /// collected obligations — the caller passes the preparation
+    /// query's output for the region's class
+    /// ([`Spine::collect_class`]'s, byte-identical to
+    /// [`Spine::collect_matching`]'s for the same predicate since
+    /// SIM-04) — plus the world's current state and the director's
     /// next episode. NO mutation: no suspension, no checkpoint write,
     /// no ledger capture, no scratch clear, no LOD change.
     pub fn prepare(
@@ -146,7 +156,9 @@ impl DeactivationPlan {
     }
 
     /// The ids phase 5 suspends — the plan's obligations, id-exactly
-    /// (the `Spine::suspend_ids` input).
+    /// (the `Spine::suspend_ids_staged` input since SIM-04; the
+    /// generic `Spine::suspend_ids` accepts the same list with
+    /// output-identical results).
     pub fn ids(&self) -> Vec<EventId> {
         self.obligations
             .iter()
@@ -643,13 +655,50 @@ struct CoveringSnapshot {
 enum JournalAuthority {
     /// Healthy: authoritative progression permitted.
     Healthy,
-    /// R4: the pointer changed but the pipeline rebuild failed —
+    /// R4 (extended by PERSIST-01): the pointer changed but the rebind
+    /// — the provider probe or the pipeline rebuild — failed;
     /// unrecoverable in-process; only a fresh recovery repairs it.
     Lost,
     /// R5: the pointer flipped but its power-loss durability is
     /// unresolved — repairable in-process via the durability
     /// re-establishment.
     DurabilityUnresolved,
+}
+
+/// (PERSIST-02) The root policy a bound join or recovery runs under:
+/// which journal root a bound campaign's copy may be recovered from.
+/// The policy exists because the canonical journal-root binding is
+/// WRITE-ONCE per founding with an ABSOLUTE location descriptor — a
+/// relocated copy of a bound campaign can never silently rebind — so
+/// there are exactly two legitimate recovery postures:
+///
+/// * [`RootPolicy::AuthoritativeRoot`] — the ordinary guard (the
+///   unchanged behavior): the supplied root's normalized location
+///   must EQUAL the installed binding's; a foreign or relocated root
+///   refuses typed.
+/// * [`RootPolicy::IsolatedCopy`] — the isolated resolver (the
+///   project-review PERSIST-02 contract): the supplied root is an
+///   ISOLATED COPY at a path the binding never named — a backup
+///   verification's scratch, or an explicitly restored set whose
+///   logical root must remain fixed. The location equality is
+///   suspended for that recovery ONLY, and ONLY behind a provenance
+///   gate: the caller supplies the copy's EXPECTED founding and root
+///   identity (derived from the set's versioned manifest, itself
+///   bound to the captured database's chain), and the copy's
+///   installed binding must carry exactly those identities. The
+///   binding is never rewritten — an ordinary recovery at the copy's
+///   path still refuses.
+enum RootPolicy<'a> {
+    /// The ordinary guard: the supplied root must BE the bound root
+    /// (the normalized-location equality the binding's absolute
+    /// descriptor demands).
+    AuthoritativeRoot,
+    /// The isolated copy: recover at the supplied path against the
+    /// EXPECTED provenance — never a rebind.
+    IsolatedCopy {
+        founding: &'a Hash,
+        root_id: &'a Hash,
+    },
 }
 
 /// The legacy directory conveniences, pinned to the store-location
@@ -757,6 +806,20 @@ impl<S: MediumSource> SessionCrossing<S> {
     /// bootstrap/recovery remains the authorized path for bound
     /// campaigns.
     pub fn open_at(source: &S, journal: T1Journal, campaign: &str) -> Result<Self, PipelineError> {
+        Self::open_at_with_root_policy(source, journal, campaign, &RootPolicy::AuthoritativeRoot)
+    }
+
+    /// (PERSIST-02) The root-policy-aware core of [`Self::open_at`]:
+    /// the ordinary entry delegates with the authoritative-root
+    /// policy (the preserved guard); the isolated resolver's recovery
+    /// delegates with the isolated-copy policy. Everything else is
+    /// the unchanged join semantics.
+    fn open_at_with_root_policy(
+        source: &S,
+        journal: T1Journal,
+        campaign: &str,
+        root_policy: &RootPolicy<'_>,
+    ) -> Result<Self, PipelineError> {
         let mut medium = source.open_medium()?;
         if medium.head()?.is_none() {
             // The founding record is the application's setup act; on a
@@ -793,30 +856,79 @@ impl<S: MediumSource> SessionCrossing<S> {
         let installed =
             engine_persist::reclaim::find_installed_journal_root_binding(&mut medium, &founding)?;
         let journal_root = match installed {
-            Some((_id, binding)) => {
-                // THE BOUND JOIN: the supplied journal must be the
-                // binding's pointer-resolved ACTIVE generation, its
-                // bound identities verified — never a foreign,
-                // legacy, or stale journal.
-                let root = std::path::PathBuf::from(binding.location.clone());
-                let active = active_journal_path(&root)?;
-                if journal.path() != active {
+            Some((_id, binding)) => match root_policy {
+                RootPolicy::AuthoritativeRoot => {
+                    // THE BOUND JOIN: the supplied journal must be the
+                    // binding's pointer-resolved ACTIVE generation, its
+                    // bound identities verified — never a foreign,
+                    // legacy, or stale journal.
+                    let root = std::path::PathBuf::from(binding.location.clone());
+                    let active = active_journal_path(&root)?;
+                    if journal.path() != active {
+                        return Err(PipelineError::Medium(MediumError::Chain {
+                            rule: "journal-root/foreign-journal",
+                        }));
+                    }
+                    engine_persist::journal::scan_bound_file(
+                        &active,
+                        &binding.founding,
+                        &binding.root_id,
+                    )
+                    .map_err(PipelineError::Journal)?;
+                    // The crossing's journal root is the BINDING's
+                    // authoritative root — the single location the
+                    // rotation pointer and the recovery resolve from.
+                    root
+                }
+                RootPolicy::IsolatedCopy {
+                    founding: expected_founding,
+                    root_id: expected_root_id,
+                } => {
+                    // (PERSIST-02) THE ISOLATED-COPY JOIN: the supplied
+                    // journal is a COPY at a path the binding never
+                    // named (a backup verification's scratch, or an
+                    // explicitly restored set) — the location-equality
+                    // guard is suspended for this join ONLY, and
+                    // exactly because the caller supplied the copy's
+                    // EXPECTED PROVENANCE first: the installed
+                    // binding's founding and root identity must equal
+                    // it (a foreign or mixed-time copy refuses), and
+                    // the journal still passes the SAME
+                    // identity-checked bound scan (a legacy, foreign,
+                    // or corrupt header refuses). The binding is NEVER
+                    // rewritten here — the copy's chain keeps naming
+                    // its logical root, so a restart at the copy's
+                    // path through the ORDINARY recovery still
+                    // refuses (the location-mismatch guard below);
+                    // this join recovers, it never rebinds.
+                    if binding.founding != **expected_founding
+                        || binding.root_id != **expected_root_id
+                    {
+                        return Err(PipelineError::Medium(MediumError::Chain {
+                            rule: "journal-root/isolated-provenance-mismatch",
+                        }));
+                    }
+                    engine_persist::journal::scan_bound_file(
+                        journal.path(),
+                        &binding.founding,
+                        &binding.root_id,
+                    )
+                    .map_err(PipelineError::Journal)?;
+                    journal.path().to_path_buf()
+                }
+            },
+            None => {
+                if !matches!(root_policy, RootPolicy::AuthoritativeRoot) {
+                    // The isolated resolver is a BOUND-copy recovery:
+                    // a chain with no installed binding has no
+                    // provenance to validate — fail closed (the
+                    // legacy arm stays the ordinary recovery's).
                     return Err(PipelineError::Medium(MediumError::Chain {
-                        rule: "journal-root/foreign-journal",
+                        rule: "journal-root/isolated-no-binding",
                     }));
                 }
-                engine_persist::journal::scan_bound_file(
-                    &active,
-                    &binding.founding,
-                    &binding.root_id,
-                )
-                .map_err(PipelineError::Journal)?;
-                // The crossing's journal root is the BINDING's
-                // authoritative root — the single location the
-                // rotation pointer and the recovery resolve from.
-                root
+                journal.path().to_path_buf()
             }
-            None => journal.path().to_path_buf(),
         };
         let pipeline = CommitPipeline::open(medium, journal)?;
         Ok(Self {
@@ -1006,13 +1118,17 @@ impl<S: MediumSource> SessionCrossing<S> {
         // conservative ambiguous-recovery policy — the automatic
         // repair is prohibited).
         if journal_path.exists() {
+            // Read only the bound header prefix; the full journal is not needed
+            // for the header check (the scan below is a separate full read).
+            let bound_header_len =
+                engine_persist::journal::bound_header_bytes(&founding, &root_id).len();
             let residue_bytes =
-                engine_persist::journal::read_journal_bytes(journal_path).map_err(|_error| {
-                    TransitionError::InstallIncompatible {
+                engine_persist::journal::read_prefix(journal_path, bound_header_len).map_err(
+                    |_error| TransitionError::InstallIncompatible {
                         region: 0,
                         detail: "journal-root/residue-unreadable",
-                    }
-                })?;
+                    },
+                )?;
             match engine_persist::journal::read_bound_header(&residue_bytes, &founding, &root_id) {
                 Err(_error) => {
                     return Err(TransitionError::InstallIncompatible {
@@ -1294,6 +1410,56 @@ impl<S: MediumSource> SessionCrossing<S> {
         self.journal_flips
     }
 
+    /// (PERSIST-03) The validated live-journal committed-identity
+    /// frontier — the snapshot capture's frontier source, replacing
+    /// the pre-PERSIST-03 per-capture whole-file scan.
+    /// **THE EXPLICIT VALIDATION BOUNDARY** (four gates, in order):
+    ///
+    /// 1. **The composed authority gate** — a `Lost` (PERSIST-01's
+    ///    rebind suspension) or `DurabilityUnresolved` (R5) crossing
+    ///    never publishes frontier evidence: only the AUTHENTICATED
+    ///    live journal is a witness source (the generation-lifetime
+    ///    agreement with the rotation authority).
+    /// 2. **The pointer resolution** — the campaign ROOT stays the
+    ///    pointer's authoritative location (never replaced by the
+    ///    resolved generation); a missing pointer resolves the root
+    ///    itself (the pre-rotation behavior), and a present-but-
+    ///    corrupt or missing-journal pointer fails closed exactly as
+    ///    the scan did.
+    /// 3. **The generation agreement** — the pipeline's live journal
+    ///    must BE the pointer-selected active generation. An
+    ///    externally moved pointer (a foreign rotation under a live
+    ///    crossing) is a file-change this boundary REFUSES: the
+    ///    pre-PERSIST-03 scan silently adopted the foreign file's
+    ///    membership while the session kept writing the retired
+    ///    generation — the typed refusal names the disagreement.
+    /// 4. **The journal's own file-agreement check** —
+    ///    [`T1Journal::committed_frontier`] serves the live state
+    ///    only when the file's length equals the verified end and no
+    ///    ambiguous write is outstanding; otherwise its read-only
+    ///    reread reproduces the scan's truth (the required reread,
+    ///    preserved and now explicit).
+    ///
+    /// The returned handle SHARES the generation's append-only
+    /// identity segment and names a prefix — O(1) retention per
+    /// capture, the full-history membership view materialized on
+    /// demand.
+    pub fn committed_frontier(&self) -> Result<JournalFrontier, TransitionError> {
+        self.assert_authoritative()?;
+        let active = active_journal_path(&self.journal_root).map_err(PipelineError::Journal)?;
+        if self.pipeline.journal().path() != active.as_path() {
+            return Err(TransitionError::InstallIncompatible {
+                region: 0,
+                detail: "capture/generation-mismatch",
+            });
+        }
+        self.pipeline
+            .journal()
+            .committed_frontier()
+            .map_err(PipelineError::Journal)
+            .map_err(TransitionError::JournalFailed)
+    }
+
     /// The C1 covering track's accepted revision — the diagnostic
     /// identity of the revision carrying the current covering (None
     /// before any covering is established). Read-only, the mutation
@@ -1563,10 +1729,21 @@ impl<S: MediumSource> SessionCrossing<S> {
                 detail: "deactivate-of-dormant",
             });
         }
-        // Phase 2 — determine (read-only).
+        // Phase 2 — determine (read-only). SIM-04: the crossing
+        // warms the lazily maintained class index ONCE at this
+        // explicit preparation boundary — the session's first
+        // crossing pays the one-time adoption (wire-invisible,
+        // idempotent), and every class-keyed phase after it (the
+        // plan's preparation enumeration here, the install's
+        // membership validation, the staged exact-ID suspension)
+        // runs through the warmed membership and the keyed lanes,
+        // touching only the region's own obligations — never the
+        // unrelated queues the audit's repeated enumerations and
+        // sort-and-rebuild suspensions traversed.
+        spine.warm_class_index();
         let class = EventClass::new(region as u16);
         let episode = director.states()[region].episode + 1;
-        let collected = spine.collect_matching(|view| view.class == class);
+        let collected = spine.collect_class(class);
         let plan = DeactivationPlan::prepare(region, from, episode, now, spine.world(), &collected);
         // Phase 2.5 — THE C1 COVERING PREREQUISITE (the
         // recovery-coverage checkpoint): a NONEMPTY consequential
@@ -2316,15 +2493,58 @@ impl<S: MediumSource> SessionCrossing<S> {
                 detail: "rotation/pointer-durability",
             });
         }
+        // (PERSIST-01) THE REBIND SUSPENSION: the flip is durably
+        // established — the live authority IS the new journal — but
+        // this crossing still holds the RETIRED generation's pipeline
+        // and journal handle. From this instant until the ENTIRE
+        // provider probe and pipeline replacement succeed, the
+        // crossing refuses writes: a transient reopen or read failure
+        // anywhere in the rebind must never return a healthy writer
+        // over a generation the campaign root no longer selects (the
+        // mutation gate would admit work future recovery skips).
+        // Healthy authority is restored in exactly ONE place — the
+        // success branch after the full probe AND the replacement —
+        // and every failure between leaves the R4-lost state (only a
+        // fresh recovery repairs it), exactly like the swap failure.
+        self.journal_authority = JournalAuthority::Lost;
         // (F4-R1) THE REBUILD'S BOUND IDENTITIES: the crossing's own
         // post-flip probe (the same chain-verified pair the
         // session-bound entry used for the arm selection — the
         // rebuild opens the successor through the bound form when
-        // the campaign is bound).
+        // the campaign is bound). The authority is already suspended:
+        // every `?` below returns with the fail-closed state in
+        // force — never a healthy writer on the retired journal.
         let bound_identities = {
+            if rebind_probe_fault(1) {
+                return Err(TransitionError::JournalFailed(PipelineError::Medium(
+                    MediumError::Io {
+                        op: "rotation rebind reopen (injected fault)",
+                        path: self.journal_root.display().to_string(),
+                        source: std::io::Error::other("injected rebind reopen failure"),
+                    },
+                )));
+            }
             let mut probe = self.source.open_medium().map_err(PipelineError::Medium)?;
+            if rebind_probe_fault(2) {
+                return Err(TransitionError::JournalFailed(PipelineError::Medium(
+                    MediumError::Io {
+                        op: "rotation rebind founding (injected fault)",
+                        path: self.journal_root.display().to_string(),
+                        source: std::io::Error::other("injected rebind founding failure"),
+                    },
+                )));
+            }
             let founding = engine_persist::reclaim::founding_identity_medium(&mut probe)
                 .map_err(PipelineError::Medium)?;
+            if rebind_probe_fault(3) {
+                return Err(TransitionError::JournalFailed(PipelineError::Medium(
+                    MediumError::Io {
+                        op: "rotation rebind binding (injected fault)",
+                        path: self.journal_root.display().to_string(),
+                        source: std::io::Error::other("injected rebind binding failure"),
+                    },
+                )));
+            }
             engine_persist::reclaim::find_installed_journal_root_binding(&mut probe, &founding)
                 .map_err(PipelineError::Medium)?
                 .map(|(_id, binding)| (binding.founding, binding.root_id))
@@ -2332,22 +2552,25 @@ impl<S: MediumSource> SessionCrossing<S> {
         // THE SWAP: this crossing's pipeline reopens over the new
         // journal — the keys reseeded from it, the confirmed set
         // re-derived from the chain. THE POST-FLIP FAILURE RULE
-        // (the review corrective R4): the pointer now names the new
-        // journal, so a failure here must NEVER return control to an
-        // operational stale-journal writer — the crossing is
-        // explicitly unusable for further authoritative progression
-        // (every mutation refuses) until a fresh recovery re-derives
-        // it from the pointer.
-        match self.rebuild_pipeline_after_rotation(
+        // (the review corrective R4, extended by PERSIST-01 over the
+        // rebind probes): the pointer now names the new journal, so
+        // a failure anywhere between the flip and the completed
+        // replacement must NEVER return control to an operational
+        // stale-journal writer — the crossing is explicitly unusable
+        // for further authoritative progression (every mutation
+        // refuses) until a fresh recovery re-derives it from the
+        // pointer. The suspension is already in force; a failure
+        // here simply keeps it.
+        self.rebuild_pipeline_after_rotation(
             &rotation.new_path,
             bound_identities.as_ref().map(|(f, r)| (f, r)),
-        ) {
-            Ok(()) => Ok(rotation),
-            Err(error) => {
-                self.journal_authority = JournalAuthority::Lost;
-                Err(error)
-            }
-        }
+        )?;
+        // (PERSIST-01) THE SINGLE RESTORE: the ENTIRE provider probe
+        // and the pipeline replacement succeeded — the crossing again
+        // holds exactly the journal the campaign root selects, and
+        // authoritative progression reopens.
+        self.journal_authority = JournalAuthority::Healthy;
+        Ok(rotation)
     }
 
     /// THE R5 REPAIR: re-establish the pointer's power-loss
@@ -3112,6 +3335,73 @@ impl<S: MediumSource> SessionCrossing<S> {
         journal_path: &Path,
         campaign: &str,
     ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
+        Self::recover_with_root_policy(
+            source,
+            journal_path,
+            campaign,
+            &RootPolicy::AuthoritativeRoot,
+        )
+    }
+
+    /// (PERSIST-02) THE ISOLATED RESOLVER — the explicit recovery for
+    /// an ISOLATED COPY of a bound campaign (the backup
+    /// verification's scratch pair, or an explicitly restored set
+    /// whose logical root must remain fixed). The ordinary
+    /// [`SessionCrossing::recover_at`] deliberately refuses a root the
+    /// canonical binding never named (the absolute-location guard —
+    /// a foreign or relocated root is a contradictory binding, never
+    /// a silent rebind), and that guard is PRESERVED here for every
+    /// ordinary caller. This resolver is the audit's second
+    /// sanctioned posture: the copy's provenance is validated FIRST
+    /// — the `expected_founding` and `expected_root_id` the caller
+    /// derived from the set's versioned manifest (itself bound to
+    /// the captured database's chain) must equal the copy's own
+    /// installed binding — and only then does the recovery proceed
+    /// at the supplied path, through the SAME bound identity-checked
+    /// journal open, the SAME replay, and the SAME reconcile the
+    /// ordinary recovery runs.
+    ///
+    /// THE CONTRACT (never a rebind): the copy's chain still names
+    /// its ORIGINAL logical root — this resolver never installs,
+    /// rewrites, or repairs the binding — so a later restart at the
+    /// copy's path through the ORDINARY recovery still refuses
+    /// ("journal-root/location-mismatch"). The resolver exists for
+    /// verification and read/replay of an isolated copy; restoring a
+    /// bound campaign to a NEW authoritative root is a rebind this
+    /// codebase does not support (the write-once binding contract),
+    /// and the backup tool refuses it typed before creating any
+    /// output (see [`crate::backup`]).
+    pub fn recover_at_isolated(
+        source: &S,
+        journal_path: &Path,
+        campaign: &str,
+        expected_founding: &Hash,
+        expected_root_id: &Hash,
+    ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
+        Self::recover_with_root_policy(
+            source,
+            journal_path,
+            campaign,
+            &RootPolicy::IsolatedCopy {
+                founding: expected_founding,
+                root_id: expected_root_id,
+            },
+        )
+    }
+
+    /// (PERSIST-02) The root-policy-aware core of the recovery: the
+    /// ordinary [`SessionCrossing::recover_at`] delegates with the
+    /// authoritative-root policy; the isolated resolver delegates
+    /// with the isolated-copy policy. The policy is consulted at
+    /// exactly two gates — the bound-identities probe below and the
+    /// bound join inside [`Self::open_at_with_root_policy`]; every
+    /// other step is the unchanged recovery.
+    fn recover_with_root_policy(
+        source: &S,
+        journal_path: &Path,
+        campaign: &str,
+        root_policy: &RootPolicy<'_>,
+    ) -> Result<(Spine<NpcWorld>, RegionDirector, Self), TransitionError> {
         // 1. The snapshot — fail closed on a recognizable-but-invalid
         //    newest session object (corruption of the newest
         //    authoritative state is never walked past).
@@ -3124,14 +3414,15 @@ impl<S: MediumSource> SessionCrossing<S> {
         // BEFORE any recovery application mutates the world: the
         // verified scratch the first post-snapshot capture consumed.
         let scratch_at_snapshot: Vec<u64> = spine.world().pending_signals().to_vec();
-        // 2. The journal scan + the actionability filter: a durably
-        //    canceled transaction is never replayed. A journal file
-        //    that no longer exists (the historical T1 intents dropped
-        //    after canonical confirmation — the accepted B3 coherence
-        //    case: a confirmed consequence materialized in a verified
-        //    snapshot needs no historical T1) is an EMPTY scan: the
-        //    chain and the snapshot carry the truth. THE
-        //    active-journal resolution (PP-B3): the rotation's
+        // 2. The single journal decode + the actionability filter: a
+        //    durably canceled transaction is never replayed. A legacy
+        //    journal file that no longer exists (the historical T1
+        //    intents dropped after canonical confirmation — the
+        //    accepted B3 coherence case: a confirmed consequence
+        //    materialized in a verified snapshot needs no historical
+        //    T1) is an EMPTY recovery: the legacy open re-creates the
+        //    journal and the chain and the snapshot carry the truth.
+        //    THE active-journal resolution (PP-B3): the rotation's
         //    pointer beside the legacy path names the rotated
         //    journal; a missing pointer resolves the legacy itself —
         //    every pre-rotation campaign recovers identically.
@@ -3146,21 +3437,25 @@ impl<S: MediumSource> SessionCrossing<S> {
         // directory flush (Windows) this is the ratified no-op.
         engine_persist::reestablish_pointer_durability(journal_path)
             .map_err(PipelineError::Journal)?;
-        // A POINTER-RESOLVED journal that does not exist is a broken
-        // rotation state — fail closed, never the empty fallback. The
-        // absent-LEGACY case (no pointer present) keeps the accepted
-        // B3 coherence semantics: an empty scan, the chain and the
-        // snapshot carrying the truth.
-        let pointer_present = active_journal != journal_path;
-        // (V2-W F4) THE BOUND RECOVERY'S PROBE — BEFORE THE SCAN: a
+        // A POINTER-RESOLVED BOUND journal that does not exist (or is
+        // empty) is missing authoritative evidence — the bound arm
+        // below fails closed ("journal-root/missing-journal"), never
+        // the empty fallback. The absent-LEGACY case (no binding
+        // installed) keeps the accepted B3 coherence semantics: the
+        // legacy open re-creates the journal and the chain and the
+        // snapshot carry the truth (the no-journal recovery
+        // batteries pin it; a dangling legacy pointer behaves the
+        // same way — the accepted recovery never treats a missing
+        // legacy target as a broken rotation state).
+        // (V2-W F4) THE BOUND RECOVERY'S PROBE — BEFORE THE OPEN: a
         // campaign with an installed journal-root binding recovers
         // ONLY through the bound identities — the binding's location
         // must equal the supplied root's normalized location (a
         // foreign or relocated root refuses), and the binding
-        // SELECTS THE SCANNER: a bound campaign's active journal
+        // SELECTS THE OPENER: a bound campaign's active journal
         // carries the versioned bound header, which the legacy
-        // scanner refuses (the domain-tag mismatch) — the bound
-        // identity-verified scan replaces it (the active journal
+        // open refuses (the domain-tag mismatch) — the bound
+        // identity-verified open replaces it (the active journal
         // must carry the EXACT founding hash and root ID; a legacy,
         // foreign, or corrupt header refuses; a missing active is
         // MISSING authoritative evidence, fail closed — never the
@@ -3176,50 +3471,168 @@ impl<S: MediumSource> SessionCrossing<S> {
         .map_err(PipelineError::Medium)?
         {
             Some((_id, binding)) => {
-                let location =
-                    engine_persist::reclaim::JournalRootBinding::normalize_location(journal_path);
-                if binding.location != location {
-                    return Err(TransitionError::InstallIncompatible {
-                        region: 0,
-                        detail: "journal-root/location-mismatch",
-                    });
+                match root_policy {
+                    RootPolicy::AuthoritativeRoot => {
+                        let location =
+                            engine_persist::reclaim::JournalRootBinding::normalize_location(
+                                journal_path,
+                            );
+                        if binding.location != location {
+                            return Err(TransitionError::InstallIncompatible {
+                                region: 0,
+                                detail: "journal-root/location-mismatch",
+                            });
+                        }
+                    }
+                    RootPolicy::IsolatedCopy {
+                        founding: expected_founding,
+                        root_id: expected_root_id,
+                    } => {
+                        // (PERSIST-02) THE ISOLATED RESOLVER'S
+                        // PROVENANCE GATE: the copy's installed
+                        // binding must carry EXACTLY the identities
+                        // the caller expected from the set's
+                        // manifest — a foreign set's database, or a
+                        // mixed-time pairing, refuses here before
+                        // any journal is opened. The location
+                        // equality is deliberately suspended for
+                        // this recovery only (the copy is at a path
+                        // the binding never named); the binding is
+                        // never rewritten.
+                        if binding.founding != **expected_founding
+                            || binding.root_id != **expected_root_id
+                        {
+                            return Err(TransitionError::InstallIncompatible {
+                                region: 0,
+                                detail: "journal-root/isolated-provenance-mismatch",
+                            });
+                        }
+                    }
                 }
                 Some((binding.founding, binding.root_id))
             }
-            None => None,
+            None => {
+                if !matches!(root_policy, RootPolicy::AuthoritativeRoot) {
+                    // The isolated resolver is a BOUND-copy recovery:
+                    // a chain with no installed binding has no
+                    // provenance to validate against the manifest —
+                    // fail closed (the legacy arm stays the ordinary
+                    // recovery's, unchanged).
+                    return Err(TransitionError::InstallIncompatible {
+                        region: 0,
+                        detail: "journal-root/isolated-no-binding",
+                    });
+                }
+                None
+            }
         };
         drop(probe);
-        let scan = match &bound_identities {
+        // (P3-L4) THE SINGLE DECODE: the journal is opened ONCE and
+        // both recovery views — the replay's committed/cancellation
+        // set and the reconcile view — are BORROWED from that opened
+        // state (the pipeline holds the same decoded graph; no second
+        // scan graph is materialized). The decode runs under the
+        // opened journal's sidecar lock, so the derived views ARE the
+        // pipeline's own state by construction: the former shape read
+        // the file twice — a lock-free scan, then the open's
+        // under-lock re-read — and replayed from the scan while the
+        // pipeline held the open's state, relying on nothing having
+        // mutated the file between the two reads. The error surfaces
+        // are preserved exactly:
+        // - The bound arm's InstallIncompatible details are
+        //   reproduced BEFORE the open by a bounded header-prefix
+        //   pre-check (the same `read_bound_header` classification
+        //   the old full scan ran, over the same prefix the L1
+        //   `read_prefix` surface delivers): a MISSING or EMPTY
+        //   active journal is "journal-root/missing-journal" (the old
+        //   scan's synthesized-NotFound shapes), damaged or foreign
+        //   evidence "journal-root/active-corrupt". The open's
+        //   committed-history corruption — the one classification
+        //   failure the prefix cannot see and the old scan refused
+        //   FIRST — keeps the same InstallIncompatible mapping; the
+        //   open-stage failures the old shape surfaced only AFTER a
+        //   successful scan (the sidecar handoff timeout, the
+        //   tail-truncation I/O) keep their PipelineError::Journal
+        //   mapping.
+        // - The legacy arm mapped EVERY failure — scan and open alike
+        //   — to PipelineError::Journal, so the single legacy open's
+        //   errors map identically. The old scan's NotFound fallback
+        //   arm was already unreachable (scan_file absorbs a missing
+        //   file into an empty scan — the documented B3 coherence
+        //   rule), and the accepted empty-recovery behavior it fed is
+        //   exactly what the legacy open's create-and-initialize
+        //   produces.
+        let journal = match &bound_identities {
             Some((founding, root_id)) => {
-                engine_persist::journal::scan_bound_file(&active_journal, founding, root_id)
-                    .map_err(|error| TransitionError::InstallIncompatible {
-                        region: 0,
-                        detail: match &error {
-                            engine_persist::JournalError::Io { source, .. }
-                                if source.kind() == std::io::ErrorKind::NotFound =>
-                            {
-                                "journal-root/missing-journal"
-                            }
-                            _ => "journal-root/active-corrupt",
-                        },
-                    })?
-            }
-            None => match T1Journal::scan_file(&active_journal) {
-                Ok(scan) => scan,
-                Err(engine_persist::JournalError::Io { source, .. })
-                    if source.kind() == std::io::ErrorKind::NotFound && !pointer_present =>
-                {
-                    JournalScan {
-                        committed: Vec::new(),
-                        cancellations: Vec::new(),
-                        tail: TailState::Clean,
+                // The header-evidence pre-check: the old scan's error
+                // mapping, on a bounded prefix read (never the whole
+                // file).
+                let bound_header_len =
+                    engine_persist::journal::bound_header_bytes(founding, root_id).len();
+                let header_state =
+                    engine_persist::journal::read_prefix(&active_journal, bound_header_len)
+                        .and_then(|prefix| {
+                            engine_persist::journal::read_bound_header(&prefix, founding, root_id)
+                        });
+                match header_state {
+                    Err(engine_persist::JournalError::Io { source, .. })
+                        if source.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        return Err(TransitionError::InstallIncompatible {
+                            region: 0,
+                            detail: "journal-root/missing-journal",
+                        });
                     }
+                    Err(_) => {
+                        return Err(TransitionError::InstallIncompatible {
+                            region: 0,
+                            detail: "journal-root/active-corrupt",
+                        });
+                    }
+                    Ok(engine_persist::journal::BoundHeaderState::Fresh) => {
+                        // An empty active journal is missing
+                        // authoritative evidence — the old scan's
+                        // synthesized-NotFound refusal, never the
+                        // empty fallback.
+                        return Err(TransitionError::InstallIncompatible {
+                            region: 0,
+                            detail: "journal-root/missing-journal",
+                        });
+                    }
+                    Ok(engine_persist::journal::BoundHeaderState::TornCreation { .. }) => {
+                        return Err(TransitionError::InstallIncompatible {
+                            region: 0,
+                            detail: "journal-root/active-corrupt",
+                        });
+                    }
+                    Ok(engine_persist::journal::BoundHeaderState::Matching { .. }) => {}
                 }
-                Err(error) => return Err(PipelineError::Journal(error).into()),
-            },
+                T1Journal::open_bound(&active_journal, founding, root_id).map_err(|error| {
+                    match error {
+                        // The committed-history corruption the old
+                        // full scan refused before the open ever ran:
+                        // the same fail-closed InstallIncompatible.
+                        engine_persist::JournalError::CorruptCommitted { .. } => {
+                            TransitionError::InstallIncompatible {
+                                region: 0,
+                                detail: "journal-root/active-corrupt",
+                            }
+                        }
+                        // The open-stage failures (the sidecar-lock
+                        // handoff timeout, the tail-truncation I/O):
+                        // the old shape surfaced these only after a
+                        // successful scan, as PipelineError::Journal.
+                        error => PipelineError::Journal(error).into(),
+                    }
+                })?
+            }
+            None => T1Journal::open(&active_journal).map_err(PipelineError::Journal)?,
         };
-        let canceled: HashSet<engine_persist::TransactionId> =
-            scan.cancellations.iter().map(|c| c.target).collect();
+        let canceled: HashSet<engine_persist::TransactionId> = journal
+            .cancellations()
+            .iter()
+            .map(|cancellation| cancellation.target)
+            .collect();
         // 3. The interleaved crossing restore + plan install — the
         //    actionable, post-snapshot deactivations in
         //    journal-sequence order, over the re-opened crossing.
@@ -3229,14 +3642,7 @@ impl<S: MediumSource> SessionCrossing<S> {
         //    re-applied), every later one claims against zero — the
         //    prior install's capture zeroed the scratch exactly as
         //    the live sequence did.
-        let journal = match bound_identities {
-            Some((founding, root_id)) => {
-                T1Journal::open_bound(&active_journal, &founding, &root_id)
-                    .map_err(PipelineError::Journal)?
-            }
-            None => T1Journal::open(&active_journal).map_err(PipelineError::Journal)?,
-        };
-        let mut crossing = Self::open_at(source, journal, campaign)?;
+        let mut crossing = Self::open_at_with_root_policy(source, journal, campaign, root_policy)?;
         // The campaign journal ROOT (the review corrective F1): the
         // pointer's authoritative location — NOT the resolved active
         // journal the pipeline holds. Repeated rotations and the
@@ -3265,19 +3671,38 @@ impl<S: MediumSource> SessionCrossing<S> {
         // evidence can coherently account for lies strictly below
         // this bound.
         let allocation_frontier = spine.stats().scheduled;
-        for transaction in &scan.committed {
-            if canceled.contains(&transaction.id) {
-                continue;
-            }
-            if transaction.plan.is_empty() {
-                // A foreign (plan-less) claim: the application recovery
-                // cannot reconstruct its world effects — the anchor
-                // below surfaces it as unaccounted (the halt), never a
-                // silent partial restore.
-                continue;
-            }
-            let plan =
-                DeactivationPlan::restore(&transaction.plan).map_err(PipelineError::Format)?;
+        // (P3-L4) The replay iterates the SINGLE decoded state — the
+        // pipeline journal's own committed transactions, re-borrowed
+        // per transaction in a scoped block because the replay
+        // interleaves crossing mutations (the implicit reactivation
+        // below borrows the crossing mutably) that a whole-loop slice
+        // borrow cannot outlive. Everything heavy — the envelopes,
+        // the plan bytes — stays in the one decoded graph: each
+        // iteration takes only the plan's owned restore plus the
+        // exact envelope projection the application consumes.
+        let committed_len = crossing.pipeline.journal().transactions().len();
+        for index in 0..committed_len {
+            let (plan, envelope_milestones) = {
+                let transaction = &crossing.pipeline.journal().transactions()[index];
+                if canceled.contains(&transaction.id) {
+                    continue;
+                }
+                if transaction.plan.is_empty() {
+                    // A foreign (plan-less) claim: the application recovery
+                    // cannot reconstruct its world effects — the anchor
+                    // below surfaces it as unaccounted (the halt), never a
+                    // silent partial restore.
+                    continue;
+                }
+                let plan =
+                    DeactivationPlan::restore(&transaction.plan).map_err(PipelineError::Format)?;
+                let envelope_milestones: Vec<(usize, u64)> = transaction
+                    .envelopes
+                    .iter()
+                    .map(|envelope| (envelope.id.npc as usize, envelope.delta.milestones))
+                    .collect();
+                (plan, envelope_milestones)
+            };
             if plan.episode <= director.states()[plan.region].episode {
                 // A pre-snapshot deactivation: already materialized in
                 // the snapshot's ledger and world — never re-applied.
@@ -3383,14 +3808,13 @@ impl<S: MediumSource> SessionCrossing<S> {
                 }
                 director.transition_region(&mut spine, plan.region, plan.from_level, plan.tick);
             }
-            for envelope in &transaction.envelopes {
-                let npc = envelope.id.npc as usize;
+            for (npc, milestones) in envelope_milestones {
                 let base = if restored[npc] {
                     0
                 } else {
                     scratch_at_snapshot[npc]
                 };
-                let missing = envelope.delta.milestones.saturating_sub(base);
+                let missing = milestones.saturating_sub(base);
                 if missing > 0 {
                     spine.world_mut().apply_recovered_crossings(npc, missing);
                 }
@@ -3404,10 +3828,29 @@ impl<S: MediumSource> SessionCrossing<S> {
         //    own per-identity state (journal-independent; a compacted
         //    snapshot's summarized coverage reconstructs from the
         //    same chain evidence under the lane boundary's
-        //    attestation — PP-B2).
-        let confirmed = crossing.pipeline.confirmed_evidence();
+        //    attestation — PP-B2). (CA-17 stage 2, P5) Under a
+        //    rotation-authored cold boundary this export first
+        //    RESTORES the full covered history from the ledger — the
+        //    recovery's documented one-shot cost, fail-closed on any
+        //    cold evidence damage (the restore is fallible: a
+        //    damaged cold store refuses the recovery, never a
+        //    silently-degraded anchor).
+        let confirmed = crossing
+            .pipeline
+            .confirmed_evidence()
+            .map_err(TransitionError::from)?;
         let anchor = build_anchor(&spine, &director, &confirmed)?;
-        let outcome = reconcile(&anchor, &scan, &confirmed).map_err(TransitionError::Recovery)?;
+        // (P3-L4) The coherence verification borrows the single
+        // decoded journal's own committed transactions and
+        // cancellations — the same view the replay consumed, never a
+        // second scan graph.
+        let outcome = reconcile_from_parts(
+            &anchor,
+            crossing.pipeline.journal().transactions(),
+            crossing.pipeline.journal().cancellations(),
+            &confirmed,
+        )
+        .map_err(TransitionError::Recovery)?;
         if let Some(effect) = outcome.report.applied.first() {
             return Err(TransitionError::InstallIncompatible {
                 region: effect.id.region as usize,
@@ -3678,6 +4121,33 @@ fn reclaim_before_completion_seam() {
 #[doc(hidden)]
 pub static ROTATION_SWAP_FAULT: AtomicBool = AtomicBool::new(false);
 
+/// Test-only (the PERSIST-01 deterministic fault injection): when
+/// armed with a probe mode, the NEXT post-flip rebind probe at that
+/// mode fails ONE-SHOT with a real I/O error — the transient
+/// provider failure between the durably established pointer flip and
+/// the pipeline replacement that must never return a healthy writer
+/// over the retired journal. Mode 1 fails the medium reopen, mode 2
+/// the founding-revision discovery, mode 3 the installed-binding
+/// read; the seam disarms itself when it fires (the provider
+/// "resumes"), so the subsequent refusal of every authoritative
+/// operation is the AUTHORITY gate, never the provider's transient
+/// failure. Engine code never arms this; the static is
+/// process-local.
+#[doc(hidden)]
+pub static ROTATION_REBIND_PROBE_FAULT: AtomicU8 = AtomicU8::new(0);
+
+/// The rebind seam's one-shot consumption (see
+/// [`ROTATION_REBIND_PROBE_FAULT`]): fires only at the armed mode,
+/// disarming itself in the act.
+fn rebind_probe_fault(mode: u8) -> bool {
+    if ROTATION_REBIND_PROBE_FAULT.load(Ordering::SeqCst) == mode {
+        ROTATION_REBIND_PROBE_FAULT.store(0, Ordering::SeqCst);
+        true
+    } else {
+        false
+    }
+}
+
 /// Phase 5 — the staged prepare/install bundle (§5.5.2): PREPARE
 /// performs every fallible step and precondition re-validation
 /// BEFORE any mutation (nothing is installed if a check fails); then
@@ -3704,13 +4174,16 @@ fn install_deactivation(
         });
     }
     let class = EventClass::new(region as u16);
-    let present: HashSet<u64> = spine
-        .collect_matching(|view| view.class == class)
-        .iter()
-        .map(|view| view.id.seq)
-        .collect();
-    for id in plan.ids() {
-        if !present.contains(&id.seq) {
+    // SIM-04: the staged plan's presence validation probes the
+    // warmed class membership by each obligation's canonical
+    // `(due, seq)` key — ONE keyed lookup per home (the near/far
+    // membership sets, the blocked map's due check) — never the
+    // repeated class enumeration the audit names. A miss is the
+    // SAME obligation-moved refusal over the SAME semantics: an
+    // obligation that left the pending membership between
+    // preparation and install (executed, held, or re-homed).
+    for obligation in &plan.obligations {
+        if !spine.class_membership_pending(class, obligation.due, obligation.id) {
             return Err(TransitionError::InstallIncompatible {
                 region,
                 detail: "obligation-moved",
@@ -3735,9 +4208,27 @@ fn install_deactivation(
         }
     }
     // INSTALL — non-fallible by construction (every value
-    // pre-validated; the suspension count is the defensive halt).
+    // pre-validated; the staged suspension's refusal is the
+    // defensive halt). SIM-04: the exact-ID suspension runs through
+    // the staged keyed form — every requested id and its pending
+    // membership validated BEFORE any move (the capture-refusal
+    // discipline: a refusal moves NOTHING, where the generic form's
+    // short count fired only after a partial move), then one
+    // O(log N) keyed extraction per queued id and one keyed map
+    // removal per blocked id — the sort-and-rebuild of the whole
+    // lanes is gone, and the same halt vocabulary stands.
     let ids = plan.ids();
-    let suspended = spine.suspend_ids(&ids);
+    let suspended = spine.suspend_ids_staged(&ids).map_err(|_refused| {
+        TransitionError::InstallIncompatible {
+            region,
+            detail: "short-suspension",
+        }
+    })?;
+    // The staged form returns exactly the request's count on
+    // success (validation proved every id pending and unique), so
+    // this equality can no longer fire — kept as the defensive halt
+    // it always was (the staged refusal above is the FIRST line of
+    // defense; this is the second, total in every profile).
     if suspended != ids.len() as u32 {
         return Err(TransitionError::InstallIncompatible {
             region,
@@ -3832,9 +4323,25 @@ fn install_recovered_deactivation(
         }
     }
     // INSTALL — the id-exact held reconstruction (the stale chains
-    // replaced by the plan's), then the same state writes.
+    // replaced by the plan's), then the same state writes. The typed
+    // form (IA-06): an inconsistent plan — a replacement identity
+    // colliding with a survivor or a duplicate within the plan —
+    // refuses the transition fail-closed with the plan's own evidence,
+    // never the loud surface.
     let class = EventClass::new(region as u16);
-    spine.reconstruct_held(|view| view.class == class, plan_events(plan));
+    spine
+        .try_reconstruct_held(|view| view.class == class, plan_events(plan))
+        .map_err(|error| TransitionError::InstallIncompatible {
+            region,
+            detail: match error {
+                ReconstructionError::DuplicateReplacement { .. } => {
+                    "reconstruction-plan-duplicate-identity"
+                }
+                ReconstructionError::SurvivingIdentity { .. } => {
+                    "reconstruction-plan-surviving-identity"
+                }
+            },
+        })?;
     director.install_captures(region, plan.episode, &plan.captures);
     spine.world_mut().set_region_lod(region, LodLevel::Dormant);
     spine.world_mut().discard_region_routine(region);
@@ -4163,6 +4670,28 @@ fn walk_checkpoint_range(
             // ancestry and the skip tables exactly like a
             // confirming anchor.
             ReclamationLedger::decode(&bytes).map_err(PipelineError::Format)?;
+            walked.push(WalkedRecord {
+                record,
+                kind: RangeKind::Anchor,
+            });
+        } else if domain == engine_persist::residency::CONFIRMED_LEDGER_DOMAIN {
+            // (CA-17 stage 2, D-EE-11 item 3) The rotation-authored
+            // confirmed ledger: RETAINED EVIDENCE — the cold
+            // membership index a rotation published (a directory or
+            // a segment; the record's hash-sorted refs carry either,
+            // so the recognition is by content through the ONE
+            // shared interpretation). Strict-decoded (an invalid,
+            // missing, or incoherent ledger object refuses the
+            // checkpoint — never merely skipped); its retained
+            // position participates in the ancestry and the skip
+            // tables exactly like the reclamation audit arm.
+            if engine_persist::residency::is_ledger_directory(&bytes) {
+                engine_persist::residency::ConfirmedLedgerDirectory::decode(&bytes)
+                    .map_err(PipelineError::Format)?;
+            } else {
+                engine_persist::residency::ConfirmedLedgerSegment::decode(&bytes)
+                    .map_err(PipelineError::Format)?;
+            }
             walked.push(WalkedRecord {
                 record,
                 kind: RangeKind::Anchor,
@@ -4540,6 +5069,24 @@ fn find_installed_reclamation(
                         ReclamationLedger::decode(&bytes).map_err(PipelineError::Format)?;
                     if &ledger.mk == target_mk {
                         return Ok(Some((current, ledger)));
+                    }
+                } else if domain == engine_persist::residency::CONFIRMED_LEDGER_DOMAIN {
+                    // (CA-17 stage 2, D-EE-11 item 3) The
+                    // rotation-authored confirmed ledger on the
+                    // audit-target descent: retained evidence, never
+                    // an audit — strict-decoded so a damaged ledger
+                    // object refuses the descent, then skipped (the
+                    // descent continues through the parents exactly
+                    // as past any other retained evidence; the
+                    // record's hash-sorted refs carry a directory or
+                    // a segment, so the recognition is by content
+                    // through the ONE shared interpretation).
+                    if engine_persist::residency::is_ledger_directory(&bytes) {
+                        engine_persist::residency::ConfirmedLedgerDirectory::decode(&bytes)
+                            .map_err(PipelineError::Format)?;
+                    } else {
+                        engine_persist::residency::ConfirmedLedgerSegment::decode(&bytes)
+                            .map_err(PipelineError::Format)?;
                     }
                 } else if domain == CHECKPOINT_METADATA_DOMAIN {
                     let metadata =
@@ -6047,5 +6594,255 @@ mod c5c_reader_tests {
         assert_eq!(detail, "checkpoint-walk/completion-shape-mismatch");
         drop(medium);
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// (P3-L4) The recovery single-decode discriminating tests: the
+/// recovered crossing's own journal state — the ONE decode the
+/// recovery performs — equals the read-only scan's view of the same
+/// file (the view the former two-decode shape consumed as its
+/// separate first pass), proving the unified replay/reconcile derive
+/// from exactly the evidence the scan would have reported, with no
+/// behavioral drift.
+#[cfg(test)]
+mod recovery_single_decode_tests {
+    use super::*;
+    use crate::npc::{NpcConfig, NpcWorld, install_initial_schedules};
+    use crate::region::{RegionConfig, RegionDirector};
+    use engine_core::{LodLevel, PresenceSample, Spine};
+    use engine_persist::T1Journal;
+
+    /// A temporary campaign directory (the B3 test pattern, local to
+    /// this suite): a unique child of the system temp dir, removed on
+    /// drop.
+    struct TestDir(std::path::PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "s7-p3l4-single-decode-{name}-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            TestDir(path)
+        }
+
+        fn store(&self) -> std::path::PathBuf {
+            self.0.join("store")
+        }
+
+        fn journal(&self) -> std::path::PathBuf {
+            self.0.join("journal.t1")
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn near_region_4() -> PresenceSample {
+        PresenceSample {
+            position: (-100.0, 0.0),
+            velocity: (0.0, 0.0),
+        }
+    }
+
+    fn far_from_everything() -> PresenceSample {
+        PresenceSample {
+            position: (2000.0, 2000.0),
+            velocity: (0.0, 0.0),
+        }
+    }
+
+    /// The real pair (the crossing battery's own shape): the Lod-mode
+    /// spine plus the director, driven through the per-tick sequence.
+    fn scenario_pair(ticks: u64, presence: &PresenceSample) -> (Spine<NpcWorld>, RegionDirector) {
+        let config = NpcConfig {
+            region_lods_enabled: true,
+            ..NpcConfig::default()
+        };
+        let mut spine = Spine::with_reservation(NpcWorld::new(config.clone()), 200, 60);
+        install_initial_schedules(&mut spine, &config);
+        let mut director = RegionDirector::new(RegionConfig::default()).unwrap();
+        for _ in 0..ticks {
+            director.apply(&mut spine, std::slice::from_ref(presence));
+            spine.run_tick();
+        }
+        (spine, director)
+    }
+
+    /// The durable boundary (the crossing battery's own shape): every
+    /// region whose target under the presence differs routes through
+    /// the durable deactivation.
+    fn durable_boundary(
+        crossing: &mut SessionCrossing,
+        spine: &mut Spine<NpcWorld>,
+        director: &mut RegionDirector,
+        presence: &PresenceSample,
+    ) {
+        let now = spine.clock();
+        for region in 0..REGION_COUNT {
+            let current = director.levels()[region];
+            let next = director.target_level(region, std::slice::from_ref(presence));
+            if next == current {
+                continue;
+            }
+            if next == LodLevel::Dormant {
+                let _journaled = crossing
+                    .deactivate(spine, director, region, now)
+                    .expect("the deactivation commits");
+            } else if current == LodLevel::Dormant {
+                crossing
+                    .activate(spine, director, region, next, now)
+                    .expect("the activation installs");
+            } else {
+                director.transition_region(spine, region, next, now);
+            }
+        }
+    }
+
+    #[test]
+    fn the_recovered_journal_state_equals_the_read_only_scan() {
+        // The crash-recovery fixture (the crossing battery's W2
+        // window): the snapshot at the accrual peak, the durable far
+        // boundary (journal + install), the session lost. The
+        // recovery runs the SINGLE-DECODE path; the recovered
+        // crossing's pipeline journal — the one decoded state the
+        // replay and the reconcile both borrowed — must equal the
+        // read-only scan of the same file (the former first-decode
+        // view) in committed transactions AND cancellations, and the
+        // journal must be untouched by the replay (the reactivation
+        // and install paths journal nothing — the recovery's own
+        // documented contract).
+        let near = near_region_4();
+        let far = far_from_everything();
+        let (mut spine, mut director) = scenario_pair(150, &near);
+        let dir = TestDir::new("equality");
+        let journal = T1Journal::open(dir.journal()).unwrap();
+        let mut crossing =
+            SessionCrossing::open(&dir.store(), journal, "single-decode-campaign").unwrap();
+        crossing.publish_snapshot(&spine, &director).unwrap();
+        durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+        assert!(
+            director.levels()[4] == LodLevel::Dormant,
+            "the boundary deactivated region 4"
+        );
+        drop(crossing);
+        // The OLD view: the lock-free read-only classification the
+        // former two-decode shape consumed as its first pass.
+        let scan = T1Journal::scan_file(dir.journal()).unwrap();
+        assert!(
+            !scan.committed.is_empty(),
+            "the boundary journaled real deactivations"
+        );
+        // THE SINGLE-DECODE RECOVERY (the reactivation replay runs
+        // inside — the crossing mutations the scoped borrows exist to
+        // interleave with).
+        let (recovered_spine, recovered_director, recovered) =
+            SessionCrossing::recover(&dir.store(), &dir.journal(), "single-decode-campaign")
+                .expect("the recovery reconstructs the session");
+        assert_eq!(recovered_director.levels()[4], LodLevel::Dormant);
+        let _ = recovered_spine;
+        // THE EQUALITY: the recovered crossing's own journal state —
+        // identities, envelopes, plans, sequences — is exactly the
+        // read-only scan's view; the unified path replayed and
+        // reconciled from precisely the evidence the scan reports.
+        let recovered_journal = recovered.pipeline.journal();
+        assert_eq!(
+            recovered_journal.transactions(),
+            scan.committed,
+            "the single decode's committed set equals the read-only scan's"
+        );
+        assert_eq!(
+            recovered_journal.cancellations(),
+            scan.cancellations,
+            "the single decode's cancellation set equals the read-only scan's"
+        );
+    }
+
+    #[test]
+    fn the_bound_recovery_fails_closed_on_committed_history_corruption() {
+        // (P3-L4) The single-decode bound arm's committed-history
+        // corruption mapping: a MATCHING bound header over a
+        // corrupted committed interior (a capture frame's envelope
+        // bytes damaged in place — the first transaction's own commit
+        // then fails its count/digest checks) must fail the recovery
+        // with the SAME InstallIncompatible detail the old
+        // scan-first shape produced — the read-only scan refuses the
+        // identical bytes with CorruptCommitted, which the old
+        // crossing mapped to "journal-root/active-corrupt" — never a
+        // pipeline error from the open, and the damaged evidence
+        // stands untouched (no repair, no truncation).
+        let near = near_region_4();
+        let far = far_from_everything();
+        let (mut spine, mut director) = scenario_pair(150, &near);
+        let dir = TestDir::new("corrupt-committed");
+        let journal_root = dir.journal();
+        let mut crossing = SessionCrossing::open_bound_bootstrap(
+            &crate::store::StoreLocation::Directory(dir.store()),
+            &journal_root,
+            "single-decode-corrupt-campaign",
+        )
+        .expect("the bootstrap completes");
+        crossing.publish_snapshot(&spine, &director).unwrap();
+        durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+        assert_eq!(director.levels()[4], LodLevel::Dormant);
+        drop(crossing);
+        // Corrupt the committed interior: a byte deep inside the
+        // first capture frame's record (past the bound header and the
+        // frame's length prefix, inside the envelope payload).
+        let intact = std::fs::read(&journal_root).unwrap();
+        let founding = {
+            let mut medium = engine_persist::local::LocalFileMedium::open(dir.store()).unwrap();
+            engine_persist::reclaim::founding_identity_medium(&mut medium).unwrap()
+        };
+        let root_id = engine_persist::reclaim::journal_root_id(
+            &founding,
+            &engine_persist::reclaim::JournalRootBinding::normalize_location(&journal_root),
+        );
+        let header_len = engine_persist::journal::bound_header_bytes(&founding, &root_id).len();
+        let damage_at = header_len + 8 + 48;
+        assert!(
+            damage_at + 1 < intact.len(),
+            "the journal carries committed frames past the damage point"
+        );
+        let mut damaged = intact.clone();
+        damaged[damage_at] ^= 0xff;
+        std::fs::write(&journal_root, &damaged).unwrap();
+        // The HEAD-equivalence premise, verified on the real bytes:
+        // the read-only scan (the old first decode) refuses the
+        // damaged journal with committed-history corruption.
+        match engine_persist::journal::scan_bound_file(&journal_root, &founding, &root_id) {
+            Err(engine_persist::JournalError::CorruptCommitted { .. }) => {}
+            other => panic!("the read-only scan refuses the damaged history: {other:?}"),
+        }
+        // THE SINGLE-DECODE RECOVERY: the same refusal, the same
+        // InstallIncompatible detail the old scan-first mapping
+        // produced (the prefix pre-check passes — the header is
+        // intact — so the open's CorruptCommitted must be remapped,
+        // never surfaced as a pipeline error).
+        let error = match SessionCrossing::recover(
+            &dir.store(),
+            &journal_root,
+            "single-decode-corrupt-campaign",
+        ) {
+            Err(error) => error,
+            Ok(_recovered) => panic!("the corrupted committed history never recovers"),
+        };
+        assert!(
+            matches!(
+                &error,
+                TransitionError::InstallIncompatible { detail, .. }
+                    if *detail == "journal-root/active-corrupt"
+            ),
+            "the committed-history corruption keeps the scan-first refusal: {error:?}"
+        );
+        // The damaged evidence stands untouched.
+        assert_eq!(std::fs::read(&journal_root).unwrap(), damaged);
     }
 }

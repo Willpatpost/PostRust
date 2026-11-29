@@ -5,19 +5,26 @@
 
 use std::time::{Duration, Instant};
 
-use engine_core::{LodLevel, REGION_COUNT};
+// A05 (P2 L8): the region count is the demo's authored workload
+// value, not an engine-wide constant.
+use crate::npc::REGION_COUNT;
+use engine_core::LodLevel;
 use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, RenderStats,
-    Renderer, ValidationPreference,
+    DemoScenePreference, DepthFormatPreference, RenderConfig, RenderStats, Renderer,
 };
+// E10: the option fields carry the always-compiled preference mirror
+// (crate::presentation_options — same variants, same parse map, same
+// Debug formatting); the renderer's own enums are only touched at
+// RenderConfig construction and the Immediate-mode comparison below.
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
 use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig};
 
 use crate::frame_timing::FrameTiming;
 use crate::math;
 use crate::npc::NpcConfig;
-use crate::region::{RegionConfig, stage4_state_fingerprint_hex};
+use crate::region::{RegionConfig, stage4_config_fingerprint_hex};
 use crate::region_render::{build_region_scene_into, camera_presence, levels_compact};
-use crate::sim::{SimConfig, SimDriver};
+use crate::sim::{HistoryRequirement, SimConfig, SimDriver};
 
 /// Demo options; CLI parsing lives in the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,11 +264,15 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
     // The explicit opt-in (P3): this IS the rendering demonstration —
     // the Stage-2 scene it presents is its subject, not an imposition.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: options.replace_pipelines,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,
+        // P5 R1 (A11): the arena budgets stay at their DEFAULTS here —
+        // ..Default::default() fills today's constants (the demos'
+        // populations never approach the caps).
+        ..Default::default()
     };
     let mut renderer =
         Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
@@ -276,6 +287,18 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
         sim_config.budget = budget;
     }
     sim_config.near_reserve = options.sim_near_reserve;
+    // SIM-03 (the project-review simulation audit): the live world
+    // CHOOSES bounded history at composition — this session owns the
+    // driver for the window's whole lifetime, and (after the exit
+    // summary's port to the compact-aware domains below) nothing in
+    // the composition reads a verbatim execution record: the
+    // per-frame overlay reads only the O(1) authority indexes, and
+    // the summary reads the compacted domains. The policy derives
+    // from the FINAL budget (after the override above). Full-history
+    // capture stays available for short reference runs through
+    // `SimConfig`'s default (`HistoryRequirement::Full`) — the
+    // digest-pinned `--sim` reports among them.
+    sim_config.history = HistoryRequirement::live_world(sim_config.budget);
     // Stage 4 graphical integration: with `--regions` the campaign runs
     // under the RegionDirector and the CAMERA is the live presence
     // source (frame-sampled external input — no cross-cadence
@@ -353,9 +376,10 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
     // identical to the allocating form, proven by test).
     let mut region_scratch: Vec<engine_renderer::scene::SceneVertex> = Vec::new();
 
+    let mut snapshot = InputSnapshot::default();
     loop {
         let frame_start = Instant::now();
-        let snapshot = app.frame();
+        app.frame_into(&mut snapshot);
         if snapshot.quit_requested || snapshot.keys_pressed.contains(&Keycode::Escape) {
             break;
         }
@@ -365,15 +389,17 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
         // Frame-boundary timing (corrective finding A): the simulation
         // accrues the FULL raw interval — rendering stalls and minimized
         // periods included, never silently discarded; camera movement is
-        // capped against post-stall view jumps. `rendering` is false
-        // while the window is minimized, but the campaign clock keeps
-        // advancing while the application runs.
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        // capped against post-stall view jumps. `rendering` follows the
+        // window's PERSISTENT minimized state (E2: the state, not the
+        // per-poll edge — one minimize then empty polls stays suspended
+        // until a restore), but the campaign clock keeps advancing while
+        // the application runs.
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
         // Full frame interval — includes the previous iteration's
         // pacing sleep; distinct from the CPU work measurement below.
         frame_intervals.record(split.sim_advance);
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             // Rendering is unavailable, but the application is still
             // running: the campaign clock advances by the full interval
             // — no silent pause policy (corrective finding A). Poll
@@ -507,6 +533,9 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
                     diagnostics.reconstructed_activities,
                     diagnostics.captured_deltas,
                     diagnostics.reapplied_deltas,
+                    // E12: both reads share the activation window's ONE
+                    // cached sorted copy — one sort per new sample, not
+                    // a clone+sort per read (identical statistics).
                     director.activation_latency_percentile(0.50),
                     director.activation_latency_percentile(0.95),
                 ));
@@ -695,12 +724,34 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
             .map(|tick| tick.as_u64().to_string())
             .unwrap_or_else(|| "none".into())
     );
-    println!(
-        "npc activity steps {} · fingerprints engine-lanes {} · state-lanes {}",
-        spine.world().total_steps(),
-        spine.lane_fingerprint_hex(),
-        spine.lane_state_fingerprint_hex()
-    );
+    // SIM-03: the exit summary's history fingerprints are
+    // REPRESENTATION-AWARE — the existing lane domains on a `Full`
+    // spine (byte-identical to the pre-port summary; a short run
+    // under the policy's threshold stays here), and the existing
+    // compact-aware domains once the live world's bounded policy has
+    // compacted (the full-history APIs would surface the compaction
+    // loudly — the fail-visible contract — so the summary follows
+    // the representation it actually has, labeled).
+    match spine.history_kind() {
+        engine_core::HistoryKind::Full => println!(
+            "npc activity steps {} · history full · fingerprints engine-lanes {} · state-lanes {}",
+            spine.world().total_steps(),
+            spine.lane_fingerprint_hex(),
+            spine.lane_state_fingerprint_hex()
+        ),
+        engine_core::HistoryKind::Compacted {
+            summarized_records,
+            retained_records,
+            ..
+        } => println!(
+            "npc activity steps {} · history compacted (summarized {} · retained {}) · fingerprints spine-compacted {} · state-compacted {}",
+            spine.world().total_steps(),
+            summarized_records,
+            retained_records,
+            spine.compacted_fingerprint_hex(),
+            spine.compacted_state_fingerprint_hex()
+        ),
+    }
     if let Some(director) = sim.director() {
         let diagnostics = director.diagnostics();
         println!("--- regions ---");
@@ -735,9 +786,16 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
                     + spine.held_count() as u64
         );
         println!(
-            "  fingerprints: stage4 {} · held {}",
-            stage4_state_fingerprint_hex(spine, director),
-            spine.held_fingerprint_hex()
+            "  fingerprints: stage4 {} · held {} · cfg {}",
+            // SIM-03: the stage4 comparison is representation-aware —
+            // the authoritative domain on `Full` (byte-identical to
+            // the pre-port summary), the versioned compacted
+            // equivalent on a compacted spine.
+            crate::sim::stage4_state_fingerprint_history_aware_hex(spine, director),
+            spine.held_fingerprint_hex(),
+            // SIM-05: the behavioral-configuration digest — the
+            // authoritative Stage 4 comparison is state PLUS behavior.
+            stage4_config_fingerprint_hex(spine, director)
         );
     }
     for message in &stats.recent_validation {

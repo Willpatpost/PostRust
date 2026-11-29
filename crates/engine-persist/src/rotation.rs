@@ -108,6 +108,21 @@ pub struct JournalRotation {
     /// is never a durably completed transition — the driver fails
     /// closed until the durability is re-established.
     pub pointer_durability: PointerDurability,
+    /// (CA-17 stage 2, D-EE-11 item 3; P5) The rotation-authored
+    /// confirmed ledger this rotation published OR REUSED: the cold
+    /// boundary in effect after the rotation, the directory's
+    /// identity, the cumulative covered count, and the resident
+    /// entries the post-flip sweep evicted (now cold-covered). The
+    /// mechanism's own construction sites populate it; the report
+    /// predates the field, so legacy-shaped fixtures construct
+    /// `None`. **(P5) The idempotent publication:** a rotation whose
+    /// delta is empty REUSES the installed boundary's publication
+    /// (the interrupted-authorship retry and the
+    /// no-new-confirmations later rotation — the same logical cut
+    /// reuses the same published result), and a rotation with no
+    /// confirmed history over an unbounded store publishes nothing
+    /// (`None` — the no-ledger compatibility shape).
+    pub confirmed_ledger: Option<ConfirmedLedgerPublication>,
 }
 
 /// Resolves the campaign's active journal: the pointer file beside
@@ -395,6 +410,18 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
     pipeline: &mut crate::pipeline::CommitPipeline<M>,
     root: &Path,
 ) -> Result<JournalRotation, SessionRotationError> {
+    // (CA-17 stage 2, D-EE-11 item 3) THE PRE-RESTAGE: the
+    // classification below consults `is_confirmed` over the ACTIVE
+    // JOURNAL's identities — under a cold boundary, a retained
+    // transaction whose confirming revision lies below it must be
+    // resident FIRST (restaged from the rotation-authored ledger,
+    // strictly point-verified), or the classification would
+    // conservatively retain settled transactions forever. Bounded
+    // by the active journal's tracked set; the membership sketch
+    // makes the never-confirmed majority one hash check each.
+    pipeline
+        .restage_active_journal()
+        .map_err(ledger_authorship_error)?;
     // (F4-R1/R11-B) THE BOUND-IDENTITY PROBE — in-crate, through the
     // pipeline's own medium (never caller-supplied).
     let bound_identities = {
@@ -502,6 +529,54 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
         .filter(|cancellation| retained_ids.contains(&cancellation.target))
         .cloned()
         .collect();
+    // (CA-17 stage 2, D-EE-11 item 3; P5) THE ROTATION-AUTHORED
+    // CONFIRMED LEDGER — BEFORE the pointer flip: an authorship
+    // failure leaves nothing flipped (the rotation refuses cleanly);
+    // a death between the authorship and the flip leaves the ledger
+    // on the chain with the journal un-flipped — the next open
+    // bounds its walk at the ledger and restages the journal's
+    // identities from it, and the RETRIED rotation observes the same
+    // logical cut (an empty delta over the installed boundary) and
+    // REUSES the installed publication (P5's idempotent
+    // publication: deterministic content by cut — the tick derived
+    // from the chain head, never the wall clock — and write-once
+    // semantics; the differential battery pins both laws, and the
+    // kill/resume twins converge). The ledger names what publication
+    // wrote for this generation's confirmations: the resident map's
+    // above-boundary entries (the restage-origin rows are excluded —
+    // already covered below), the cumulative membership sketch
+    // unioned from the previous generation's directory, and the
+    // founding snapshot. A rotation with an EMPTY delta publishes
+    // NOTHING new: over an installed boundary it reuses the
+    // installed publication (the interrupted-authorship retry and
+    // the no-new-confirmations later rotation alike); over an
+    // unbounded store (no confirmed history at all) it authors no
+    // ledger — the no-ledger compatibility shape. The eviction
+    // sweep runs AFTER the flip (below): the cold store must cover
+    // everything before anything leaves the resident set.
+    let ledger_founding = pipeline
+        .founding_snapshot()
+        .ok_or(SessionRotationError::Medium(
+            crate::medium::MediumError::Chain {
+                rule: "confirmed-ledger/unfounded",
+            },
+        ))?;
+    let ledger_delta = pipeline.ledger_delta();
+    // (P5) The authorship's cold-boundary input, captured before the
+    // mutable medium borrow (the installed boundary the publication
+    // chains onto — or reuses, under the empty-delta retry).
+    let ledger_cold = pipeline.cold_ledger().cloned();
+    let authored = crate::residency::author_confirmed_ledger(
+        pipeline.medium_mut(),
+        &ledger_delta,
+        ledger_cold.as_ref(),
+        (
+            ledger_founding.0,
+            ledger_founding.1,
+            ledger_founding.2.as_str(),
+        ),
+    )
+    .map_err(ledger_authorship_error)?;
     let mut rotation = rotate_journal_with(
         root,
         &retained,
@@ -513,12 +588,89 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
     // report fields — the mechanism cannot classify).
     rotation.retired_canceled = retired_canceled;
     rotation.retired_subsumed = retired_subsumed;
+    // (CA-17 stage 2) THE POST-FLIP PIN RESEED — the authority's
+    // tracked-key map rebuilt from the RETAINED transactions (exactly
+    // the seeding the crossing's own post-flip reopen performs;
+    // idempotent with it — P4's landed JournalFrontier handles make
+    // the SAME agreement on the journal side: the frontier's own
+    // membership is the scan oracle's, and the reseed's tracked keys
+    // are the frontier's per-generation view re-derived; the two
+    // surfaces never disagree because both derive from the retained
+    // transactions alone). The retired transactions' identities leave
+    // the unresolved-obligation pin set HERE, so the eviction sweep
+    // below is real: the hot cache is keyed by unresolved
+    // obligations from here on — NOT the lifetime consequence count.
+    pipeline.reseed_retained(&retained);
+    // (CA-17 stage 2) THE ABSORPTION AND THE EVICTION SWEEP: the
+    // pipeline's walk absorbs the freshly authored ledger revision
+    // (the cold boundary advances to it — the founding-consistency
+    // check runs inside the walk), and every resident entry no
+    // unresolved obligation pins leaves the map (the cold store now
+    // covers it: the sketch proves absence exactly, the exact lookup
+    // restages on demand, strictly point-verified). The hot cache is
+    // keyed by unresolved obligations from here on — NOT the
+    // lifetime consequence count.
+    pipeline
+        .walk_chain_for_rotation()
+        .map_err(ledger_authorship_error)?;
+    // The absorption check: when a publication (or a reuse) named a
+    // boundary, the walk's cold boundary must BE that revision (the
+    // single-writer discipline makes a divergence unrepresentable;
+    // the check is the fail-closed backstop, never a guess). With no
+    // publication (the empty delta over an unbounded store) there is
+    // no boundary to absorb — the walk ran for its damage checks and
+    // the store keeps the no-ledger shape.
+    if let Some(authored) = &authored {
+        let absorbed = pipeline
+            .cold_ledger()
+            .expect("the walk just absorbed the authored ledger");
+        if absorbed.boundary != authored.revision
+            || absorbed.directory_hash != authored.directory_hash
+        {
+            return Err(SessionRotationError::Medium(
+                crate::medium::MediumError::Chain {
+                    rule: "confirmed-ledger/absorption-mismatch",
+                },
+            ));
+        }
+    }
+    let evicted = pipeline.evict_ledger_covered();
+    // The post-sweep promotion: the retained identities' confirmed
+    // phases restored from the resident view (their entries stayed —
+    // pinned by the reseeded obligations).
+    pipeline.promote_tracked();
+    rotation.confirmed_ledger = authored.map(|authored| ConfirmedLedgerPublication {
+        revision: authored.revision,
+        directory: authored.directory_hash,
+        cumulative: authored.directory.cumulative,
+        evicted_resident: evicted,
+    });
     Ok(rotation)
+}
+
+/// (CA-17 stage 2, D-EE-11 item 3) The rotation-authored confirmed
+/// ledger's publication report — what the rotation's ledger named
+/// and what left the resident set (the observability surface; the
+/// cold store's own state lives in the pipeline's retention stats).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedLedgerPublication {
+    /// The ledger revision the rotation appended (the new cold
+    /// boundary).
+    pub revision: crate::hash::Hash,
+    /// The directory object's identity (the cold lookups' root).
+    pub directory: crate::hash::Hash,
+    /// The cumulative identities the directory chain covers (the
+    /// sketch's load factor).
+    pub cumulative: u64,
+    /// The resident entries the sweep evicted (now cold-covered).
+    pub evicted_resident: u64,
 }
 
 /// (F4-R11-B) The session-bound rotation's typed error: the binding
 /// probe's medium failures, the authenticated anchor's typed
-/// failures, and the mechanism's journal failures, never conflated.
+/// failures, the mechanism's journal failures, and (CA-17 stage 2)
+/// the confirmed-ledger authorship and restage failures — never
+/// conflated.
 #[derive(Debug)]
 pub enum SessionRotationError {
     Medium(crate::medium::MediumError),
@@ -535,6 +687,27 @@ impl From<crate::medium::MediumError> for SessionRotationError {
 impl From<JournalError> for SessionRotationError {
     fn from(error: JournalError) -> Self {
         SessionRotationError::Journal(error)
+    }
+}
+
+/// (CA-17 stage 2) The pre-restage and ledger-authorship failures'
+/// mapping into the accepted error surface: the pipeline error's
+/// medium and journal arms pass through typed (the provider's own
+/// failure classes); every other arm (the authorship's construction
+/// refusals, the restage's strict point-verification refusal —
+/// [`crate::pipeline::PipelineError::ColdEvidenceMismatch`] included)
+/// maps to the chain-rule medium refusal naming the authorship.
+/// Nothing was flipped (the authorship precedes the flip by
+/// construction), and the resident set is untouched; the typed
+/// detail remains observable through the crate-internal authorship
+/// path the batteries drive directly.
+fn ledger_authorship_error(error: crate::pipeline::PipelineError) -> SessionRotationError {
+    match error {
+        crate::pipeline::PipelineError::Medium(error) => SessionRotationError::Medium(error),
+        crate::pipeline::PipelineError::Journal(error) => SessionRotationError::Journal(error),
+        _ => SessionRotationError::Medium(crate::medium::MediumError::Chain {
+            rule: "confirmed-ledger/authorship",
+        }),
     }
 }
 
@@ -737,6 +910,9 @@ pub(crate) fn rotate_journal_with(
         retired_subsumed: Vec::new(),
         retained_cancellations: retained_cancellations.len() as u64,
         pointer_durability,
+        // The ledger publication is DRIVER-populated (the mechanism
+        // authors nothing) — see the field docs.
+        confirmed_ledger: None,
     })
 }
 

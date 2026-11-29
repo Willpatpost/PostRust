@@ -2,10 +2,15 @@ name: engine-ci
 
 on:
   push:
-    # CI-trigger hygiene after the 6-D and flake-corrective merges:
-    # both feature branches are merged and deleted — the push filter
-    # carries only living branches.
-    branches: [main, stage5, macos-port]
+    # CI-trigger hygiene (the 2026-11-29 reconciliation, owner-directed):
+    # stage5 (the old sprint) and macos-port (simultaneous development,
+    # no pushed branch) removed as dead entries — origin carries only
+    # main and the integration branch; the integration branch is NOW IN
+    # the filter so its landings auto-verify cross-platform (the campaign
+    # discovered ~25 integrations had run with no CI because this filter
+    # never included it — the exact-head dispatch pattern remains for
+    # chosen verification points).
+    branches: [main, refactor/engineering-excellence]
     paths:
       - "crates/**"
       - "build/**"
@@ -14,6 +19,11 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
+      # E1 (project review): the gate scripts this workflow executes
+      # (ci-count-gate-selftest.sh, ci-docs-gate.sh) — before this
+      # entry a script-only change matched no path, so the workflow
+      # that is supposed to check it never ran.
+      - "scripts/**"
   pull_request:
     paths:
       - "crates/**"
@@ -23,15 +33,26 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
+      - "scripts/**"
       # The status index is load-bearing evidence (capabilities,
       # counts, pins): the branch protection's required checks
       # demand a green run on every PR, and a docs-only settlement
       # otherwise never triggers one — the R2-audit-era
       # reconciliation PRs (post-protection) were unmergeable
-      # without this. The push filter above stays untouched
+      # without this. E1: the watched file is the LIVING index
+      # (docs/engineering-excellence/README.md) — the old
+      # docs/CURRENT-STATUS.md was swept 2026-11-28 (commit 9012f4a)
+      # and watching a removed path never fires; the maintained
+      # entry documents join it because the docs gate below
+      # validates them, so their PRs need the required check too.
+      # The push filter above deliberately carries no docs paths
       # (post-merge re-runs for docs-only merges stay skipped; the
-      # PR run already validated the tree).
-      - "docs/CURRENT-STATUS.md"
+      # PR run already validated the tree) — it gains only the gate
+      # scripts, which change executable CI behavior.
+      - "docs/engineering-excellence/README.md"
+      - "README.md"
+      - "docs/README.md"
+      - "docs/PLAYER-INPUT.md"
   workflow_dispatch:
 
 jobs:
@@ -66,6 +87,32 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # T01 (2026-11-28): the count-gate control-plane regression
+      # fixture — deterministic, cargo-free (bash/awk/grep only), runs
+      # in seconds. Guards the exact defect class repaired at the
+      # same date: the heavy shard's echo printed 74 while its gate
+      # enforced 64 against an actual of 72 (three literals for one
+      # quantity, drifting independently). The script exercises the
+      # gate parse/assert semantics on synthetic logs AND verifies
+      # this workflow's shard echoes and assertions derive from the
+      # same centralized expectation variables.
+      - name: CI count-gate self-test (the T01 control-plane fixture)
+        shell: bash
+        run: bash scripts/ci-count-gate-selftest.sh
+      # E1 (project review, 2026-11-29): the docs gate — every local
+      # Markdown link in the maintained entry documents resolves, and
+      # the README's crate list covers exactly the cargo-metadata
+      # workspace members. Runs before Build (cargo metadata parses
+      # manifests without compiling); deliberately scoped to the four
+      # entry documents so the program's archival evidence records
+      # (audits, registers, decision ledgers referencing the swept
+      # pre-2026-11-28 paths) keep their historical meaning. The
+      # macOS job mirrors CPU gates only — this gate is
+      # OS-independent (text + metadata), so the matrix job's two
+      # runners cover it.
+      - name: Docs gate (E1 entry-document links + README crate inventory)
+        shell: bash
+        run: bash scripts/ci-docs-gate.sh
       - name: Build
         run: cargo build --workspace
       # R16 (the K2-C1 final-review activation-isolation check): the
@@ -596,15 +643,430 @@ jobs:
           # MEASURED locally — engine-shell lib 17 passed, zero
           # failures; Linux the platform-uniform inference, to be
           # confirmed by this candidate's run).
-          expected=1419
-          if [ "$(uname -s)" != "Linux" ]; then expected=1368; fi
+          # ENGINEERING EXCELLENCE P1-B09 (2026-11-26, the
+          # refactor/engineering-excellence branch): the
+          # platform-surface literal corrective adds 1
+          # platform-uniform engine-renderer lib test (the macOS
+          # windowed metal list never gets the headless fallback —
+          # pure string/vec logic, no cfg gates): 1419 + 1 =
+          # 1420 Linux / 1368 + 1 = 1369 Windows (Windows main
+          # MEASURED locally on the integrated tree 3439633 with
+          # this step's own awk — 1369/2/33, zero failures; Linux
+          # the platform-uniform inference, to be confirmed by the
+          # candidate's own run).
+          # ENGINEERING EXCELLENCE P1-A21 (2026-11-26, the
+          # refactor/engineering-excellence branch): the bounded
+          # diagnostic retention adds 3 platform-uniform
+          # engine-core lib tests (the half-drain eviction with
+          # the dropped counter surviving clear, the capacity-one
+          # max(1) eviction guard, off staying empty): 1420 + 3 =
+          # 1423 Linux / 1369 + 3 = 1372 Windows (Windows main
+          # MEASURED locally on the integrated tree a213563 with
+          # this step's own awk — 1372/2/33, exit 0, zero
+          # failures; Linux the platform-uniform inference, to be
+          # confirmed by the candidate's run).
+          # ENGINEERING EXCELLENCE P1-B05 (2026-11-26, the
+          # refactor/engineering-excellence branch): the particle
+          # domain contract adds 3 platform-uniform engine-core
+          # lib tests (the combined-Y parts-finite refusal, the
+          # velocity-gate life-under-one refusal with the
+          # corrected witness, the kill-plane totality guard):
+          # 1423 + 3 = 1426 Linux / 1372 + 3 = 1375 Windows
+          # (Windows main MEASURED locally on the integrated tree
+          # bceb3fa with this step's own awk — 1375/2/33, exit 0
+          # on the documented-flake rerun: the first run's one
+          # failure was local::exclusion_tests::
+          # the_v2_f4_direct_first_binding_requires_the_fresh_
+          # bootstrap_shape, an engine-persist test the B05 diff
+          # does not touch, green in every prior run of the same
+          # code and green on the single protocol rerun — a
+          # one-time parallel-test race in the fresh-bootstrap
+          # check, occurrence and diff-relevance analysis
+          # recorded — IA-08 CORRECTION 2026-11-27: the
+          # race is a HYPOTHESIS, not a verified cause;
+          # the raw logs establish only the bootstrap
+          # refusal and the successful rerun; Linux the
+          # platform-uniform inference, to
+          # be confirmed by the candidate's run).
+          # ENGINEERING EXCELLENCE P3-L2 (2026-11-26, the
+          # refactor/engineering-excellence branch): the reclaim
+          # dedupe corrective adds 1 platform-uniform
+          # engine-persist lib test (closure_entries_are_all_
+          # collected — the manifest-closure collection
+          # discriminating test, proven to fail on the inverted
+          # form): 1426 + 1 = 1427 Linux / 1375 + 1 = 1376
+          # Windows (Windows main MEASURED locally on the
+          # integrated tree with this step's own awk —
+          # 1376/2/33, exit 0, zero failures; Linux the
+          # platform-uniform inference, to be confirmed by the
+          # candidate's run).
+          # ENGINEERING EXCELLENCE P2-L1 (2026-11-26, the
+          # refactor/engineering-excellence branch): the interaction
+          # tie conformance fix adds 2 platform-uniform
+          # engine-core lib tests (zero_distance_ties_break_by_
+          # lowest_id — the discriminating case; zero_distance_
+          # ties_with_clamped_surface_by_lowest_id): 1427 + 2 =
+          # 1429 Linux / 1376 + 2 = 1378 Windows (Windows main
+          # MEASURED locally on the integrated tree with this
+          # step's own awk — 1378/2/33, exit 0, zero failures;
+          # Linux the platform-uniform inference, to be
+          # confirmed by the candidate's run).
+          # ENGINEERING EXCELLENCE P4-S1 (2026-11-27, the
+          # refactor/engineering-excellence branch): the submission
+          # contract adds 1 platform-uniform engine-renderer lib
+          # test (the framesubmission-to-render_corner parameter
+          # equivalence pin, both the all-off plain frame and the
+          # sticky-on sky+post+wet frame): 1429 + 1 = 1430 Linux /
+          # 1378 + 1 = 1379 Windows (Windows main MEASURED
+          # locally on the integrated tree with this step's own
+          # awk — 1379/2/33, exit 0, zero failures; Linux the
+          # platform-uniform inference, to be confirmed by the
+          # candidate's run).
+          # ENGINEERING EXCELLENCE P3-L3 (2026-11-27, the
+          # refactor/engineering-excellence branch): the pipeline
+          # clone reduction adds 1 platform-uniform
+          # engine-persist lib test (readback_failure_retains_
+          # the_single_pending_copy over the readback-losing-
+          # medium seam): 1430 + 1 = 1431 Linux / 1379 + 1 =
+          # 1380 Windows (Windows main MEASURED locally on the
+          # integrated tree with this step's own awk —
+          # 1380/2/33, exit 0, zero failures; Linux the
+          # platform-uniform inference, to be confirmed by the
+          # candidate's run).
+          # ENGINEERING EXCELLENCE P2-L2 (2026-11-27, the
+          # refactor/engineering-excellence branch): the spine
+          # bulk-partition adds 3 platform-uniform engine-core
+          # lib tests (the layout-independence pin, the
+          # partition equivalence, and the empty and
+          # single-entry lane shapes — IA-08 correction
+          # 2026-11-27: the third test exercises lane
+          # shapes, not allocations; the allocation
+          # observations were separate):
+          # 1431 + 3 = 1434 Linux / 1380 + 3 = 1383 Windows
+          # (Windows main MEASURED locally on the integrated
+          # tree with this step's own awk — 1383/2/33, exit 0,
+          # zero failures; Linux the platform-uniform
+          # inference, to be confirmed by the candidate's
+          # run).
+          # ENGINEERING EXCELLENCE IA-03+04 FIX (2026-11-27,
+          # the refactor/engineering-excellence branch):
+          # the particle finite-survivor checked update
+          # adds 2 platform-uniform engine-core lib tests
+          # (the five-tick infinite-survivor witness, the
+          # already-below spawn impact totality — both
+          # the independent audit's exact fixtures,
+          # verified red on the old code and green on
+          # the fix): 1434 + 2 = 1436 Linux / 1383 + 2 =
+          # 1385 Windows (Windows main MEASURED locally
+          # on the integrated tree with this step's own
+          # awk — 1385/2/33, exit 0, zero failures;
+          # Linux the platform-uniform inference, to be
+          # confirmed by the candidate's run).
+          # ENGINEERING EXCELLENCE IA-02 FIX (2026-11-27,
+          # the refactor/engineering-excellence branch):
+          # the canonical predicate visitation fix adds 2
+          # platform-uniform engine-core lib tests (the
+          # suspension and reclassification canonical-order
+          # witnesses on live AND save-restored spines —
+          # the audit's decisive divergence fixtures,
+          # verified red on the old code and green on the
+          # fix): 1436 + 2 = 1438 Linux / 1385 + 2 = 1387
+          # Windows (Windows main MEASURED locally on the
+          # integrated tree with this step's own awk —
+          # 1387/2/33, exit 0, zero failures; Linux the
+          # platform-uniform inference, to be confirmed by
+          # the candidate's run).
+          # ENGINEERING EXCELLENCE IA-06 FIX (2026-11-27,
+          # the refactor/engineering-excellence branch):
+          # the spine reconstruction validation adds 4
+          # platform-uniform engine-core lib tests (the
+          # typed-refusal witness asserting SurvivingIdentity
+          # pre-mutation with a clean save restore, the
+          # repeated-replacement refusal, the loud-surface
+          # should_panic, the valid-replacement install):
+          # 1438 + 4 = 1442 Linux / 1387 + 4 = 1391 Windows
+          # (Windows main MEASURED locally on the integrated
+          # tree with this step's own awk — 1391/2/33,
+          # exit 0, zero failures; the crossing battery
+          # 31/31 at integration; Linux the platform-uniform
+          # inference, to be confirmed by the candidate's
+          # run).
+          # T19+T04 pin batch (2026-11-28): 1629 -> 1633 Linux /
+          # 1578 -> 1582 Windows — the +4 the T04 admission tests
+          # (config net +2, uploads +2) joining the main shard;
+          # MEASURED by confirming run 46129831117 (ubuntu 1633,
+          # windows the platform-uniform +4). The first correction
+          # commit a03f6fb claimed this edit but only applied the
+          # result-lines and renderer-release literals — the passed
+          # gate caught the omission (the system working as
+          # designed); recorded honestly here.
+          # P2 batch (2026-11-29, review-p2 merged a7657e5): +12
+          # engine-persist lib tests (the PERSIST-04/06/07 migrate
+          # battery, platform-uniform) + 2 Linux-only residency-witness
+          # tests (tests/p2_migration_residency.rs, cfg sqlite+linux)
+          # and +1 result line (the new binary — empty off Linux, its
+          # result line platform-uniform). Linux 1726/2/39 MEASURED on
+          # the merged tree with this step's own awk; Windows 1673 =
+          # 1661 + the same 12 platform-uniform lib tests (the
+          # residency pair executes only on Linux) — inference, to be
+          # confirmed by this candidate's CI run; a mismatch is
+          # corrected from actuals, never by weakening a test.
+          # S3 (project-review campaign, 2026-11-29): the E7 trace-
+          # policy carry adds 1 platform-uniform engine-core lib test
+          # (the session-policy read-back seam the reset inherits).
+          # MEASURED on the merged tree 403390b (Linux, --locked
+          # --offline, this step's own awk, exit 0, zero failures,
+          # the raw log archived in the campaign logs dir):
+          # 1726 -> 1727 passed, ignored 2 and result lines 39
+          # unchanged. Windows 1674 = the same +1 platform-uniform —
+          # inference, to be confirmed by this candidate's CI run; a
+          # mismatch is corrected from actuals, never by weakening a
+          # test.
+          # X3 (project-review campaign, 2026-11-29): the E2+E6
+          # shell battery — MEASURED on the merged tree 7e89def
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 1727 -> 1734 passed and 39 -> 40 result lines
+          # (+2 engine-shell lib tests for the persistent window
+          # state, the NEW window_state binary's 5 tests + its result
+          # line), ignored 2 unchanged. Windows 1681 = 1674 + the
+          # same +7 platform-uniform — inference, to be confirmed by
+          # this candidate's CI run.
+          # AUDIT-5 corrective (project-review campaign, 2026-11-29):
+          # G3's +17 engine-renderer lib tests ALSO run in this shard
+          # (the main command is --workspace --exclude engine-slice,
+          # which INCLUDES engine-renderer — the renderer's tests move
+          # BOTH this shard and renderer-release; G2's own comment
+          # records the precedent). f207baf moved only renderer-release
+          # — the shard-enumeration miss (AUDIT-4's "check every
+          # literal" applied without per-crate shard enumeration).
+          # MEASURED on the merged tree f207baf (this step's own awk,
+          # exit 0, zero failures, the raw log archived): 1734 -> 1751
+          # Linux; non-Linux 1681 -> 1698 (the same +17
+          # platform-uniform, inference pending CI). ignored 2 and
+          # result lines 40 unchanged.
+          # G6 (project-review campaign, 2026-11-29): the R8
+          # animation-admission battery — MEASURED on the merged tree
+          # 54ecce7 (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1751 -> 1768 passed (the
+          # engine-animation lib's owned-asset battery + refusal and
+          # totality contracts, 21 -> 38), ignored 2 and result lines
+          # 40 unchanged (the lib result line already existed). The
+          # per-binary log diff proves this shard moved ONLY
+          # engine-animation (shard enumeration per the AUDIT-5
+          # lesson). non-Linux 1698 -> 1715 = the same +17
+          # platform-uniform (pure-arithmetic tests, no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run.
+          # P4 (project-review campaign, 2026-11-29): the PERSIST-03
+          # frontier battery — MEASURED on the merged tree f34bfaa
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 1768 -> 1772 Linux (+4 the engine-persist lib's
+          # frontier-segment witnesses: the shared-prefix stability,
+          # the committed-then-canceled membership, the
+          # file-disagreement reread, the ambiguous-window service),
+          # ignored 2 and result lines 40 unchanged (lib-internal, no
+          # new binaries). The per-binary log diff vs the G6-era main
+          # log proves this shard moved ONLY engine-persist (743 ->
+          # 747; shard enumeration per the AUDIT-5 lesson — the heavy
+          # shard carries P4's pp_b4_frontiers binary). non-Linux
+          # 1715 -> 1719 = the same +4 platform-uniform (pure
+          # SQLite/file-fixture arithmetic, no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run.
+          # G5 (project-review campaign, 2026-11-29): the R2 color
+          # and sampling contract battery — MEASURED on the merged
+          # tree 53216d8 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1772 -> 1786 passed and 40 -> 41
+          # result lines (the NEW color_contract binary: 14 tests, 0
+          # ignored — engine-renderer's integration battery, which
+          # the main shard's workspace command carries alongside the
+          # renderer-release shard per the AUDIT-5 shard-enumeration
+          # lesson; the per-binary log diff vs the P4-tree main log
+          # proves this shard moved ONLY the new binary). Ignored 2
+          # unchanged. non-Linux 1719 -> 1733 = the same +14
+          # platform-uniform (pure arithmetic) — inference, to be
+          # confirmed by this candidate's CI run.
+          # G4 (project-review campaign, 2026-11-29): the R4
+          # replaceable-scenes battery — MEASURED on the merged tree
+          # bcc27bf (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1786 -> 1809 passed and 41 -> 42
+          # result lines (the lib's 252 -> 264, the R4 generalized
+          # tier's +12 in-file battery, plus the NEW
+          # scene_replacement binary: 11 tests, 0 ignored — both
+          # engine-renderer surfaces this shard's workspace command
+          # carries alongside the renderer-release shard per the
+          # AUDIT-5 shard-enumeration lesson; the per-binary log
+          # diff vs the G5-tree main log proves this shard moved
+          # ONLY those two surfaces). Ignored 2 unchanged. non-Linux
+          # 1733 -> 1756 = the same +23 platform-uniform (pure
+          # source-reading and arithmetic witnesses — no cfg gates)
+          # — inference, to be confirmed by this candidate's CI run.
+          # S5 (project-review campaign, 2026-11-29): the SIM-04
+          # crossing-locality battery — MEASURED on the merged tree
+          # e878bf6 (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1809 -> 1819 passed and 42 -> 43
+          # result lines (the NEW spine_staged_class_operations
+          # binary: 9 tests + the engine-core lib's +1 SIM-04 census
+          # test, 448 -> 449 — engine-core lib tests are the main
+          # shard's per the AUDIT-5 shard-enumeration lesson; the
+          # per-binary log diff vs the G4-tree main log proves this
+          # shard moved ONLY those two surfaces). Ignored 2
+          # unchanged. non-Linux 1756 -> 1766 = the same +10
+          # platform-uniform (pure arithmetic witnesses — no cfg
+          # gates) — inference, to be confirmed by this candidate's
+          # CI run.
+          # G7 (project-review campaign, 2026-11-29): the R7 sparse
+          # submission battery — MEASURED on the merged tree 50c8fa3
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 1819 -> 1833 passed and 43 -> 44 result lines (the
+          # NEW population_sparse binary: 14 tests, 0 ignored; engine
+          # lib 449 and every other binary unmoved; the per-binary
+          # log diff vs the s5-tree main log proves the shard moved
+          # ONLY the new binary). Windows/non-Linux 1780 = the same
+          # +14 platform-uniform — inference, to be confirmed by this
+          # candidate's CI run.
+          # S6 (project-review campaign, 2026-11-29): the SIM-08
+          # coarse-oversized batteries — MEASURED on the merged tree
+          # 64f35c3 (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1833 -> 1840 passed (the engine-core
+          # lib's seven two-level-oversized witnesses: fanout,
+          # second-level structure, canonical order, K-slope — on
+          # both index sites; the per-binary log diff vs the g7-tree
+          # main log proves the shard moved ONLY the engine-core lib
+          # line 449 -> 456). Windows/non-Linux 1787 = the same +7
+          # platform-uniform (pure arithmetic witnesses, no cfg
+          # gates) — inference, to be confirmed by this candidate's
+          # CI run.
+          # G8 (project-review campaign, 2026-11-29): the R10
+          # resource-growth batteries — MEASURED on the final
+          # combined tree 11366d1 (Linux, --locked --offline, this
+          # step's own awk, exit 0, zero failures, raw log archived
+          # in the campaign logs dir): the engine-renderer lib's
+          # +10 (resource_growth model tests) and the NEW
+          # resource_growth_witness binary (11 tests, +1 result
+          # line). The per-binary log diff vs the s6-tree main log
+          # proves the shard moved ONLY those two surfaces (with
+          # S7's movement below in the same tree).
+          # S7 (project-review campaign, 2026-11-29): the E9
+          # interpolation battery — MEASURED on the same final tree
+          # 11366d1: the NEW engine-core integration binary
+          # player_interpolation (12 tests, +1 result line; the
+          # engine-core lib line UNCHANGED at 456/0/1). Together:
+          # 1840 -> 1873 passed, 44 -> 46 result lines, ignored 2
+          # unchanged. Windows/non-Linux 1820 = the same +33
+          # platform-uniform (pure CPU witnesses, no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run.
+          # G9 (project-review campaign, 2026-11-29): the R11
+          # indexed-geometry battery — MEASURED on the merged tree
+          # 4720f6f (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1873 -> 1901 passed (the
+          # engine-renderer lib's 274 -> 291: +10 scene_culling,
+          # +6 scene_description, +1 lit_mesh; plus the NEW
+          # indexed_culling_witness binary: 11 tests, +1 result
+          # line; the per-binary log diff vs the g8s7-tree main log
+          # proves the shard moved ONLY those two surfaces).
+          # Windows/non-Linux 1848 = the same +28 platform-uniform
+          # (pure CPU witnesses, no cfg gates) — inference, to be
+          # confirmed by this candidate's CI run.
+          # G1 (project-review campaign, 2026-11-29): the R1+R3
+          # capture-publication battery — MEASURED on the merged tree
+          # 136c8cc (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 1901 -> 1914 passed (the NEW
+          # capture_publication_witness binary: 13 tests, +1 result
+          # line; the per-binary log diff vs the g9-tree main log
+          # proves the shard moved ONLY that surface — the lib 291
+          # and every other binary unmoved).
+          # Windows/non-Linux 1861 = the same +13 platform-uniform
+          # (a pure CPU source-reading + decision-table witness, no
+          # cfg gates) — inference, to be confirmed by the exact-head
+          # CI run.
+          # P5 PERSIST-05 (project-review campaign, 2026-11-29, THE
+          # LAST FINDING): the idempotent-ledger-publication battery
+          # — MEASURED on the merged tree bca4c05 (Linux, --locked
+          # --offline, this step's own awk, exit 0, zero failures):
+          # 1914 -> 1935 passed (+21 in EXISTING binaries — the
+          # engine-persist lib's cold-differential + convergence
+          # arms and the witness additions inside the standing
+          # binaries; NO new result lines, ignored 2 unchanged).
+          # Windows/non-Linux 1882 = the same +21 platform-uniform
+          # (pure persist-side tests, no cfg gates) — inference, to
+          # be confirmed by this candidate's own push-triggered CI
+          # run (the 82b94b7 discipline).
+          expected=1935
+          if [ "$(uname -s)" != "Linux" ]; then expected=1882; fi
+          # G2 (project-review campaign, 2026-11-29): the R6 admission
+          # battery joins the shard — MEASURED on the merged tree 7d88941
+          # (Linux, --locked --offline, this step's own awk, exit 0):
+          # 1709 -> 1712 Linux (+3 the renderer lib transaction/slot
+          # witnesses), result lines 38 and ignored 2 unchanged (the new
+          # tests are lib-internal, no new binaries). Windows the
+          # platform-uniform +3 inference (1658 -> 1661), to be confirmed
+          # by the exact-head CI run.
+          # T01 (2026-11-28): the main-shard pins centralized the same
+          # way as the heavy shard's — the sibling defect here was the
+          # echo printing a stale 33 while the gate enforced 34 (green
+          # in run 46125284171 only because the actual IS 34; the
+          # printed expectation was wrong, the same duplicate-literal
+          # drift class).
+          expected_ignored=2
+          # X3 (project-review campaign, 2026-11-29): 39 -> 40 main
+          # result lines (the NEW window_state binary's line; MEASURED
+          # at 7e89def — all three literals checked against the awk
+          # actuals: passed 1734, ignored 2, results 40).
+          # G5 (project-review campaign, 2026-11-29): 40 -> 41 main
+          # result lines (the NEW color_contract binary's line;
+          # MEASURED at 53216d8 — all three literals checked against
+          # the awk actuals: passed 1786, ignored 2, results 41).
+          # G4 (project-review campaign, 2026-11-29): 41 -> 42 main
+          # result lines (the NEW scene_replacement binary's line;
+          # MEASURED at bcc27bf — all three literals checked against
+          # the awk actuals: passed 1809, ignored 2, results 42).
+          # S5 (project-review campaign, 2026-11-29): 42 -> 43 main
+          # result lines (the NEW spine_staged_class_operations
+          # binary's line; MEASURED at e878bf6 — all three literals
+          # checked against the awk actuals: passed 1819, ignored 2,
+          # results 43).
+          # G7 (project-review campaign, 2026-11-29): 43 -> 44 main
+          # result lines (the NEW population_sparse binary's line;
+          # MEASURED at 50c8fa3 — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 1833, ignored
+          # 2, results 44).
+          # S6 (project-review campaign, 2026-11-29): 44 unchanged
+          # (in-module engine-core lib tests only, no new binaries);
+          # MEASURED at 64f35c3 — ALL literals checked against the
+          # awk actuals: passed 1840, ignored 2, results 44.
+          # G8+S7 (project-review campaign, 2026-11-29): 44 -> 46
+          # main result lines (the NEW resource_growth_witness and
+          # player_interpolation binaries' lines); MEASURED at the
+          # final combined tree 11366d1 — ALL literals checked
+          # against the awk actuals: passed 1873, ignored 2,
+          # results 46.
+          # G9 (project-review campaign, 2026-11-29): 46 -> 47 main
+          # result lines (the NEW indexed_culling_witness binary's
+          # line); MEASURED at the merged tree 4720f6f — ALL
+          # literals checked against the awk actuals: passed 1901,
+          # ignored 2, results 47.
+          # G1 (project-review campaign, 2026-11-29): 47 -> 48 main
+          # result lines (the NEW capture_publication_witness
+          # binary's line); MEASURED at the merged tree 136c8cc —
+          # ALL literals checked against the awk actuals: passed
+          # 1914, ignored 2, results 48.
+          expected_results=48
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
           results=$(grep -c 'test result:' tests-main.log || true)
-          echo "main shard: $passed passed, $ignored ignored, $results test-result lines (expected $expected / 2 / 33)"
+          echo "main shard: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "MAIN SHARD COUNT MISMATCH: $passed != $expected"; exit 1; }
-          [ "$ignored" -eq 2 ] || { echo "MAIN SHARD IGNORED MISMATCH: $ignored != 2"; exit 1; }
-          [ "$results" -eq 33 ] || { echo "MAIN SHARD RESULT-LINE MISMATCH: $results != 33"; exit 1; }
+          [ "$ignored" -eq "$expected_ignored" ] || { echo "MAIN SHARD IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
+          [ "$results" -eq "$expected_results" ] || { echo "MAIN SHARD RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
       # (The batch-3 review's corrective item 4) The ISOLATED RELEASE
       # engine-renderer battery — the configuration the orientation
       # pin's representation-sensitive former matcher failed in while
@@ -718,9 +1180,127 @@ jobs:
           # sixth). The failure message now names the actual pin
           # (the audit's stale-163 note: the message was never
           # updated at the 166 move).
-          echo "renderer release: $passed passed, $results test-result lines (expected 172 / 2)"
-          [ "$passed" -eq 172 ] || { echo "RENDERER RELEASE COUNT MISMATCH: $passed != 172"; exit 1; }
-          [ "$results" -eq 2 ] || { echo "RENDERER RELEASE RESULT-LINE MISMATCH: $results != 2"; exit 1; }
+          # T05 class-level completion (2026-11-28): the third shard
+          # centralized the same way as heavy/main (the T01 repair's
+          # pattern) — the orchestrator's own T05 pin batch nearly
+          # shipped an echo/gate literal drift here (the echo caught
+          # at 215/2 against the corrected 220/3 gates), proving the
+          # class extends beyond the two shards the original repair
+          # covered. The echo, the assertions and the failure
+          # messages now derive from these two variables.
+          # G3 (project-review campaign, 2026-11-29): the R5+R9
+          # admission battery — MEASURED on the merged tree 937a571
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 239 -> 256 passed (+17 lib tests: scene_description
+          # 4, lit_scene 2, shadows 8, submission 3 — the empty-table
+          # refusal, the checked narrowing boundary, the exact
+          # specular oracle vs independent math, the cascade
+          # validation/padding/refusal battery), result lines 3
+          # unchanged (population_identity 4 + doctests 0 stable),
+          # ignored 0. Windows = the same +17 platform-uniform —
+          # inference, to be confirmed by this candidate's CI run; a
+          # mismatch is corrected from actuals, never by weakening a
+          # test.
+          # G5 (project-review campaign, 2026-11-29): the R2 color
+          # and sampling contract battery — MEASURED on the merged
+          # tree 53216d8 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 256 -> 270 passed and 3 -> 4 result
+          # lines (the NEW color_contract binary: 14 tests, 0
+          # ignored — the pure contract functions, CPU-verifiable;
+          # the lib's 252 unchanged: the procedural set is the D-G5-1
+          # grandfather, device behavior byte-identical). Windows =
+          # the same +14 platform-uniform (pure f32/u8 arithmetic —
+          # no cfg gates) — inference, to be confirmed by this
+          # candidate's CI run.
+          # G4 (project-review campaign, 2026-11-29): the R4
+          # replaceable-scenes battery — MEASURED on the merged tree
+          # bcc27bf (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 270 -> 293 passed and 4 -> 5 result
+          # lines (the lib's 252 -> 264 — the R4 generalized tier's
+          # +12 in-file battery — plus the NEW scene_replacement
+          # binary: 11 tests, 0 ignored; the per-binary log diff vs
+          # the G5-tree renderer-release log proves the shard moved
+          # ONLY those two surfaces). Windows = the same +23
+          # platform-uniform (pure arithmetic and source-reading
+          # witnesses — no cfg gates) — inference, to be confirmed by
+          # this candidate's CI run.
+          # G7 (project-review campaign, 2026-11-29): the R7 sparse
+          # submission battery — MEASURED on the merged tree 50c8fa3
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 293 -> 307 passed and 5 -> 6 result lines (the NEW
+          # population_sparse binary: 14 tests, 0 ignored — the
+          # generational-handles/store/spans witnesses incl. the
+          # always-upload byte-identity oracle; renderer lib 264
+          # UNMOVED; the per-binary log diff proves the shard moved
+          # ONLY the new binary). Windows = the same +14
+          # platform-uniform (pure arithmetic — no cfg gates, no GPU;
+          # the pose carve is CPU-modeled) — inference, to be
+          # confirmed by this candidate's CI run.
+          # G8 (project-review campaign, 2026-11-29): the R10
+          # resource-growth batteries — MEASURED on the final
+          # combined tree 11366d1 (Linux, --locked --offline, this
+          # step's own awk, exit 0, zero failures, the raw log
+          # archived in the campaign logs dir): 307 -> 328 passed
+          # and 6 -> 7 result lines (the engine-renderer lib's
+          # 264 -> 274 — the resource_growth model's +10 — plus the
+          # NEW resource_growth_witness binary: 11 tests, 0 ignored;
+          # the per-binary log diff proves the shard moved ONLY
+          # those two surfaces; S7 landed no engine-renderer file —
+          # structurally unchanged by it). Windows = the same +21
+          # platform-uniform (pure CPU witnesses — no cfg gates, no
+          # GPU; the GrowthWindow/retirement contracts are
+          # source-verified + model-pinned) — inference, to be
+          # confirmed by this candidate's CI run.
+          # G9 (project-review campaign, 2026-11-29): the R11
+          # indexed-geometry battery — MEASURED on the merged tree
+          # 4720f6f (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 328 -> 356 passed and 7 -> 8 result
+          # lines (the engine-renderer lib's 274 -> 291 + the NEW
+          # indexed_culling_witness binary: 11 tests; the same +28
+          # as the main shard — platform-uniform pure CPU tests;
+          # the per-binary log diff proves the shard moved ONLY
+          # those two surfaces). Windows = the same +28
+          # platform-uniform — inference, to be confirmed by this
+          # candidate's CI run.
+          # G1 (project-review campaign, 2026-11-29): the R1+R3
+          # capture-publication battery — MEASURED on the merged tree
+          # 136c8cc (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 356 -> 369 passed / 8 -> 9 result
+          # lines (the NEW capture_publication_witness binary: 13
+          # tests; the per-binary log diff vs the g9-tree rel log
+          # proves the shard moved ONLY that surface — the lib 291
+          # and every other binary unmoved). Windows = the same +13
+          # platform-uniform (pure CPU witness) — inference, to be
+          # confirmed by the exact-head CI run.
+          expected=369
+          expected_results=9
+          # G2 (project-review campaign, 2026-11-29): the R6 admission
+          # battery — MEASURED on the merged tree 7d88941 (Linux,
+          # --locked --offline, this step's own awk, exit 0):
+          # 236 -> 239 (+3 the transaction/slot witnesses joining the
+          # lib + population_identity suite), result lines 3 unchanged.
+          echo "renderer release: $passed passed, $results test-result lines (expected $expected / $expected_results)"
+          # ENGINEERING EXCELLENCE P1-B09 (2026-11-26): +1
+          # platform-uniform engine-renderer lib test (the macOS
+          # windowed metal list never gets the headless fallback):
+          # 172 + 1 = 173 passed / 2 result lines (Windows MEASURED
+          # locally on the integrated tree 3439633 — 173/0 failures;
+          # Linux the platform-uniform inference, to be confirmed by
+          # the candidate's own run).
+          # ENGINEERING EXCELLENCE P4-S1 (2026-11-27, the
+          # submission contract): +1 platform-uniform
+          # engine-renderer lib test (the framesubmission
+          # equivalence pin): 173 + 1 = 174 (Windows MEASURED
+          # locally on the integrated tree — 174/2 result lines,
+          # exit 0; Linux the platform-uniform inference).
+          [ "$passed" -eq "$expected" ] || { echo "RENDERER RELEASE COUNT MISMATCH: $passed != $expected"; exit 1; }
+          [ "$results" -eq "$expected_results" ] || { echo "RENDERER RELEASE RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
       # (V2X-CP3-B-P1 F3, extended to B-R1a2) The FEATURE-DISABLED
       # production-path regression: the B-P1 and B-R1a2 production
       # tests are cfg(test)-only (never feature-gated), and this
@@ -734,6 +1314,107 @@ jobs:
         run: |
           cargo test -p engine-persist --lib bp1_production_tests
           cargo test -p engine-persist --lib r1a2_production_tests
+      # (D-EE-10 item 4, the owner APPROVED 2026-11-27/28) The
+      # LOCAL-ONLY configuration gate: engine-persist built
+      # --no-default-features excludes the SQLite provider entirely —
+      # rusqlite and its bundled C toolchain never resolve; the
+      # sqlite module, the §6.1 migration, and their public types
+      # are ABSENT from the crate (the documented no-default type
+      # surface). This step proves the authorization's clauses on
+      # every platform: the local-only battery is GREEN with the
+      # sqlite-gated tests excluded by the exact map (the exclusion
+      # COUNT pinned — 125 on Windows / 124 on Linux; the one
+      # platform-divergent exclusion is r1a2's
+      # the_sqlite_twin_carries_windows, cfg(windows), never
+      # executed on Linux), and the threading is compile-real
+      # through the integration tier: the engine-slice local-only
+      # CHECK (its own `sqlite` feature OFF — the store union
+      # reduced to the local medium, the backup module absent) and
+      # the FAIL-VISIBLE refusal test (the typed
+      # MediumError::SqliteNotBuilt naming the missing feature —
+      # NEVER a silent local downgrade; the store-selection seam
+      # refuses a StoreLocation::Database outright). The absolute
+      # default-configuration counts are NOT re-pinned here (the
+      # main Tests step's composite-test-fixture battery is a
+      # SUPERSET of this plain battery and governs them); this
+      # step's own invariant is the EXCLUSION MAP, measured as the
+      # same-step delta so a platform's absolute battery size can
+      # never mask a lost test. Windows MEASURED locally at this
+      # lane's tree (plain 745 / local-only 620, both exit 0, 11
+      # result lines each); Linux = the same 124 cross-platform
+      # exclusions (the platform-uniform inference — every excluded
+      # suite other than the named Windows twin carries no cfg
+      # gate — to be confirmed by this candidate's own run; a
+      # mismatch is corrected from actuals, never by weakening a
+      # test).
+      - name: Local-only battery (engine-persist --no-default-features — the D-EE-10 item 4 gate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p engine-persist 2>&1 | tee tests-plain.log
+          plain=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-plain.log)
+          cargo test -p engine-persist --no-default-features 2>&1 | tee tests-nodefault.log
+          nodefault=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-nodefault.log)
+          results=$(grep -c 'test result:' tests-nodefault.log || true)
+          excluded=$((plain - nodefault))
+          # P2 batch (2026-11-29, review-p2 merged a7657e5): the
+          # migrate battery grew 14 -> 26 (PERSIST-04/06/07) and the
+          # new p2_migration_residency binary adds 2 Linux-only
+          # witness tests: plain 757 -> 771, local-only 625 unchanged,
+          # excluded 132 -> 146 Linux MEASURED at the merged tree;
+          # non-Linux 133 -> 145 = the same +12 platform-uniform lib
+          # exclusions (the residency binary is empty off Linux).
+          # P5 PERSIST-05 (project-review campaign, 2026-11-29): the
+          # exclusion map 146 -> 149 — MEASURED on the merged tree
+          # bca4c05 (plain 796 / local-only 647, both exit 0, the
+          # awk actuals; +3 sqlite-gated arms from the cold-path
+          # battery; the 12 local-only result lines unchanged).
+          # Windows/non-Linux 148 = the same +3 platform-uniform —
+          # inference, confirmed by this candidate's own
+          # push-triggered CI run.
+          expected_excluded=149
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=148; fi
+          echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
+          [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
+          [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
+          # The integration-tier threading: the local-only demo
+          # driver must COMPILE (its own sqlite feature OFF).
+          cargo check -p engine-slice --no-default-features
+          # The fail-visible refusal: the typed, loud NO.
+          cargo test -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature
+      # E10 (project-review, lane-review-x6): the HEADLESS composition
+      # gate — simulation, persistence, replay with the default-on
+      # `presentation` feature OFF and sqlite ON. Three clauses: the
+      # composition compiles; its Cargo graph carries NO graphics node
+      # (SDL, ash, Vulkan, naga, cmake-rs — the toolchain-omission
+      # bar: a consumer without the graphics toolchain builds and runs
+      # the batteries); and the headless surface contract holds (the
+      # feature witnesses + the headless_surface battery, whose cfg
+      # arms assert the sim/persist selftests run and every
+      # presentation mode refuses with the typed feature message) with
+      # the fingerprint outputs byte-identical to the default build.
+      # The full sim/persist batteries run headless at the lane level
+      # (the acceptance evidence); this step pins the boundary.
+      - name: Headless composition gate (E10 — presentation off, no graphics toolchain)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p engine-slice --no-default-features --features sqlite
+          if cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite \
+            | grep -Eq 'sdl3| ash v|vulkan|naga v|wayland|cmake-rs|engine-renderer|engine-shell'; then
+            echo "HEADLESS GRAPH REGRESSION: a graphics node re-entered the headless composition"
+            cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite
+            exit 1
+          fi
+          cargo test -p engine-slice --no-default-features --features sqlite \
+            --lib --bins --test presentation_feature --test headless_surface
+          a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
+          b=$(cargo run -q -p engine-slice -- --fingerprint-selftest)
+          if [ "$a" != "$b" ]; then
+            echo "the headless build's fingerprint selftest diverged from the default build"
+            exit 1
+          fi
+          echo "E10 headless composition: compile + graph + surface + fingerprint parity green"
       - name: Fingerprint self-test double run
         shell: bash
         run: |
@@ -1249,11 +1930,34 @@ jobs:
       # lifecycle contract) aborts by SDL's own assertion (run 39510757458,
       # signal 6). The real application is single-threaded per process and
       # unaffected. CI-level correction only — no engine or test changes:
-      # every test still runs, with the three SDL-touching engine-shell
-      # suites executed one test per process (--exact), restoring the
-      # one-thread-per-process invariant SDL requires.
+      # every test still runs, with the SDL-touching engine-shell
+      # integration suites (every suite under tests/ initializes SDL)
+      # executed one test per process (--exact), restoring the
+      # one-thread-per-process invariant SDL requires. The shell's LIBRARY
+      # battery contains no SDL initialization at all (the mixer is driven
+      # through MixerCore directly, the documented test seam; frame
+      # statistics and the input state machine are pure computation), so it
+      # runs under the default harness like the SDL-free workspace crates.
+      # E4 (project review, 2026-11-29): before this change the workspace
+      # command excluded the ENTIRE engine-shell crate — the library
+      # battery (the callback mixer, frame statistics, input dispatch)
+      # never ran on ARM64 — and the per-test loop enumerated three of the
+      # four integration suites by hand, omitting `audio` (the
+      # dummy-device device-path smoke that Linux and Windows run in their
+      # main shards). The suites are now DISCOVERED from cargo metadata so
+      # a new tests/*.rs target can never be silently missed, and the
+      # logs this job tees are accounted below (ignored tests classified,
+      # never mistaken for executed).
       - name: Tests (workspace, SDL-free suites)
-        run: cargo test --workspace --exclude engine-shell --features engine-persist/composite-test-fixture,engine-slice/crash-test-seams
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --exclude engine-shell --features engine-persist/composite-test-fixture,engine-slice/crash-test-seams 2>&1 | tee macos-workspace.log
+      - name: Tests (engine-shell library — SDL-free, default harness)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p engine-shell --lib 2>&1 | tee macos-shell-lib.log
       # (V2X-CP3-B-P1 F3, extended to B-R1a2) The feature-disabled
       # production-path regression on macOS ARM64, identical to the
       # matrix job's step: the B-P1 and B-R1a2 production tests run
@@ -1262,20 +1966,101 @@ jobs:
         run: |
           cargo test -p engine-persist --lib bp1_production_tests
           cargo test -p engine-persist --lib r1a2_production_tests
-      - name: Tests (engine-shell, one test per process)
+      - name: Tests (engine-shell integration — one test per process, metadata-discovered)
         shell: bash
         run: |
-          for suite in input_dispatch lifecycle soak; do
+          set -o pipefail
+          # E4: discovery from cargo metadata — the same --no-deps source
+          # the heavy job's inventory guard reads (python3 is
+          # runner-provided on macos-15 images): every engine-shell
+          # target of kind "test", name-sorted. A new suite joins this
+          # loop with no workflow edit; a removed suite fails the
+          # accounting below instead of silently vanishing.
+          suites=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; meta=json.load(sys.stdin); pkg=next(p for p in meta["packages"] if p["name"]=="engine-shell"); print("\n".join(sorted(t["name"] for t in pkg["targets"] if "test" in t["kind"])))')
+          [ -n "$suites" ] || { echo "metadata discovery found no engine-shell integration targets"; exit 1; }
+          echo "discovered engine-shell integration suites: $(printf '%s ' $suites)"
+          suite_total=0
+          discovered_tests=0
+          executed_tests=0
+          rm -f macos-shell-integration.log
+          for suite in $suites; do
+            suite_total=$((suite_total + 1))
             list=$(cargo test -q -p engine-shell --test "$suite" -- --list --format terse)
+            suite_count=0
             while IFS= read -r line; do
               case "$line" in
                 *": test") name=${line%": test"} ;;
                 *) continue ;;
               esac
+              suite_count=$((suite_count + 1))
               echo "== $suite :: $name"
-              cargo test -q -p engine-shell --test "$suite" -- --exact "$name"
+              cargo test -q -p engine-shell --test "$suite" -- --exact "$name" 2>&1 | tee -a macos-shell-integration.log
+              executed_tests=$((executed_tests + 1))
             done <<< "$list"
+            [ "$suite_count" -gt 0 ] || { echo "UNEXPECTED EMPTY SUITE: $suite listed zero tests"; exit 1; }
+            discovered_tests=$((discovered_tests + suite_count))
+            echo "-- $suite: $suite_count test(s), one process each"
           done
+          [ "$executed_tests" -eq "$discovered_tests" ] || { echo "EXECUTION MISMATCH: executed $executed_tests, discovered $discovered_tests"; exit 1; }
+          echo "engine-shell integration: $executed_tests test(s) across $suite_total metadata-discovered suite(s), one process per test"
+      # E4: the not-executed accounting. This runner has no Vulkan at
+      # all, so the harness-ignored tests — the rig-only real-device
+      # gates, the software-Vulkan (lavapipe) correctness gates, the
+      # pod-only long-run measurements — can never execute here, and a
+      # bare ignored count must never be read as coverage. Every
+      # ignored test this job produced is accounted for by its own
+      # recorded ignore reason, parsed from the teed logs (the harness
+      # prints `... ignored, <reason>` per test; quiet mode prints
+      # `test: <name>, ignore_message: <reason>`). An unaccounted
+      # ignored count is a hard failure (parse drift), never a silent
+      # pass. NO pins here: this is classification, not a count gate —
+      # the pinned-count gates and their centralized expectation
+      # variables stay owned by the matrix/heavy jobs.
+      - name: Account for not-executed tests (rig-only vs software-Vulkan vs pod-only)
+        shell: bash
+        run: |
+          set -o pipefail
+          logs="macos-workspace.log macos-shell-lib.log macos-shell-integration.log"
+          for log in $logs; do
+            [ -f "$log" ] || { echo "missing log $log (the step that tees it did not run?)"; exit 1; }
+          done
+          mac_passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' $logs)
+          mac_ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' $logs)
+          rig=0
+          lavapipe=0
+          podonly=0
+          classified=0
+          for log in $logs; do
+            while IFS= read -r line; do
+              case "$line" in
+                "test: "*", ignore_message: "*)
+                  name=${line#"test: "}; name=${name%%", ignore_message:"*}
+                  reason=${line#*", ignore_message: "} ;;
+                "test "*" ... ignored"*)
+                  name=${line#"test "}; name=${name%%" ..."*}
+                  case "$line" in
+                    *" ... ignored, "*) reason=${line#*" ... ignored, "} ;;
+                    *) reason="no recorded reason" ;;
+                  esac ;;
+                *) continue ;;
+              esac
+              classified=$((classified + 1))
+              case "$reason" in
+                *"the rig"*|*"real Vulkan device"*)
+                  rig=$((rig + 1))
+                  echo "  rig-only (owner device rig, never CI): $name — $reason" ;;
+                *lavapipe*|*"software Vulkan ICD"*|*"Vulkan"*)
+                  lavapipe=$((lavapipe + 1))
+                  echo "  software-Vulkan correctness (this workflow's Linux lavapipe steps): $name — $reason" ;;
+                *)
+                  podonly=$((podonly + 1))
+                  echo "  pod-only / long-running (explicit --ignored run): $name — $reason" ;;
+              esac
+            done < "$log"
+          done
+          echo "macOS ARM64 accounting: $mac_passed passed (executed on this runner); $mac_ignored ignored (NOT executed here):"
+          echo "  rig-only: $rig · software-Vulkan correctness: $lavapipe · pod-only/long-running: $podonly"
+          [ "$classified" -eq "$mac_ignored" ] || { echo "ACCOUNTING MISMATCH: $classified classified ignore lines vs $mac_ignored ignored in the result lines"; exit 1; }
       - name: Fingerprint self-test double run (pinned Stage 0 values)
         shell: bash
         run: |
@@ -1378,25 +2163,30 @@ jobs:
           workspaces: "engine -> target"
       # (CI-C2 §6) The workspace-membership guard: the sharding
       # partition is package-exact, so the package set itself is the
-      # coverage contract. Exactly the five authorized members — a
+      # coverage contract. Exactly the six authorized members — a
       # NEW package REFUSES here by name (an explicit inventory
       # review, never a silent omission); new test targets inside
       # existing packages run automatically but shift the pinned
       # counts below (the documented maintenance obligation).
-      - name: Workspace inventory guard (exactly the five authorized packages)
+      - name: Workspace inventory guard (exactly the six authorized packages)
         shell: bash
         run: |
           # Package ids are "<path>#<version>" (the pinned toolchain's
           # cargo metadata format), so the member name is the final
           # path segment before the #version suffix.
+          # T19 (2026-11-28): 5 -> 6 — engine-animation added (the
+          # owner-approved A06 extraction per D-EE-10 §2; this guard
+          # refused by design at the integration and the inventory
+          # review happened: the new member is pure pose math, deps
+          # bytemuck only, no consumer-closure growth).
           members=$(cargo metadata --no-deps --format-version 1 | grep -oE '"workspace_members":\[[^]]*\]' | grep -oE '[A-Za-z0-9_-]+#[0-9][0-9.]*' | sed 's/#.*//' | sort)
           count=$(printf '%s\n' "$members" | wc -l)
           echo "workspace members ($count): $(printf '%s\n' "$members" | tr '\n' ' ')"
-          [ "$count" -eq 5 ] || { echo "WORKSPACE INVENTORY CHANGED: $count members, expected exactly 5 — the package sharding requires an explicit inventory review"; exit 1; }
-          for pkg in engine-core engine-persist engine-renderer engine-shell engine-slice; do
+          [ "$count" -eq 6 ] || { echo "WORKSPACE INVENTORY CHANGED: $count members, expected exactly 6 — the package sharding requires an explicit inventory review"; exit 1; }
+          for pkg in engine-core engine-persist engine-renderer engine-shell engine-slice engine-animation; do
             printf '%s\n' "$members" | grep -qx "$pkg" || { echo "MISSING EXPECTED PACKAGE: $pkg"; exit 1; }
           done
-          echo "inventory guard: exactly the five authorized packages"
+          echo "inventory guard: exactly the six authorized packages"
       # (CI-C2 F2) The heavy-shard battery and its exact-count gates.
       # Expected executed totals (established at the accepted CI-C1
       # baseline from real inventories — locally executed AND parsed
@@ -1548,8 +2338,6 @@ jobs:
           # 549/6/54, zero failures, every selftest pin byte-identical —
           # /var/tmp/s7-cycle4-targets/int-gates-run9.log; the prior pin
           # 545/6/54 preserved above).
-          expected=549
-          if [ "$(uname -s)" != "Linux" ]; then expected=548; fi
           # Cycle 4 corrective combined (c58eecf): Linux 553/6/54 MEASURED
           # at the combined tip (C4-R2/R3's encounter corrective grows the
           # encounter_world battery 22 -> 26 within its existing result
@@ -1862,8 +2650,398 @@ jobs:
           # awk on the exact tree — 650/46/64, zero failures; Linux
           # the platform-uniform inference, to be confirmed by this
           # candidate's run).
-          expected=651
-          if [ "$(uname -s)" != "Linux" ]; then expected=650; fi
+          # ENGINEERING EXCELLENCE P1-B04 (2026-11-26, the
+          # refactor/engineering-excellence branch): the
+          # classification-flush retry-lifecycle corrective adds 2
+          # platform-uniform engine-slice integration tests (the
+          # journaled flush completes without a duplicate; the
+          # unjournaled flush retries the same identity): 651 + 2 =
+          # 653 Linux / 650 + 2 = 652 Windows (Windows MEASURED
+          # locally on the integrated tree e31dc61 with this step's
+          # own awk — 652/46/64, exit 0, zero failures; Linux the
+          # platform-uniform inference, to be confirmed by the
+          # candidate's run).
+          # ENGINEERING EXCELLENCE P2-A24 (2026-11-26, the
+          # refactor/engineering-excellence branch): the
+          # fixed-timestep decoupling adds the 12-test
+          # corner_timing lib battery (the accumulator shapes,
+          # the cap semantics, the 60fps equivalence, the
+          # dt bit-identity pin, the minimized accrual):
+          # 653 + 12 = 665 Linux / 652 + 12 = 664 Windows
+          # (Windows MEASURED locally on the integrated tree
+          # 1884582 with this step's own awk — 664/46/64,
+          # exit 0, zero failures; Linux the platform-uniform
+          # inference, to be confirmed by the candidate's
+          # run).
+          # ENGINEERING EXCELLENCE IA-01+05 FIX
+          # (2026-11-27, the refactor/engineering-excellence
+          # branch): the memory-lane retry-lifecycle rework
+          # adds 3 platform-uniform engine-slice
+          # integration tests (the indeterminate-write
+          # exact-attempt reconciliation ending in a cold
+          # reopen that succeeds — the audit's verbatim
+          # blocker fault sequence; the live-handle
+          # uncertain-commit completion; the fresh-pipeline
+          # lookup-hit path — all verified red on the old
+          # code and green on the fix): 665 + 3 = 668
+          # Linux / 664 + 3 = 667 Windows (Windows heavy
+          # MEASURED locally on the integrated tree with
+          # this step's own awk — 667/47/64, exit 0, zero
+          # failures; the fuzz campaign values measured
+          # unchanged pre-fix vs post-fix; Linux the
+          # platform-uniform inference, to be confirmed by
+          # the candidate's run).
+          # ENGINEERING EXCELLENCE P3-L4 (2026-11-27, the
+          # refactor/engineering-excellence branch): the
+          # recovery single-decode adds 2 platform-uniform
+          # engine-slice lib tests (the rotation-invariant
+          # open-then-derive witness and the
+          # CorruptCommitted remap arm, verified
+          # red-then-green): 668 + 2 = 670 Linux / 667 + 2
+          # = 669 Windows (Windows heavy MEASURED locally
+          # on the integrated tree with this step's own awk
+          # — 669/47/64, exit 0, zero failures, every
+          # recovery call site gated; Linux the
+          # platform-uniform inference, to be confirmed by
+          # the candidate's run).
+          # ENGINEERING EXCELLENCE R03+04 FIX (2026-11-27, the
+          # refactor/engineering-excellence branch): the timing
+          # coherence adds 4 platform-uniform engine-slice lib
+          # tests (the o(1) accumulator equivalence against the
+          # deleted iterating loop as oracle, the saturation
+          # domain, the deferred-frame lockstep ledger, the
+          # real-crowd-and-rain lockstep): 670 + 4 = 674 Linux /
+          # 669 + 4 = 673 Windows (Windows heavy MEASURED on
+          # the protocol rerun — the first run failed
+          # the_concurrent_creation_is_race_safe, the SAME
+          # race-timing test the S1g lane recorded flaking once
+          # in three runs, in a binary the diff cannot reach;
+          # the isolated rerun and the full protocol rerun both
+          # green — the SECOND recorded occurrence, a third
+          # makes it a register investigation; the weather rig
+          # battery 11/11 in the same first run).
+          # S1 batch (2026-11-29, review-s1 merged 441136d): the
+          # SIM-01 FixedStepClock adds 6 platform-uniform engine-slice
+          # lib tests (the rate clamp, the 2^32 grant/retain, the
+          # domain clamp+report, the 2^32 chunked headless
+          # consumption, the before-accounting refusal, the
+          # per-commit settlement) and the NEW sim_time_debt
+          # integration binary adds 6 platform-uniform acceptance
+          # tests (+1 result line). Linux 748/66/76 MEASURED on the
+          # merged tree with this step's own awk; Windows 748 = the
+          # same +12 platform-uniform tests (both batteries are pure
+          # arithmetic + a deterministic SQLite campaign — no cfg
+          # gates) — inference, to be confirmed by this candidate's
+          # CI run; a mismatch is corrected from actuals, never by
+          # weakening a test.
+          # P3 (project-review campaign, 2026-11-29): the PERSIST-02
+          # bound-backup battery — MEASURED on the merged tree 8906331
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 748 -> 752 passed (+4: the four new pp_b1_backup
+          # acceptance tests — the unrotated bound witness, the
+          # rotated selected-generation capture, the foreign-root
+          # rejection, the clean twin), ignored 66 and result lines 76
+          # unchanged (the binary pre-existed at 11 tests). Windows
+          # 752 = the same +4 platform-uniform tests (pure SQLite +
+          # file I/O through the pre-existing CA-20 arms) — inference,
+          # to be confirmed by this candidate's CI run; a mismatch is
+          # corrected from actuals, never by weakening a test.
+          # S3 (project-review campaign, 2026-11-29): the SIM-07+E7
+          # battery — MEASURED on the merged tree 403390b (Linux,
+          # --locked --offline, this step's own awk, exit 0, zero
+          # failures, the raw log archived in the campaign logs
+          # dir): 752 -> 758 passed and 76 -> 78 result lines (the
+          # NEW frame_grouping binary's 4 platform-uniform tests + its
+          # result line, and the NEW trace_session_policy binary's 2
+          # + its result line — the engine-core lib half of E7 lands
+          # in the main shard's +1), ignored 66 unchanged. Windows
+          # 758 = the same +6 platform-uniform tests (pure arithmetic
+          # + deterministic SQLite/file fixtures — no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run; a
+          # mismatch is corrected from actuals, never by weakening a
+          # test.
+          # X3 (project-review campaign, 2026-11-29): the E2 window-
+          # presentation battery — MEASURED on the merged tree 7e89def
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 758 -> 761 passed and 78 -> 79 result lines (the
+          # NEW window_presentation binary's 3 platform-uniform tests
+          # + its result line; the E2 shell half lands in the main
+          # shard), ignored 66 unchanged. Windows 761 = the same +3
+          # platform-uniform (pure arithmetic + the deterministic
+          # frame-split shapes) — inference, to be confirmed by this
+          # candidate's CI run; a mismatch is corrected from actuals,
+          # never by weakening a test.
+          # G6 (project-review campaign, 2026-11-29): the R8 crowd
+          # measurement battery — MEASURED on the merged tree 54ecce7
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 761 -> 764 passed (the NEW skeletal_assets binary:
+          # 3 tests, 0 ignored), ignored 66 unchanged. The per-binary
+          # log diff proves this shard moved ONLY the new binary
+          # (shard enumeration per the AUDIT-5 lesson).
+          # Platform-uniform on both runners — inference, to be
+          # confirmed by this candidate's CI run.
+          # S4 (project-review campaign, 2026-11-29): the SIM-03
+          # battery — MEASURED on the merged tree 3ce83cb (Linux,
+          # --locked --offline, this step's own awk, exit 0, zero
+          # failures, the raw log archived in the campaign logs dir):
+          # 764 -> 774 passed and 80 -> 81 result lines (the NEW
+          # history_retention binary: 9 tests, 0 ignored, +1 result
+          # line; +1 engine-slice lib test — the corner crowd's
+          # bounded-history identical-gameplay control). The
+          # per-binary log diff vs the G6-era heavy log proves this
+          # shard moved ONLY those two (shard enumeration per the
+          # AUDIT-5 lesson); ignored 66 unchanged. Main shard
+          # structurally unchanged (the diff touches only
+          # engine-slice files, excluded from the main command).
+          # Platform-uniform on both runners (pure sim arithmetic +
+          # deterministic drivers — no cfg gates) — inference, to be
+          # confirmed by this candidate's CI run.
+          # P4 (project-review campaign, 2026-11-29): the SIM-03 S4
+          # companion's heavy literals superseded by the composed
+          # tree — MEASURED on the P4-merged tree f34bfaa (Linux,
+          # --locked --offline, this step's own awk, exit 0, zero
+          # failures, the raw log archived in the campaign logs dir):
+          # 774 -> 784 passed and 81 -> 82 result lines (the NEW
+          # pp_b4_frontiers binary: 10 tests, 0 ignored, +1 result
+          # line; every other binary byte-identical in count — the
+          # per-binary log diff vs the S4-tree heavy log proves ONLY
+          # the new binary moved). Ignored 66 unchanged. Windows 784
+          # = the same +10 platform-uniform (deterministic
+          # SQLite/file fixtures + spine arithmetic — no cfg gates)
+          # — inference, to be confirmed by this candidate's CI run.
+          # X5 (project-review campaign, 2026-11-29): the E11 typed
+          # CLI battery — MEASURED on the merged tree 1b03876 (Linux,
+          # --locked --offline, this step's own awk, exit 0, zero
+          # failures, the raw log archived in the campaign logs dir):
+          # 784 -> 813 passed and 82 -> 83 result lines (the NEW
+          # cli_corpus binary: 21 tests, 0 ignored, +1 result line,
+          # spawn-the-real-binary, GPU-free; +8 engine-slice bin
+          # unittests 6 -> 14 — the typed parser's unit battery). The
+          # per-binary log diff vs the P4-tree heavy log proves this
+          # shard moved ONLY those two surfaces. Ignored 66 unchanged.
+          # Main/renderer-release structurally unchanged (an
+          # engine-slice-only diff plus docs). Windows 813 = the same
+          # +29 platform-uniform (pure argv parsing + deterministic
+          # spawned runs) — inference, to be confirmed by this
+          # candidate's CI run.
+          # X2 (project-review campaign, 2026-11-29): the E5 build
+          # provenance battery — MEASURED on the merged tree f258e66
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 813 -> 823 passed and 83 -> 84 result lines (the
+          # NEW build_provenance binary: 10 tests, 0 ignored — real
+          # temporary repositories, git available). The per-binary
+          # log diff vs the X5-tree heavy log proves this shard
+          # moved ONLY the new binary. Ignored 66 unchanged. Main
+          # and renderer-release structurally unchanged (an
+          # engine-slice-only diff). Windows 823 = the same +10
+          # platform-uniform (pure file/git arithmetic — no cfg
+          # gates) — inference, to be confirmed by this candidate's
+          # CI run.
+          # S5 (project-review campaign, 2026-11-29): the SIM-04
+          # crossing-locality battery — MEASURED on the merged tree
+          # e878bf6 (Linux, --locked --offline, this step's own awk,
+          # exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 823 -> 828 passed and 84 -> 85 result
+          # lines (the NEW crossing_locality binary: 5 tests, 0
+          # ignored — the engine-slice half of the SIM-04 witnesses;
+          # the per-binary log diff vs the X2-tree heavy log proves
+          # this shard moved ONLY the new binary). Ignored 66
+          # unchanged. Windows 828 = the same +5 platform-uniform
+          # (pure spine/crossing arithmetic — no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run.
+          # X6 (project-review campaign, 2026-11-29): the E10
+          # presentation-feature witnesses — MEASURED on the merged
+          # tree e388f40 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 828 -> 833 passed and 85 -> 87 result
+          # lines (the NEW presentation_feature binary: 2 tests — the
+          # manifest feature-graph pins; the NEW headless_surface
+          # binary: 3 default-config tests — the E11-refusal + mirror
+          # parity + feature-independent DemoOptions arms; the
+          # per-binary log diff vs the s5-tree heavy log proves this
+          # shard moved ONLY the two new binaries). Ignored 66
+          # unchanged. Windows/non-Linux 833 = the same +5
+          # platform-uniform (manifest reads, parser refusals and
+          # enum parity — no GPU, no cfg gates) — inference, to be
+          # confirmed by this candidate's CI run.
+          # X4 (project-review campaign, 2026-11-29): the E3+E12
+          # witnesses — MEASURED on the merged tree 519da67 (Linux,
+          # --locked --offline, this step's own awk, exit 0, zero
+          # failures, the raw log archived in the campaign logs
+          # dir): 833 -> 842 passed. Result lines 87 and ignored 66
+          # UNCHANGED — the +9 are LIB tests (E12 differential
+          # oracles at helper/driver/director level + cache/count
+          # contracts + the E3 series harness and budget-row
+          # discriminator; no new test binaries, no new ignores).
+          # The per-binary log diff vs the x6-tree heavy log proves
+          # this shard moved ONLY the lib count. Windows/non-Linux
+          # 842 = the same +9 platform-uniform (deterministic sim
+          # driving + synthetic instants — no cfg gates, no GPU) —
+          # inference, to be confirmed by this candidate's CI run.
+          # G7 (project-review campaign, 2026-11-29): the R7 census
+          # gate tests — MEASURED on the merged tree 50c8fa3 (Linux,
+          # --locked --offline, this step's own awk, exit 0, zero
+          # failures, the raw log archived in the campaign logs
+          # dir): 842 -> 844 passed and 66 -> 67 ignored, result
+          # lines 87 UNCHANGED (the census_repack binary: 2 -> 4
+          # passed, 1 -> 2 ignored — the new sparse-matrix admission
+          # gates + the ignored measurement leg; no new binaries).
+          # The per-binary log diff vs the x4-tree heavy log proves
+          # this shard moved ONLY census_repack. Windows/non-Linux
+          # 844 = the same +2 platform-uniform — inference, to be
+          # confirmed by this candidate's CI run.
+          # S7 (project-review campaign, 2026-11-29): the E9
+          # presentation batteries — MEASURED on the final combined
+          # tree 11366d1 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 844 -> 848 passed and 87 -> 88 result
+          # lines (the NEW player_presentation binary: 3 tests, 0
+          # ignored — the 240/144 Hz distinctness probes + the
+          # spacing pin; the engine-slice lib 189 -> 190, the
+          # encounter seam's camera-interpolates-while-the-ray-stays-
+          # tick-tied witness; the per-binary log diff vs the
+          # g7-tree heavy log proves the shard moved ONLY those two
+          # surfaces). Windows/non-Linux 848 = the same +4
+          # platform-uniform (pure CPU probes, no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run.
+          # E8 (project-review campaign, 2026-11-29): the static-
+          # architecture battery — MEASURED on the merged tree
+          # 444d395 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 848 -> 852 passed (the NEW
+          # encounter_static_range binary: 4 tests + 1 #[ignore]d
+          # measurement leg; the per-binary log diff vs the
+          # g8s7-tree heavy log proves the shard moved ONLY that
+          # binary — the engine-slice lib stays 190). Windows/
+          # non-Linux 852 = the same +4 platform-uniform (pure CPU
+          # tests, the file-level presentation gate the shard
+          # always carries) — inference, to be confirmed by this
+          # candidate's CI run.
+          # CI corrective a1dbd3f (project-review campaign, 2026-11-29,
+          # runs 46289941811/46290146926/46290176293): 852 -> 850 —
+          # window_presentation's three #[test]s merged into ONE
+          # (minimized_state_presentation_decision_scenarios) for the
+          # macOS SDL video-init thread contract (SDL on Apple asserts
+          # VideoThreadID == MainThreadID at the subsystem's 0->1
+          # transition and MainThreadID is process-sticky; three
+          # harness threads each re-initializing tripped the assert —
+          # run 46289941811's SIGABRT). Every assertion verbatim, no
+          # skip; MEASURED at the corrective tree with this step's
+          # own awk: 850 passed / 68 ignored / 89 result lines (the
+          # binary keeps its result line; main + renderer-release
+          # pins unmoved).
+          # P5 PERSIST-05 (project-review campaign, 2026-11-29, THE
+          # LAST FINDING): 850 -> 858 passed, 89 -> 91 result lines —
+          # MEASURED on the merged tree bca4c05 with this step's own
+          # command + awk (exit 0, zero failures; +8 passed in the
+          # existing engine-slice binaries incl. the counted-children
+          # arithmetic for the spawned death-retry twins, +2 result
+          # lines for the residency_cold_differential battery's new
+          # lib-arms surface and the persist-demo's ring adoption;
+          # ignored 68 unchanged — the lavapipe/rig gates stay
+          # ignored-counted). The G1-era 850 pin (a1dbd3f's
+          # window_presentation merge) is the base this moves from.
+          expected=858
+          if [ "$(uname -s)" != "Linux" ]; then expected=858; fi
+          # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
+          # battery — MEASURED on the merged tree 1e9df3f (Linux,
+          # --locked --offline, this step's own awk, exit 0, the stage4
+          # pin assertions green in the same run): 725 -> 736 passed
+          # (+11: npc_lod +3, region_save +8, both pre-existing
+          # binaries so result lines 75 and ignored 66 unchanged).
+          # Windows the platform-uniform +11 inference, to be confirmed
+          # by the exact-head CI run.
+          # P1 (project-review campaign, 2026-11-29): the PERSIST-01 rebind
+          # battery joins the heavy shard — MEASURED on the merged tree
+          # 0e816b1 (Linux, --locked --offline, this step's own awk, raw log
+          # archived): 720 -> 725 passed and 72 -> 75 result lines, ignored
+          # unchanged. The +5 = the binary's own line +2 (the child entry
+          # passing trivially when not env-driven + the parent) and the
+          # parent's three child spawns (one per probe mode) each printing a
+          # counted "1 passed" result line (+3 passed, +3 lines) — the same
+          # counted-children arithmetic the t01 census established. Windows
+          # the platform-uniform inference, to be confirmed by the exact-head
+          # CI run on the candidate.
+          # T01 (2026-11-28): the three heavy-shard pins centralized as
+          # ONE authoritative variable set — the echo, the assertions and
+          # the failure messages all derive from these, so they can no
+          # longer drift apart (the defect this repairs: the 057e72f
+          # correction updated ignored 59 -> 60 but typo'd the echo's
+          # result-line literal to 74 while leaving the result-line gate
+          # at the era-8128ae2 64; the dual-platform CI actual at the
+          # exact head a2e6e86 — run 46125284171, both heavy jobs —
+          # measured 720 / 60 / 72 IDENTICAL on ubuntu and windows).
+          # G7 (2026-11-29): census_repack measurement leg +1 ignored (66 -> 67; MEASURED at 50c8fa3).
+          # E8 (2026-11-29): encounter_static_range measurement leg +1 ignored (67 -> 68; MEASURED at 444d395).
+          expected_ignored=68
+          # S3 corrective (AUDIT-4 finding, 2026-11-29): b662ad8 moved
+          # the heavy passed literal 752 -> 758 but MISSED this
+          # result-lines literal — its own message, comment, register
+          # and LOG all said "76 -> 78" while the gate kept 76 (the
+          # 057e72f echo-vs-gate drift class; the selftest checks
+          # internal agreement only, not against reality). MEASURED
+          # actual at 403390b: 78 (frame_grouping + trace_session_policy
+          # each add a result line). 76 -> 78.
+          # X3 (project-review campaign, 2026-11-29): 76 -> 79 heavy
+          # result lines (the NEW window_presentation binary's line;
+          # MEASURED at 7e89def — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 761, ignored
+          # 66, results 79).
+          # G6 (project-review campaign, 2026-11-29): 79 -> 80 heavy
+          # result lines (the NEW skeletal_assets binary's line;
+          # MEASURED at 54ecce7 — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 764, ignored
+          # 66, results 80).
+          # S4 (project-review campaign, 2026-11-29): 80 -> 81 heavy
+          # result lines (the NEW history_retention binary's line;
+          # MEASURED at 3ce83cb — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 774, ignored
+          # 66, results 81).
+          # P4 (project-review campaign, 2026-11-29): 81 -> 82 heavy
+          # result lines (the NEW pp_b4_frontiers binary's line;
+          # MEASURED at f34bfaa — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 784, ignored
+          # 66, results 82).
+          # X5 (project-review campaign, 2026-11-29): 82 -> 83 heavy
+          # result lines (the NEW cli_corpus binary's line; MEASURED
+          # at 1b03876 — ALL literals checked against the awk
+          # actuals per the AUDIT-4 lesson: passed 813, ignored 66,
+          # results 83).
+          # X2 (project-review campaign, 2026-11-29): 83 -> 84 heavy
+          # result lines (the NEW build_provenance binary's line;
+          # MEASURED at f258e66 — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 823, ignored
+          # 66, results 84).
+          # S5 (project-review campaign, 2026-11-29): 84 -> 85 heavy
+          # result lines (the NEW crossing_locality binary's line;
+          # MEASURED at e878bf6 — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 828, ignored
+          # 66, results 85).
+          # X6 (project-review campaign, 2026-11-29): 85 -> 87 heavy
+          # result lines (the NEW presentation_feature and
+          # headless_surface binaries' lines; MEASURED at e388f40 —
+          # ALL literals checked against the awk actuals per the
+          # AUDIT-4 lesson: passed 833, ignored 66, results 87).
+          # S7 (project-review campaign, 2026-11-29): 87 -> 88 heavy
+          # result lines (the NEW player_presentation binary's line;
+          # MEASURED at the final combined tree 11366d1 — ALL
+          # literals checked against the awk actuals: passed 848,
+          # ignored 67, results 88).
+          # E8 (project-review campaign, 2026-11-29): 88 -> 89 heavy
+          # result lines (the NEW encounter_static_range binary's
+          # line; MEASURED at the merged tree 444d395 — ALL
+          # literals checked against the awk actuals: passed 852,
+          # ignored 68, results 89).
+          # P5 PERSIST-05 (project-review campaign, 2026-11-29): the
+          # +2 result lines at the merged tree bca4c05 (MEASURED with
+          # this step's own awk; the counted-children arithmetic —
+          # the death-retry children never print result lines, the
+          # clean-exiting child's line counts once).
+          expected_results=91
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
@@ -1877,7 +3055,7 @@ jobs:
           # are engine-renderer lib tests — the main shard's).
           # Linux 582/14/59 MEASURED locally with this step's own
           # awk; Windows 581/14/59 platform-uniform.
-          echo "heavy shard: $passed passed, $ignored ignored, $results test-result lines (expected $expected / 46 / 64)"
+          echo "heavy shard: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "HEAVY SHARD COUNT MISMATCH: $passed != $expected"; exit 1; }
           # Era 1 package 3 (the sky, 2026-11-23): the NEW
           # tests/render_sky.rs binary carries ONE #[ignore]d
@@ -2047,7 +3225,17 @@ jobs:
           # while the predicate correctly required 46 — the same
           # stale-163 correction the renderer release battery got
           # at R4).
-          [ "$ignored" -eq 46 ] || { echo "HEAVY SHARD IGNORED MISMATCH: $ignored != 46"; exit 1; }
+          # ENGINEERING EXCELLENCE P4-S1G (2026-11-27, the
+          # refactor/engineering-excellence branch): the gpu-level
+          # submit_frame equivalence gate adds 1 #[ignore]d
+          # render_post test (submit_frame_matches_render_corner_
+          # bytes_plain_and_composed — RIG-VERIFIED on the RTX
+          # 5070 Ti: both byte-equality proofs green, the
+          # composed frame 190668 differing bytes from plain,
+          # allocations constant): ignored 46 -> 47 (measured on
+          # the lane tree with this step's own parse — 664/47/64
+          # Windows, passed and result lines unchanged).
+          [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
           # Cycle 4 close-out corrective (run 44478936088, 2026-11-19):
           # the result-line check missed the batch-4 companion update
           # (D's encounter_world binary added the 54th line — the local
@@ -2089,7 +3277,14 @@ jobs:
           # ERA 2 PACKAGE C stage 4+5 (2026-11-25, this commit): the
           # NEW tests/render_weather.rs binary adds the 64th result
           # line. MEASURED with this step's own awk on this tree.
-          [ "$results" -eq 64 ] || { echo "HEAVY SHARD RESULT-LINE MISMATCH: $results != 64"; exit 1; }
+          # T01 (2026-11-28): this gate reads the centralized pin above —
+          # 72 at this tree (the 8 result lines added since the 64 era:
+          # mapped by the dual-platform run 46125284171 and the local
+          # reproduction; the census: the slice lib + bin + the
+          # integration binaries incl. the crash-seams children + the
+          # doctest). The echo and this assertion now share
+          # $expected_results by construction.
+          [ "$results" -eq "$expected_results" ] || { echo "HEAVY SHARD RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
       # (F-06, the 2026-11-12 quality audit — Agent C) The release-mode
       # render-path CPU canary: the comparative microbenchmark in
       # release mode on the llvipe runner — NO timing thresholds (the

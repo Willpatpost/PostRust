@@ -7,6 +7,36 @@ license.workspace = true
 build = "build.rs"
 
 [features]
+# D-EE-10 item 4 (the owner APPROVED 2026-11-27): the SQLite
+# provider is threaded through engine-slice's own `sqlite` feature
+# — ENABLED BY DEFAULT, so the ordinary build retains the full
+# functionality (the Database store location, the backup capture,
+# the SQLite benchmark routes). A --no-default-features build is
+# LOCAL-ONLY: the engine-persist dependency resolves without
+# rusqlite, the `backup` module and the store union's SQLite arm
+# are compile-time absent, and every operation that REQUIRES the
+# provider (a StoreLocation::Database selection — the persist demo,
+# the recovery, the worker spawn) fails visibly with the typed
+# MediumError::SqliteNotBuilt refusal naming the missing feature —
+# NEVER a silent local downgrade.
+default = ["sqlite", "presentation"]
+sqlite = ["engine-persist/sqlite"]
+# E10 (the project-review headless-consumer finding, layered on the
+# same owner-approved independent-provider shape): the window and
+# renderer routes — every SDL shell mode, the Vulkan render demos,
+# and the interactive halves of the mixed demos — live behind a
+# DEFAULT-ON `presentation` feature that OWNS the crate's two
+# graphics dependency edges (engine-renderer and engine-shell are
+# OPTIONAL below: they resolve only through this feature). The
+# ordinary build is UNCHANGED (default = sqlite + presentation —
+# the full interactive surface, byte-identical CLI contracts); the
+# HEADLESS composition is `--no-default-features --features sqlite`
+# (simulation, persistence, replay — no SDL/CMake/Vulkan toolchain,
+# no naga shader build; see DECISION-E10-headless-presentation.md).
+# A `--no-default-features` build is BOTH local-only AND headless:
+# the store-selection refusal and the presentation refusal are
+# separate typed errors, each naming its own missing feature.
+presentation = ["dep:engine-renderer", "dep:engine-shell"]
 # Test-only (the T2-B isolation corrective, extended by the RMD-03
 # corrective to forward into engine-persist): the crossing's
 # process-death crash-test seams — compile-time EXCLUDED from every
@@ -19,10 +49,30 @@ build = "build.rs"
 crash-test-seams = ["engine-persist/crash-test-seams"]
 
 [dependencies]
+# A06 E-S2 (DECISION-A06 §4, owner-approved per D-EE-10 §2): the
+# pose-evaluation policy imports the animation core DIRECTLY from
+# engine-animation — the pure clip/skeleton/sampling/skinning crate
+# extracted at E-S1 — instead of reaching through engine-renderer's
+# animation shim. The GPU packing layer (repack_poses, MAX_POSE_BLOCKS,
+# PosePackError) stays renderer-side and keeps its renderer import.
+engine-animation = { path = "../engine-animation" }
 engine-core = { path = "../engine-core" }
-engine-persist = { path = "../engine-persist" }
-engine-renderer = { path = "../engine-renderer" }
-engine-shell = { path = "../engine-shell" }
+# default-features = false + the `sqlite` forwarding feature above
+# (D-EE-10 item 4): the default build resolves exactly today's
+# feature set (engine-persist's `sqlite`), while a
+# --no-default-features engine-slice build is genuinely local-only
+# (engine-persist compiles without rusqlite — the F-02 footprint
+# saving is real at the integration tier, not just the library
+# tier).
+engine-persist = { path = "../engine-persist", default-features = false }
+# E10: the two graphics dependencies are OPTIONAL — they resolve
+# only through the default-on `presentation` feature above, so the
+# headless composition (`--no-default-features --features sqlite`)
+# compiles neither SDL nor the renderer's naga shader build. The
+# DEFAULT configuration resolves exactly today's feature set (both
+# crates present, full interactive surface).
+engine-renderer = { path = "../engine-renderer", optional = true }
+engine-shell = { path = "../engine-shell", optional = true }
 
 [dev-dependencies]
 # Test-only: direct row access for the S6-C4 worker-backed SQLite

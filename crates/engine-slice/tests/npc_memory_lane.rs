@@ -746,7 +746,13 @@ fn a_rejected_journal_append_retries_the_same_episode() {
         .expect("the rejected append records the unresolved episode");
     assert_eq!(unresolved.episode, 0, "the first episode identity");
     assert_eq!(unresolved.keys.len(), 3, "the staged membership");
-    assert!(!unresolved.journaled, "nothing is durable for it");
+    assert!(
+        matches!(
+            unresolved.phase,
+            engine_slice::npc_memory_lane::RetryPhase::Unjournaled
+        ),
+        "nothing is durable for it"
+    );
     assert!(book.claimed.is_empty(), "no key is claimed");
     assert_eq!(
         book.episodes, 1,
@@ -991,6 +997,609 @@ fn a_late_classification_survives_the_reopen() {
     drop(recovered_book);
 }
 
+/// P1-B04 (the engineering-excellence corrective): a classification-sync
+/// flush whose journal capture SUCCEEDED but whose apply failed is
+/// completed by the apply only, AND the sync bookkeeping established at
+/// the failure boundary (the journal holds the sync as fact) means the
+/// flush condition does NOT fire a second transaction for the same sync
+/// — the first form of the fix left `journaled_classifications` stale
+/// here, re-flushing a duplicate episode on the next submit.
+#[test]
+fn a_journaled_classification_flush_completes_without_a_duplicate() {
+    let dir = TestDir::new("b04-journaled-flush");
+    let mut spine = make_spine();
+    let mut pipeline = fresh_pipeline(&dir);
+    let mut book = MemoryCommitBook::default();
+
+    // The record episode + the late classification (the finding-21
+    // shape): three records confirmed, the candidate classified AFTER
+    // the final record episode — a live sync the journal does not hold.
+    schedule_encounter(&mut spine, 1, EncounterKind::Altercation, 0, 0, Tick(5)).unwrap();
+    spine.run_ticks(5);
+    commit_witness_captures(&mut spine, &mut pipeline, &mut book, 0, true).unwrap();
+    assert_eq!(spine.world().lane.witness_conservation(0), (3, 0, 3));
+    let candidate_key = MemoryKey {
+        event: 1,
+        witness: 0,
+        kind: MemoryKind::ReputationCandidate,
+    };
+    assert_eq!(
+        spine.world_mut().lane.classify(&candidate_key, true),
+        engine_core::npc_memory::ClassifyOutcome::Classified,
+        "the live decision applies"
+    );
+    let current = spine.world().lane.witness_classifications(0);
+    assert!(
+        !current.is_empty(),
+        "the late classification exists to flush"
+    );
+
+    // THE INTERRUPTED FLUSH: the bridge stages and journals the
+    // classification-sync episode exactly as the flush does (the
+    // unit-marker span, the current sync as the plan), then the apply
+    // fails — the book records the unresolved episode at the journaled
+    // phase WITH the episode tracking and the sync snapshot (the
+    // journal-durable truth), exactly as the corrected failure path
+    // does.
+    let episode = book.episodes;
+    book.episodes += 1;
+    let consequence = ConsequenceId::new(0, episode, 0);
+    let position = engine_persist::envelope::SourcePosition {
+        head: None,
+        tick: spine.world().last_tick.as_u64(),
+    };
+    let span = engine_persist::consequence::OccurrenceSpan::new(0, 1).unwrap();
+    let envelope = engine_persist::envelope::ConsequenceEnvelope::capture(
+        consequence,
+        vec![engine_persist::envelope::ClassifiedSpan::new(
+            span,
+            engine_persist::envelope::DurabilityClass::DurableEligible,
+        )],
+        engine_persist::envelope::SignalLane::Captured,
+        engine_persist::envelope::CounterValues::default(),
+        engine_persist::envelope::SourceBaseline {
+            counters: engine_persist::envelope::CounterValues::default(),
+            award: engine_persist::consequence::AwardCheckpoint {
+                durable: engine_persist::consequence::Coverage::new(),
+                provisional: engine_persist::consequence::Coverage::new(),
+            },
+        },
+        position,
+    )
+    .unwrap();
+    pipeline.stage(envelope).unwrap();
+    let plan = engine_slice::npc_memory_lane::MemoryPlan {
+        witness: 0,
+        episode,
+        records: Vec::new(),
+        classifications: current.clone(),
+    }
+    .encode()
+    .unwrap();
+    pipeline
+        .capture(
+            position,
+            engine_persist::envelope::DurabilityClass::DurableEligible,
+            Vec::new(),
+            vec![engine_persist::journal::FrontierEntry { region: 0, episode }],
+            plan,
+        )
+        .unwrap();
+    // The apply NEVER runs — the book records the journaled unresolved
+    // state exactly as the corrected failure path does (the episode
+    // tracking and the sync snapshot established AT the boundary).
+    book.episode_keys.insert(episode, (consequence, Vec::new()));
+    book.journaled_classifications.insert(0, current);
+    book.unresolved = Some(engine_slice::npc_memory_lane::UnresolvedEpisode {
+        kind: engine_slice::npc_memory_lane::UnresolvedKind::ClassificationSync,
+        witness: 0,
+        episode,
+        consequence,
+        keys: Vec::new(),
+        phase: engine_slice::npc_memory_lane::RetryPhase::Journaled,
+    });
+
+    // THE COMPLETION: the next submit finishes the apply only — no new
+    // envelope, no second classification-sync transaction, the same
+    // consequence (the stale-snapshot form re-flushed a duplicate here).
+    let keys = commit_witness_captures(&mut spine, &mut pipeline, &mut book, 0, true).unwrap();
+    assert!(keys.is_empty(), "no new records — the completion only");
+    assert!(book.unresolved.is_none(), "the completion cleared it");
+    let mut confirmed = pipeline.confirmed_keys();
+    confirmed.sort_unstable();
+    assert_eq!(
+        confirmed,
+        vec![ConsequenceId::new(0, 0, 0), consequence],
+        "exactly TWO durable consequences: the record episode and the ONE classification-sync episode"
+    );
+    assert_eq!(
+        book.episodes,
+        episode + 1,
+        "the retry consumed no new episode id"
+    );
+
+    // THE COLD REOPEN: the classified score survives the interrupted
+    // flush (the journal holds the sync; the recovery applies it).
+    drop(pipeline);
+    let reopened = fresh_pipeline(&dir);
+    let recovered = recover_memory_lane(&reopened).unwrap();
+    let mut fresh_spine = make_spine();
+    let _recovered_book = install_recovered_lane(&mut fresh_spine, recovered);
+    assert_eq!(
+        fresh_spine.world().lane.reputation_score().unwrap(),
+        -3,
+        "the late classification survives the reopen"
+    );
+    drop(reopened);
+}
+
+/// P1-B04 (the engineering-excellence corrective): a classification-sync
+/// flush whose STAGE was definitely rejected (nothing durable) is
+/// re-staged by the retry under the SAME episode identity — the
+/// unit-marker span shape and a FRESH plan (the current sync) — never a
+/// new episode id. The first form of the fix built the record path's
+/// membership span over the empty key set, which fails closed
+/// (`OccurrenceSpan::new(0, 0)` is `Inverted`) and silently fell back
+/// to a fresh identity.
+#[test]
+fn an_unjournaled_classification_flush_retries_the_same_identity() {
+    let dir = TestDir::new("b04-unjournaled-flush");
+    let mut spine = make_spine();
+    let mut pipeline = fresh_pipeline(&dir);
+    let mut book = MemoryCommitBook::default();
+
+    // The same setup: the record episode confirmed, the late
+    // classification live (nothing journaled for it yet).
+    schedule_encounter(&mut spine, 1, EncounterKind::Altercation, 0, 0, Tick(5)).unwrap();
+    spine.run_ticks(5);
+    commit_witness_captures(&mut spine, &mut pipeline, &mut book, 0, true).unwrap();
+    assert_eq!(spine.world().lane.witness_conservation(0), (3, 0, 3));
+    let candidate_key = MemoryKey {
+        event: 1,
+        witness: 0,
+        kind: MemoryKind::ReputationCandidate,
+    };
+    assert_eq!(
+        spine.world_mut().lane.classify(&candidate_key, true),
+        engine_core::npc_memory::ClassifyOutcome::Classified,
+        "the live decision applies"
+    );
+
+    // THE FAILED FLUSH: the stage append was definitely rejected — the
+    // book records the unresolved classification-sync episode at the
+    // unjournaled phase (nothing durable, no bookkeeping).
+    let episode = book.episodes;
+    book.episodes += 1;
+    let consequence = ConsequenceId::new(0, episode, 0);
+    book.unresolved = Some(engine_slice::npc_memory_lane::UnresolvedEpisode {
+        kind: engine_slice::npc_memory_lane::UnresolvedKind::ClassificationSync,
+        witness: 0,
+        episode,
+        consequence,
+        keys: Vec::new(),
+        phase: engine_slice::npc_memory_lane::RetryPhase::Unjournaled,
+    });
+
+    // THE RETRY: the completion re-stages the SAME identity (the
+    // unit-marker span, the CURRENT sync as a fresh plan), journals,
+    // applies, and establishes the bookkeeping — then the flush
+    // condition sees the snapshot match and fires nothing.
+    let keys = commit_witness_captures(&mut spine, &mut pipeline, &mut book, 0, true).unwrap();
+    assert!(keys.is_empty(), "no new records — the retry only");
+    assert!(book.unresolved.is_none(), "the completion cleared it");
+    let mut confirmed = pipeline.confirmed_keys();
+    confirmed.sort_unstable();
+    assert_eq!(
+        confirmed,
+        vec![ConsequenceId::new(0, 0, 0), consequence],
+        "exactly TWO durable consequences under the SAME episode id the failure consumed"
+    );
+    assert_eq!(
+        book.episodes,
+        episode + 1,
+        "the retry consumed no new episode id"
+    );
+
+    // THE COLD REOPEN: the classified score survives.
+    drop(pipeline);
+    let reopened = fresh_pipeline(&dir);
+    let recovered = recover_memory_lane(&reopened).unwrap();
+    let mut fresh_spine = make_spine();
+    let _recovered_book = install_recovered_lane(&mut fresh_spine, recovered);
+    assert_eq!(
+        fresh_spine.world().lane.reputation_score().unwrap(),
+        -3,
+        "the late classification survives the reopen"
+    );
+    drop(reopened);
+}
+
+/// IA-01 (the independent audit's BLOCKER, B04 reopened): a
+/// classification flush whose journal write IS durable but whose
+/// verification cannot reread the path — the journal's `AfterSync`
+/// seam with the file moved aside while its write handle stays open
+/// (the sync succeeds on the open handle; the reconciliation's reread
+/// of the PATH fails) — separates a successful durable write from a
+/// transient verification failure. The defective bridge escaped with
+/// the episode staged and no unresolved record: the next submit saw
+/// the same dirty classification, reserved a fresh episode, and
+/// captured BOTH envelopes under the new plan — the cold reopen then
+/// refused the journal at `plan-identity-mismatch`. The audit's fault
+/// sequence verbatim: the faulted submit errors; the SAME-HANDLE
+/// submit after the path is restored reconciles the EXACT previous
+/// attempt (never a fresh identity); the COLD REOPEN SUCCEEDS and
+/// recovers the classification.
+#[test]
+fn an_indeterminate_journal_write_reconciles_the_exact_attempt() {
+    let dir = TestDir::new("ia01-indeterminate-write");
+    let mut spine = make_spine();
+    let mut pipeline = fresh_pipeline(&dir);
+    let mut book = MemoryCommitBook::default();
+
+    // The late-classification fixture (the B04 shape): the record
+    // episode confirmed, the candidate classified AFTER it — a live
+    // sync the journal does not hold yet.
+    schedule_encounter(&mut spine, 1, EncounterKind::Altercation, 0, 0, Tick(5)).unwrap();
+    spine.run_ticks(5);
+    commit_witness_captures(&mut spine, &mut pipeline, &mut book, 0, true).unwrap();
+    assert_eq!(spine.world().lane.witness_conservation(0), (3, 0, 3));
+    let candidate_key = MemoryKey {
+        event: 1,
+        witness: 0,
+        kind: MemoryKind::ReputationCandidate,
+    };
+    assert_eq!(
+        spine.world_mut().lane.classify(&candidate_key, true),
+        engine_core::npc_memory::ClassifyOutcome::Classified,
+        "the live decision applies"
+    );
+    drop(pipeline);
+
+    // THE FAULTED FLUSH: the journal opened with its AfterSync /
+    // InjectError seam, then the path moved aside while the write
+    // handle stays open. The capture's frames and commit record are
+    // written and fsynced (the transaction IS durable); the injected
+    // post-sync error forces the ambiguous-commit reconciliation,
+    // which cannot reread the path — the honest indeterminate error.
+    let journal = engine_persist::journal::T1Journal::open_with(
+        dir.journal(),
+        Some(engine_persist::journal::JournalFaultControl::new().arm(
+            engine_persist::journal::JournalFaultPoint::AfterSync,
+            FaultAction::InjectError,
+        )),
+    )
+    .unwrap();
+    let mut faulted =
+        CommitPipeline::open(LocalFileMedium::open(dir.store()).unwrap(), journal).unwrap();
+    let aside = dir.journal().with_extension("t1.aside");
+    fs::rename(dir.journal(), &aside).expect("the journal path moves aside");
+    let result = commit_witness_captures(&mut spine, &mut faulted, &mut book, 0, true);
+    assert!(
+        result.is_err(),
+        "the reread failure propagates (an honest error): {result:?}"
+    );
+    // THE RETAINED ATTEMPT: the book holds the episode — the identity
+    // and shape the retry must RECONCILE (the defective bridge
+    // recorded nothing here, and the next submit double-captured).
+    let unresolved = book
+        .unresolved
+        .as_ref()
+        .expect("the indeterminate write retains the episode");
+    assert_eq!(
+        unresolved.episode, 1,
+        "the classification-sync episode identity"
+    );
+    assert!(
+        unresolved.keys.is_empty(),
+        "the flush shape's empty membership"
+    );
+
+    // THE SAME-HANDLE RETRY after the path is restored: the completion
+    // reconciles the EXACT previous attempt — the journal's idempotent
+    // duplicate recognition returns the durable transaction's receipt
+    // (no second frame, no fresh plan, no second envelope). The
+    // defective bridge staged a SECOND envelope here, captured both
+    // under plan 2, and then failed `ConflictingReuse` at the canonical
+    // commit.
+    fs::rename(&aside, dir.journal()).expect("the journal path is restored");
+    let result = commit_witness_captures(&mut spine, &mut faulted, &mut book, 0, true);
+    assert!(
+        result.is_ok(),
+        "the retry reconciles the exact attempt (never a fresh identity): {result:?}"
+    );
+    assert!(
+        result.unwrap().is_empty(),
+        "no new records — the completion only"
+    );
+    assert!(book.unresolved.is_none(), "the completion cleared it");
+    // The audit's enumeration, on the fixed shape: exactly the record
+    // episode and the ONE classification-sync episode — never a third
+    // transaction carrying both envelopes (the audit observed plan 2
+    // with envelopes [1, 2] here).
+    let transactions = faulted.journal().transactions();
+    assert_eq!(transactions.len(), 2, "exactly two journal transactions");
+    assert_eq!(
+        transactions[0].frontier.first().unwrap().episode,
+        0,
+        "the record episode"
+    );
+    assert_eq!(transactions[0].envelopes.len(), 1);
+    assert_eq!(
+        transactions[1].frontier.first().unwrap().episode,
+        1,
+        "the classification-sync episode under its OWN identity"
+    );
+    assert_eq!(
+        transactions[1].envelopes.len(),
+        1,
+        "ONE envelope — never the leftover double-capture"
+    );
+    let mut confirmed = faulted.confirmed_keys();
+    confirmed.sort_unstable();
+    assert_eq!(
+        confirmed,
+        vec![ConsequenceId::new(0, 0, 0), ConsequenceId::new(0, 1, 0)],
+        "TWO durable consequences — one per episode, none per retry"
+    );
+    drop(faulted);
+
+    // THE COLD REOPEN (the audit's terminal step): the journal is
+    // internally consistent — the recovery SUCCEEDS (the defective
+    // bridge's journal failed `plan-identity-mismatch` exactly here)
+    // and the late classification is recovered with the episode
+    // counter intact.
+    let reopened = fresh_pipeline(&dir);
+    let recovered = recover_memory_lane(&reopened).unwrap();
+    assert_eq!(
+        recovered.book.episodes, 2,
+        "the recovered book's episode counter"
+    );
+    let mut fresh_spine = make_spine();
+    let _recovered_book = install_recovered_lane(&mut fresh_spine, recovered);
+    assert_eq!(
+        fresh_spine.world().lane.reputation_score().unwrap(),
+        -3,
+        "the late classification survives the reopen"
+    );
+    assert_eq!(
+        fresh_spine.world().lane.witness_conservation(0),
+        (3, 0, 3),
+        "the recovered witness is materialized with its confirmed records"
+    );
+    assert_lane_conservation(&fresh_spine, "the IA-01 campaign");
+    drop(reopened);
+}
+
+/// IA-05 (the independent audit's major, B04's commit-confirmation
+/// half reopened): a canonical submission whose medium write is
+/// durable but unacknowledged — the medium's `AfterRootDirSync` seam
+/// (the revision IS installed, the rename happened; the reply is
+/// lost) — leaves the verifier's pending candidate retained. The
+/// defective bridge handled only `Confirmed`: every later submit on
+/// the SAME pipeline refused `AttemptUnresolved` forever, the only
+/// escape being dropping the pipeline. The flush half now drives the
+/// existing reconcile/retry machinery on the live handle — the same
+/// pipeline completes its own uncertain canonical commit.
+#[test]
+fn a_live_handle_completes_its_uncertain_canonical_commit() {
+    let dir = TestDir::new("ia05-live-handle");
+    let mut spine = make_spine();
+    let mut pipeline = fresh_pipeline(&dir);
+    let mut book = MemoryCommitBook::default();
+
+    // The late-classification fixture (the audit's IA-05 shape): the
+    // record episode confirmed, the candidate classified after it.
+    schedule_encounter(&mut spine, 1, EncounterKind::Altercation, 0, 0, Tick(5)).unwrap();
+    spine.run_ticks(5);
+    commit_witness_captures(&mut spine, &mut pipeline, &mut book, 0, true).unwrap();
+    assert_eq!(spine.world().lane.witness_conservation(0), (3, 0, 3));
+    let candidate_key = MemoryKey {
+        event: 1,
+        witness: 0,
+        kind: MemoryKind::ReputationCandidate,
+    };
+    assert_eq!(
+        spine.world_mut().lane.classify(&candidate_key, true),
+        engine_core::npc_memory::ClassifyOutcome::Classified,
+        "the live decision applies"
+    );
+    let id0 = ConsequenceId::new(0, 0, 0);
+    drop(pipeline);
+
+    // THE UNCERTAIN CANONICAL COMMIT: the medium's AfterRootDirSync
+    // seam with the journal UNFAULTED — the classification-sync
+    // episode journals and applies cleanly; the canonical submission's
+    // revision is installed but the acknowledgment is lost. The first
+    // submit returns the ordinary empty success (the honest ambiguous
+    // outcome — the audit observed exactly this), with the episode
+    // not yet canonically confirmed.
+    let mut faulted = CommitPipeline::open(
+        LocalFileMedium::open_with(
+            dir.store(),
+            Some(FaultControl::new().arm(FaultPoint::AfterRootDirSync, FaultAction::InjectError)),
+        )
+        .unwrap(),
+        T1Journal::open(dir.journal()).unwrap(),
+    )
+    .unwrap();
+    let keys = commit_witness_captures(&mut spine, &mut faulted, &mut book, 0, true).unwrap();
+    assert!(keys.is_empty(), "no new records — the flush only");
+    let id1 = ConsequenceId::new(0, 1, 0);
+    assert!(
+        !faulted.is_confirmed(id1),
+        "the uncertain submission is not yet confirmed"
+    );
+    assert_eq!(
+        faulted.journal().transactions().len(),
+        2,
+        "the flush's journal transaction is durable"
+    );
+
+    // THE LIVE-HANDLE COMPLETION: the next submit on the SAME pipeline
+    // (the fault still armed) — the defective bridge returned
+    // `AttemptUnresolved` here, on this submit and every later one.
+    // The flush half drives the retained pending attempt: the
+    // reconcile re-reads and verifies the installed revision and
+    // confirms it — no fresh submission needed, no pipeline reopen.
+    let result = commit_witness_captures(&mut spine, &mut faulted, &mut book, 0, true);
+    assert!(
+        result.is_ok(),
+        "the SAME pipeline finishes its own uncertain commit (IA-05): {result:?}"
+    );
+    assert!(result.unwrap().is_empty(), "still zero new events");
+    assert!(
+        faulted.is_confirmed(id1),
+        "the live handle's reconcile confirmed the uncertain submission"
+    );
+    let mut confirmed = faulted.confirmed_keys();
+    confirmed.sort_unstable();
+    assert_eq!(
+        confirmed,
+        vec![id0, id1],
+        "both episodes confirmed through the live handle"
+    );
+
+    // THE THIRD SUBMIT: no refusal loop — the ordinary nothing-pending
+    // shape (the defective bridge errored `AttemptUnresolved` forever).
+    let keys = commit_witness_captures(&mut spine, &mut faulted, &mut book, 0, true).unwrap();
+    assert!(keys.is_empty(), "the settled pipeline is an ordinary no-op");
+    assert_eq!(
+        spine.world().lane.witness_conservation(0),
+        (3, 0, 3),
+        "the lane's records stayed confirmed throughout"
+    );
+
+    // THE COLD REOPEN: the recovered state is consistent (the
+    // classification survived; the confirmed boundary holds).
+    drop(faulted);
+    let reopened = fresh_pipeline(&dir);
+    let recovered = recover_memory_lane(&reopened).unwrap();
+    assert_eq!(recovered.book.episodes, 2, "the recovered episode counter");
+    let mut fresh_spine = make_spine();
+    let _recovered_book = install_recovered_lane(&mut fresh_spine, recovered);
+    assert_eq!(
+        fresh_spine.world().lane.reputation_score().unwrap(),
+        -3,
+        "the late classification survives the reopen"
+    );
+    assert_eq!(
+        fresh_spine.world().lane.witness_conservation(0),
+        (3, 0, 3),
+        "the recovered witness is materialized with its confirmed records"
+    );
+    drop(reopened);
+}
+
+/// IA-01's fresh-session half: the indeterminate write's retained
+/// attempt must complete on a REOPENED pipeline too. A fresh
+/// pipeline's open seeds the envelope identity from the journal's
+/// durable state — a blind re-stage of the retained envelope would
+/// refuse `ConflictingReuse` there (the identity is tracked as
+/// journaled, which is not a verdict about the attempt). The
+/// completion therefore consults the journal's committed set FIRST
+/// and finds the EXACT attempt (the byte-identical envelope and
+/// plan), completing the bookkeeping and the apply without staging
+/// anything.
+#[test]
+fn an_indeterminate_write_completes_on_a_fresh_pipeline() {
+    let dir = TestDir::new("ia01-fresh-pipeline");
+    let mut spine = make_spine();
+    let mut pipeline = fresh_pipeline(&dir);
+    let mut book = MemoryCommitBook::default();
+
+    // The late-classification fixture, then the faulted flush with the
+    // journal path moved aside (the IA-01 sequence's first half: the
+    // transaction IS durable, the verification could not reread).
+    schedule_encounter(&mut spine, 1, EncounterKind::Altercation, 0, 0, Tick(5)).unwrap();
+    spine.run_ticks(5);
+    commit_witness_captures(&mut spine, &mut pipeline, &mut book, 0, true).unwrap();
+    assert_eq!(spine.world().lane.witness_conservation(0), (3, 0, 3));
+    let candidate_key = MemoryKey {
+        event: 1,
+        witness: 0,
+        kind: MemoryKind::ReputationCandidate,
+    };
+    assert_eq!(
+        spine.world_mut().lane.classify(&candidate_key, true),
+        engine_core::npc_memory::ClassifyOutcome::Classified,
+        "the live decision applies"
+    );
+    drop(pipeline);
+
+    let journal = engine_persist::journal::T1Journal::open_with(
+        dir.journal(),
+        Some(engine_persist::journal::JournalFaultControl::new().arm(
+            engine_persist::journal::JournalFaultPoint::AfterSync,
+            FaultAction::InjectError,
+        )),
+    )
+    .unwrap();
+    let mut faulted =
+        CommitPipeline::open(LocalFileMedium::open(dir.store()).unwrap(), journal).unwrap();
+    let aside = dir.journal().with_extension("t1.aside");
+    fs::rename(dir.journal(), &aside).expect("the journal path moves aside");
+    let result = commit_witness_captures(&mut spine, &mut faulted, &mut book, 0, true);
+    assert!(result.is_err(), "the reread failure propagates: {result:?}");
+    assert!(
+        book.unresolved.is_some(),
+        "the indeterminate write retains the episode"
+    );
+
+    // THE FRESH PIPELINE: the path restored, the FAULTED handle
+    // dropped, a clean pipeline reopened over the same store and
+    // journal — its open read the durable transaction (the identity
+    // is now tracked as journaled by the fresh authority).
+    fs::rename(&aside, dir.journal()).expect("the journal path is restored");
+    drop(faulted);
+    let mut reopened = fresh_pipeline(&dir);
+    assert_eq!(
+        reopened.journal().transactions().len(),
+        2,
+        "the fresh journal read the durable flush transaction"
+    );
+
+    // THE COMPLETION: the journal's committed set is consulted FIRST —
+    // the exact attempt is found (no staging, no ConflictingReuse, no
+    // second envelope), the bookkeeping and the apply complete, and
+    // the flush half confirms the episode canonically.
+    let result = commit_witness_captures(&mut spine, &mut reopened, &mut book, 0, true);
+    assert!(
+        result.is_ok(),
+        "the fresh pipeline completes the retained attempt: {result:?}"
+    );
+    assert!(
+        result.unwrap().is_empty(),
+        "no new records — the completion only"
+    );
+    assert!(book.unresolved.is_none(), "the completion cleared it");
+    assert_eq!(
+        reopened.journal().transactions().len(),
+        2,
+        "still exactly two journal transactions — the completion staged nothing"
+    );
+    let mut confirmed = reopened.confirmed_keys();
+    confirmed.sort_unstable();
+    assert_eq!(
+        confirmed,
+        vec![ConsequenceId::new(0, 0, 0), ConsequenceId::new(0, 1, 0)],
+        "both episodes confirmed through the fresh handle"
+    );
+
+    // THE COLD REOPEN: consistent, the classification recovered.
+    drop(reopened);
+    let reopened = fresh_pipeline(&dir);
+    let recovered = recover_memory_lane(&reopened).unwrap();
+    assert_eq!(recovered.book.episodes, 2, "the recovered episode counter");
+    let mut fresh_spine = make_spine();
+    let _recovered_book = install_recovered_lane(&mut fresh_spine, recovered);
+    assert_eq!(
+        fresh_spine.world().lane.reputation_score().unwrap(),
+        -3,
+        "the late classification survives the reopen"
+    );
+    drop(reopened);
+}
+
 /// THE FINDING 20 JOURNALED ARM: an episode whose journal capture
 /// SUCCEEDED but whose apply failed (or whose session died between
 /// the two) is completed by the apply only — the retry never
@@ -1077,11 +1686,12 @@ fn a_journaled_unresolved_episode_completes_with_the_apply_only() {
         book.claimed.insert(*key);
     }
     book.unresolved = Some(engine_slice::npc_memory_lane::UnresolvedEpisode {
+        kind: engine_slice::npc_memory_lane::UnresolvedKind::Record,
         witness: 0,
         episode,
         consequence,
         keys: keys.clone(),
-        journaled: true,
+        phase: engine_slice::npc_memory_lane::RetryPhase::Journaled,
     });
 
     // THE COMPLETION: the next call finishes the apply only — no new

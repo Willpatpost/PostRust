@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! The Cycle 6-F shadow gates (see docs/AUTONOMOUS-CYCLE-PROTOCOL.md
 //! §2 item 2) and the Era-1 SOFT-shadow gate: the shadow map's depth
 //! values pinned against the CPU raycaster (the known-answer check —
@@ -48,6 +56,8 @@ use engine_renderer::{
     ValidationPreference,
 };
 use engine_shell::{DriverPreference, ShellApp, ShellConfig};
+use engine_slice::corner_demo::corner_submission;
+use engine_slice::corner_scene::corner_bounds;
 
 // The host allocation counter test-support module (finding 10's
 // missing gate; tests/common/ — not a standalone test target).
@@ -105,7 +115,18 @@ fn capture_corner(
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner(matrix, eye, light, size)
+            .submit_frame(corner_submission(
+                matrix,
+                eye,
+                light,
+                None,
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -122,7 +143,18 @@ fn capture_shadowed(
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(matrix, eye, light, BIAS, size)
+            .submit_frame(corner_submission(
+                matrix,
+                eye,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -317,7 +349,29 @@ fn compare_map(
 /// semantic divergence (a wrong matrix or box moves texels by
 /// 1e-2-scale, not 1e-7). A future exceed is an INVESTIGATION again:
 /// re-measure, document, correct — never a silent widening.
-const POPULATED_MAP_TOLERANCE: f32 = 3.0e-7;
+///
+/// THE CROSS-PLATFORM CORRECTION (RIG-PENDING-02, the owner's
+/// explicit decision 2026-11-27, option 1 of the recorded three):
+/// the gate's FIRST real-GPU execution (the RTX 5070 Ti, driver
+/// 617.42) measured the same census with per-class maxima clear
+/// 0.00e0 / ground 1.31e-6 / building 4.26e-6 / npc 1.97e-6 /
+/// vehicle 3.16e-6 — every mismatch 1–2 ulps at the compared
+/// magnitudes (the recorded sample: gpu 0.863685 vs cpu 0.863687),
+/// the census SHAPE identical to lavapipe's (npc/vehicle an order
+/// under building), 487,690 of 1,035,970 compared texels at the
+/// epsilon tail. The real GPU's rasterizer rounds depth ~14×
+/// further from the CPU raycaster than the software rasterizer
+/// does — hardware precision divergence, not a geometry defect
+/// (macroscopic deltas and the sibling batteries failing would be
+/// that signature; the four same-path batteries were green). The
+/// owner's chosen disposition: ONE tolerance sized for both
+/// platforms — 1e-5, still ~2,000× tighter than any real geometry
+/// error (a wrong triangle lands at 1e-1-scale deltas, never the
+/// sixth decimal) and ~2.3× above the rig's measured tail. The
+/// lavapipe evidence and this rig measurement are both on record;
+/// a future exceed is an INVESTIGATION — re-measure, document,
+/// correct — never a silent widening.
+const POPULATED_MAP_TOLERANCE: f32 = 1.0e-5;
 
 /// One class's comparison census (the investigation's evidence: the
 /// compared and mismatched counts and the max error, per class).
@@ -607,13 +661,16 @@ fn shadow_map_depths_match_the_raycaster_and_pixels_gate() {
     let mut renderer = Renderer::new(
         app.window(),
         RenderConfig {
-            demo_scene: DemoScenePreference::Corner,
+            demo_scene: DemoScenePreference::Omitted,
             validation: ValidationPreference::On,
             replace_pipelines: true,
             ..Default::default()
         },
     )
     .unwrap();
+    // P4 S6: the corner content is ATTACHED (the Corner construction
+    // preference is deleted) - the same public attach every consumer uses.
+    engine_slice::corner_scene::attach_corner_scene(&mut renderer).unwrap();
     let size = app.window().size_in_pixels();
     assert_eq!(size, (256, 256));
     assert!(renderer.stats().validation_active);
@@ -645,7 +702,18 @@ fn shadow_map_depths_match_the_raycaster_and_pixels_gate() {
     let (matrix, eye) = ground_camera([0.0, 0.0], 1.0);
     assert!(
         renderer
-            .render_corner_shadowed(&matrix, eye, light, BIAS, size)
+            .submit_frame(corner_submission(
+                &matrix,
+                eye,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -742,7 +810,18 @@ fn shadow_map_depths_match_the_raycaster_and_pixels_gate() {
     {
         let scope = common::HostAllocScope::new();
         let outcome = renderer
-            .render_corner_shadowed(&matrix, eye, light, BIAS, size)
+            .submit_frame(corner_submission(
+                &matrix,
+                eye,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size,
+            ))
             .unwrap();
         let allocs = scope.count();
         drop(scope);
@@ -758,13 +837,35 @@ fn shadow_map_depths_match_the_raycaster_and_pixels_gate() {
     // rebuilds the shadow state; the map known-answer holds on the
     // replacement, and the counters resume constant.
     let replacement = renderer
-        .render_corner_shadowed(&matrix, eye, light, BIAS, (size.0 + 8, size.1 + 8))
+        .submit_frame(corner_submission(
+            &matrix,
+            eye,
+            light,
+            Some(BIAS),
+            corner_bounds(),
+            None,
+            None,
+            false,
+            None,
+            (size.0 + 8, size.1 + 8),
+        ))
         .unwrap();
     assert!(replacement.recreated, "the resize forced a recreation");
     renderer.request_shadow_map_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(&matrix, eye, light, BIAS, size)
+            .submit_frame(corner_submission(
+                &matrix,
+                eye,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -831,6 +932,22 @@ fn shadow_map_depths_match_the_raycaster_and_pixels_gate() {
 ///   few texels), and the rest-vs-walked EXPECTATION maps differ at
 ///   73 texels — the shadows move with the crowd.
 ///
+/// THE R2 PALETTE SEMANTICS (P5 §3.2(e), the stander pose-dedup —
+/// the re-basing this gate carries): `corner_population`'s npc
+/// instances carry the DEDUP pose indices (the 8 waiters share
+/// palette block 0, walker j its own block at 1 + j) and the
+/// evaluators emit the PALETTE — one shared rest block + one block
+/// per walker, 17 at this table's 8-stander/16-walker disposition —
+/// never one block per npc. The rest regime's supply and the walk
+/// regime's count expectation below were re-based onto those
+/// semantics; the occluders already select through each instance's
+/// remapped `pose_index` (`NpcOccluder::new` reads
+/// `blocks[pose_index]`), so the oracle reads exactly the blocks
+/// the renderer drew from and the census/differential numbers above
+/// are UNCHANGED (the per-npc skin matrices are bit-identical by
+/// the lane's identity proof — re-verified on this rig: the rest
+/// census re-matches the documented measured numbers exactly).
+///
 /// THE NPC CLASS'S DENSITY LESSON (measured, recorded — the
 /// stage-4a census's own tradition): the cascade's texel is
 /// 0.110 m over the ~80 m span, so a 0.42 m-wide figure spans
@@ -870,13 +987,16 @@ fn populated_shadow_map_matches_the_raycaster() {
     let mut renderer = Renderer::new(
         app.window(),
         RenderConfig {
-            demo_scene: DemoScenePreference::Corner,
+            demo_scene: DemoScenePreference::Omitted,
             validation: ValidationPreference::On,
             replace_pipelines: true,
             ..Default::default()
         },
     )
     .unwrap();
+    // P4 S6: the corner content is ATTACHED (the Corner construction
+    // preference is deleted) - the same public attach every consumer uses.
+    engine_slice::corner_scene::attach_corner_scene(&mut renderer).unwrap();
     let size = app.window().size_in_pixels();
     assert_eq!(size, (256, 256));
     assert!(renderer.stats().validation_active);
@@ -891,11 +1011,26 @@ fn populated_shadow_map_matches_the_raycaster() {
     // light's, not the camera's) — the 6-F gate's own ground probe.
     let (matrix, eye) = ground_camera([0.0, 0.0], 1.0);
 
-    // ================= THE REST-POSE MAP.
-    let rest_blocks: Vec<_> = (0..npc.len())
-        .map(|_| engine_renderer::animation::rest_pose_block())
+    // ================= THE REST-POSE MAP. The rest regime's supply
+    // is PALETTE-SHAPED (the R2 §3.2(e) semantics): the population's
+    // instances carry the dedup pose indices (the 8 waiters share
+    // block 0, walker j at 1 + j), so ONE rest block per PALETTE
+    // SLOT — their max pose_index + 1, 17 at this table's
+    // 8-stander/16-walker disposition — puts every npc at the
+    // bit-exact rest; the pre-dedup fixture supplied one rest copy
+    // per npc (24). Every selected block is the rest either way, so
+    // the rest map's bytes and census are unchanged.
+    let rest_palette_slots = npc.iter().map(|i| i.pose_index).max().unwrap() as usize + 1;
+    assert_eq!(
+        rest_palette_slots, 17,
+        "the corner table's palette: one shared rest + the 16 walkers"
+    );
+    let rest_blocks: Vec<_> = (0..rest_palette_slots)
+        .map(|_| engine_animation::rest_pose_block())
         .collect();
     let at_rest = ProxyPopulation {
+        instance_generation: 0,
+        pose_generation: 0,
         npc: &npc,
         npc_poses: &rest_blocks,
         npc_material: 1,
@@ -906,7 +1041,18 @@ fn populated_shadow_map_matches_the_raycaster() {
     };
     renderer.request_shadow_map_capture().unwrap();
     let frame = renderer
-        .render_corner_populated_shadowed(&matrix, eye, light, BIAS, &at_rest, size)
+        .submit_frame(corner_submission(
+            &matrix,
+            eye,
+            light,
+            Some(BIAS),
+            corner_bounds(),
+            Some(at_rest),
+            None,
+            false,
+            None,
+            size,
+        ))
         .unwrap();
     assert!(frame.presented);
     assert_eq!(
@@ -949,13 +1095,30 @@ fn populated_shadow_map_matches_the_raycaster() {
     assert_census(&rest_census, "rest");
 
     // ================= THE ANIMATED MAP (frame 33 — the population's
-    // own phases; the oracle reads the SAME walked blocks).
+    // own phases; the oracle reads the SAME walked palette). THE
+    // PALETTE-COUNT EXPECTATION (the R2 §3.2(e) stander dedup): the
+    // table's 8 waiters stand and 16 walk, so the evaluated palette
+    // is ONE shared rest block + the 16 walkers' own blocks = 17 —
+    // the pre-dedup fixture pinned one block per npc (24) under the
+    // parallel-vector shape; the occluders below select through
+    // each instance's remapped `pose_index`, so the oracle reads
+    // exactly the blocks the renderer drew from.
     let phases = engine_slice::corner_population::corner_population_phases();
+    let walkers = phases
+        .iter()
+        .filter(|p| matches!(p, engine_slice::corner_population::Phase::Walk(_)))
+        .count();
+    assert_eq!(walkers, 16, "the table's crossers and strollers walk");
     let mut walked_blocks = Vec::new();
     engine_slice::corner_population::evaluate_population_poses(33, &phases, &mut walked_blocks);
-    assert_eq!(walked_blocks.len(), npc.len());
-    // The walk is real: the 16 walkers are off rest (MEASURED: 16 of
-    // 24 blocks differ from the rest block).
+    assert_eq!(
+        walked_blocks.len(),
+        1 + walkers,
+        "the pose palette: one shared rest block + one block per walker"
+    );
+    // The walk is real: the walkers are off rest (MEASURED: 16 of
+    // the 17 palette blocks differ from the shared rest — block 0
+    // is the rest, blocks 1..=16 the walkers').
     assert!(
         walked_blocks
             .iter()
@@ -965,6 +1128,8 @@ fn populated_shadow_map_matches_the_raycaster() {
         "the frame-33 walkers are off the rest pose"
     );
     let walking = ProxyPopulation {
+        instance_generation: 0,
+        pose_generation: 0,
         npc: &npc,
         npc_poses: &walked_blocks,
         npc_material: 1,
@@ -975,7 +1140,18 @@ fn populated_shadow_map_matches_the_raycaster() {
     };
     renderer.request_shadow_map_capture().unwrap();
     let walked_frame = renderer
-        .render_corner_populated_shadowed(&matrix, eye, light, BIAS, &walking, size)
+        .submit_frame(corner_submission(
+            &matrix,
+            eye,
+            light,
+            Some(BIAS),
+            corner_bounds(),
+            Some(walking),
+            None,
+            false,
+            None,
+            size,
+        ))
         .unwrap();
     assert!(walked_frame.presented);
     let walked_map = renderer.take_shadow_map_capture().unwrap().unwrap();
@@ -1038,7 +1214,18 @@ fn populated_shadow_map_matches_the_raycaster() {
     for _ in 0..2 {
         renderer.request_shadow_map_capture().unwrap();
         let repeat_frame = renderer
-            .render_corner_populated_shadowed(&matrix, eye, light, BIAS, &walking, size)
+            .submit_frame(corner_submission(
+                &matrix,
+                eye,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                Some(walking),
+                None,
+                false,
+                None,
+                size,
+            ))
             .unwrap();
         assert!(repeat_frame.presented);
         let repeat_map = renderer.take_shadow_map_capture().unwrap().unwrap();
@@ -1359,13 +1546,16 @@ fn pcf_penumbra_pixels_match_the_cpu_filter_over_the_same_map_bytes() {
     let mut renderer = Renderer::new(
         app.window(),
         RenderConfig {
-            demo_scene: DemoScenePreference::Corner,
+            demo_scene: DemoScenePreference::Omitted,
             validation: ValidationPreference::On,
             replace_pipelines: true,
             ..Default::default()
         },
     )
     .unwrap();
+    // P4 S6: the corner content is ATTACHED (the Corner construction
+    // preference is deleted) - the same public attach every consumer uses.
+    engine_slice::corner_scene::attach_corner_scene(&mut renderer).unwrap();
     let size = app.window().size_in_pixels();
     assert_eq!(size, (256, 256));
     let _ = app.frame();
@@ -1379,7 +1569,18 @@ fn pcf_penumbra_pixels_match_the_cpu_filter_over_the_same_map_bytes() {
     let probe = ground_camera([0.0, 0.0], 1.0);
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, light, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1414,7 +1615,18 @@ fn pcf_penumbra_pixels_match_the_cpu_filter_over_the_same_map_bytes() {
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(&matrix, eye, light, BIAS, size)
+            .submit_frame(corner_submission(
+                &matrix,
+                eye,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1589,7 +1801,18 @@ fn pcf_penumbra_pixels_match_the_cpu_filter_over_the_same_map_bytes() {
         renderer.request_frame_capture().unwrap();
         assert!(
             renderer
-                .render_corner_shadowed(&matrix, eye, light, BIAS, size)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    eye,
+                    light,
+                    Some(BIAS),
+                    corner_bounds(),
+                    None,
+                    None,
+                    false,
+                    None,
+                    size
+                ))
                 .unwrap()
                 .presented
         );
@@ -1645,13 +1868,16 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     let mut renderer = Renderer::new(
         app.window(),
         RenderConfig {
-            demo_scene: DemoScenePreference::Corner,
+            demo_scene: DemoScenePreference::Omitted,
             validation: ValidationPreference::On,
             replace_pipelines: true,
             ..Default::default()
         },
     )
     .unwrap();
+    // P4 S6: the corner content is ATTACHED (the Corner construction
+    // preference is deleted) - the same public attach every consumer uses.
+    engine_slice::corner_scene::attach_corner_scene(&mut renderer).unwrap();
     let size = app.window().size_in_pixels();
     assert_eq!(size, (256, 256));
 
@@ -1662,7 +1888,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     let probe = ground_camera([0.0, 0.0], 1.0);
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, light, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1673,7 +1910,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     let light_first = light;
     assert!(
         renderer
-            .render_corner(&probe.0, probe.1, light_first, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                light_first,
+                None,
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1707,7 +1955,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     // Render the shadowed frame with the second light and take.
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, second_light, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                second_light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1728,7 +1987,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     renderer.request_shadow_map_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, light_first, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                light_first,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1751,7 +2021,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
         renderer.request_shadow_map_capture().unwrap();
         assert!(
             renderer
-                .render_corner_shadowed(&probe.0, probe.1, light_first, BIAS, size)
+                .submit_frame(corner_submission(
+                    &probe.0,
+                    probe.1,
+                    light_first,
+                    Some(BIAS),
+                    corner_bounds(),
+                    None,
+                    None,
+                    false,
+                    None,
+                    size
+                ))
                 .unwrap()
                 .presented
         );
@@ -1764,7 +2045,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
         renderer.request_shadow_map_capture().unwrap();
         assert!(
             renderer
-                .render_corner_shadowed(&probe.0, probe.1, second_light, BIAS, size)
+                .submit_frame(corner_submission(
+                    &probe.0,
+                    probe.1,
+                    second_light,
+                    Some(BIAS),
+                    corner_bounds(),
+                    None,
+                    None,
+                    false,
+                    None,
+                    size
+                ))
                 .unwrap()
                 .presented
         );
@@ -1785,7 +2077,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, light_first, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                light_first,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1794,7 +2097,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, second_light, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                second_light,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1813,7 +2127,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, light_first, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                light_first,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
@@ -1824,19 +2149,35 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     renderer.request_shadow_map_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, light_first, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                light_first,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );
     // Force the replacement: the resize forces recreation.
     let replacement = renderer
-        .render_corner_shadowed(
+        .submit_frame(corner_submission(
             &probe.0,
             probe.1,
             light_first,
-            BIAS,
+            Some(BIAS),
+            corner_bounds(),
+            None,
+            None,
+            false,
+            None,
             (size.0 + 8, size.1 + 8),
-        )
+        ))
         .unwrap();
     assert!(replacement.recreated, "the resize forced a recreation");
     // Take after replacement must return the typed drop.
@@ -1851,7 +2192,18 @@ fn shadow_readback_belongs_to_the_shadowed_frame_and_its_buffer() {
     renderer.request_shadow_map_capture().unwrap();
     assert!(
         renderer
-            .render_corner_shadowed(&probe.0, probe.1, light_first, BIAS, size)
+            .submit_frame(corner_submission(
+                &probe.0,
+                probe.1,
+                light_first,
+                Some(BIAS),
+                corner_bounds(),
+                None,
+                None,
+                false,
+                None,
+                size
+            ))
             .unwrap()
             .presented
     );

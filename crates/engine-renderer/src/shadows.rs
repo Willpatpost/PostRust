@@ -19,6 +19,20 @@
 //! bias or matrix bytes through anything but `f32` arithmetic and
 //! `to_bits`.
 //!
+//! R9 — THE TOTAL CONSTRUCTOR: [`try_cascade_for`] validates its light
+//! vector and bounds, computes the legacy f32 cascade UNCHANGED on
+//! its sound domain (bit-identical to the pre-R9 arithmetic), and
+//! takes a repaired f64 path for degenerate geometry — flat
+//! projected spans are PADDED by a scale-appropriate margin
+//! (legitimate planar geometry stays renderable; a caster and
+//! receiver on the same flat plane both map to the padded range's
+//! center), extreme finite coordinates are computed in the wider
+//! type, and unrepresentable output REFUSES before anything records
+//! it. The audit's witness at this crate's base: equal finite
+//! endpoints under a vertical light produced a matrix with 12
+//! nonfinite coefficients, which the submission recorded into the
+//! shadowed uniform.
+//!
 //! DEPTH CONVENTION: the light-space depth of a point is its
 //! distance TOWARD the light, mapped linearly from the cascade's
 //! near plane (0) to its far plane (1) — Vulkan's [0, 1] depth with
@@ -27,6 +41,7 @@
 //! pass. The map's clear value is 1.0 (no occluder).
 
 use crate::lit_scene::SceneBox;
+use crate::vulkan::RendererError;
 
 /// The compare-time depth-bias parameters (caller policy, shared
 /// verbatim by the shadowed shader's `shadow_factor` and the CPU
@@ -55,6 +70,20 @@ pub const SELF_HIT_EPSILON: f32 = 1.0 / 512.0;
 /// orthonormal basis, the orthographic bounds covering the scene's
 /// world AABB, and the world→light-clip matrix the depth-only pass
 /// and the shadowed lit pipeline share.
+///
+/// R9 — THE BOUNDS' REPRESENTABILITY CONTRACT: the min/max/near/
+/// far fields are the cascade's ACTUAL projection domain. For
+/// ordinary scenes they are the AABB's projected corners exactly;
+/// when a projected dimension is FLAT (zero span — a horizontal
+/// plane lit straight down has zero depth extent, a point-sized
+/// scene is flat in every dimension) the constructor PADS that
+/// dimension by a scale-appropriate margin instead of dividing by
+/// zero, and the padded domain is what these fields and the matrix
+/// carry (legitimate planar geometry stays renderable; a caster and
+/// receiver on the same plane both map to the padded range's
+/// center). Bounds whose projection is not representable in f32
+/// refuse at construction — the matrix never records a nonfinite
+/// coefficient.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShadowCascade {
     /// The unit vector TOWARD the light (the projection's depth
@@ -112,13 +141,133 @@ fn normalize3(v: [f32; 3]) -> [f32; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
+/// The flat-dimension padding scale (R9): a padded span is
+/// `largest_span / 64` — sixteen shadow-map texels at the shipped
+/// 1024² extent, comfortably above quantization noise while still
+/// ~1.5% of the scene's own scale.
+const FLAT_SPAN_MARGIN_SCALE: f64 = 64.0;
+
+/// The all-flat floor (R9): a scene flat in EVERY projected
+/// dimension (a point-sized AABB) carries no scale to inherit, so
+/// the padding falls back to one world unit — an explicit,
+/// documented constant that keeps the cascade representable.
+const FLAT_SPAN_ABSOLUTE_MARGIN: f64 = 1.0;
+
+/// R5/R9 helper: narrows an f64 intermediate to f32, refusing the
+/// values the f32 domain cannot carry. The cast itself saturates
+/// (±inf on magnitude overflow — defined behavior, no `unsafe`),
+/// so the finiteness check IS the representability check.
+fn narrow_f32(value: f64, what: &str) -> Result<f32, RendererError> {
+    let narrowed = value as f32;
+    if narrowed.is_finite() {
+        Ok(narrowed)
+    } else {
+        Err(RendererError::Vulkan(format!(
+            "the shadow cascade's {what} ({value}) is not representable \
+             in f32 — the bounds are too extreme to record"
+        )))
+    }
+}
+
 /// Builds the single shadow cascade for a light direction and the
-/// scene's world AABB: the light-space basis (deterministic — the
-/// reference axis flips only when the light is near-vertical, a
-/// fixed threshold), the bounds (the AABB's 8 corners projected in
-/// fixed order), and the matrix.
-pub fn cascade_for(light_dir: [f32; 3], scene_min: [f32; 3], scene_max: [f32; 3]) -> ShadowCascade {
+/// scene's world AABB — R9's TOTAL CONSTRUCTOR, the form the
+/// submission's preflight and every fallible consumer use: the
+/// light-space basis (deterministic — the reference axis flips
+/// only when the light is near-vertical, a fixed threshold), the
+/// bounds (the AABB's 8 corners projected in fixed order), and the
+/// matrix.
+///
+/// R9 — VALIDATED, REPAIRED, REPRESENTABLE-OR-REFUSED: the audit's
+/// witness at this crate's base: equal finite endpoints under a
+/// vertical light (a legitimate point-sized or planar scene) made
+/// every projected span zero, the three scale divisions produced
+/// inf, and the matrix carried 12 NONFINITE coefficients — which
+/// the submission then recorded into the shadowed uniform. The
+/// constructor now:
+///
+/// 1. validates the LIGHT vector — finite components, a nonzero
+///    direction, and a magnitude the f32 basis normalization can
+///    represent (a huge finite direction squares past f32::MAX in
+///    the length and normalizes to the ZERO vector);
+/// 2. validates the BOUNDS — finite endpoints, ordered per axis
+///    (the same contract the attach-time admission checks, because
+///    per-frame overrides arrive here directly);
+/// 3. computes the legacy f32 cascade UNCHANGED (the same
+///    expressions in the same order — bit-identical for every
+///    scene whose spans are all positive and whose matrix comes
+///    out finite, so every existing digest and pin over valid
+///    scenes is preserved) and returns it when it is sound;
+/// 4. otherwise REPAIRS in f64 (the wider intermediate type — the
+///    f32 midpoint `(min + max) · 0.5` overflows for same-sign
+///    extreme finite coordinates, and a flat span divides to
+///    inf): the projections are recomputed exactly in f64, flat
+///    dimensions are padded by a scale-appropriate margin
+///    ([`FLAT_SPAN_MARGIN_SCALE`], [`FLAT_SPAN_ABSOLUTE_MARGIN`]),
+///    and every narrowed output is checked representable — an
+///    unrepresentable cascade refuses BEFORE anything records it.
+pub fn try_cascade_for(
+    light_dir: [f32; 3],
+    scene_min: [f32; 3],
+    scene_max: [f32; 3],
+) -> Result<ShadowCascade, RendererError> {
+    // ---- 1. the light vector's domain ----
+    for (axis, value) in light_dir.iter().enumerate() {
+        if !value.is_finite() {
+            return Err(RendererError::Vulkan(format!(
+                "the shadow light direction is not finite on axis {axis} \
+                 ({value}) — the cascade's basis degenerates on nonfinite input"
+            )));
+        }
+    }
+    // The zero test in f64: finite f32 components cannot overflow
+    // the squared length there (the f32 sum could, and a huge
+    // finite direction must not read as zero).
+    let length_squared = f64::from(light_dir[0]) * f64::from(light_dir[0])
+        + f64::from(light_dir[1]) * f64::from(light_dir[1])
+        + f64::from(light_dir[2]) * f64::from(light_dir[2]);
+    if length_squared == 0.0 {
+        return Err(RendererError::Vulkan(
+            "the shadow light direction is the zero vector (a directional \
+             cascade needs a direction)"
+                .into(),
+        ));
+    }
+    // ---- 2. the bounds' domain (the attach-time admission's own
+    // contract, self-defended here for per-frame overrides) ----
+    for axis in 0..3 {
+        if !scene_min[axis].is_finite() || !scene_max[axis].is_finite() {
+            return Err(RendererError::Vulkan(format!(
+                "the shadow bounds are not finite on axis {axis} (min {} vs \
+                 max {}) — the cascade's projection arithmetic degenerates \
+                 on nonfinite input",
+                scene_min[axis], scene_max[axis]
+            )));
+        }
+        if !matches!(
+            scene_min[axis].partial_cmp(&scene_max[axis]),
+            Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+        ) {
+            return Err(RendererError::Vulkan(format!(
+                "the shadow bounds are inverted on axis {axis} (min {} vs \
+                 max {})",
+                scene_min[axis], scene_max[axis]
+            )));
+        }
+    }
     let light = normalize3(light_dir);
+    // The normalization's own representability: a huge finite
+    // direction overflows the f32 squared length to inf and divides
+    // itself to the ZERO vector — refused rather than silently
+    // degenerating the basis (the dot products below would all read
+    // zero and every span would go flat).
+    if light == [0.0, 0.0, 0.0] || !light.iter().all(|value| value.is_finite()) {
+        return Err(RendererError::Vulkan(format!(
+            "the shadow light direction {:?} is outside the f32 \
+             normalization domain (its magnitude squares past f32::MAX — \
+             supply a direction of ordinary magnitude)",
+            light_dir
+        )));
+    }
     // The reference axis for the map's vertical: +Y unless the light
     // is near-vertical (the cross product would degenerate); the
     // 0.999 threshold is fixed and documented.
@@ -166,6 +315,9 @@ pub fn cascade_for(light_dir: [f32; 3], scene_min: [f32; 3], scene_max: [f32; 3]
         far = far.max(d);
     }
 
+    // ---- 3. the legacy computation, UNCHANGED (bit-identical on
+    // its sound domain: the same expressions in the same order the
+    // pre-R9 constructor performed) ----
     let span_right = max_right - min_right;
     let span_up = max_up - min_up;
     let span_depth = far - near;
@@ -196,19 +348,227 @@ pub fn cascade_for(light_dir: [f32; 3], scene_min: [f32; 3], scene_max: [f32; 3]
         [right[2] * sx, up[2] * sy, -light[2] * sz, 0.0],
         [-center_right * sx, -center_up * sy, far * sz, 1.0],
     ];
+    // R9's soundness trigger: positive finite spans AND a finite
+    // matrix (a zero span divides to inf; a same-sign extreme
+    // midpoint overflows (min+max)·0.5 to inf; an over-wide span
+    // overflows the subtraction itself — each lands here and takes
+    // the repaired f64 path below). On the sound domain the legacy
+    // values ARE the returned values, byte for byte.
+    let sound = span_right > 0.0
+        && span_up > 0.0
+        && span_depth > 0.0
+        && matrix
+            .iter()
+            .all(|column| column.iter().all(|entry| entry.is_finite()));
+    if sound {
+        return Ok(ShadowCascade {
+            light,
+            right,
+            up,
+            min_right,
+            max_right,
+            min_up,
+            max_up,
+            near,
+            far,
+            matrix,
+        });
+    }
+    // ---- 4. the repaired path: f64 projections, padded flat
+    // dimensions, representable-or-refused output ----
+    repaired_cascade(light, right, up, scene_min, scene_max)
+}
 
+/// Builds the single shadow cascade — R9's COMPATIBILITY FORM, the
+/// historical infallible signature the existing direct callers
+/// (engine-slice's device fixtures) hold. It returns
+/// [`try_cascade_for`]'s success value — BIT-IDENTICAL to the
+/// pre-R9 computation on the sound domain, the f64/padding repair
+/// on degenerate-but-valid geometry (a point-sized scene, a
+/// horizontal plane lit straight down: finite, padded, never
+/// divided by zero) — and on inputs the total constructor REFUSES
+/// (a nonfinite or zero light vector, inverted or nonfinite
+/// bounds, an unrepresentable projection), the documented REFUSED
+/// CASCADE placeholder (see [`refused_cascade`]): all-finite,
+/// carry-no-shadow-information, so the function's output is
+/// representable for EVERY input where the pre-R9 form produced
+/// nonfinite garbage. Production paths must use
+/// [`try_cascade_for`] — the submission's preflight refuses
+/// fail-visibly instead of recording the placeholder; the
+/// follow-up that retires this form (retuning the engine-slice
+/// fixtures onto the total constructor) belongs to the
+/// engine-slice owner.
+pub fn cascade_for(light_dir: [f32; 3], scene_min: [f32; 3], scene_max: [f32; 3]) -> ShadowCascade {
+    try_cascade_for(light_dir, scene_min, scene_max).unwrap_or_else(|_| refused_cascade())
+}
+
+/// R9 — the refused-input placeholder the infallible compatibility
+/// form ([`cascade_for`]) returns when the total constructor
+/// ([`try_cascade_for`]) refuses: the unit-cube cascade at the
+/// world origin under the default vertical basis — exactly the
+/// shape the all-flat padding produces for a point scene at the
+/// origin. All-finite, all consumers total (the texel inversion
+/// and the depth compare stay well-defined), and it carries NO
+/// shadow information about the refused input (a refused input has
+/// none to carry). The submission never records it: the preflight
+/// propagates the typed refusal instead.
+fn refused_cascade() -> ShadowCascade {
+    let light = [0.0, 1.0, 0.0];
+    let right = [0.0, 0.0, 1.0];
+    let up = [1.0, 0.0, 0.0];
     ShadowCascade {
         light,
         right,
         up,
-        min_right,
-        max_right,
-        min_up,
-        max_up,
-        near,
-        far,
-        matrix,
+        min_right: -0.5,
+        max_right: 0.5,
+        min_up: -0.5,
+        max_up: 0.5,
+        near: -0.5,
+        far: 0.5,
+        matrix: [
+            [right[0] * 2.0, up[0] * 2.0, -light[0], 0.0],
+            [right[1] * 2.0, up[1] * 2.0, -light[1], 0.0],
+            [right[2] * 2.0, up[2] * 2.0, -light[2], 0.0],
+            [0.0, 0.0, 0.5, 1.0],
+        ],
     }
+}
+
+/// R9's repaired cascade: the constructor's second half, taken when
+/// the legacy f32 arithmetic degenerates (a flat projected span, or
+/// an overflow in the span/midpoint/scale arithmetic — extreme
+/// finite coordinates). The projections are recomputed in f64 (the
+/// f32 inputs convert exactly; the products and sums of finite f32
+/// values fit f64's range for every input, so nothing overflows
+/// HERE), flat dimensions are padded, and every value that returns
+/// to f32 is checked representable — the audit's "reject
+/// unrepresentable output BEFORE recording", enforced at the
+/// constructor so no recording site can bypass it.
+fn repaired_cascade(
+    light: [f32; 3],
+    right: [f32; 3],
+    up: [f32; 3],
+    scene_min: [f32; 3],
+    scene_max: [f32; 3],
+) -> Result<ShadowCascade, RendererError> {
+    // The 8 corners' projections in f64, the legacy walk's own
+    // fixed order.
+    let mut min_r = f64::INFINITY;
+    let mut max_r = f64::NEG_INFINITY;
+    let mut min_u = f64::INFINITY;
+    let mut max_u = f64::NEG_INFINITY;
+    let mut near = f64::INFINITY;
+    let mut far = f64::NEG_INFINITY;
+    for corner in 0..8 {
+        let world = [
+            f64::from(if corner & 1 == 0 {
+                scene_min[0]
+            } else {
+                scene_max[0]
+            }),
+            f64::from(if corner & 2 == 0 {
+                scene_min[1]
+            } else {
+                scene_max[1]
+            }),
+            f64::from(if corner & 4 == 0 {
+                scene_min[2]
+            } else {
+                scene_max[2]
+            }),
+        ];
+        let r = f64::from(right[0]) * world[0]
+            + f64::from(right[1]) * world[1]
+            + f64::from(right[2]) * world[2];
+        let u =
+            f64::from(up[0]) * world[0] + f64::from(up[1]) * world[1] + f64::from(up[2]) * world[2];
+        let d = f64::from(light[0]) * world[0]
+            + f64::from(light[1]) * world[1]
+            + f64::from(light[2]) * world[2];
+        min_r = min_r.min(r);
+        max_r = max_r.max(r);
+        min_u = min_u.min(u);
+        max_u = max_u.max(u);
+        near = near.min(d);
+        far = far.max(d);
+    }
+    // The spans and midpoints in f64 (the exact arithmetic the f32
+    // path could not carry), then the padding: a flat dimension
+    // takes the scale-appropriate margin — 1/64 of the largest
+    // positive projected span, or the absolute one-unit floor when
+    // every dimension is flat (a point-sized scene carries no scale
+    // to inherit). The padded domain is symmetric about the flat
+    // plane's own coordinate, so casters and receivers ON that
+    // plane both map to the depth range's center and stay
+    // comparable (the compare-time bias handles the residue).
+    let span_r_raw = max_r - min_r;
+    let span_u_raw = max_u - min_u;
+    let span_d_raw = far - near;
+    let largest = span_r_raw.max(span_u_raw).max(span_d_raw).max(0.0);
+    let margin = if largest > 0.0 {
+        largest / FLAT_SPAN_MARGIN_SCALE
+    } else {
+        FLAT_SPAN_ABSOLUTE_MARGIN
+    };
+    let pad = |span: f64| if span > 0.0 { span } else { margin };
+    let span_r = pad(span_r_raw);
+    let span_u = pad(span_u_raw);
+    let span_d = pad(span_d_raw);
+    let center_r = (min_r + max_r) * 0.5;
+    let center_u = (min_u + max_u) * 0.5;
+    let center_d = (near + far) * 0.5;
+    // The padded domain's endpoints — the struct fields and the
+    // matrix must carry the SAME domain so the texel inversion
+    // (`texel_ray_origin`) and the depth compare stay consistent.
+    let lo_r = center_r - span_r * 0.5;
+    let hi_r = center_r + span_r * 0.5;
+    let lo_u = center_u - span_u * 0.5;
+    let hi_u = center_u + span_u * 0.5;
+    let lo_d = center_d - span_d * 0.5;
+    let hi_d = center_d + span_d * 0.5;
+    // The scales and matrix entries in f64, narrowed checked.
+    let sx = 2.0 / span_r;
+    let sy = 2.0 / span_u;
+    let sz = 1.0 / span_d;
+    let matrix = [
+        [
+            narrow_f32(f64::from(right[0]) * sx, "right-axis matrix scale")?,
+            narrow_f32(f64::from(up[0]) * sy, "up-axis matrix scale")?,
+            narrow_f32(-f64::from(light[0]) * sz, "depth-axis matrix scale")?,
+            0.0,
+        ],
+        [
+            narrow_f32(f64::from(right[1]) * sx, "right-axis matrix scale")?,
+            narrow_f32(f64::from(up[1]) * sy, "up-axis matrix scale")?,
+            narrow_f32(-f64::from(light[1]) * sz, "depth-axis matrix scale")?,
+            0.0,
+        ],
+        [
+            narrow_f32(f64::from(right[2]) * sx, "right-axis matrix scale")?,
+            narrow_f32(f64::from(up[2]) * sy, "up-axis matrix scale")?,
+            narrow_f32(-f64::from(light[2]) * sz, "depth-axis matrix scale")?,
+            0.0,
+        ],
+        [
+            narrow_f32(-center_r * sx, "right-axis matrix translation")?,
+            narrow_f32(-center_u * sy, "up-axis matrix translation")?,
+            narrow_f32(hi_d * sz, "depth-axis matrix translation")?,
+            1.0,
+        ],
+    ];
+    Ok(ShadowCascade {
+        light,
+        right,
+        up,
+        min_right: narrow_f32(lo_r, "right-axis bounds")?,
+        max_right: narrow_f32(hi_r, "right-axis bounds")?,
+        min_up: narrow_f32(lo_u, "up-axis bounds")?,
+        max_up: narrow_f32(hi_u, "up-axis bounds")?,
+        near: narrow_f32(lo_d, "depth-axis bounds")?,
+        far: narrow_f32(hi_d, "depth-axis bounds")?,
+        matrix,
+    })
 }
 
 /// A point's light-space depth in [0, 1]: 0 closest to the light,
@@ -1062,7 +1422,8 @@ mod tests {
     fn corner_cascade() -> ShadowCascade {
         let boxes = intersection_boxes();
         let (min, max) = scene_bounds(boxes);
-        cascade_for(day_preset().dir_toward_light, min, max)
+        try_cascade_for(day_preset().dir_toward_light, min, max)
+            .expect("the corner scene's day-preset cascade is valid")
     }
 
     /// The basis is orthonormal, right-handed in (light, right, up),
@@ -1077,7 +1438,8 @@ mod tests {
             [0.7, 0.7, 0.0],
         ] {
             let (min, max) = scene_bounds(intersection_boxes());
-            let cascade = cascade_for(light, min, max);
+            let cascade =
+                try_cascade_for(light, min, max).expect("the synthetic light and bounds are valid");
             let unit = |v: [f32; 3]| (dot3(v, v)).sqrt();
             assert!((unit(cascade.light) - 1.0).abs() < 1e-6, "light unit");
             assert!((unit(cascade.right) - 1.0).abs() < 1e-6, "right unit");
@@ -1091,7 +1453,8 @@ mod tests {
         // With the light along +Y, +Y IS the depth axis, so the
         // map's up becomes +X (the flipped reference).
         let (min, max) = scene_bounds(intersection_boxes());
-        let vertical = cascade_for([0.0, 1.0, 0.0], min, max);
+        let vertical = try_cascade_for([0.0, 1.0, 0.0], min, max)
+            .expect("the vertical-light cascade over the corner is valid");
         assert!(vertical.right != [0.0; 3]);
         assert_eq!(
             vertical.up,
@@ -1158,7 +1521,8 @@ mod tests {
             max: [2.0, 2.0, 2.0],
             material: 0,
         };
-        let vertical = cascade_for([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0]);
+        let vertical = try_cascade_for([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0])
+            .expect("the synthetic vertical cascade is valid");
         // Below the cube, light overhead: the cube's shadow.
         assert!(is_shadowed([1.0, -1.0, 1.0], &vertical, &[cube]));
         // Above the cube: the ray leaves toward the light.
@@ -1171,7 +1535,8 @@ mod tests {
         // Inside the cube: entry at t = 0, skipped the same way.
         assert!(!is_shadowed([1.0, 1.0, 1.0], &vertical, &[cube]));
 
-        let east = cascade_for([1.0, 0.0, 0.0], [-3.0, -1.0, -1.0], [3.0, 3.0, 3.0]);
+        let east = try_cascade_for([1.0, 0.0, 0.0], [-3.0, -1.0, -1.0], [3.0, 3.0, 3.0])
+            .expect("the synthetic east-light cascade is valid");
         // West of the cube, light due east: shadowed (entry at t=1).
         assert_eq!(shadow_ray_hit([-1.0, 1.0, 1.0], &east, &[cube]), Some(1.0));
         // East of it: lit.
@@ -1312,7 +1677,8 @@ mod tests {
             max: [2.0, 2.0, 2.0],
             material: 0,
         };
-        let cascade = cascade_for([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0]);
+        let cascade = try_cascade_for([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0])
+            .expect("the synthetic vertical cascade is valid");
         assert_eq!(cascade.right, [0.0, 0.0, 1.0]);
         assert_eq!(cascade.up, [1.0, 0.0, 0.0]);
         assert!((cascade.near + 1.0).abs() < 1e-6);
@@ -1621,7 +1987,8 @@ mod tests {
         let npcs = [NpcOccluder::new(&npc, &blocks)];
         // The vertical cascade over the AABB [−2..2]×[0..2]×[−2..2]:
         // right = +Z, up = +X (the reference flip), near 0, far 2.
-        let cascade = cascade_for([0.0, 1.0, 0.0], [-2.0, 0.0, -2.0], [2.0, 2.0, 2.0]);
+        let cascade = try_cascade_for([0.0, 1.0, 0.0], [-2.0, 0.0, -2.0], [2.0, 2.0, 2.0])
+            .expect("the synthetic vertical cascade is valid");
         let n = 64;
         // The ground-only oracle at the center texel: depth 1.0 (the
         // ground at t = span = 2) — no static boxes.
@@ -1709,7 +2076,8 @@ mod tests {
             pose_index: 0,
         };
         let npcs = [NpcOccluder::new(&npc, &blocks)];
-        let cascade = cascade_for([0.0, 1.0, 0.0], [-2.0, 0.0, -2.0], [2.0, 2.0, 2.0]);
+        let cascade = try_cascade_for([0.0, 1.0, 0.0], [-2.0, 0.0, -2.0], [2.0, 2.0, 2.0])
+            .expect("the synthetic vertical cascade is valid");
         assert!(
             is_shadowed_populated([0.0, 0.0, 0.0], &cascade, &[], &npcs, &[]),
             "the ground under the figure is shadowed"
@@ -1929,5 +2297,391 @@ mod tests {
         );
         assert!(census["building"] > 100, "building texels: {:?}", census);
         assert!(census["ground"] > 30, "ground texels: {:?}", census);
+    }
+
+    // ============================================================
+    // The R9 battery (rendering audit §R9 — bound shadow
+    // projections in light space): the witnesses first (the
+    // nonfinite matrices the base produced for legitimate planar
+    // and point geometry), then the domain contract — validated
+    // light vectors, padded flat dimensions, f64 intermediates for
+    // extreme finite coordinates, and representable-or-refused
+    // output.
+    // ============================================================
+
+    /// Every float the cascade carries — the six bounds, the three
+    /// basis vectors, and all sixteen matrix coefficients — is
+    /// finite. THE R9 WITNESS SHAPE: at this lane's base
+    /// `060931a`, a point-sized scene under a vertical light made
+    /// every projected span zero, the three scale divisions
+    /// produced inf, and the matrix carried 12 NONFINITE
+    /// coefficients.
+    fn assert_cascade_is_finite(cascade: &ShadowCascade, what: &str) {
+        let mut coefficients = 0;
+        for column in &cascade.matrix {
+            for entry in column {
+                assert!(entry.is_finite(), "{what}: matrix entry {entry}");
+                coefficients += 1;
+            }
+        }
+        assert_eq!(coefficients, 16, "the column-major 4×4 matrix");
+        for vector in [cascade.light, cascade.right, cascade.up] {
+            for entry in vector {
+                assert!(entry.is_finite(), "{what}: basis entry {entry}");
+            }
+        }
+        for value in [
+            cascade.min_right,
+            cascade.max_right,
+            cascade.min_up,
+            cascade.max_up,
+            cascade.near,
+            cascade.far,
+        ] {
+            assert!(value.is_finite(), "{what}: bounds entry {value}");
+        }
+    }
+
+    /// THE R9 WITNESS (verified RED at the base): a POINT-SIZED
+    /// scene — equal finite endpoints on every axis, admitted by
+    /// the scene-bound checks — under a vertical light. Every
+    /// projected span is zero, so the three scale divisions at the
+    /// matrix's tail produce inf and the matrix carries 12
+    /// nonfinite coefficients (three scale columns × three rows
+    /// plus three translation entries). A degenerate scene still
+    /// deserves a REPRESENTABLE cascade.
+    #[test]
+    fn a_point_sized_scene_yields_a_finite_cascade() {
+        let cascade = try_cascade_for([0.0, 1.0, 0.0], [5.0, 5.0, 5.0], [5.0, 5.0, 5.0])
+            .expect("the point-sized scene still has a representable cascade");
+        assert_cascade_is_finite(&cascade, "the point-sized scene");
+        // The all-flat floor: every padded span is the documented
+        // absolute margin (one world unit), symmetric about the
+        // point — the cascade covers a small cube, not nothing.
+        assert!((cascade.max_right - cascade.min_right - 1.0).abs() < 1e-6);
+        assert!((cascade.far - cascade.near - 1.0).abs() < 1e-6);
+    }
+
+    /// THE R9 WITNESS (verified RED at the base): LEGITIMATE PLANAR
+    /// GEOMETRY. A horizontal quad lit straight down has zero depth
+    /// extent — the depth scale divides by zero — and a vertical
+    /// wall lit along its normal has a zero horizontal extent. Both
+    /// are valid scenes a caller may author; neither may produce a
+    /// nonfinite matrix.
+    #[test]
+    fn planar_scenes_yield_finite_cascades() {
+        // A horizontal quad (y flat) under a straight-down light.
+        let ground = try_cascade_for([0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [10.0, 0.0, 10.0])
+            .expect("the planar scene still has a representable cascade");
+        assert_cascade_is_finite(&ground, "the horizontal quad lit straight down");
+        // LEGITIMATE PLANAR GEOMETRY PRESERVED: the flat depth span
+        // is padded to the scale-appropriate margin (1/64 of the
+        // 10 m horizontal spans) and a point ON the plane maps to
+        // the padded depth range's CENTER — the plane's casters and
+        // receivers stay comparable instead of dividing by zero.
+        let margin = 10.0 / 64.0;
+        assert!((ground.far - ground.near - margin).abs() < 1e-6);
+        let on_plane = light_depth(&ground, [3.0, 0.0, 7.0]);
+        assert!(
+            (on_plane - 0.5).abs() < 1e-6,
+            "the plane maps to 0.5: {on_plane}"
+        );
+        // The matrix agrees with `light_depth` (the depth row's own
+        // convention).
+        let clip_z = ground.matrix[0][2] * 3.0
+            + ground.matrix[1][2] * 0.0
+            + ground.matrix[2][2] * 7.0
+            + ground.matrix[3][2];
+        assert!(
+            (clip_z - 0.5).abs() < 1e-6,
+            "the matrix carries the same depth: {clip_z}"
+        );
+        // A vertical wall (x flat) under a horizontal light.
+        let wall = try_cascade_for([1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 10.0, 10.0])
+            .expect("the vertical wall still has a representable cascade");
+        assert_cascade_is_finite(&wall, "the vertical wall lit along its normal");
+        assert!((wall.far - wall.near - 10.0 / 64.0).abs() < 1e-6);
+    }
+
+    /// THE R9 WITNESS (verified RED at the base): EXTREME FINITE
+    /// COORDINATES. Same-sign finite endpoints with a huge span
+    /// overflow the f32 midpoint arithmetic ((min + max) · 0.5 →
+    /// inf) and a span wider than the f32 domain overflows the
+    /// subtraction itself — both silently, into nonfinite matrix
+    /// coefficients. The cascade must stay finite (the wider
+    /// intermediate type) or refuse — never record inf.
+    #[test]
+    fn extreme_finite_coordinates_stay_representable() {
+        // The midpoint overflow: up-span endpoints 3.0e38 and
+        // 3.4e38 sum beyond f32::MAX.
+        let shifted = try_cascade_for([0.0, 1.0, 0.0], [3.0e38, -1.0, -1.0], [3.4e38, 1.0, 1.0])
+            .expect("the extreme-magnitude scene has a representable cascade");
+        assert_cascade_is_finite(&shifted, "the same-sign extreme midpoint");
+        // The span overflow: −3.4e38..3.4e38 spans 6.8e38 > f32::MAX.
+        let spanning = try_cascade_for([0.0, 1.0, 0.0], [-3.4e38, -1.0, -1.0], [3.4e38, 1.0, 1.0])
+            .expect("the beyond-f32 span has a representable cascade");
+        assert_cascade_is_finite(&spanning, "the beyond-f32 span");
+        // THE UNREPRESENTABLE REFUSAL (R9's "reject before
+        // recording"): a FLAT extreme dimension pads to the
+        // absolute margin, whose scale (2/1) times the 3.4e38
+        // center overflows the translation — refused, never
+        // recorded as inf.
+        let error = try_cascade_for([0.0, 1.0, 0.0], [3.4e38, -1.0, -1.0], [3.4e38, 1.0, 1.0])
+            .expect_err("the unrepresentable translation must refuse");
+        let crate::vulkan::RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("not representable"),
+            "the refusal names the representability domain: {text}"
+        );
+    }
+
+    /// R9's PRESERVATION PIN — the cascade is BYTE-IDENTICAL on its
+    /// sound domain: for a scene whose projected spans are all
+    /// positive and whose legacy matrix comes out finite, the
+    /// constructor returns EXACTLY the pre-R9 computation (the same
+    /// expressions in the same order — the repaired f64 path never
+    /// engages). The legacy computation is restated here as the
+    /// reference and compared field-for-field, BIT-FOR-BIT, over
+    /// the corner scene under both presets and the synthetic
+    /// vertical/east cascades the raycaster pins use — the
+    /// guarantee every existing shadow digest, map-oracle pin, and
+    /// recorded uniform byte rests on.
+    #[test]
+    fn sound_cascades_stay_bit_identical_to_the_legacy_computation() {
+        let legacy = |light_dir: [f32; 3], scene_min: [f32; 3], scene_max: [f32; 3]| {
+            let light = normalize3(light_dir);
+            let reference = if dot3(light, [0.0, 1.0, 0.0]).abs() < 0.999 {
+                [0.0, 1.0, 0.0]
+            } else {
+                [1.0, 0.0, 0.0]
+            };
+            let right = normalize3(cross3(reference, light));
+            let up = cross3(light, right);
+            let mut min_right = f32::MAX;
+            let mut max_right = f32::MIN;
+            let mut min_up = f32::MAX;
+            let mut max_up = f32::MIN;
+            let mut near = f32::MAX;
+            let mut far = f32::MIN;
+            for corner in 0..8 {
+                let world = [
+                    if corner & 1 == 0 {
+                        scene_min[0]
+                    } else {
+                        scene_max[0]
+                    },
+                    if corner & 2 == 0 {
+                        scene_min[1]
+                    } else {
+                        scene_max[1]
+                    },
+                    if corner & 4 == 0 {
+                        scene_min[2]
+                    } else {
+                        scene_max[2]
+                    },
+                ];
+                min_right = min_right.min(dot3(right, world));
+                max_right = max_right.max(dot3(right, world));
+                min_up = min_up.min(dot3(up, world));
+                max_up = max_up.max(dot3(up, world));
+                near = near.min(dot3(light, world));
+                far = far.max(dot3(light, world));
+            }
+            let span_right = max_right - min_right;
+            let span_up = max_up - min_up;
+            let span_depth = far - near;
+            let center_right = (min_right + max_right) * 0.5;
+            let center_up = (min_up + max_up) * 0.5;
+            let sx = 2.0 / span_right;
+            let sy = 2.0 / span_up;
+            let sz = 1.0 / span_depth;
+            ShadowCascade {
+                light,
+                right,
+                up,
+                min_right,
+                max_right,
+                min_up,
+                max_up,
+                near,
+                far,
+                matrix: [
+                    [right[0] * sx, up[0] * sy, -light[0] * sz, 0.0],
+                    [right[1] * sx, up[1] * sy, -light[1] * sz, 0.0],
+                    [right[2] * sx, up[2] * sy, -light[2] * sz, 0.0],
+                    [-center_right * sx, -center_up * sy, far * sz, 1.0],
+                ],
+            }
+        };
+        let corner = scene_bounds(intersection_boxes());
+        let cases = [
+            (day_preset().dir_toward_light, corner.0, corner.1),
+            (night_preset_dir(), corner.0, corner.1),
+            ([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0]),
+            ([1.0, 0.0, 0.0], [-3.0, -1.0, -1.0], [3.0, 3.0, 3.0]),
+            ([0.0, 0.9999, 0.0], corner.0, corner.1),
+        ];
+        for (light_dir, min, max) in cases {
+            let got = try_cascade_for(light_dir, min, max)
+                .unwrap_or_else(|error| panic!("the sound case is admitted: {error:?}"));
+            let expected = legacy(light_dir, min, max);
+            for (got_bits, expected_bits) in got
+                .matrix
+                .iter()
+                .flatten()
+                .zip(expected.matrix.iter().flatten())
+            {
+                assert_eq!(got_bits.to_bits(), expected_bits.to_bits());
+            }
+            for (got_bits, expected_bits) in [got.light, got.right, got.up].iter().flatten().zip(
+                [expected.light, expected.right, expected.up]
+                    .iter()
+                    .flatten(),
+            ) {
+                assert_eq!(got_bits.to_bits(), expected_bits.to_bits());
+            }
+            for (got_bits, expected_bits) in [
+                got.min_right,
+                got.max_right,
+                got.min_up,
+                got.max_up,
+                got.near,
+                got.far,
+            ]
+            .iter()
+            .zip(
+                [
+                    expected.min_right,
+                    expected.max_right,
+                    expected.min_up,
+                    expected.max_up,
+                    expected.near,
+                    expected.far,
+                ]
+                .iter(),
+            ) {
+                assert_eq!(got_bits.to_bits(), expected_bits.to_bits());
+            }
+        }
+    }
+
+    /// R9's light-vector domain: a nonfinite component, the zero
+    /// vector, and a magnitude outside the f32 normalization domain
+    /// all refuse fail-visibly (the pre-R9 constructor normalized
+    /// them into a degenerate basis — the zero vector silently, the
+    /// huge magnitude to the ZERO vector through the inf length).
+    #[test]
+    fn invalid_light_vectors_are_refused() {
+        let (min, max) = scene_bounds(intersection_boxes());
+        for light in [
+            [f32::NAN, 0.0, 0.0],
+            [0.0, f32::INFINITY, 0.0],
+            [0.0, 0.0, f32::NEG_INFINITY],
+            [0.0, 0.0, 0.0],
+            [1e38, 0.0, 0.0],
+        ] {
+            let error =
+                try_cascade_for(light, min, max).expect_err("the invalid light vector must refuse");
+            let crate::vulkan::RendererError::Vulkan(text) = &error else {
+                panic!("the refusal is a Vulkan error: {error:?}");
+            };
+            assert!(
+                text.contains("light direction"),
+                "the refusal names the light domain: {text}"
+            );
+        }
+    }
+
+    /// R9's bounds domain at the constructor: nonfinite endpoints
+    /// and inverted bounds refuse (the same contract the
+    /// attach-time admission checks — the constructor self-defends
+    /// because per-frame overrides arrive here directly, and
+    /// `scene_bounds` over an EMPTY box table returns the inverted
+    /// sentinel pair, which lands here fail-visibly).
+    #[test]
+    fn invalid_bounds_are_refused_at_the_constructor() {
+        let light = day_preset().dir_toward_light;
+        for (min, max) in [
+            ([f32::NAN, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            ([0.0, f32::INFINITY, 0.0], [1.0, 1.0, 1.0]),
+            ([2.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            ([0.0, 5.0, 0.0], [1.0, 1.0, 1.0]),
+        ] {
+            let error =
+                try_cascade_for(light, min, max).expect_err("the invalid bounds must refuse");
+            let crate::vulkan::RendererError::Vulkan(text) = &error else {
+                panic!("the refusal is a Vulkan error: {error:?}");
+            };
+            assert!(
+                text.contains("bounds"),
+                "the refusal names the bounds domain: {text}"
+            );
+        }
+    }
+
+    /// R9's COMPATIBILITY FORM: the infallible `cascade_for` (the
+    /// historical signature engine-slice's device fixtures hold) is
+    /// TOTAL and FINITE for every input — on the total
+    /// constructor's success value where the input is valid
+    /// (bit-identical to it), and on the documented refused-cascade
+    /// placeholder where the total constructor refuses (never the
+    /// pre-R9 nonfinite garbage: the witness class is closed at
+    /// BOTH public forms).
+    #[test]
+    fn the_compatibility_cascade_form_is_total_and_finite() {
+        let (min, max) = scene_bounds(intersection_boxes());
+        let light = day_preset().dir_toward_light;
+        // Valid input: the compatibility form returns exactly the
+        // total constructor's success value.
+        let compatible = cascade_for(light, min, max);
+        let total = try_cascade_for(light, min, max)
+            .expect("the corner scene's day-preset cascade is valid");
+        assert_eq!(compatible, total);
+        // The audit's witness input (equal endpoints under a
+        // vertical light): the compatibility form carries the
+        // PADDED finite cascade, not 12 nonfinite coefficients.
+        let point = cascade_for([0.0, 1.0, 0.0], [5.0, 5.0, 5.0], [5.0, 5.0, 5.0]);
+        assert_cascade_is_finite(&point, "the compatibility form over the point scene");
+        // Refused inputs (nonfinite light, inverted bounds,
+        // unrepresentable projection): the documented placeholder —
+        // finite, and carrying no shadow information.
+        for (light, min, max) in [
+            ([f32::NAN, 0.0, 0.0], min, max),
+            (light, [2.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            ([0.0, 1.0, 0.0], [3.4e38, -1.0, -1.0], [3.4e38, 1.0, 1.0]),
+        ] {
+            try_cascade_for(light, min, max).expect_err("the total constructor refuses this input");
+            let placeholder = cascade_for(light, min, max);
+            assert_cascade_is_finite(&placeholder, "the refused-input placeholder");
+            assert_eq!(placeholder, refused_cascade());
+        }
+    }
+
+    /// R9's MOVING BOUNDS control: the cascade tracks the frame's
+    /// declared bounds (an override that moves between frames
+    /// produces the moved cascade — the padding never freezes the
+    /// projection into a fallback) and both frames stay finite.
+    #[test]
+    fn moving_bounds_produce_moved_finite_cascades() {
+        let light = day_preset().dir_toward_light;
+        let first = try_cascade_for(light, [-20.0, 0.0, -20.0], [20.0, 22.0, 20.0])
+            .expect("the first frame's bounds are valid");
+        // The move is along x only (the day preset's right axis
+        // measures z − x, so a diagonal move would leave the
+        // right-extent untouched — the move must land in LIGHT
+        // space, not just world space).
+        let second = try_cascade_for(light, [10.0, 0.0, -20.0], [50.0, 22.0, 20.0])
+            .expect("the moved bounds are valid");
+        assert_cascade_is_finite(&first, "the first frame");
+        assert_cascade_is_finite(&second, "the moved frame");
+        assert_ne!(
+            first.min_right.to_bits(),
+            second.min_right.to_bits(),
+            "the cascade follows the declared bounds"
+        );
+        assert_ne!(first.matrix, second.matrix, "the matrix follows too");
     }
 }

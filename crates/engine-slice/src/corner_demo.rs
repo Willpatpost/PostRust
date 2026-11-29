@@ -2,6 +2,7 @@
 //! — or, with `--free-look` (Era 1), the interactive eyeball camera:
 //! presentation only, never a measured claim.
 use crate::corner_population::Block;
+use crate::corner_timing::{DEMO_CLOCK_DT_F32, FixedTimestepAccumulator};
 use crate::frame_timing::FrameTiming;
 use crate::math::{Mat4, camera_forward, camera_right, camera_view, mul, percentile, perspective};
 use crate::render_demo::free_flight_look_delta;
@@ -139,24 +140,73 @@ fn project_footstep_observations(
 ///
 /// When rain is enabled, the crowd also owns the `RainLayer` that
 /// drives the rain particles and builds the instance buffer per frame.
-struct LocomotionCrowd {
+///
+/// `pub(crate)` (P5 R0): the census harness (`crate::census`) drives
+/// THIS crowd — not a near-copy — so the maximal-composition route
+/// the §9.6 row measures is the demo's own machinery, byte for
+/// byte. Crate-private: no public-API change.
+pub(crate) struct LocomotionCrowd {
     routes: Vec<engine_core::npc_locomotion::Route>,
     states: Vec<engine_core::npc_locomotion::NpcLocomotion>,
     present: Vec<bool>,
-    instances: Vec<engine_renderer::proxy_instances::ProxyInstance>,
+    /// `pub(crate)` (P5 R0): the census composition route prints the
+    /// population line from the live buffers, exactly like `run`.
+    pub(crate) instances: Vec<engine_renderer::proxy_instances::ProxyInstance>,
     tints: [[f32; 3]; 24],
     poses: Vec<Block>,
-    vehicles: Vec<engine_renderer::proxy_instances::ProxyInstance>,
+    /// `pub(crate)` (P5 R0): same census line — the vehicle count.
+    pub(crate) vehicles: Vec<engine_renderer::proxy_instances::ProxyInstance>,
     /// When behavior is on, the behavior spine and world.
     spine: Option<engine_core::spine::Spine<crate::corner_behavior::CornerCrowdWorld>>,
     /// When rain is enabled, the rain layer that owns the emitter
-    /// and builds instances per frame.
-    rain: Option<crate::corner_weather::RainLayer>,
+    /// and builds instances per frame. `pub(crate)` (P5 R0): the
+    /// census composition route assigns the warm-started layer
+    /// AFTER `with_behavior()` exactly the way `run`'s
+    /// behavior+weather arm does.
+    pub(crate) rain: Option<crate::corner_weather::RainLayer>,
+    /// P5 §3.3 (A18/R2) — the crowd's dirty-generation counters (the
+    /// caller-owned half of the dirty-generation protocol): bumped
+    /// EXACTLY when the population inputs change — the instance
+    /// generation on every instance re-pack (a crowd tick's
+    /// `corner_instances_into`) AND every rain rebuild (the rain
+    /// kind rides the same instance population), the pose
+    /// generation on every pose re-evaluation (a tick's
+    /// `evaluate_population_poses_locomotion`). Between ticks (the
+    /// render-then-step shape at a presentation rate above the 60 Hz
+    /// sim clock — free-look's accumulator) neither moves, so the
+    /// submission declares byte-identical population halves and the
+    /// renderer's repack and mapped-write gates make those frames
+    /// free. Starts at 1: the constructor's own evaluation IS the
+    /// first generation.
+    pub(crate) instance_generation: u64,
+    pub(crate) pose_generation: u64,
+    /// Fixed-timestep accumulator for the crowd's simulation steps.
+    /// Accumulates presented-frame sim time and drives the world at
+    /// exactly 1/60 per tick, with bounded catch-up and visible drop
+    /// accounting beyond the cap.
+    #[allow(dead_code)]
+    step_accumulator: FixedTimestepAccumulator,
+}
+
+/// The corner composition's bounded execution-history policy (SIM-03,
+/// the project-review simulation audit): the spine's budget is 64 and
+/// its sustained rate is well under one execution per tick (40
+/// recurring schedule entries at 240–840 tick periods), so the
+/// verbatim tail window and the compaction chunk are both 256 —
+/// comfortably above the budget and the sustained rate, at this
+/// composition's scale — for a documented resident bound of 512
+/// records (≈ 16 KiB at 32 B/record) against the unbounded linear
+/// growth an hour at 60 Hz would otherwise retain (~30,000 records).
+pub(crate) fn corner_history_policy() -> engine_core::spine::RetentionPolicy {
+    let window = std::num::NonZeroU64::new(256).expect("256 is non-zero");
+    engine_core::spine::RetentionPolicy::new(window, window)
 }
 
 impl LocomotionCrowd {
-    /// The plain (non-behavior) constructor.
-    fn new() -> Self {
+    /// The plain (non-behavior) constructor. `pub(crate)` (P5 R0):
+    /// the census harness builds crowds through the same
+    /// constructors `run` selects.
+    pub(crate) fn new() -> Self {
         let (routes, states, present) = crate::corner_routes::corner_population_locomotion();
         let tints = crate::corner_population::corner_npc_tints();
         let mut instances = Vec::with_capacity(24);
@@ -187,14 +237,18 @@ impl LocomotionCrowd {
             vehicles,
             spine: None,
             rain: None,
+            instance_generation: 1,
+            pose_generation: 1,
+            step_accumulator: FixedTimestepAccumulator::new(),
         }
     }
 
     /// The behavior spine constructor: the 24 schedules/routines/rngs,
     /// the locomotion states and present mask from part 4's constructor,
     /// and the routes (cloned once at construction). The 40 initial wake
-    /// events are armed at construction.
-    fn with_behavior() -> Self {
+    /// events are armed at construction. `pub(crate)` (P5 R0): the
+    /// census composition route's maximal arm.
+    pub(crate) fn with_behavior() -> Self {
         let (routes, states, present) = crate::corner_routes::corner_population_locomotion();
         let tints = crate::corner_population::corner_npc_tints();
         let mut instances = Vec::with_capacity(24);
@@ -225,6 +279,18 @@ impl LocomotionCrowd {
         let world =
             crate::corner_behavior::CornerCrowdWorld::new_rolling(states.clone(), present.clone());
         let mut spine = engine_core::spine::Spine::with_reservation(world, 64, 32);
+        // SIM-03 (the project-review simulation audit): the corner
+        // spine is ALSO a live world owned for the whole session, and
+        // its consumer inventory is EMPTY — the rolling stream mode
+        // folded the behavior evidence into the world's own digest
+        // and counters, so nothing in this composition reads a
+        // verbatim execution record. The composition chooses the
+        // engine's existing bounded retention (the Class-1 arming)
+        // instead of retaining every wake for the window's lifetime.
+        spine.set_retention_policy(
+            corner_history_policy(),
+            engine_core::spine::ConsequenceFreedom::permanently_free(),
+        );
 
         // Arm EVERY schedule entry at its own first occurrence.
         let world = spine.world();
@@ -259,6 +325,9 @@ impl LocomotionCrowd {
             vehicles,
             spine: Some(spine),
             rain: None,
+            instance_generation: 1,
+            pose_generation: 1,
+            step_accumulator: FixedTimestepAccumulator::new(),
         }
     }
 
@@ -268,8 +337,9 @@ impl LocomotionCrowd {
     /// knob (the ripple-visibility diagnostic's own ladder: None =
     /// the shipped 320:1 policy and its exact pins; a value swaps
     /// ONLY the admission rate — the owner's future-walk decision
-    /// tool, never a silent production change).
-    fn with_rain(ripple_decimation: Option<u32>) -> Self {
+    /// tool, never a silent production change). `pub(crate)` (P5
+    /// R0): the census composition route's weather arm.
+    pub(crate) fn with_rain(ripple_decimation: Option<u32>) -> Self {
         let mut crowd = Self::new();
         crowd.rain = Some(match ripple_decimation {
             None => crate::corner_weather::RainLayer::new([-5.0, 1.7, 13.0]),
@@ -279,33 +349,42 @@ impl LocomotionCrowd {
                     decimation,
                     ..crate::corner_weather::RIPPLE_POLICY
                 },
+                crate::corner_timing::demo_clock_dt().as_secs_f32(),
             ),
         });
         crowd
     }
 
-    /// The plain step: batch, instances, poses.
-    fn step_plain(&mut self) {
+    /// The plain step: batch, instances, poses. Advances the crowd
+    /// by the given dt (from the fixed-timestep accumulator).
+    fn step_plain(&mut self, dt: f32) {
         engine_core::npc_locomotion::advance_batch(
             &self.routes,
             &mut self.states,
             &self.present,
-            1.0 / 60.0,
+            dt,
             None,
             0.3,
             1.75,
         );
         crate::corner_routes::corner_instances_into(&self.states, &self.tints, &mut self.instances);
         crate::corner_routes::evaluate_population_poses_locomotion(&self.states, &mut self.poses);
+        // P5 §3.3: the tick re-packed both halves — bump both
+        // generations (the between-tick submissions then declare
+        // byte-identical population halves and the renderer's gates
+        // make them free).
+        self.instance_generation += 1;
+        self.pose_generation += 1;
     }
 
     /// The composed step: spine.run_tick() then composed_tick() then
     /// instances/poses re-packs (borrow states from the world).
-    fn step_composed(&mut self) {
+    /// Advances the world by the given dt (from the fixed-timestep
+    /// accumulator).
+    fn step_composed(&mut self, dt: f32) {
         let spine = self.spine.as_mut().expect("behavior spine exists");
         spine.run_tick();
         let world = spine.world_mut();
-        let dt = 1.0 / 60.0;
         world.composed_tick(dt);
         // Borrow states from the world and re-pack instances/poses.
         crate::corner_routes::corner_instances_into(
@@ -314,18 +393,30 @@ impl LocomotionCrowd {
             &mut self.instances,
         );
         crate::corner_routes::evaluate_population_poses_locomotion(&world.states, &mut self.poses);
+        // P5 §3.3: the tick re-packed both halves — bump both.
+        self.instance_generation += 1;
+        self.pose_generation += 1;
     }
 
     /// One step: plain or composed depending on behavior flag.
-    fn step(&mut self) {
+    /// Uses the fixed-timestep accumulator to determine how many
+    /// ticks to advance based on accumulated wall time.
+    /// `pub(crate)` (P5 R0): the census composition route's
+    /// render-then-step tick, the same call `run` makes.
+    pub(crate) fn step(&mut self, dt: f32) {
         if self.spine.is_some() {
-            self.step_composed();
+            self.step_composed(dt);
         } else {
-            self.step_plain();
+            self.step_plain(dt);
         }
     }
 
-    fn population(&self) -> engine_renderer::ProxyPopulation<'_> {
+    /// `pub(crate)` (P5 R0): the census composition route submits
+    /// the crowd through the same population view `run` does. Since
+    /// P5 §3.3 the view carries the crowd's dirty generations (the
+    /// render-then-step protocol: between ticks both stay put and
+    /// the renderer's repack/write gates make the frame free).
+    pub(crate) fn population(&self) -> engine_renderer::ProxyPopulation<'_> {
         engine_renderer::ProxyPopulation {
             npc: &self.instances,
             npc_poses: &self.poses,
@@ -343,15 +434,35 @@ impl LocomotionCrowd {
                 .as_ref()
                 .map(|_| crate::corner_weather::RAIN_MATERIAL)
                 .unwrap_or(0),
+            instance_generation: self.instance_generation,
+            pose_generation: self.pose_generation,
         }
     }
 
     /// Updates the rain layer for one frame, building instances and
     /// ticking the emitter. `camera_position` and `camera_yaw` are
     /// from the current frame's view. `day_night` is the cycle position.
-    fn update_rain(&mut self, camera_position: [f32; 3], camera_yaw: f32, day_night: f32) {
+    /// `dt` is the fixed-timestep delta (typically DEMO_CLOCK_DT = 1/60).
+    /// `pub(crate)` (P5 R0): the census composition route's
+    /// pre-submission rain tick, the same call `run` makes.
+    pub(crate) fn update_rain(
+        &mut self,
+        camera_position: [f32; 3],
+        camera_yaw: f32,
+        day_night: f32,
+        dt: f32,
+    ) {
         if let Some(rain) = &mut self.rain {
-            let _report = rain.update_and_build(camera_position, camera_yaw, day_night);
+            let _report = rain.update_and_build(camera_position, camera_yaw, day_night, dt);
+            // P5 §3.3: the rain kind's instances were rebuilt from
+            // the CURRENT camera — the instance population changed,
+            // so the instance generation bumps (conservative and
+            // honest: a rebuild at an unchanged camera produces
+            // byte-identical bytes, and one redundant generation is
+            // never a stale one). The rain rides the crowd's ONE
+            // instance generation (npc + vehicle + rain are one
+            // packed population).
+            self.instance_generation += 1;
         }
     }
 
@@ -382,11 +493,50 @@ impl LocomotionCrowd {
     /// the local table in the plain mode, the spine world's in the
     /// composed mode (the states live IN the world when behavior is
     /// on; borrow them out the same way `step_composed` does).
-    fn states(&self) -> &[engine_core::npc_locomotion::NpcLocomotion] {
+    /// `pub(crate)` (P5 R0): the census composition route prints the
+    /// walking/standing line from the same states.
+    pub(crate) fn states(&self) -> &[engine_core::npc_locomotion::NpcLocomotion] {
         match &self.spine {
             Some(spine) => &spine.world().states,
             None => &self.states,
         }
+    }
+}
+
+/// The weather's PRE-SUBMISSION tick consumption (finding 18's
+/// ordering discipline — the presented frame shows one completed
+/// rain tick): the rain layer advances `ticks` times with the
+/// frame's camera and cycle tint. R04's consumption law, weather
+/// half — extracted from `run_free_look` so the discipline is
+/// unit-testable against the real crowd + rain machinery (the inline
+/// test drives it through the deferred frame's shape).
+fn consume_weather_ticks(
+    crowd: &mut LocomotionCrowd,
+    camera_position: [f32; 3],
+    camera_yaw: f32,
+    rain_t: f32,
+    ticks: u32,
+) {
+    for _ in 0..ticks {
+        crowd.update_rain(camera_position, camera_yaw, rain_t, DEMO_CLOCK_DT_F32);
+    }
+}
+
+/// The crowd's POST-ATTEMPT tick consumption (R04's corrective): the
+/// SAME share the weather consumed above the submission
+/// ([`CoherentTickShares::crowd`]), stepped after the render attempt
+/// on EITHER outcome — presented or deferred — so presentation
+/// failure never desyncs the crowd from the weather clock. The
+/// pre-fix loop stepped the crowd only after a successful
+/// presentation: a deferred frame (the drawable temporarily
+/// unavailable, mid-transition) burned the ticks the accumulator had
+/// already consumed — the rain and the day/night cycle advanced on
+/// them, the crowd never stepped them, and the two clocks desynced
+/// permanently (the R04 gap). Extracted so the discipline is
+/// unit-testable.
+fn consume_crowd_ticks(crowd: &mut LocomotionCrowd, ticks: u32) {
+    for _ in 0..ticks {
+        crowd.step(DEMO_CLOCK_DT_F32);
     }
 }
 
@@ -427,6 +577,54 @@ pub fn view_projection(pose: RouteWaypoint, aspect: f32) -> Mat4 {
         &perspective(65_f32.to_radians(), aspect, 0.1, 150.),
         &camera_view(pose.position, yaw, pitch, 0.),
     )
+}
+
+/// One corner frame's submission — THE corner route's frame
+/// declaration since P4 S6 (the four former `render_corner*`
+/// entries' argument lists folded into the public contract's one
+/// per-frame type: the shadows/population presence that used to
+/// select the entry now selects the `SceneFrame`'s fields, and the
+/// sky/post/wet state the deleted sticky setters fed rides the
+/// same declaration). The corner batteries reuse this builder for
+/// the same reason they reuse [`view_projection`] — one tested
+/// place where the corner route's frame shape lives.
+// The argument count is the four-way union's own axis set (the
+// run() precedent: one parameter per demo-mode flag the callers
+// already hold flat); grouping them would restructure every call
+// site inside what is already a mechanical migration.
+#[allow(clippy::too_many_arguments)]
+pub fn corner_submission<'a>(
+    matrix: &Mat4,
+    eye: [f32; 3],
+    light: LightParams,
+    shadows: Option<engine_renderer::shadows::ShadowBias>,
+    corner_bounds: engine_renderer::SceneBounds,
+    population: Option<engine_renderer::ProxyPopulation<'a>>,
+    sky: Option<engine_renderer::SkyFrame>,
+    post: bool,
+    wet: Option<engine_renderer::WetFrame<'a>>,
+    size: (u32, u32),
+) -> engine_renderer::FrameSubmission<'a> {
+    engine_renderer::FrameSubmission {
+        camera: engine_renderer::FrameCamera {
+            view_proj: *matrix,
+            eye,
+        },
+        output: engine_renderer::OutputTarget { window_size: size },
+        layers: engine_renderer::DynamicLayers::default(),
+        scene: Some(engine_renderer::SceneFrame {
+            light,
+            shadows: shadows.map(|bias| engine_renderer::ShadowFrame {
+                bias,
+                bounds: corner_bounds,
+            }),
+            population_snapshot: None,
+            population,
+            sky,
+            post,
+            wet,
+        }),
+    }
 }
 
 /// The free-look mode's options; `None` in [`run`] keeps the
@@ -586,6 +784,88 @@ impl Distribution {
     }
 }
 
+/// The scripted route's measurement series (E3 — the project-review
+/// frame-budget finding): FOUR distinct quantities the audit separates,
+/// where the loop previously reported two.
+///
+/// - **poll-to-present** (`cpu` before): the frame's CPU work from the
+///   poll through the present call's return, including Vulkan waits.
+///   This series ENDS AT PRESENT — deliberately insensitive to
+///   post-present work (the audit's demonstrated blind spot: a change
+///   could make the populated route more expensive while this series
+///   stayed flat).
+/// - **post-present crowd work** (NEW): the crowd's locomotion tick
+///   after the present call (plus the frame's tail bookkeeping) — the
+///   work the poll-to-present series cannot see.
+/// - **whole-iteration processing** (NEW): poll through the end of the
+///   post-present crowd work, EXCLUDING the pacing sleep — the
+///   iteration's true processing cost, distinct from the paced
+///   interval, which can absorb post-present work inside its sleep.
+/// - **paced interval** (`intervals` before): consecutive present
+///   returns — includes the PREVIOUS frame's post-present work AND the
+///   pacing sleep (their sum, not the parts).
+///
+/// GPU timestamp attribution is unchanged and separate: query results
+/// belong to their submission slot (the `lag`-shifted window), never to
+/// the frame that happens to drain them.
+struct RouteSeries {
+    poll_to_present: Distribution,
+    post_present: Distribution,
+    whole_iteration: Distribution,
+    paced_interval: Distribution,
+}
+
+impl RouteSeries {
+    fn new(frames: usize) -> Self {
+        Self {
+            poll_to_present: Distribution::new(frames),
+            post_present: Distribution::new(frames),
+            whole_iteration: Distribution::new(frames),
+            paced_interval: Distribution::new(frames),
+        }
+    }
+
+    /// Records one presented frame from the loop's own timestamps:
+    /// `frame_start` (the poll begins), `present_end` (the present call
+    /// returned — where the poll-to-present series stops), and
+    /// `processing_end` (after the post-present crowd work — where the
+    /// whole-iteration series stops), plus `previous_present` (the
+    /// previous frame's `present_end`, the paced interval's origin).
+    /// The pacing sleep is never inside the first three segments.
+    fn record_frame(
+        &mut self,
+        frame_start: Instant,
+        present_end: Instant,
+        processing_end: Instant,
+        previous_present: Instant,
+    ) {
+        let ms = |from: Instant, to: Instant| (to - from).as_secs_f64() * 1000.0;
+        self.poll_to_present.record(ms(frame_start, present_end));
+        self.post_present.record(ms(present_end, processing_end));
+        self.whole_iteration.record(ms(frame_start, processing_end));
+        self.paced_interval
+            .record(ms(previous_present, present_end));
+    }
+
+    /// Prints the series report. The post-present line prints only in
+    /// the populated route (the crowd exists only there); every line
+    /// carries its exact sample count.
+    fn report(&self, populated: bool) {
+        self.poll_to_present
+            .report("CPU frame work (poll through present, includes Vulkan waits)");
+        if populated {
+            self.post_present.report(
+                "post-present crowd work (the locomotion tick after present — excluded from the poll-to-present line above)",
+            );
+        }
+        self.whole_iteration.report(
+            "whole-iteration processing (poll through the post-present crowd work, excludes pacing)",
+        );
+        self.paced_interval
+            .report("frame interval (consecutive present returns, includes pacing)");
+    }
+}
+
 // Read the OS process high-water mark once, after the final submission.
 #[cfg(target_os = "linux")]
 fn peak_resident_kib() -> Option<u64> {
@@ -675,11 +955,22 @@ pub fn run(
         RenderConfig {
             present_mode: present,
             validation,
-            demo_scene: DemoScenePreference::Corner,
+            // P4 S6: the corner content is ATTACHED, not constructed
+            // (the Corner preference is deleted) — the demo authors
+            // its own description through the same public
+            // attach_scene every consumer uses.
+            demo_scene: DemoScenePreference::Omitted,
             ..Default::default()
         },
     )
     .map_err(|e| e.to_string())?;
+    let scene =
+        crate::corner_scene::attach_corner_scene(&mut renderer).map_err(|e| e.to_string())?;
+    let corner_bounds = crate::corner_scene::corner_bounds();
+    debug_assert_eq!(
+        scene.material_count, 3,
+        "the corner table's three materials"
+    );
     // THE RENDERING BRIDGE (Era 2 package A part 4): the populated
     // route's crowd is BEHAVIOR STATE — the locomotion population
     // (routes, states, mask) stepped per presented frame at the
@@ -722,6 +1013,7 @@ pub fn run(
                             decimation,
                             ..crate::corner_weather::RIPPLE_POLICY
                         },
+                        crate::corner_timing::demo_clock_dt().as_secs_f32(),
                     ),
                 });
                 crowd
@@ -754,19 +1046,16 @@ pub fn run(
         ProxyDrawMode::Indirect
     };
     renderer.set_proxy_draw_mode(proxy_mode);
-    // Era 1 package 6: the post chain (the sticky renderer setting
-    // — the HDR render-target chain + the bloom mips + the ACES
-    // composite, post.rs's equations through the real render path).
-    // Composes with EVERY corner flag (the sky's disc is the bloom
-    // feeder the gate pins); the region path stays postless (the
-    // setting's documented scope).
-    renderer.set_post(post);
-    // Era 1 package 7: the wet-ground reflection (the sticky
-    // renderer setting — the mirrored scene into the offscreen
-    // target, the ground re-drawn Schlick-blended). Composes with
-    // every corner flag; the mirrored scene is the building masses
-    // (the sky and the proxies are the documented follow-ups).
-    renderer.set_wet(wet);
+    // Era 1 packages 6/7/3 — THE PER-FRAME SUBMISSION STATE (P4 S6:
+    // the sticky setters are deleted; the submission's scene half
+    // carries the post/wet/sky declaration on every frame, the S1g
+    // gate's byte-equality proof applied to the demo route). The
+    // flags below are the demo's own mode state, read at each
+    // submission exactly where the stickies used to sit.
+    // Era 1 package 6: the post chain (the HDR render-target chain
+    // + the bloom mips + the ACES composite, post.rs's equations
+    // through the real render path). Composes with EVERY corner
+    // flag (the sky's disc is the bloom feeder the gate pins).
     if wet {
         println!(
             "wet ground: the planar reflection (the mirrored scene about y={}, the ground \
@@ -788,12 +1077,15 @@ pub fn run(
     // presets — the pinned special case; the day/night cycle
     // package advances t continuously). The disc rides the SAME
     // direction as the light (the sun by day, the moon by night).
+    // `sky_frame` is the per-frame declaration the submissions
+    // carry (None keeps the skyless byte-identical path).
+    let mut sky_frame: Option<engine_renderer::SkyFrame> = None;
     if sky {
         let atmosphere = engine_renderer::sky::atmosphere_at(if night { 1.0 } else { 0.0 });
-        renderer.set_sky(Some(engine_renderer::SkyFrame {
+        sky_frame = Some(engine_renderer::SkyFrame {
             palette: atmosphere.sky,
             disc_dir: atmosphere.disc_dir,
-        }));
+        });
         println!(
             "sky: the atmosphere_at {} palette behind the scene (horizon {:?}, zenith {:?}, the disc at {:?})",
             if night { "night" } else { "day" },
@@ -896,8 +1188,12 @@ pub fn run(
             shadows,
             light,
             bias,
+            corner_bounds,
             day_night,
             night,
+            sky_frame,
+            post,
+            wet,
             options,
             pace,
             audio,
@@ -908,13 +1204,18 @@ pub fn run(
     let mut pose = *poses.peek().unwrap();
     let measured = WARMUP..WARMUP + count;
     let lag = FRAMES_IN_FLIGHT as usize;
-    let mut cpu = Distribution::new(count);
-    let mut intervals = Distribution::new(count);
+    // E3: the route's measurement series — poll-to-present, the
+    // post-present crowd work, whole-iteration processing, and the
+    // paced present-to-present interval (see [`RouteSeries`]: four
+    // distinct quantities, exact sample counts).
+    let mut series = RouteSeries::new(count);
     let mut gpu = Distribution::new(count);
     let mut previous = Instant::now();
+
+    let mut input = engine_shell::InputSnapshot::default();
     for i in 0..measured.end + lag {
-        let start = Instant::now();
-        let input = app.frame();
+        let frame_start = Instant::now();
+        app.frame_into(&mut input);
         if input.quit_requested || input.minimized || app.window().size_in_pixels() != size {
             return Err("route interrupted by close, minimize or resize".into());
         }
@@ -931,10 +1232,10 @@ pub fn run(
                 engine_renderer::sky::cycle_position(i as f32 / 60.0, period),
             );
             light = atmosphere.light;
-            renderer.set_sky(Some(engine_renderer::SkyFrame {
+            sky_frame = Some(engine_renderer::SkyFrame {
                 palette: atmosphere.sky,
                 disc_dir: atmosphere.disc_dir,
-            }));
+            });
         }
         // THE RAIN UPDATE PRECEDES THE SUBMISSION (the audit's
         // finding 18 corrective — rain and rings present from ONE
@@ -960,25 +1261,24 @@ pub fn run(
             let rain_t = day_night
                 .map(|period| engine_renderer::sky::cycle_position(i as f32 / 60.0, period))
                 .unwrap_or(if night { 1.0 } else { 0.0 });
-            crowd.update_rain(pose.position, yaw, rain_t);
+            crowd.update_rain(pose.position, yaw, rain_t, DEMO_CLOCK_DT_F32);
         }
         // The rain-ripple field (Era-2 package C recursive item 1):
-        // packed into the renderer's sticky wet state BEFORE the
-        // submission, from the JUST-COMPLETED tick above — frame i
-        // renders the ripple field and the rain instances of the
-        // SAME tick (the finding-18 corrective; a dry session
-        // clears it — the empty uniform, the wet path's Era-1
-        // byte-identity). The sticky setter is the presentation
-        // bridge: the field state itself is deterministic sim state
-        // (the campaign digest pins it) — the setter only copies it
-        // into the frame's uniform.
-        if wet {
-            renderer.set_ripple_field(
-                crowd
-                    .as_ref()
-                    .and_then(|c| c.rain.as_ref().map(|r| r.ripple_field())),
-            );
-        }
+        // the JUST-COMPLETED tick's field rides THIS frame's wet
+        // declaration — frame i renders the ripple field and the
+        // rain instances of the SAME tick (the finding-18
+        // corrective; a dry session declares wet with no ripple —
+        // the empty uniform, the wet path's Era-1 byte-identity).
+        // The field state itself is deterministic sim state (the
+        // campaign digest pins it) — the submission only packs it
+        // into the frame's uniform (P4 S6: the deleted
+        // set_ripple_field sticky's per-frame call site, now the
+        // WetFrame's field exactly where the frame is declared).
+        let wet_frame = wet.then(|| engine_renderer::WetFrame {
+            ripple: crowd
+                .as_ref()
+                .and_then(|c| c.rain.as_ref().map(|r| r.ripple_field())),
+        });
         // The per-frame population: the crowd's CURRENT state (frame i
         // shows the crowd after i ticks — the render-then-step
         // discipline for the NPCs; the rain instances inside are the
@@ -986,24 +1286,25 @@ pub fn run(
         let frame_population = crowd.as_ref().map(|crowd| crowd.population());
         let matrix = view_projection(pose, aspect);
         // Submission selection: the four-way union
-        // (--populated --shadows together is the Era-2 stage 4b path).
-        let frame = if shadows && let Some(population) = frame_population.as_ref() {
-            renderer.render_corner_populated_shadowed(
+        // (--populated --shadows together is the Era-2 stage 4b path)
+        // — ONE entry point since P4 S6 (the four former
+        // render_corner* routes are this submission's
+        // shadows/population fields; the S1g gate proved the
+        // mapping byte-identical before the routes were deleted).
+        let frame = renderer
+            .submit_frame(corner_submission(
                 &matrix,
                 pose.position,
                 light,
-                bias,
-                population,
+                shadows.then_some(bias),
+                corner_bounds,
+                frame_population,
+                sky_frame,
+                post,
+                wet_frame,
                 size,
-            )
-        } else if shadows {
-            renderer.render_corner_shadowed(&matrix, pose.position, light, bias, size)
-        } else if let Some(population) = frame_population.as_ref() {
-            renderer.render_corner_populated(&matrix, pose.position, light, population, size)
-        } else {
-            renderer.render_corner(&matrix, pose.position, light, size)
-        }
-        .map_err(|e| e.to_string())?;
+            ))
+            .map_err(|e| e.to_string())?;
         let end = Instant::now();
         if !frame.presented || frame.recreated || frame.suboptimal {
             return Err(format!(
@@ -1014,19 +1315,24 @@ pub fn run(
             return Err("populated route drew no proxy calls".into());
         }
         // THE CROWD'S TICK (render-then-step): the submission above
-        // presented frame i; one deterministic 1/60 batch step now
-        // advances the crowd for frame i+1 — the instances and pose
-        // blocks re-evaluated into their retained buffers (zero
-        // allocation; the presentation-only crowd never enters the
-        // spine, a fingerprint, or a measured claim). The rain
+        // presented frame i; advance the crowd based on accumulated
+        // wall time at exactly 1/60 per tick, with bounded catch-up
+        // and visible drop accounting beyond the cap. The rain
         // layer's own tick moved ABOVE the submission (finding 18);
         // only the locomotion batch steps here.
         if let Some(crowd) = crowd.as_mut() {
-            crowd.step();
+            // Step the crowd once per presented frame at the reference
+            // 60 Hz cadence. The crowd.step() contract is render-then-step:
+            // the k-th presented frame shows the crowd after k ticks.
+            crowd.step(DEMO_CLOCK_DT_F32);
         }
+        // E3: the post-present boundary — everything above the present
+        // call (the crowd's locomotion tick) lands in its own series
+        // and inside whole-iteration processing, never inside the
+        // poll-to-present CPU number.
+        let processing_end = Instant::now();
         if measured.contains(&i) {
-            cpu.record((end - start).as_secs_f64() * 1000.);
-            intervals.record((end - previous).as_secs_f64() * 1000.);
+            series.record_frame(frame_start, end, processing_end, previous);
         }
         // Query results belong to the previous submission in this slot.
         // Hold the exit pose for two drain submissions outside the CPU capture.
@@ -1037,7 +1343,7 @@ pub fn run(
         }
         previous = end;
         if let Some(period) = pace {
-            pace_until(start + period);
+            pace_until(frame_start + period);
         }
     }
     if renderer.stats().gpu_timestamps_supported && gpu.exact_ms.len() != count {
@@ -1091,8 +1397,10 @@ pub fn run(
         }
     }
     let peak = peak_resident_kib().map_or_else(|| "unavailable".into(), |v| format!("{v} KiB"));
-    cpu.report("CPU frame work (poll through present, includes Vulkan waits)");
-    intervals.report("frame interval (consecutive present returns, includes pacing)");
+    // E3: the four separated series (the post-present line prints only
+    // in the populated route); the GPU series keeps its submission-slot
+    // attribution below.
+    series.report(populated);
     gpu.report("GPU render pass");
     println!(
         "peak process resident memory: {peak}; Vulkan allocations: {:?}",
@@ -1118,8 +1426,12 @@ fn run_free_look(
     shadows: bool,
     mut light: LightParams,
     bias: engine_renderer::shadows::ShadowBias,
+    corner_bounds: engine_renderer::SceneBounds,
     day_night: Option<f32>,
     night: bool,
+    mut sky_frame: Option<engine_renderer::SkyFrame>,
+    post: bool,
+    wet: bool,
     options: FreeLookOptions,
     pace: Option<Duration>,
     audio: bool,
@@ -1189,6 +1501,7 @@ fn run_free_look(
     let mut triggers: Vec<SoundTrigger> = Vec::new();
     let mut camera = FreeLookCamera::at_waypoint(camera_route()[0]);
     let mut timing = FrameTiming::new();
+    let mut sim_accumulator = FixedTimestepAccumulator::new();
     let mut presented: u64 = 0;
     // The standing warmed-allocations gate: snapshot after the
     // route's own warmup count, assert at exit when no swapchain
@@ -1196,37 +1509,65 @@ fn run_free_look(
     // no-recreation regime — the offscreen smoke's own — is the
     // gated one, and a resized session prints instead of asserting).
     let mut warm: Option<AllocationStats> = None;
+    let mut snapshot = engine_shell::InputSnapshot::default();
     loop {
         let frame_start = Instant::now();
-        let snapshot = app.frame();
+        app.frame_into(&mut snapshot);
         if snapshot.quit_requested || snapshot.keys_pressed.contains(&Keycode::Escape) {
             break;
         }
         // Frame-boundary timing: the camera step uses the capped
         // frame delta (FrameTiming's 100 ms cap — a post-stall frame
-        // never teleports the view) and takes NO step on minimized
-        // frames (no presentation, no movement — the render-demo
-        // discipline).
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
-        // Era 1 package 4: the free-look clock drives the cycle (the
-        // wall elapsed time FrameTiming accumulates — presentation
-        // policy only; the interactive session makes no measured
-        // claim).
-        if let Some(period) = day_night {
-            let atmosphere =
-                engine_renderer::sky::atmosphere_at(engine_renderer::sky::cycle_position(
-                    timing.total_sim_advanced().as_secs_f32(),
-                    period,
-                ));
-            light = atmosphere.light;
-            renderer.set_sky(Some(engine_renderer::SkyFrame {
-                palette: atmosphere.sky,
-                disc_dir: atmosphere.disc_dir,
-            }));
-        }
-        if snapshot.minimized {
+        // never teleports the view). The accumulator collects sim
+        // time and drives the crowd/rain/day/night clocks per tick
+        // at exactly 1/60 per tick.
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
+        if snapshot.window_minimized {
+            // The campaign clock never silently pauses (the
+            // no-silent-discard rule): minimized time ACCRUES in the
+            // accumulator — the world catches up, bounded by the cap,
+            // on the next presented frame.
+            sim_accumulator.accrue(split.sim_advance);
             std::thread::sleep(Duration::from_millis(50));
             continue;
+        }
+        // ONE accumulator feed per frame: the world (crowd, rain,
+        // day/night) advances in coherent 1/60 ticks off the SAME
+        // accumulated wall time, with bounded catch-up (the cap) and
+        // visible drop accounting beyond it. R04's COHERENT SHARES:
+        // the crowd and the weather consume the SAME extracted ticks
+        // on every frame that attempts presentation — the weather
+        // pre-submission (finding 18's order), the crowd after the
+        // attempt, presented or deferred alike (see
+        // `CoherentTickShares` and the deferred branch below).
+        let shares = sim_accumulator.advance_coherent(split.sim_advance);
+        // Era 1 package 4: the free-look clock drives the cycle from
+        // the CUMULATIVE tick count (the session's total advanced
+        // ticks × the fixed dt — a monotone cycle position, never a
+        // per-frame reset). The cycle advances the atmosphere — the
+        // light AND the sky layer.
+        let cycle_t = day_night.map(|period| {
+            engine_renderer::sky::cycle_position(
+                sim_accumulator.ticks_advanced() as f32 * DEMO_CLOCK_DT_F32,
+                period,
+            )
+        });
+        if let Some(t) = cycle_t {
+            let atmosphere = engine_renderer::sky::atmosphere_at(t);
+            light = atmosphere.light;
+            sky_frame = Some(engine_renderer::SkyFrame {
+                palette: atmosphere.sky,
+                disc_dir: atmosphere.disc_dir,
+            });
+        }
+        // THE RAIN UPDATE PRECEDES THE SUBMISSION (the audit's
+        // finding 18 corrective — rain and rings present from ONE
+        // completed tick): per-tick with the camera's CURRENT yaw and
+        // the cycle's current tint, the same `shares.weather` ticks
+        // the crowd steps on below (one clock, all three subsystems).
+        if let Some(crowd) = crowd.as_mut() {
+            let rain_t = cycle_t.unwrap_or(if night { 1.0 } else { 0.0 });
+            consume_weather_ticks(crowd, camera.position, camera.yaw, rain_t, shares.weather);
         }
         let vertical = i8::from(app.is_held(Keycode::R)) - i8::from(app.is_held(Keycode::F));
         let sprint = app.is_held(Keycode::LShift);
@@ -1252,59 +1593,20 @@ fn run_free_look(
         } else {
             size.0 as f32 / size.1 as f32
         };
-        // THE RAIN UPDATE PRECEDES THE SUBMISSION (the audit's
-        // finding 18 corrective — free-look rain and rings present
-        // from ONE completed tick, with THIS frame's camera): the
-        // layer advances its emitter and ripple field one tick,
-        // then packs the post-tick instances with the camera's
-        // CURRENT yaw and the ACTIVE atmosphere. The pre-corrective
-        // order rendered the retained instances first and updated
-        // after — the next frame's ring state ran one simulation
-        // step ahead of the rendered drop snapshot, and the
-        // billboards carried the preceding camera yaw (a witness
-        // could see the old falling drop beside its newly emitted
-        // ring). The crowd's own tick stays render-then-step below;
-        // a DEFERRED frame (the drawable-transition continue below)
-        // advances the rain without presenting it — presentation-
-        // only state in a mode that claims nothing, documented
-        // here rather than silently dropped.
-        // For free-look, the camera yaw is from the FreeLookCamera
-        // (the live interactive camera drives the billboard basis
-        // and the listener — presentation only, never a
-        // fingerprint); the tint rides the cycle's current position
-        // when active (the same t the atmosphere above consumed),
-        // else the STATIC PRESET — night when the session started
-        // --night (the audit's finding 18 palette half: the old
-        // default was always day, painting day-tinted streaks over
-        // a static-night scene; the scripted route already
-        // distinguished night in the same situation).
-        if let Some(crowd) = crowd.as_mut() {
-            let rain_t = day_night
-                .map(|period| {
-                    engine_renderer::sky::cycle_position(
-                        timing.total_sim_advanced().as_secs_f32(),
-                        period,
-                    )
-                })
-                .unwrap_or(if night { 1.0 } else { 0.0 });
-            crowd.update_rain(camera.position, camera.yaw, rain_t);
-        }
-        // The rain-ripple field (Era-2 package C recursive item 1),
-        // from the JUST-COMPLETED tick above — the frame renders
-        // the ripple field and the rain instances of the SAME tick.
-        // free-look does not carry the `wet` flag — the renderer's
-        // own sticky setting IS the state (set at startup from the
-        // flag; reading it back is exact). The sticky setter is the
-        // presentation bridge: the field state itself is
-        // deterministic sim state (the campaign digest pins it) —
-        // the setter only copies it into the frame's uniform.
-        if renderer.wet() {
-            renderer.set_ripple_field(
-                crowd
-                    .as_ref()
-                    .and_then(|c| c.rain.as_ref().map(|r| r.ripple_field())),
-            );
-        }
+        // The rain update ran ABOVE (per-tick, before the submission)
+        // — the frame renders the ripple field and the rain instances
+        // of the SAME tick. free-look does not carry the `wet` flag
+        // through the loop — the demo's own mode flag IS the state
+        // (passed in from run(), where the CLI set it; reading it is
+        // exact). The field state itself is deterministic sim state
+        // (the campaign digest pins it) — the submission only packs
+        // it into the frame's uniform (P4 S6: the deleted
+        // set_ripple_field sticky's per-frame call site).
+        let wet_frame = wet.then(|| engine_renderer::WetFrame {
+            ripple: crowd
+                .as_ref()
+                .and_then(|c| c.rain.as_ref().map(|r| r.ripple_field())),
+        });
         // The crowd's CURRENT state (presentation-only determinism:
         // presented frame k shows the crowd after k ticks — the
         // render-then-step discipline for the NPCs; the rain
@@ -1312,26 +1614,41 @@ fn run_free_look(
         // the update above).
         let frame_population = crowd.as_ref().map(|crowd| crowd.population());
         let matrix = camera.view_projection(aspect);
-        let frame = if shadows && let Some(population) = &frame_population {
-            renderer.render_corner_populated_shadowed(
+        // The scripted route's own submission selection (the four-way
+        // union through ONE entry point since P4 S6).
+        let frame = renderer
+            .submit_frame(corner_submission(
                 &matrix,
                 camera.position,
                 light,
-                bias,
-                population,
+                shadows.then_some(bias),
+                corner_bounds,
+                frame_population,
+                sky_frame,
+                post,
+                wet_frame,
                 size,
-            )
-        } else if shadows {
-            renderer.render_corner_shadowed(&matrix, camera.position, light, bias, size)
-        } else if let Some(population) = frame_population.as_ref() {
-            renderer.render_corner_populated(&matrix, camera.position, light, population, size)
-        } else {
-            renderer.render_corner(&matrix, camera.position, light, size)
-        }
-        .map_err(|e| e.to_string())?;
+            ))
+            .map_err(|e| e.to_string())?;
         if frame.deferred {
             // The drawable is temporarily unavailable (mid-transition):
             // poll quietly, present nothing, retry — no recreation storm.
+            // R04's coherence: this frame's ticks are NOT lost for the
+            // crowd. The weather consumed `shares.weather` above the
+            // submission (finding 18's order, pinned by the
+            // render_weather gates), so the crowd consumes the SAME
+            // `shares.crowd` here, before the retry — the pre-fix loop
+            // `continue`d past the crowd's step and permanently
+            // dropped the ticks the accumulator had already consumed
+            // (the crowd fell behind the rain and the day/night cycle:
+            // the R04 gap). The audible projection below stays
+            // presentation-side: a deferred frame observes nothing, and
+            // the walkers' committed phases carry to the next presented
+            // frame's observation — the same multi-step-then-observe
+            // shape the minimized-accrue catch-up already uses.
+            if let Some(crowd) = crowd.as_mut() {
+                consume_crowd_ticks(crowd, shares.crowd);
+            }
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
@@ -1341,21 +1658,28 @@ fn run_free_look(
         if crowd.is_some() && frame.geometry.proxy_draw_calls == 0 {
             return Err("free-look populated session drew no proxy calls".into());
         }
-        // The crowd's tick (render-then-step — one deterministic 1/60
-        // batch step per PRESENTED frame; a minimized or deferred frame
-        // presents nothing and steps nothing). The rain layer's own
-        // tick moved ABOVE the submission (finding 18); only the
-        // locomotion batch steps here.
+        // The crowd's tick (render-then-step — the SAME `shares.crowd`
+        // ticks the rain and the cycle advanced on above: one
+        // accumulator, one clock, one consumption plan; the deferred
+        // branch above stepped the identical count, so a deferred
+        // presentation never desyncs the crowd from the weather —
+        // R04's corrective, closing the loop's old documented
+        // divergence). Only the locomotion batch steps here; the
+        // rain layer's own tick moved ABOVE the submission
+        // (finding 18).
         if let Some(crowd) = crowd.as_mut() {
-            crowd.step();
+            consume_crowd_ticks(crowd, shares.crowd);
         }
         // Era 2 package B part 3 — THE AUDIBLE CROWD (after the
         // composed tick, presentation-side): the walking NPCs'
         // footsteps through the trigger projection into the SDL3
         // device layer, and the listener from the camera's own pose.
-        // Skipped identically to the tick above (a frame that steps
-        // nothing accumulates nothing — feet only move on presented
-        // frames).
+        // Presentation-side by contract (the audio map's constraint
+        // 1.1): presented frames only — a deferred frame's crowd
+        // ticks (the R04 branch above) are observed at the NEXT
+        // presented frame's projection, the committed phases carrying
+        // across (the same multi-step-then-observe shape the
+        // minimized-accrue catch-up uses).
         if let (Some(audio), Some(crowd)) = (audio_device.as_mut(), crowd.as_ref()) {
             let crowd: &LocomotionCrowd = crowd;
             observations.clear();
@@ -1510,6 +1834,95 @@ mod tests {
             camera.view_projection(16. / 9.),
             view_projection(pose, 16. / 9.)
         );
+    }
+
+    /// R04's end-to-end half: the REAL crowd + rain machinery driven
+    /// through the free-look loop's own consumption path
+    /// (`advance_coherent` + `consume_weather_ticks` +
+    /// `consume_crowd_ticks`) across the finding's frame shape —
+    /// presented, DEFERRED, presented. A genuine deferred submission
+    /// needs a drawable mid-transition (a renderer/window condition
+    /// the headless harness cannot construct), so the frame OUTCOME
+    /// is the modeled part; the extraction and both consumption sites
+    /// are the loop's own code. The coherent discipline leaves the
+    /// crowd on the 3-tick reference (locomotion states, packed
+    /// instances, and pose blocks tick-for-tick identical to a
+    /// reference crowd stepped 3 times), while the rain lands on the
+    /// same digest in every arm — the rain was never
+    /// presentation-gated; that asymmetry WAS the finding. The
+    /// PRE-FIX discipline (the crowd skipping the deferred frame's
+    /// ticks) lands the crowd on the 2-tick reference: asserted
+    /// DIFFERENT from the coherent outcome — the discriminating
+    /// proof that this test sees the gap it exists to close.
+    #[test]
+    fn deferred_frame_consumption_keeps_the_real_crowd_and_rain_in_lockstep() {
+        let dt = crate::corner_timing::demo_clock_dt();
+        // The free-look start: the route's entry waypoint — the same
+        // eye the rain layer's warm start used (`with_rain`'s own
+        // construction), the same orientation conversion the first
+        // presented frame's matrix evaluates.
+        let waypoint = camera_route()[0];
+        let offset = std::array::from_fn(|i| waypoint.look_at[i] - waypoint.position[i]);
+        let (yaw, _) = waypoint_orientation(offset);
+        // The loop's frame sequence: presented, DEFERRED (presents
+        // nothing, retries), presented — three extracted frames, the
+        // middle one presenting nothing.
+        let run = |coherent: bool| -> LocomotionCrowd {
+            let mut crowd = LocomotionCrowd::with_rain(None);
+            let mut accumulator = FixedTimestepAccumulator::new();
+            for deferred in [false, true, false] {
+                let shares = accumulator.advance_coherent(dt);
+                // The weather consumes pre-submission (finding 18) on
+                // EVERY arm — the loop's own helper (the rain was
+                // never presentation-gated; that was the asymmetry).
+                consume_weather_ticks(&mut crowd, waypoint.position, yaw, 0.0, shares.weather);
+                // [The submission would be here; `deferred` is its
+                // outcome.] The crowd consumes post-attempt — the
+                // loop's own helper — presented or deferred alike
+                // (R04); the pre-fix discipline skips the deferred
+                // frame's step.
+                if coherent || !deferred {
+                    consume_crowd_ticks(&mut crowd, shares.crowd);
+                }
+            }
+            crowd
+        };
+        let coherent = run(true);
+        let pre_fix = run(false);
+        // The straight references: fresh crowds driven whole ticks
+        // (weather + crowd together, the scripted route's own shape).
+        let reference = |ticks: u32| -> LocomotionCrowd {
+            let mut crowd = LocomotionCrowd::with_rain(None);
+            for _ in 0..ticks {
+                consume_weather_ticks(&mut crowd, waypoint.position, yaw, 0.0, 1);
+                consume_crowd_ticks(&mut crowd, 1);
+            }
+            crowd
+        };
+        let three = reference(3);
+        let two = reference(2);
+        // THE LOCKSTEP: the coherent run's crowd is EXACTLY the
+        // 3-tick reference — the deferred frame's tick was consumed,
+        // not dropped (states, instances, poses: the full packed
+        // surface the renderer would show).
+        assert_eq!(coherent.states(), three.states());
+        assert_eq!(coherent.instances, three.instances);
+        assert_eq!(coherent.poses, three.poses);
+        // THE GAP, demonstrated: the pre-fix run's crowd is EXACTLY
+        // the 2-tick reference (the deferred frame's tick dropped),
+        // and therefore different from the coherent outcome.
+        assert_eq!(pre_fix.states(), two.states());
+        assert_ne!(pre_fix.states(), coherent.states());
+        // THE ASYMMETRY the finding named: the rain consumed the SAME
+        // ticks in every arm — same emitter digest, same ripple
+        // digest, in the coherent run, the pre-fix run, AND the
+        // 3-tick reference. Under the pre-fix discipline the weather
+        // stood at 3 ticks while the crowd stood at 2; the coherent
+        // shares close exactly that gap.
+        assert_eq!(coherent.rain_fold_state(), three.rain_fold_state());
+        assert_eq!(coherent.ripple_fold_state(), three.ripple_fold_state());
+        assert_eq!(pre_fix.rain_fold_state(), coherent.rain_fold_state());
+        assert_eq!(pre_fix.ripple_fold_state(), coherent.ripple_fold_state());
     }
 
     /// The world-AABB clamp: an inside point is returned UNCHANGED
@@ -1855,5 +2268,368 @@ mod tests {
         }
         assert_eq!(slower_fires, 7, "3.79 cycles → 7 half-stride contacts");
         assert_eq!(faster_fires, 8, "4.17 cycles → 8 half-stride contacts");
+    }
+
+    /// SIM-03 (the project-review simulation audit): the corner
+    /// crowd's spine — a live world owned for the whole session —
+    /// arms the bounded history policy at construction, and its
+    /// gameplay is IDENTICAL to a full-history control: the rolling
+    /// stream mode folded the behavior evidence into the world's own
+    /// digest and counters, so nothing in this composition reads a
+    /// verbatim execution record. The control is the same
+    /// construction with the policy cleared (`clear_retention_policy`
+    /// — the full-history capture that stays available); both are
+    /// stepped through the crowd's own composed step.
+    #[test]
+    fn the_corner_crowds_history_is_bounded_with_identical_gameplay() {
+        // Enough composed ticks to cross the policy's threshold
+        // several times: ~0.14 wake executions/tick against the
+        // 512-record bound → 12,000 ticks ≈ 1,700 executions, ~4-5
+        // policy firings (100 simulated minutes at 60 Hz).
+        const TICKS: usize = 12_000;
+        let mut bounded = LocomotionCrowd::with_behavior();
+        let mut control = LocomotionCrowd::with_behavior();
+        control
+            .spine
+            .as_mut()
+            .expect("the behavior spine exists")
+            .clear_retention_policy();
+
+        let policy = corner_history_policy();
+        let bound = policy.resident_bound_records();
+        let mut peak_retained = 0u64;
+        for _ in 0..TICKS {
+            bounded.step(DEMO_CLOCK_DT_F32);
+            control.step(DEMO_CLOCK_DT_F32);
+            let spine = bounded.spine.as_ref().expect("the behavior spine exists");
+            peak_retained = peak_retained.max(spine.ledger_retained().len() as u64);
+        }
+
+        let (b, c) = (
+            bounded.spine.as_ref().expect("the behavior spine exists"),
+            control.spine.as_ref().expect("the behavior spine exists"),
+        );
+        // IDENTICAL gameplay: the locomotion states, the world's own
+        // fingerprint (routines + counters), the spine's stats, and
+        // the packed population halves the renderer consumes.
+        assert_eq!(b.world().states, c.world().states, "the same states");
+        let world_fp =
+            |spine: &engine_core::spine::Spine<crate::corner_behavior::CornerCrowdWorld>| {
+                let mut fp = engine_core::fingerprint::Fingerprinter::new();
+                engine_core::World::fingerprint(spine.world(), &mut fp);
+                fp.finish()
+            };
+        assert_eq!(world_fp(b), world_fp(c), "the same world fingerprint");
+        assert_eq!(
+            b.world().stream_digest,
+            c.world().stream_digest,
+            "the same rolling behavior digest"
+        );
+        assert_eq!(b.world().stream_entries, c.world().stream_entries);
+        assert_eq!(b.stats(), c.stats(), "the same total executions");
+        assert_eq!(b.clock(), c.clock());
+        // The packed halves the renderer consumes are identical.
+        assert_eq!(bounded.instances, control.instances);
+        assert_eq!(bounded.poses, control.poses);
+
+        // The bounded spine compacted within its resident bound, with
+        // the count identity; the control retained everything.
+        assert!(
+            peak_retained <= bound,
+            "the corner bound holds at every step (peak {peak_retained} ≤ {bound})"
+        );
+        assert!(
+            b.retention_stats().compactions >= 3,
+            "the cadence fired repeatedly ({} firings)",
+            b.retention_stats().compactions
+        );
+        println!(
+            "  corner crowd: executed {} · peak retained {} records ({} B) of bound {} · \
+             firings {} (summarized {}, max chunk {})",
+            b.stats().executed,
+            peak_retained,
+            peak_retained * std::mem::size_of::<engine_core::event::ExecutionRecord>() as u64,
+            bound,
+            b.retention_stats().compactions,
+            b.retention_stats().summarized_total,
+            b.retention_stats().max_chunk,
+        );
+        match b.history_kind() {
+            engine_core::HistoryKind::Compacted {
+                summarized_records,
+                retained_records,
+                ..
+            } => assert_eq!(
+                summarized_records + retained_records,
+                b.stats().executed,
+                "the count identity"
+            ),
+            engine_core::HistoryKind::Full => panic!("the corner crowd must compact"),
+        }
+        assert_eq!(
+            c.ledger_retained().len() as u64,
+            c.stats().executed,
+            "the full-history control retains every execution"
+        );
+    }
+
+    /// E3's test harness — the scripted route's OWN recording wiring
+    /// ([`RouteSeries::record_frame`], the production code the loop
+    /// calls) driven over ONE synthetic recorded workload: a fixed
+    /// poll→present segment (2.0 ms), a fixed post-present crowd-work
+    /// segment (1.0 ms), an optional controlled DELAY injected into
+    /// the crowd update, population on/off, and either uncapped
+    /// iteration or pacing to a period. The instants are synthetic
+    /// (`Instant` + exact `Duration`s), so every recorded value is
+    /// exact — the series semantics are pinned deterministically, with
+    /// no wall-clock noise. The frame OUTCOME is presented on every
+    /// frame (the route's own contract — a deferred frame fails the
+    /// route), so the modeled part is only the work BETWEEN the loop's
+    /// three timestamps; the recording sites are the loop's own code.
+    fn synthetic_route(
+        frames: usize,
+        populated: bool,
+        crowd_delay: Duration,
+        pacing: Option<Duration>,
+    ) -> RouteSeries {
+        let poll_to_present = Duration::from_micros(2_000);
+        let crowd_work = Duration::from_micros(1_000);
+        let mut series = RouteSeries::new(frames);
+        let origin = Instant::now();
+        let mut frame_start = origin;
+        let mut previous_present = origin;
+        for _ in 0..frames {
+            let present_end = frame_start + poll_to_present;
+            let post_present = if populated {
+                crowd_work + crowd_delay
+            } else {
+                Duration::ZERO
+            };
+            let processing_end = present_end + post_present;
+            series.record_frame(frame_start, present_end, processing_end, previous_present);
+            previous_present = present_end;
+            frame_start = match pacing {
+                // Paced: the sleep holds the frame boundary at the
+                // period (headroom — the whole iteration fits inside).
+                Some(period) => frame_start + period,
+                // Uncapped: the next frame starts when processing ends.
+                None => processing_end,
+            };
+        }
+        series
+    }
+
+    /// E3's core witness (the audit's exact defect): a controlled delay
+    /// injected into the CROWD UPDATE (the post-present work) moves the
+    /// series that include it — post-present crowd work, whole-iteration
+    /// processing, and the uncapped present-to-present interval — while
+    /// the reported poll-to-present CPU series stays exactly INSENSITIVE
+    /// to the added work. That insensitivity is the audit's demonstrated
+    /// blind spot; the new series measure what used to hide behind the
+    /// CPU number. Exact sample counts are recorded on every series.
+    #[test]
+    fn a_post_present_crowd_delay_moves_exactly_the_series_that_include_it() {
+        let frames = 8;
+        let delay = Duration::from_micros(3_000);
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let plain = synthetic_route(frames, true, Duration::ZERO, None);
+        let delayed = synthetic_route(frames, true, delay, None);
+        // E3: exact sample counts on every series, both runs.
+        for series in [&plain, &delayed] {
+            assert_eq!(series.poll_to_present.exact_ms.len(), frames);
+            assert_eq!(series.post_present.exact_ms.len(), frames);
+            assert_eq!(series.whole_iteration.exact_ms.len(), frames);
+            assert_eq!(series.paced_interval.exact_ms.len(), frames);
+        }
+        // poll→present: IDENTICAL between the runs — insensitive to
+        // post-present crowd work (the audit's defect, demonstrated).
+        assert_eq!(
+            plain.poll_to_present.exact_ms, delayed.poll_to_present.exact_ms,
+            "the poll-to-present CPU series cannot see post-present crowd work"
+        );
+        assert!(
+            plain
+                .poll_to_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(2_000)))
+        );
+        // post-present crowd work: moves by exactly the delay.
+        assert!(
+            plain
+                .post_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(1_000)))
+        );
+        assert!(
+            delayed
+                .post_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(4_000)))
+        );
+        // whole-iteration processing: moves by exactly the delay.
+        assert!(
+            plain
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(3_000)))
+        );
+        assert!(
+            delayed
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(6_000)))
+        );
+        // The uncapped present-to-present interval includes the
+        // PREVIOUS frame's post-present work: frame 0's interval
+        // starts at the origin (the loop's own `previous`
+        // initialization — before any crowd work exists), every later
+        // interval moves by exactly the delay.
+        assert_eq!(
+            delayed.paced_interval.exact_ms[0],
+            ms(Duration::from_micros(2_000))
+        );
+        assert!(
+            delayed.paced_interval.exact_ms[1..]
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(6_000)))
+        );
+        assert!(
+            plain.paced_interval.exact_ms[1..]
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(3_000)))
+        );
+
+        // The REAL-crowd arm: the post-present segment is the loop's
+        // own `crowd.step` — a real LocomotionCrowd stepped between
+        // the present boundary and the processing boundary records
+        // genuinely positive crowd work that poll-to-present excludes.
+        let mut crowd = LocomotionCrowd::with_rain(None);
+        let mut series = RouteSeries::new(4);
+        let mut previous_present = Instant::now();
+        for _ in 0..4 {
+            let frame_start = Instant::now();
+            let present_end = Instant::now();
+            crowd.step(DEMO_CLOCK_DT_F32);
+            let processing_end = Instant::now();
+            series.record_frame(frame_start, present_end, processing_end, previous_present);
+            previous_present = present_end;
+        }
+        assert!(
+            series.post_present.exact_ms.iter().all(|v| *v > 0.0),
+            "the real crowd's locomotion tick is measured after present (nonzero on every frame)"
+        );
+        assert!(series.whole_iteration.exact_ms.iter().all(|v| *v > 0.0));
+    }
+
+    /// E3's pacing characterization: with pacing headroom, the
+    /// present-to-present interval ABSORBS post-present crowd work
+    /// inside the pacing sleep (the interval stays exactly the period —
+    /// the delay is hidden), while whole-iteration processing still
+    /// exposes it. The two quantities are distinct — the audit's exact
+    /// point — and only the separated series can see added work through
+    /// pacing.
+    #[test]
+    fn paced_intervals_absorb_post_present_work_while_whole_iteration_exposes_it() {
+        let frames = 8;
+        let period = Duration::from_micros(16_743); // ~59.9 Hz pacing
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let plain = synthetic_route(frames, true, Duration::ZERO, Some(period));
+        let delayed = synthetic_route(frames, true, Duration::from_micros(3_000), Some(period));
+        // The interval holds exactly the pacing period in BOTH runs
+        // (frame 0's starts at the origin, before any crowd work):
+        // the 3 ms delay hid inside the sleep — the work 3 ms/6 ms
+        // fits the period with headroom.
+        for series in [&plain, &delayed] {
+            assert_eq!(
+                series.paced_interval.exact_ms[0],
+                ms(Duration::from_micros(2_000))
+            );
+            assert!(
+                series.paced_interval.exact_ms[1..]
+                    .iter()
+                    .all(|v| *v == ms(period))
+            );
+        }
+        // ... while whole-iteration processing and the post-present
+        // series still move by exactly the delay.
+        assert!(
+            plain
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(3_000)))
+        );
+        assert!(
+            delayed
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(6_000)))
+        );
+        assert!(
+            delayed
+                .post_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(4_000)))
+        );
+        assert_eq!(
+            plain.poll_to_present.exact_ms, delayed.poll_to_present.exact_ms,
+            "and the CPU series remains insensitive, as designed"
+        );
+    }
+
+    /// E3's disabled/enabled population pair over ONE recorded
+    /// workload: both modes record the SAME exact sample counts on
+    /// every series. Disabled (no crowd), the post-present segment is
+    /// empty and whole-iteration processing EQUALS poll-to-present
+    /// exactly; enabled, the same poll-to-present series is recorded
+    /// plus the crowd work in its own series. (In the real route,
+    /// enabling population also grows the submission itself — that
+    /// cost lands in poll-to-present; the crowd-update cost lands in
+    /// the new series. The two are now visible separately.)
+    #[test]
+    fn population_disabled_and_enabled_record_the_same_counts_on_one_workload() {
+        let frames = 8;
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let disabled = synthetic_route(frames, false, Duration::ZERO, None);
+        let enabled = synthetic_route(frames, true, Duration::ZERO, None);
+        for series in [&disabled, &enabled] {
+            assert_eq!(series.poll_to_present.exact_ms.len(), frames);
+            assert_eq!(series.post_present.exact_ms.len(), frames);
+            assert_eq!(series.whole_iteration.exact_ms.len(), frames);
+            assert_eq!(series.paced_interval.exact_ms.len(), frames);
+        }
+        // Disabled: no crowd — nothing after the present call.
+        assert!(disabled.post_present.exact_ms.iter().all(|v| *v == 0.0));
+        assert_eq!(
+            disabled.whole_iteration.exact_ms, disabled.poll_to_present.exact_ms,
+            "unpopulated, whole-iteration processing IS poll-to-present (no post-present work)"
+        );
+        // Enabled: the same recorded poll→present segment, plus the
+        // crowd work in its own series.
+        assert_eq!(
+            disabled.poll_to_present.exact_ms, enabled.poll_to_present.exact_ms,
+            "the synthetic workload holds the poll→present segment fixed across the pair"
+        );
+        assert!(
+            enabled
+                .post_present
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(1_000)))
+        );
+        assert!(
+            enabled
+                .whole_iteration
+                .exact_ms
+                .iter()
+                .all(|v| *v == ms(Duration::from_micros(3_000)))
+        );
     }
 }

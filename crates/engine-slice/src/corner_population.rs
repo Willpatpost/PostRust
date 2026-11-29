@@ -64,42 +64,87 @@
 //! non-cardinal coverage belongs to the gate fixture (and the
 //! scaffold's known-answer tests), not to this table.
 
+// E10: the crowd's placement table is PLAIN DATA (the behavior
+// spine, the routes, and the memory lane read it headlessly); the
+// renderer's ProxyInstance view of the same records is derived
+// behind the presentation feature (`CrowdAppearance::proxy`).
+#[cfg(feature = "presentation")]
 use engine_renderer::proxy_instances::{InstanceTransform, ProxyInstance};
+
+/// One crowd member's appearance record — the placement table's
+/// plain-data form (E10): position, facing, scale, tint, pose slot,
+/// and alpha are SIMULATION-SIDE world content, carried always; the
+/// renderer's own `ProxyInstance` is a field-for-field projection
+/// of this record (byte-identical by construction — the conversion
+/// is the presentation seam, never a re-authoring).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrowdAppearance {
+    /// The instance origin (the proxy mesh's feet).
+    pub pos: [f32; 3],
+    /// The yaw as a turn fraction (u16 turn units).
+    pub turn: u16,
+    /// The uniform scale.
+    pub scale: f32,
+    /// The per-instance albedo tint.
+    pub tint: [f32; 3],
+    /// The pose palette slot.
+    pub pose_index: u32,
+    /// The per-instance alpha (opaque populations: 1.0).
+    pub alpha: f32,
+}
+
+#[cfg(feature = "presentation")]
+impl CrowdAppearance {
+    /// The renderer's instance view — the field-for-field
+    /// conversion (the placement table's historical bytes).
+    pub fn proxy(self) -> ProxyInstance {
+        ProxyInstance {
+            transform: InstanceTransform {
+                pos: self.pos,
+                turn: self.turn,
+                scale: self.scale,
+            },
+            tint: self.tint,
+            pose_index: self.pose_index,
+            alpha: self.alpha,
+        }
+    }
+}
 
 /// The 24 pedestrian placements, in fixed order: the crosswalk
 /// waiters (8), the crossers (2), then the sidewalk strollers (14).
 /// Tints are a hand-authored street palette (deliberately not a
 /// gradient or a seeded generator — pure data).
 #[rustfmt::skip]
-const NPC_TABLE: [ProxyInstance; 24] = [
+const NPC_TABLE: [CrowdAppearance; 24] = [
     // -- Crosswalk waiters (8): two per end of the west and north
     //    crosswalks — the two crosswalks the camera route passes.
     // West crosswalk, south end (the south band at the crosswalk
     // line): facing north (turn 0), waiting to cross the west arm.
-    ProxyInstance { transform: InstanceTransform { pos: [-5.0, 0.02, -4.5], turn: 0, scale: 1.0 }, tint: [0.85, 0.70, 0.55] , pose_index: 0, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-5.7, 0.02, -4.8], turn: 0, scale: 1.0 }, tint: [0.20, 0.45, 0.75] , pose_index: 1, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.0, 0.02, -4.5], turn: 0, scale: 1.0, tint: [0.85, 0.70, 0.55] , pose_index: 0, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.7, 0.02, -4.8], turn: 0, scale: 1.0, tint: [0.20, 0.45, 0.75] , pose_index: 1, alpha: 1.0 },
     // West crosswalk, north end (the north band at the crosswalk
     // line): facing south (turn 32768).
-    ProxyInstance { transform: InstanceTransform { pos: [-5.1, 0.02, 4.5], turn: 32768, scale: 1.0 }, tint: [0.90, 0.35, 0.20] , pose_index: 2, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-5.7, 0.02, 4.9], turn: 32768, scale: 1.0 }, tint: [0.35, 0.75, 0.30] , pose_index: 3, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.1, 0.02, 4.5], turn: 32768, scale: 1.0, tint: [0.90, 0.35, 0.20] , pose_index: 2, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.7, 0.02, 4.9], turn: 32768, scale: 1.0, tint: [0.35, 0.75, 0.30] , pose_index: 3, alpha: 1.0 },
     // North crosswalk, west end (the west band at the crosswalk
     // line): facing east (turn 16384), waiting to cross the north
     // arm. The lead stands tight to the road edge, off the corner
     // the west crosswalk's north-end pair occupies.
-    ProxyInstance { transform: InstanceTransform { pos: [-4.5, 0.02, 5.1], turn: 16384, scale: 1.0 }, tint: [0.75, 0.30, 0.60] , pose_index: 4, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-4.9, 0.02, 5.7], turn: 16384, scale: 1.0 }, tint: [0.95, 0.80, 0.40] , pose_index: 5, alpha: 1.0 },
+    CrowdAppearance { pos: [-4.5, 0.02, 5.1], turn: 16384, scale: 1.0, tint: [0.75, 0.30, 0.60] , pose_index: 4, alpha: 1.0 },
+    CrowdAppearance { pos: [-4.9, 0.02, 5.7], turn: 16384, scale: 1.0, tint: [0.95, 0.80, 0.40] , pose_index: 5, alpha: 1.0 },
     // North crosswalk, east end (the east band at the crosswalk
     // line): facing west (turn 49152).
-    ProxyInstance { transform: InstanceTransform { pos: [4.5, 0.02, 5.1], turn: 49152, scale: 1.0 }, tint: [0.15, 0.55, 0.85] , pose_index: 6, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [4.9, 0.02, 5.7], turn: 49152, scale: 1.0 }, tint: [0.60, 0.60, 0.65] , pose_index: 7, alpha: 1.0 },
+    CrowdAppearance { pos: [4.5, 0.02, 5.1], turn: 49152, scale: 1.0, tint: [0.15, 0.55, 0.85] , pose_index: 6, alpha: 1.0 },
+    CrowdAppearance { pos: [4.9, 0.02, 5.7], turn: 49152, scale: 1.0, tint: [0.60, 0.60, 0.65] , pose_index: 7, alpha: 1.0 },
     // -- Crossers (2): mid-crosswalk, the only pedestrians in the
     //    road. The west crosswalk is crossed northbound (turn 0),
     //    the north crosswalk eastbound (turn 16384); both hold
     //    >= 1.0 m of footprint-inclusive clearance from the camera
     //    route, which runs z~0 through the west arm and x~0 through
     //    the north arm.
-    ProxyInstance { transform: InstanceTransform { pos: [-5.0, 0.02, 1.5], turn: 0, scale: 1.0 }, tint: [0.45, 0.80, 0.75] , pose_index: 8, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [1.5, 0.02, 5.0], turn: 16384, scale: 1.0 }, tint: [0.70, 0.20, 0.20] , pose_index: 9, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.0, 0.02, 1.5], turn: 0, scale: 1.0, tint: [0.45, 0.80, 0.75] , pose_index: 8, alpha: 1.0 },
+    CrowdAppearance { pos: [1.5, 0.02, 5.0], turn: 16384, scale: 1.0, tint: [0.70, 0.20, 0.20] , pose_index: 9, alpha: 1.0 },
     // -- Sidewalk strollers (14): walking along the bands (parallel
     //    to the road they border), both directions represented. The
     //    far south-east strip is deliberately empty — the route's
@@ -109,29 +154,29 @@ const NPC_TABLE: [ProxyInstance; 24] = [
     // south (turn 32768). The v2 footprint (0.36 m) moved the
     // band's building-clear line outward — the southbound stroller
     // stands at x -4.8 (the corner clearance 1.2 m).
-    ProxyInstance { transform: InstanceTransform { pos: [-5.0, 0.02, 7.5], turn: 0, scale: 1.0 }, tint: [0.55, 0.40, 0.30] , pose_index: 10, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-4.8, 0.02, 10.0], turn: 32768, scale: 1.0 }, tint: [0.80, 0.50, 0.30] , pose_index: 11, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.0, 0.02, 7.5], turn: 0, scale: 1.0, tint: [0.55, 0.40, 0.30] , pose_index: 10, alpha: 1.0 },
+    CrowdAppearance { pos: [-4.8, 0.02, 10.0], turn: 32768, scale: 1.0, tint: [0.80, 0.50, 0.30] , pose_index: 11, alpha: 1.0 },
     // West band, south of the E-W road.
-    ProxyInstance { transform: InstanceTransform { pos: [-5.1, 0.02, -7.5], turn: 32768, scale: 1.0 }, tint: [0.30, 0.30, 0.35] , pose_index: 12, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-4.9, 0.02, -10.0], turn: 0, scale: 1.0 }, tint: [0.90, 0.75, 0.60] , pose_index: 13, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.1, 0.02, -7.5], turn: 32768, scale: 1.0, tint: [0.30, 0.30, 0.35] , pose_index: 12, alpha: 1.0 },
+    CrowdAppearance { pos: [-4.9, 0.02, -10.0], turn: 0, scale: 1.0, tint: [0.90, 0.75, 0.60] , pose_index: 13, alpha: 1.0 },
     // East band, north of the E-W road. The southbound stroller
     // stands at x 4.8 for the v2 footprint's corner clearance.
-    ProxyInstance { transform: InstanceTransform { pos: [5.0, 0.02, 8.0], turn: 0, scale: 1.0 }, tint: [0.25, 0.60, 0.40] , pose_index: 14, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [4.8, 0.02, 10.5], turn: 32768, scale: 1.0 }, tint: [0.85, 0.60, 0.70] , pose_index: 15, alpha: 1.0 },
+    CrowdAppearance { pos: [5.0, 0.02, 8.0], turn: 0, scale: 1.0, tint: [0.25, 0.60, 0.40] , pose_index: 14, alpha: 1.0 },
+    CrowdAppearance { pos: [4.8, 0.02, 10.5], turn: 32768, scale: 1.0, tint: [0.85, 0.60, 0.70] , pose_index: 15, alpha: 1.0 },
     // East band, south of the E-W road.
-    ProxyInstance { transform: InstanceTransform { pos: [5.1, 0.02, -7.0], turn: 0, scale: 1.0 }, tint: [0.40, 0.40, 0.55] , pose_index: 16, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [4.9, 0.02, -9.5], turn: 32768, scale: 1.0 }, tint: [0.95, 0.55, 0.30] , pose_index: 17, alpha: 1.0 },
+    CrowdAppearance { pos: [5.1, 0.02, -7.0], turn: 0, scale: 1.0, tint: [0.40, 0.40, 0.55] , pose_index: 16, alpha: 1.0 },
+    CrowdAppearance { pos: [4.9, 0.02, -9.5], turn: 32768, scale: 1.0, tint: [0.95, 0.55, 0.30] , pose_index: 17, alpha: 1.0 },
     // North band, west of the N-S road: walking east (turn 16384)
     // and west (turn 49152). The westbound stroller stands at
     // z 4.8 for the v2 footprint's corner clearance.
-    ProxyInstance { transform: InstanceTransform { pos: [-7.5, 0.02, 5.0], turn: 16384, scale: 1.0 }, tint: [0.65, 0.75, 0.30] , pose_index: 18, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-10.0, 0.02, 4.8], turn: 49152, scale: 1.0 }, tint: [0.50, 0.65, 0.80] , pose_index: 19, alpha: 1.0 },
+    CrowdAppearance { pos: [-7.5, 0.02, 5.0], turn: 16384, scale: 1.0, tint: [0.65, 0.75, 0.30] , pose_index: 18, alpha: 1.0 },
+    CrowdAppearance { pos: [-10.0, 0.02, 4.8], turn: 49152, scale: 1.0, tint: [0.50, 0.65, 0.80] , pose_index: 19, alpha: 1.0 },
     // North band, east of the N-S road.
-    ProxyInstance { transform: InstanceTransform { pos: [7.5, 0.02, 5.0], turn: 49152, scale: 1.0 }, tint: [0.80, 0.35, 0.45] , pose_index: 20, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [10.0, 0.02, 4.9], turn: 16384, scale: 1.0 }, tint: [0.30, 0.70, 0.55] , pose_index: 21, alpha: 1.0 },
+    CrowdAppearance { pos: [7.5, 0.02, 5.0], turn: 49152, scale: 1.0, tint: [0.80, 0.35, 0.45] , pose_index: 20, alpha: 1.0 },
+    CrowdAppearance { pos: [10.0, 0.02, 4.9], turn: 16384, scale: 1.0, tint: [0.30, 0.70, 0.55] , pose_index: 21, alpha: 1.0 },
     // South band, west of the N-S road.
-    ProxyInstance { transform: InstanceTransform { pos: [-7.0, 0.02, -5.0], turn: 16384, scale: 1.0 }, tint: [0.70, 0.65, 0.50] , pose_index: 22, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-9.5, 0.02, -5.1], turn: 49152, scale: 1.0 }, tint: [0.55, 0.30, 0.65] , pose_index: 23, alpha: 1.0 },
+    CrowdAppearance { pos: [-7.0, 0.02, -5.0], turn: 16384, scale: 1.0, tint: [0.70, 0.65, 0.50] , pose_index: 22, alpha: 1.0 },
+    CrowdAppearance { pos: [-9.5, 0.02, -5.1], turn: 49152, scale: 1.0, tint: [0.55, 0.30, 0.65] , pose_index: 23, alpha: 1.0 },
 ];
 
 /// The 2 vehicle placements, in fixed order (westbound then
@@ -142,13 +187,14 @@ const NPC_TABLE: [ProxyInstance; 24] = [
 /// entering camera), the northbound one DEPARTED (north of the north
 /// crosswalk, nose north — the east crosser passes behind it).
 #[rustfmt::skip]
-const VEHICLE_TABLE: [ProxyInstance; 2] = [
+#[cfg(feature = "presentation")]
+const VEHICLE_TABLE: [CrowdAppearance; 2] = [
     // Westbound, the north lane (z = +2) of the E-W road's east arm:
     // nose west (turn 49152), stopped short east of the box.
-    ProxyInstance { transform: InstanceTransform { pos: [9.0, 0.0, 2.0], turn: 49152, scale: 1.0 }, tint: [0.75, 0.18, 0.15] , pose_index: 0, alpha: 1.0 },
+    CrowdAppearance { pos: [9.0, 0.0, 2.0], turn: 49152, scale: 1.0, tint: [0.75, 0.18, 0.15] , pose_index: 0, alpha: 1.0 },
     // Northbound, the east lane (x = +2) of the N-S road's north
     // arm: nose north (turn 0), departed clear of the crosswalk.
-    ProxyInstance { transform: InstanceTransform { pos: [2.0, 0.0, 9.0], turn: 0, scale: 1.0 }, tint: [0.15, 0.25, 0.70] , pose_index: 0, alpha: 1.0 },
+    CrowdAppearance { pos: [2.0, 0.0, 9.0], turn: 0, scale: 1.0, tint: [0.15, 0.25, 0.70] , pose_index: 0, alpha: 1.0 },
 ];
 
 /// The corner population: 24 NPCs then 2 vehicles, in the fixed
@@ -171,6 +217,52 @@ pub enum Phase {
     /// Walking at the phase offset (a turn-fraction of one stride:
     /// `phase / 65536 · 1.1 s`).
     Walk(u16),
+}
+
+/// THE STANDER POSE-DEDUP (P5 §3.2(e), A18/R2 — the shared
+/// animation palette): the per-npc pose-block index over a palette
+/// of `[rest] ∪ {walker blocks}`. Standers all point at block 0 —
+/// ONE shared cached rest block instead of a per-stander COPY of
+/// the bit-exact identical bytes (the rest-identity proof makes the
+/// copies redundant by construction); walker j keeps its own
+/// evaluated block at `1 + j` (its ordinal among walkers). With NO
+/// stander the palette is the walkers alone and walker j sits at
+/// `j` — the all-walking population's submission is BYTE-IDENTICAL
+/// to the pre-dedup shape (no versioned claim where nothing is
+/// shared).
+///
+/// THE SKIN-MATRIX IDENTITY (the pixel-compatibility proof): each
+/// npc's EFFECTIVE skin matrices are unchanged — a stander selected
+/// a bit-exact rest copy before, it selects the one shared rest
+/// block now; a walker's own block is untouched. The submitted
+/// BYTES change (fewer blocks, remapped `pose_index` values) but
+/// every vertex's skinning arithmetic is bit-identical, so the
+/// rendered PIXELS are identical (the ink gates hold digit for
+/// digit). Pinned by `stander_dedup_preserves_every_npcs_skin_
+/// matrices` below.
+///
+/// Pure and shared: the phase-column path (this module), the
+/// locomotion path (corner_routes, over `speed == 0`), and the
+/// census's synthetic populations all reduce to the same stander
+/// flags and therefore the same mapping — ONE rule, never three.
+pub fn stander_dedup_block_indices(is_standing: &[bool]) -> Vec<u32> {
+    let any_stander = is_standing.iter().any(|&standing| standing);
+    let mut walker_ordinal = 0_u32;
+    is_standing
+        .iter()
+        .map(|&standing| {
+            if standing {
+                0
+            } else if any_stander {
+                walker_ordinal += 1;
+                walker_ordinal
+            } else {
+                let index = walker_ordinal;
+                walker_ordinal += 1;
+                index
+            }
+        })
+        .collect()
 }
 
 /// The 24 phase offsets, in NPC_TABLE order: the 8 waiters stand;
@@ -199,9 +291,27 @@ const NPC_PHASE: [Phase; 24] = [
 /// entry order is part of the byte pin). Built ONCE per run (the
 /// demo holds it for the whole route); the per-frame
 /// zero-allocation discipline is the renderer's retained repack, not
-/// this table's construction.
+/// this table's construction. Since P5 §3.2(e) the returned npc
+/// instances carry the STANDER-DEDUP pose indices (see
+/// [`stander_dedup_block_indices`]) — the table's authored
+/// sequential values remapped mechanically at construction, a
+/// versioned claim on the params vec4's x exactly like the Era-2
+/// skinning claim (the packed-bytes pin below was repinned
+/// consciously; the pixels are identical by the skin-matrix
+/// identity proof).
+#[cfg(feature = "presentation")]
 pub fn corner_population() -> (Vec<ProxyInstance>, Vec<ProxyInstance>) {
-    (NPC_TABLE.to_vec(), VEHICLE_TABLE.to_vec())
+    let mut npc: Vec<ProxyInstance> = NPC_TABLE.iter().map(|e| e.proxy()).collect();
+    let mapping = stander_dedup_block_indices(
+        &NPC_PHASE
+            .iter()
+            .map(|phase| matches!(phase, Phase::Stand))
+            .collect::<Vec<_>>(),
+    );
+    for (instance, &block) in npc.iter_mut().zip(mapping.iter()) {
+        instance.pose_index = block;
+    }
+    (npc, VEHICLE_TABLE.iter().map(|e| e.proxy()).collect())
 }
 
 /// The placement table's phase column (the animated-population
@@ -228,23 +338,32 @@ pub fn corner_npc_tints() -> [[f32; 3]; 24] {
 /// counter at whatever rate it presents).
 pub const DEMO_CLOCK_HZ: f32 = 60.0;
 
-/// Evaluates the population's pose blocks for presented frame `k`
-/// (the deterministic clock: each walking NPC's clip time is
-/// `k / 60 + phase / 65536 · 1.1` modulo the stride; standing NPCs
-/// carry the bit-exact rest block). Writes into `out` IN PLACE (one
-/// block per table entry, pose-index order — entry i's block is
-/// block i, matching the table's sequential pose_index pin), reusing
-/// the buffer's capacity: the demo's per-frame walk evaluation
-/// allocates nothing after the first frame. Pure and deterministic:
-/// frame k always produces byte-identical blocks (the FNV pins
-/// below).
+/// Evaluates the population's pose PALETTE for presented frame `k`
+/// (P5 §3.2(e), the shared animation palette — was one block per
+/// table entry): the deterministic clock gives each walking NPC its
+/// clip time `k / 60 + phase / 65536 · 1.1` modulo the stride, and
+/// the emitted blocks are `[rest] ∪ {walker blocks}` in entry order
+/// — block 0 the shared cached rest (IFF at least one npc stands),
+/// walker j's own block at `1 + j` (see
+/// [`stander_dedup_block_indices`]). Writes into `out` IN PLACE,
+/// reusing the buffer's capacity: the demo's per-frame walk
+/// evaluation allocates nothing after the first frame. Pure and
+/// deterministic: frame k always produces byte-identical blocks
+/// (the FNV pins below). The per-npc skin matrices are IDENTICAL to
+/// the pre-dedup evaluation (the identity proof's test).
 pub fn evaluate_population_poses(k: u64, phases: &[Phase], out: &mut Vec<Block>) {
-    use engine_renderer::animation::{
-        compose_joint_matrices, humanoid_skeleton, rest_pose_block, sample_pose, skin_matrices,
-        walk_clip,
+    use engine_animation::asset::humanoid_admitted_rig;
+    use engine_animation::{
+        compose_joint_matrices, rest_pose_block, sample_pose, skin_matrices_bound, walk_clip,
     };
     let clip = walk_clip();
-    let skeleton = humanoid_skeleton();
+    // R8 (project-review): the skeleton and its inverse bind are
+    // ADMITTED ONCE and retained for the process lifetime — every
+    // presented frame borrows the retained rig (this function used
+    // to reconstruct the rest chain per frame; the retained bytes
+    // are bit-identical, pinned by the FNV tests below).
+    let rig = humanoid_admitted_rig();
+    let (skeleton, bind) = (&rig.skeleton, &rig.bind);
     // THE INTEGER STRIDE REDUCTION: one stride is exactly 66 frames
     // (1.1 s × 60 Hz), and the frame counter reduces modulo it IN
     // INTEGERS before any float is formed — `66.0/60.0 + p` does NOT
@@ -259,44 +378,54 @@ pub fn evaluate_population_poses(k: u64, phases: &[Phase], out: &mut Vec<Block>)
         "one stride is exactly 66 frames at 60 Hz"
     );
     let within_stride = (k % stride_frames) as f32 / DEMO_CLOCK_HZ;
+    let any_stander = phases.iter().any(|phase| matches!(phase, Phase::Stand));
     out.clear();
     out.reserve(phases.len());
+    // Block 0: the ONE shared rest block (the standers' own bytes,
+    // bit-exact by the rest-identity proof — deduplicated).
+    if any_stander {
+        out.push(rest_pose_block());
+    }
+    // The walkers' own blocks, in entry order (walker j at 1 + j).
     for phase in phases {
-        let block = match *phase {
-            Phase::Stand => rest_pose_block(),
-            Phase::Walk(offset) => {
-                let t = within_stride + offset as f32 / 65536.0 * WALK_STRIDE_SECONDS;
-                let pose = sample_pose(&clip, t);
-                let joint_worlds = compose_joint_matrices(&skeleton, &pose);
-                skin_matrices(&joint_worlds, &skeleton)
-            }
-        };
-        out.push(block);
+        if let Phase::Walk(offset) = *phase {
+            let t = within_stride + offset as f32 / 65536.0 * WALK_STRIDE_SECONDS;
+            let pose = sample_pose(&clip, t);
+            let joint_worlds = compose_joint_matrices(skeleton, &pose);
+            out.push(skin_matrices_bound(&joint_worlds, bind));
+        }
     }
 }
 
 /// One pose block: 11 column-major skin matrices (the packed-pose
 /// stride's unit — the animation core's HUMANOID_JOINTS).
-pub type Block = [[[f32; 4]; 4]; engine_renderer::animation::HUMANOID_JOINTS];
+pub type Block = [[[f32; 4]; 4]; engine_animation::HUMANOID_JOINTS];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "presentation")]
     use engine_renderer::lit_scene::{SCENE_EXTENT, camera_route};
+    #[cfg(feature = "presentation")]
     use engine_renderer::proxy_instances::{INSTANCE_STRIDE, repack_populations};
 
     /// The pedestrian footprint radius: the v2 humanoid's worst
     /// corner (the upper arms at |x| 0.33, z 0.06 → half-diagonal
     /// ~0.335; the lower legs' forward feet smaller; rounded up).
+    #[cfg(feature = "presentation")]
     const FOOTPRINT: f32 = 0.36;
     /// The v2 sedan's half extents (width x, length z at turn 0):
     /// the wheels' outer edge 0.975 and the body's nose/tail 2.20.
+    #[cfg(feature = "presentation")]
     const VEHICLE_HALF_WIDTH: f32 = 0.98;
+    #[cfg(feature = "presentation")]
     const VEHICLE_HALF_LENGTH: f32 = 2.20;
     /// The building masses begin where BOTH coordinates reach 6 m
     /// (the corner blocks; the road edge is 4 m, the sidewalk ring
     /// spans between).
+    #[cfg(feature = "presentation")]
     const BUILDING_LINE: f32 = 6.0;
+    #[cfg(feature = "presentation")]
     const ROAD_EDGE: f32 = 4.0;
 
     /// The counts, heights, scales, and cardinal turns are pinned:
@@ -304,6 +433,7 @@ mod tests {
     /// convention puts feet at 0.02 and vehicles at 0.0, and this is
     /// a placement table (uniform scale, cardinal facings only).
     #[test]
+    #[cfg(feature = "presentation")]
     fn counts_heights_scales_and_turns_are_pinned() {
         let (npc, vehicle) = corner_population();
         assert_eq!(npc.len(), 24, "the ladder's 24-NPC pin");
@@ -326,16 +456,35 @@ mod tests {
             assert_eq!(instance.transform.turn % 16384, 0, "axis-aligned lanes");
             assert_eq!(instance.pose_index, 0, "vehicles never read the pose slot");
         }
-        // THE POSE-INDEX PIN: every npc's block index is its list
-        // position — the identity mapping the renderer's pose repack
-        // and the demo's walk evaluation both rely on (a later
-        // dedup remaps these values consciously, never silently).
-        for (index, instance) in npc.iter().enumerate() {
+        // THE POSE-INDEX PIN (P5 §3.2(e) — the stander-dedup's
+        // versioned claim): every STANDER shares block 0 (the one
+        // cached rest block — the authored table's sequential values
+        // remapped at construction); walker j carries `1 + j`, its
+        // ordinal among walkers; the 8 waiters stand and the 16
+        // crossers/strollers walk, so the palette is 17 blocks. The
+        // pre-dedup identity mapping this test used to pin is the
+        // documented history (the remap is conscious, never silent —
+        // the packed-bytes pin below fired on it exactly as
+        // designed).
+        let phases = corner_population_phases();
+        let mapping = stander_dedup_block_indices(
+            &phases
+                .iter()
+                .map(|phase| matches!(phase, Phase::Stand))
+                .collect::<Vec<_>>(),
+        );
+        for (index, (instance, &block)) in npc.iter().zip(mapping.iter()).enumerate() {
             assert_eq!(
-                instance.pose_index, index as u32,
-                "npc {index}'s pose block is its list position"
+                instance.pose_index, block,
+                "npc {index}'s pose block follows the dedup mapping"
             );
         }
+        assert_eq!(
+            mapping[0], 0,
+            "the first waiter stands at the shared block 0"
+        );
+        assert_eq!(mapping[8], 1, "the first walker (crosser 8) at block 1");
+        assert_eq!(mapping[23], 16, "the last walker at block 16");
     }
 
     /// Every pedestrian stands fully on the sidewalk ring (footprint
@@ -343,6 +492,7 @@ mod tests {
     /// extent) — except the crossers, who stand mid-crosswalk: on
     /// the road, inside their crosswalk band with footprint margin.
     #[test]
+    #[cfg(feature = "presentation")]
     fn pedestrians_stand_on_the_sidewalk_ring_or_a_crosswalk() {
         let (npc, _) = corner_population();
         for (index, instance) in npc.iter().enumerate() {
@@ -383,6 +533,7 @@ mod tests {
     /// masses, the pedestrians, and each other (all footprint-
     /// inclusive >= 0.5 m).
     #[test]
+    #[cfg(feature = "presentation")]
     fn vehicles_rest_in_their_lanes_clear_of_everything() {
         let (npc, vehicle) = corner_population();
         let [westbound, northbound] = &vehicle[..] else {
@@ -444,6 +595,7 @@ mod tests {
     /// was 0.26 m (a deliberate near-pass); this table is strictly
     /// more conservative.
     #[test]
+    #[cfg(feature = "presentation")]
     fn population_clears_the_camera_route() {
         let (npc, vehicle) = corner_population();
         let route = route_segments();
@@ -482,6 +634,7 @@ mod tests {
     /// rule's 0.04 m of margin); the 0.72 m arbitrary-orientation
     /// bounding circle is not reachable at cardinal turns.
     #[test]
+    #[cfg(feature = "presentation")]
     fn pedestrians_never_overlap() {
         let (npc, _) = corner_population();
         for (i, a) in npc.iter().enumerate() {
@@ -543,12 +696,15 @@ mod tests {
         );
     }
 
-    /// THE EVALUATION DETERMINISM PINS: the pose blocks at a fixed
-    /// frame are byte-identical across calls; the waiters' blocks
-    /// are bit-exact rest; ONE STRIDE = 66 frames at the 60 Hz
-    /// reference, so frame 66's blocks equal frame 0's EXACTLY (the
+    /// THE EVALUATION DETERMINISM PINS (the dedup palette's own):
+    /// the palette at a fixed frame is byte-identical across calls;
+    /// block 0 is the shared bit-exact rest (the waiters' own
+    /// bytes); the walker blocks are off rest at frame 0 (the phase
+    /// spread); ONE STRIDE = 66 frames at the 60 Hz reference, so
+    /// frame 66's palette equals frame 0's EXACTLY (the
     /// loop-closure pin); and the packed bytes' FNV at frames 0/33
-    /// are the cross-platform byte pins (measured below).
+    /// are the cross-platform byte pins (measured below, repinned
+    /// for the dedup palette).
     #[test]
     fn pose_evaluation_is_deterministic_and_periodic() {
         let phases = corner_population_phases();
@@ -557,29 +713,27 @@ mod tests {
         evaluate_population_poses(0, &phases, &mut a);
         evaluate_population_poses(0, &phases, &mut b);
         assert_eq!(a, b, "byte-identical across calls");
-        assert_eq!(a.len(), 24, "one block per npc");
+        assert_eq!(a.len(), 17, "the palette: one shared rest + 16 walkers");
 
-        // The waiters stand: bit-exact rest blocks.
-        let rest = engine_renderer::animation::rest_pose_block();
-        for (index, block) in a[..8].iter().enumerate() {
-            assert_eq!(*block, rest, "waiter {index} stands at the rest pose");
-        }
+        // Block 0: the shared rest (the waiters' own bytes).
+        let rest = engine_animation::rest_pose_block();
+        assert_eq!(a[0], rest, "block 0 is the shared cached rest");
 
         // The walkers move: at least one walker block differs from
         // rest at frame 0 (the phase spread means some walker is
         // mid-stride).
         assert!(
-            a[8..].iter().any(|block| *block != rest),
+            a[1..].iter().any(|block| *block != rest),
             "some walker is off rest at frame 0 (the phase spread)"
         );
 
         // THE PERIOD PIN: 66 frames = 1.1 s at 60 Hz — exactly one
-        // stride — so frame 66 reproduces frame 0's blocks EXACTLY.
+        // stride — so frame 66 reproduces frame 0's palette EXACTLY.
         let mut later = Vec::new();
         evaluate_population_poses(66, &phases, &mut later);
         assert_eq!(
             a, later,
-            "one stride later is the same pose (the loop closes)"
+            "one stride later is the same palette (the loop closes)"
         );
 
         // The retained buffer never grows across evaluations.
@@ -588,6 +742,92 @@ mod tests {
             evaluate_population_poses(k, &phases, &mut b);
             assert_eq!(b.capacity(), warmed, "no reallocation at frame {k}");
         }
+    }
+
+    /// P5 §3.2(e) — THE SKIN-MATRIX IDENTITY PROOF (the dedup's
+    /// pixel-compatibility witness): for EVERY npc and a spread of
+    /// frames, the palette block its dedup `pose_index` selects is
+    /// BIT-IDENTICAL to the block the pre-dedup per-npc evaluation
+    /// produced for that npc (the stander's own rest copy; the
+    /// walker's own sampled block). Same skin matrices per npc ⟹
+    /// same skinned vertices ⟹ same PIXELS — the submitted bytes
+    /// changed (fewer blocks, remapped indices), the ink gates
+    /// cannot.
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn stander_dedup_preserves_every_npcs_skin_matrices() {
+        use engine_animation::{
+            SkinBind, compose_joint_matrices, humanoid_skeleton, rest_pose_block, sample_pose,
+            skin_matrices_bound, walk_clip,
+        };
+        let phases = corner_population_phases();
+        let (npc, _) = corner_population();
+        let mapping = stander_dedup_block_indices(
+            &phases
+                .iter()
+                .map(|phase| matches!(phase, Phase::Stand))
+                .collect::<Vec<_>>(),
+        );
+        let clip = walk_clip();
+        let skeleton = humanoid_skeleton();
+        let bind = SkinBind::from_skeleton(&skeleton);
+        let mut palette = Vec::new();
+        for k in [0_u64, 1, 17, 33, 47, 65] {
+            let within_stride = (k % 66) as f32 / DEMO_CLOCK_HZ;
+            evaluate_population_poses(k, &phases, &mut palette);
+            for (index, (phase, &block_index)) in phases.iter().zip(mapping.iter()).enumerate() {
+                // The pre-dedup per-npc evaluation (the reference
+                // oracle): the stander's rest copy, the walker's own
+                // sampled block.
+                let own = match *phase {
+                    Phase::Stand => rest_pose_block(),
+                    Phase::Walk(offset) => {
+                        let t = within_stride + offset as f32 / 65536.0 * WALK_STRIDE_SECONDS;
+                        let pose = sample_pose(&clip, t);
+                        let joint_worlds = compose_joint_matrices(&skeleton, &pose);
+                        skin_matrices_bound(&joint_worlds, &bind)
+                    }
+                };
+                assert_eq!(
+                    palette[block_index as usize], own,
+                    "frame {k}, npc {index}: the palette block is the npc's own \
+                     skin matrices (the dedup preserves the pixels)"
+                );
+                assert!(
+                    (block_index as usize) < palette.len(),
+                    "frame {k}, npc {index}: the index selects a supplied block"
+                );
+                assert_eq!(
+                    npc[index].pose_index, block_index,
+                    "frame {k}, npc {index}: the table's index agrees with the mapping"
+                );
+            }
+        }
+    }
+
+    /// P5 §3.2(e) — the mapping's own pins: the no-stander
+    /// population keeps the identity mapping (byte-identical
+    /// submission for all-walking populations — nothing is shared,
+    /// nothing is claimed); the all-stander population collapses to
+    /// one shared block; the mixed population is [standers → 0,
+    /// walker j → 1 + j].
+    #[test]
+    fn stander_dedup_mapping_pins() {
+        assert_eq!(
+            stander_dedup_block_indices(&[false, false, false]),
+            vec![0, 1, 2],
+            "no standers: the identity mapping (no versioned claim)"
+        );
+        assert_eq!(
+            stander_dedup_block_indices(&[true, true, true]),
+            vec![0, 0, 0],
+            "all standers: one shared block"
+        );
+        assert_eq!(
+            stander_dedup_block_indices(&[true, false, true, false, false]),
+            vec![0, 1, 0, 2, 3],
+            "the mixed palette: standers at 0, walker j at 1 + j"
+        );
     }
 
     /// The packed pose bytes' FNV at fixed frames (the deterministic
@@ -602,7 +842,7 @@ mod tests {
             evaluate_population_poses(k, &phases, &mut blocks);
             let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
             for block in &blocks {
-                let bytes = engine_renderer::animation::pack_pose_bytes(block);
+                let bytes = engine_animation::pack_pose_bytes(block);
                 for &byte in bytes.iter() {
                     hash ^= u64::from(byte);
                     hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
@@ -627,8 +867,15 @@ mod tests {
     /// The measured-actual FNV-1a digests of the demo's pose
     /// evaluation (the placeholder-pin discipline: measured at this
     /// tree by the first run of pose_bytes_fnv_pins, then frozen).
-    const PIN_FRAME_0: u64 = 5_757_258_358_703_043_002;
-    const PIN_FRAME_33: u64 = 12_735_933_771_296_667_791;
+    /// History: REPINNED in P5 R2 (A18, the §3.2(e) stander dedup) —
+    /// the palette is now `[rest] ∪ {16 walker blocks}` (17 blocks,
+    /// the standers' redundant rest copies removed) where the
+    /// pre-dedup digest hashed 24 blocks; the pin fired on the
+    /// change exactly as designed, the cause traced to the dedup
+    /// claim, and the per-npc skin matrices are proven identical by
+    /// `stander_dedup_preserves_every_npcs_skin_matrices`.
+    const PIN_FRAME_0: u64 = 14_796_718_041_729_273_370; // R2 MEASURED (the dedup palette), frozen.
+    const PIN_FRAME_33: u64 = 2_475_754_115_185_997_039; // R2 MEASURED (the dedup palette), frozen.
 
     /// THE PLACEMENT-TABLE BYTE PIN: the full population packs to a
     /// byte sequence whose FNV-1a hash is this pinned u64 (measured
@@ -639,6 +886,7 @@ mod tests {
     /// before a byte exists, so this pin also proves the whole table
     /// passes the packer's contract.
     #[test]
+    #[cfg(feature = "presentation")]
     fn population_packed_bytes_fnv_pin() {
         let (npc, vehicle) = corner_population();
         let mut buffer = Vec::new();
@@ -670,13 +918,21 @@ mod tests {
     /// every table entry carries `alpha: 1.0`, which packs to the
     /// identical bits the former hard-coded 1.0 produced — the pin
     /// re-ran green, the opaque table's byte-compatibility proof.
-    const PINNED_FNV: u64 = 16_877_662_039_878_331_722;
+    /// REPINNED in P5 R2 (A18, the §3.2(e) stander dedup): the
+    /// constructor now remaps the authored sequential pose indices
+    /// onto the dedup palette mapping (standers → block 0, walker j
+    /// → 1 + j) — the params vec4's x claim moved with it, the pin
+    /// fired on the change exactly as designed, and the pixels are
+    /// identical by the skin-matrix identity proof.
+    #[cfg(feature = "presentation")]
+    const PINNED_FNV: u64 = 11_575_762_803_608_534_537; // R2 MEASURED (the dedup remap), frozen.
 
     // ------------------------------------------------------- helpers
     // (pure f32; the pins carry margins, so platform ulp differences
     // cannot flip them — only the byte pin requires bit-stability,
     // and the packing provides it.)
 
+    #[cfg(feature = "presentation")]
     fn xz(instance: &ProxyInstance) -> (f32, f32) {
         (instance.transform.pos[0], instance.transform.pos[2])
     }
@@ -684,6 +940,7 @@ mod tests {
     /// The distance from (x, z) to the nearest building-quadrant
     /// region {|u| >= 6 AND |v| >= 6} (a point; the sign reflection
     /// folds all four quadrants into the northeast one).
+    #[cfg(feature = "presentation")]
     fn quadrant_distance(x: f32, z: f32) -> f32 {
         let mut best = f32::INFINITY;
         for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
@@ -697,6 +954,7 @@ mod tests {
     /// The sedan's axis-aligned half extents at its turn (cardinal
     /// turns only — pinned above; a quarter turn swaps width and
     /// length).
+    #[cfg(feature = "presentation")]
     fn vehicle_half_extents(instance: &ProxyInstance) -> (f32, f32) {
         match instance.transform.turn {
             0 | 32768 => (VEHICLE_HALF_WIDTH, VEHICLE_HALF_LENGTH),
@@ -706,6 +964,7 @@ mod tests {
 
     /// The camera route as 2D segments (the demo interpolates exactly
     /// along these lines at 120 steps per segment).
+    #[cfg(feature = "presentation")]
     fn route_segments() -> Vec<([f32; 2], [f32; 2])> {
         let route = camera_route();
         route
@@ -720,6 +979,7 @@ mod tests {
     }
 
     /// The exact point-to-segment distance in 2D.
+    #[cfg(feature = "presentation")]
     fn point_segment_distance(px: f32, pz: f32, a: [f32; 2], b: [f32; 2]) -> f32 {
         let ab = [b[0] - a[0], b[1] - a[1]];
         let ap = [px - a[0], pz - a[1]];
@@ -736,6 +996,7 @@ mod tests {
     }
 
     /// Whether two 2D segments cross (the orientation test).
+    #[cfg(feature = "presentation")]
     fn segments_intersect(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> bool {
         let cross = |o: [f32; 2], p: [f32; 2], q: [f32; 2]| {
             (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
@@ -753,6 +1014,7 @@ mod tests {
     /// disjoint segments — for parallel segments the perpendicular
     /// foot of an endpoint is interior, and for crossing lines the
     /// closest pair faces an endpoint).
+    #[cfg(feature = "presentation")]
     fn segment_segment_distance(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> f32 {
         if segments_intersect(a, b, c, d) {
             return 0.0;
@@ -768,6 +1030,7 @@ mod tests {
     }
 
     /// The distance from a 2D point to an axis-aligned box.
+    #[cfg(feature = "presentation")]
     fn point_box_distance(px: f32, pz: f32, cx: f32, cz: f32, hx: f32, hz: f32) -> f32 {
         let dx = (px - cx).abs() - hx;
         let dz = (pz - cz).abs() - hz;
@@ -775,6 +1038,7 @@ mod tests {
     }
 
     /// The box's four edges as segment endpoint pairs.
+    #[cfg(feature = "presentation")]
     fn box_edges(cx: f32, cz: f32, hx: f32, hz: f32) -> [[[f32; 2]; 2]; 4] {
         let corners = [
             [cx - hx, cz - hz],

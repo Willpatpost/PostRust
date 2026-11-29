@@ -127,7 +127,7 @@ fn timing_policy_with_driver_costs_no_simulation_time() {
         "the plan ends with retained obligation"
     );
     assert_eq!(
-        driver.spine().clock().as_u64() + u64::from(driver.outstanding_ticks()),
+        driver.spine().clock().as_u64() + driver.outstanding_ticks(),
         driver.ticks_due_total(),
         "campaign + outstanding == ticks due — nothing discarded"
     );

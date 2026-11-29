@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! THE ERA-2 PACKAGE C WEATHER GATES (stage 5 — the mission's
 //! acceptance, executed on lavapipe): the rain ink-count visual
 //! gate (rain visible in the corner capture — the ink-count
@@ -23,6 +31,7 @@
 //! SDL_VIDEODRIVER=offscreen cargo test -p engine-slice --test render_weather -- \
 //!     --ignored --nocapture
 //! ```
+//! [`demo_clock_dt`]: crate::corner_timing::demo_clock_dt
 //!
 //! THE BILLBOARD ARBITER: the ink gate is the physical proof of
 //! the turn derivation (`corner_weather::yaw_to_turn`'s t = +yaw —
@@ -34,6 +43,8 @@
 //! `billboard_faces_the_camera_at_diagonal_headings`); the
 //! diagonal capture below is the GPU half of that proof.
 
+use engine_slice::corner_timing::demo_clock_dt;
+
 mod common;
 
 use engine_core::ripple::{RippleField, RippleRing};
@@ -42,9 +53,11 @@ use engine_renderer::planar::{projected_uv_offset, reflection_blend, ripple_pert
 use engine_renderer::proxy_instances::{InstanceTransform, ProxyInstance};
 use engine_renderer::{
     DemoScenePreference, ProxyDrawMode, ProxyPopulation, RIPPLE_ROUGHEN_GAIN, RIPPLE_UV_GAIN,
-    RenderConfig, Renderer, RippleDebugMode, ValidationPreference,
+    RenderConfig, Renderer, RippleDebugMode, ValidationPreference, WetFrame,
 };
 use engine_shell::{DriverPreference, ShellApp, ShellConfig};
+use engine_slice::corner_demo::corner_submission;
+use engine_slice::corner_scene::corner_bounds;
 use engine_slice::corner_weather::{
     RAIN_ALPHA, RAIN_MATERIAL, RIPPLE_POLICY, RainLayer, yaw_to_turn,
 };
@@ -81,15 +94,19 @@ fn app_and_renderer(title: &str) -> (ShellApp, Renderer) {
         driver: DriverPreference::Real,
     })
     .unwrap();
-    let renderer = Renderer::new(
+    let mut renderer = Renderer::new(
         app.window(),
         RenderConfig {
-            demo_scene: DemoScenePreference::Corner,
+            // P4 S6: the corner content is ATTACHED (the Corner
+            // construction preference is deleted) — the same public
+            // attach every consumer uses.
+            demo_scene: DemoScenePreference::Omitted,
             validation: ValidationPreference::On,
             ..Default::default()
         },
     )
     .unwrap();
+    engine_slice::corner_scene::attach_corner_scene(&mut renderer).unwrap();
     (app, renderer)
 }
 
@@ -111,6 +128,8 @@ fn gate_matrix() -> ([[f32; 4]; 4], f32) {
 /// empty rain kind, byte-identical to the pre-package frames).
 fn rainless() -> ProxyPopulation<'static> {
     ProxyPopulation {
+        instance_generation: 0,
+        pose_generation: 0,
         npc: &[],
         npc_poses: &[],
         npc_material: 1,
@@ -135,17 +154,39 @@ fn raining_capture(
     let mut layer = RainLayer::new(GATE_EYE);
     renderer.set_proxy_draw_mode(ProxyDrawMode::Instanced);
     for _ in 0..frames {
-        layer.update_and_build(GATE_EYE, yaw, 0.0);
+        layer.update_and_build(GATE_EYE, yaw, 0.0, demo_clock_dt().as_secs_f32());
         let population = layer.population();
         renderer
-            .render_corner_populated(matrix, GATE_EYE, light, &population, SIZE)
+            .submit_frame(corner_submission(
+                matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(population),
+                None,
+                false,
+                None,
+                SIZE,
+            ))
             .unwrap();
     }
     renderer.request_frame_capture().unwrap();
     let population = layer.population();
     assert!(
         renderer
-            .render_corner_populated(matrix, GATE_EYE, light, &population, SIZE)
+            .submit_frame(corner_submission(
+                matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(population),
+                None,
+                false,
+                None,
+                SIZE,
+            ))
             .unwrap()
             .presented
     );
@@ -175,7 +216,18 @@ fn rain_ink_count_gate() {
     let baseline_pop = rainless();
     assert!(
         renderer
-            .render_corner_populated(&matrix, GATE_EYE, light, &baseline_pop, SIZE)
+            .submit_frame(corner_submission(
+                &matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(baseline_pop),
+                None,
+                false,
+                None,
+                SIZE
+            ))
             .unwrap()
             .presented
     );
@@ -243,13 +295,35 @@ fn rain_ink_broadside_at_presentation_extent() {
         let pop = rainless();
         for _ in 0..60 {
             renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &pop, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(pop),
+                    None,
+                    false,
+                    None,
+                    SIZE,
+                ))
                 .unwrap();
         }
         renderer.request_frame_capture().unwrap();
         assert!(
             renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &pop, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(pop),
+                    None,
+                    false,
+                    None,
+                    SIZE,
+                ))
                 .unwrap()
                 .presented
         );
@@ -259,13 +333,35 @@ fn rain_ink_broadside_at_presentation_extent() {
         let pop = rainless();
         for _ in 0..60 {
             renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &pop, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(pop),
+                    None,
+                    false,
+                    None,
+                    SIZE,
+                ))
                 .unwrap();
         }
         renderer.request_frame_capture().unwrap();
         assert!(
             renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &pop, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(pop),
+                    None,
+                    false,
+                    None,
+                    SIZE,
+                ))
                 .unwrap()
                 .presented
         );
@@ -355,10 +451,11 @@ fn rain_ink_broadside_at_presentation_extent() {
 
 /// One raining WET campaign at the gate camera with the ripple
 /// uniform pinned per frame (the `raining_capture` shape plus the
-/// sticky setter — the presentation bridge: the field state itself
-/// is deterministic sim state (the campaign digest pins it), the
-/// setter only copies it into the frame's uniform). `frames` warm
-/// frames, then the captured presentation frame.
+/// per-frame wet declaration — the presentation bridge: the field
+/// state itself is deterministic sim state (the campaign digest
+/// pins it), the submission only packs it into the frame's
+/// uniform). `frames` warm frames, then the captured presentation
+/// frame.
 fn ripple_campaign(
     renderer: &mut Renderer,
     matrix: &[[f32; 4]; 4],
@@ -367,21 +464,42 @@ fn ripple_campaign(
     ripple: Option<&RippleField>,
     frames: usize,
 ) -> engine_renderer::CapturedFrame {
+    let wet = Some(WetFrame { ripple });
     let mut layer = RainLayer::new(GATE_EYE);
     for _ in 0..frames {
-        layer.update_and_build(GATE_EYE, yaw, 0.0);
+        layer.update_and_build(GATE_EYE, yaw, 0.0, demo_clock_dt().as_secs_f32());
         let population = layer.population();
-        renderer.set_ripple_field(ripple);
         renderer
-            .render_corner_populated(matrix, GATE_EYE, light, &population, SIZE)
+            .submit_frame(corner_submission(
+                matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(population),
+                None,
+                false,
+                wet,
+                SIZE,
+            ))
             .unwrap();
     }
     renderer.request_frame_capture().unwrap();
     let population = layer.population();
-    renderer.set_ripple_field(ripple);
     assert!(
         renderer
-            .render_corner_populated(matrix, GATE_EYE, light, &population, SIZE)
+            .submit_frame(corner_submission(
+                matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(population),
+                None,
+                false,
+                wet,
+                SIZE,
+            ))
             .unwrap()
             .presented
     );
@@ -419,8 +537,8 @@ fn ripple_reflection_gate() {
     // The wet path must be ON for both captures — the ripple
     // uniform rides the wet ground re-draw (a dry frame never
     // samples it; without this the gate would measure wet-vs-dry,
-    // not ripple-vs-none).
-    renderer.set_wet(true);
+    // not ripple-vs-none). The campaigns below carry the wet
+    // declaration on every submission (the helper builds it).
     renderer.set_proxy_draw_mode(ProxyDrawMode::Instanced);
 
     // The forced field: the DEMO's policy with eight hand-authored
@@ -698,9 +816,15 @@ fn project_ground(matrix: &[[f32; 4]; 4], ground: [f32; 3]) -> (f32, f32) {
 /// `planar::ripple_perturbation` consumes exactly the uniform the
 /// GPU did). rows[1]'s debug lane reads 0 — the oracle mirrors the
 /// shipped mode-0 path; the separation knobs suppress whole terms
-/// and never reshape the survivors.
-fn oracle_rows(rings: &[RippleRing]) -> [[f32; 4]; 2 + engine_core::ripple::RIPPLE_POOL_BOUND] {
-    let mut rows = [[0.0f32; 4]; 2 + engine_core::ripple::RIPPLE_POOL_BOUND];
+/// and never reshape the survivors. rows[2] is the A19
+/// field-extent bound — the versioned claim's LAYOUT COMPANION
+/// (the ring rows moved rows[2 + i] → rows[3 + i] in the same
+/// renderer change; the bound itself is the shared
+/// `planar::ripple_field_bound`, the packer's own implementation —
+/// no gate value or assertion changes, only the row encoding
+/// tracks the shader's uniform).
+fn oracle_rows(rings: &[RippleRing]) -> [[f32; 4]; 3 + engine_core::ripple::RIPPLE_POOL_BOUND] {
+    let mut rows = [[0.0f32; 4]; 3 + engine_core::ripple::RIPPLE_POOL_BOUND];
     rows[0] = [
         rings.len() as f32,
         RIPPLE_POLICY.speed,
@@ -708,8 +832,14 @@ fn oracle_rows(rings: &[RippleRing]) -> [[f32; 4]; 2 + engine_core::ripple::RIPP
         RIPPLE_UV_GAIN,
     ];
     rows[1] = [RIPPLE_ROUGHEN_GAIN, 0.0, 0.0, 0.0];
+    let (bound_center, bound_radius) = engine_renderer::planar::ripple_field_bound(
+        rings,
+        RIPPLE_POLICY.speed,
+        RIPPLE_POLICY.width,
+    );
+    rows[2] = [bound_center[0], bound_center[1], bound_radius, 0.0];
     for (i, ring) in rings.iter().enumerate() {
-        rows[2 + i] = [
+        rows[3 + i] = [
             ring.center[0],
             ring.center[1],
             ring.age,
@@ -720,24 +850,37 @@ fn oracle_rows(rings: &[RippleRing]) -> [[f32; 4]; 2 + engine_core::ripple::RIPP
 }
 
 /// One wet capture at the gate camera with the ripple uniform and
-/// the TEST-ONLY debug mode pinned (the sticky setters — the
-/// presentation bridge; single frames, the static rainless
+/// the TEST-ONLY debug mode pinned (the per-frame wet declaration —
+/// the presentation bridge; single frames, the static rainless
 /// population: the diff between two such captures isolates exactly
-/// the ripple terms the modes leave active).
+/// the ripple terms the modes leave active). `wet` is the caller's
+/// declaration (the dry capture is the signed-movement gate's own
+/// control arm).
 fn ripple_mode_capture(
     renderer: &mut Renderer,
     matrix: &[[f32; 4]; 4],
     light: LightParams,
     ripple: Option<&RippleField>,
+    wet: bool,
     mode: RippleDebugMode,
 ) -> engine_renderer::CapturedFrame {
     renderer.set_ripple_debug_mode(mode);
-    renderer.set_ripple_field(ripple);
     let empty = rainless();
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_populated(matrix, GATE_EYE, light, &empty, SIZE)
+            .submit_frame(corner_submission(
+                matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(empty),
+                None,
+                false,
+                wet.then_some(WetFrame { ripple }),
+                SIZE,
+            ))
             .unwrap()
             .presented
     );
@@ -765,7 +908,6 @@ fn ripple_term_separation_gate() {
 
     let (matrix, _yaw) = gate_matrix();
     let light = day_preset();
-    renderer.set_wet(true);
     renderer.set_proxy_draw_mode(ProxyDrawMode::Instanced);
 
     let forced = forced_eight_ring_field();
@@ -773,12 +915,20 @@ fn ripple_term_separation_gate() {
     // The three captures: the empty baseline, blend-only, and
     // displacement-only (single frames — the field is static and
     // authored; the population is the rainless baseline).
-    let baseline = ripple_mode_capture(&mut renderer, &matrix, light, None, RippleDebugMode::Off);
+    let baseline = ripple_mode_capture(
+        &mut renderer,
+        &matrix,
+        light,
+        None,
+        true,
+        RippleDebugMode::Off,
+    );
     let blend_only = ripple_mode_capture(
         &mut renderer,
         &matrix,
         light,
         Some(&forced),
+        true,
         RippleDebugMode::BlendOnly,
     );
     let displacement_only = ripple_mode_capture(
@@ -786,6 +936,7 @@ fn ripple_term_separation_gate() {
         &matrix,
         light,
         Some(&forced),
+        true,
         RippleDebugMode::DisplacementOnly,
     );
 
@@ -898,13 +1049,19 @@ fn ripple_signed_movement_gate() {
 
     let (matrix, _yaw) = gate_matrix();
     let light = day_preset();
-    renderer.set_wet(true);
     renderer.set_proxy_draw_mode(ProxyDrawMode::Instanced);
     let (forward, right, up) = gate_basis();
     let (width, height) = (SIZE.0 as usize, SIZE.1 as usize);
 
     // The baseline (the empty field — the identity no-op).
-    let baseline = ripple_mode_capture(&mut renderer, &matrix, light, None, RippleDebugMode::Off);
+    let baseline = ripple_mode_capture(
+        &mut renderer,
+        &matrix,
+        light,
+        None,
+        true,
+        RippleDebugMode::Off,
+    );
 
     // THE DRY CAPTURE (the round-7 corrective — the receiver-blend
     // gate's own qualification discipline): the round-6 Ubuntu run
@@ -926,9 +1083,14 @@ fn ripple_signed_movement_gate() {
     // byte-identical wet and dry (the receiver redraw is depth-EQUAL
     // on the ground only), so the receiver-response floor excludes
     // it before the content math runs.
-    renderer.set_wet(false);
-    let dry = ripple_mode_capture(&mut renderer, &matrix, light, None, RippleDebugMode::Off);
-    renderer.set_wet(true);
+    let dry = ripple_mode_capture(
+        &mut renderer,
+        &matrix,
+        light,
+        None,
+        false,
+        RippleDebugMode::Off,
+    );
 
     // THE MEASURED ASYMMETRIC MIRROR FEATURE: the strongest
     // reflection-CONTENT transition (the sweep magnitude s above)
@@ -1078,6 +1240,7 @@ fn ripple_signed_movement_gate() {
         &matrix,
         light,
         Some(&young),
+        true,
         RippleDebugMode::DisplacementOnly,
     );
     let blend = ripple_mode_capture(
@@ -1085,6 +1248,7 @@ fn ripple_signed_movement_gate() {
         &matrix,
         light,
         Some(&young),
+        true,
         RippleDebugMode::BlendOnly,
     );
 
@@ -1267,6 +1431,7 @@ fn ripple_signed_movement_gate() {
         &matrix,
         light,
         Some(&mature),
+        true,
         RippleDebugMode::DisplacementOnly,
     );
     // The projected support geometry (the world annulus's screen
@@ -1405,7 +1570,6 @@ fn ripple_natural_sequence_gate() {
 
     let (matrix, yaw) = gate_matrix();
     let light = day_preset();
-    renderer.set_wet(true);
     renderer.set_proxy_draw_mode(ProxyDrawMode::Instanced);
 
     let dt = 1.0f32 / 60.0f32;
@@ -1426,18 +1590,30 @@ fn ripple_natural_sequence_gate() {
         // field is fed ONLY by observe_death, so an increase IS a
         // natural kill-plane death landing).
         let before_spawned = layer.ripple_field().spawned();
-        layer.update_and_build(GATE_EYE, yaw, 0.0);
+        layer.update_and_build(GATE_EYE, yaw, 0.0, demo_clock_dt().as_secs_f32());
         // THE LIVE FIELD FORWARDED (the finding-15d corrective: the
-        // campaign's own field, packed every frame exactly as the
-        // demo's bridge does).
-        renderer.set_ripple_field(Some(layer.ripple_field()));
+        // campaign's own field, declared on every submission below
+        // exactly as the demo's route does).
         let population = layer.population();
         let field = layer.ripple_field();
         let new_count = field.spawned() - before_spawned;
         if new_count == 0 {
             assert!(
                 renderer
-                    .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                    .submit_frame(corner_submission(
+                        &matrix,
+                        GATE_EYE,
+                        light,
+                        None,
+                        corner_bounds(),
+                        Some(population),
+                        None,
+                        false,
+                        Some(WetFrame {
+                            ripple: Some(layer.ripple_field())
+                        }),
+                        SIZE,
+                    ))
                     .unwrap()
                     .presented
             );
@@ -1513,7 +1689,20 @@ fn ripple_natural_sequence_gate() {
             );
             assert!(
                 renderer
-                    .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                    .submit_frame(corner_submission(
+                        &matrix,
+                        GATE_EYE,
+                        light,
+                        None,
+                        corner_bounds(),
+                        Some(population),
+                        None,
+                        false,
+                        Some(WetFrame {
+                            ripple: Some(layer.ripple_field())
+                        }),
+                        SIZE,
+                    ))
                     .unwrap()
                     .presented
             );
@@ -1525,7 +1714,20 @@ fn ripple_natural_sequence_gate() {
         if max_x < 0.0 || min_x >= SIZE.0 as f32 || max_y < 0.0 || min_y >= SIZE.1 as f32 {
             assert!(
                 renderer
-                    .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                    .submit_frame(corner_submission(
+                        &matrix,
+                        GATE_EYE,
+                        light,
+                        None,
+                        corner_bounds(),
+                        Some(population),
+                        None,
+                        false,
+                        Some(WetFrame {
+                            ripple: Some(layer.ripple_field())
+                        }),
+                        SIZE,
+                    ))
                     .unwrap()
                     .presented
             );
@@ -1537,7 +1739,20 @@ fn ripple_natural_sequence_gate() {
         renderer.request_frame_capture().unwrap();
         assert!(
             renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(population),
+                    None,
+                    false,
+                    Some(WetFrame {
+                        ripple: Some(layer.ripple_field())
+                    }),
+                    SIZE,
+                ))
                 .unwrap()
                 .presented
         );
@@ -1558,11 +1773,25 @@ fn ripple_natural_sequence_gate() {
             }
             field
         };
-        renderer.set_ripple_field(Some(&before_field));
+        // The before-field rides THIS submission alone (the deleted
+        // sticky setter's per-frame call site).
         renderer.request_frame_capture().unwrap();
         assert!(
             renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(population),
+                    None,
+                    false,
+                    Some(WetFrame {
+                        ripple: Some(&before_field)
+                    }),
+                    SIZE,
+                ))
                 .unwrap()
                 .presented
         );
@@ -1648,6 +1877,7 @@ fn ripple_natural_sequence_gate() {
                 &matrix,
                 light,
                 Some(layer.ripple_field()),
+                true,
                 RippleDebugMode::DisplacementOnly,
             );
             let disp_without = ripple_mode_capture(
@@ -1655,6 +1885,7 @@ fn ripple_natural_sequence_gate() {
                 &matrix,
                 light,
                 Some(&before_field),
+                true,
                 RippleDebugMode::DisplacementOnly,
             );
             let mut disp_ink = 0usize;
@@ -1694,6 +1925,7 @@ fn ripple_natural_sequence_gate() {
                 &matrix,
                 light,
                 Some(layer.ripple_field()),
+                true,
                 RippleDebugMode::BlendOnly,
             );
             let blend_without = ripple_mode_capture(
@@ -1701,6 +1933,7 @@ fn ripple_natural_sequence_gate() {
                 &matrix,
                 light,
                 Some(&before_field),
+                true,
                 RippleDebugMode::BlendOnly,
             );
             let mut blend_ink = 0usize;
@@ -1737,16 +1970,27 @@ fn ripple_natural_sequence_gate() {
             sequence = Some(new_rings.clone());
             break;
         }
-        renderer.set_wet(false);
+        // The dry control arm: THIS submission alone declares no
+        // wet (the deleted set_wet toggle's per-frame form).
         renderer.request_frame_capture().unwrap();
         assert!(
             renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(population),
+                    None,
+                    false,
+                    None,
+                    SIZE,
+                ))
                 .unwrap()
                 .presented
         );
         let dry = renderer.take_frame_capture().unwrap().unwrap();
-        renderer.set_wet(true);
         let mut contribution = 0i32;
         for y in inflated_min_y.max(0)..=(inflated_max_y.min(height_cap())) {
             for x in inflated_min_x.max(0)..=(inflated_max_x.min(width_cap())) {
@@ -1823,15 +2067,81 @@ fn rain_warmed_allocation_constancy() {
 
     let mut layer = RainLayer::new(GATE_EYE);
     renderer.set_proxy_draw_mode(ProxyDrawMode::Instanced);
+    // P5 R1 re-basing (the a6e5adc warm-the-maximal-population
+    // discipline, applied to the demand-sized arenas): since
+    // A11/R1 the instance carve sizes at the first populated
+    // frame's demand and grows by power-of-two events — the rain
+    // field's per-frame churn (spawn/decay around the steady
+    // state) can cross a carve boundary INSIDE the measured window,
+    // and one growth event re-creates one device memory (the exact
+    // per-frame +1 the S6 corrective taught the capture path's
+    // warm-up for). One warm frame at the layer's OWN pool bound —
+    // 1024 streaks, the `Vec::with_capacity(1024)` the layer can
+    // never exceed — sizes the carve past anything the window can
+    // demand, so the warmed window below measures the steady state,
+    // never a growth. The pose carve stays at its floor (the rain
+    // kind never skins).
+    let pool_bound: Vec<_> = (0..1024)
+        .map(|i| ProxyInstance {
+            transform: InstanceTransform {
+                pos: [(i % 32) as f32 * 0.5, 6.0, (i / 32) as f32 * 0.5],
+                turn: 0,
+                scale: 1.0,
+            },
+            tint: [1.0, 1.0, 1.0],
+            alpha: RAIN_ALPHA,
+            pose_index: 0,
+        })
+        .collect();
+    let saturated = ProxyPopulation {
+        instance_generation: 0,
+        pose_generation: 0,
+        npc: &[],
+        npc_poses: &[],
+        npc_material: 0,
+        vehicle: &[],
+        vehicle_material: 0,
+        rain: &pool_bound,
+        rain_material: RAIN_MATERIAL,
+    };
+    assert!(
+        renderer
+            .submit_frame(corner_submission(
+                &matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(saturated),
+                None,
+                false,
+                None,
+                SIZE,
+            ))
+            .unwrap()
+            .presented,
+        "the pool-bound warm frame presents"
+    );
     let mut warm: Option<engine_renderer::AllocationStats> = None;
     let mut distinct: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
     for frame in 0..12 {
-        layer.update_and_build(GATE_EYE, yaw, 0.0);
+        layer.update_and_build(GATE_EYE, yaw, 0.0, demo_clock_dt().as_secs_f32());
         let population = layer.population();
         renderer.request_frame_capture().unwrap();
         assert!(
             renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(population),
+                    None,
+                    false,
+                    None,
+                    SIZE,
+                ))
                 .unwrap()
                 .presented
         );
@@ -1846,10 +2156,21 @@ fn rain_warmed_allocation_constancy() {
             // capture machinery's own vec! is presentation-side,
             // the render_instanced precedent's exact discipline).
             let scope = common::HostAllocScope::new();
-            layer.update_and_build(GATE_EYE, yaw, 0.0);
+            layer.update_and_build(GATE_EYE, yaw, 0.0, demo_clock_dt().as_secs_f32());
             let population = layer.population();
             let outcome = renderer
-                .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                .submit_frame(corner_submission(
+                    &matrix,
+                    GATE_EYE,
+                    light,
+                    None,
+                    corner_bounds(),
+                    Some(population),
+                    None,
+                    false,
+                    None,
+                    SIZE,
+                ))
                 .unwrap();
             let host = scope.count();
             assert!(outcome.presented);
@@ -1896,12 +2217,23 @@ fn rain_double_run_byte_equality() {
         renderer.set_proxy_draw_mode(ProxyDrawMode::Instanced);
         let mut frames = Vec::new();
         for _ in 0..6 {
-            layer.update_and_build(GATE_EYE, yaw, 0.0);
+            layer.update_and_build(GATE_EYE, yaw, 0.0, demo_clock_dt().as_secs_f32());
             let population = layer.population();
             renderer.request_frame_capture().unwrap();
             assert!(
                 renderer
-                    .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+                    .submit_frame(corner_submission(
+                        &matrix,
+                        GATE_EYE,
+                        light,
+                        None,
+                        corner_bounds(),
+                        Some(population),
+                        None,
+                        false,
+                        None,
+                        SIZE,
+                    ))
                     .unwrap()
                     .presented
             );
@@ -1954,6 +2286,8 @@ fn rain_n_vs_1_draw_mode_equivalence() {
         })
         .collect();
     let population = ProxyPopulation {
+        instance_generation: 0,
+        pose_generation: 0,
         npc: &[],
         npc_poses: &[],
         npc_material: 1,
@@ -1967,7 +2301,18 @@ fn rain_n_vs_1_draw_mode_equivalence() {
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+            .submit_frame(corner_submission(
+                &matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(population),
+                None,
+                false,
+                None,
+                SIZE,
+            ))
             .unwrap()
             .presented
     );
@@ -1977,7 +2322,18 @@ fn rain_n_vs_1_draw_mode_equivalence() {
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+            .submit_frame(corner_submission(
+                &matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(population),
+                None,
+                false,
+                None,
+                SIZE,
+            ))
             .unwrap()
             .presented
     );
@@ -2037,6 +2393,8 @@ fn rain_diagonal_single_drop_footprint() {
         pose_index: 0,
     };
     let population = ProxyPopulation {
+        instance_generation: 0,
+        pose_generation: 0,
         npc: &[],
         npc_poses: &[],
         npc_material: 1,
@@ -2129,7 +2487,18 @@ fn rain_diagonal_single_drop_footprint() {
     let baseline_pop = rainless();
     assert!(
         renderer
-            .render_corner_populated(&matrix, GATE_EYE, light, &baseline_pop, SIZE)
+            .submit_frame(corner_submission(
+                &matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(baseline_pop),
+                None,
+                false,
+                None,
+                SIZE,
+            ))
             .unwrap()
             .presented
     );
@@ -2137,7 +2506,18 @@ fn rain_diagonal_single_drop_footprint() {
     renderer.request_frame_capture().unwrap();
     assert!(
         renderer
-            .render_corner_populated(&matrix, GATE_EYE, light, &population, SIZE)
+            .submit_frame(corner_submission(
+                &matrix,
+                GATE_EYE,
+                light,
+                None,
+                corner_bounds(),
+                Some(population),
+                None,
+                false,
+                None,
+                SIZE,
+            ))
             .unwrap()
             .presented
     );
@@ -2216,17 +2596,39 @@ fn rain_composition_smoke() {
     let mut layer = RainLayer::new(GATE_EYE);
     renderer.set_proxy_draw_mode(ProxyDrawMode::Instanced);
     for _ in 0..4 {
-        layer.update_and_build(GATE_EYE, yaw, 0.35);
+        layer.update_and_build(GATE_EYE, yaw, 0.35, demo_clock_dt().as_secs_f32());
         let population = layer.population();
         renderer
-            .render_corner_populated_shadowed(&matrix, GATE_EYE, light, BIAS, &population, SIZE)
+            .submit_frame(corner_submission(
+                &matrix,
+                GATE_EYE,
+                light,
+                Some(BIAS),
+                corner_bounds(),
+                Some(population),
+                None,
+                false,
+                None,
+                SIZE,
+            ))
             .unwrap();
     }
     // The raining composed capture.
     renderer.request_frame_capture().unwrap();
     let population = layer.population();
     let frame = renderer
-        .render_corner_populated_shadowed(&matrix, GATE_EYE, light, BIAS, &population, SIZE)
+        .submit_frame(corner_submission(
+            &matrix,
+            GATE_EYE,
+            light,
+            Some(BIAS),
+            corner_bounds(),
+            Some(population),
+            None,
+            false,
+            None,
+            SIZE,
+        ))
         .unwrap();
     assert!(frame.presented, "the composed frame presented");
     let raining = renderer.take_frame_capture().unwrap().unwrap();
@@ -2235,7 +2637,18 @@ fn rain_composition_smoke() {
     renderer.request_frame_capture().unwrap();
     let baseline_pop = rainless();
     let baseline_frame = renderer
-        .render_corner_populated_shadowed(&matrix, GATE_EYE, light, BIAS, &baseline_pop, SIZE)
+        .submit_frame(corner_submission(
+            &matrix,
+            GATE_EYE,
+            light,
+            Some(BIAS),
+            corner_bounds(),
+            Some(baseline_pop),
+            None,
+            false,
+            None,
+            SIZE,
+        ))
         .unwrap();
     assert!(baseline_frame.presented);
     let baseline = renderer.take_frame_capture().unwrap().unwrap();

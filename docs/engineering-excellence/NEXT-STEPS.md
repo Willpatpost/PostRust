@@ -1,0 +1,111 @@
+# Next steps — the closure scaffold
+
+**What this is (bonus-wave lane bc3, 2026-11-29, base `aad7bf3`):** the scaffold for
+what happens after the project-review campaign (38/38 findings closed + audited
+through `aad7bf3` — see the status block in
+[PROJECT-REVIEW-IMPLEMENTATION-PLAN.md](PROJECT-REVIEW-IMPLEMENTATION-PLAN.md)). A
+map and a protocol, not a plan of record: **the owner decides everything below** —
+every "suggestion" in §5 is subordinate to the owner-ratified forward plan
+(§4a). Truthful to the campaign record; no new promises.
+
+## 1. The closure protocol
+
+The campaign stands **38/38 findings closed + audited** (the recursive audit chain
+AUDIT-1..11, all ACCEPT or ACCEPT-WITH-NOTES, every material finding corrected
+in-tree, zero open correctives) through the campaign-close HEAD `aad7bf3`
+(the AUDIT-11 register-verdicts commit on
+top of the last finding's landing wave: P5/PERSIST-05 merged `bca4c05` + steer fold
+`137d0bc` + companion `b27414b`). The P5 wave is CI-verified (run `46297191422` at
+`b27414b`, all five jobs green).
+
+1. **Land the bonus cleanup wave** (owner directive 7 — this wave's lanes bc1–bc4)
+   under the standard protocol: verify-before-merge, teeth checks, pin companions
+   from measured actuals only, register rows by the orchestrator.
+2. **The closure run — the gate.** On the FINAL SHA (the tree after everything
+   intended for the branch has landed and been pushed), run the final CI closure run:
+   `gh workflow run engine-ci --ref refactor/engineering-excellence` (any code-touching
+   push auto-triggers it from `82b94b7`; a docs-only push does NOT — the paths filter —
+   which is expected, not a gap). **All five jobs green = the campaign closure gate**:
+   `build-and-test` (ubuntu + windows), `heavy-tests` (ubuntu + windows), `macos-arm64`.
+   A failure means root-cause from the run log, never a guess; a Windows/non-Linux
+   literal mismatch is a measured pin-correction commit (the t01 discipline).
+3. **THE OWNER'S FINAL INTEGRATION GO.** Merge-to-`main` is the owner's ALONE — never
+   scripted, never automated, never delegated to an agent. The branch stays pushed and
+   in sync until the owner's explicit GO; the [README](README.md) already carries this
+   as the standing rule ("no merges into main until the owner's explicit final GO").
+   Nothing in this document authorizes or schedules that merge.
+
+## 2. The owner-rig checklist
+
+Every deferred device bar lives in [IDEA-BOARD.md](IDEA-BOARD.md) §1 (19 rows: the
+WHAT, the bar, and the pointers per item) and in the per-finding rows of
+[REVIEW-REGISTER.md](REVIEW-REGISTER.md) (each row's `owner-rig:` field). The rig
+(RTX 5070 Ti + Windows) is the authority for every one of them; the campaign landed
+the source-level halves only. The decision docs' device-side consequences
+(e.g. D-G1-2's flip-to-(B) fallback if the rig finds a misbehaving unclipped-swapchain
+driver) are recorded where they belong.
+
+## 3. The evidence map
+
+| What | Where |
+|---|---|
+| **Master index** — every finding's row: owner, lane SHAs, merged SHA, status, evidence, owner-rig and follow-up flags | [REVIEW-REGISTER.md](REVIEW-REGISTER.md) |
+| Lane/session registry (who ran what, where, final status) | [AGENTS.md](AGENTS.md) |
+| The campaign's decision docs (OWNER-RATIFICATION markers live here) | [DECISION-G1](DECISION-G1-capture-publication-and-surface.md) · [DECISION-G5](DECISION-G5-color-and-sampling.md) · [DECISION-G8](DECISION-G8-resource-growth.md) · [DECISION-E9](DECISION-E9-interpolated-presentation.md) · [DECISION-E10](DECISION-E10-headless-presentation.md) · [DECISION-E11](DECISION-E11-cli-strictness.md) · [DECISION-P5](DECISION-P5-idempotent-ledger-publication.md) |
+| Standing program decisions (D-EE-*) | [DECISIONS.md](DECISIONS.md) |
+| Lane returns + the recursive audit reports (AUDIT-1..11, lane-review-*) | `~/postrust-logs/review-campaign/reports/` (outside the repo; cited as `reports/<name>.md` throughout the register) |
+| Raw measurement logs (pin evidence: shard counts, residency rows) | `~/postrust-logs/review-campaign/logs/` |
+| Orchestrator relay state + the append-only campaign journal | `~/postrust-logs/review-campaign/STATE.md` + `LOG.md` |
+| The frozen prior-campaign records (load-bearing per the charter — never edit) | [FINDINGS.md](FINDINGS.md) · [EVIDENCE.md](EVIDENCE.md) · [OVERNIGHT-LOG.md](OVERNIGHT-LOG.md) · [audits/](audits/) |
+| The project-review audit itself (the campaign's source) | [audits/project-review.md](audits/project-review.md) + its three subsystem reports |
+| The implementation plan (the campaign's working record) | [PROJECT-REVIEW-IMPLEMENTATION-PLAN.md](PROJECT-REVIEW-IMPLEMENTATION-PLAN.md) |
+| Control-plane index | [README.md](README.md) |
+| Deferred items index | [IDEA-BOARD.md](IDEA-BOARD.md) |
+
+## 4. The ratification queue
+
+Every `OWNER-RATIFICATION REQUESTED/PENDING` marker in the campaign's DECISION docs,
+swept (each decision doc records its options and the implemented choice; the campaign
+rule was proceed-never-block — the owner may restate or overrule any clause, each a
+localized revert with the pinned batteries as the safety net):
+
+| Decision doc | What needs ratifying (one line) |
+|---|---|
+| [DECISION-G1](DECISION-G1-capture-publication-and-surface.md) (PENDING) | D-G1-1 retry-vs-typed-drop on a recovered pre-submit capture failure (retry chosen); D-G1-2 the capture-mode fork (unclipped-swapchain opt-in (A) chosen, private-image (B) the named rig-evidence fallback); D-G1-3 the composite-alpha preference order + `OutputAlphaObligation`. |
+| [DECISION-G5](DECISION-G5-color-and-sampling.md) (PENDING) | D-G5-1 procedural textures are linear data (visual baseline unchanged); D-G5-2 HUD colors display-referred; D-G5-3 the post-path linear→sRGB encode is an INTENDED visual delta (composed-path bytes move on device); D-G5-4 the mip residency accounting. |
+| [DECISION-G8](DECISION-G8-resource-growth.md) (PENDING) | D-G8-1 the 16 MiB staging chunk budget; D-G8-2 the one-retiring-generation pressure policy; D-G8-3 the pose tier's shared-window drain (versioned descriptor sets deferred); D-G8-4 the scene-swap family boundary; D-G8-5 the census_attach 2→1 movement; D-G8-6 row-boundary tiling granularity. |
+| [DECISION-E9](DECISION-E9-interpolated-presentation.md) (REQUESTED) | D-1 the first-person look latency choice (option B — freshest orientation + unconsumed pending look, zero presentation-added latency; option A interpolation for the third-person follow); D-2 the reticle definition (authoritative ray, never the interpolated view ray). |
+| [DECISION-E10](DECISION-E10-headless-presentation.md) (REQUESTED) | D-1 both graphics edges behind the one `presentation` feature; D-2 the `*-headless` demo twins stay always-compiled; D-3 the crowd-spine split (byte-identical data); D-4 renderer-measuring benchmarks gated; D-5 parse-time refusal with one typed message; D-6 the preference mirror; D-7 "soak" = the integrated headless replay. |
+| [DECISION-E11](DECISION-E11-cli-strictness.md) (REQUESTED) | D-1 FPS strictness applies to interactive callers too (the one adapted test flagged); D-2 the house clamps stay clamps; D-3 the resolved-settings print scope; D-4 the documented shape changes (perf-sweep honored anywhere, flag-shaped-no-mode refusals). |
+| [DECISION-P5](DECISION-P5-idempotent-ledger-publication.md) (REQUESTED, never blocking) | The idempotent-publication law as implemented (the chain-derived tick, the position-tied key, the head-adjacency reuse — §2–§4) and the five parked owner boundaries (§4; [IDEA-BOARD.md](IDEA-BOARD.md) §2). |
+
+Also open (not a ratification marker, an owner question the register carries): the
+stale pre-handover `lane-t19-animation` RUNNING row in [AGENTS.md](AGENTS.md) —
+integrate the preserved lane work or retire it under the clean-slate plan; no action
+was ever taken without owner direction.
+
+## 5. Suggested next candidates
+
+**Suggestions only, owner decides — and explicitly SUBORDINATE to the owner's
+ratified forward plan** ([FUTURE-APP.md](FUTURE-APP.md) and
+[FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md), decision record D-EE-13 in
+[DECISIONS.md](DECISIONS.md) — landed on the branch as `2e641b9`). Where that plan and a suggestion touch the
+same surface, the owner's plan governs; the candidates below are simply what the
+campaign record already prices and points at:
+
+- **An owner-rig device session** ([IDEA-BOARD.md](IDEA-BOARD.md) §1): the highest
+  information density per hour — the G1 exposed-vs-occluded comparison and the G2/G1
+  FrameSubmit-fault exercises settle two ratifications' device legs and the D-G1-2
+  fork; several more bars (G5's display delta, E8's pixel compare) ride the same
+  setup.
+- **The unlit-material scene-contract kind + the E8 resident upload-once route**
+  (§3.1): the record's most concretely priced optimization (13,104 bytes/frame at the
+  authored scale; pixel-identity bar already defined).
+- **The G5 presentation follow-ups when the first authored texture assets arrive**
+  (§3.2–§3.4): the pooled per-level mip copies, the `_SRGB` post generation, and the
+  direct-path encode — all landing naturally with the G4 texture-role integration.
+- **The variable-stride palette adoption** (§3.5): animation-side data in place,
+  renderer-side coordinated change (G4/G6/G7).
+- **The X2 CI archival wiring** (§3.7): small, additive, owner/orchestrator call.
+- **Ratification cleanup** (§4): a single owner pass over the seven decision docs
+  closes or amends every marker at once.

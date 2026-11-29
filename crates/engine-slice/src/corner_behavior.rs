@@ -1236,6 +1236,7 @@ mod tests {
     /// The pairwise discipline is NOT claimed beyond the demo's 663
     /// presented frames.
     #[test]
+    #[cfg(feature = "presentation")]
     fn composed_crossings_clear_the_camera_on_the_shared_clock() {
         use crate::corner_routes::corner_population_locomotion;
 

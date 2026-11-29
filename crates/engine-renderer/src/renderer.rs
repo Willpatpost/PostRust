@@ -8,12 +8,19 @@ use std::time::Duration;
 
 use sdl3::video::Window as SdlWindow;
 
-use crate::config::{RenderConfig, TargetFaultSite, TargetFaultStage, present_mode_str};
+use crate::config::{
+    ArenaBudgets, RenderConfig, TargetFaultSite, TargetFaultStage, present_mode_str,
+};
 use crate::overlay::{AtlasText, OverlayVertex};
 use crate::scene::SceneVertex;
+use crate::scene_description::{SceneDescription, SceneHandle, SceneProgram};
+use crate::submission::{
+    FrameInputs, FrameSubmission, PopulationGenerations, SubmissionPolicy, adapt_frame,
+};
 use crate::vulkan::{
-    self, CapturedFrame, FrameState, PipelineState, RendererError, SwapchainState, VulkanContext,
-    drain_validation_messages, environment_pending, pick_depth_format, pick_surface_format,
+    self, CapturedFrame, FrameState, InternalFrame, PipelineState, RendererError, SwapchainState,
+    VulkanContext, drain_validation_messages, environment_pending, pick_depth_format,
+    pick_surface_format,
 };
 
 /// One captured shadow-map readback (the 6-F known-answer path): the
@@ -32,7 +39,7 @@ pub struct ShadowMapReadback {
 
 /// A batch of triangles with its own transform into clip space. A
 /// foreground batch typically supplies camera-local vertices and a projection.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SceneLayer<'a> {
     pub vertices: &'a [SceneVertex],
     pub view_proj: &'a [[f32; 4]; 4],
@@ -51,11 +58,10 @@ pub struct SceneLayer<'a> {
 ///
 /// THE SHADOW EXCLUSION (the Era-2 package C documented contract):
 /// rain casts no shadows — translucent streaks have no silhouette —
-/// so the shadowed populated path (`render_corner_populated_shadowed`)
-/// submits only the npc and vehicle kinds through the shadow depth
-/// pass; the rain kind rides the LIT pass alone (drawn through the
-/// unlit blended particle pipeline, which receives no shadows by
-/// construction).
+/// so a shadowed populated frame submits only the npc and vehicle
+/// kinds through the shadow depth pass; the rain kind rides the LIT
+/// pass alone (drawn through the unlit blended particle pipeline,
+/// which receives no shadows by construction).
 #[derive(Debug, Clone, Copy)]
 pub struct ProxyPopulation<'a> {
     pub npc: &'a [crate::proxy_instances::ProxyInstance],
@@ -82,6 +88,44 @@ pub struct ProxyPopulation<'a> {
     /// kind may carry any index (validated only when populated,
     /// exactly like the other kinds).
     pub rain_material: u32,
+    /// P5 §3.3 (A18/R2 — the dirty-generation protocol): the
+    /// INSTANCE population's generation — the caller-owned claim
+    /// that this submission's npc/vehicle/rain bytes are IDENTICAL
+    /// to every prior submission at the same nonzero value. **0 =
+    /// always-dirty** (today's behavior: the renderer validates and
+    /// repacks every populated frame, and every frame slot is
+    /// rewritten — the default every un-opted caller keeps). The
+    /// renderer tracks, per retained buffer and per frame slot,
+    /// which generation's bytes each holds and skips the
+    /// regeneration and the mapped write on a match.
+    ///
+    /// **The ownership contract** (the mutation invariant): bump
+    /// this EXACTLY when any instance input changes — a re-packed
+    /// crowd, a rebuilt rain pool, a retinted vehicle — and never
+    /// reuse a value after its population changed. The generation
+    /// space belongs to THIS population source; T05 (strict audit
+    /// IV) added the renderer-side identity records checked beside
+    /// the generation ([`crate::submission::PopulationGenerations`]),
+    /// so a SECOND source interleaving at a colliding generation is
+    /// re-admitted by the renderer itself (no caller-side global
+    /// identity convention to follow) — but a source that mutates
+    /// its own population in place without bumping remains the
+    /// protocol's one real hazard, made loud by
+    /// [`crate::proxy_instances::verify_population_generation`] in
+    /// debug/test builds. The indirect command block rides THIS
+    /// generation (its bytes are a pure function of the per-kind
+    /// counts, which the renderer now records beside the stamp).
+    pub instance_generation: u64,
+    /// P5 §3.3: the POSE population's generation — the same
+    /// caller-owned claim for `npc_poses` (the garage's split: the
+    /// static placement never bumps the instance half, the advancing
+    /// walk cycle bumps this one every evaluated frame). **0 =
+    /// always-dirty.** Bump exactly when the evaluated blocks change
+    /// (a pose advance, a stander/walker transition); the
+    /// composition-side dedup (the shared rest block) changes the
+    /// BLOCK LIST and therefore bumps this generation once at the
+    /// adopting population's next change.
+    pub pose_generation: u64,
 }
 
 /// How proxy instances are submitted (the 6-E equivalence gate's
@@ -152,7 +196,11 @@ pub struct FrameResult {
 }
 
 /// Successful Vulkan allocation calls since renderer construction and the
-/// resident byte size of the texture allocations (including staging tails).
+/// resident byte size of the texture allocations. Since P5 R3 (A20) the
+/// texture allocations are IMAGE-ONLY on every pooled device (the staging
+/// tails retired); the combined-allocation form survives only on the
+/// pool-unavailable fallback, where the tail bytes remain in the totals and
+/// are attributed by `texture_staging_tail_bytes`.
 /// The additional fields count only the Era-1 target builders' Vulkan
 /// objects (image, memory, view, framebuffer — post chain, wet chain,
 /// shadow chain). Texture/corner/overlay allocations stay outside this
@@ -182,6 +230,103 @@ pub struct AllocationStats {
     pub target_framebuffer_frees: u64,
     /// Monotonic destruction count of Era-1 target builder memory allocations.
     pub target_memory_frees: u64,
+    /// P5 R0 (§9.4, the attach/upload census): monotonic count of
+    /// staging submissions — since P5 R3 (A20), one per POOLED batch
+    /// (the census's submits-per-batch row: a whole build's uploads
+    /// ride one submission) plus the retained per-object helper's
+    /// one-shot submits on pool-unavailable devices. The helper's
+    /// own whole lifetime (fresh pool, command buffer, fence, ONE
+    /// queue submit, ONE blocking `wait_for_fences`, destruction)
+    /// survives only on that fallback arm; the pooled batch is one
+    /// submit + one fence from the SHARED pool. Read-only surface:
+    /// recorded at the submit sites, never changed by any
+    /// frame-path code.
+    pub upload_submits: u64,
+    /// P5 R0 (§9.4): accumulated wall-clock nanoseconds blocked
+    /// inside the staging submissions' fence waits — the
+    /// "blocking-wait total" row. Attach-time only (the frame path's
+    /// fence waits are outside this counter). Since P5 R3 the wait
+    /// lands where the DEFERRED arm drains it (the attach's
+    /// batch-end drain) or at the inline flush — the CPU/GPU overlap
+    /// the deferral recovers is exactly this quantity.
+    pub upload_blocking_wait_ns: u64,
+    /// P5 R0 (§9.4): monotonic count of device-local buffer uploads
+    /// staged through a throwaway HOST_VISIBLE pair
+    /// (`create_device_local_buffer_with_data`) — each call creates
+    /// AND destroys one staging buffer plus one staging memory. The
+    /// "staging object counts" row's buffer half. Since P5 R3 this
+    /// reads ZERO on every pooled device (the shared pool replaces
+    /// the pairs); the counter survives as the pool-unavailable
+    /// fallback's census (and the before/after row's evidence).
+    pub staged_buffer_uploads: u64,
+    /// P5 R0 (§9.4): the PERMANENT per-texture staging tails — for
+    /// every uploaded texture, the bytes of its single
+    /// device-local allocation beyond the image's own memory
+    /// requirement (the staging buffer's bytes plus the alignment
+    /// padding between the image and staging regions), resident for
+    /// the texture's whole lifetime. Since P5 R3 this reads ZERO on
+    /// every pooled device (the tails are RETIRED — each texture's
+    /// allocation is the image alone; the counter survives as the
+    /// pool-unavailable fallback's census). `texture_bytes` above
+    /// INCLUDES these same bytes in its per-texture totals on the
+    /// fallback arm, so this field is the attribution slice, not an
+    /// additional sum.
+    pub texture_staging_tail_bytes: u64,
+    /// P5 R3 (A20, §4.5 — the attach census's AFTER row): the
+    /// staging pool's current backing capacity in bytes — ONE
+    /// shared, persistently mapped, power-of-two-grown backing for
+    /// every upload (0 before the first batch; the pool's existence
+    /// proof: "objects → 1 pool"). Grows only at a batch that does
+    /// not fit (see `staging_pool_growth_events`).
+    pub staging_pool_bytes: u64,
+    /// P5 R3: monotonic count of staging-pool GROWTH events — every
+    /// backing re-creation at a larger size (the demand's power-of-
+    /// two quantum, floored at 64 KiB, capped at 64 MiB; the old
+    /// backing retired only after the pool's own in-flight fences
+    /// drain). Attach-time only; the frame path never grows it.
+    pub staging_pool_growth_events: u64,
+    /// P5 R3: the bytes currently BOUND by the pool's readiness
+    /// tracking — every region staged or submitted past the retired
+    /// watermark (the in-flight batches plus any open batch's
+    /// staged bytes). Zero exactly when every region has been
+    /// retired on its OWN fence's signal; a never-signaling fence
+    /// keeps this nonzero forever (the in-flight safety battery's
+    /// observable).
+    pub staging_bound_region_bytes: u64,
+    /// CA-01 (the attach-atomicity census): monotonic creation count
+    /// of the corner pipeline group's Vulkan objects (the lit,
+    /// proxy, and rain pipelines plus the lit and proxy layouts —
+    /// the five handles the group stages before publishing into the
+    /// pipeline state). The paired frees counter below counts the
+    /// group's scoped-owner releases; a FAILED attach that rolled
+    /// back leaves the pair equal (created then released), which is
+    /// the no-leak proof the attach battery asserts per injected
+    /// fault site.
+    pub corner_pipeline_objects: u64,
+    /// CA-01: monotonic destruction count of those same corner
+    /// pipeline group objects through the group's scoped owner (a
+    /// failed or replaced build's partial release). Objects that
+    /// COMMIT into the live pipeline state are freed later by the
+    /// state's own `destroy` — outside this counter — so the pair
+    /// reads equal exactly when every staged object was released.
+    pub corner_pipeline_object_frees: u64,
+    /// CA-11 (the growth-handle-loss census): monotonic count of
+    /// arena-carve replacements STAGED through the scoped mapped-
+    /// buffer owner (the region, instance, and pose growth paths'
+    /// new buffer+memory pair, created before the old carve dies).
+    /// The paired frees counter below counts the owner's releases; a
+    /// growth whose fallible idle wait failed leaves the pair equal
+    /// (staged then released — the new objects cleaned up, the old
+    /// bindings intact), which is the no-leak proof the growth
+    /// battery asserts per injected fault site.
+    pub arena_replacements: u64,
+    /// CA-11: monotonic destruction count of those same staged
+    /// replacement pairs through the scoped owner's Drop. A
+    /// replacement that COMMIT (retiring the old carve) is freed
+    /// later by the owning state's destroy — outside this counter —
+    /// so the pair reads equal exactly when every staged replacement
+    /// was released.
+    pub arena_replacement_frees: u64,
 }
 
 /// Long-lived renderer statistics (Stage 2 authorization, item 4).
@@ -196,6 +341,12 @@ pub struct RenderStats {
     pub api_version: String,
     pub present_mode: String,
     pub supported_present_modes: Vec<String>,
+    /// R3 (review-audit): the NEGOTIATED composite-alpha mode's name
+    /// (the first supported entry of the opaque-window policy's
+    /// preference order — observable surface facts as strings, the
+    /// `present_mode` discipline; the output-alpha obligation it
+    /// imposes rides the negotiated choice on the swapchain state).
+    pub composite_alpha: String,
     pub surface_format: String,
     pub extent: (u32, u32),
     pub swapchain_images: u32,
@@ -232,6 +383,34 @@ pub struct RenderStats {
     pub overlay_truncated_vertices: u64,
     pub overlay_supplied_peak_vertices: u32,
     pub overlay_capacity_vertices: u32,
+    /// P5 §1.3 (A11/R1): the instance carve's current per-slot
+    /// capacity, instances (the max over frames — the carve only
+    /// grows; 0 until the first populated frame, the region
+    /// discipline). Landing P4 §3.6's named-but-unlanded
+    /// observability: the budget and its use are reported, not a
+    /// hidden global.
+    pub instance_capacity: u32,
+    /// P5 §1.3: the peak total population supplied in one frame
+    /// (npc + vehicle + rain — the demand the carve sized against).
+    pub instance_peak_used: u32,
+    /// P5 §1.3: the pose carve's current per-slot capacity, blocks
+    /// (0 until the first populated frame).
+    pub pose_capacity: u32,
+    /// P5 §1.3: the peak pose blocks supplied in one frame.
+    pub pose_peak_used: u32,
+    /// P5 §1.6: monotonic count of arena GROWTH events — carve
+    /// re-creations at a larger size (the initial demand-sized carve
+    /// is not an event; each event stalled its frame once under
+    /// `device_wait_idle`, bounded by the pow2 quantum to at most
+    /// `log2(cap / 64)` per session and carves never shrink).
+    pub arena_growth_events: u64,
+    /// P5 §3.3 (A18/R2): monotonic count of population mapped-region
+    /// writes the dirty-generation protocol SKIPPED — instance,
+    /// pose, and indirect blocks whose per-slot stamp already
+    /// recorded the submission's generation (the between-tick and
+    /// static-placement frames' whole saving, made observable). Zero
+    /// for every un-opted (generation-0) caller.
+    pub population_writes_skipped: u64,
     gpu_timing: TimingSamples,
     /// The negotiated depth format (corrective finding 4, F):
     /// the renderer's chosen depth format, reported so tests can
@@ -274,6 +453,29 @@ pub struct Renderer {
     frames: FrameState,
     config: RenderConfig,
     stats: RenderStats,
+    /// The attached scene's CPU-side facts (P4 S2, completed at S6):
+    /// the handle — the material-count bound the population
+    /// validation reads. `None` until [`Self::attach_scene`]; the
+    /// former `Corner` construction preference (the S2 migration's
+    /// auto-attach adapter) is DELETED, so every consumer — the
+    /// corner demo included — attaches its own
+    /// [`SceneDescription`] through the public API. The description
+    /// itself is consumed at attach (the GPU half lives in the
+    /// context's scene resources; the shadow cascade's bounds travel
+    /// per frame in the submission's [`crate::SceneFrame`], the
+    /// authored value the caller holds with the description).
+    scene: Option<AttachedScene>,
+    /// R10 / G4's F-3: the attach transaction's GENERATION LEDGER —
+    /// the landed [`crate::SceneLedger`], wired. Every attach (the
+    /// first and every replacement) begins a generation
+    /// (`begin_replacement`), publishes it only after the drain
+    /// proved the uploads and bindings ready, and RETIRES the
+    /// previous generation on its LAST submission fence (the frame
+    /// slots the retiring scene's stamps name — see
+    /// `FrameState::scene_stamps`); a failed upload ABANDONS its
+    /// generation (the number burns, the live generation never
+    /// displaced — the T03 quarantine's shape, unified).
+    scene_ledger: crate::SceneLedger,
     overlay_enabled: bool,
     overlay_color: [f32; 4],
     /// The F-05 retained overlay-vertex buffer: rebuilt in place every
@@ -293,45 +495,63 @@ pub struct Renderer {
     /// the pose blocks — repacked in place every populated frame,
     /// its capacity from the first frames reused forever).
     pose_bytes: Vec<u8>,
+    /// P5 §3.3 (A18/R2): the retained repack buffers' generation
+    /// records — which generation's bytes `instance_bytes` and
+    /// `pose_bytes` each hold (0 = unknown: the initial state, and
+    /// what every generation-0 submission resets to, so an opted-in
+    /// generation can never reuse against a buffer holding some
+    /// other population's bytes). The CPU half of the
+    /// dirty-generation protocol; the per-frame-slot write half
+    /// lives in the frame state's stamps.
+    population_generations: PopulationGenerations,
+    /// R7 — the renderer-owned population store: the retained
+    /// immutable snapshots behind
+    /// [`Self::retain_population`]/[`Self::update_population`]/
+    /// [`Self::release_population`] (generational handles, bounded
+    /// live occupancy, the globally-unique revision counter, and
+    /// each snapshot's dirty-span log). The snapshot submission
+    /// path reads it per frame (a handle resolution and the packed
+    /// halves' borrow — no validation, no digest, no repack on a
+    /// stable population).
+    population_store: crate::population_snapshot::PopulationStore,
     proxy_draw_mode: ProxyDrawMode,
-    /// The Era-1 sky layer's sticky setting (the set_overlay_enabled
-    /// precedent): `Some` makes every subsequent corner-family frame
-    /// draw the sky pass first; `None` keeps the skyless byte-identical
-    /// path.
-    sky: Option<SkyFrame>,
-    /// The Era-1 post chain's sticky setting (the same precedent):
-    /// `true` makes every subsequent corner-family frame render
-    /// through the HDR chain (the scene pass into the R16G16B16A16
-    /// target, the bloom mips, the composite + tonemap into the
-    /// swapchain); `false` keeps the postless byte-identical path.
-    /// The region path (`render_layers`) stays postless regardless —
-    /// the chain is a corner-family feature (the brief's reference
-    /// scene), documented like the sky's scope.
-    post: bool,
-    /// The Era-1 wet-ground reflection's sticky setting: `true`
-    /// makes every subsequent corner-family frame render the
-    /// mirrored scene into an offscreen target and re-draw the
-    /// ground Schlick-blended over it (planar.rs's matrix and
-    /// blend); `false` keeps the dry byte-identical path. Carries
-    /// the post state implicitly (the reflection pass rides its
-    /// HDR render pass object) — the post CHAIN itself stays
-    /// optional.
-    wet: bool,
-    /// The rain-ripple field's packed uniform (Era-2 package C
-    /// recursive item 1): a fixed-size Copy, written by
-    /// `set_ripple_field` and copied into every wet frame's
-    /// `WetCamera` — zero per-frame allocation (the sticky-setting
-    /// precedent's frame-data lane).
-    ripple: vulkan::reflection_draw::RippleUniformData,
     /// The TEST-ONLY ripple debug mode (finding 15b's separation
-    /// fixtures — see [`RippleDebugMode`]). Sticky like every other
-    /// presentation setting; `Off` by default and in every
+    /// fixtures — see [`RippleDebugMode`]). The one retained
+    /// renderer-level policy the submission adapter still reads per
+    /// frame (with the proxy mode); `Off` by default and in every
     /// production frame.
     ripple_debug: RippleDebugMode,
+    /// CA-12 (F12): the three arena budgets VALIDATED at
+    /// construction — the shared representable capacity (`u32`, the
+    /// pose arena device-checked against the binding-5 storage
+    /// range/alignment). The ONE trio every later boundary reads:
+    /// the frame policy's carve caps AND the submission policy's
+    /// repack caps (widened to `usize` only at the public repack
+    /// calls, losslessly), so the CPU typed-refusal boundary and
+    /// the device carve ceiling are the same number by construction.
+    arena_budgets: ArenaBudgets,
+    /// R3 (review-audit, lane `ee/review-g1`): the EXPLICIT
+    /// capture-surface mode — the swapchain's `clipped` flag, live
+    /// through [`Self::set_capture_surface`] and threaded into every
+    /// frame policy so each recreation honors it. Kept OUT of
+    /// `RenderConfig` (four exhaustive engine-slice construction
+    /// literals this crate does not own); the default `Clipped` is
+    /// today's presentation byte-for-byte.
+    capture_surface: crate::CaptureSurfacePreference,
+    /// T06 (strict audit IV, §4.1): the renderer's LIFECYCLE state —
+    /// CA-13's device-loss latch absorbed as the `DeviceLost` state
+    /// (first observation wins, stable operation context, `refusal`
+    /// delegating — the landed behavior preserved exactly) plus the
+    /// NEW terminality: ANY `FrameSlotUnrecoverable` (ordinary
+    /// source included) and the §4.3 stuck-fence class POISON, every
+    /// device-touching entry refusing with the typed reason. See
+    /// [`vulkan::RendererLifecycle`].
+    lifecycle: vulkan::RendererLifecycle,
 }
 
-/// The Era-1 sky layer's frame description (the sticky `set_sky`
-/// setting): the palette and the celestial disc's direction. The
+/// The Era-1 sky layer's frame description (the per-frame
+/// [`crate::SceneFrame`] field the former sticky `set_sky` setting
+/// fed): the palette and the celestial disc's direction. The
 /// renderer derives the pass's remaining input (the inverse
 /// view-projection) per frame from the camera matrix it is already
 /// given — the caller supplies nothing per frame.
@@ -415,11 +635,130 @@ impl RippleDebugMode {
     }
 }
 
+/// The attached scene's retained fact (the renderer's `scene`
+/// field's payload — see its doc): plain `Copy` data distilled from
+/// the consumed [`SceneDescription`] at attach. The handle's
+/// material count is the population validation bound (the S1-era
+/// `lit_scene::materials().len()` read). The shadow cascade's
+/// bounds are NOT retained here: the submission's
+/// [`crate::SceneFrame`] carries them per frame — authored content
+/// the caller holds alongside the description it attached.
+#[derive(Debug, Clone, Copy)]
+struct AttachedScene {
+    handle: SceneHandle,
+}
+
+/// The attach step behind the public API
+/// ([`Renderer::attach_scene`]): validate the description WHOLE,
+/// device-free (a refusal builds nothing and leaves the context
+/// untouched), then upload through the context's scene-resource
+/// machinery (partial-failure-safe — on error the context is
+/// unchanged), then distill the retained facts. The INSTALL the
+/// machinery performs is STAGING: the caller completes the
+/// transaction by building the corner pipeline group and publishes
+/// the handle only on full success, rolling the install back
+/// through [`VulkanContext::release_staged_scene_resources`]
+/// otherwise (CA-01 — see the public method's doc). ONE scene per
+/// context at a time — the REPLACEMENT's caller (the public method)
+/// holds the live scene out for its retirement first, so the
+/// context's one-scene budget serves every attach (the swap's abort
+/// arm restores the held-out scene — the failed upload never
+/// displaces the live generation).
+///
+/// T03 (the transaction) + R10 (the aggregation): the retained facts
+/// travel WITH the build's flushed batches' aggregated tickets — the
+/// identity the transaction tracks until the drain proves EVERY
+/// upload's readiness (`None` on the pool-unavailable fallback arm;
+/// the chunked arm's unresolved tickets join the monolithic arm's
+/// deferred one).
+fn attach_description(
+    ctx: &mut VulkanContext,
+    program: SceneProgram,
+) -> Result<(AttachedScene, Option<vulkan::UploadTicketAggregate>), RendererError> {
+    // R11: the generalized admission — the whole program contract
+    // (the legacy checks the description path ran, PLUS the
+    // indexed-extension contracts when the program carries them).
+    // The distilled form is re-derived idempotently inside the
+    // resource build (the landed double-validation precedent).
+    program.admit()?;
+    let material_count = program.materials.len() as u32;
+    let ticket = ctx.attach_scene_resources(&program)?;
+    Ok((
+        AttachedScene {
+            handle: SceneHandle { material_count },
+        },
+        ticket,
+    ))
+}
+
+/// T03 (strict audit IV, §3.1's contract, the pure half): the
+/// transaction's outcome state machine — what a DRAIN failure at the
+/// commit point becomes. `(a)` is the success arm (no error); a
+/// device loss is `(c)` (the lifecycle latch takes it — every later
+/// device-touching entry refused, the quarantine becomes the
+/// device-loss teardown); EVERYTHING else is `(b)` (the quarantine:
+/// the staged resources retained under their ticket, the budget
+/// freed, the handle never published, retry supported). Pure —
+/// unit-pinned; the transaction runs THIS function over the real
+/// drain error.
+fn classify_attach_drain_failure(error: &RendererError) -> AttachDrainOutcome {
+    if matches!(error, RendererError::DeviceLost { .. }) {
+        AttachDrainOutcome::TerminalLoss
+    } else {
+        AttachDrainOutcome::QuarantineAndRetry
+    }
+}
+
+/// T03 §3.1: the transaction's outcome for a drain failure (see
+/// [`classify_attach_drain_failure`]).
+enum AttachDrainOutcome {
+    /// Outcome (b): quarantine the staged resources under the
+    /// ticket; the budget frees; the handle never publishes; the
+    /// retry is supported.
+    QuarantineAndRetry,
+    /// Outcome (c): the device-loss latch — every later
+    /// device-touching entry refused; the staged resources stay for
+    /// the device-loss teardown (destroys proceed on the
+    /// loss-abandon semantics).
+    TerminalLoss,
+}
+
 impl Renderer {
     pub fn new(window: &SdlWindow, config: RenderConfig) -> Result<Renderer, RendererError> {
         let atlas_text = AtlasText::default();
         let (mut ctx, validation_active, sync_validation) =
             VulkanContext::new(window, atlas_text.atlas(), &config)?;
+        // CA-12 (F12): the shared representable-capacity validation,
+        // at construction, against the LIVE device — the audit's
+        // "validate a shared representable capacity at construction;
+        // include device limits, per-slot sizes and dynamic-offset
+        // alignment": the three configured `usize` budgets narrow
+        // ONCE here (a budget outside the representable `u32`
+        // domain refuses, named — the pre-fix `cap as u32` sites at
+        // the carves silently wrapped it to a different number), and
+        // the pose budget checks the binding-5 storage range and
+        // offset alignment its cap-clamped carve would bind. The
+        // ladder discipline: this is the context's own stage — a
+        // refusal destroys exactly what exists so far.
+        let (max_storage_buffer_range, min_storage_buffer_offset_alignment) =
+            ctx.pose_binding_limits();
+        let arena_budgets = match ArenaBudgets::validate(
+            &config,
+            max_storage_buffer_range,
+            min_storage_buffer_offset_alignment,
+        ) {
+            Ok(budgets) => budgets,
+            Err(error) => {
+                ctx.destroy();
+                return Err(error);
+            }
+        };
+        // P4 S6: the `Corner` construction preference is deleted —
+        // authored scene content reaches the renderer ONLY through
+        // [`Self::attach_scene`] (the demo and every test attach
+        // their own description). Construction builds no scene
+        // resources; the ladder below is the plain
+        // context→format→pipelines→swapchain→frames climb.
         // Cross-stage cleanup (corrective finding G): each constructor
         // cleans up its own partials; this ladder releases completed
         // stages when a later stage fails.
@@ -450,6 +789,10 @@ impl Renderer {
             &ctx,
             (width, height),
             config.present_mode,
+            // R3: the construction-time capture-surface mode — the
+            // `Clipped` default (today's behavior, byte-identical);
+            // `set_capture_surface` changes it live.
+            crate::CaptureSurfacePreference::default(),
             format,
             color_space,
             pipes.render_pass,
@@ -482,6 +825,8 @@ impl Renderer {
                 .iter()
                 .map(|mode| present_mode_str(*mode).to_string())
                 .collect(),
+            composite_alpha: crate::config::composite_alpha_str(swapchain.composite_alpha.mode)
+                .to_string(),
             surface_format: format!("{:?}", swapchain.format),
             extent: (swapchain.extent.width, swapchain.extent.height),
             swapchain_images: swapchain.image_count,
@@ -499,6 +844,12 @@ impl Renderer {
             overlay_truncated_vertices: 0,
             overlay_supplied_peak_vertices: 0,
             overlay_capacity_vertices: 0,
+            instance_capacity: 0,
+            instance_peak_used: 0,
+            pose_capacity: 0,
+            pose_peak_used: 0,
+            arena_growth_events: 0,
+            population_writes_skipped: 0,
             gpu_timing: TimingSamples::default(),
             depth_format: format!("{:?}", depth_format),
         };
@@ -509,18 +860,24 @@ impl Renderer {
             frames,
             config,
             stats,
+            scene: None,
+            scene_ledger: crate::SceneLedger::new(),
             overlay_enabled: true,
             overlay_color: [0.72, 1.0, 0.78, 0.85],
             overlay_vertices: Vec::new(),
             atlas_text,
             instance_bytes: Vec::new(),
             pose_bytes: Vec::new(),
+            population_generations: PopulationGenerations::default(),
+            population_store: crate::population_snapshot::PopulationStore::new(),
             proxy_draw_mode: ProxyDrawMode::default(),
-            sky: None,
-            post: false,
-            wet: false,
-            ripple: vulkan::reflection_draw::RippleUniformData::empty(),
             ripple_debug: RippleDebugMode::Off,
+            arena_budgets,
+            // R3: the capture-surface mode's construction default —
+            // `Clipped`, today's presentation byte-for-byte; the
+            // explicit opt-in is `set_capture_surface`.
+            capture_surface: crate::CaptureSurfacePreference::default(),
+            lifecycle: vulkan::RendererLifecycle::new(),
         })
     }
 
@@ -568,6 +925,13 @@ impl Renderer {
         debug_text: Option<&str>,
         window_size: (u32, u32),
     ) -> Result<FrameResult, RendererError> {
+        // CA-13 (F13/A14): the device-loss entry gate — a latched
+        // loss refuses without touching the dead device
+        // (`render_frame` delegates here, so this gate covers both
+        // entries).
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
         // The F-05 overlay-vertex reuse (the audit's measured
         // candidate): the glyph vertices are rebuilt into the
         // renderer's own retained buffer — the capacity from the
@@ -587,409 +951,611 @@ impl Renderer {
         } else {
             self.overlay_vertices.clear();
         }
-        let outcome = vulkan::render_frame(
-            &mut self.ctx,
-            &mut self.swapchain,
-            &mut self.pipes,
-            &mut self.frames,
+        // The frame flow — the layers-only input set as ONE bundle
+        // (A04, design §3.4): the same fifteen positional parameters
+        // this call once threaded, with every scene-half input off
+        // (the sky layer is a scene-backed-family feature — the
+        // submission's `scene.sky` field; the general region path
+        // stays skyless. The post chain likewise (the region path
+        // stays postless — the layers-only shape's documented
+        // scope), and the wet reflection with it).
+        let frame = InternalFrame::new(FrameInputs {
             window_size,
-            self.config.present_mode,
-            self.config.replace_pipelines,
-            self.config.demo_scene,
-            view_proj,
-            world,
+            view_proj: *view_proj,
+            region_vertices: world,
             foreground,
             hud,
+            debug_overlay: &self.overlay_vertices,
+            corner_params: None,
+            proxy: None,
+            shadowed: None,
+            sky: None,
+            post: false,
+            wet: None,
+            population_repacked: Default::default(),
+        });
+        let policy = self.frame_policy();
+        let outcome = match vulkan::render_frame(
+            &mut self.ctx,
+            &mut self.swapchain,
+            &mut self.pipes,
+            &mut self.frames,
+            policy,
+            &frame,
+        ) {
+            Ok(outcome) => outcome,
+            // CA-13 (F13/A14) + T06: the error passes the lifecycle
+            // on its way out — a device loss latches for every later
+            // entry, and a terminal slot failure or a §4.3 stuck
+            // fence POISONS it (every later device-touching entry
+            // refused with the typed reason).
+            Err(error) => {
+                self.lifecycle.note_recreate(self.frames.needs_recreate);
+                self.lifecycle.observe(&error);
+                return Err(error);
+            }
+        };
+        // T06 §4.1: the deferred-recreation intent mirrored into the
+        // lifecycle (internal-only, NOT an error state — the next
+        // proceeding frame's recreation block consumes it).
+        self.lifecycle.note_recreate(self.frames.needs_recreate);
+        Ok(self.finish_frame(outcome))
+    }
+
+    /// Attaches one scene's authored content (P4 S2 — the design's
+    /// §3.2 attach-time surface): the mesh, the material table,
+    /// the albedo set, the shadow bounds, and the wet ground's
+    /// roles, all as caller data. The description is validated
+    /// WHOLE before anything is built (a refusal — an incoherent
+    /// mesh/table/roles shape, or a material count outside the
+    /// pass families' compiled shape — builds nothing and leaves
+    /// the renderer exactly as it was), then uploaded once through
+    /// the scene-resource machinery, and the returned
+    /// [`SceneHandle`] is the proof the content is live: every
+    /// scene-backed frame ([`Self::submit_frame`]'s `scene` half)
+    /// draws it.
+    ///
+    /// ALL-OR-NOTHING (CA-01, the attach-atomicity contract): the
+    /// resource upload and the dependent corner-pipeline group are
+    /// one STAGED transaction — a failure at ANY creation step
+    /// rolls the whole attach back (the staged resources released,
+    /// no partial pipeline group, no handle published), so the
+    /// renderer is exactly as it was and a RETRY of the same
+    /// description is as clean as a first attach.
+    ///
+    /// ONE LIVE scene at a time, REPLACEABLE in the swappable shape
+    /// (R10 / G4's F-3, since this lane): the landed
+    /// [`crate::SceneLedger`] drives every attach — a first attach
+    /// publishes generation 1 after the drain proved its uploads and
+    /// bindings ready, and a LATER attach on a renderer whose
+    /// scene-binding pass families have not been built (no
+    /// scene-backed frame drew yet — the attach-only shape) is a
+    /// REPLACEMENT: the old generation retires on its LAST submission
+    /// fence (the frame slots that drew it), its corner pipeline
+    /// group and resources releasing only then, and the failed
+    /// replacement never displaces the live generation (the retry
+    /// mints a fresh generation — the T03 quarantine's shape). A
+    /// renderer with any scene-binding family live (the shadow,
+    /// skinned, shadowed-populated, reflection, or post families)
+    /// keeps the typed refusal naming them — those families bind the
+    /// attached mesh/material buffers and need the dynamic-count
+    /// rebuild to swap; construct a fresh renderer for that content
+    /// today. Since S6 this is the ONLY way authored scene content
+    /// reaches the renderer (the `Corner` construction preference
+    /// and its migration shim are deleted); the corner demo and
+    /// every corner gate attach their own description through this
+    /// call, and the second scene (engine-slice's garage) proves the
+    /// fresh-renderer boundary.
+    ///
+    /// R11: the COMPATIBILITY entry — the legacy description cannot
+    /// express an index stream or spatial groups, so this call
+    /// lifts it into the generalized program
+    /// ([`SceneDescription::into_program`], the additive default:
+    /// no indices, no groups) and runs the ONE attach transaction
+    /// every authoring tier shares. Indexed/culled scenes attach
+    /// through [`Self::attach_program`].
+    pub fn attach_scene(&mut self, scene: SceneDescription) -> Result<SceneHandle, RendererError> {
+        self.attach_program(scene.into_program())
+    }
+
+    /// R11 (the rendering audit's "a large authored world cannot use
+    /// the renderer's existing demo-only indexed draw through this
+    /// scene interface"): the GENERALIZED attach entry — the
+    /// authored program with the OPTIONAL indexed-geometry extension
+    /// (the 16/32-bit index stream, the index draw table, the
+    /// primitives' local bounds, and the spatial groups the
+    /// conservative CPU culling consumes; `indexed: None` is exactly
+    /// the legacy shape). The SAME transaction as
+    /// [`Self::attach_scene`]: the quarantine reconciliation, the
+    /// replacement gate, the ledger generation, the staged resource
+    /// build, the drain-before-publish ordering, and the retirement
+    /// — one attach path, two authoring tiers.
+    pub fn attach_program(&mut self, program: SceneProgram) -> Result<SceneHandle, RendererError> {
+        // CA-13 (F13/A14) + T06: the lifecycle entry gate — attach is
+        // a device-touching entry (uploads, pipeline creation); a
+        // latched loss or a poison refuses without touching the
+        // dead device.
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
+        // T03 (the transaction) — STEP 0, THE QUARANTINE
+        // RECONCILIATION: a previous attach's deferred upload may
+        // still be in flight under its ticket. The ticket's
+        // completion is the T16 typed poll: completed → release the
+        // quarantine (the committed corner pipeline group FIRST —
+        // its pipelines were built against the quarantined
+        // resources' descriptor layout, and the fresh attach below
+        // rebuilds it against the fresh layout — then the resources
+        // themselves) and proceed; pending → the attach refuses
+        // typed, retry after the upload completes (outcome (b));
+        // a loss at the poll → outcome (c).
+        match self.ctx.probe_quarantined_scene() {
+            vulkan::QuarantineReconciliation::None => {}
+            vulkan::QuarantineReconciliation::Released => {
+                self.pipes.release_corner_group(&self.ctx);
+                self.ctx.release_quarantined_scene();
+            }
+            vulkan::QuarantineReconciliation::StillInFlight => {
+                return Err(RendererError::Vulkan(
+                    "a previous attach's upload is still in flight (quarantined \
+                     under its ticket — a timeout is not completion); retry \
+                     after it completes"
+                        .into(),
+                ));
+            }
+            vulkan::QuarantineReconciliation::Failed(error) => {
+                self.lifecycle.observe(&error);
+                return Err(error);
+            }
+        }
+        // R10 / G4's F-3 — THE REPLACEMENT GATE: a second attach on a
+        // renderer whose scene is still live is a REPLACEMENT (the
+        // landed [`crate::SceneLedger`]'s contract), not the base's
+        // lifetime refusal — but only in the swappable shape: the
+        // pass families that BIND the live scene's resources (the
+        // shadow, skinned, shadowed-populated, reflection, and post
+        // families) cannot survive the swap without a rebuild against
+        // the new scene (the dynamic-count generalization the
+        // `scene_contract_design.rs` migration plan flags), so a
+        // renderer with ANY of them live keeps the typed refusal,
+        // naming the blockers. The swappable shape — no scene-backed
+        // frame drew yet (the attach-only renderer) — holds the old
+        // scene OUT for its retirement below.
+        let old_scene: Option<(vulkan::corner::CornerResources, crate::SceneGeneration)> =
+            if self.ctx.corner.is_some() {
+                if let Some(families) = self.pipes.scene_binding_families_live(&self.ctx) {
+                    return Err(RendererError::Vulkan(format!(
+                        "a scene is attached and {families} bind its resources — one \
+                         scene per renderer while the scene-binding families live (the \
+                         dynamic-count rebuild is the flagged generalization; construct \
+                         a fresh renderer for different content)"
+                    )));
+                }
+                let old_generation = self
+                    .scene_ledger
+                    .live()
+                    .expect("a live scene carries its ledger generation");
+                Some((
+                    self.ctx
+                        .take_live_scene()
+                        .expect("the corner existed above"),
+                    old_generation,
+                ))
+            } else {
+                None
+            };
+        // The ledger's generation — the FIRST attach and every
+        // replacement alike mint through `begin_replacement` (the
+        // in-flight refusal here is the quarantine's own shape;
+        // every prior attach published or abandoned, so it is
+        // structurally unreachable — the old scene restores on the
+        // defended arm).
+        let generation = match self.scene_ledger.begin_replacement() {
+            Ok(generation) => generation,
+            Err(error) => {
+                if let Some((old, old_generation)) = old_scene {
+                    self.ctx.restore_live_scene(old, old_generation);
+                }
+                return Err(error);
+            }
+        };
+        // CA-01 (attach atomicity): the attach is a STAGED
+        // transaction. The resources install FIRST (the pipeline
+        // group binds their descriptor layout), but until the group
+        // commits they are STAGING — and if the group's assembly
+        // fails, the guard below releases them, leaving the
+        // renderer exactly as it was: no installed resources (the
+        // context's one-scene budget unconsumed), no partial
+        // pipeline group, no published handle — and the RETRY of the
+        // same description is as clean as a first attach. The
+        // replacement's abort arm additionally RESTORES the held-out
+        // old scene (the ledger's abandon: the failed number burns,
+        // the live generation never displaced).
+        let (attached, tickets) = match attach_description(&mut self.ctx, program) {
+            Ok(attached) => attached,
+            Err(error) => {
+                self.abort_replacement(old_scene, generation);
+                self.lifecycle.observe(&error);
+                return Err(error);
+            }
+        };
+        // R10 / F-3 — THE RETIREMENT GATE: wait the OLD generation's
+        // LAST REFERENCING FENCES — the frame slots whose submissions
+        // drew it (the per-slot scene stamps) — BEFORE releasing the
+        // old corner group (its pipelines were bound by exactly those
+        // submissions) and the old resources. The wait is the growth
+        // window's own bounded, classified drain (no device-wide
+        // idle); a stuck fence surfaces typed and takes the T03
+        // quarantine arm below (the new scene's deferred batch may
+        // still be in flight under its ticket).
+        if let Some((_, old_generation)) = &old_scene
+            && let Err(error) = self.wait_scene_reference_fences(*old_generation)
+        {
+            self.lifecycle.observe(&error);
+            match classify_attach_drain_failure(&error) {
+                AttachDrainOutcome::TerminalLoss => {
+                    self.retire_on_terminal_loss(old_scene, generation);
+                    return Err(error);
+                }
+                AttachDrainOutcome::QuarantineAndRetry => {
+                    self.ctx.quarantine_staged_scene(tickets);
+                    self.abort_replacement(old_scene, generation);
+                    return Err(error);
+                }
+            }
+        }
+        // The old group releases NOW (its referencing submissions'
+        // fences signaled above); the new group builds against the
+        // new layout immediately after (the ensure's non-null
+        // heuristic rebuilds because the release nulled the fields —
+        // the T03 reconciliation's own shape).
+        if old_scene.is_some() {
+            self.pipes.release_corner_group(&self.ctx);
+        }
+        // The corner-family pipelines (P4 S6): the scene attaches
+        // AFTER construction, so the lit/proxy/rain objects — which
+        // bind the ATTACHED scene's descriptor layout — are assembled
+        // here (idempotent; the swapchain-recreation path builds them
+        // at pipeline-state creation because the scene predates the
+        // new state there). Before this ensure, a scene attached
+        // after construction left those handles null and the first
+        // scene-backed frame bound a null pipeline — found as an
+        // access violation on the rig GPU, invisible to every
+        // pre-S6 path (the Corner preference attached before
+        // construction; the Omitted path never drew the scene
+        // family).
+        if let Err(error) = self.pipes.ensure_corner_pipelines(&self.ctx) {
+            // The rollback guard: the staged resources die here, the
+            // pipeline state was never written (the group staging),
+            // and the error propagates — the retry re-runs the whole
+            // attach from a clean context. The replacement's abort
+            // arm restores the old scene and REBUILDS its corner
+            // group (the T03 reconciliation's own retry shape).
+            self.ctx.release_staged_scene_resources();
+            // T06 §3.4/§4.2: a loss observed INSIDE the rollback's
+            // disposal (the classified idle/drain record) surfaces to
+            // the lifecycle — the disposal observing.
+            if let Some(disposal) = self.ctx.take_release_idle_failure() {
+                self.lifecycle.observe(&disposal);
+            }
+            if old_scene.is_some() {
+                // The held-out old scene returns live, its group
+                // rebuilt against its OWN (still-live) descriptor
+                // layout — a failure here rides the lifecycle
+                // observe below (the original error rules; the
+                // rebuilt group is the retry's path).
+                if let Err(rebuild) = self.pipes.ensure_corner_pipelines(&self.ctx) {
+                    self.lifecycle.observe(&rebuild);
+                }
+            }
+            self.abort_replacement(old_scene, generation);
+            // CA-13: the pipeline creation is device work — the loss
+            // latches here too.
+            self.lifecycle.observe(&error);
+            return Err(error);
+        }
+        // T03 (the transaction) — STEP 4, THE DRAIN MOVED BEFORE THE
+        // PUBLISH: the scene and its handle become frame-visible
+        // only on PROVEN upload readiness (R10: EVERY chunk's
+        // readiness — the aggregate's unresolved tickets drain with
+        // the pool). The pre-fix order published first and drained
+        // later — a drain failure then returned `Err` with the scene
+        // already live and the committed pipeline group un-releasable
+        // (the CA-01 discipline ends at the commit). The deferral's
+        // PERFORMANCE value is preserved: the pipeline-group build
+        // above still overlaps the copies; only the publication moves
+        // behind the drain.
+        if let Err(error) = self.ctx.drain_staging() {
+            // CA-13 + T06: the drain is device work — the loss
+            // latches/poisons on its way out like every other
+            // device-touching step.
+            self.lifecycle.observe(&error);
+            match classify_attach_drain_failure(&error) {
+                // Outcome (c): every later device-touching entry
+                // refused; the staged resources stay installed for
+                // the DEVICE-LOSS TEARDOWN (destroys proceed on the
+                // loss-abandon semantics — the spec's supported path
+                // after ERROR_DEVICE_LOST; the held-out old scene
+                // releases under the same semantics).
+                AttachDrainOutcome::TerminalLoss => {
+                    self.retire_on_terminal_loss(old_scene, generation);
+                    return Err(error);
+                }
+                // Outcome (b): QUARANTINE, do not destroy — the
+                // staged resources move under their tickets (the
+                // in-flight copies may still reference them; a
+                // timeout is not completion), the one-scene budget
+                // frees for the RESTORED old scene (the replacement
+                // never displaced the live generation — the ledger's
+                // abandon), and the handle was never published: the
+                // renderer is exactly as it was, and the RETRY is
+                // supported (the reconciliation above re-drains the
+                // tickets and releases on completion).
+                AttachDrainOutcome::QuarantineAndRetry => {
+                    self.ctx.quarantine_staged_scene(tickets);
+                    self.abort_replacement(old_scene, generation);
+                    return Err(error);
+                }
+            }
+        }
+        // R10 / F-3 — THE PUBLISH: the new generation goes live (the
+        // ledger's single visibility point, after the drain proved
+        // every upload ready); the old generation (if any) RETIRES —
+        // its last referencing fences already signaled above, so the
+        // signal + reap release it NOW (its corner group released,
+        // its resources destroyed — the retirement's end), and the
+        // per-slot scene stamps clear (the new generation's stamps
+        // begin; the old stamps were the retirement's proof,
+        // consumed).
+        self.scene_ledger
+            .publish(generation, true)
+            .expect("the attach's own uploading generation publishes");
+        if let Some((old, old_generation)) = old_scene {
+            self.scene_ledger
+                .signal_last_fence(old_generation)
+                .expect("the retiring generation stays in the ledger");
+            let released = self.scene_ledger.reap();
+            debug_assert_eq!(
+                released,
+                vec![old_generation],
+                "the reaper releases exactly the retired generation"
+            );
+            // SAFETY: every referencing submission's fence signaled
+            // (the wait above) and the pending-capture count is zero
+            // (the device captures reference swapchain images, never
+            // the scene's resources — the ledger's capture arm stays
+            // available for a future capture-rebind consumer).
+            old.destroy(&self.ctx);
+            self.frames.scene_stamps = std::array::from_fn(|_| None);
+        }
+        self.ctx.note_live_scene_generation(generation);
+        // Full success — publish the retained facts and the handle
+        // together (the one place the attach becomes visible to
+        // frames; T03's single visibility point).
+        let handle = attached.handle;
+        self.scene = Some(attached);
+        Ok(handle)
+    }
+
+    /// R10 / F-3: the replacement's ABORT arm — the failed upload (or
+    /// assembly, or drain) never displaces the live generation: the
+    /// held-out old scene restores, and the failed generation's
+    /// number BURNS (the ledger's `abandon_upload`; the retry mints
+    /// fresh, never reuses). The first attach's abort is the same
+    /// call with nothing to restore.
+    fn abort_replacement(
+        &mut self,
+        old_scene: Option<(vulkan::corner::CornerResources, crate::SceneGeneration)>,
+        generation: crate::SceneGeneration,
+    ) {
+        if let Some((old, old_generation)) = old_scene {
+            self.ctx.restore_live_scene(old, old_generation);
+        }
+        // The failed number burns; best-effort by construction (the
+        // generation is Uploading — the only arm the ledger refuses
+        // is a structural double-abandon, defended against).
+        let _ = self.scene_ledger.abandon_upload(generation);
+    }
+
+    /// R10 / F-3: the terminal-loss arm's held-out old scene — the
+    /// device is dead (the lifecycle latch refuses every later entry;
+    /// the teardown destroys on the loss-abandon semantics), so the
+    /// held-out resources release under those same semantics instead
+    /// of leaking in the local, and the failed generation burns.
+    fn retire_on_terminal_loss(
+        &mut self,
+        old_scene: Option<(vulkan::corner::CornerResources, crate::SceneGeneration)>,
+        generation: crate::SceneGeneration,
+    ) {
+        if let Some((old, _)) = old_scene {
+            // SAFETY: the loss-abandon semantics (the spec's supported
+            // teardown path after ERROR_DEVICE_LOST — the same proof
+            // the teardown's own destroys carry).
+            old.destroy(&self.ctx);
+        }
+        let _ = self.scene_ledger.abandon_upload(generation);
+    }
+
+    /// R10 / F-3: waits the RETIRING generation's LAST REFERENCING
+    /// FENCES — the frame slots whose last submitted frame drew that
+    /// generation (the per-slot scene stamps) — through the growth
+    /// window's bounded, classified drain (a stuck fence surfaces as
+    /// the typed stuck-fence refusal; a loss as the typed loss; no
+    /// device-wide idle). A generation no slot stamped (the
+    /// attach-only scene) waits nothing.
+    fn wait_scene_reference_fences(
+        &mut self,
+        generation: crate::SceneGeneration,
+    ) -> Result<(), RendererError> {
+        let slots: Vec<usize> = (0..crate::config::FRAMES_IN_FLIGHT as usize)
+            .filter(|&slot| self.frames.scene_stamps[slot] == Some(generation))
+            .collect();
+        if slots.is_empty() {
+            return Ok(());
+        }
+        let mut window = vulkan::pipelines::GrowthWindow::new(&self.frames.in_flight);
+        window.drain(&self.ctx, &slots)
+    }
+
+    /// The currently attached scene's handle, if any (the
+    /// material-count bound and the attach proof — see
+    /// [`SceneHandle`]).
+    pub fn scene(&self) -> Option<SceneHandle> {
+        self.scene.map(|scene| scene.handle)
+    }
+
+    /// Renders one frame from a typed, scene-independent submission
+    /// (the P4 D1 contract's entry point — since S6 THE production
+    /// entry point for scene-backed frames). The submission is
+    /// validated WHOLE before any frame state is touched — a refusal
+    /// renders nothing and leaves every capture request intact —
+    /// then mapped onto the frame flow's inputs through
+    /// [`crate::submission`]'s adapter, which produces the same
+    /// parameter set the former per-feature entry points constructed
+    /// inline (that equivalence was pinned at the type level by the
+    /// submission module's unit test and on-device by the S1 gate's
+    /// byte-equality; both pins survive the entries' S6 deletion —
+    /// the expectations are hand-built in the tests).
+    ///
+    /// `scene: None` is the [`Self::render_layers`] shape (dynamic
+    /// layers only); `scene: Some(_)` is the scene-backed family's —
+    /// the light, the optional shadows/population, and the per-frame
+    /// sky/post/wet state (the former sticky setters' fields, per
+    /// frame since S3; the stickies themselves are deleted at S6 —
+    /// the submission is the one declaration of the frame's passes).
+    /// The debug overlay builds exactly like `render_layers`'s path
+    /// (the F-05 retained rebuild) whenever `layers.debug_text` is
+    /// set. The proxy submission mode and the TEST-ONLY ripple debug
+    /// lane stay renderer-level settings, read per frame.
+    pub fn submit_frame(
+        &mut self,
+        submission: FrameSubmission<'_>,
+    ) -> Result<FrameResult, RendererError> {
+        // CA-13 (F13/A14): the device-loss entry gate — a latched
+        // loss refuses without touching the dead device (repeated
+        // submissions on a lost device are prevented, not retried).
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
+        // Scene/attach coherence (the design's §3.3 order step 1):
+        // a SceneFrame requires an ATTACHED scene — attach_scene is
+        // the only way to bring one (the Corner preference's
+        // construction adapter is deleted). The layers-only shape
+        // (`scene: None`) needs none. The attached table's length
+        // rides down to the adapter for the population validation
+        // (0 on the layers-only shape — unread there).
+        let material_table = match (&submission.scene, self.scene) {
+            (None, _) => 0,
+            (Some(_), Some(scene)) => scene.handle.material_count,
+            (Some(_), None) => {
+                return Err(RendererError::Vulkan(
+                    "submit_frame with a scene requires an attached scene \
+                     (attach the SceneDescription first)"
+                        .into(),
+                ));
+            }
+        };
+        // The F-05 overlay-vertex rebuild (render_layers' own
+        // discipline, verbatim): the glyph vertices are built into
+        // the retained buffer — the capacity from the first frames is
+        // reused every frame (no per-frame allocation or growth; the
+        // vertex content is identical); no debug text clears it.
+        if self.overlay_enabled {
+            if let Some(text) = submission.layers.debug_text {
+                self.atlas_text.build_overlay_vertices_into(
+                    &mut self.overlay_vertices,
+                    text,
+                    submission.output.window_size,
+                    self.overlay_color,
+                );
+            } else {
+                self.overlay_vertices.clear();
+            }
+        } else {
+            self.overlay_vertices.clear();
+        }
+        // Validate + repack + build the input set (the adapter —
+        // device-free, whole-submission validation before the frame
+        // flow). The frame policy is collected BEFORE the adapter
+        // runs (it reads `self.config` while the adapter's output
+        // holds the repack buffers' borrows — disjoint fields, but
+        // collected once up front either way: it is `Copy`
+        // construction-time config, never state).
+        let policy = SubmissionPolicy {
+            proxy_draw_mode: self.proxy_draw_mode,
+            ripple_debug: self.ripple_debug,
+            // CA-12 (F12): the CONSTRUCTION-VALIDATED budgets — the
+            // same `u32` numbers the device carve clamps against
+            // (widened losslessly to the public repack's `usize`
+            // boundary), so the CPU typed refusal and the carve
+            // ceiling are one number.
+            instance_capacity: self.arena_budgets.instance as usize,
+            pose_capacity: self.arena_budgets.pose as usize,
+        };
+        let frame_policy = self.frame_policy();
+        let inputs = adapt_frame(
+            policy,
+            &submission,
+            material_table,
             &self.overlay_vertices,
-            None,
-            None,
-            None,
-            // The sky layer is a corner-family feature (the sticky
-            // setting's documented scope); the general region path
-            // stays skyless.
-            None,
-            // The post chain likewise (the region path stays
-            // postless — the setting's documented scope), and the
-            // wet reflection with it.
-            false,
-            None,
-        )?;
-        Ok(self.finish_frame(outcome))
-    }
-
-    /// Draws the resident corner mesh with this camera and preset.
-    pub fn render_corner(
-        &mut self,
-        view_proj: &[[f32; 4]; 4],
-        eye: [f32; 3],
-        light: crate::lit_scene::LightParams,
-        size: (u32, u32),
-    ) -> Result<FrameResult, RendererError> {
-        if self.config.demo_scene != crate::DemoScenePreference::Corner {
-            return Err(RendererError::Vulkan(
-                "render_corner requires the Corner scene preference".into(),
-            ));
-        }
-        let params = vulkan::corner::FrameParams::new(*view_proj, eye, light);
-        let sky = self.sky_params(view_proj);
-        let wet = self.wet_camera(view_proj, eye, light);
-        let outcome = vulkan::render_frame(
-            &mut self.ctx,
-            &mut self.swapchain,
-            &mut self.pipes,
-            &mut self.frames,
-            size,
-            self.config.present_mode,
-            self.config.replace_pipelines,
-            self.config.demo_scene,
-            view_proj,
-            &[],
-            None,
-            &[],
-            &[],
-            Some(&params),
-            None,
-            None,
-            sky.as_ref(),
-            self.post,
-            wet.as_ref(),
-        )?;
-        Ok(self.finish_frame(outcome))
-    }
-
-    /// Draws the resident corner mesh PLUS a proxy population, the
-    /// Cycle 6-E path: the instances are repacked into the retained
-    /// buffer (zero per-frame allocation after the first populated
-    /// frames) and submitted per [`ProxyDrawMode`] — one draw call
-    /// per populated kind in the production `Instanced` mode and the
-    /// 6-E2 `Indirect` mode alike (the latter reads the instance
-    /// counts from the GPU-side command block — see
-    /// [`crate::proxy_indirect`]). The
-    /// population is validated BEFORE any frame state is touched: a
-    /// typed refusal (over-capacity total, invalid field, or a
-    /// material index outside the corner table) renders nothing and
-    /// leaves the frame flow untouched.
-    pub fn render_corner_populated(
-        &mut self,
-        view_proj: &[[f32; 4]; 4],
-        eye: [f32; 3],
-        light: crate::lit_scene::LightParams,
-        population: &ProxyPopulation<'_>,
-        size: (u32, u32),
-    ) -> Result<FrameResult, RendererError> {
-        if self.config.demo_scene != crate::DemoScenePreference::Corner {
-            return Err(RendererError::Vulkan(
-                "render_corner_populated requires the Corner scene preference".into(),
-            ));
-        }
-        let material_table = crate::lit_scene::materials().len() as u32;
-        if population.npc_material >= material_table
-            || population.vehicle_material >= material_table
-            || population.rain_material >= material_table
-        {
-            return Err(RendererError::Vulkan(format!(
-                "proxy material index outside the corner material table \
-                 ({} materials, npc {}, vehicle {}, rain {})",
-                material_table,
-                population.npc_material,
-                population.vehicle_material,
-                population.rain_material
-            )));
-        }
-        crate::proxy_instances::repack_populations(
             &mut self.instance_bytes,
-            population.npc,
-            population.vehicle,
-            population.rain,
-        )
-        .map_err(RendererError::ProxyPack)?;
-        // The pose contract, validated BEFORE any frame state is
-        // touched (the capture-refusal discipline): every POPULATED
-        // npc's pose index must select a supplied block, and the
-        // block count is bounded (the repack's own typed refusal
-        // below enforces MAX_POSE_BLOCKS — this check is the
-        // index-vs-count half the repack cannot see).
-        if population
-            .npc
-            .iter()
-            .any(|instance| instance.pose_index as usize >= population.npc_poses.len())
-        {
-            return Err(RendererError::Vulkan(format!(
-                "a npc pose index falls outside the supplied pose blocks \
-                 ({} blocks, highest index {})",
-                population.npc_poses.len(),
-                population
-                    .npc
-                    .iter()
-                    .map(|instance| instance.pose_index)
-                    .max()
-                    .unwrap_or(0)
-            )));
+            &mut self.pose_bytes,
+            &mut self.population_generations,
+            &self.population_store,
+        )?;
+        // T05 (strict audit IV) — THE STAMP INVALIDATION AT
+        // SUBMISSION TIME: the adapter's regeneration report says
+        // the retained population bytes CHANGED this frame (an
+        // identity change, a count change, a bump, or the
+        // always-dirty generation-0 shape). No frame-slot stamp may
+        // keep vouching for bytes that were just regenerated — the
+        // colliding-generation hazard is exactly a second source
+        // re-admitting at the SAME nonzero number some slot's stamp
+        // already records, which the bare-generation gate would
+        // treat as a skip. Invalidating HERE (before the frame flow,
+        // where a deferred or failed frame never reaches the upload
+        // site) means the new source's next submission re-admits
+        // through the CPU gate and rewrites every slot once — the
+        // safe direction; a stable between-tick frame reports no
+        // regeneration and keeps its skips (the R2 win, and a bump
+        // already rewrote every slot once under the bare rule, so
+        // single-source write counts do not move).
+        if inputs.population_repacked.instance {
+            self.frames.population_stamps.clear_instance();
         }
-        crate::animation::repack_poses(&mut self.pose_bytes, population.npc_poses)
-            .map_err(RendererError::PosePack)?;
-        let params = vulkan::corner::FrameParams::new(*view_proj, eye, light);
-        let upload = vulkan::proxy_draw::ProxyFrameUpload {
-            bytes: &self.instance_bytes,
-            pose_bytes: &self.pose_bytes,
-            npc_count: population.npc.len() as u32,
-            vehicle_count: population.vehicle.len() as u32,
-            rain_count: population.rain.len() as u32,
-            npc_material: population.npc_material,
-            vehicle_material: population.vehicle_material,
-            rain_material: population.rain_material,
-            mode: self.proxy_draw_mode,
-        };
-        let sky = self.sky_params(view_proj);
-        let wet = self.wet_camera(view_proj, eye, light);
-        let outcome = vulkan::render_frame(
+        if inputs.population_repacked.pose {
+            self.frames.population_stamps.clear_pose();
+        }
+        // The frame flow — the validated input set as ONE bundle
+        // (A04, design §3.4): the same parameter set the former
+        // entries handed `vulkan::render_frame` through fifteen
+        // positional parameters, with the frame plan derived once
+        // at the bundle's construction.
+        let frame = InternalFrame::new(inputs);
+        let outcome = match vulkan::render_frame(
             &mut self.ctx,
             &mut self.swapchain,
             &mut self.pipes,
             &mut self.frames,
-            size,
-            self.config.present_mode,
-            self.config.replace_pipelines,
-            self.config.demo_scene,
-            view_proj,
-            &[],
-            None,
-            &[],
-            &[],
-            Some(&params),
-            Some(&upload),
-            None,
-            sky.as_ref(),
-            self.post,
-            wet.as_ref(),
-        )?;
-        Ok(self.finish_frame(outcome))
-    }
-
-    /// Draws the corner scene with DIRECTIONAL SHADOWS (Cycle 6-F):
-    /// one cascade computed from the light direction and the scene's
-    /// world AABB (the deterministic core's `cascade_for`), rendered
-    /// through the depth-only pass, then the main pass with the
-    /// shadowed lit pipeline sampling the map (Era-1 PCF soft
-    /// shadows — the 3×3 `shadow_filter` tap table over the validated
-    /// map, the compare-time analytical bias shared verbatim with the
-    /// CPU oracle). The unshadowed `render_corner`
-    /// path is untouched — pixel-identical to the pre-6-F renderer.
-    /// The bias parameters are CALLER policy (documented per caller;
-    /// the shader and the CPU oracle share the same expression).
-    pub fn render_corner_shadowed(
-        &mut self,
-        view_proj: &[[f32; 4]; 4],
-        eye: [f32; 3],
-        light: crate::lit_scene::LightParams,
-        bias: crate::shadows::ShadowBias,
-        size: (u32, u32),
-    ) -> Result<FrameResult, RendererError> {
-        if self.config.demo_scene != crate::DemoScenePreference::Corner {
-            return Err(RendererError::Vulkan(
-                "render_corner_shadowed requires the Corner scene preference".into(),
-            ));
-        }
-        let boxes = crate::lit_scene::intersection_boxes();
-        let (min, max) = crate::shadows::scene_bounds(boxes);
-        let cascade = crate::shadows::cascade_for(light.dir_toward_light, min, max);
-        let [r, g, b] = light.ambient;
-        let params = vulkan::shadow_draw::ShadowFrameParams {
-            view_proj: *view_proj,
-            light_dir: [
-                light.dir_toward_light[0],
-                light.dir_toward_light[1],
-                light.dir_toward_light[2],
-                eye[0],
-            ],
-            light_color: [
-                light.light_color[0],
-                light.light_color[1],
-                light.light_color[2],
-                eye[1],
-            ],
-            ambient: [r, g, b, eye[2]],
-            light_view_proj: cascade.matrix,
-            shadow_control: [
-                crate::shadows::SHADOW_MAP_EXTENT as f32,
-                bias.constant,
-                bias.slope_scale,
-                0.0,
-            ],
+            frame_policy,
+            &frame,
+        ) {
+            Ok(outcome) => outcome,
+            // CA-13 (F13/A14) + T06: the error passes the lifecycle
+            // on its way out — a device loss latches for every later
+            // entry, and a terminal slot failure or a §4.3 stuck
+            // fence POISONS it (every later device-touching entry
+            // refused with the typed reason).
+            Err(error) => {
+                self.lifecycle.note_recreate(self.frames.needs_recreate);
+                self.lifecycle.observe(&error);
+                return Err(error);
+            }
         };
-        let sky = self.sky_params(view_proj);
-        let wet = self.wet_camera(view_proj, eye, light);
-        // The ground re-draw (finding 5) needs the current camera in the
-        // corner buffer regardless of the lighting branch. Build the
-        // ordinary FrameParams and pass it in corner_params.
-        let corner_params = vulkan::corner::FrameParams::new(*view_proj, eye, light);
-        let outcome = vulkan::render_frame(
-            &mut self.ctx,
-            &mut self.swapchain,
-            &mut self.pipes,
-            &mut self.frames,
-            size,
-            self.config.present_mode,
-            self.config.replace_pipelines,
-            self.config.demo_scene,
-            view_proj,
-            &[],
-            None,
-            &[],
-            &[],
-            Some(&corner_params),
-            None,
-            Some(&params),
-            sky.as_ref(),
-            self.post,
-            wet.as_ref(),
-        )?;
-        Ok(self.finish_frame(outcome))
-    }
-
-    /// Draws the corner scene with DIRECTIONAL SHADOWS PLUS a proxy
-    /// population (Era-2 stage 4b — the --populated --shadows
-    /// together path): the proxy instances CAST their shadows
-    /// through the shadowed depth pass AND receive shadows through
-    /// the shadowed lit pipeline, all through the same one-cascade
-    /// cascade (the deterministic core's `cascade_for`). THE RAIN
-    /// KIND EXCLUDED FROM THE CAST: translucent streaks have no
-    /// silhouette, so the shadow depth pass submits only the npc and
-    /// vehicle kinds — rain rides the LIT pass alone (the unlit
-    /// blended particle pipeline receives no shadows by
-    /// construction). The safe layer's repacked instance and pose
-    /// blocks are uploaded after the slot's fence wait, before the
-    /// command recording begins — the proxy_instances and animation
-    /// patterns. The proxy
-    /// population is validated BEFORE any frame state is touched: a
-    /// typed refusal (over-capacity total, invalid field, or a
-    /// material index outside the corner table) renders nothing and
-    /// leaves the frame flow untouched.
-    pub fn render_corner_populated_shadowed(
-        &mut self,
-        view_proj: &[[f32; 4]; 4],
-        eye: [f32; 3],
-        light: crate::lit_scene::LightParams,
-        bias: crate::shadows::ShadowBias,
-        population: &ProxyPopulation<'_>,
-        size: (u32, u32),
-    ) -> Result<FrameResult, RendererError> {
-        if self.config.demo_scene != crate::DemoScenePreference::Corner {
-            return Err(RendererError::Vulkan(
-                "render_corner_populated_shadowed requires the Corner scene preference".into(),
-            ));
-        }
-        let material_table = crate::lit_scene::materials().len() as u32;
-        if population.npc_material >= material_table
-            || population.vehicle_material >= material_table
-            || population.rain_material >= material_table
-        {
-            return Err(RendererError::Vulkan(format!(
-                "proxy material index outside the corner material table \
-                 ({} materials, npc {}, vehicle {}, rain {})",
-                material_table,
-                population.npc_material,
-                population.vehicle_material,
-                population.rain_material
-            )));
-        }
-        crate::proxy_instances::repack_populations(
-            &mut self.instance_bytes,
-            population.npc,
-            population.vehicle,
-            population.rain,
-        )
-        .map_err(RendererError::ProxyPack)?;
-        // The pose contract, validated BEFORE any frame state is
-        // touched (the capture-refusal discipline): every POPULATED
-        // npc's pose index must select a supplied block, and the
-        // block count is bounded (the repack's own typed refusal
-        // below enforces MAX_POSE_BLOCKS — this check is the
-        // index-vs-count half the repack cannot see).
-        if population
-            .npc
-            .iter()
-            .any(|instance| instance.pose_index as usize >= population.npc_poses.len())
-        {
-            return Err(RendererError::Vulkan(format!(
-                "a npc pose index falls outside the supplied pose blocks \
-                 ({} blocks, highest index {})",
-                population.npc_poses.len(),
-                population
-                    .npc
-                    .iter()
-                    .map(|instance| instance.pose_index)
-                    .max()
-                    .unwrap_or(0)
-            )));
-        }
-        crate::animation::repack_poses(&mut self.pose_bytes, population.npc_poses)
-            .map_err(RendererError::PosePack)?;
-        let boxes = crate::lit_scene::intersection_boxes();
-        let (min, max) = crate::shadows::scene_bounds(boxes);
-        let cascade = crate::shadows::cascade_for(light.dir_toward_light, min, max);
-        let [r, g, b] = light.ambient;
-        let params = vulkan::shadow_draw::ShadowFrameParams {
-            view_proj: *view_proj,
-            light_dir: [
-                light.dir_toward_light[0],
-                light.dir_toward_light[1],
-                light.dir_toward_light[2],
-                eye[0],
-            ],
-            light_color: [
-                light.light_color[0],
-                light.light_color[1],
-                light.light_color[2],
-                eye[1],
-            ],
-            ambient: [r, g, b, eye[2]],
-            light_view_proj: cascade.matrix,
-            shadow_control: [
-                crate::shadows::SHADOW_MAP_EXTENT as f32,
-                bias.constant,
-                bias.slope_scale,
-                0.0,
-            ],
-        };
-        let sky = self.sky_params(view_proj);
-        let wet = self.wet_camera(view_proj, eye, light);
-        // The ground re-draw (finding 5) needs the current camera in the
-        // corner buffer regardless of the lighting branch. Build the
-        // ordinary FrameParams and pass it in corner_params.
-        let corner_params = vulkan::corner::FrameParams::new(*view_proj, eye, light);
-        let upload = vulkan::proxy_draw::ProxyFrameUpload {
-            bytes: &self.instance_bytes,
-            pose_bytes: &self.pose_bytes,
-            npc_count: population.npc.len() as u32,
-            vehicle_count: population.vehicle.len() as u32,
-            rain_count: population.rain.len() as u32,
-            npc_material: population.npc_material,
-            vehicle_material: population.vehicle_material,
-            rain_material: population.rain_material,
-            mode: self.proxy_draw_mode,
-        };
-        let outcome = vulkan::render_frame(
-            &mut self.ctx,
-            &mut self.swapchain,
-            &mut self.pipes,
-            &mut self.frames,
-            size,
-            self.config.present_mode,
-            self.config.replace_pipelines,
-            self.config.demo_scene,
-            view_proj,
-            &[],
-            None,
-            &[],
-            &[],
-            Some(&corner_params),
-            Some(&upload),
-            Some(&params),
-            sky.as_ref(),
-            self.post,
-            wet.as_ref(),
-        )?;
+        // T06 §4.1: the deferred-recreation intent mirrored into the
+        // lifecycle (internal-only, NOT an error state — the next
+        // proceeding frame's recreation block consumes it).
+        self.lifecycle.note_recreate(self.frames.needs_recreate);
         Ok(self.finish_frame(outcome))
     }
 
@@ -1000,125 +1566,102 @@ impl Renderer {
         self.proxy_draw_mode = mode;
     }
 
+    /// R7 — retains a fully validated immutable copy of `population`
+    /// as a renderer-owned snapshot and returns its GENERATIONAL
+    /// handle (submit it through
+    /// [`FrameSubmission::scene`]'s `population_snapshot` field).
+    /// The counts reject against the renderer's CONFIGURED
+    /// capacities ahead of any packing; every element validates and
+    /// both halves pack ONCE (the borrowed-input path's own repack
+    /// discipline, one implementation); the material indices stay
+    /// per-submit facts (validated against the attached scene's
+    /// table at submission, like the borrowed path — the attached
+    /// table can change). A stable snapshot then submits with ZERO
+    /// per-frame population work (the R7 headline).
+    pub fn retain_population(
+        &mut self,
+        population: &ProxyPopulation<'_>,
+    ) -> Result<crate::population_snapshot::PopulationHandle, RendererError> {
+        self.population_store.retain(
+            population,
+            self.arena_budgets.instance as usize,
+            self.arena_budgets.pose as usize,
+        )
+    }
+
+    /// R7 — the bounded update API: validates the changed elements
+    /// and the affected pose references IMMEDIATELY (the whole batch
+    /// before anything mints — an unsuccessful update establishes
+    /// nothing), applies, mints ONE content revision, and records
+    /// the dirty spans (lagging frame slots receive exactly those
+    /// bytes; layout changes and dense edits take the full-copy
+    /// fallback). See
+    /// [`crate::population_snapshot::PopulationUpdate`].
+    pub fn update_population(
+        &mut self,
+        handle: crate::population_snapshot::PopulationHandle,
+        update: crate::population_snapshot::PopulationUpdate<'_>,
+    ) -> Result<crate::population_snapshot::PopulationWork, RendererError> {
+        self.population_store.update(handle, update)
+    }
+
+    /// R7 — drops a retained snapshot (the store slot recycles at a
+    /// NEW generation — the stale handle refuses on every later
+    /// use). In-flight slots holding this snapshot's bytes are
+    /// repaired by the next source's full copy.
+    pub fn release_population(
+        &mut self,
+        handle: crate::population_snapshot::PopulationHandle,
+    ) -> Result<(), RendererError> {
+        self.population_store.release(handle)
+    }
+
     /// The current proxy submission mode.
     pub fn proxy_draw_mode(&self) -> ProxyDrawMode {
         self.proxy_draw_mode
     }
 
-    /// Sets the Era-1 sky layer (the set_overlay_enabled precedent:
-    /// a sticky per-renderer setting). `Some` makes every subsequent
-    /// corner-family frame draw the sky pass FIRST — the fullscreen
-    /// triangle with NO depth interaction, so the scene's own
-    /// fragments are untouched and only the uncovered background
-    /// changes (the skyless path stays byte-identical). `None`
-    /// restores the skyless path (the state is lazily created either
-    /// way — the skyless allocation pins never move).
-    pub fn set_sky(&mut self, sky: Option<SkyFrame>) {
-        self.sky = sky;
-    }
-
-    /// The current sky setting.
-    pub fn sky(&self) -> Option<SkyFrame> {
-        self.sky
-    }
-
-    /// Sets the Era-1 post chain (the set_sky precedent: a sticky
-    /// per-renderer setting). `true` makes every subsequent
-    /// corner-family frame render through the HDR chain — the
-    /// scene pass into the offscreen R16G16B16A16 target, the
-    /// bloom mips, and the composite + ACES tonemap into the
-    /// swapchain (`post.rs`'s equations, the shader chain's
-    /// mirrors). `false` restores the postless path
-    /// (byte-identical to the pre-package renderer; the post
-    /// state, once created, stays allocated — the lazy
-    /// discipline's either-way rule).
-    pub fn set_post(&mut self, post: bool) {
-        self.post = post;
-    }
-
-    /// The current post setting.
-    pub fn post(&self) -> bool {
-        self.post
-    }
-
-    /// Sets the Era-1 wet-ground reflection (the set_sky/set_post
-    /// precedent: a sticky per-renderer setting). `true` makes
-    /// every subsequent corner-family frame render the mirrored
-    /// scene (the corner mesh's building masses, the world-mirror
-    /// construction — planar.rs's `ground_reflection_matrix`, the
-    /// winding flipped) into an offscreen RGBA16F target, then
-    /// re-draw the ground with the reflection sampled at the same
-    /// screen position, Schlick-blended by view angle
-    /// (`planar.rs::reflection_blend`). `false` restores the dry
-    /// path (byte-identical; the state, once created, stays
-    /// allocated). The mirrored scene is the BUILDINGS only — the
-    /// sky and the proxy population are the documented follow-ups
-    /// (a wet populated frame renders the population unreflected,
-    /// honestly labeled).
-    pub fn set_wet(&mut self, wet: bool) {
-        self.wet = wet;
-    }
-
-    /// The current wet setting.
-    pub fn wet(&self) -> bool {
-        self.wet
-    }
-
-    /// Sets the rain-ripple field for subsequent wet frames (None
-    /// clears — the empty uniform; the rainless wet path stays
-    /// byte-identical to Era-1's). The field is PACKED NOW, in fixed
-    /// order: rows[0] = (count, policy speed, policy width,
-    /// RIPPLE_UV_GAIN); rows[1] = (RIPPLE_ROUGHEN_GAIN, the
-    /// [`RippleDebugMode`] lane, 0, 0); rows[2 + i] = (center_x,
-    /// center_z, age, the faded amplitude amplitude * (1.0 - age /
-    /// lifetime) — the fade applied at read time in the pinned
-    /// order, never stored in the core).
-    pub fn set_ripple_field(&mut self, field: Option<&engine_core::ripple::RippleField>) {
-        self.ripple = pack_ripple_field(field, self.ripple_debug);
-    }
-
     /// Sets the TEST-ONLY ripple debug mode for subsequent wet
     /// frames (finding 15b's separation fixtures — see
-    /// [`RippleDebugMode`]). The mode rides the packed uniform's
-    /// rows[1].y spare lane; it NEVER appears in a production frame
-    /// (the default is [`RippleDebugMode::Off`], the shipped path).
-    /// Sticky: applies at the next `set_ripple_field` packing.
+    /// [`RippleDebugMode`]). The mode rides the packed ripple
+    /// uniform's rows[1].y spare lane; it NEVER appears in a
+    /// production frame (the default is [`RippleDebugMode::Off`],
+    /// the shipped path). The one retained renderer-level policy
+    /// the submission adapter reads per frame (with the proxy
+    /// mode): applies at the next wet submission's packing.
     pub fn set_ripple_debug_mode(&mut self, mode: RippleDebugMode) {
         self.ripple_debug = mode;
     }
 
-    /// The wet reflection's camera description (the sticky
-    /// setting's frame data — the true camera the mirrored math
-    /// consumes, plus the packed ripple uniform the ground re-draw
-    /// perturbs with — the sticky `set_ripple_field` state rides the
-    /// per-frame camera description; `vulkan::render_frame`'s flat
-    /// parameter list does NOT change).
-    fn wet_camera(
-        &self,
-        view_proj: &[[f32; 4]; 4],
-        eye: [f32; 3],
-        light: crate::lit_scene::LightParams,
-    ) -> Option<vulkan::reflection_draw::WetCamera> {
-        self.wet.then_some(vulkan::reflection_draw::WetCamera {
-            view_proj: *view_proj,
-            eye,
-            light,
-            ripple: self.ripple,
-        })
+    /// R3 (review-audit): sets the EXPLICIT capture-surface mode —
+    /// the swapchain's `clipped` flag. The default
+    /// [`CaptureSurfacePreference::Clipped`] is today's presentation
+    /// byte-for-byte (the presentation engine MAY discard obscured
+    /// pixels; a capture of a partly occluded window may read
+    /// undefined texels). [`CaptureSurfacePreference::Unclipped`] is
+    /// the deterministic full-frame capture form: the renderer's
+    /// passes are full-frame (it writes every pixel every frame —
+    /// exactly the unclipped contract's obligation on the
+    /// application), so captures read defined texels even while the
+    /// window is partly occluded.
+    ///
+    /// The flag is swapchain-CREATE-time state, so a CHANGE takes
+    /// effect through ONE probe-gated swapchain recreation at the
+    /// next frame's preparation (this latches the recreation intent;
+    /// the frame flow's probe defers while the drawable is
+    /// unavailable, and the recreation itself runs the device-idle
+    /// discipline — never inline here). A no-op when the preference
+    /// is already live.
+    pub fn set_capture_surface(&mut self, preference: crate::CaptureSurfacePreference) {
+        if self.capture_surface != preference {
+            self.capture_surface = preference;
+            self.frames.needs_recreate = true;
+        }
     }
 
-    /// The sky pass's per-frame parameters from the sticky setting
-    /// and this frame's camera matrix (the CPU-computed inverse the
-    /// vertex shader reconstructs its ray from — `sky::mat4_inverse`,
-    /// the tested deterministic core).
-    fn sky_params(&self, view_proj: &[[f32; 4]; 4]) -> Option<vulkan::sky_draw::SkyFrameParams> {
-        self.sky.map(|frame| {
-            vulkan::sky_draw::SkyFrameParams::new(
-                crate::sky::mat4_inverse(view_proj),
-                frame.palette,
-                frame.disc_dir,
-            )
-        })
+    /// The live capture-surface mode (see [`Self::set_capture_surface`]).
+    pub fn capture_surface(&self) -> crate::CaptureSurfacePreference {
+        self.capture_surface
     }
 
     /// Requests the NEXT shadowed frame's shadow-map readback (the
@@ -1130,13 +1673,23 @@ impl Renderer {
     /// consume the request — it survives until the next SHADOWED
     /// frame runs the depth pass.
     pub fn request_shadow_map_capture(&mut self) -> Result<(), RendererError> {
+        // CA-13 (F13/A14): the device-loss entry gate — the shadow
+        // state's lazy ensure is device work.
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
         if self.pipes.shadows.is_none() {
-            if self.config.demo_scene != crate::DemoScenePreference::Corner {
+            if self.scene.is_none() {
                 return Err(RendererError::Vulkan(
-                    "shadow capture requires the Corner scene preference".into(),
+                    "shadow capture requires an attached scene \
+                     (attach the SceneDescription first)"
+                        .into(),
                 ));
             }
-            self.pipes.ensure_shadow_resources(&self.ctx)?;
+            if let Err(error) = self.pipes.ensure_shadow_resources(&self.ctx) {
+                self.lifecycle.observe(&error);
+                return Err(error);
+            }
         }
         vulkan::request_shadow_readback(&mut self.frames)
     }
@@ -1149,11 +1702,46 @@ impl Renderer {
     /// `CaptureDropped` if the shadow state was replaced after the
     /// readback recorded (the recording buffer was destroyed with it).
     pub fn take_shadow_map_capture(&mut self) -> Result<Option<ShadowMapReadback>, RendererError> {
-        let depths = vulkan::take_shadow_readback(&self.ctx, &mut self.pipes, &mut self.frames)?;
+        // CA-13 (F13/A14): the device-loss entry gate — the readback
+        // fence wait is device work.
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
+        let depths =
+            match vulkan::take_shadow_readback(&self.ctx, &mut self.pipes, &mut self.frames) {
+                Ok(depths) => depths,
+                Err(error) => {
+                    self.lifecycle.observe(&error);
+                    return Err(error);
+                }
+            };
         Ok(depths.map(|depths| ShadowMapReadback {
             extent: crate::shadows::SHADOW_MAP_EXTENT,
             depths,
         }))
+    }
+
+    /// The frame flow's construction-time policy (P4 D2 §3.4, stage
+    /// A04): the `RenderConfig` values `vulkan::render_frame` reads
+    /// per call, collected as one `Copy` value. The four owning
+    /// states stay separate `&mut` parameters (the design's §5.2
+    /// rule); this carries ONLY configuration.
+    fn frame_policy(&self) -> vulkan::FramePolicy {
+        vulkan::FramePolicy {
+            present_preference: self.config.present_mode,
+            replace_pipelines: self.config.replace_pipelines,
+            demo_scene: self.config.demo_scene,
+            // CA-12 (F12): the CONSTRUCTION-VALIDATED budgets — the
+            // `u32` domain the carves and the repack share (the
+            // pre-fix `usize` fields re-narrowed at the carve sites,
+            // the audit's two-domains defect).
+            instance_capacity: self.arena_budgets.instance,
+            pose_capacity: self.arena_budgets.pose,
+            region_capacity: self.arena_budgets.region,
+            // R3: the LIVE capture-surface mode — every recreation
+            // resolves the clipped flag through this value.
+            capture_surface: self.capture_surface,
+        }
     }
 
     fn finish_frame(&mut self, outcome: vulkan::FrameOutcome) -> FrameResult {
@@ -1181,6 +1769,20 @@ impl Renderer {
             .stats
             .overlay_capacity_vertices
             .max(outcome.overlay.capacity);
+        // P5 §1.3 (A11/R1): the arena facts, the same accumulate
+        // discipline (capacities are maxima — the carves only grow;
+        // peaks are maxima; growth events accumulate). Deferred and
+        // unpopulated frames carry zeros, contributing nothing.
+        self.stats.instance_capacity = self.stats.instance_capacity.max(outcome.instance_capacity);
+        self.stats.instance_peak_used =
+            self.stats.instance_peak_used.max(outcome.instance_supplied);
+        self.stats.pose_capacity = self.stats.pose_capacity.max(outcome.pose_capacity);
+        self.stats.pose_peak_used = self.stats.pose_peak_used.max(outcome.pose_supplied);
+        self.stats.arena_growth_events += u64::from(outcome.arena_growth_events);
+        // P5 §3.3 (A18/R2): the protocol's observable saving —
+        // gated-out mapped writes accumulate like the growth events
+        // (deferred and unpopulated frames carry zeros).
+        self.stats.population_writes_skipped += u64::from(outcome.population_writes_skipped);
         if outcome.presented {
             self.stats.frames_presented += 1;
         }
@@ -1265,6 +1867,23 @@ impl Renderer {
         self.ctx.set_target_fault(site, stage, ordinal);
     }
 
+    /// Arms a one-shot LIFECYCLE fault (the CA-01/CA-10/CA-11
+    /// verification knobs — the target-fault seam's own discipline
+    /// on the lifecycle site enum): the ordinal-th matching
+    /// fallible step named by [`site`](crate::LifecycleFaultSite)
+    /// returns [`RendererError::InjectedFault`] instead of its real
+    /// device call — a scene-attach creation step, a post-acquire
+    /// frame boundary, or an arena growth's idle window. The
+    /// ordinal is 1-based and decrements per MATCHING check across
+    /// the renderer's lifetime; the plan is consumed when the
+    /// ordinal reaches 0. Diagnostic-only, test-only: never
+    /// produced by real device calls. The `&mut self` is
+    /// intentional (the one-shot intent encoded in the type, the
+    /// target seam's own rule).
+    pub fn inject_lifecycle_fault(&mut self, site: crate::LifecycleFaultSite, ordinal: u32) {
+        self.ctx.set_lifecycle_fault(site, ordinal);
+    }
+
     /// Arms a one-shot acquire-out-of-date injection (finding 6's
     /// verification knob — the driver-forced
     /// `VK_ERROR_OUT_OF_DATE_KHR` acquire path, unreachable from the
@@ -1275,6 +1894,20 @@ impl Renderer {
     /// encoded in the type (a caller must mutably borrow to arm it).
     pub fn inject_acquire_out_of_date(&mut self) {
         self.ctx.set_acquire_out_of_date();
+    }
+
+    /// Arms a one-shot DEVICE-LOSS injection (CA-13's verification
+    /// knob — F13/A14): the next frame's FIRST acquire site returns
+    /// `VK_ERROR_DEVICE_LOST` instead of the real call, so the typed
+    /// classification ([`RendererError::DeviceLost`], the operation
+    /// context riding the variant) and the entry-gate latch are
+    /// exercisable on a live device — real device removal stays a
+    /// separate validation question (the audit's own boundary).
+    /// Diagnostic-only, test-only: never produced by a real device
+    /// call. The `&mut self` is intentional (the one-shot intent
+    /// encoded in the type — the seam's own rule).
+    pub fn inject_device_loss(&mut self) {
+        self.ctx.set_acquire_device_lost();
     }
 
     pub fn stats(&self) -> &RenderStats {
@@ -1298,6 +1931,12 @@ impl Renderer {
     /// REFUSAL never poisons frame synchronization: the frame renders
     /// normally and a later request can try again.
     pub fn request_frame_capture(&mut self) -> Result<(), RendererError> {
+        // CA-13 (F13/A14): the device-loss entry gate — a capture on
+        // a latched-dead renderer can never complete; refuse without
+        // touching the device.
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
         vulkan::request_capture(&mut self.frames)
     }
 
@@ -1307,7 +1946,18 @@ impl Renderer {
     /// `Ok(None)` when no capture completed. Read promptly — a later
     /// capture overwrites the shared destination buffer.
     pub fn take_frame_capture(&mut self) -> Result<Option<CapturedFrame>, RendererError> {
-        vulkan::take_capture(&self.ctx, &mut self.frames)
+        // CA-13 (F13/A14): the device-loss entry gate — the fence
+        // wait is device work on a dead device.
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
+        match vulkan::take_capture(&self.ctx, &mut self.frames) {
+            Ok(capture) => Ok(capture),
+            Err(error) => {
+                self.lifecycle.observe(&error);
+                Err(error)
+            }
+        }
     }
 
     /// The most recent capture refusal or drop, if any (`None` in the
@@ -1316,6 +1966,19 @@ impl Renderer {
     /// normally regardless.
     pub fn last_capture_refusal(&self) -> Option<&RendererError> {
         vulkan::last_capture_refusal(&self.frames)
+    }
+
+    /// T03 (strict audit IV, §3.4): the rollback's recorded
+    /// release-idle failure, if any — the TYPED diagnostic left when
+    /// the attach-rollback's fallback could not PROVE the device
+    /// idle before releasing the staged resources (the rollback is
+    /// infallible by contract: the ORIGINAL error propagated; this
+    /// record is the residual risk made observable, the
+    /// `last_capture_refusal`-style surface the design named).
+    /// `None` in the ordinary rollback (the drain or the idle
+    /// proved the device idle).
+    pub fn last_release_idle_failure(&self) -> Option<&RendererError> {
+        self.ctx.release_idle_failure()
     }
 
     fn push_validation_message(&mut self, message: String) {
@@ -1329,7 +1992,19 @@ impl Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
-        vulkan::device_idle(&self.ctx).ok();
+        // T06 §4.2 — observe-on-every-exit, DISPOSALS INCLUDED: the
+        // pre-teardown idle's result is no longer discarded
+        // (`.ok()`): the lifecycle enters `Destroying` and a loss
+        // observed at the idle is recorded through the same
+        // classification (nothing further is refused — drop must
+        // complete — and the destroy sequence below proceeds on the
+        // loss-abandon semantics: after `ERROR_DEVICE_LOST` the
+        // `vkDestroy*`/`vkFree*` calls remain the spec's supported
+        // teardown path).
+        self.lifecycle.begin_destroy();
+        if let Err(error) = vulkan::device_idle(&self.ctx) {
+            self.lifecycle.observe(&error);
+        }
         self.frames.destroy(&self.ctx);
         // Framebuffers before the render pass they reference.
         self.swapchain.destroy(&self.ctx);
@@ -1338,19 +2013,43 @@ impl Drop for Renderer {
     }
 }
 
-/// The ripple field's uniform packing (the pure core behind
-/// [`Renderer::set_ripple_field`] — device-free, the unit test's
-/// target). Fixed order, one pass, zero allocation: rows[0] =
+/// The ripple field's uniform packing (the pure core behind the
+/// submission adapter's wet path — device-free, the unit test's
+/// target; the former `set_ripple_field` sticky was this function's
+/// one-line delegation, and the per-frame `WetFrame` packs it on
+/// every wet submission now). Fixed order, one pass, zero
+/// allocation: rows[0] =
 /// (active count — exact for ≤ 32, the pool's bound, policy speed,
 /// policy width, [`RIPPLE_UV_GAIN`]); rows[1] =
 /// ([`RIPPLE_ROUGHEN_GAIN`], the [`RippleDebugMode`] uniform lane,
-/// 0, 0); rows[2 + i] = (center_x, center_z, age, amplitude *
+/// 0, 0); rows[2] = the A19 field-extent bound
+/// `(center_x, center_z, radius, 0)` — the conservative bounding
+/// circle over the LIVE prefix, [`crate::planar::ripple_field_bound`]'s
+/// one shared implementation (the shader's early-out gate; the
+/// empty prefix packs zeros, moot under the count gate);
+/// rows[3 + i] = (center_x, center_z, age, amplitude *
 /// (1.0 - age / lifetime) — the fade at read time, the core's
 /// pinned order). `None` packs the EMPTY uniform (all zeros — the
 /// shader's identity no-op, the rainless wet path's byte-identity;
 /// the debug lane reads 0 there too, but the count gate makes the
 /// question moot).
-fn pack_ripple_field(
+///
+/// THE (b) TAIL — CPU-SIDE RECEIVER-RECT RING CULLING — DEFERRED,
+/// NOT FOLDED (the design §5.3(3)'s optional-tail provision): the
+/// cull's plumbing is not cheap where it matters — the packer↔
+/// oracle↔shader term-for-term mirror would ALL need the receiver
+/// rect (the oracle's gate-side row builders construct rows
+/// independently of this packer, so the mirror contract widens
+/// with every consumer), and the cull drops NOTHING on every
+/// shipped workload: the corner and garage receivers are the full
+/// ~80 m ground plate, and every demo, gate, and census ring lands
+/// on it. TRIGGER to fold it: a scene whose receiver is a strict
+/// subset of the ripple spawn area (the small-puddle shape) — then
+/// [`crate::scene_description::GroundRoles`]'s receiver range
+/// becomes the world rect at attach (pure description data), one
+/// more packer parameter, with the oracle/helper mirrors moved in
+/// the same versioned change.
+pub(crate) fn pack_ripple_field(
     field: Option<&engine_core::ripple::RippleField>,
     debug: RippleDebugMode,
 ) -> vulkan::reflection_draw::RippleUniformData {
@@ -1366,8 +2065,16 @@ fn pack_ripple_field(
         RIPPLE_UV_GAIN,
     ];
     rows[1] = [RIPPLE_ROUGHEN_GAIN, debug.uniform_lane(), 0.0, 0.0];
+    // The A19 bound row (the versioned rows[2] claim): the
+    // conservative circle over the LIVE prefix only — the shader's
+    // loop reads rings[0..count], so the bound covers exactly the
+    // rings the loop visits (dead pool slots never widen it).
+    let live = &field.rings()[..field.active_count()];
+    let (bound_center, bound_radius) =
+        crate::planar::ripple_field_bound(live, policy.speed, policy.width);
+    rows[2] = [bound_center[0], bound_center[1], bound_radius, 0.0];
     for (i, ring) in field.rings().iter().enumerate() {
-        rows[2 + i] = [
+        rows[3 + i] = [
             ring.center[0],
             ring.center[1],
             ring.age,
@@ -1380,6 +2087,61 @@ fn pack_ripple_field(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T03 (strict audit IV, §3.1's contract — the transaction's
+    /// outcome state machine, the PURE half): the table mapping a
+    /// drain failure at the commit point to its outcome. A device
+    /// loss is (c) — the lifecycle latch (every later entry refused;
+    /// the staged resources stay for the device-loss teardown).
+    /// EVERYTHING else is (b) — the quarantine (the staged resources
+    /// retained under their ticket, the budget freed, the handle
+    /// never published, retry supported): the typed staging-timeout
+    /// string, an ordinary Vulkan error, and the injected
+    /// StagingDrainTimeout fault the rig witness drives all take the
+    /// same arm. The success arm (a) is the absence of an error —
+    /// the publish path.
+    #[test]
+    fn the_attach_drain_failure_outcome_table() {
+        // (c): the loss class.
+        assert!(matches!(
+            classify_attach_drain_failure(&RendererError::DeviceLost {
+                operation: "staging drain".into()
+            }),
+            AttachDrainOutcome::TerminalLoss
+        ));
+        // (b): the stuck-fence drain timeout (the typed
+        // staging-timeout shape — a Vulkan string carrying the
+        // bound-bytes context).
+        assert!(matches!(
+            classify_attach_drain_failure(&RendererError::Vulkan(
+                "staging drain: fence wait timed out after 2000000000 ns".into()
+            )),
+            AttachDrainOutcome::QuarantineAndRetry
+        ));
+        // (b): an ordinary Vulkan drain error.
+        assert!(matches!(
+            classify_attach_drain_failure(&RendererError::Vulkan(
+                "staging drain: ERROR_OUT_OF_DEVICE_MEMORY".into()
+            )),
+            AttachDrainOutcome::QuarantineAndRetry
+        ));
+        // (b): the injected drivable timeout (the rig witness's
+        // knob — a healthy device, the retry reconciles).
+        assert!(matches!(
+            classify_attach_drain_failure(&RendererError::InjectedFault(
+                "StagingDrainTimeout LifecycleFaultSite".into()
+            )),
+            AttachDrainOutcome::QuarantineAndRetry
+        ));
+        // (b): a stuck-fence classification surfacing at the drain
+        // (the frame-slot class propagated through a nested path).
+        assert!(matches!(
+            classify_attach_drain_failure(&RendererError::StuckFence {
+                site: "wait_slot_fence (the slot's previous submission)"
+            }),
+            AttachDrainOutcome::QuarantineAndRetry
+        ));
+    }
 
     /// The test-authored ripple policy (the demo's
     /// corner_weather::RIPPLE_POLICY numbers, verbatim): lifetime
@@ -1395,10 +2157,11 @@ mod tests {
         }
     }
 
-    /// THE PACKING KNOWN ANSWERS (the pure core behind
-    /// `set_ripple_field` — device-free; `set_ripple_field` is this
-    /// function's one-line delegation, so the None branch below IS
-    /// the `set_ripple_field(None)` branch): a RippleField driven
+    /// THE PACKING KNOWN ANSWERS (the pure core behind the wet
+    /// submission path — device-free; the per-frame `WetFrame`
+    /// packing is this function's one-line call site, so the None
+    /// branch below IS the `WetFrame { ripple: None }` branch): a
+    /// RippleField driven
     /// by hand, every expected value written as the SAME f32
     /// expression the packing performs. The layout contract is the
     /// shader's (ground_reflect.wgsl's RippleField block,
@@ -1446,15 +2209,27 @@ mod tests {
             "DisplacementOnly packs lane 2.0 (the blend term suppressed)"
         );
         let age = 0.0f32 + dt;
+        // THE A19 BOUND ROW (the versioned rows[2] claim): the single
+        // live ring's own outer reach around its center (the bbox
+        // center of one ring IS its center), padded by the ULP travel
+        // budget — the same f32 expressions the packing performs.
+        let bound_radius =
+            (0.0f32 + 0.8f32 * age + 0.35f32) * crate::planar::RIPPLE_BOUND_ULP_TRAVEL;
         assert_eq!(
             packed.rows[2],
+            [-3.5, 8.25, bound_radius, 0.0],
+            "rows[2]: the field-extent bound — the live prefix's bbox center and \
+             the padded conservative radius"
+        );
+        assert_eq!(
+            packed.rows[3],
             [-3.5, 8.25, age, 1.0f32 * (1.0f32 - age / 2.5f32)],
-            "rows[2]: the landing column, the accumulated age, the faded amplitude"
+            "rows[3]: the landing column, the accumulated age, the faded amplitude"
         );
         // The unused ring rows stay zero (the shader reads only
         // rings[0..count] — the tail is never observed, but the
         // packing's full-row initialization keeps it exact zeros).
-        for row in &packed.rows[3..] {
+        for row in &packed.rows[4..] {
             assert_eq!(*row, [0.0; 4], "the unused ring rows are zero");
         }
 
@@ -1484,8 +2259,29 @@ mod tests {
         assert_eq!(packed.rows[0][1], 0.8);
         assert_eq!(packed.rows[0][2], 0.35);
         assert_eq!(packed.rows[0][3], RIPPLE_UV_GAIN);
+        // The three-ring bound: the centers' bbox center, the max
+        // over the live rings of the padded per-ring reach — the
+        // same f32 expressions the packing performs (the offsets in
+        // the shader's own sqrt-of-dot form).
+        let bc = [(-3.5f32 + 2.5f32) * 0.5, (-2.0f32 + 8.25f32) * 0.5];
+        let reach = |center: [f32; 2], ring_age: f32| {
+            let dx = center[0] - bc[0];
+            let dz = center[1] - bc[1];
+            (dx * dx + dz * dz).sqrt() + 0.8f32 * ring_age + 0.35f32
+        };
+        let bound_radius = 0.0f32
+            .max(reach([-3.5, 8.25], age_first))
+            .max(reach([1.0, -2.0], age_rest))
+            .max(reach([2.5, 4.0], age_rest))
+            * crate::planar::RIPPLE_BOUND_ULP_TRAVEL;
         assert_eq!(
             packed.rows[2],
+            [bc[0], bc[1], bound_radius, 0.0],
+            "rows[2]: the three-ring field-extent bound (the bbox center, the \
+             padded max reach)"
+        );
+        assert_eq!(
+            packed.rows[3],
             [
                 -3.5,
                 8.25,
@@ -1495,20 +2291,29 @@ mod tests {
             "ring 0: three accumulated ticks"
         );
         assert_eq!(
-            packed.rows[3],
+            packed.rows[4],
             [1.0, -2.0, age_rest, 1.0f32 * (1.0f32 - age_rest / 2.5f32)],
             "ring 1: two accumulated ticks"
         );
         assert_eq!(
-            packed.rows[4],
+            packed.rows[5],
             [2.5, 4.0, age_rest, 1.0f32 * (1.0f32 - age_rest / 2.5f32)],
             "ring 2: two accumulated ticks"
         );
-        for row in &packed.rows[5..] {
+        for row in &packed.rows[6..] {
             assert_eq!(*row, [0.0; 4]);
         }
+        // Double-run determinism (the rig gates' byte-equality's CPU
+        // half): the packing is a pure function of the field and the
+        // debug mode — packing the same field again yields the
+        // identical rows, the bound row included.
+        assert_eq!(
+            pack_ripple_field(Some(&field), RippleDebugMode::Off),
+            packed,
+            "packing the same field twice is byte-identical"
+        );
 
-        // set_ripple_field(None) — the exact branch it runs — packs
+        // The rainless wet path — the exact branch it runs — packs
         // the EMPTY uniform (all zeros; the shader's count gate
         // makes it the bit-identity no-op).
         let cleared = pack_ripple_field(None, RippleDebugMode::DisplacementOnly);

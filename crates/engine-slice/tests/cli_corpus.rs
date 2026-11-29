@@ -1,0 +1,367 @@
+//! E11 CLI compatibility corpus: the typed command line's observable
+//! contract, spawned against the REAL binary (the same shape as
+//! `cli_fps_rejection.rs` — the refusals below all happen during the
+//! single up-front parse pass, before any SDL/Vulkan/window, store,
+//! or campaign initialization, so every check is GPU-free and
+//! deterministic on every platform).
+//!
+//! Two halves, both executable:
+//!
+//! * RED WITNESSES (fail on the pre-E11 cascade, green after the
+//!   typed parser): the audit's defects — `--sim --ticks invalid`
+//!   exited 0 after the 600-tick default; `--fingerprint-selftest
+//!   --sim --ticks 1` succeeded printing only the selftest (the
+//!   ambiguous-mode acceptance); several modes silently retained
+//!   defaults on malformed values (`--fps banana`, `--soak abc`,
+//!   `--player-headless --script spin`, `--demo-persist … --ticks
+//!   abc`); unknown options were silently ignored outside
+//!   `--corner`/`--scene`; the resolved workload was not printed.
+//! * COMPATIBILITY (green before AND after): the valid historical
+//!   invocations CI pins — the selftest outputs, the `--sim` digest
+//!   report, the presence scenarios, help precedence, the
+//!   unknown-cell exit code, the integrated-soak guard, corner's
+//!   pre-existing strictness, and one bounded `--demo-persist
+//!   --headless` campaign run.
+
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn run_binary(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+        .args(args)
+        .output()
+        .expect("spawn the engine-slice binary")
+}
+
+/// The refusal shape every malformed measurement command must take:
+/// nonzero exit plus a stderr that names the flag and the problem
+/// (never a silent default, never a silent clamp).
+fn assert_refusal(output: &Output, needle: &str) {
+    assert!(
+        !output.status.success(),
+        "the binary must exit nonzero (stderr: {})",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(needle),
+        "stderr must contain {needle:?}:\n{stderr}"
+    );
+}
+
+fn fresh_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "e11-cli-corpus-{label}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+// ------------------------------------------------------------------
+// RED WITNESSES — the audit's defect shapes, asserted in their
+// demanded (post-E11) form. Each of these exits 0 or prints a
+// different error on the pre-E11 cascade.
+// ------------------------------------------------------------------
+
+#[test]
+fn sim_refuses_a_malformed_tick_count_instead_of_running_the_default() {
+    // The audit's headline defect: `--sim --ticks invalid` exited 0
+    // after silently running the 600-tick default.
+    let output = run_binary(&["--sim", "--ticks", "invalid"]);
+    assert_refusal(&output, "--ticks");
+}
+
+#[test]
+fn sim_refuses_unknown_option_typos_instead_of_silently_ignoring_them() {
+    // `--tick` (the typo) was silently ignored and the 600-tick
+    // default workload ran — "a typo can silently benchmark a
+    // different workload".
+    let output = run_binary(&["--sim", "--tick", "5"]);
+    assert_refusal(&output, "unrecognized");
+    let output = run_binary(&["--sim", "--seed", "not-a-number"]);
+    assert_refusal(&output, "--seed");
+}
+
+#[test]
+fn sim_refuses_a_missing_tick_value() {
+    let output = run_binary(&["--sim", "--ticks"]);
+    assert_refusal(&output, "--ticks requires a value");
+}
+
+#[test]
+fn fingerprint_selftest_refuses_the_ambiguous_mode_combination() {
+    // The audit's second named defect: `--fingerprint-selftest --sim
+    // --ticks 1` succeeded, printing only the selftest — the --sim
+    // workload was silently dropped. Automation modes must reject
+    // ambiguous selection loudly.
+    let output = run_binary(&["--fingerprint-selftest", "--sim", "--ticks", "1"]);
+    assert_refusal(&output, "ambiguous");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("engine="),
+        "the refused combination must not run the selftest:\n{stdout}"
+    );
+}
+
+#[test]
+fn ambiguous_mode_pairs_are_refused_before_any_workload_runs() {
+    // The cascade's precedence silently picked one mode and dropped
+    // the other (--sim outranked --render; a mid-argv
+    // --benchmark-perf-sweep was ignored entirely).
+    let output = run_binary(&["--sim", "--render"]);
+    assert_refusal(&output, "ambiguous");
+    let output = run_binary(&["--sim", "--benchmark-perf-sweep", "floor-4"]);
+    assert_refusal(&output, "ambiguous");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("headless simulation"),
+        "the refused combination must not run the sim:\n{stdout}"
+    );
+}
+
+#[test]
+fn demo_persist_refuses_a_malformed_fps_before_the_campaign_runs() {
+    // `--fps banana` was lenient-ignored (the 60 default) — a
+    // supposedly uncapped measurement paced at 60. The refusal must
+    // happen before any campaign directory is created.
+    let root = fresh_dir("fps-malformed");
+    let campaign = root.join("never-created");
+    let output = run_binary(&[
+        "--demo-persist",
+        campaign.to_str().unwrap(),
+        "--headless",
+        "--ticks",
+        "30",
+        "--fps",
+        "banana",
+    ]);
+    assert_refusal(&output, "--fps requires 1-1000 or uncapped");
+    assert!(
+        !campaign.exists(),
+        "the refusal must precede any store initialization ({campaign:?})"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn demo_persist_refuses_a_malformed_automation_tick_before_creating_a_store() {
+    // `--action-at soon` was silently dropped (None) — the same
+    // retain-the-default defect on an automation flag.
+    let root = fresh_dir("action-malformed");
+    let campaign = root.join("never-created");
+    let output = run_binary(&[
+        "--demo-persist",
+        campaign.to_str().unwrap(),
+        "--headless",
+        "--ticks",
+        "30",
+        "--action-at",
+        "soon",
+    ]);
+    assert_refusal(&output, "--action-at");
+    assert!(
+        !campaign.exists(),
+        "the refusal must precede any store initialization ({campaign:?})"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(feature = "presentation")]
+#[test]
+// (E10: this witness exercises the --render parser's value
+// refusal — a presentation mode; the headless build refuses
+// the MODE at parse time instead, which headless_surface.rs
+// covers in that configuration. The default configuration
+// — where the X5 contract is pinned — runs this unchanged.)
+fn render_refuses_a_malformed_fps_before_any_window_initialization() {
+    // The lenient `Ok(None)` path silently kept the 60 default; the
+    // process then proceeded to SDL/Vulkan initialization. The
+    // refusal must name the flag instead.
+    let output = run_binary(&["--render", "--fps", "banana", "--frames", "2"]);
+    assert_refusal(&output, "--fps requires 1-1000 or uncapped");
+}
+
+#[test]
+fn soak_refuses_a_malformed_duration_instead_of_defaulting_to_sixty() {
+    // `--soak abc` silently unwrapped to the 60-second default.
+    let output = run_binary(&["--soak", "abc"]);
+    assert_refusal(&output, "--soak");
+}
+
+#[test]
+fn player_headless_refuses_unknown_script_names() {
+    // `--script spin` silently kept the WalkJump default.
+    let output = run_binary(&["--player-headless", "--script", "spin"]);
+    assert_refusal(&output, "--script");
+}
+
+#[test]
+fn sim_prints_the_resolved_workload_settings() {
+    // E11's observability half: the selected workload (target ticks,
+    // cadence, presence) prints before the report.
+    let output = run_binary(&["--sim", "--ticks", "5"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("sim: ticks=5 cadence=60 Hz presence=none"),
+        "the resolved settings line must lead the output:\n{stdout}"
+    );
+}
+
+#[test]
+fn demo_persist_prints_the_resolved_workload_settings() {
+    let root = fresh_dir("settings-line");
+    let campaign = root.join("campaign");
+    let output = run_binary(&[
+        "--demo-persist",
+        campaign.to_str().unwrap(),
+        "--headless",
+        "--ticks",
+        "3",
+    ]);
+    assert!(
+        output.status.success(),
+        "the bounded campaign must still run:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("demo-persist: dir=") && stdout.contains("ticks=3"),
+        "the resolved settings line must lead the output:\n{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ------------------------------------------------------------------
+// COMPATIBILITY — the valid historical invocations, green before and
+// after the typed parser (CI pins and corpus greps from
+// .github/workflows/engine-ci.yml, README.md and docs/PLAYER-INPUT.md).
+// ------------------------------------------------------------------
+
+#[test]
+fn fingerprint_selftest_output_stays_the_pinned_two_lines() {
+    let output = run_binary(&["--fingerprint-selftest"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout, "engine=6504123a47cab66f\nstate=937bd3b6f56f07e0\n",
+        "the selftest output stays exactly the CI-pinned two lines"
+    );
+}
+
+#[test]
+fn save_selftest_output_stays_the_pinned_two_lines() {
+    let output = run_binary(&["--save-selftest"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout, "save-len=1209\nsave-fnv=c6c1b46c7d21843b\n",
+        "the selftest output stays exactly the CI-pinned two lines"
+    );
+}
+
+#[test]
+fn sim_historical_smoke_keeps_the_pinned_digest_report() {
+    // The CI Stage 3 smoke: `--sim --ticks 300 --cadence 60`.
+    let output = run_binary(&["--sim", "--ticks", "300", "--cadence", "60"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("executed 45717"), "{stdout}");
+    assert!(stdout.contains("engine-lanes=5591d3eb05643e78"), "{stdout}");
+    assert!(stdout.contains("state-lanes=9d90cb3bbd45b032"), "{stdout}");
+}
+
+#[test]
+fn sim_presence_scenarios_keep_their_stage4_reports() {
+    // The CI Stage 4 loop: `--sim --presence <scenario>`.
+    for scenario in ["stationary", "walk", "tour"] {
+        let output = run_binary(&["--sim", "--presence", scenario]);
+        assert!(output.status.success(), "scenario {scenario}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("stage4="),
+            "scenario {scenario} must keep its region report:\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn help_wins_from_any_position_and_lists_the_modes() {
+    for args in [&["--help"][..], &["-h"][..], &["--sim", "--help"][..]] {
+        let output = run_binary(args);
+        assert!(output.status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("PostRust engine demos and benchmarks"));
+        assert!(stdout.contains("--hud-scale"));
+        assert!(!stdout.contains("Type 'help'"));
+    }
+}
+
+#[test]
+fn unknown_perf_sweep_cell_keeps_its_exit_two_refusal() {
+    // The pre-existing strict refusal (cycle4-E) is preserved
+    // verbatim, including its distinct exit code.
+    let output = run_binary(&["--benchmark-perf-sweep", "bogus"]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unknown perf-sweep cell 'bogus'"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn integrated_soak_flags_still_require_demo_persist() {
+    // The C3-F5B guard fires before mode dispatch (a soak flag with
+    // no --demo-persist is refused even when a mode like --sim is
+    // present).
+    let output = run_binary(&["--sim", "--scenario", "stage6-v1"]);
+    assert_refusal(&output, "require --demo-persist");
+}
+
+#[cfg(feature = "presentation")]
+#[test]
+// (E10: corner is a presentation mode; the headless build refuses
+// the mode itself — covered by headless_surface.rs there. The
+// default configuration runs this unchanged.)
+fn corner_mode_keeps_its_pre_e11_strict_refusals() {
+    // Corner was already the strict precedent (E11 generalizes it,
+    // never weakens it) — including the check ORDER: the relational
+    // rules fire before the weather value check.
+    let output = run_binary(&["--corner", "--weather", "sunshine"]);
+    assert_refusal(&output, "--weather rain requires --populated");
+    let output = run_binary(&["--corner", "--populated", "--weather", "sunshine"]);
+    assert_refusal(&output, "--weather sunshine is not supported");
+    let output = run_binary(&["--corner", "--bogus"]);
+    assert_refusal(&output, "unrecognized corner option");
+}
+
+#[test]
+fn demo_persist_headless_historical_smoke_stays_green() {
+    // The CI recovery-smoke shape: a bounded headless campaign run
+    // through the typed parser, still founding and closing clean.
+    let root = fresh_dir("historical-smoke");
+    let campaign = root.join("campaign");
+    let output = run_binary(&[
+        "--demo-persist",
+        campaign.to_str().unwrap(),
+        "--headless",
+        "--ticks",
+        "30",
+    ]);
+    assert!(
+        output.status.success(),
+        "the bounded headless campaign must stay green:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("campaign: founded"),
+        "the founded banner must stay:\n{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

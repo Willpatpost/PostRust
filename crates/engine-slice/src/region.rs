@@ -25,9 +25,17 @@ use engine_core::{
 };
 use engine_persist::ConsequenceId;
 
+use crate::math::ExactWindowStats;
 use crate::npc::{
     NPC_COUNT, NpcWorld, POSITION_DISCARDED, REGION_COUNT, REGION_GRID, routine_payload_parts,
 };
+
+/// The latency-history window (E12): each observational latency window
+/// retains the most recent 128 entries — the bound the Vec+drain form
+/// held (the audit's 128-entry activation window). The ring form
+/// overwrites in place; the statistics are identical to the existing
+/// nearest-rank definition (pinned by the differential tests).
+const LATENCY_HISTORY_WINDOW: usize = 128;
 
 /// In-memory capture-before-discard ledger (E-07/I1 in miniature):
 /// keyed captures with pending/applied status and an applied-key ledger
@@ -362,6 +370,65 @@ impl Default for RegionConfig {
     }
 }
 
+/// The offending coordinate of a non-finite region center (SIM-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CenterAxis {
+    /// The center's X coordinate.
+    X,
+    /// The center's Y coordinate.
+    Y,
+}
+
+/// Rejection reasons for an invalid [`RegionConfig`] at the
+/// [`RegionDirector::new`] boundary (SIM-06, project review simulation
+/// audit). The construction path previously validated the LOD
+/// sub-configuration but retained region centers unchanged — a NaN or
+/// infinite center constructed a director whose saved bytes (the raw
+/// bit patterns) its own restore then refused with
+/// `Integrity("region-director-save/finite-f64")`, the
+/// construct-save-restore divergence. The same boundary now refuses it
+/// at construction, identifying the bad region and coordinate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegionConfigError {
+    /// The LOD thresholds, hysteresis bands, or lookahead are invalid
+    /// (the pre-existing [`LodConfig::validated`] gate).
+    Lod(LodConfigError),
+    /// A region center is not a finite coordinate: `region` indexes
+    /// [`RegionConfig::centers`], `axis` names the offending
+    /// coordinate.
+    Center { region: usize, axis: CenterAxis },
+}
+
+impl RegionConfig {
+    /// Validates the whole configuration — the single boundary both
+    /// live construction and restore validate through (SIM-06): every
+    /// region center must be finite on both axes (the decision path
+    /// computes distances to centers, and the save path writes each
+    /// center's raw bit pattern while restore requires finite
+    /// coordinates — a non-finite center is a director that cannot
+    /// round-trip through its own bytes), and the LOD
+    /// sub-configuration must pass its own [`LodConfig::validated`]
+    /// gate.
+    pub fn validated(self) -> Result<Self, RegionConfigError> {
+        for (region, &(x, y)) in self.centers.iter().enumerate() {
+            if !x.is_finite() {
+                return Err(RegionConfigError::Center {
+                    region,
+                    axis: CenterAxis::X,
+                });
+            }
+            if !y.is_finite() {
+                return Err(RegionConfigError::Center {
+                    region,
+                    axis: CenterAxis::Y,
+                });
+            }
+        }
+        self.lod.validated().map_err(RegionConfigError::Lod)?;
+        Ok(self)
+    }
+}
+
 /// Capture key for one NPC's consequences in one deactivation episode:
 /// region (bits 54+) | episode (bits 10+) | npc. Episodes increment per
 /// deactivation, so every episode's captures are keyed fresh; the
@@ -692,11 +759,21 @@ pub struct RegionDirector {
     states: Vec<RegionState>,
     ledger: CaptureLedger,
     diagnostics: RegionDiagnostics,
-    activation_latencies_ms: Vec<f64>,
+    /// Observational activation latencies (S6-C1): one entry per
+    /// capture-bearing activation, bounded to the most recent
+    /// [`LATENCY_HISTORY_WINDOW`] entries. Never fingerprinted, never
+    /// saved. E12: a fixed-capacity ring — the push overwrites the
+    /// oldest entry in place (the legacy form shifted the retained
+    /// tail on every activation), and the percentiles come from ONE
+    /// cached sorted copy (the legacy form cloned and sorted the whole
+    /// window on every percentile call — twice per displayed frame in
+    /// the regions overlay).
+    activation_latencies_ms: ExactWindowStats,
     /// Observational deactivation latencies (S6-C1 — the activation
     /// counterpart): one entry per capture-bearing deactivation,
     /// bounded like the activation history. Never fingerprinted.
-    deactivation_latencies_ms: Vec<f64>,
+    /// E12: the same fixed-capacity ring form.
+    deactivation_latencies_ms: ExactWindowStats,
     /// The bounded observational per-transition evidence log (S6-C1
     /// HOLD-4) — drained by the evidence path, never fingerprinted,
     /// never authoritative state.
@@ -712,16 +789,22 @@ pub struct RegionDirector {
 }
 
 impl RegionDirector {
-    pub fn new(config: RegionConfig) -> Result<Self, LodConfigError> {
-        let controller = LodController::new(config.lod)?;
+    pub fn new(config: RegionConfig) -> Result<Self, RegionConfigError> {
+        // SIM-06: the whole configuration validates at the one
+        // boundary live construction and restore share — a non-finite
+        // center is refused HERE, with the region and coordinate
+        // identified, never a director whose saved bytes its own
+        // restore would reject.
+        let config = config.validated()?;
+        let controller = LodController::new(config.lod).map_err(RegionConfigError::Lod)?;
         Ok(RegionDirector {
             config,
             controller,
             states: (0..REGION_COUNT).map(|_| RegionState::empty()).collect(),
             ledger: CaptureLedger::default(),
             diagnostics: RegionDiagnostics::default(),
-            activation_latencies_ms: Vec::new(),
-            deactivation_latencies_ms: Vec::new(),
+            activation_latencies_ms: ExactWindowStats::with_capacity(LATENCY_HISTORY_WINDOW),
+            deactivation_latencies_ms: ExactWindowStats::with_capacity(LATENCY_HISTORY_WINDOW),
             transition_log: std::collections::VecDeque::new(),
             transition_log_overflowed: 0,
             fail_next_apply_region: None,
@@ -861,10 +944,6 @@ impl RegionDirector {
         self.diagnostics.deactivations += 1;
         self.deactivation_latencies_ms
             .push(install_start.elapsed().as_secs_f64() * 1000.0);
-        let len = self.deactivation_latencies_ms.len();
-        if len > 128 {
-            self.deactivation_latencies_ms.drain(0..len - 128);
-        }
     }
 
     pub fn diagnostics(&self) -> RegionDiagnostics {
@@ -872,21 +951,20 @@ impl RegionDirector {
     }
 
     /// Observational activation-latency percentiles (milliseconds).
+    /// E12: computed from the ring's ONE cached sorted copy — identical
+    /// to the previous clone-and-sort definition over the same 128-entry
+    /// window (pinned by the differential tests); the regions overlay's
+    /// p50+p95 reads between activations cost zero further sorts.
     pub fn activation_latency_percentile(&self, quantile: f64) -> f64 {
-        if self.activation_latencies_ms.is_empty() {
-            return 0.0;
-        }
-        crate::math::percentile(&self.activation_latencies_ms, quantile)
+        self.activation_latencies_ms.percentile(quantile)
     }
 
     /// Observational deactivation-latency percentiles (milliseconds) —
     /// the capture-before-discard boundary's own cost (S6-C1), never
-    /// presented as activation or spine time.
+    /// presented as activation or spine time. E12: the same cached-ring
+    /// form as [`Self::activation_latency_percentile`].
     pub fn deactivation_latency_percentile(&self, quantile: f64) -> f64 {
-        if self.deactivation_latencies_ms.is_empty() {
-            return 0.0;
-        }
-        crate::math::percentile(&self.deactivation_latencies_ms, quantile)
+        self.deactivation_latencies_ms.percentile(quantile)
     }
 
     /// Records one per-transition evidence entry (S6-C1 HOLD-4) —
@@ -962,6 +1040,22 @@ impl RegionDirector {
         // the director's own transition (the pipeline-free path, and
         // the orchestrated tick's live↔live reclassifies), timed
         // individually, never a tick aggregate, never fingerprinted.
+        //
+        // CA-08 CONSUMER SEAM (the production adoption): every
+        // director transition is a KNOWN region-keyed move — the
+        // class tag the spine treats as opaque is this lane's region
+        // identity — so the transitions below ride the spine's
+        // class-locality index (`suspend_class`/`resume_class`/
+        // `reclassify_class`/`held_class_view`), whose answers are
+        // bit-identical to the predicate forms (the engine-core
+        // equivalence battery) while touching only the region's own
+        // membership instead of sorting and scanning the entire
+        // queue. The six-phase crossing (crossing.rs) deliberately
+        // keeps `collect_matching` + `suspend_ids`: its read phase
+        // is a read-only preparation and its commit is ID-EXACT by
+        // the staged-commit protocol — the class-indexed forms serve
+        // the director's whole-region transitions, not the
+        // per-obligation staged plan.
         let transition_start = Instant::now();
         match (from, to) {
             (_, LodLevel::Dormant) => self.deactivate(spine, region, from, now),
@@ -972,7 +1066,7 @@ impl RegionDirector {
             _ => {
                 let class = EventClass::new(region as u16);
                 let field = spine.world().config().lod_field(to);
-                spine.reclassify_matching(|view| view.class == class, field);
+                spine.reclassify_class(class, field);
                 spine.world_mut().set_region_lod(region, to);
                 self.states[region].level = to;
             }
@@ -1016,7 +1110,9 @@ impl RegionDirector {
     ) {
         let deactivation_start = Instant::now();
         let class = EventClass::new(region as u16);
-        spine.suspend_matching(|view| view.class == class);
+        // CA-08: the indexed suspend — the region's own membership
+        // moves, never a whole-queue sort+scan (see `transition`).
+        spine.suspend_class(class);
         spine.world_mut().set_region_lod(region, LodLevel::Dormant);
         // Gather the region's held references (the spine owns the
         // obligations) through the SHARED gathering — the same
@@ -1024,11 +1120,9 @@ impl RegionDirector {
         // performs from the collected views (Batch 4: identical
         // entries and captures, identical order — the helper's
         // ascending-seq normalization is a no-op on the held view).
-        let held: Vec<ObligationView<'_>> = spine
-            .held_view()
-            .into_iter()
-            .filter(|view| view.class == class)
-            .collect();
+        // CA-08: `held_class_view` is the indexed form of the held
+        // scan+filter — flat in the unrelated held population.
+        let held: Vec<ObligationView<'_>> = spine.held_class_view(class);
         let episode = self.states[region].episode + 1;
         let (entries, captures) = gather_region_entries(spine.world(), region, &held);
         // Capture BEFORE discard: every uncommitted consequential signal
@@ -1060,10 +1154,6 @@ impl RegionDirector {
         self.diagnostics.deactivations += 1;
         self.deactivation_latencies_ms
             .push(deactivation_start.elapsed().as_secs_f64() * 1000.0);
-        let len = self.deactivation_latencies_ms.len();
-        if len > 128 {
-            self.deactivation_latencies_ms.drain(0..len - 128);
-        }
     }
 
     /// Reactivation (corrective findings A and C): commit the captured
@@ -1197,10 +1287,11 @@ impl RegionDirector {
         }
         // Phase 3 — resume with original identity, reclassify to the
         // activation's lane (the reservation protects the region
-        // immediately), and promote.
-        spine.resume_matching(|view| view.class == class);
+        // immediately), and promote. CA-08: both moves ride the
+        // class-locality index (see `transition`).
+        spine.resume_class(class);
         let field = spine.world().config().lod_field(to);
-        spine.reclassify_matching(|view| view.class == class, field);
+        spine.reclassify_class(class, field);
         spine.world_mut().set_region_lod(region, to);
         self.states[region] = RegionState {
             level: to,
@@ -1218,10 +1309,6 @@ impl RegionDirector {
         }
         self.activation_latencies_ms
             .push(start.elapsed().as_secs_f64() * 1000.0);
-        let len = self.activation_latencies_ms.len();
-        if len > 128 {
-            self.activation_latencies_ms.drain(0..len - 128);
-        }
     }
 
     /// Stage 4 authoritative region-state fingerprint (domain
@@ -1261,6 +1348,39 @@ impl RegionDirector {
             fp.write_u64(state.last_dormancy_span);
         }
         self.ledger.fingerprint(fp);
+    }
+
+    /// Stage 4 behavioral-configuration fingerprint (domain
+    /// "engine-slice/region-config/1" — SIM-05, project review
+    /// simulation audit): the director configuration's future-driving
+    /// settings — the region centers, the LOD thresholds, hysteresis
+    /// bands, and lookahead, and the adaptive reconstruction threshold
+    /// — exactly the behavioral configuration the save codec writes
+    /// (region.rs's Batch 4 section) that the `region-state/3` state
+    /// domain omits. Canonical scalar fields through the existing
+    /// [`Fingerprinter`]; floats as normalized bit patterns (see
+    /// [`canonical_f64_bits`]). ADDITIVE only: the state digest, its
+    /// domain, and its historical pins are unchanged; consumed by the
+    /// `stage4-config` combined domain.
+    pub fn config_fingerprint(&self, fp: &mut Fingerprinter) {
+        fp.write_str("engine-slice/region-config/1");
+        for (x, y) in &self.config.centers {
+            fp.write_u64(canonical_f64_bits(*x));
+            fp.write_u64(canonical_f64_bits(*y));
+        }
+        let lod = &self.config.lod;
+        for value in [
+            lod.full_enter,
+            lod.full_exit,
+            lod.simplified_enter,
+            lod.simplified_exit,
+            lod.event_enter,
+            lod.event_exit,
+            lod.lookahead,
+        ] {
+            fp.write_u64(canonical_f64_bits(value));
+        }
+        fp.write_u64(self.config.adaptive_threshold);
     }
 }
 
@@ -1380,8 +1500,14 @@ impl RegionDirector {
         }
         let mut centers = [(0.0, 0.0); REGION_COUNT];
         for center in &mut centers {
-            let x = read_finite_f64(dec)?;
-            let y = read_finite_f64(dec)?;
+            // SIM-06: the centers ride the SAME RegionConfig boundary
+            // as live construction — the raw bit patterns the save
+            // wrote, validated (with the region and coordinate
+            // identified) by [`RegionDirector::new`] below, instead of
+            // an anonymous finite-f64 gate whose error cannot name the
+            // offender.
+            let x = f64::from_bits(dec.read_u64()?);
+            let y = f64::from_bits(dec.read_u64()?);
             *center = (x, y);
         }
         let lod = LodConfig {
@@ -1557,8 +1683,12 @@ impl RegionDirector {
                 }
             }
         }
-        let mut director = RegionDirector::new(config)
-            .map_err(|_| SaveError::Integrity("region-director-save/lod-config"))?;
+        let mut director = RegionDirector::new(config).map_err(|error| match error {
+            RegionConfigError::Lod(_) => SaveError::Integrity("region-director-save/lod-config"),
+            RegionConfigError::Center { region, axis } => {
+                SaveError::Integrity(center_finite_tag(region, axis))
+            }
+        })?;
         director.states = states;
         director.ledger = CaptureLedger {
             pending,
@@ -1597,6 +1727,33 @@ fn read_finite_f64(dec: &mut Decoder) -> Result<f64, SaveError> {
     Ok(value)
 }
 
+/// The restore-side mirror of [`RegionConfigError::Center`] (SIM-06):
+/// the wire codec's static integrity names, identifying the region and
+/// coordinate a non-finite center bit pattern offended.
+/// [`SaveError::Integrity`] carries a static string, so the
+/// region × axis grid is spelled out.
+fn center_finite_tag(region: usize, axis: CenterAxis) -> &'static str {
+    const TAGS: [&str; 2 * REGION_COUNT] = [
+        "region-director-save/center-finite/0/x",
+        "region-director-save/center-finite/0/y",
+        "region-director-save/center-finite/1/x",
+        "region-director-save/center-finite/1/y",
+        "region-director-save/center-finite/2/x",
+        "region-director-save/center-finite/2/y",
+        "region-director-save/center-finite/3/x",
+        "region-director-save/center-finite/3/y",
+        "region-director-save/center-finite/4/x",
+        "region-director-save/center-finite/4/y",
+        "region-director-save/center-finite/5/x",
+        "region-director-save/center-finite/5/y",
+        "region-director-save/center-finite/6/x",
+        "region-director-save/center-finite/6/y",
+        "region-director-save/center-finite/7/x",
+        "region-director-save/center-finite/7/y",
+    ];
+    TAGS[region * 2 + usize::from(axis == CenterAxis::Y)]
+}
+
 /// Reads a boolean flag (fail-closed on unknown discriminants).
 pub(crate) fn read_flag(dec: &mut Decoder, section: &'static str) -> Result<bool, SaveError> {
     match dec.read_u8()? {
@@ -1621,6 +1778,20 @@ fn read_consequence_id(dec: &mut Decoder) -> Result<ConsequenceId, SaveError> {
     Ok(ConsequenceId::new(region, episode, npc))
 }
 
+/// The canonical digest form of a validated configuration float
+/// (SIM-05): the bit pattern, with signed zero normalized (+0.0 and
+/// −0.0 behave identically in every comparison the decision path
+/// makes, so behaviorally equal configurations digest equally).
+/// Non-finite values never reach here — the [`RegionConfig`] boundary
+/// refuses them at construction and restore.
+fn canonical_f64_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0f64.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
 /// The authoritative Stage 4 combined state fingerprint (domain
 /// "engine-slice/stage4-state/1"): the spine's lane-state fingerprint
 /// (which includes the frozen `npc-world/1` domain), the held-state
@@ -1642,11 +1813,185 @@ pub fn stage4_state_fingerprint_hex(spine: &Spine<NpcWorld>, director: &RegionDi
     format!("{:016x}", stage4_state_fingerprint(spine, director))
 }
 
+/// The authoritative Stage 4 behavioral-CONFIGURATION fingerprint
+/// (domain "engine-slice/stage4-config/1" — SIM-05, project review
+/// simulation audit): the world's `npc-config/1` domain and the
+/// director's `region-config/1` domain together — every future-driving
+/// setting the compared pair carries. ADDITIVE alongside
+/// [`stage4_state_fingerprint`], whose value, domain, and CI pins are
+/// unchanged: the state digest alone equated two fresh directors over
+/// the same spine whose different `adaptive_threshold` selects
+/// different reconstruction methods on the same future activation
+/// (reproduced pre-fix: equal `stage4=…` digests for the default and
+/// `u64::MAX` thresholds). The authoritative Stage 4 comparison is
+/// BOTH digests — state plus behavior.
+pub fn stage4_config_fingerprint(spine: &Spine<NpcWorld>, director: &RegionDirector) -> u64 {
+    let mut fp = Fingerprinter::new();
+    fp.write_str("engine-slice/stage4-config/1");
+    spine.world().config_fingerprint(&mut fp);
+    director.config_fingerprint(&mut fp);
+    fp.finish()
+}
+
+pub fn stage4_config_fingerprint_hex(spine: &Spine<NpcWorld>, director: &RegionDirector) -> String {
+    format!("{:016x}", stage4_config_fingerprint(spine, director))
+}
+
 pub(crate) fn lod_byte(level: LodLevel) -> u8 {
     match level {
         LodLevel::Full => 0,
         LodLevel::Simplified => 1,
         LodLevel::EventDriven => 2,
         LodLevel::Dormant => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::percentile;
+    use crate::npc::NpcConfig;
+    use crate::sim::{SimConfig, SimDriver};
+
+    /// E12 at the wired director — the differential oracle over the
+    /// director's OWN latency windows, plus the sort count: the
+    /// activation/deactivation latency percentiles must stay IDENTICAL
+    /// to the existing nearest-rank definition ([`percentile`] — the
+    /// clone-and-sort oracle) over the same retained 128-entry windows,
+    /// and the sorted copy is computed ONCE per activation — the
+    /// regions overlay's p50+p95 reads on every DISPLAYED frame between
+    /// activations cost ZERO further sorts (the pre-E12 form cloned and
+    /// sorted the unchanged window TWICE per displayed frame).
+    #[test]
+    fn director_latency_percentiles_match_the_legacy_definition_one_sort_per_activation() {
+        let near = PresenceSample {
+            position: (-100.0, 0.0),
+            velocity: (0.0, 0.0),
+        };
+        let mut driver = SimDriver::with_regions(
+            NpcConfig::default(),
+            SimConfig::default(),
+            RegionConfig::default(),
+            &[near],
+        )
+        .expect("the region driver constructs");
+        driver.set_presence_scenario(PresenceScenario::Tour {
+            ticks_per_region: 75,
+        });
+        driver.run_headless(600);
+        let diagnostics = driver.director().expect("director").diagnostics();
+        assert!(
+            diagnostics.activations >= 4,
+            "the tour performed real activations ({})",
+            diagnostics.activations
+        );
+        assert!(
+            diagnostics.deactivations >= 4,
+            "the tour performed real deactivations ({})",
+            diagnostics.deactivations
+        );
+        // The differential: both windows against the legacy definition.
+        let activation_window = driver
+            .director()
+            .expect("director")
+            .activation_latencies_ms
+            .samples_in_arrival_order();
+        let deactivation_window = driver
+            .director()
+            .expect("director")
+            .deactivation_latencies_ms
+            .samples_in_arrival_order();
+        assert!(
+            activation_window.len() <= 128,
+            "the 128-entry activation bound holds ({})",
+            activation_window.len()
+        );
+        assert!(deactivation_window.len() <= 128);
+        assert_eq!(
+            driver
+                .director()
+                .expect("director")
+                .activation_latencies_ms
+                .capacity(),
+            128,
+            "the activation window's capacity is the audit's 128"
+        );
+        for quantile in [0.5f64, 0.95, 1.0] {
+            assert_eq!(
+                driver
+                    .director()
+                    .expect("director")
+                    .activation_latency_percentile(quantile)
+                    .to_bits(),
+                percentile(&activation_window, quantile).to_bits(),
+                "activation window, q={quantile}"
+            );
+            assert_eq!(
+                driver
+                    .director()
+                    .expect("director")
+                    .deactivation_latency_percentile(quantile)
+                    .to_bits(),
+                percentile(&deactivation_window, quantile).to_bits(),
+                "deactivation window, q={quantile}"
+            );
+        }
+        // The overlay read pattern: p50 + p95 on every displayed frame
+        // (240 frames ≈ 4 s at 60 Hz) with NO new activation between.
+        // `sorts_before` already includes the differential reads'
+        // single materialization (the cache is still valid) — the
+        // overlay's 480 further reads over the UNCHANGED window cost
+        // ZERO additional sorts: 0 per displayed frame, where the
+        // pre-E12 form cloned and sorted TWICE per displayed frame.
+        let director = driver.director().expect("director");
+        let sorts_before = director.activation_latencies_ms.sorts_performed();
+        for _ in 0..240 {
+            let _ = (
+                director.activation_latency_percentile(0.50),
+                director.activation_latency_percentile(0.95),
+            );
+        }
+        assert_eq!(
+            director.activation_latencies_ms.sorts_performed(),
+            sorts_before,
+            "480 rank reads over unchanged samples, ZERO new sorts — 0 sorts per displayed frame (was 2/frame: p50 and p95 each cloned+sorted)"
+        );
+        // The next activation invalidates the cache exactly once more:
+        // ONE sort per new sample (per activation), never per read.
+        let target = director.diagnostics().activations;
+        let mut guard = 0;
+        while driver
+            .director()
+            .expect("director")
+            .diagnostics()
+            .activations
+            == target
+            && guard < 600
+        {
+            driver.run_headless(1);
+            guard += 1;
+        }
+        assert!(
+            driver
+                .director()
+                .expect("director")
+                .diagnostics()
+                .activations
+                > target,
+            "the cycling tour performed one more activation within {guard} ticks"
+        );
+        let _ = driver
+            .director()
+            .expect("director")
+            .activation_latency_percentile(0.50);
+        assert_eq!(
+            driver
+                .director()
+                .expect("director")
+                .activation_latencies_ms
+                .sorts_performed(),
+            sorts_before + 1,
+            "exactly one sort per activation (the new sample), not per read"
+        );
     }
 }

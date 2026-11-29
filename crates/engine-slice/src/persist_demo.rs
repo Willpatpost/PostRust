@@ -81,34 +81,62 @@ use engine_persist::{
     AuthorityMode, CanonicalMedium, CommitOutcome, ConsequenceId, Hash, RevisionRecord, SyncTier,
     T1Journal, UnknownReason,
 };
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+// E10: the graphical campaign's presentation imports — the renderer
+// and shell types resolve only under the default-on `presentation`
+// feature. The HEADLESS path (run_persist_demo_headless) and the
+// shared DemoOptions below carry no renderer type at all: the
+// present/validation preferences live in
+// crate::presentation_options (the always-compiled mirror), and the
+// one conversion to the renderer's own enums happens inside
+// run_persist_demo, at RenderConfig construction.
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+#[cfg(feature = "presentation")]
 use engine_shell::{
     DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig, resident_set_kib,
 };
 
 use crate::crossing::TransitionError;
+// (X4 F-1) The shared E12 ring — ungated (the math module itself is
+// presentation-independent; the broad `use crate::math` below serves
+// the presentation-only matrix helpers).
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
+#[cfg(feature = "presentation")]
 use crate::math;
+use crate::math::ExactWindowStats;
 use crate::npc::{NPC_COUNT, NpcConfig, NpcWorld, REGION_COUNT, install_initial_schedules};
 use crate::orchestration::{
     CloseReport, CompletionDisposition, OrchestratedSession, PublicationHandle, PublicationOutcome,
     SessionPhase, SubmitRefusal,
 };
-use crate::region::{RegionConfig, RegionDirector, stage4_state_fingerprint_hex};
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
+use crate::region::{
+    RegionConfig, RegionDirector, stage4_config_fingerprint_hex, stage4_state_fingerprint_hex,
+};
+#[cfg(feature = "presentation")]
 use crate::region_render::{build_region_scene_into, camera_presence, levels_compact};
-use crate::sim::SimConfig;
+use crate::sim::{FixedStepClock, SimConfig};
 use crate::soak_evidence::{
-    EvidenceCollector, EvidenceConfig, EvidenceError, EvidenceOutcome, EvidenceRecord, FrameSample,
-    MemorySample, PackageVerification, PersistenceKind, PersistenceSample, RegionSample,
-    TickSample, lod_ordinal, verify_package,
+    EvidenceCollector, EvidenceConfig, EvidenceError, EvidenceOutcome, EvidenceRecord,
+    PackageVerification, PersistenceKind, PersistenceSample, RegionSample, TickSample, lod_ordinal,
 };
+// E10: the frame/memory sample records and the package verification
+// CALL feed the GRAPHICAL soak's summary path (the headless report
+// reads its evidence through the collector's own finalization; the
+// PackageVerification TYPE stays imported — the summary helpers'
+// public signatures carry it in every configuration).
+#[cfg(feature = "presentation")]
+use crate::soak_evidence::{FrameSample, MemorySample, verify_package};
 use crate::soak_scenario::{
-    CoverageReport, DEFAULT_STABILIZATION_DEADLINE_SECS, PublicationTerminal, STAGE6_SCENARIO_SEED,
-    ScenarioRunReport, SoakScenario, SoakScenarioId, burst_payload, coverage_gate_failure,
+    CoverageReport, PublicationTerminal, STAGE6_SCENARIO_SEED, ScenarioRunReport, SoakScenario,
+    SoakScenarioId, burst_payload,
 };
+// E10: the deadline default and the coverage-gate failure helper
+// feed the GRAPHICAL integrated soak's summary (the headless replay
+// carries its own terminal accounting).
+#[cfg(feature = "presentation")]
+use crate::soak_scenario::{DEFAULT_STABILIZATION_DEADLINE_SECS, coverage_gate_failure};
 use crate::store::{SessionStore, StoreLocation};
 
 /// The demonstration campaign's identity (the founding record's
@@ -249,8 +277,13 @@ pub struct DemoStep {
     pub executed_ticks: u32,
     /// Due ticks accrued but not yet executed — a retained obligation
     /// that drains when catch-up capacity allows (never discarded).
-    pub outstanding_ticks: u32,
+    /// u64 (SIM-01): exact across the whole tick-rate range.
+    pub outstanding_ticks: u64,
     pub campaign_tick: Tick,
+    /// True when the requested elapsed time exceeded the remaining
+    /// supported time domain and was clamped to the boundary —
+    /// reported, never silent (mirrors `SimStep::domain_clamped`).
+    pub domain_clamped: bool,
 }
 
 /// The region whose plate the presence stands on (the deliberate
@@ -521,6 +554,10 @@ pub struct LaunchReport {
     pub recovered_at_tick: Option<Tick>,
     /// A recovered campaign's restored stage-4 fingerprint.
     pub recovered_fingerprint: Option<String>,
+    /// A recovered campaign's restored stage-4 behavioral-configuration
+    /// fingerprint (SIM-05): the authoritative Stage 4 comparison is
+    /// state PLUS behavior.
+    pub recovered_config_fingerprint: Option<String>,
 }
 
 struct TrackedPublication {
@@ -727,14 +764,16 @@ impl HeadlessReport {
         if let Some(anchor) = self.launch.anchor_revision {
             println!("  recovery anchor: {anchor}");
         }
-        if let (Some(tick), fingerprint) = (
+        if let (Some(tick), fingerprint, config) = (
             self.launch.recovered_at_tick,
             self.launch.recovered_fingerprint.as_deref(),
+            self.launch.recovered_config_fingerprint.as_deref(),
         ) {
             println!(
-                "  recovered at tick {} · restored fingerprint {}",
+                "  recovered at tick {} · restored fingerprint {} · restored cfg {}",
                 tick.as_u64(),
-                fingerprint.unwrap_or("?")
+                fingerprint.unwrap_or("?"),
+                config.unwrap_or("?")
             );
         }
         if let Some(failure) = &self.application_failure {
@@ -881,27 +920,37 @@ pub fn demo_scenario(
 pub struct PersistDemo {
     session: OrchestratedSession,
     timing: SimConfig,
-    period_ns: u128,
+    /// The fixed-step time/debt contract (SIM-01, the project-review
+    /// simulation audit) — the SAME `sim::FixedStepClock` the
+    /// `SimDriver` owns: the accepted rate, the elapsed-time domain,
+    /// the retained debt, the per-call bounded grant, and the
+    /// headless accounting. The duplicated narrowed arithmetic this
+    /// driver used to carry (its own `period_ns`/`accumulator_ns`
+    /// with u32 casts) is gone; each successfully advanced tick is
+    /// charged exactly once at its commit boundary inside `run_ticks`.
+    clock: FixedStepClock,
     /// The campaign clock at this session's start (0 for a fresh
     /// founding; the recovered clock for a relaunch) — the absolute
     /// time-accounting offset (HOLD-2).
     start_tick: u64,
-    accumulator_ns: u128,
-    /// Total elapsed time accepted via `advance` — timing state only,
-    /// never fingerprinted (the same discipline as `SimDriver`).
-    total_advanced_ns: u128,
-    headless_ticks: u64,
-    tick_ms_history: Vec<f64>,
+    /// (X4 F-1, adopted) The rolling per-tick `session.tick` duration
+    /// window — the shared `ExactWindowStats` fixed-capacity ring
+    /// (E12's landed public helper; the identical nearest-rank
+    /// percentile definition, one cached sort per observed sample
+    /// instead of clone-and-sort per read). Rolling 600 samples;
+    /// never fingerprinted, never an evidence schema field.
+    tick_ms_history: ExactWindowStats,
     /// The separately named COMPLETE-boundary measurement (the S6-C4
     /// corrective's instrumentation): the authoritative tick PLUS its
     /// capture-bearing confirmation and action lifecycle — the full
     /// `run_ticks` per-tick work — measured independently of `tick_ms`
     /// (whose existing meaning — the `session.tick` call alone — is
     /// preserved exactly). Rolling 600 samples, percentile-read like
-    /// `tick_ms_history`; never fingerprinted, never an evidence
+    /// `tick_ms_history` (the same `ExactWindowStats` ring — the X4
+    /// F-1 adoption); never fingerprinted, never an evidence
     /// schema field (the confirmation latency already lives in the
     /// persistence evidence family).
-    boundary_ms_history: Vec<f64>,
+    boundary_ms_history: ExactWindowStats,
     /// Complete boundary duration for every tick that changed region LOD.
     region_boundaries: engine_core::timing::TimingSamples,
     /// The FULL-RUN maximum complete-boundary duration and its
@@ -941,18 +990,15 @@ pub struct PersistDemo {
 }
 
 impl PersistDemo {
-    fn empty(session: OrchestratedSession, timing: SimConfig, period_ns: u128) -> Self {
+    fn empty(session: OrchestratedSession, timing: SimConfig) -> Self {
         let start_tick = session.clock().as_u64();
         PersistDemo {
             session,
+            clock: FixedStepClock::new(timing.tick_rate_hz, timing.max_catchup_per_frame),
             timing,
-            period_ns,
             start_tick,
-            accumulator_ns: 0,
-            total_advanced_ns: 0,
-            headless_ticks: 0,
-            tick_ms_history: Vec::new(),
-            boundary_ms_history: Vec::new(),
+            tick_ms_history: ExactWindowStats::with_capacity(600),
+            boundary_ms_history: ExactWindowStats::with_capacity(600),
             region_boundaries: engine_core::timing::TimingSamples::default(),
             boundary_max_ms: 0.0,
             boundary_max_tick: 0,
@@ -1028,8 +1074,8 @@ impl PersistDemo {
                 break;
             }
         }
-        let time_accounting_holds = self.ticks_due_total()
-            == self.session.clock().as_u64() + u64::from(self.outstanding_ticks());
+        let time_accounting_holds =
+            self.ticks_due_total() == self.session.clock().as_u64() + self.outstanding_ticks();
         let outstanding_after = self.outstanding_ticks();
         SoakDrain {
             deadline_secs,
@@ -1061,8 +1107,6 @@ impl PersistDemo {
         })?;
         let paths = CampaignPaths::new(campaign_dir);
         let location = StoreLocation::Database(paths.database.clone());
-        let rate = timing.tick_rate_hz.max(1);
-        let period_ns = 1_000_000_000u128 / u128::from(rate);
         let mut store = SessionStore::open(&location).map_err(|error| {
             format!(
                 "open the campaign store {}: {error} — refusing to touch the durable state",
@@ -1095,8 +1139,12 @@ impl PersistDemo {
                     session.spine(),
                     session.director(),
                 )),
+                recovered_config_fingerprint: Some(stage4_config_fingerprint_hex(
+                    session.spine(),
+                    session.director(),
+                )),
             };
-            let mut demo = Self::empty(session, timing, period_ns);
+            let mut demo = Self::empty(session, timing);
             demo.presence = vec![DEMO_PRESENCE];
             Ok((demo, report))
         } else {
@@ -1144,8 +1192,9 @@ impl PersistDemo {
                 anchor_revision: Some(anchor),
                 recovered_at_tick: None,
                 recovered_fingerprint: None,
+                recovered_config_fingerprint: None,
             };
-            let mut demo = Self::empty(session, timing, period_ns);
+            let mut demo = Self::empty(session, timing);
             demo.founded = true;
             demo.presence = presence;
             Ok((demo, report))
@@ -1222,15 +1271,18 @@ impl PersistDemo {
     }
 
     /// Accrued due-but-unexecuted ticks right now (retained
-    /// obligation — reported, never discarded).
-    pub fn outstanding_ticks(&self) -> u32 {
-        (self.accumulator_ns / self.period_ns) as u32
+    /// obligation — reported, never discarded) — u64 (SIM-01):
+    /// exact across the whole tick-rate range, never a wrapped u32.
+    pub fn outstanding_ticks(&self) -> u64 {
+        self.clock.outstanding()
     }
 
     /// The session-relative ticks due (this process only — the
-    /// advanced-time and headless executions).
+    /// advanced-time and headless executions). Saturating only
+    /// beyond the documented u64 domain (the `SimDriver`/player
+    /// precedent — never a wrap).
     pub fn session_ticks_due(&self) -> u64 {
-        (self.total_advanced_ns / self.period_ns) as u64 + self.headless_ticks
+        self.clock.ticks_due_total()
     }
 
     /// The ABSOLUTE campaign ticks due since founding (HOLD-2): the
@@ -1241,33 +1293,44 @@ impl PersistDemo {
     /// graphical frame alike (the no-discard invariant across
     /// sessions, never a false equation).
     pub fn ticks_due_total(&self) -> u64 {
-        self.start_tick + self.session_ticks_due()
+        self.start_tick.saturating_add(self.session_ticks_due())
     }
 
     /// Advances the authoritative session by elapsed monotonic time —
-    /// the `SimDriver::advance` discipline verbatim: elapsed time only
-    /// accrues due ticks (bounded per-frame catch-up; the remainder
-    /// stays accrued and reported as outstanding).
+    /// the `SimDriver::advance` discipline through the same
+    /// `sim::FixedStepClock` contract (SIM-01): wide due counts, the
+    /// grant capped in the wide type before its u32 conversion,
+    /// elapsed time beyond the supported domain clamped and reported.
+    /// The debt settlement is PER TICK at each tick's commit boundary
+    /// inside `run_ticks` — a mid-batch failure can no longer leave
+    /// the batch's earlier successful ticks in the clock AND in the
+    /// accrued debt (the double-charge shape the audit witnessed).
     pub fn advance(&mut self, elapsed: Duration) -> Result<DemoStep, TransitionError> {
-        self.total_advanced_ns += elapsed.as_nanos();
-        self.accumulator_ns += elapsed.as_nanos();
-        let due = (self.accumulator_ns / self.period_ns) as u32;
-        let executed = due.min(self.timing.max_catchup_per_frame);
-        self.run_ticks(executed, true)?;
-        self.accumulator_ns -= u128::from(executed) * self.period_ns;
+        let step = self.clock.advance_ns(elapsed.as_nanos());
+        self.run_ticks(step.granted, true)?;
         Ok(DemoStep {
-            executed_ticks: executed,
-            outstanding_ticks: due - executed,
+            executed_ticks: step.granted,
+            outstanding_ticks: self.clock.outstanding(),
             campaign_tick: self.session.clock(),
+            domain_clamped: step.domain_clamped,
         })
     }
 
     /// Runs exactly `ticks` fixed ticks — the headless deterministic
     /// path (no real-time input at all; these ticks never settle
-    /// accrued time debt).
+    /// accrued time debt). The full u64 width is consumed in
+    /// u32-bounded chunks (SIM-01: the old `ticks as u32` narrowing
+    /// executed zero ticks for a 2³² request), and each tick's
+    /// headless accounting is charged at its commit boundary inside
+    /// `run_ticks` — exactly once per successfully advanced tick.
     pub fn run_headless(&mut self, ticks: u64) -> Result<(), TransitionError> {
-        self.headless_ticks += ticks;
-        self.run_ticks(ticks as u32, false)
+        let mut remaining = ticks;
+        while remaining > 0 {
+            let chunk = remaining.min(u64::from(u32::MAX)) as u32;
+            self.run_ticks(chunk, false)?;
+            remaining -= u64::from(chunk);
+        }
+        Ok(())
     }
 
     fn run_ticks(&mut self, ticks: u32, settles_debt: bool) -> Result<(), TransitionError> {
@@ -1275,7 +1338,9 @@ impl PersistDemo {
         // the accumulator's due count as this batch begins. Per-tick
         // samples report it decrementing as the batch executes; the
         // headless path's free ticks never settle accrued debt.
-        let due_now = (self.accumulator_ns / self.period_ns) as u32;
+        // SIM-01: the wide count — the per-tick settlement below keeps
+        // it exact even when a later tick in the batch fails.
+        let due_now = self.clock.outstanding();
         for index in 0..ticks {
             // S6-C3: the tick-indexed scenario hook — every scripted
             // input is computed and applied per LOGICAL tick (never
@@ -1374,12 +1439,23 @@ impl PersistDemo {
             // reported under its own label, never as bare spine time.
             let start = Instant::now();
             let report = self.session.tick(&presence)?;
-            let tick_ms = start.elapsed().as_secs_f64() * 1000.0;
-            self.tick_ms_history.push(tick_ms);
-            let len = self.tick_ms_history.len();
-            if len > 600 {
-                self.tick_ms_history.drain(0..len - 600);
+            // SIM-01 (the project-review simulation audit): this tick
+            // COMMITTED — `session.tick` returned Ok, the campaign
+            // clock advanced — so its time accounting is charged HERE,
+            // exactly once, at the commit boundary. The old
+            // batch-level settlement (after every fallible tick
+            // returned) left this tick in the clock AND in the accrued
+            // debt whenever a LATER tick in the same batch failed; the
+            // post-failure drain then re-executed it as a phantom
+            // tick and the clock ran past `ticks_due_total`.
+            if settles_debt {
+                self.clock.settle_one();
+            } else {
+                self.clock.charge_headless_tick();
             }
+            let tick_ms = start.elapsed().as_secs_f64() * 1000.0;
+            // (X4 F-1) The ring bounds itself — no manual drain.
+            self.tick_ms_history.push(tick_ms);
             // The COMPLETE-boundary sample (the S6-C4 instrumentation):
             // the same `start`, elapsed AFTER the confirmation and the
             // action lifecycle — the full per-tick `run_ticks` work,
@@ -1475,9 +1551,18 @@ impl PersistDemo {
                 .is_some_and(|scenario| scenario.id().is_checkpoint(report.tick.as_u64()))
             {
                 let debt_now = if settles_debt {
-                    due_now.saturating_sub(index + 1)
+                    // SIM-01: the per-tick settlement above keeps this
+                    // exactly `due_now − (index + 1)`; computed wide.
+                    due_now
+                        .saturating_sub(u64::from(index) + 1)
+                        .min(u64::from(u32::MAX)) as u32
                 } else {
-                    (self.accumulator_ns / self.period_ns) as u32
+                    // The headless path never settles accrued debt.
+                    // X2 coordination note: the checkpoint's debt
+                    // observable stays u32 (the evidence schema's
+                    // field); the wide count saturates at the schema
+                    // boundary — in-domain values are unchanged.
+                    self.clock.outstanding().min(u64::from(u32::MAX)) as u32
                 };
                 let checkpoint = self
                     .scenario
@@ -1499,11 +1584,8 @@ impl PersistDemo {
                 self.region_boundaries.record(boundary_duration);
             }
             let boundary_ms = boundary_duration.as_secs_f64() * 1000.0;
+            // (X4 F-1) The ring bounds itself — no manual drain.
             self.boundary_ms_history.push(boundary_ms);
-            let boundary_len = self.boundary_ms_history.len();
-            if boundary_len > 600 {
-                self.boundary_ms_history.drain(0..boundary_len - 600);
-            }
             if boundary_ms > self.boundary_max_ms {
                 self.boundary_max_ms = boundary_ms;
                 self.boundary_max_tick = report.tick.as_u64();
@@ -1524,7 +1606,7 @@ impl PersistDemo {
         tick_ms: f64,
         report: &crate::orchestration::TickReport,
         index: u32,
-        due_now: u32,
+        due_now: u64,
         settles_debt: bool,
     ) {
         let Some(ev) = self.evidence.as_ref() else {
@@ -1534,7 +1616,7 @@ impl PersistDemo {
         let stats = spine.stats();
         let totals = spine.lane_totals();
         let outstanding = if settles_debt {
-            due_now.saturating_sub(index + 1)
+            due_now.saturating_sub(u64::from(index) + 1)
         } else {
             due_now
         };
@@ -1544,7 +1626,11 @@ impl PersistDemo {
             wall_offset_ms: ev.wall_offset_ms(),
             tick_ms,
             ticks_due_total: self.ticks_due_total(),
-            outstanding_ticks: outstanding,
+            // X2 coordination note (SIM-01): the evidence schema's
+            // u32 field saturates at the boundary — the driver's own
+            // accounting above stays wide; in-domain values are
+            // byte-identical.
+            outstanding_ticks: outstanding.min(u64::from(u32::MAX)) as u32,
             executed: stats.executed,
             scheduled: stats.scheduled,
             late_arrivals: stats.late_arrivals,
@@ -2050,15 +2136,9 @@ impl PersistDemo {
     /// spine execution as one timed unit, under its own label (never
     /// presented as bare spine time).
     pub fn tick_ms_percentile(&self, quantile: f64) -> f64 {
-        if self.tick_ms_history.is_empty() {
-            return 0.0;
-        }
-        let mut sorted = self.tick_ms_history.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let index = ((quantile * sorted.len() as f64).ceil() as usize)
-            .saturating_sub(1)
-            .min(sorted.len() - 1);
-        sorted[index]
+        // (X4 F-1) The shared ring's cached nearest-rank percentile —
+        // the IDENTICAL definition the clone-and-sort form held.
+        self.tick_ms_history.percentile(quantile)
     }
 
     pub fn tick_sample_count(&self) -> usize {
@@ -2074,15 +2154,9 @@ impl PersistDemo {
     /// boundary in the run summaries, where `tick_ms` alone
     /// structurally excludes the confirmation).
     pub fn boundary_ms_percentile(&self, quantile: f64) -> f64 {
-        if self.boundary_ms_history.is_empty() {
-            return 0.0;
-        }
-        let mut sorted = self.boundary_ms_history.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let index = ((quantile * sorted.len() as f64).ceil() as usize)
-            .saturating_sub(1)
-            .min(sorted.len() - 1);
-        sorted[index]
+        // (X4 F-1) The shared ring's cached nearest-rank percentile —
+        // the IDENTICAL definition the clone-and-sort form held.
+        self.boundary_ms_history.percentile(quantile)
     }
 
     pub fn boundary_sample_count(&self) -> usize {
@@ -2141,12 +2215,17 @@ impl PersistDemo {
 }
 
 // --------------------------------------------------- the graphical loop
+// (E10: everything from here through run_persist_demo's helpers is
+// presentation-only — the headless twin shares the campaign, the
+// crossings, the publication, and the close, never the camera, the
+// shell, or the renderer.)
 
 /// The demo's camera policy — the Stage 2/4 navigation verbatim (the
 /// application owns camera policy, not the renderer). `Space` is the
 /// deliberate action key; every historical binding (WASD, mouse look,
 /// Q/E roll, R/F vertical, Shift sprint, O overlay, Esc quit) behaves
 /// exactly as the render demo's does.
+#[cfg(feature = "presentation")]
 struct Camera {
     position: [f32; 3],
     yaw: f32,
@@ -2154,6 +2233,7 @@ struct Camera {
     roll: f32,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for Camera {
     fn default() -> Self {
         Camera {
@@ -2165,6 +2245,7 @@ impl Default for Camera {
     }
 }
 
+#[cfg(feature = "presentation")]
 impl Camera {
     fn update(&mut self, snapshot: &InputSnapshot, app: &ShellApp, dt: f32) -> [f32; 3] {
         let look = 0.0025;
@@ -2204,6 +2285,11 @@ impl Camera {
 /// S6-C4) plus the structural dormant occupancy (held obligations per
 /// region) and the capture ledger's pending total. Attribution
 /// metadata, never an allocation-exact per-NPC cost.
+///
+/// (E10: the RSS sampler is the SHELL's — the graphical loop's
+/// evidence emission; the headless path's memory evidence is the
+/// structural occupancy the scenario report already carries.)
+#[cfg(feature = "presentation")]
 fn emit_memory_evidence(demo: &PersistDemo, evidence: &EvidenceCollector) {
     let session = demo.session();
     let spine = session.spine();
@@ -2286,13 +2372,16 @@ fn confirmed_publications(close: &CloseReport) -> usize {
 pub struct SoakDrain {
     pub deadline_secs: u64,
     pub drain_ms: f64,
-    pub outstanding_before: u32,
-    pub outstanding_after: u32,
+    /// SIM-01: the retained-obligation counts are u64 — exact across
+    /// the whole tick-rate range (the invariant gate below depends
+    /// on them).
+    pub outstanding_before: u64,
+    pub outstanding_after: u64,
     /// The logical ticks executed during the drain — they consume the
     /// deterministic scripted inputs for ALREADY-ACCRUED logical time
     /// (post-cutoff catch-up, honestly attributable to the drain and
     /// never to the measured window).
-    pub executed_ticks: u32,
+    pub executed_ticks: u64,
     pub completed: bool,
     pub time_accounting_holds: bool,
     /// The drain's authoritative tick refusal, when one occurred
@@ -2407,13 +2496,19 @@ fn json_escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Serializes the S6-C3 soak summary (`s6-soak-summary/1`, written to
-/// the CAMPAIGN directory — the evidence package stays the pure
+/// Serializes the S6-C3 soak summary (`s6-soak-summary/2`, written
+/// to the CAMPAIGN directory — the evidence package stays the pure
 /// s6-evidence/2 five-stream contract, and this summary identifies
 /// it: the ACTUAL configured evidence directory, the independently
 /// verified package's schema version, and the verified-complete
 /// status — never an inferred path). Honest fields only: measured
-/// values as measured, verdicts as verdicts.
+/// values as measured, verdicts as verdicts. The built-from
+/// provenance is the build-time stamp (E5): the commit, the
+/// clean/dirty/unknown tree trichotomy, and the source disclosure
+/// — at /1 `git_dirty` was a boolean, which conflated an
+/// UNAVAILABLE status with clean; the runtime checkout stays the
+/// runbooks' independent record, separate from this binary
+/// provenance.
 #[allow(clippy::too_many_arguments)]
 pub fn soak_summary_json(
     measurement: &SoakMeasurement,
@@ -2424,13 +2519,16 @@ pub fn soak_summary_json(
     workload_gate: Option<&str>,
     timing: &SimConfig,
     git_commit: &str,
-    git_dirty: bool,
+    git_tree: &str,
+    git_provenance: &str,
 ) -> String {
     let mut json = String::new();
-    json.push_str("{\"schema\":\"s6-soak-summary/1\"");
+    json.push_str("{\"schema\":\"s6-soak-summary/2\"");
     json.push_str(&format!(
-        ",\"git_commit\":\"{}\",\"git_dirty\":{git_dirty}",
-        json_escape(git_commit)
+        ",\"git_commit\":\"{}\",\"git_dirty\":\"{}\",\"git_provenance\":\"{}\"",
+        json_escape(git_commit),
+        json_escape(git_tree),
+        json_escape(git_provenance)
     ));
     json.push_str(&format!(
         ",\"platform\":\"{}\",\"arch\":\"{}\"",
@@ -2573,6 +2671,13 @@ pub fn soak_summary_json(
 /// OR an application-level failure — a refused tick, a render error)
 /// runs the graceful durable close, with the original error preserved
 /// and the close outcome reported independently.
+/// The GRAPHICAL campaign demo (`--demo-persist <dir>` without
+/// `--headless`) — presentation-only (E10): the SDL shell, the
+/// Vulkan renderer, the region scene adapter, and the integrated
+/// wall-clock soak all live here, behind the default-on
+/// `presentation` feature. The headless twin below shares every
+/// gameplay, persistence, and replay transition with this path.
+#[cfg(feature = "presentation")]
 pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
     // C3-F2A: the integrated soak REQUIRES its scenario and its
     // evidence package (the workload definition and the audit trail
@@ -2601,11 +2706,15 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
     // The explicit opt-in (P3): the campaign visualization presents
     // over the Stage-2 demonstration scene, as it always has.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,
+        // P5 R1 (A11): the arena budgets stay at their DEFAULTS here —
+        // ..Default::default() fills today's constants (the demos'
+        // populations never approach the caps).
+        ..Default::default()
     };
     let mut renderer =
         Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
@@ -2655,8 +2764,18 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
             evidence.note_metadata("swapchain_images", &stats.swapchain_images.to_string());
             evidence.note_metadata("validation_active", &stats.validation_active.to_string());
             evidence.note_metadata("fps_target", &options.fps.to_string());
+            // E5: the BINARY's build provenance — the build-time
+            // stamp from build.rs, never a runtime checkout query
+            // (the runbooks verify the runtime checkout
+            // independently before the run, keeping the two
+            // records separate). The values are the honest
+            // trichotomy (clean / dirty / unknown — an unavailable
+            // tree status never reads as clean) plus the source
+            // disclosure: the manifest either identifies the built
+            // revision or explicitly discloses that it cannot.
             evidence.note_metadata("git_commit", env!("S7_GIT_COMMIT"));
             evidence.note_metadata("git_dirty", env!("S7_GIT_DIRTY"));
+            evidence.note_metadata("git_provenance", env!("S7_GIT_PROVENANCE"));
             if let Some(id) = options.scenario {
                 evidence.note_metadata("scenario", id.as_str());
                 evidence.note_metadata(
@@ -2710,14 +2829,16 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
         if let Some(anchor) = launch.anchor_revision {
             println!("  recovery anchor verified: {anchor}");
         }
-        if let (Some(tick), fingerprint) = (
+        if let (Some(tick), fingerprint, config) = (
             launch.recovered_at_tick,
             launch.recovered_fingerprint.as_deref(),
+            launch.recovered_config_fingerprint.as_deref(),
         ) {
             println!(
-                "  recovered at tick {} · restored fingerprint {}",
+                "  recovered at tick {} · restored fingerprint {} · restored cfg {}",
                 tick.as_u64(),
-                fingerprint.unwrap_or("?")
+                fingerprint.unwrap_or("?"),
+                config.unwrap_or("?")
             );
         }
         println!(
@@ -2812,10 +2933,11 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
     // capacity is reused every frame — no per-frame allocation).
     let mut region_scratch: Vec<engine_renderer::scene::SceneVertex> = Vec::new();
 
+    let mut snapshot = InputSnapshot::default();
     'run: loop {
         let frame_start = Instant::now();
         let input_start = frame_start;
-        let snapshot = app.frame();
+        app.frame_into(&mut snapshot);
         if snapshot.quit_requested || snapshot.keys_pressed.contains(&Keycode::Escape) {
             break;
         }
@@ -2850,11 +2972,15 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
             break;
         }
 
-        let split = frame_timing.begin_frame(frame_start, !snapshot.minimized);
+        // `rendering` follows the window's PERSISTENT minimized state
+        // (E2, the X3 carry): the state, not the per-poll edge — one
+        // minimize then empty polls stays suspended until a restore;
+        // the campaign clock keeps accruing either way.
+        let split = frame_timing.begin_frame(frame_start, !snapshot.window_minimized);
         frame_intervals.record(split.sim_advance);
         evidence_sample_index += 1;
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             // The campaign clock keeps advancing while the application
             // runs — no silent pause policy (the accepted discipline).
             let sim_start = Instant::now();
@@ -3138,7 +3264,11 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
         measurement.cutoff = Some(SoakCutoff {
             wall_duration_ms: measurement.start.elapsed().as_secs_f64() * 1000.0,
             campaign_tick: demo.session().clock().as_u64(),
-            outstanding_debt: demo.outstanding_ticks(),
+            // X2 coordination note (SIM-01): the soak report schema's
+            // u32 debt field saturates at the boundary — the driver's
+            // own accounting stays wide; in-domain values are
+            // byte-identical.
+            outstanding_debt: demo.outstanding_ticks().min(u64::from(u32::MAX)) as u32,
             // C3-F5A: the IN-WINDOW scripted count — the scenario's
             // own counter at the cutoff, before any drain tick runs.
             scenario_tick_at_cutoff: demo
@@ -3694,7 +3824,8 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
             soak_gate_failure.as_deref(),
             &timing_config,
             env!("S7_GIT_COMMIT"),
-            env!("S7_GIT_DIRTY") == "true",
+            env!("S7_GIT_DIRTY"),
+            env!("S7_GIT_PROVENANCE"),
         );
         match publish_soak_summary(&options.campaign_dir, &summary) {
             Ok(path) => println!("  summary: {}", path.display()),
@@ -3797,8 +3928,16 @@ pub fn run_persist_demo_headless(options: DemoOptions) -> Result<HeadlessReport,
         evidence.note_metadata("mode", "headless");
         evidence.note_metadata("platform", std::env::consts::OS);
         evidence.note_metadata("headless_ticks", &options.headless_ticks.to_string());
+        // E5: the BINARY's build provenance — the build-time stamp
+        // from build.rs, never a runtime checkout query (the
+        // runbooks verify the runtime checkout independently before
+        // the run, keeping the two records separate). The values
+        // are the honest trichotomy (clean / dirty / unknown) plus
+        // the source disclosure: the manifest either identifies the
+        // built revision or explicitly discloses that it cannot.
         evidence.note_metadata("git_commit", env!("S7_GIT_COMMIT"));
         evidence.note_metadata("git_dirty", env!("S7_GIT_DIRTY"));
+        evidence.note_metadata("git_provenance", env!("S7_GIT_PROVENANCE"));
         if let Some(id) = options.scenario {
             evidence.note_metadata("scenario", id.as_str());
             evidence.note_metadata(
@@ -3890,7 +4029,7 @@ pub fn run_persist_demo_headless(options: DemoOptions) -> Result<HeadlessReport,
     let action_publication = demo.publication_state().cloned();
     let closed_at_tick = demo.session().clock();
     let closed_ticks_due = demo.ticks_due_total();
-    let closed_outstanding = u64::from(demo.outstanding_ticks());
+    let closed_outstanding = demo.outstanding_ticks();
     let closed_fingerprint =
         stage4_state_fingerprint_hex(demo.session().spine(), demo.session().director());
     let closed_region = demo.action().map(|record| {

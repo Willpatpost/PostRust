@@ -71,27 +71,46 @@
 //! dead-ahead discipline): the player trace stays libm-free and
 //! cross-platform bit-stable under `engine-core/player-trace/1`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// E10: the interactive loop's wall-clock anchors (the headless
+// scripts pace on the tick counter, never the wall clock).
+#[cfg(feature = "presentation")]
+use std::time::Instant;
 
 use engine_core::adversary::{AdversaryConfig, AdversaryState, AdversaryWorld};
 use engine_core::{
     AttackProfile, AttackRequest, CameraMode, CollisionWorld, Combatant, DamageOutcome, Health,
     HitResolution, MissKind, MoveIntent, PlayerDriver, PlayerState, Spine, StaticCollider, Tick,
-    camera_pose_obstructed, health_full, look_direction, player_box, resolve_attack,
+    camera_pose_obstructed, health_full, look_direction, player_box,
 };
+// E10: the interactive arena's presentation imports — the two
+// deterministic HEADLESS scenarios below (winnable, failure) share
+// the arena, the config, the state, and the evidence, never the
+// renderer, the shell, or the audio cues.
+#[cfg(feature = "presentation")]
 use engine_renderer::scene::SceneVertex;
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+// E10: the option fields carry the always-compiled preference
+// mirror (the fields themselves are presentation-gated with the
+// interactive half).
+#[cfg(feature = "presentation")]
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
+#[cfg(feature = "presentation")]
 use engine_shell::{
     Audio, AudioStatus, Cue, DriverPreference, InputSnapshot, Keycode, MouseButton, ShellApp,
     ShellConfig,
 };
 
+use crate::combat_adoption::FireRoster;
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
+#[cfg(feature = "presentation")]
 use crate::math;
-use crate::playable_demo::{map_playable_input, playable_player_config};
+#[cfg(feature = "presentation")]
+use crate::playable_demo::map_playable_input;
+use crate::playable_demo::playable_player_config;
+#[cfg(feature = "presentation")]
 use crate::player_controls::{Action, PlayerControls};
 
 // ==================================================== the arena layout
@@ -963,7 +982,22 @@ impl CombatDemo {
         // perceives through and the player collides with — identical
         // boxes, built from the same literal; the split-borrow
         // composition's flagged copy).
-        let resolution = resolve_attack(fire_world, &request, &targets);
+        //
+        // F09 (Q04) — the indexed-query ADOPTION BOUNDARY at this
+        // composition: one stable roster revision per press (the
+        // roster is THIS press's — the body patrols between presses,
+        // so the revision changes every fire), carrying ONE trace
+        // (the press edge; the 18-tick cooldown bounds the rate).
+        // Both gate halves decline (roster 1 far below the
+        // composition's roster gate; queries 1 below its query
+        // gate), so the seam keeps the exact linear resolver — the
+        // audit's retained tiny-roster path, bit-identical by the
+        // same-call identity. A scaled composition (roster ≥ the
+        // gate AND queries ≥ the gate) adopts the CombatIndex
+        // through this same call — the equivalence, crossover, and
+        // fallback evidence lives in `combat_adoption`.
+        let roster = FireRoster::for_revision(&targets, 1);
+        let resolution = roster.resolve(fire_world, &request);
         match resolution {
             HitResolution::Hit { .. } => {
                 encounter.hits += 1;
@@ -1085,12 +1119,24 @@ impl CombatDemo {
     /// round counter is the only thing that survives.
     pub fn reset(&mut self) {
         let rounds = self.encounter.rounds + 1;
-        let driver = PlayerDriver::new(
+        // E7 (the project-review audit): the trace policy is a SESSION
+        // policy — the rebuilt driver INHERITS the previous driver's
+        // recording setting instead of silently re-enabling per-tick
+        // recording. The interactive loop disables recording at
+        // startup (the cadence-dependent live input is not a
+        // determinism surface); before this, every reset turned an
+        // unbounded trace back on (the audit measured six retained
+        // entries per 100 ms — 28 B/entry, ≈ 6 MB/h at 60 ticks/s).
+        // The scripted replay path never disables recording, so its
+        // full traces survive the reset unchanged.
+        let trace_policy = self.driver.trace_recording();
+        let mut driver = PlayerDriver::new(
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             arena_world(),
             crate::player_demo::DEMO_TICK_HZ,
         );
+        driver.set_trace_recording(trace_policy);
         self.driver = driver;
         self.encounter = EncounterState::fresh(&self.config);
         self.encounter.rounds = rounds;
@@ -1241,6 +1287,9 @@ fn ray_box_entry(
 /// look, camera toggle — the SAME mapping, so the corrected mouse
 /// controls hold) plus the fire edge.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+// E10: the shell-snapshot input mapping is the interactive
+// half's.
+#[cfg(feature = "presentation")]
 pub struct CombatMappedInput {
     pub intent: MoveIntent,
     /// A fresh left-mouse press this frame (edge-triggered; holding
@@ -1252,6 +1301,7 @@ pub struct CombatMappedInput {
 /// Maps a shell snapshot onto the combat intents: the playable
 /// mapping verbatim (WASD, Space, Shift, mouse look, C camera, the
 /// focus-loss neutralization) plus left-mouse fire.
+#[cfg(feature = "presentation")]
 pub fn map_combat_input(snapshot: &InputSnapshot, sprint_held: bool) -> CombatMappedInput {
     let playable = map_playable_input(snapshot, sprint_held);
     let neutral = snapshot.focus_lost || snapshot.minimized;
@@ -1500,6 +1550,7 @@ fn encounter_evidence(demo: &CombatDemo, scenario: &str, done_tick: u64) -> Stri
 /// Demo options; CLI parsing lives in the binary (the playable
 /// pattern).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "presentation")]
 pub struct CombatOptions {
     pub fps: u32,
     pub present: PresentModePreference,
@@ -1508,6 +1559,7 @@ pub struct CombatOptions {
     pub validation: ValidationPreference,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for CombatOptions {
     fn default() -> Self {
         CombatOptions {
@@ -1563,6 +1615,7 @@ pub fn overlay_ascii(line: &str) -> String {
 /// change event plays `Cue::WeaponSwitch`; a per-adversary defeat
 /// event (the multi-adversary partial-victory line, distinct from
 /// the encounter's terminal) plays `Cue::AdversaryDefeated`.
+#[cfg(feature = "presentation")]
 fn play_cues_for(audio: &mut Audio, line: &str) {
     if line.starts_with("fire refused") {
         return;
@@ -1594,6 +1647,7 @@ fn play_cues_for(audio: &mut Audio, line: &str) {
 /// Appends an axis-aligned box as non-indexed triangle vertices (the
 /// playable demo's rectangle generalization — same face order,
 /// winding, and shading).
+#[cfg(feature = "presentation")]
 fn push_rect_box(vertices: &mut Vec<SceneVertex>, min: [f32; 3], max: [f32; 3], color: [f32; 3]) {
     let shade = |multiplier: f32| {
         [
@@ -1653,6 +1707,8 @@ fn push_rect_box(vertices: &mut Vec<SceneVertex>, min: [f32; 3], max: [f32; 3], 
 /// everywhere, and SEAT C's audio cues wired at the event
 /// observation points (the encounter remains fully playable silent —
 /// gameplay never gates on audio).
+// E10: the interactive arena demo — presentation-only.
+#[cfg(feature = "presentation")]
 pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
     let shell_config = ShellConfig {
         title: "Sektor7 original engine — Cycle 3 P6 combat encounter".to_string(),
@@ -1672,8 +1728,8 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
     let mut event_cursor: usize = 0;
 
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         // The composition fix at integration: D's scene separation added
         // this field after F's branch diverged — the combat demo is a game
@@ -1681,6 +1737,10 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
         // playable_demo idiom).
         demo_scene: DemoScenePreference::Omitted,
         depth_format: DepthFormatPreference::Auto,
+        // P5 R1 (A11): the arena budgets stay at their DEFAULTS here —
+        // ..Default::default() fills today's constants (the demos'
+        // populations never approach the caps).
+        ..Default::default()
     };
     let mut renderer =
         Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
@@ -1742,9 +1802,10 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
     // byte-identical with the vignette on or off).
     let mut defeat_started_at: Option<Instant> = None;
 
+    let mut snapshot = InputSnapshot::default();
     loop {
         let frame_start = Instant::now();
-        let mut snapshot = app.frame();
+        app.frame_into(&mut snapshot);
         let sprint_held = controls.map_frame(&mut snapshot, |key| app.is_held(key));
         if snapshot.focus_lost || snapshot.minimized {
             demo.driver.clear_pending_input();
@@ -1761,7 +1822,11 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
             event_cursor = 0;
             defeat_started_at = None;
         }
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        // `rendering` follows the window's PERSISTENT minimized state
+        // (E2, the X3 carry): the state, not the per-poll edge — one
+        // minimize then empty polls stays suspended until a restore;
+        // the encounter keeps its tick obligation either way.
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
 
         let mapped = map_combat_input(&snapshot, sprint_held);
         if mapped.toggle_camera {
@@ -1785,7 +1850,7 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
             event_cursor += 1;
         }
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }

@@ -49,20 +49,35 @@ use engine_core::{
     MoveIntent, PlayerDriver, PlayerState, RotatedCollider, Spine, StaticCollider, Tick, WeaponId,
     WeaponSet, WeaponSpec, camera_pose_obstructed, health_full, look_direction, try_fire,
 };
+// E10: the interactive courtyard's presentation imports — the four
+// deterministic HEADLESS scenarios below (winnable, failure, wave
+// winnable, wave failure) share the arena, the configs, the state,
+// and the evidence strings, never the renderer, the shell, the
+// audio cues, or the frame adapter.
+#[cfg(feature = "presentation")]
 use engine_renderer::scene::SceneVertex;
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+// E10: the option fields carry the always-compiled preference
+// mirror (the fields themselves are presentation-gated with the
+// interactive half).
+#[cfg(feature = "presentation")]
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
+#[cfg(feature = "presentation")]
 use engine_shell::{
     Audio, AudioStatus, DriverPreference, InputSnapshot, Keycode, MouseButton, ShellApp,
     ShellConfig,
 };
 
 use crate::encounter_events::{PresentationEvent, PresentationStream, RayFact, RayImpact, Volley};
+#[cfg(feature = "presentation")]
 use crate::encounter_frame::EncounterFrame;
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
-use crate::playable_demo::{map_playable_input, playable_player_config};
+#[cfg(feature = "presentation")]
+use crate::playable_demo::map_playable_input;
+use crate::playable_demo::playable_player_config;
+#[cfg(feature = "presentation")]
 use crate::player_controls::{Action, PlayerControls};
 
 // ==================================================== the arena layout
@@ -1250,6 +1265,22 @@ impl EncounterDemo {
         // adversary boxes, skipping DEFEATED bodies.
         let mut targets = Vec::with_capacity(spine.world().count());
         encounter_targets(&mut targets, spine.world());
+        // F09 (Q04) — the indexed-query ADOPTION BOUNDARY at the
+        // encounter's volley: this revision's roster is 1–4 bodies
+        // (rebuilt every fire — the bodies move), carrying 1 ray
+        // (precision) or 5 (the spread volley). The ROSTER half of
+        // the composition gate declines at every roster that exists
+        // today (1–4, far below the gate), so the volley keeps
+        // `try_fire`'s exact linear per-ray resolves — the retained
+        // tiny-roster path, unchanged. The ENGINE-side half of the
+        // B06-recorded seam — `FireContext` carrying
+        // `Option<&CombatIndex>` so `try_fire`'s rays route through
+        // the composition's per-revision handle (the
+        // `combat_adoption::FireRoster` this composition would build
+        // right here, at the same scope) — is the recorded follow-up
+        // for a combat composition at/above the gate; the query half
+        // (a 5-ray volley vs the measured crossover) is measured and
+        // recorded in `combat_adoption`'s crossover table.
         // THE CONTEXT (the contract's §3 FireContext form): THIS
         // tick's eye + look direction (camera-agnostic — the same
         // request in both camera modes), the targets, the shared
@@ -1984,6 +2015,9 @@ pub fn encounter_fingerprint_hex(demo: &EncounterDemo) -> String {
 /// (movement, look, camera toggle — the SAME mapping, so the
 /// corrected mouse controls hold) plus the fire edge.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+// E10: the shell-snapshot input mapping is the interactive
+// half's.
+#[cfg(feature = "presentation")]
 pub struct EncounterMappedInput {
     pub intent: MoveIntent,
     /// A fresh left-mouse press this frame (edge-triggered).
@@ -2003,6 +2037,7 @@ pub struct EncounterMappedInput {
 /// Maps a shell snapshot onto the encounter intents: the playable
 /// mapping verbatim plus left-mouse fire, R reset, and the weapon
 /// selection edges.
+#[cfg(feature = "presentation")]
 pub fn map_encounter_input(snapshot: &InputSnapshot, sprint_held: bool) -> EncounterMappedInput {
     let playable = map_playable_input(snapshot, sprint_held);
     let neutral = snapshot.focus_lost || snapshot.minimized;
@@ -2028,6 +2063,7 @@ pub fn map_encounter_input(snapshot: &InputSnapshot, sprint_held: bool) -> Encou
 
 /// Demo options; CLI parsing lives in the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "presentation")]
 pub struct EncounterOptions {
     pub fps: u32,
     pub present: PresentModePreference,
@@ -2036,6 +2072,7 @@ pub struct EncounterOptions {
     pub validation: ValidationPreference,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for EncounterOptions {
     fn default() -> Self {
         EncounterOptions {
@@ -2048,8 +2085,23 @@ impl Default for EncounterOptions {
     }
 }
 
+/// The courtyard boxes' visual colors by role (the axis-aligned
+/// structure's palette — single-sourced for the per-frame visit and
+/// the retained static architecture's expansion, so the two paths
+/// cannot drift). Pure. (Not presentation-gated: like the visits it
+/// feeds, it carries only authored f32 content — the E10 headless
+/// composition compiles it without the renderer edge.)
+fn static_box_color(role: EncounterRole) -> [f32; 3] {
+    match role {
+        EncounterRole::Perimeter => [0.35, 0.35, 0.40],
+        EncounterRole::CentralBlock => [0.42, 0.38, 0.32],
+        EncounterRole::WingWall => [0.30, 0.32, 0.38],
+    }
+}
+
 /// Eight corners are indexed by the high X, Y and Z bits respectively.
-fn box_corners(min: [f32; 3], max: [f32; 3]) -> [[f32; 3]; 8] {
+#[cfg(feature = "presentation")]
+pub(crate) fn box_corners(min: [f32; 3], max: [f32; 3]) -> [[f32; 3]; 8] {
     std::array::from_fn(|i| {
         std::array::from_fn(|axis| {
             if i & (1 << axis) == 0 {
@@ -2063,7 +2115,8 @@ fn box_corners(min: [f32; 3], max: [f32; 3]) -> [[f32; 3]; 8] {
 
 /// Clockwise faces as seen from outside, matching the Vulkan scene pipeline.
 /// Both oriented cover and axis-aligned bodies use the same winding.
-fn append_box(vertices: &mut Vec<SceneVertex>, corners: [[f32; 3]; 8], color: [f32; 3]) {
+#[cfg(feature = "presentation")]
+pub(crate) fn append_box(vertices: &mut Vec<SceneVertex>, corners: [[f32; 3]; 8], color: [f32; 3]) {
     for ([a, b, c, d], light) in [
         ([6, 2, 3, 7], 1.0),
         ([0, 4, 5, 1], 0.45),
@@ -2097,13 +2150,31 @@ fn visit_encounter_boxes(
     mut visit: impl FnMut([f32; 3], [f32; 3], [f32; 3]),
 ) {
     for class_box in ENCOUNTER_BOXES {
-        let color = match class_box.role {
-            EncounterRole::Perimeter => [0.35, 0.35, 0.40],
-            EncounterRole::CentralBlock => [0.42, 0.38, 0.32],
-            EncounterRole::WingWall => [0.30, 0.32, 0.38],
-        };
-        visit(class_box.min, class_box.max, color);
+        visit(
+            class_box.min,
+            class_box.max,
+            static_box_color(class_box.role),
+        );
     }
+    visit_encounter_dynamic_boxes(demo, box_proxy, &mut visit);
+}
+
+/// The DYNAMIC half of the arena visit — E8's split of
+/// [`visit_encounter_boxes`]: the adversaries' bodies and the
+/// third-person player proxy, everything that moves or recolors
+/// between presented frames. The STATIC half (the courtyard boxes,
+/// the rotated cover, the floor markings) moved to the retained
+/// [`StaticArchitecture`]; this half stays the per-frame expansion
+/// (the audit's "keeping actor/effect/foreground streams dynamic").
+/// (Not presentation-gated: the visit shape it shares with
+/// [`visit_encounter_boxes`] carries only authored f32 content —
+/// the E10 headless composition compiles it without the renderer
+/// edge.)
+pub(crate) fn visit_encounter_dynamic_boxes(
+    demo: &EncounterDemo,
+    box_proxy: bool,
+    mut visit: impl FnMut([f32; 3], [f32; 3], [f32; 3]),
+) {
     for index in 0..demo.spine.world().count() {
         let adversary = demo.spine.world().adversary(index);
         let color = match adversary.state {
@@ -2135,11 +2206,20 @@ pub fn cover_render_pieces() -> [(RotatedCollider, [f32; 3]); 2] {
 
 /// Assembles one encounter frame's scene geometry into `out`
 /// (cleared first) — the shared presentation seam (the playable
-/// demo's discipline).
+/// demo's discipline). E8: this free function KEEPS the per-call
+/// regeneration by design — it is the DIFFERENTIAL ORACLE the
+/// static-reuse battery compares the retained range against (and
+/// the playable seam's builder); the interactive encounter's
+/// per-presented-frame path rides the retained
+/// [`StaticArchitecture`] through `encounter_frame` instead.
+#[cfg(feature = "presentation")]
 pub fn build_encounter_vertices_into(out: &mut Vec<SceneVertex>, demo: &EncounterDemo) {
     build_arena(out, demo, true);
 }
 
+// (E10: the arena's scene-geometry assembly is the presentation
+// seam — the headless scenarios never build vertices.)
+#[cfg(feature = "presentation")]
 pub(crate) fn build_arena(out: &mut Vec<SceneVertex>, demo: &EncounterDemo, box_proxy: bool) {
     out.clear();
     visit_encounter_boxes(demo, box_proxy, |min, max, color| {
@@ -2154,13 +2234,208 @@ pub(crate) fn build_arena(out: &mut Vec<SceneVertex>, demo: &EncounterDemo, box_
 }
 
 /// Append the exact collision shape, including its rotation, to the world batch.
+#[cfg(feature = "presentation")]
 pub fn push_rotated_box(
     vertices: &mut Vec<SceneVertex>,
     collider: &RotatedCollider,
     color: [f32; 3],
 ) {
-    let corners = box_corners(collider.half.map(|v| -v), collider.half);
+    // CA-05 consumer adaptation: the half-extents read goes through
+    // the accessor (the field is private since the
+    // stale-cached-bounds fix).
+    let half = collider.half();
+    let corners = box_corners(half.map(|v| -v), half);
     append_box(vertices, corners.map(|p| collider.to_world(p)), color);
+}
+
+/// Marks the two actual wake lines and supplies low-contrast ground
+/// references. The ground plane supports movement; the accepted
+/// hitscan world includes only the courtyard colliders. Open
+/// markings leave clear rays visible below it. (E8: moved beside the
+/// arena content it authors — the markings are STATIC ARCHITECTURE,
+/// a retained range's trailing segment, no longer a per-frame copy
+/// into the frame's own scratch.)
+#[cfg(feature = "presentation")]
+pub(crate) fn courtyard_markings(out: &mut Vec<SceneVertex>) {
+    static MARKINGS: std::sync::OnceLock<Vec<SceneVertex>> = std::sync::OnceLock::new();
+    out.extend_from_slice(MARKINGS.get_or_init(|| {
+        let mut mesh = Vec::new();
+        let mut strip = |x0: f32, z0: f32, x1: f32, z1: f32, col| {
+            for pos in [
+                [x0, 0., z1],
+                [x0, 0., z0],
+                [x1, 0., z0],
+                [x0, 0., z1],
+                [x1, 0., z0],
+                [x1, 0., z1],
+            ] {
+                mesh.push(SceneVertex { pos, col });
+            }
+        };
+        let gray = [0.15, 0.18, 0.20];
+        for x in (-12..=12).step_by(4) {
+            strip(x as f32, -15.7, x as f32 + 0.028, 9.7, gray);
+        }
+        for z in (-12..=8).step_by(4) {
+            strip(-12.7, z as f32, 12.7, z as f32 + 0.028, gray);
+        }
+        for (z, color) in [
+            (ACTIVATION_Z, [0.23, 0.50, 0.51]),
+            (ACTIVATION_LINE_B_Z, [0.49, 0.34, 0.16]),
+        ] {
+            for x in (-12..12).step_by(2) {
+                strip(x as f32, z, x as f32 + 1., z + 0.08, color);
+            }
+        }
+        mesh
+    }));
+}
+
+/// E8 (project review): the encounter's STATIC ARCHITECTURE — the
+/// authored arena content that never changes between presented
+/// frames (the seven courtyard boxes, the two rotated cover pieces,
+/// the floor markings), expanded into scene vertices ONCE per frame
+/// builder and RETAINED. The base presentation rebuilt this range
+/// from the authored constants on EVERY presented frame (the
+/// audit's finding: "retaining vector capacity saves allocation, but
+/// leaves the vertex generation and transfer proportional to static
+/// scene size on every frame"); the retained range replaces that
+/// per-frame regeneration with segment copies at the range's exact
+/// batch positions. The RESIDENT upload-once comparison (statics
+/// leaving the per-frame batch entirely) is the scene contract's
+/// follow-up — the encounter's unlit vertex-colored material is not
+/// yet expressible in the admitted lit-mesh form; see the E8 lane
+/// report's flag.
+///
+/// The three segments keep the LEGACY batch order exactly — the
+/// courtyard boxes LEAD the world batch, the rotated cover follows
+/// the dynamic adversary/proxy bodies, the markings trail the cover
+/// — so the assembled batch is byte-identical to the base shape and
+/// no depth-order or blend-order fact can move (the presentation
+/// seams' hard rule; the differential battery pins it).
+#[cfg(feature = "presentation")]
+#[derive(Default)]
+pub struct StaticArchitecture {
+    /// The courtyard boxes — the world batch's LEADING static range.
+    boxes: Vec<SceneVertex>,
+    /// The rotated cover pieces — the static range between the
+    /// dynamic adversary/proxy bodies and the floor markings.
+    cover: Vec<SceneVertex>,
+    /// The floor markings — the TRAILING static range (the full
+    /// presentation's tail; the base-only reference workload
+    /// excludes this segment).
+    markings: Vec<SceneVertex>,
+    /// E8's defect counter: static vertices the expansion path has
+    /// REGENERATED over this architecture's lifetime — the audit's
+    /// "vertex generation proportional to static scene size", made
+    /// countable through the frame builder's own public data. The
+    /// base shape grew this by the static size EVERY presented
+    /// frame; the retained range grows it exactly once.
+    regenerated: u64,
+    built: bool,
+}
+
+#[cfg(feature = "presentation")]
+impl StaticArchitecture {
+    /// EXPANDS the authored architecture from its constants — the
+    /// one-time build AND the differential oracle's recompute path.
+    /// Pure: the inputs are the const box table, the pure rotated-
+    /// cover constructors, and the cached markings table; two calls
+    /// produce byte-identical segments. Every vertex pushed here
+    /// counts into [`Self::regenerated_vertices`].
+    pub fn regenerate(&mut self) {
+        self.regenerate_scaled(0);
+    }
+
+    /// The measurement harness's SCALED build (E8's static/dynamic
+    /// scaling table): the authored architecture plus `extra_boxes`
+    /// synthetic perimeter-shaped courtyard boxes — the same
+    /// `append_box` expansion and per-box vertex cost as the
+    /// authored layout, placed along the far wall's inside face —
+    /// so the harness can scale the STATIC range independently of
+    /// the dynamic streams (the audit's measurement requirement).
+    /// PRODUCTION PATHS ALWAYS PASS 0: the authored arena is the
+    /// fixed seven-box layout, and no interactive route ever scales
+    /// it (the synthetic boxes are render-range content only — the
+    /// harness never draws or collides them).
+    pub fn regenerate_scaled(&mut self, extra_boxes: usize) {
+        self.boxes.clear();
+        for class_box in ENCOUNTER_BOXES {
+            append_box(
+                &mut self.boxes,
+                box_corners(class_box.min, class_box.max),
+                static_box_color(class_box.role),
+            );
+        }
+        for index in 0..extra_boxes {
+            let min = [
+                -12.6 + 0.31 * (index % 80) as f32,
+                0.0,
+                -15.55 + 0.02 * (index / 80) as f32,
+            ];
+            let max = [min[0] + 0.28, 3.0, min[2] + 0.02];
+            append_box(
+                &mut self.boxes,
+                box_corners(min, max),
+                static_box_color(EncounterRole::Perimeter),
+            );
+        }
+        self.cover.clear();
+        for (collider, color) in cover_render_pieces() {
+            push_rotated_box(&mut self.cover, &collider, color);
+        }
+        self.markings.clear();
+        courtyard_markings(&mut self.markings);
+        self.regenerated += (self.boxes.len() + self.cover.len() + self.markings.len()) as u64;
+        self.built = true;
+    }
+
+    /// Expands the architecture on first use — the frame builder's
+    /// one-time build (the retained range's whole regeneration
+    /// budget).
+    pub(crate) fn ensure_built(&mut self) {
+        if !self.built {
+            self.regenerate();
+        }
+    }
+
+    /// The courtyard boxes' retained range — the world batch's
+    /// leading static segment.
+    pub fn boxes(&self) -> &[SceneVertex] {
+        &self.boxes
+    }
+
+    /// The rotated cover pieces' retained range — the static segment
+    /// after the dynamic adversary/proxy bodies.
+    pub fn cover(&self) -> &[SceneVertex] {
+        &self.cover
+    }
+
+    /// The floor markings' retained range — the trailing static
+    /// segment (the full presentation only).
+    pub fn markings(&self) -> &[SceneVertex] {
+        &self.markings
+    }
+
+    /// The whole retained range's vertex count (all three segments).
+    pub fn vertices(&self) -> usize {
+        self.boxes.len() + self.cover.len() + self.markings.len()
+    }
+
+    /// The retained range's bytes (vertices × the scene vertex's
+    /// size) — the measurement harness's static byte column and the
+    /// resident upload-once comparison's one-time upload.
+    pub fn bytes(&self) -> usize {
+        self.vertices() * std::mem::size_of::<SceneVertex>()
+    }
+
+    /// E8's defect counter — the static vertices the expansion path
+    /// has regenerated over this architecture's lifetime. The audit's
+    /// before shape grew this by the static size on every presented
+    /// frame; the retained range grows it exactly once per builder.
+    pub fn regenerated_vertices(&self) -> u64 {
+        self.regenerated
+    }
 }
 
 /// The interactive integrated encounter (`--encounter`): the
@@ -2172,11 +2447,14 @@ pub fn push_rotated_box(
 /// — gameplay never gates on audio), and the HUD data consumed by
 /// the basic overlay (SEAT F renders the refined presentation
 /// against the same `EncounterHud` read).
+// E10: the interactive courtyard demo — presentation-only.
+#[cfg(feature = "presentation")]
 pub fn run_encounter_demo(options: EncounterOptions) -> Result<(), String> {
     run_encounter_demo_with_hud_scale(options, 1.0)
 }
 
 /// Runs the encounter with HUD text and geometry scaled relative to the default.
+#[cfg(feature = "presentation")]
 pub fn run_encounter_demo_with_hud_scale(
     options: EncounterOptions,
     hud_scale: f32,
@@ -2206,11 +2484,15 @@ pub fn run_encounter_demo_with_hud_scale(
     // The scene-separation idiom: a game scene — the default omitted
     // renderer with the demo's OWN geometry.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Omitted,
         depth_format: DepthFormatPreference::Auto,
+        // P5 R1 (A11): the arena budgets stay at their DEFAULTS here —
+        // ..Default::default() fills today's constants (the demos'
+        // populations never approach the caps).
+        ..Default::default()
     };
     let mut renderer =
         Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
@@ -2274,9 +2556,10 @@ pub fn run_encounter_demo_with_hud_scale(
     let mut timing = FrameTiming::new();
     let mut diagnostic = String::new();
     let mut diagnostic_at = None;
+    let mut snapshot = InputSnapshot::default();
     loop {
         let frame_start = std::time::Instant::now();
-        let mut snapshot = app.frame();
+        app.frame_into(&mut snapshot);
         let sprint_held = controls.map_frame(&mut snapshot, |key| app.is_held(key));
         if snapshot.focus_lost || snapshot.minimized {
             demo.driver.clear_pending_input();
@@ -2288,7 +2571,7 @@ pub fn run_encounter_demo_with_hud_scale(
         if snapshot.keys_pressed.contains(&Keycode::O) {
             renderer.set_overlay_enabled(!renderer.overlay_enabled());
         }
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
 
         let mapped = map_encounter_input(&snapshot, sprint_held);
         if mapped.toggle_camera {
@@ -2320,11 +2603,17 @@ pub fn run_encounter_demo_with_hud_scale(
         demo.advance_frame(split.sim_advance, mapped.intent, mapped.fire_pressed);
 
         frame.observe(&mut demo, split.sim_advance, |cue| {
-            if !snapshot.minimized {
+            // The cue gate follows the window's PERSISTENT state (E2):
+            // suppressed on the minimize poll AND the empty polls that
+            // follow — the edge alone re-armed dispatch while still
+            // minimized. Observation itself continues (the
+            // presentation events drain with their age policy; only
+            // the audible dispatch is gated).
+            if !snapshot.window_minimized {
                 audio.play(cue);
             }
         });
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }

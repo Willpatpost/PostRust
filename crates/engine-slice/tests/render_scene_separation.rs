@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! The Cycle-3 P3 scene-separation regression: the REAL renderer
 //! (instance, swapchain, pipelines, capture readback) under a software
 //! Vulkan ICD, pixel-level proof that the reusable renderer does not
@@ -298,6 +306,9 @@ fn the_default_omits_and_the_explicit_opt_in_preserves_the_demo_scene() {
         replace_pipelines: true,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,
+        // P5 R1 (A11): the arena budgets at their DEFAULTS (the
+        // second renderer carries the same caps as the first).
+        ..RenderConfig::default()
     };
     let mut opt_in_renderer = Renderer::new(app.window(), opt_in_config)
         .expect("the opt-in renderer constructs under the software ICD");

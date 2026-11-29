@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! S6-C1 instrumentation integration gates (Stage 6 Checkpoint 1, the
 //! owner GO of 2026-10-27): the evidence collector composed into the
 //! real headless demonstration — the logical-fingerprint equivalence
@@ -44,10 +52,10 @@ fn options(dir: &TestDir, ticks: u64, action_at: Option<u64>) -> DemoOptions {
     DemoOptions {
         campaign_dir: dir.root.clone(),
         fps: 60,
-        present: engine_renderer::PresentModePreference::Auto,
+        present: engine_slice::presentation_options::PresentModePreference::Auto,
         frames: None,
         overlay: true,
-        validation: engine_renderer::ValidationPreference::Auto,
+        validation: engine_slice::presentation_options::ValidationPreference::Auto,
         headless: true,
         headless_ticks: ticks,
         action_at,

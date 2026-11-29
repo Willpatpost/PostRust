@@ -15,8 +15,12 @@
 //!   movement advances on the fixed-step `PlayerDriver` over the FULL
 //!   raw frame interval — the SimDriver no-discard discipline — never
 //!   on the render-paced `camera_dt`; camera poses are DERIVED from
-//!   player state, first- and third-person from the same state, and
-//!   toggling never teleports or resets the player).
+//!   the player's PRESENTED state (E9: the interpolated read over the
+//!   previous and current tick poses at the accumulator's fractional
+//!   remainder — distinct per displayed frame at any display rate,
+//!   snapped on camera-mode changes), first- and third-person from
+//!   the same read, and toggling never teleports or resets the
+//!   player).
 //! * `--player-headless` — the deterministic headless path (the
 //!   `--sim` pattern): scripted per-tick intents, a printed summary,
 //!   and the trace fingerprint. Cross-platform bitwise reproducibility
@@ -28,24 +32,50 @@
 //! TRANSIENT — nothing here is saved, no canonical save format or
 //! historical fingerprint is touched, and a restart resets the player.
 
+// E10: the interactive loop's wall-clock anchors (the headless
+// script advances on the tick counter, never the wall clock).
+#[cfg(feature = "presentation")]
 use std::time::{Duration, Instant};
 
 use engine_core::{
-    CameraMode, CollisionWorld, MoveIntent, PlayerConfig, PlayerDriver, PlayerState, camera_pose,
+    CameraMode, CollisionWorld, MoveIntent, PlayerConfig, PlayerDriver, PlayerState,
 };
+// E10: the interactive half's presentation imports (renderer, shell,
+// controls, frame timing) — the headless twin below (the scripted
+// PlayerDriver runs and the trace fingerprint) needs none of them.
+#[cfg(feature = "presentation")]
+use engine_core::camera_pose;
+#[cfg(feature = "presentation")]
 use engine_renderer::scene::{SceneVertex, push_box};
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+// E10: the option fields carry the always-compiled preference
+// mirror (the fields themselves are presentation-gated with the
+// interactive half).
+#[cfg(feature = "presentation")]
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
+#[cfg(feature = "presentation")]
 use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig};
 
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
+#[cfg(feature = "presentation")]
 use crate::math;
+#[cfg(feature = "presentation")]
 use crate::player_controls::PlayerControls;
 
 /// Demo movement tick rate (a demo policy value, not an engine-wide
 /// rate — the same reviewer clarification `sim.rs` records).
+///
+/// Relationship to [`crate::sim::DEFAULT_TICK_RATE_HZ`]: the two are
+/// deliberately independent constants that never feed one
+/// accumulator. `DEFAULT_TICK_RATE_HZ` (10 Hz) is the NPC-scheduling
+/// `SimDriver`'s demo default (the `--sim` / `--render --regions` /
+/// `--demo-persist` lineage, configurable through `SimConfig`); this
+/// 60 Hz is the player-movement fixed step — the `PlayerDriver`
+/// lineage (player, combat, encounter, playable) steps movement on
+/// it and never reads the sim default. Changing either value leaves
+/// the other's cadence untouched.
 pub const DEMO_TICK_HZ: u32 = 60;
 
 /// Mouse-look sensitivity (radians per pixel) — the free-flight
@@ -100,6 +130,27 @@ pub fn demo_collision_world() -> CollisionWorld {
     world.with_bounds([-20.0, 0.0, -20.0], [20.0, 50.0, 20.0])
 }
 
+/// The demo's presented player state — E9's presentation seam: the
+/// per-frame read the interactive camera AND the third-person body
+/// proxy derive from, extracted as a named function so the
+/// presentation contract (a DISTINCT camera pose per displayed frame
+/// at display rates above the 60 Hz movement tick) is testable
+/// without a window or renderer.
+///
+/// The E9 implementation: the driver's interpolated presentation
+/// read over (previous, current, accumulator fraction) — translation
+/// and shortest-arc rotation between the last two completed ticks,
+/// the fractional remainder of the fixed-step accumulator, and the
+/// first-person pending-look latency choice
+/// (DECISION-E9-look). The authoritative simulation — state, traces,
+/// fingerprints, replay, interaction rays — never sees this value.
+pub fn presented_player_state(driver: &PlayerDriver) -> PlayerState {
+    driver.presentation_state()
+}
+
+// E10: the shell-snapshot input mapping is the interactive
+// half's (InputSnapshot/Keycode are engine-shell types).
+#[cfg(feature = "presentation")]
 /// One frame's mapped input from the shell snapshot.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MappedInput {
@@ -113,6 +164,7 @@ pub struct MappedInput {
 /// carries edges and axes. Focus loss and minimization map to the
 /// neutral intent: no stuck movement across focus changes (the
 /// shell's own anti-stuck discipline, mirrored here).
+#[cfg(feature = "presentation")]
 pub fn map_intent(snapshot: &InputSnapshot, sprint_held: bool) -> MappedInput {
     let neutral = snapshot.focus_lost || snapshot.minimized;
     let intent = if neutral {
@@ -141,6 +193,7 @@ pub fn map_intent(snapshot: &InputSnapshot, sprint_held: bool) -> MappedInput {
     }
 }
 
+#[cfg(feature = "presentation")]
 /// Demo options; CLI parsing lives in the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerOptions {
@@ -153,6 +206,7 @@ pub struct PlayerOptions {
     pub validation: ValidationPreference,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for PlayerOptions {
     fn default() -> Self {
         PlayerOptions {
@@ -278,6 +332,9 @@ pub fn run_player_headless(ticks: u64, script: HeadlessScript) -> String {
 /// included — no silent pause), bounded catch-up per frame, retained
 /// outstanding ticks reported in the summary; camera poses derive
 /// from player state every presented frame.
+// E10: the interactive Vulkan demo — presentation-only; the
+// deterministic headless path above is the always-compiled twin.
+#[cfg(feature = "presentation")]
 pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
     let shell_config = ShellConfig {
         title: "Sektor7 original engine — Cycle 1 P3 player prototype".to_string(),
@@ -293,11 +350,15 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
     // The explicit opt-in (P3): this demo's collision world IS the
     // Stage-2 cube field — collide-what-you-see requires the field.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,
+        // P5 R1 (A11): the arena budgets stay at their DEFAULTS here —
+        // ..Default::default() fills today's constants (the demos'
+        // populations never approach the caps).
+        ..Default::default()
     };
     let mut renderer =
         Renderer::new(app.window(), render_config).map_err(|error| error.to_string())?;
@@ -352,9 +413,10 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
     // discipline: capacity is reused, no per-frame growth).
     let mut player_proxy: Vec<SceneVertex> = Vec::new();
 
+    let mut snapshot = InputSnapshot::default();
     loop {
         let frame_start = Instant::now();
-        let mut snapshot = app.frame();
+        app.frame_into(&mut snapshot);
         let sprint_held = controls.map_frame(&mut snapshot, |key| app.is_held(key));
         if snapshot.focus_lost || snapshot.minimized {
             driver.clear_pending_input();
@@ -365,7 +427,7 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         if snapshot.keys_pressed.contains(&Keycode::O) {
             renderer.set_overlay_enabled(!renderer.overlay_enabled());
         }
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
 
         // Movement advances on the full raw interval — render pacing
         // never gates the fixed-step tick (the charter requirement);
@@ -373,10 +435,16 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         let mapped = map_intent(&snapshot, sprint_held);
         if mapped.toggle_camera {
             driver.state_mut().toggle_camera_mode();
+            // E9's snap rule: a camera-mode change is a presentation
+            // discontinuity — pin BOTH poses so the very next frame
+            // presents the new derivation verbatim (the pure read
+            // would snap the mode mismatch anyway; this keeps the
+            // previous pose clean for the next window too).
+            driver.snap_presentation();
         }
         driver.advance(split.sim_advance, mapped.intent);
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             // No presentation, but the movement clock keeps its
             // obligation: due-but-unexecuted ticks stay accrued and
             // reported, never silently discarded.
@@ -384,10 +452,11 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
             continue;
         }
 
-        // The camera pose derives from player state — first- and
-        // third-person from the same state; toggling changes only
-        // this derivation.
-        let pose = camera_pose(driver.state(), driver.config());
+        // E9: the camera pose derives from the PRESENTED player
+        // state (the demo's presentation seam — first- and
+        // third-person from the same read; toggling changes only the
+        // derivation).
+        let pose = camera_pose(&presented_player_state(&driver), driver.config());
         let (width, height) = renderer.stats().extent;
         let aspect = if height == 0 {
             16.0 / 9.0
@@ -399,16 +468,18 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         let view_proj = math::mul(&projection, &view);
 
         // The player body is drawn in third person only (a dynamic
-        // proxy box through the scene pipeline's non-indexed path).
+        // proxy box through the scene pipeline's non-indexed path) —
+        // from the SAME presented read as the camera (E9), so the
+        // body and the view interpolate together.
         player_proxy.clear();
         if driver.state().camera_mode == CameraMode::ThirdPerson {
-            let state = driver.state();
+            let presented = presented_player_state(&driver);
             push_box(
                 &mut player_proxy,
                 [
-                    state.position[0] - driver.config().radius,
-                    state.position[1],
-                    state.position[2] - driver.config().radius,
+                    presented.position[0] - driver.config().radius,
+                    presented.position[1],
+                    presented.position[2] - driver.config().radius,
                 ],
                 driver.config().radius * 2.0,
                 driver.config().height,

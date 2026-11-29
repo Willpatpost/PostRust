@@ -297,7 +297,20 @@ fn legacy_single_lane_is_deterministic_in_the_stage0_domain() {
 
 #[test]
 fn shared_prerequisites_release_fanout_once_in_order() {
-    let mut spine = Spine::with_reservation(CountingWorld::new(), 127, 63);
+    // B01's housekeeping bound (the P2-L3 corrective, 2026-11-27): the
+    // original fixture observed the whole 2048-herd parked after two
+    // ticks at budget 127 — a 16:1 housekeeping-to-budget ratio the
+    // bound now rate-limits by design, so the all-parked-at-once
+    // state is unreachable at that budget. The fixture's intent is
+    // the DEDUP (the duplicated `first` dependency registering once)
+    // and the canonical-order release — the budget was the harness
+    // choice, not the assertion. The budget rises to 2100/2050 so
+    // the herd parks within one tick's allowance, preserving the
+    // original observation shape; the bounded-storm semantics at
+    // the old budget are pinned separately in spine.rs
+    // (release_storm_releases_atomically_then_defers and the
+    // parking storm fixtures).
+    let mut spine = Spine::with_reservation(CountingWorld::new(), 2100, 2050);
     let first = spine.schedule(at(Field::Far, 2, 0)).unwrap();
     let last = spine.schedule(at(Field::Far, 4, 1)).unwrap();
     for payload in 2..2050 {

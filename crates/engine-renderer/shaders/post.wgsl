@@ -59,6 +59,26 @@ fn luma(c: vec3<f32>) -> f32 {
     return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
+// G5 (audit R2, D-G5-3) — THE DISPLAY TRANSFER for the plain-UNORM
+// presentation path: the IEC 61966-2-1 inverse EOTF, mirroring
+// textures.rs's srgb_encode_unit (the CPU reference; the witnesses in
+// tests/color_contract.rs pin the swatch table on both presentation
+// paths). The surface ladder (textures.rs::surface_format_decision,
+// routed through pick_surface_format) guarantees the acquired
+// attachment is a plain UNORM 8:8:8:8 under the SRGB_NONLINEAR
+// presentation color space — the pair whose ONE transfer is this
+// encode; an _SRGB attachment (the hardware-encode arm) is refused at
+// pick until the no-encode post generation exists, so the transfer is
+// applied exactly once. The tonemap's output is already clamped to
+// [0, 1]; the clamp below is defense-in-depth for the pow.
+fn presentation_encode(x: f32) -> f32 {
+    let c = clamp(x, 0.0, 1.0);
+    if c <= 0.0031308 {
+        return 12.92 * c;
+    }
+    return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+
 struct VertexOut {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
@@ -89,9 +109,15 @@ fn fs_main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     // blur passes use the SAME [1,4,6,4,1]/16 taps).
     let bloom = textureSample(bloom_mip, scene_sampler, uv).rgb;
     let combined = hdr + bloom * params.bloom_strength;
-    return vec4<f32>(vec3<f32>(
-        tonemap(combined.r),
-        tonemap(combined.g),
-        tonemap(combined.b),
-    ), 1.0);
+    // G5: the tonemapped display-referred linear values are ENCODED to
+    // sRGB before the store — precisely one display transfer (see
+    // presentation_encode above). The bloom/tonemap EQUATIONS above
+    // are unchanged (the pinned part); this routes their result
+    // through the presentation transfer.
+    let displayed = vec3<f32>(
+        presentation_encode(tonemap(combined.r)),
+        presentation_encode(tonemap(combined.g)),
+        presentation_encode(tonemap(combined.b)),
+    );
+    return vec4<f32>(displayed, 1.0);
 }
