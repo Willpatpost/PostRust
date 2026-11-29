@@ -134,7 +134,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use engine_core::{Decoder, Encoder, SaveError};
 use sha2::{Digest, Sha256};
@@ -552,23 +551,35 @@ pub struct JournalScan {
     pub tail: TailState,
 }
 
-/// (PERSIST-03 instrumentation) The cumulative journal bytes consumed
-/// by whole-file classifications — every streaming walk (the opens,
-/// the ambiguous-write rereads, `T1Journal::scan_file`) and the
-/// test-gated whole-file reference adds the bytes it actually
-/// walked. This is the capture-path measurement surface: a snapshot
-/// capture that reparses the journal adds the file's bytes here,
-/// while a capture served from the live journal's retained frontier
-/// adds nothing. A relaxed running total for diagnostics — never an
-/// input to any decision, never a behavioral surface.
-#[doc(hidden)]
-pub static CLASSIFIED_BYTES_TOTAL: AtomicU64 = AtomicU64::new(0);
+// (PERSIST-03 instrumentation) The journal bytes consumed by
+// whole-file classifications on THIS THREAD — every streaming walk (the opens,
+// the ambiguous-write rereads, `T1Journal::scan_file`) and the
+// test-gated whole-file reference adds the bytes it actually
+// walked. This is the capture-path measurement surface: a snapshot
+// capture that reparses the journal adds the file's bytes here,
+// while a capture served from the live journal's retained frontier
+// adds nothing. Thread-local BY DESIGN: every classification runs on
+// its calling thread (the capture path, the scans, and each test own
+// their thread), so a measurement window around one caller's
+// captures reads exactly that caller's journal work — never a
+// concurrently running test's. A running total for diagnostics —
+// never an input to any decision, never a behavioral surface.
+thread_local! {
+    static CLASSIFIED_BYTES_TOTAL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 
-/// (PERSIST-03 instrumentation) The current
+/// (PERSIST-03 instrumentation) This thread's current
 /// [`CLASSIFIED_BYTES_TOTAL`] reading.
 #[doc(hidden)]
 pub fn classified_bytes_total() -> u64 {
-    CLASSIFIED_BYTES_TOTAL.load(Ordering::Relaxed)
+    CLASSIFIED_BYTES_TOTAL.with(|total| total.get())
+}
+
+// (PERSIST-03 instrumentation) Adds `bytes` to this thread's
+// classification total (the walk cores' single accounting point).
+#[doc(hidden)]
+fn classified_bytes_add(bytes: u64) {
+    CLASSIFIED_BYTES_TOTAL.with(|total| total.set(total.get().saturating_add(bytes)));
 }
 
 /// (PERSIST-03) One immutable append-order node of a journal
@@ -698,10 +709,13 @@ impl JournalFrontier {
         ids
     }
 
-    /// (PERSIST-03 measurement surface) Whether two handles share one
-    /// physical segment (the same head node) — the retention
-    /// estimate's dedup key: a shared segment is counted once no
-    /// matter how many handles name prefixes of it.
+    /// (PERSIST-03 measurement surface) Whether two handles name the
+    /// same physical head node — i.e. they were captured at the same
+    /// committed count of the same chain (an later capture of the
+    /// same generation has a DIFFERENT head: its prefix includes the
+    /// newer commits, while the two chains still SHARE every older
+    /// node through the `prev` links — physical sharing that
+    /// [`Self::retained_bytes_of`] dedups by node, never by head).
     pub fn shares_segment(&self, other: &Self) -> bool {
         match (&self.head, &other.head) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -710,11 +724,35 @@ impl JournalFrontier {
     }
 
     /// (PERSIST-03 measurement surface, the CA-17 formula discipline)
-    /// The estimated bytes the shared segment itself retains
-    /// (independent of how many handles name it):
-    /// [`FRONTIER_NODE_BYTES`] per committed identity.
-    pub fn segment_retained_bytes(&self) -> u64 {
-        FRONTIER_NODE_BYTES * self.count
+    /// The estimated retained bytes of a SET of handles — the honest
+    /// union: one handle's worth of retained fields per record, each
+    /// DISTINCT segment node counted exactly once no matter how many
+    /// handles' prefixes include it (handles captured at different
+    /// times share every node older than the later capture), and one
+    /// generation path witness per distinct journal path. Linear in
+    /// records plus the union's node count — never the per-record
+    /// full-chain sum the head-equality heuristic would overcount.
+    pub fn retained_bytes_of(handles: &[&JournalFrontier]) -> u64 {
+        // The retained handle itself: the clone-stable witness fields
+        // plus the amortized Arc header share.
+        const HANDLE_BYTES: u64 =
+            std::mem::size_of::<JournalFrontier>() as u64 + 2 * std::mem::size_of::<u64>() as u64;
+        // The shared generation path witness (the PathBuf and its Arc
+        // header), counted once per distinct journal path.
+        const GENERATION_BYTES: u64 = 64;
+        let mut nodes: BTreeSet<usize> = BTreeSet::new();
+        let mut generations: BTreeSet<&Path> = BTreeSet::new();
+        for handle in handles {
+            let mut node = handle.head.as_ref();
+            while let Some(current) = node {
+                nodes.insert(Arc::as_ptr(current) as *const () as usize);
+                node = current.prev.as_ref();
+            }
+            generations.insert(handle.generation.as_path());
+        }
+        HANDLE_BYTES * handles.len() as u64
+            + FRONTIER_NODE_BYTES * nodes.len() as u64
+            + GENERATION_BYTES * generations.len() as u64
     }
 }
 
@@ -2174,7 +2212,7 @@ fn classify_from(
     }
     // (PERSIST-03 instrumentation) this whole-file classification
     // consumed the file's bytes.
-    CLASSIFIED_BYTES_TOTAL.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+    classified_bytes_add(bytes.len() as u64);
     Ok(state)
 }
 
@@ -2470,7 +2508,7 @@ fn classify_streaming(
     }
     // (PERSIST-03 instrumentation) this streaming classification
     // consumed the bytes up to the reader's final cursor.
-    CLASSIFIED_BYTES_TOTAL.fetch_add(reader.consumed(), Ordering::Relaxed);
+    classified_bytes_add(reader.consumed());
     Ok(state)
 }
 

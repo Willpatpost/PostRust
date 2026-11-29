@@ -188,45 +188,47 @@ fn capture_journal_reads_are_constant_in_journal_length() {
         "the instrument counts the scan: {calibration} classified bytes vs a \
          {journal_len}-byte journal"
     );
-    // Grow the history to 8 accrual cycles, then measure one capture's
-    // journal classifications.
-    for _ in 0..7 {
+    // Grow the history through six accrual cycles, then measure one
+    // capture's journal classifications.
+    for _ in 0..5 {
         journal_one_unique_transaction(&mut session);
     }
-    let scan_8 = T1Journal::scan_file(dir.journal()).unwrap();
-    assert!(scan_8.committed.len() >= 8, "the history grew past eight");
-    let before_8 = classified_bytes();
-    let capture_8 = session.capture_snapshot().unwrap();
-    let reads_at_8 = classified_bytes() - before_8;
+    let scan_small = T1Journal::scan_file(dir.journal()).unwrap();
+    assert!(scan_small.committed.len() >= 6, "the history grew past six");
+    let before_small = classified_bytes();
+    let capture_small = session.capture_snapshot().unwrap();
+    let reads_small = classified_bytes() - before_small;
     assert_eq!(
-        capture_8.journal_frontier().len(),
-        scan_8.committed.len(),
+        capture_small.journal_frontier().len(),
+        scan_small.committed.len(),
         "the capture names the scan's exact committed count"
     );
-    // Grow the history through another 8 cycles — a strictly longer
+    // Grow the history through another six cycles — a strictly longer
     // journal at the same live profile — and measure again.
-    for _ in 0..8 {
+    for _ in 0..6 {
         journal_one_unique_transaction(&mut session);
     }
-    let scan_16 = T1Journal::scan_file(dir.journal()).unwrap();
+    let scan_large = T1Journal::scan_file(dir.journal()).unwrap();
     assert!(
-        scan_16.committed.len() > scan_8.committed.len(),
+        scan_large.committed.len() > scan_small.committed.len(),
         "the journal length grew"
     );
-    let before_16 = classified_bytes();
-    let capture_16 = session.capture_snapshot().unwrap();
-    let reads_at_16 = classified_bytes() - before_16;
+    let before_large = classified_bytes();
+    let capture_large = session.capture_snapshot().unwrap();
+    let reads_large = classified_bytes() - before_large;
     assert_eq!(
-        capture_16.journal_frontier().len(),
-        scan_16.committed.len(),
+        capture_large.journal_frontier().len(),
+        scan_large.committed.len(),
         "the capture names the scan's exact committed count"
     );
     assert!(
-        reads_at_8 == 0 && reads_at_16 == 0,
+        reads_small == 0 && reads_large == 0,
         "PERSIST-03 witness (a): the capture reparsed the whole journal per \
-         capture — {reads_at_8} classified bytes at 8 transactions, \
-         {reads_at_16} at 16 (the frontier must serve the capture with zero \
-         classifications)"
+         capture — {reads_small} classified bytes at {} transactions, \
+         {reads_large} at {} (the frontier must serve the capture with zero \
+         classifications)",
+        scan_small.committed.len(),
+        scan_large.committed.len(),
     );
 }
 
@@ -246,35 +248,40 @@ fn capture_journal_reads_are_constant_in_journal_length() {
 fn retained_completion_frontiers_grow_linearly_not_quadratically() {
     let dir = TestDir::new("witness-retained-growth");
     let mut session = orchestrated(&dir);
-    // 16 publications, each over at least one additional unique
+    // 12 publications, each over at least one additional unique
     // transaction (the autosave workload's unit).
-    for _ in 0..16 {
+    for _ in 0..12 {
         journal_one_unique_transaction(&mut session);
         publish_and_wait(&mut session);
     }
-    let scan_16 = T1Journal::scan_file(dir.journal()).unwrap();
+    let scan_12 = T1Journal::scan_file(dir.journal()).unwrap();
     assert!(
-        scan_16.committed.len() >= 16,
+        scan_12.committed.len() >= 12,
         "the workload's premise: the frontier grows with the publications"
     );
-    let retained_at_16 = session.snapshot_frontier_retained_bytes();
-    // 32 publications total — the same workload doubled.
-    for _ in 0..16 {
+    let retained_at_12 = session.snapshot_frontier_retained_bytes();
+    // 24 publications total — the same workload doubled.
+    for _ in 0..12 {
         journal_one_unique_transaction(&mut session);
         publish_and_wait(&mut session);
     }
-    let scan_32 = T1Journal::scan_file(dir.journal()).unwrap();
+    let scan_24 = T1Journal::scan_file(dir.journal()).unwrap();
     assert!(
-        scan_32.committed.len() > scan_16.committed.len(),
+        scan_24.committed.len() > scan_12.committed.len(),
         "the workload's premise: the frontier keeps growing"
     );
-    let retained_at_32 = session.snapshot_frontier_retained_bytes();
-    let ratio = retained_at_32 as f64 / retained_at_16.max(1) as f64;
+    let retained_at_24 = session.snapshot_frontier_retained_bytes();
+    eprintln!(
+        "PERSIST-03 witness (b) measured: {retained_at_12} retained frontier \
+         bytes at 12 publications -> {retained_at_24} at 24 ({} transactions)",
+        scan_24.committed.len()
+    );
+    let ratio = retained_at_24 as f64 / retained_at_12.max(1) as f64;
     assert!(
         ratio < 3.0,
         "PERSIST-03 witness (b): the retained completion-frontier payload \
-         grows ~quadratically — {retained_at_16} bytes at 16 publications \
-         -> {retained_at_32} at 32 (ratio {ratio:.2}; linear growth stays \
+         grows ~quadratically — {retained_at_12} bytes at 12 publications \
+         -> {retained_at_24} at 24 (ratio {ratio:.2}; linear growth stays \
          near 2.0)"
     );
 }

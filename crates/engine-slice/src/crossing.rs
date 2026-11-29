@@ -20,6 +20,7 @@ use engine_core::{
     Level, LodLevel, ObligationView, ReconstructionError, SaveError, Schedule, Spine, Tick,
 };
 
+use engine_persist::journal::JournalFrontier;
 use engine_persist::{
     AppendOutcome, AuthorityMode, AwardCheckpoint, AwardState, CHECKPOINT_METADATA_DOMAIN,
     CONSEQUENCE_BATCH_DOMAIN, CanonicalMedium, CaptureReceipt, CheckpointMetadata, ClassifiedSpan,
@@ -1396,6 +1397,56 @@ impl<S: MediumSource> SessionCrossing<S> {
     /// still reports the same value.
     pub fn journal_flip_count(&self) -> u64 {
         self.journal_flips
+    }
+
+    /// (PERSIST-03) The validated live-journal committed-identity
+    /// frontier — the snapshot capture's frontier source, replacing
+    /// the pre-PERSIST-03 per-capture whole-file scan.
+    /// **THE EXPLICIT VALIDATION BOUNDARY** (four gates, in order):
+    ///
+    /// 1. **The composed authority gate** — a `Lost` (PERSIST-01's
+    ///    rebind suspension) or `DurabilityUnresolved` (R5) crossing
+    ///    never publishes frontier evidence: only the AUTHENTICATED
+    ///    live journal is a witness source (the generation-lifetime
+    ///    agreement with the rotation authority).
+    /// 2. **The pointer resolution** — the campaign ROOT stays the
+    ///    pointer's authoritative location (never replaced by the
+    ///    resolved generation); a missing pointer resolves the root
+    ///    itself (the pre-rotation behavior), and a present-but-
+    ///    corrupt or missing-journal pointer fails closed exactly as
+    ///    the scan did.
+    /// 3. **The generation agreement** — the pipeline's live journal
+    ///    must BE the pointer-selected active generation. An
+    ///    externally moved pointer (a foreign rotation under a live
+    ///    crossing) is a file-change this boundary REFUSES: the
+    ///    pre-PERSIST-03 scan silently adopted the foreign file's
+    ///    membership while the session kept writing the retired
+    ///    generation — the typed refusal names the disagreement.
+    /// 4. **The journal's own file-agreement check** —
+    ///    [`T1Journal::committed_frontier`] serves the live state
+    ///    only when the file's length equals the verified end and no
+    ///    ambiguous write is outstanding; otherwise its read-only
+    ///    reread reproduces the scan's truth (the required reread,
+    ///    preserved and now explicit).
+    ///
+    /// The returned handle SHARES the generation's append-only
+    /// identity segment and names a prefix — O(1) retention per
+    /// capture, the full-history membership view materialized on
+    /// demand.
+    pub fn committed_frontier(&self) -> Result<JournalFrontier, TransitionError> {
+        self.assert_authoritative()?;
+        let active = active_journal_path(&self.journal_root).map_err(PipelineError::Journal)?;
+        if self.pipeline.journal().path() != active.as_path() {
+            return Err(TransitionError::InstallIncompatible {
+                region: 0,
+                detail: "capture/generation-mismatch",
+            });
+        }
+        self.pipeline
+            .journal()
+            .committed_frontier()
+            .map_err(PipelineError::Journal)
+            .map_err(TransitionError::JournalFailed)
     }
 
     /// The C1 covering track's accepted revision — the diagnostic
