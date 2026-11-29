@@ -2280,4 +2280,235 @@ mod tests {
             "the full-history control retains every execution"
         );
     }
+
+    /// E3's test harness — the scripted route's OWN recording wiring
+    /// ([`RouteSeries::record_frame`], the production code the loop
+    /// calls) driven over ONE synthetic recorded workload: a fixed
+    /// poll→present segment (2.0 ms), a fixed post-present crowd-work
+    /// segment (1.0 ms), an optional controlled DELAY injected into
+    /// the crowd update, population on/off, and either uncapped
+    /// iteration or pacing to a period. The instants are synthetic
+    /// (`Instant` + exact `Duration`s), so every recorded value is
+    /// exact — the series semantics are pinned deterministically, with
+    /// no wall-clock noise. The frame OUTCOME is presented on every
+    /// frame (the route's own contract — a deferred frame fails the
+    /// route), so the modeled part is only the work BETWEEN the loop's
+    /// three timestamps; the recording sites are the loop's own code.
+    fn synthetic_route(
+        frames: usize,
+        populated: bool,
+        crowd_delay: Duration,
+        pacing: Option<Duration>,
+    ) -> RouteSeries {
+        let poll_to_present = Duration::from_micros(2_000);
+        let crowd_work = Duration::from_micros(1_000);
+        let mut series = RouteSeries::new(frames);
+        let origin = Instant::now();
+        let mut frame_start = origin;
+        let mut previous_present = origin;
+        for _ in 0..frames {
+            let present_end = frame_start + poll_to_present;
+            let post_present = if populated {
+                crowd_work + crowd_delay
+            } else {
+                Duration::ZERO
+            };
+            let processing_end = present_end + post_present;
+            series.record_frame(frame_start, present_end, processing_end, previous_present);
+            previous_present = present_end;
+            frame_start = match pacing {
+                // Paced: the sleep holds the frame boundary at the
+                // period (headroom — the whole iteration fits inside).
+                Some(period) => frame_start + period,
+                // Uncapped: the next frame starts when processing ends.
+                None => processing_end,
+            };
+        }
+        series
+    }
+
+    /// E3's core witness (the audit's exact defect): a controlled delay
+    /// injected into the CROWD UPDATE (the post-present work) moves the
+    /// series that include it — post-present crowd work, whole-iteration
+    /// processing, and the uncapped present-to-present interval — while
+    /// the reported poll-to-present CPU series stays exactly INSENSITIVE
+    /// to the added work. That insensitivity is the audit's demonstrated
+    /// blind spot; the new series measure what used to hide behind the
+    /// CPU number. Exact sample counts are recorded on every series.
+    #[test]
+    fn a_post_present_crowd_delay_moves_exactly_the_series_that_include_it() {
+        let frames = 8;
+        let delay = Duration::from_micros(3_000);
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let plain = synthetic_route(frames, true, Duration::ZERO, None);
+        let delayed = synthetic_route(frames, true, delay, None);
+        // E3: exact sample counts on every series, both runs.
+        for series in [&plain, &delayed] {
+            assert_eq!(series.poll_to_present.exact_ms.len(), frames);
+            assert_eq!(series.post_present.exact_ms.len(), frames);
+            assert_eq!(series.whole_iteration.exact_ms.len(), frames);
+            assert_eq!(series.paced_interval.exact_ms.len(), frames);
+        }
+        // poll→present: IDENTICAL between the runs — insensitive to
+        // post-present crowd work (the audit's defect, demonstrated).
+        assert_eq!(
+            plain.poll_to_present.exact_ms, delayed.poll_to_present.exact_ms,
+            "the poll-to-present CPU series cannot see post-present crowd work"
+        );
+        assert!(plain
+            .poll_to_present
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(2_000))));
+        // post-present crowd work: moves by exactly the delay.
+        assert!(plain
+            .post_present
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(1_000))));
+        assert!(delayed
+            .post_present
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(4_000))));
+        // whole-iteration processing: moves by exactly the delay.
+        assert!(plain
+            .whole_iteration
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(3_000))));
+        assert!(delayed
+            .whole_iteration
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(6_000))));
+        // The uncapped present-to-present interval includes the
+        // PREVIOUS frame's post-present work: frame 0's interval
+        // starts at the origin (the loop's own `previous`
+        // initialization — before any crowd work exists), every later
+        // interval moves by exactly the delay.
+        assert_eq!(
+            delayed.paced_interval.exact_ms[0],
+            ms(Duration::from_micros(2_000))
+        );
+        assert!(delayed.paced_interval.exact_ms[1..]
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(6_000))));
+        assert!(plain.paced_interval.exact_ms[1..]
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(3_000))));
+
+        // The REAL-crowd arm: the post-present segment is the loop's
+        // own `crowd.step` — a real LocomotionCrowd stepped between
+        // the present boundary and the processing boundary records
+        // genuinely positive crowd work that poll-to-present excludes.
+        let mut crowd = LocomotionCrowd::with_rain(None);
+        let mut series = RouteSeries::new(4);
+        let mut previous_present = Instant::now();
+        for _ in 0..4 {
+            let frame_start = Instant::now();
+            let present_end = Instant::now();
+            crowd.step(DEMO_CLOCK_DT_F32);
+            let processing_end = Instant::now();
+            series.record_frame(frame_start, present_end, processing_end, previous_present);
+            previous_present = present_end;
+        }
+        assert!(
+            series.post_present.exact_ms.iter().all(|v| *v > 0.0),
+            "the real crowd's locomotion tick is measured after present (nonzero on every frame)"
+        );
+        assert!(series.whole_iteration.exact_ms.iter().all(|v| *v > 0.0));
+    }
+
+    /// E3's pacing characterization: with pacing headroom, the
+    /// present-to-present interval ABSORBS post-present crowd work
+    /// inside the pacing sleep (the interval stays exactly the period —
+    /// the delay is hidden), while whole-iteration processing still
+    /// exposes it. The two quantities are distinct — the audit's exact
+    /// point — and only the separated series can see added work through
+    /// pacing.
+    #[test]
+    fn paced_intervals_absorb_post_present_work_while_whole_iteration_exposes_it() {
+        let frames = 8;
+        let period = Duration::from_micros(16_743); // ~59.9 Hz pacing
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let plain = synthetic_route(frames, true, Duration::ZERO, Some(period));
+        let delayed = synthetic_route(frames, true, Duration::from_micros(3_000), Some(period));
+        // The interval holds exactly the pacing period in BOTH runs
+        // (frame 0's starts at the origin, before any crowd work):
+        // the 3 ms delay hid inside the sleep — the work 3 ms/6 ms
+        // fits the period with headroom.
+        for series in [&plain, &delayed] {
+            assert_eq!(series.paced_interval.exact_ms[0], ms(Duration::from_micros(2_000)));
+            assert!(series.paced_interval.exact_ms[1..]
+                .iter()
+                .all(|v| *v == ms(period)));
+        }
+        // ... while whole-iteration processing and the post-present
+        // series still move by exactly the delay.
+        assert!(plain
+            .whole_iteration
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(3_000))));
+        assert!(delayed
+            .whole_iteration
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(6_000))));
+        assert!(delayed
+            .post_present
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(4_000))));
+        assert_eq!(
+            plain.poll_to_present.exact_ms, delayed.poll_to_present.exact_ms,
+            "and the CPU series remains insensitive, as designed"
+        );
+    }
+
+    /// E3's disabled/enabled population pair over ONE recorded
+    /// workload: both modes record the SAME exact sample counts on
+    /// every series. Disabled (no crowd), the post-present segment is
+    /// empty and whole-iteration processing EQUALS poll-to-present
+    /// exactly; enabled, the same poll-to-present series is recorded
+    /// plus the crowd work in its own series. (In the real route,
+    /// enabling population also grows the submission itself — that
+    /// cost lands in poll-to-present; the crowd-update cost lands in
+    /// the new series. The two are now visible separately.)
+    #[test]
+    fn population_disabled_and_enabled_record_the_same_counts_on_one_workload() {
+        let frames = 8;
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let disabled = synthetic_route(frames, false, Duration::ZERO, None);
+        let enabled = synthetic_route(frames, true, Duration::ZERO, None);
+        for series in [&disabled, &enabled] {
+            assert_eq!(series.poll_to_present.exact_ms.len(), frames);
+            assert_eq!(series.post_present.exact_ms.len(), frames);
+            assert_eq!(series.whole_iteration.exact_ms.len(), frames);
+            assert_eq!(series.paced_interval.exact_ms.len(), frames);
+        }
+        // Disabled: no crowd — nothing after the present call.
+        assert!(disabled.post_present.exact_ms.iter().all(|v| *v == 0.0));
+        assert_eq!(
+            disabled.whole_iteration.exact_ms, disabled.poll_to_present.exact_ms,
+            "unpopulated, whole-iteration processing IS poll-to-present (no post-present work)"
+        );
+        // Enabled: the same recorded poll→present segment, plus the
+        // crowd work in its own series.
+        assert_eq!(
+            disabled.poll_to_present.exact_ms, enabled.poll_to_present.exact_ms,
+            "the synthetic workload holds the poll→present segment fixed across the pair"
+        );
+        assert!(enabled
+            .post_present
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(1_000))));
+        assert!(enabled
+            .whole_iteration
+            .exact_ms
+            .iter()
+            .all(|v| *v == ms(Duration::from_micros(3_000))));
+    }
 }

@@ -309,3 +309,63 @@ pub fn run() {
         "NOTE: these are this host's CPU-side costs of the derived render path in isolation — the full frame cost (presentation, GPU waits, simulation, durability I/O) is separate"
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{FrameBudgetInputs, frame_budget_lines};
+
+    /// E3 — the advertised budget row must derive from the ADOPTED
+    /// builder (the caller-held scratch form the production frame
+    /// loops run) and the ACTIVE timing/overlay path (the bounded
+    /// histogram the live overlay reads), with the legacy
+    /// microbenchmark medians carried ONLY as comparison echoes. The
+    /// pre-E3 defect: the row's region component was the allocating
+    /// BASELINE distribution and its percentile component the
+    /// clone-and-sort pair — neither is the path the renderer runs.
+    /// Discriminating inputs: the baseline is 5× the adopted form and
+    /// the legacy pair 10× the active pair — any reversion of the
+    /// basis fails the recomputed shares below.
+    #[test]
+    fn the_budget_row_derives_from_the_adopted_builder_and_active_timing_path() {
+        let inputs = FrameBudgetInputs {
+            region_scratch_ms: 2.0,
+            region_baseline_ms: 10.0,
+            overlay_format_ms: 1.0,
+            overlay_percentile_active_ms: 0.05,
+            overlay_percentile_legacy_ms: 0.5,
+            overlay_vertices_ms: 0.25,
+        };
+        let lines = frame_budget_lines(&inputs);
+        assert_eq!(lines.len(), 4, "the main row plus the three FPS budgets");
+        // The overlay-on extra derives from format + ACTIVE pair + vertices.
+        let overlay_on_extra = 1.0 + 0.05 + 0.25;
+        assert!(lines[0].contains(&format!(
+            "overlay-on extra {overlay_on_extra:.3} ms/frame"
+        )));
+        assert!(lines[0].contains("region scene 2.000 ms/frame"));
+        // The @60 FPS share recomputes from the ADOPTED builder + the
+        // active overlay path — NOT from the baseline + legacy values.
+        let share = (2.0 + overlay_on_extra) / 16.7 * 100.0;
+        let share_off = 2.0 / 16.7 * 100.0;
+        assert!(lines[1].contains(&format!("overlay-on CPU share ~{share:.2}%")));
+        assert!(lines[1].contains(&format!("overlay-off ~{share_off:.2}%")));
+        // The baseline/legacy numbers must NEVER be the share basis:
+        // the shares their values would produce are absent everywhere.
+        let baseline_share = (10.0 + 1.0 + 0.5 + 0.25) / 16.7 * 100.0;
+        let baseline_extra = 1.0 + 0.5 + 0.25;
+        for line in &lines {
+            assert!(
+                !line.contains(&format!("overlay-on CPU share ~{baseline_share:.2}%")),
+                "the allocating baseline must not be the share basis: {line}"
+            );
+            assert!(
+                !line.contains(&format!("overlay-on extra {baseline_extra:.3} ms/frame")),
+                "the legacy clone-and-sort pair must not be the share basis: {line}"
+            );
+        }
+        // The legacy microbenchmarks stay for comparison — their
+        // medians are echoed, never the basis.
+        assert!(lines[0].contains("legacy baseline 10.000"));
+        assert!(lines[0].contains("0.050 active / 0.500 legacy"));
+    }
+}

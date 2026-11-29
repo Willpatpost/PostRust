@@ -1840,3 +1840,138 @@ pub(crate) fn lod_byte(level: LodLevel) -> u8 {
         LodLevel::Dormant => 3,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::percentile;
+    use crate::npc::NpcConfig;
+    use crate::sim::{SimConfig, SimDriver};
+
+    /// E12 at the wired director — the differential oracle over the
+    /// director's OWN latency windows, plus the sort count: the
+    /// activation/deactivation latency percentiles must stay IDENTICAL
+    /// to the existing nearest-rank definition ([`percentile`] — the
+    /// clone-and-sort oracle) over the same retained 128-entry windows,
+    /// and the sorted copy is computed ONCE per activation — the
+    /// regions overlay's p50+p95 reads on every DISPLAYED frame between
+    /// activations cost ZERO further sorts (the pre-E12 form cloned and
+    /// sorted the unchanged window TWICE per displayed frame).
+    #[test]
+    fn director_latency_percentiles_match_the_legacy_definition_one_sort_per_activation() {
+        let near = PresenceSample {
+            position: (-100.0, 0.0),
+            velocity: (0.0, 0.0),
+        };
+        let mut driver = SimDriver::with_regions(
+            NpcConfig::default(),
+            SimConfig::default(),
+            RegionConfig::default(),
+            &[near],
+        )
+        .expect("the region driver constructs");
+        driver.set_presence_scenario(PresenceScenario::Tour {
+            ticks_per_region: 75,
+        });
+        driver.run_headless(600);
+        let diagnostics = driver.director().expect("director").diagnostics();
+        assert!(
+            diagnostics.activations >= 4,
+            "the tour performed real activations ({})",
+            diagnostics.activations
+        );
+        assert!(
+            diagnostics.deactivations >= 4,
+            "the tour performed real deactivations ({})",
+            diagnostics.deactivations
+        );
+        // The differential: both windows against the legacy definition.
+        let activation_window = driver
+            .director()
+            .expect("director")
+            .activation_latencies_ms
+            .samples_in_arrival_order();
+        let deactivation_window = driver
+            .director()
+            .expect("director")
+            .deactivation_latencies_ms
+            .samples_in_arrival_order();
+        assert!(
+            activation_window.len() <= 128,
+            "the 128-entry activation bound holds ({})",
+            activation_window.len()
+        );
+        assert!(deactivation_window.len() <= 128);
+        assert_eq!(
+            driver
+                .director()
+                .expect("director")
+                .activation_latencies_ms
+                .capacity(),
+            128,
+            "the activation window's capacity is the audit's 128"
+        );
+        for quantile in [0.5f64, 0.95, 1.0] {
+            assert_eq!(
+                driver
+                    .director()
+                    .expect("director")
+                    .activation_latency_percentile(quantile)
+                    .to_bits(),
+                percentile(&activation_window, quantile).to_bits(),
+                "activation window, q={quantile}"
+            );
+            assert_eq!(
+                driver
+                    .director()
+                    .expect("director")
+                    .deactivation_latency_percentile(quantile)
+                    .to_bits(),
+                percentile(&deactivation_window, quantile).to_bits(),
+                "deactivation window, q={quantile}"
+            );
+        }
+        // The overlay read pattern: p50 + p95 on every displayed frame
+        // (240 frames ≈ 4 s at 60 Hz) with NO new activation between.
+        let director = driver.director().expect("director");
+        let sorts_before = director.activation_latencies_ms.sorts_performed();
+        for _ in 0..240 {
+            let _ = (
+                director.activation_latency_percentile(0.50),
+                director.activation_latency_percentile(0.95),
+            );
+        }
+        assert_eq!(
+            director.activation_latencies_ms.sorts_performed(),
+            sorts_before + 1,
+            "480 rank reads over unchanged samples, ONE sorted copy — 0 sorts per displayed frame (was 2/frame: p50 and p95 each cloned+sorted)"
+        );
+        // The next activation invalidates the cache exactly once more.
+        let target = director.diagnostics().activations;
+        drop(director);
+        let mut guard = 0;
+        while driver.director().expect("director").diagnostics().activations == target
+            && guard < 600
+        {
+            driver.run_headless(1);
+            guard += 1;
+        }
+        assert!(
+            driver.director().expect("director").diagnostics().activations > target,
+            "the cycling tour performed one more activation within {guard} ticks"
+        );
+        let _ = driver
+            .director()
+            .expect("director")
+            .activation_latency_percentile(0.50);
+        assert_eq!(
+            driver
+                .director()
+                .expect("director")
+                .activation_latencies_ms
+                .sorts_performed(),
+            sorts_before + 2,
+            "exactly one sort per activation (the new sample), not per read"
+        );
+    }
+}

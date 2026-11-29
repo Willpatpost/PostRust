@@ -976,4 +976,64 @@ mod tests {
         assert_eq!(clock.headless_ticks(), 1);
         assert_eq!(clock.ticks_due_total(), 6);
     }
+
+    /// E12 at the wired driver — the differential oracle over the
+    /// driver's OWN per-tick histories: [`SimDriver::tick_ms_percentile`]
+    /// and [`SimDriver::director_ms_percentile`] must stay IDENTICAL
+    /// to the existing nearest-rank definition
+    /// ([`crate::math::percentile`], the clone-and-sort oracle)
+    /// computed over the same retained window — pinned on the EMPTY
+    /// window (the legacy 0.0 form), a PARTIAL window, and a WRAPPED
+    /// window (more ticks than the 600-sample bound, so the ring has
+    /// overwritten its oldest entries).
+    #[test]
+    fn driver_tick_percentiles_match_the_nearest_rank_definition() {
+        let mut driver = SimDriver::new(NpcConfig::default(), SimConfig::default());
+        // The empty window: 0.0 at every quantile — the legacy form.
+        for quantile in [0.5f64, 0.95, 1.0] {
+            assert_eq!(driver.tick_ms_percentile(quantile).to_bits(), 0.0f64.to_bits());
+            assert_eq!(
+                driver.director_ms_percentile(quantile).to_bits(),
+                0.0f64.to_bits()
+            );
+        }
+        assert_eq!(driver.tick_sample_count(), 0);
+        // A partial window: 7 ticks, both histories below the bound.
+        driver.run_headless(7);
+        let tick_window = driver.tick_ms_history.samples_in_arrival_order();
+        let director_window = driver.director_ms_history.samples_in_arrival_order();
+        assert_eq!(tick_window.len(), 7);
+        assert_eq!(director_window.len(), 7);
+        for quantile in [0.5f64, 0.95, 1.0] {
+            assert_eq!(
+                driver.tick_ms_percentile(quantile).to_bits(),
+                crate::math::percentile(&tick_window, quantile).to_bits(),
+                "partial window, q={quantile}"
+            );
+            assert_eq!(
+                driver.director_ms_percentile(quantile).to_bits(),
+                crate::math::percentile(&director_window, quantile).to_bits(),
+                "partial window, q={quantile}"
+            );
+        }
+        // A WRAPPED window: 707 total ticks over the 600-sample bound.
+        driver.run_headless(700);
+        assert_eq!(driver.tick_sample_count(), 600, "the bound holds exactly");
+        let tick_window = driver.tick_ms_history.samples_in_arrival_order();
+        let director_window = driver.director_ms_history.samples_in_arrival_order();
+        assert_eq!(tick_window.len(), 600);
+        assert_eq!(director_window.len(), 600);
+        for quantile in [0.25f64, 0.5, 0.95, 0.99, 1.0] {
+            assert_eq!(
+                driver.tick_ms_percentile(quantile).to_bits(),
+                crate::math::percentile(&tick_window, quantile).to_bits(),
+                "wrapped window, q={quantile}"
+            );
+            assert_eq!(
+                driver.director_ms_percentile(quantile).to_bits(),
+                crate::math::percentile(&director_window, quantile).to_bits(),
+                "wrapped window, q={quantile}"
+            );
+        }
+    }
 }
