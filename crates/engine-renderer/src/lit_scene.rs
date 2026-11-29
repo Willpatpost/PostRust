@@ -80,9 +80,19 @@ pub struct Material {
     pub texture: u32,
     /// The specular color.
     pub specular: [f32; 3],
-    /// The specular exponent (Blinn-Phong shininess; an EVEN integer
-    /// — the reference raises the half-dot by repeated squaring so
-    /// CPU and GPU agree without a `pow` builtin).
+    /// The specular exponent (Blinn-Phong shininess): a POSITIVE
+    /// POWER OF TWO on every admitted material (validated at scene
+    /// admission — R5). The GPU shader raises the half-dot to this
+    /// exponent by repeated squaring `trailing_zeros(exponent)`
+    /// times, which equals the exponent EXACTLY when it is a power
+    /// of two; before the admission existed a legal-looking
+    /// authored 12 silently became a fourth power. The CPU
+    /// reference [`lit_surface_color`] evaluates the GENERAL
+    /// exponent by binary decomposition (square-and-multiply) —
+    /// the defined reference for every non-negative integer
+    /// exponent — and on a power-of-two exponent its operation
+    /// sequence is exactly the shader's repeated-squaring chain,
+    /// so the two sides agree bit-for-bit on the admitted domain.
     pub shininess: u32,
 }
 
@@ -206,8 +216,10 @@ pub fn camera_route() -> Vec<RouteWaypoint> {
 }
 
 /// The CPU reference lighting equation — the oracle the shader must
-/// reproduce. Blinn-Phong with even-integer shininess (repeated
-/// squaring, no `pow`):
+/// reproduce. Blinn-Phong with the specular exponent evaluated by
+/// binary decomposition ([`pow_u32`] — the R5 defined reference,
+/// bit-identical to the shader's repeated squaring on the admitted
+/// power-of-two domain):
 /// `color = albedo * (ambient + light * NdotL) + specular * (NdotH ^
 /// shininess) * light * step(NdotL, 0)`, each channel computed
 /// independently, all inputs normalized by the caller. The exact
@@ -227,12 +239,21 @@ pub fn lit_surface_color(
     // The half vector (Blinn-Phong).
     let h = normalize([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
     let n_dot_h = clamp01(dot3(n, h));
-    // Repeated squaring (shininess is an even power of two here).
-    let mut spec = n_dot_h;
-    let squarings = material.shininess.trailing_zeros();
-    for _ in 0..squarings {
-        spec = spec * spec;
-    }
+    // R5 — THE EXPONENT'S DEFINED REFERENCE: binary decomposition
+    // (square-and-multiply), mathematically correct for EVERY
+    // non-negative integer exponent (x⁰ = 1; x¹² = x⁸·x⁴). On the
+    // admitted domain — shininess a positive power of two — the
+    // decomposition's operation sequence is EXACTLY the repeated
+    // squaring the shader performs (`trailing_zeros` squarings of
+    // the half-dot, plus one final multiply by the initial 1.0,
+    // which is exact), so this oracle and the shader agree
+    // bit-for-bit wherever both run. The pre-R5 oracle computed
+    // `trailing_zeros(shininess)` squarings unconditionally, which
+    // EQUATED the exponents 4 and 12 (both raised the half-dot to
+    // the fourth power — 0.24999997 where the independent
+    // mathematics of x¹² gives 0.015625) and turned the exponent 0
+    // into 32 squarings.
+    let spec = pow_u32(n_dot_h, material.shininess);
     [
         albedo[0] * (light.ambient[0] + light.light_color[0] * n_dot_l)
             + material.specular[0] * light.light_color[0] * n_dot_l * spec,
@@ -246,6 +267,34 @@ pub fn lit_surface_color(
 // ------------------------------------------------------- math helpers
 // (private, f32, fixed order — the same operations the shader
 // performs; documented in the brief for the implementer's mirror.)
+
+/// `base^exponent` by binary decomposition (square-and-multiply) —
+/// R5's defined specular reference, correct for every non-negative
+/// integer exponent (x⁰ = 1). On a power-of-two exponent the
+/// sequence is EXACTLY the repeated-squaring chain the shader's
+/// `square_pow` performs (`trailing_zeros` squarings; the single
+/// set bit contributes one multiply by the initial 1.0, which is
+/// exact in IEEE arithmetic), so the two agree bit-for-bit on the
+/// admitted domain — the property the bit-identity pin in this
+/// module's tests guards.
+fn pow_u32(base: f32, exponent: u32) -> f32 {
+    if exponent == 0 {
+        return 1.0;
+    }
+    let mut result = 1.0f32;
+    let mut squared = base;
+    let mut remaining = exponent;
+    while remaining > 0 {
+        if remaining & 1 == 1 {
+            result *= squared;
+        }
+        remaining >>= 1;
+        if remaining > 0 {
+            squared *= squared;
+        }
+    }
+    result
+}
 
 fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -431,6 +480,68 @@ mod tests {
                     "shininess {shininess}: the specular term is {expected}, \
                      the oracle returned {value} (channel {channel})"
                 );
+            }
+        }
+    }
+
+    /// R5's PRESERVATION PIN — the oracle's outputs are
+    /// BYTE-IDENTICAL on the admitted domain: for every power-of-two
+    /// exponent, the binary decomposition's operation sequence is
+    /// exactly the pre-R5 repeated-squaring chain (`trailing_zeros`
+    /// squarings; the single set bit contributes one multiply by
+    /// the initial 1.0, which is exact), so every admitted
+    /// material's lit color keeps its exact f32 bits. The legacy
+    /// sequence is restated here as the reference and compared
+    /// BIT-FOR-BIT over the procedural materials' own exponents
+    /// (64, 8, 16) across both presets and a spread of geometries —
+    /// the guarantee the shader equivalence and every capture
+    /// digest over admitted scenes rest on.
+    #[test]
+    fn power_of_two_exponents_stay_bit_identical_to_repeated_squaring() {
+        let legacy_spec = |n_dot_h: f32, shininess: u32| {
+            let mut spec = n_dot_h;
+            for _ in 0..shininess.trailing_zeros() {
+                spec = spec * spec;
+            }
+            spec
+        };
+        let geometries: [([f32; 3], [f32; 3]); 4] = [
+            ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+            ([0.0, 1.0, 0.0], [0.0, 1.0, 0.0]),
+            ([-0.5, 0.8, -0.3], [0.6, 0.2, 0.8]),
+            ([0.3, -0.2, 0.9], [-0.7, 0.1, 0.6]),
+        ];
+        for light in [day_preset(), night_preset()] {
+            for (normal, view) in geometries {
+                for material in materials() {
+                    // The oracle's own term-by-term construction,
+                    // with the legacy squaring chain as the
+                    // specular reference.
+                    let l = normalize(light.dir_toward_light);
+                    let n = normalize(normal);
+                    let v = normalize(view);
+                    let n_dot_l = clamp01(dot3(n, l));
+                    let h = normalize([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
+                    let n_dot_h = clamp01(dot3(n, h));
+                    let legacy = legacy_spec(n_dot_h, material.shininess);
+                    let albedo = [0.5, 0.42, 0.33];
+                    let got = lit_surface_color(albedo, normal, view, material, light);
+                    for channel in 0..3 {
+                        let expected = albedo[channel]
+                            * (light.ambient[channel] + light.light_color[channel] * n_dot_l)
+                            + material.specular[channel]
+                                * light.light_color[channel]
+                                * n_dot_l
+                                * legacy;
+                        assert_eq!(
+                            got[channel].to_bits(),
+                            expected.to_bits(),
+                            "material {} shininess {} channel {channel}",
+                            material.texture,
+                            material.shininess
+                        );
+                    }
+                }
             }
         }
     }

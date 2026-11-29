@@ -42,7 +42,15 @@
 //! SAME primitive set (the mesh draws' typed admission is
 //! [`SceneMesh::admit_draws`], the retained
 //! [`DrawTable`]); every material's albedo index inside the
-//! attached set; every texture at the TYPED extent's byte
+//! attached set; the material table's CONTENT finite and coherent
+//! (R5 — every specular color finite, every shininess a POSITIVE
+//! POWER OF TWO: the shader raises the half-dot by repeated
+//! squaring `trailing_zeros(exponent)` times, which equals the
+//! exponent only for powers of two, so an authored 12 silently
+//! became a fourth power before the check existed); every mesh
+//! vertex's position, normal, and UV FINITE (R5 — malformed
+//! geometry otherwise reaches the shaders silently); every texture
+//! at the TYPED extent's byte
 //! contract ([`TextureExtent`] — CA-14's bounded first step);
 //! FINITE bounds and mirror-plane height (the shadow cascade's
 //! projection math and the wet reflection's mirrored camera
@@ -308,6 +316,19 @@ impl SceneMesh {
     ///    draws assemble the SAME primitive set; before this check
     ///    a boundary inside a triangle passed every legacy check
     ///    and split a primitive between materials.
+    ///
+    /// THE EMPTY TABLE (R5): the typed domain is `material_count ≥
+    /// 1` with a matching NON-EMPTY table. A zero-length table at
+    /// material count zero passes the length equality above, and
+    /// the pre-R5 first-range check indexed `draws[0]` directly —
+    /// a PANIC on the public constructor (re-exported at the crate
+    /// root); the empty table now refuses fail-visibly, the same
+    /// semantics the scene-level path gives an empty material
+    /// table. The VERTEX COUNT is narrowed CHECKED (`u32::try_from`
+    /// — R5): the draw table addresses vertices by u32, so a mesh
+    /// longer than `u32::MAX` is outside the representable domain
+    /// and refuses instead of wrapping the coverage comparison
+    /// against a casted count.
     pub fn admit_draws(&self, material_count: usize) -> Result<DrawTable, RendererError> {
         if self.draws.len() != material_count {
             return Err(RendererError::Vulkan(format!(
@@ -317,12 +338,23 @@ impl SceneMesh {
                 material_count
             )));
         }
-        if self.draws[0].start != 0 {
+        // R5: `first()`, never `[0]` — the empty table (which passes
+        // the length equality at material count zero) refuses here
+        // instead of panicking below.
+        let Some(first) = self.draws.first() else {
+            return Err(RendererError::Vulkan(
+                "the scene mesh's draw table is empty (a scene with zero \
+                 materials has no drawable content — the material count must \
+                 be at least 1)"
+                    .into(),
+            ));
+        };
+        if first.start != 0 {
             return Err(RendererError::Vulkan(format!(
                 "the scene mesh's first draw range starts at {} (the ranges \
                  must start at vertex 0 — the shadow depth pass draws the \
                  whole buffer)",
-                self.draws[0].start
+                first.start
             )));
         }
         // ---- the re-audit's R01 hole, closed: every range
@@ -378,7 +410,10 @@ impl SceneMesh {
                 )));
             }
         }
-        let vertex_count = self.vertices.len() as u32;
+        // R5: the checked narrowing — the vertex count the coverage
+        // and alignment checks read is the ACTUAL representable
+        // count, never a wrapped `as u32` cast of a longer mesh.
+        let vertex_count = narrow_vertex_count(self.vertices.len())?;
         if self
             .draws
             .last()
@@ -434,6 +469,22 @@ impl SceneMesh {
             vertex_count,
         })
     }
+}
+
+/// R5: the vertex count's CHECKED narrowing — the draw table and
+/// every pass address vertices by `u32`, so a mesh longer than
+/// `u32::MAX` is outside the representable domain and must refuse
+/// fail-visibly (the pre-R5 `as u32` cast WRAPPED, silently
+/// checking draw coverage against a count the buffer does not
+/// carry). Pure, so the narrowing boundary is testable without
+/// allocating a giant mesh.
+fn narrow_vertex_count(len: usize) -> Result<u32, RendererError> {
+    u32::try_from(len).map_err(|_| {
+        RendererError::Vulkan(format!(
+            "the scene mesh has {len} vertices — beyond the u32 \
+             vertex-index domain the draw table addresses (u32::MAX)"
+        ))
+    })
 }
 
 /// The wet-ground reflection's role-tagged mesh ranges — the
@@ -552,11 +603,42 @@ impl SceneDescription {
         }
         let draws = mesh.admit_draws(materials.len())?;
         let vertex_count = draws.whole_mesh_vertex_count();
+        // ---- R5: the mesh's floats are FINITE — position, normal,
+        // and UV of every vertex, checked ONCE here at admission.
+        // A nonfinite component reaches the shaders' arithmetic
+        // silently (a NaN position rasterizes nothing the passes
+        // can predict; a NaN normal propagates through the lit
+        // equation into every downstream comparison) — the same
+        // finite-only domain the bounds and the mirror plane
+        // already carry, extended to the geometry itself. ----
+        for (index, vertex) in mesh.vertices.iter().enumerate() {
+            let finite = vertex
+                .pos
+                .iter()
+                .chain(vertex.normal.iter())
+                .chain(vertex.uv.iter())
+                .all(|value| value.is_finite());
+            if !finite {
+                return Err(RendererError::Vulkan(format!(
+                    "scene mesh vertex {index} carries a nonfinite component \
+                     (position {:?}, normal {:?}, uv {:?} — malformed geometry \
+                     reaches the shaders silently)",
+                    vertex.pos, vertex.normal, vertex.uv
+                )));
+            }
+        }
         // ---- the albedo set: every material's index inside it, every
         // texture at the TYPED extent's byte contract (CA-14's
         // bounded first step — the extent is named and typed, the
         // same value the upload consumes through
-        // [`Self::albedo_extent`]). ----
+        // [`Self::albedo_extent`]); and — R5 — the material table's
+        // CONTENT: the specular exponent must be a positive power of
+        // two (the shader raises the half-dot by repeated squaring
+        // `trailing_zeros(exponent)` times, which equals the
+        // exponent ONLY for powers of two — an authored 12 silently
+        // became a fourth power before this check existed), and the
+        // specular color must be finite (the lit equation multiplies
+        // it into every channel). ----
         for (index, material) in materials.iter().enumerate() {
             if material.texture as usize >= textures.textures.len() {
                 return Err(RendererError::Vulkan(format!(
@@ -564,6 +646,23 @@ impl SceneDescription {
                      outside the attached set ({} textures)",
                     material.texture,
                     textures.textures.len()
+                )));
+            }
+            if !material.shininess.is_power_of_two() {
+                return Err(RendererError::Vulkan(format!(
+                    "scene material {index}'s shininess {} is not a positive \
+                     power of two (the specular shader's repeated-squaring \
+                     exponent is exact only for powers of two; author 8 or \
+                     16 — not 12 or 0)",
+                    material.shininess
+                )));
+            }
+            if !material.specular.iter().all(|value| value.is_finite()) {
+                return Err(RendererError::Vulkan(format!(
+                    "scene material {index}'s specular color {:?} is not \
+                     finite (nonfinite coefficients reach the lit shader's \
+                     arithmetic silently)",
+                    material.specular
                 )));
             }
         }
@@ -1543,7 +1642,7 @@ mod tests {
                 panic!("the refusal is a Vulkan error: {error:?}");
             };
             assert!(
-                text.contains("vertex 7") && text.contains("not finite"),
+                text.contains("vertex 7") && text.contains("nonfinite"),
                 "the refusal names the vertex and the domain: {text}"
             );
         }
@@ -1560,5 +1659,35 @@ mod tests {
         let mut scene = valid_scene();
         scene.mesh.vertices[11].uv[1] = f32::INFINITY;
         assert!(scene.validate().is_err(), "an infinite UV must refuse");
+    }
+
+    /// R5: the vertex count's CHECKED NARROWING BOUNDARY, tested
+    /// without allocating a giant mesh — the pure conversion is the
+    /// boundary. A mesh of more than `u32::MAX` vertices is outside
+    /// the u32 vertex-index domain every draw table and pass
+    /// addresses; the pre-R5 `as u32` cast WRAPPED such a length
+    /// (a 2³²-vertex mesh read as zero), so the coverage and
+    /// alignment checks compared against a count the buffer does
+    /// not carry. The boundary itself refuses; the last
+    /// representable count admits.
+    #[test]
+    fn the_vertex_count_narrowing_boundary_refuses_beyond_u32() {
+        // The last representable count narrows exactly.
+        assert_eq!(
+            narrow_vertex_count(u32::MAX as usize).expect("u32::MAX is representable"),
+            u32::MAX
+        );
+        // One past the boundary — and wider lengths — refuse with
+        // the typed narrowing error (never a wrap).
+        for len in [u32::MAX as usize + 1, (u32::MAX as usize) * 2, usize::MAX] {
+            let error = narrow_vertex_count(len).expect_err("a length beyond u32::MAX must refuse");
+            let RendererError::Vulkan(text) = &error else {
+                panic!("the refusal is a Vulkan error: {error:?}");
+            };
+            assert!(
+                text.contains("beyond the u32 vertex-index domain"),
+                "the refusal names the domain: {text}"
+            );
+        }
     }
 }
