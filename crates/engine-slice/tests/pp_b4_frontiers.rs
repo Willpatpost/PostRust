@@ -19,11 +19,17 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use engine_core::{LodLevel, PresenceSample, Spine};
-use engine_persist::{AuthorityMode, CanonicalMedium, RevisionRecord, T1Journal, TransactionId};
+use engine_persist::{
+    AuthorityMode, CancellationReason, CanonicalMedium, RevisionRecord, T1Journal, TransactionId,
+    active_journal_path,
+};
 use engine_slice::npc::{NpcConfig, NpcWorld, install_initial_schedules};
-use engine_slice::orchestration::{OrchestratedSession, PublicationOutcome};
+use engine_slice::orchestration::{
+    CompletionAck, CompletionDisposition, OrchestratedSession, PublicationOutcome,
+};
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::{SessionStore, StoreLocation};
+use engine_slice::worker::WorkerFault;
 
 // ------------------------------------------------------------- fixtures
 
@@ -371,4 +377,353 @@ fn publication_count_scales_independently_of_transaction_count() {
             retained_after - retained_before,
         );
     }
+}
+
+// ------------------------------------------- the differential oracle battery
+
+/// The scan oracle over a journal path — the pre-PERSIST-03 capture's
+/// exact membership source, kept as the reference the live-journal
+/// frontier must EQUAL.
+fn scan_oracle(path: &std::path::Path) -> BTreeSet<TransactionId> {
+    T1Journal::scan_file(path)
+        .unwrap()
+        .committed
+        .iter()
+        .map(|transaction| transaction.id)
+        .collect()
+}
+
+/// ORACLE — the canceled publication: a capture whose submission is
+/// canceled before the job starts is a definite non-event (the
+/// journal untouched by it), and the captured membership equals the
+/// scan's exactly.
+#[test]
+fn oracle_membership_with_a_canceled_publication() {
+    let dir = TestDir::new("oracle-cancel");
+    let mut session = orchestrated(&dir);
+    journal_one_unique_transaction(&mut session);
+    let oracle = scan_oracle(&dir.journal());
+    // The capture FIRST (its observed-head read routes through the
+    // single worker — arming the park before it would park the
+    // capture's own medium job; the established suite pattern arms
+    // after the capture).
+    let capture = session.capture_snapshot().unwrap();
+    session.fault_control().set(WorkerFault::ParkNext);
+    let handle = session.submit_publication(capture).unwrap();
+    session.cancel_publication(handle);
+    session.fault_control().release_park();
+    assert!(matches!(
+        session.wait_publication(handle).unwrap(),
+        PublicationOutcome::Canceled { .. }
+    ));
+    assert_eq!(
+        session
+            .completion_record(handle)
+            .unwrap()
+            .journal_frontier
+            .to_set(),
+        oracle,
+        "the canceled publication's retained frontier equals the scan"
+    );
+    assert_eq!(scan_oracle(&dir.journal()), oracle, "the journal stood");
+}
+
+/// ORACLE — the committed-then-canceled transaction: membership is
+/// the committed set (the scan's exact treatment), so a durably
+/// canceled transaction STAYS in the captured frontier.
+#[test]
+fn oracle_membership_keeps_committed_then_canceled_transactions() {
+    let dir = TestDir::new("oracle-canceled-tx");
+    let location = found_location(&dir);
+    // Session one journals one deactivation transaction, then drops
+    // (the journal's sidecar lock is session-scoped — the established
+    // suite pattern).
+    let mut first = orchestrated(&dir);
+    journal_one_unique_transaction(&mut first);
+    let committed = scan_oracle(&dir.journal());
+    assert_eq!(committed.len(), 1);
+    let canceled_id = committed.iter().next().copied().unwrap();
+    drop(first);
+    // The durable cancellation, recorded through the journal's own
+    // public append (the crossing.rs canceled-recovery fixture's
+    // proven shape).
+    {
+        let mut journal = T1Journal::open(dir.journal()).unwrap();
+        journal
+            .append_cancellation(
+                canceled_id,
+                CancellationReason::ApplicationPolicy,
+                b"oracle",
+            )
+            .unwrap();
+    }
+    // Session two opens over the same campaign: the capture's
+    // membership includes the canceled-committed identity, exactly
+    // as the scan reads it.
+    let (spine, director) = scenario_pair(150, &near_region_4());
+    let journal = T1Journal::open(dir.journal()).unwrap();
+    let session =
+        OrchestratedSession::open(spine, director, &location, journal, "pp-b4-front").unwrap();
+    let oracle = scan_oracle(&dir.journal());
+    assert!(oracle.contains(&canceled_id));
+    let capture = session.capture_snapshot().unwrap();
+    assert_eq!(
+        capture.journal_frontier(),
+        oracle,
+        "the canceled-committed transaction stays in the membership"
+    );
+}
+
+/// ORACLE — the rotation: the frontier names the ACTIVE generation's
+/// committed identities (never the retired root's), and a handle
+/// retained across the rotation keeps materializing the OLD
+/// generation's membership (the generation-lifetime agreement with
+/// PERSIST-01: the decoded segment survives the flip; the retired
+/// FILE's lifetime stays the reclamation protocol's).
+#[test]
+fn oracle_membership_after_rotation_keeps_retired_generations_available() {
+    let dir = TestDir::new("oracle-rotation");
+    let mut session = orchestrated(&dir);
+    // The first transaction, driven to confirmed-materialized-SUBSUMED
+    // (the fa fixture's proven recipe: the confirmation, the
+    // reactivation that applies the captures, the accrual run, then
+    // THE ANCHOR — the checkpoint's SK/MK — so the rotation's
+    // verified-anchor retirement rule keeps it in the root).
+    journal_one_unique_transaction(&mut session);
+    assert!(matches!(
+        session.commit_canonical().unwrap(),
+        engine_persist::CommitOutcome::Confirmed(_)
+    ));
+    for _ in 0..6 {
+        session.tick(&near_presence()).unwrap();
+    }
+    session
+        .publish_checkpoint(10)
+        .expect("the anchor checkpoint");
+    // The pre-rotation capture, retained across the flip.
+    let pre_rotation = session.capture_snapshot().unwrap();
+    let pre_oracle = scan_oracle(&dir.journal());
+    assert_eq!(pre_rotation.journal_frontier(), pre_oracle);
+    // One more OUTSTANDING transaction, then the rotation (the
+    // subsumed retires in the root; the outstanding re-anchors into
+    // the new generation).
+    journal_one_unique_transaction(&mut session);
+    let rotation = session.rotate_journal().expect("the rotation completes");
+    assert_eq!(
+        active_journal_path(&dir.journal()).unwrap(),
+        rotation.new_path
+    );
+    // The post-rotation capture equals the ACTIVE generation's scan —
+    // never the root's.
+    let capture = session.capture_snapshot().unwrap();
+    let active_oracle = scan_oracle(&rotation.new_path);
+    let root_oracle = scan_oracle(&dir.journal());
+    assert_ne!(active_oracle, root_oracle, "the sets genuinely differ");
+    assert_eq!(capture.journal_frontier(), active_oracle);
+    assert_ne!(capture.journal_frontier(), root_oracle);
+    // The retained pre-rotation handle still materializes the retired
+    // generation's membership exactly (the old segment's decoded
+    // evidence, alive through the handle — a passive witness that
+    // never opens or retains the retired file).
+    assert_eq!(pre_rotation.journal_frontier(), pre_oracle);
+    assert_eq!(
+        pre_rotation.journal_frontier_witness().journal_path(),
+        dir.journal()
+    );
+    assert_ne!(
+        capture.journal_frontier_witness().journal_path(),
+        dir.journal(),
+        "the new capture names the new generation"
+    );
+}
+
+/// ORACLE — the stale submission: a capture over state X, then a
+/// journal-growing transition, then the submission — the stale
+/// rejection's RETAINED completion record carries X's membership (the
+/// scan at capture time), and a fresh capture carries the grown
+/// journal's.
+#[test]
+fn oracle_membership_on_a_stale_submission() {
+    let dir = TestDir::new("oracle-stale");
+    let mut session = orchestrated(&dir);
+    journal_one_unique_transaction(&mut session);
+    let stale_capture = session.capture_snapshot().unwrap();
+    let oracle_at_capture = scan_oracle(&dir.journal());
+    // The head-advancing, journal-growing transition.
+    journal_one_unique_transaction(&mut session);
+    let oracle_after = scan_oracle(&dir.journal());
+    assert_ne!(oracle_at_capture, oracle_after);
+    let handle = session.submit_publication(stale_capture).unwrap();
+    match session.wait_publication(handle).unwrap() {
+        PublicationOutcome::Stale { .. } => {}
+        other => panic!("the stale capture must reject: {other:?}"),
+    }
+    // The stale completion's retained frontier is the CAPTURE-time
+    // membership — immutable evidence, never the grown journal's.
+    assert_eq!(
+        session
+            .completion_record(handle)
+            .unwrap()
+            .journal_frontier
+            .to_set(),
+        oracle_at_capture
+    );
+    // A fresh capture names the grown journal exactly.
+    let fresh = session.capture_snapshot().unwrap();
+    assert_eq!(fresh.journal_frontier(), oracle_after);
+}
+
+/// ORACLE — the lost worker reply: the Unknown disposition's retained
+/// record carries the capture-time membership (the possibly executed
+/// append was medium-side; the journal stood).
+#[test]
+fn oracle_membership_on_a_lost_worker_reply() {
+    let dir = TestDir::new("oracle-lost-reply");
+    let mut session = orchestrated(&dir);
+    journal_one_unique_transaction(&mut session);
+    session.fault_control().set(WorkerFault::LoseAppendReply);
+    let handle = session
+        .submit_publication(session.capture_snapshot().unwrap())
+        .unwrap();
+    match session.wait_publication(handle).unwrap() {
+        PublicationOutcome::Unknown { .. } => {}
+        other => panic!("the lost reply must report Unknown: {other:?}"),
+    }
+    assert_eq!(
+        session
+            .completion_record(handle)
+            .unwrap()
+            .journal_frontier
+            .to_set(),
+        scan_oracle(&dir.journal()),
+        "the unknown completion's retained frontier equals the scan"
+    );
+}
+
+/// ORACLE — the close: the graceful close's completion report carries
+/// every record's capture-time membership (the close's own settlement
+/// may grow the journal AFTER the captures — the retained handles are
+/// the evidence of what each capture saw).
+#[test]
+fn oracle_membership_at_close() {
+    let dir = TestDir::new("oracle-close");
+    let mut session = orchestrated(&dir);
+    journal_one_unique_transaction(&mut session);
+    let capture = session.capture_snapshot().unwrap();
+    let oracle_at_capture = scan_oracle(&dir.journal());
+    assert_eq!(capture.journal_frontier(), oracle_at_capture);
+    let handle_a = session.submit_publication(capture).unwrap();
+    assert!(matches!(
+        session.wait_publication(handle_a).unwrap(),
+        PublicationOutcome::Accepted { .. }
+    ));
+    let report = session.close();
+    assert!(
+        report.failure.is_none(),
+        "the close succeeds: {:?}",
+        report.failure
+    );
+    let record = report
+        .completions
+        .iter()
+        .find(|record| record.id == handle_a.id)
+        .expect("the completion survived into the close report");
+    assert_eq!(
+        record.journal_frontier.to_set(),
+        oracle_at_capture,
+        "the close report's retained frontier equals the capture-time scan"
+    );
+}
+
+// --------------------------------------------- the acknowledgement contract
+
+/// The settled-completion acknowledgement: a definite disposition is
+/// removable (and only once), an unresolved Unknown is RETAINED
+/// through the maintenance reconciliation that resolves it (then
+/// acknowledgeable as Reconciled), the bulk form removes exactly the
+/// settled set, and the paging slice reads the surviving ledger.
+#[test]
+fn acknowledgement_bounds_settled_completions_and_retains_unknowns() {
+    let dir = TestDir::new("acknowledgement");
+    let mut session = orchestrated(&dir);
+    // SETTLED (Accepted): removable exactly once.
+    journal_one_unique_transaction(&mut session);
+    let accepted = {
+        let handle = session
+            .submit_publication(session.capture_snapshot().unwrap())
+            .unwrap();
+        assert!(matches!(
+            session.wait_publication(handle).unwrap(),
+            PublicationOutcome::Accepted { .. }
+        ));
+        handle
+    };
+    assert_eq!(
+        session.acknowledge_completion(accepted),
+        CompletionAck::Removed
+    );
+    assert!(session.completion_record(accepted).is_none());
+    assert_eq!(
+        session.acknowledge_completion(accepted),
+        CompletionAck::NotFound,
+        "a second acknowledgement of the same record is NotFound"
+    );
+    // UNRESOLVED (Unknown): never removable — retained until the
+    // maintenance reconciliation resolves it. (A transition-free far
+    // tick first: the unknown's append EXECUTES under
+    // LoseAppendReply, so its content identity must be fresh — the
+    // already-published state's key would reject duplicate and
+    // reconcile to a verified absence instead of an installation.)
+    session.tick(&far_presence()).unwrap();
+    session.fault_control().set(WorkerFault::LoseAppendReply);
+    let unknown = session
+        .submit_publication(session.capture_snapshot().unwrap())
+        .unwrap();
+    assert!(matches!(
+        session.wait_publication(unknown).unwrap(),
+        PublicationOutcome::Unknown { .. }
+    ));
+    assert_eq!(
+        session.acknowledge_completion(unknown),
+        CompletionAck::UnresolvedRetained,
+        "the unresolved disposition is never removable"
+    );
+    assert!(session.completion_record(unknown).is_some());
+    // The bulk form removes exactly the settled set (a
+    // transition-free far tick between the publications keeps every
+    // content identity fresh — the clock is serialized state).
+    journal_one_unique_transaction(&mut session);
+    for _ in 0..3 {
+        session.tick(&far_presence()).unwrap();
+        publish_and_wait(&mut session);
+    }
+    let before = session.completion_records().len();
+    let removed = session.acknowledge_settled_completions();
+    assert_eq!(
+        removed,
+        before - 1,
+        "only the unknown survives the bulk ack"
+    );
+    assert_eq!(session.completion_records().len(), 1);
+    assert_eq!(
+        session.completion_records()[0].id,
+        unknown.id,
+        "the paged ledger reads the retained unknown"
+    );
+    // The maintenance compound's reconciliation resolves the unknown
+    // against the canonical chain (the executed append IS installed —
+    // the reply was lost after execution), making it acknowledgeable.
+    session.publish_checkpoint(10).expect("the checkpoint");
+    match &session.completion_record(unknown).unwrap().disposition {
+        CompletionDisposition::Reconciled { installed, .. } => {
+            assert!(*installed, "the lost-reply append was installed");
+        }
+        other => panic!("the reconciliation resolved the unknown: {other:?}"),
+    }
+    assert_eq!(
+        session.acknowledge_completion(unknown),
+        CompletionAck::Removed,
+        "the reconciled disposition is acknowledgeable"
+    );
+    assert!(session.completion_records().is_empty());
 }
