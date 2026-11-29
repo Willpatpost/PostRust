@@ -2577,8 +2577,22 @@ jobs:
           # +29 platform-uniform (pure argv parsing + deterministic
           # spawned runs) — inference, to be confirmed by this
           # candidate's CI run.
-          expected=813
-          if [ "$(uname -s)" != "Linux" ]; then expected=813; fi
+          # X2 (project-review campaign, 2026-11-29): the E5 build
+          # provenance battery — MEASURED on the merged tree f258e66
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 813 -> 823 passed and 83 -> 84 result lines (the
+          # NEW build_provenance binary: 10 tests, 0 ignored — real
+          # temporary repositories, git available). The per-binary
+          # log diff vs the X5-tree heavy log proves this shard
+          # moved ONLY the new binary. Ignored 66 unchanged. Main
+          # and renderer-release structurally unchanged (an
+          # engine-slice-only diff). Windows 823 = the same +10
+          # platform-uniform (pure file/git arithmetic — no cfg
+          # gates) — inference, to be confirmed by this candidate's
+          # CI run.
+          expected=823
+          if [ "$(uname -s)" != "Linux" ]; then expected=823; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
@@ -2641,7 +2655,12 @@ jobs:
           # at 1b03876 — ALL literals checked against the awk
           # actuals per the AUDIT-4 lesson: passed 813, ignored 66,
           # results 83).
-          expected_results=83
+          # X2 (project-review campaign, 2026-11-29): 83 -> 84 heavy
+          # result lines (the NEW build_provenance binary's line;
+          # MEASURED at f258e66 — ALL literals checked against the
+          # awk actuals per the AUDIT-4 lesson: passed 823, ignored
+          # 66, results 84).
+          expected_results=84
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
