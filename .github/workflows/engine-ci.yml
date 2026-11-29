@@ -2438,7 +2438,15 @@ jobs:
           # exact head a2e6e86 — run 46125284171, both heavy jobs —
           # measured 720 / 60 / 72 IDENTICAL on ubuntu and windows).
           expected_ignored=66
-          expected_results=76
+          # S3 corrective (AUDIT-4 finding, 2026-11-29): b662ad8 moved
+          # the heavy passed literal 752 -> 758 but MISSED this
+          # result-lines literal — its own message, comment, register
+          # and LOG all said "76 -> 78" while the gate kept 76 (the
+          # 057e72f echo-vs-gate drift class; the selftest checks
+          # internal agreement only, not against reality). MEASURED
+          # actual at 403390b: 78 (frame_grouping + trace_session_policy
+          # each add a result line). 76 -> 78.
+          expected_results=78
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
