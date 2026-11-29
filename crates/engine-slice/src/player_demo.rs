@@ -126,6 +126,27 @@ pub fn demo_collision_world() -> CollisionWorld {
     world.with_bounds([-20.0, 0.0, -20.0], [20.0, 50.0, 20.0])
 }
 
+/// The demo's presented player state — E9's presentation seam: the
+/// per-frame read the interactive camera AND the third-person body
+/// proxy derive from, extracted as a named function so the
+/// presentation contract (a DISTINCT camera pose per displayed frame
+/// at display rates above the 60 Hz movement tick) is testable
+/// without a window or renderer.
+///
+/// RED-WITNESS SHAPE AT BASE (the audit's defect, verbatim): the
+/// last completed tick's authoritative state — the camera reads the
+/// tick state directly, so on a 240 Hz display several consecutive
+/// frames reuse the same moving camera position (the audit's
+/// native probe: 24 evenly spaced 240 Hz advances during forward
+/// movement produced SEVEN distinct positions including the initial
+/// one). The E9 implementation commit replaces this body with the
+/// driver's interpolated presentation read over (previous, current,
+/// accumulator fraction); every probe assertion over this seam stays
+/// as written.
+pub fn presented_player_state(driver: &PlayerDriver) -> PlayerState {
+    *driver.state()
+}
+
 // E10: the shell-snapshot input mapping is the interactive
 // half's (InputSnapshot/Keycode are engine-shell types).
 #[cfg(feature = "presentation")]
@@ -424,10 +445,11 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
             continue;
         }
 
-        // The camera pose derives from player state — first- and
-        // third-person from the same state; toggling changes only
-        // this derivation.
-        let pose = camera_pose(driver.state(), driver.config());
+        // E9: the camera pose derives from the PRESENTED player
+        // state (the demo's presentation seam — first- and
+        // third-person from the same read; toggling changes only the
+        // derivation).
+        let pose = camera_pose(&presented_player_state(&driver), driver.config());
         let (width, height) = renderer.stats().extent;
         let aspect = if height == 0 {
             16.0 / 9.0
@@ -439,16 +461,18 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         let view_proj = math::mul(&projection, &view);
 
         // The player body is drawn in third person only (a dynamic
-        // proxy box through the scene pipeline's non-indexed path).
+        // proxy box through the scene pipeline's non-indexed path) —
+        // from the SAME presented read as the camera (E9), so the
+        // body and the view interpolate together.
         player_proxy.clear();
         if driver.state().camera_mode == CameraMode::ThirdPerson {
-            let state = driver.state();
+            let presented = presented_player_state(&driver);
             push_box(
                 &mut player_proxy,
                 [
-                    state.position[0] - driver.config().radius,
-                    state.position[1],
-                    state.position[2] - driver.config().radius,
+                    presented.position[0] - driver.config().radius,
+                    presented.position[1],
+                    presented.position[2] - driver.config().radius,
                 ],
                 driver.config().radius * 2.0,
                 driver.config().height,
