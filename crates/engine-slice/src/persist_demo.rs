@@ -2469,13 +2469,19 @@ fn json_escape(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Serializes the S6-C3 soak summary (`s6-soak-summary/1`, written to
-/// the CAMPAIGN directory — the evidence package stays the pure
+/// Serializes the S6-C3 soak summary (`s6-soak-summary/2`, written
+/// to the CAMPAIGN directory — the evidence package stays the pure
 /// s6-evidence/2 five-stream contract, and this summary identifies
 /// it: the ACTUAL configured evidence directory, the independently
 /// verified package's schema version, and the verified-complete
 /// status — never an inferred path). Honest fields only: measured
-/// values as measured, verdicts as verdicts.
+/// values as measured, verdicts as verdicts. The built-from
+/// provenance is the build-time stamp (E5): the commit, the
+/// clean/dirty/unknown tree trichotomy, and the source disclosure
+/// — at /1 `git_dirty` was a boolean, which conflated an
+/// UNAVAILABLE status with clean; the runtime checkout stays the
+/// runbooks' independent record, separate from this binary
+/// provenance.
 #[allow(clippy::too_many_arguments)]
 pub fn soak_summary_json(
     measurement: &SoakMeasurement,
@@ -2486,13 +2492,16 @@ pub fn soak_summary_json(
     workload_gate: Option<&str>,
     timing: &SimConfig,
     git_commit: &str,
-    git_dirty: bool,
+    git_tree: &str,
+    git_provenance: &str,
 ) -> String {
     let mut json = String::new();
-    json.push_str("{\"schema\":\"s6-soak-summary/1\"");
+    json.push_str("{\"schema\":\"s6-soak-summary/2\"");
     json.push_str(&format!(
-        ",\"git_commit\":\"{}\",\"git_dirty\":{git_dirty}",
-        json_escape(git_commit)
+        ",\"git_commit\":\"{}\",\"git_dirty\":\"{}\",\"git_provenance\":\"{}\"",
+        json_escape(git_commit),
+        json_escape(git_tree),
+        json_escape(git_provenance)
     ));
     json.push_str(&format!(
         ",\"platform\":\"{}\",\"arch\":\"{}\"",
@@ -2721,8 +2730,18 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
             evidence.note_metadata("swapchain_images", &stats.swapchain_images.to_string());
             evidence.note_metadata("validation_active", &stats.validation_active.to_string());
             evidence.note_metadata("fps_target", &options.fps.to_string());
+            // E5: the BINARY's build provenance — the build-time
+            // stamp from build.rs, never a runtime checkout query
+            // (the runbooks verify the runtime checkout
+            // independently before the run, keeping the two
+            // records separate). The values are the honest
+            // trichotomy (clean / dirty / unknown — an unavailable
+            // tree status never reads as clean) plus the source
+            // disclosure: the manifest either identifies the built
+            // revision or explicitly discloses that it cannot.
             evidence.note_metadata("git_commit", env!("S7_GIT_COMMIT"));
             evidence.note_metadata("git_dirty", env!("S7_GIT_DIRTY"));
+            evidence.note_metadata("git_provenance", env!("S7_GIT_PROVENANCE"));
             if let Some(id) = options.scenario {
                 evidence.note_metadata("scenario", id.as_str());
                 evidence.note_metadata(
@@ -3767,7 +3786,8 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
             soak_gate_failure.as_deref(),
             &timing_config,
             env!("S7_GIT_COMMIT"),
-            env!("S7_GIT_DIRTY") == "true",
+            env!("S7_GIT_DIRTY"),
+            env!("S7_GIT_PROVENANCE"),
         );
         match publish_soak_summary(&options.campaign_dir, &summary) {
             Ok(path) => println!("  summary: {}", path.display()),
@@ -3870,8 +3890,16 @@ pub fn run_persist_demo_headless(options: DemoOptions) -> Result<HeadlessReport,
         evidence.note_metadata("mode", "headless");
         evidence.note_metadata("platform", std::env::consts::OS);
         evidence.note_metadata("headless_ticks", &options.headless_ticks.to_string());
+        // E5: the BINARY's build provenance — the build-time stamp
+        // from build.rs, never a runtime checkout query (the
+        // runbooks verify the runtime checkout independently before
+        // the run, keeping the two records separate). The values
+        // are the honest trichotomy (clean / dirty / unknown) plus
+        // the source disclosure: the manifest either identifies the
+        // built revision or explicitly discloses that it cannot.
         evidence.note_metadata("git_commit", env!("S7_GIT_COMMIT"));
         evidence.note_metadata("git_dirty", env!("S7_GIT_DIRTY"));
+        evidence.note_metadata("git_provenance", env!("S7_GIT_PROVENANCE"));
         if let Some(id) = options.scenario {
             evidence.note_metadata("scenario", id.as_str());
             evidence.note_metadata(

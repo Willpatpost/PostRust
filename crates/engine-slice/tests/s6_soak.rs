@@ -2267,8 +2267,11 @@ fn the_published_summary_identifies_the_verified_evidence_package() {
         &context,
         None,
         &SimConfig::default(),
+        // E5: the provenance tail is the tree-status trichotomy word
+        // plus the source disclosure (was a lone boolean at /1).
         "0123abcd",
-        false,
+        "clean",
+        "git",
     );
     // The serializer JSON-escapes the path's backslashes (Windows:
     // "C:\\Users\\..." in the document) — the expected substring must
