@@ -973,3 +973,20 @@ mod tests {
         assert!(rows[2].3 > 0, "the shed fired past the bound at 8,192");
     }
 }
+
+// (P5 / PERSIST-05, the T13+T14 re-landing) THE COLD-PATH
+// DIFFERENTIAL BATTERY — the lane's mandatory battery-first test
+// shape, in its own file (the `journal_streaming_differential.rs`
+// precedent): the oracle triangle (the production cold path, the
+// permanent reference probe, the resident form) over the corpus
+// families and the T14 fault matrix, proven green on the
+// pre-mechanism tree FIRST and re-proven through the stage-2 arms —
+// plus the IDEMPOTENT-PUBLICATION law (the named blocker's witness:
+// the same logical cut publishes byte-identical ledgers on both
+// providers; an interrupted-authorship retry reuses the installed
+// publication; an empty delta over an unbounded store publishes
+// nothing). See the module's own documentation for the corpus
+// discipline and the in-module placement rationale.
+#[cfg(test)]
+#[path = "residency_cold_differential.rs"]
+mod residency_cold_differential;
