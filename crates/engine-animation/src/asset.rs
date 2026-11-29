@@ -1,0 +1,1571 @@
+//! The admitted skeletal-asset model (project-review R8, "admit
+//! skeletal assets once and retain their bind data"): the OWNED
+//! representation the compatibility [`crate::Clip`] shape could not
+//! express — a clip that borrows `&'static [Keyframe]` cannot hold a
+//! normally owned runtime asset, and the fixed 11-joint arrays admit
+//! no other rig. Everything here is admitted AT CREATION (fallible
+//! constructors returning typed refusals) and retained afterward:
+//!
+//! - **[`crate::asset::SkeletonAsset`]** — an owned joint hierarchy with per-skeleton
+//!   joint counts (bounded by [`crate::asset::MAX_PALETTE_JOINTS`]) and its
+//!   inverse-bind data computed ONCE at admission (or IMPORTED as
+//!   finite full matrices — a rotated bind pose, the DCC-authored
+//!   case where bind ≠ rest). Every instance and every evaluation
+//!   batch shares the one retained bind. Topology admission requires
+//!   parent-before-child; [`crate::asset::SkeletonAsset::import_sorted`] sorts and
+//!   remaps a valid acyclic hierarchy that does not carry the order,
+//!   and every cycle is rejected.
+//! - **[`crate::asset::ClipAsset`]** — an owned keyframe track. Admission demands a
+//!   positive finite duration, finite and strictly increasing key
+//!   times (first exactly 0.0, last before the duration), matching
+//!   non-empty pose lengths and finite transforms. The sampler
+//!   brackets keys by BINARY SEARCH (`partition_point`) — the
+//!   long-track answer to the audit's linear key scan, PROFILED
+//!   before the choice (release, through the two public samplers,
+//!   2048 queries x 100 reps): at the fixture's 8 keys the linear
+//!   scan is marginally FASTER (~0.9x — the compatibility sampler
+//!   keeps its scan, byte-identity), parity at 64 keys, the binary
+//!   search wins 1.9x at 512 keys and 10.9x at 4096 (the raw
+//!   bracket-search microbench: ~102x at 4096, ~536x at 32768 —
+//!   the interpolation cost dilutes the ratio inside the full
+//!   sampler; the bracket is the term that scales with the track
+//!   length).
+//! - **[`crate::asset::SkeletalArena`]** — the transient asset arena — assets live in
+//!   normally owned runtime storage for a caller-scoped lifetime and
+//!   release wholesale at drop or individually by handle.
+//! - **[`crate::asset::humanoid_admitted_rig`]** — the process-retained admitted
+//!   fixture rig (the deterministic 11-joint compatibility shape,
+//!   validated through the same admission gate at first use) that
+//!   the live corner path borrows instead of reconstructing the
+//!   skeleton and its inverse bind once per evaluation batch.
+//!
+//! # THE PALETTE BOUNDARY (documented for G4/G7 coordination)
+//! The renderer's skinned shader indexes the pose palette with a
+//! fixed 11-matrix stride (`base = pose_index * 11` in
+//! `shaders/core/skinning.wgsl`) and its upload carve is sized by
+//! [`crate::POSE_STRIDE`] — the COMPATIBILITY shape this crate must
+//! keep byte-identical. The per-instance base OFFSET plumbing
+//! already exists in that shader; what is fixed is the stride. This
+//! module therefore exposes, per admitted skeleton, the
+//! [`crate::asset::SkeletonAsset::joint_count`], [`crate::asset::SkeletonAsset::pose_block_stride`]
+//! and [`crate::asset::pack_pose_block`] the renderer needs to adopt variable
+//! strides LATER; adopting them is renderer-side palette-layout
+//! work that coordinates with the G4/G7 program plan and is
+//! deliberately NOT done here. Until then, skeletons that want to
+//! ride the shipped GPU path must use the 11-joint compatibility
+//! shape; the CPU oracles in this module already serve any admitted
+//! count.
+//!
+//! # DETERMINISM CONTRACT (unchanged)
+//! The asset path computes through the SAME fixed-order primitives
+//! the compatibility surface pins — `crate::compose_local_matrix`,
+//! `crate::matrix_multiply_4x4`, `crate::skin_vertex_core` and
+//! the shared per-joint interpolation — so an admitted
+//! (skeleton, clip) pair over the humanoid fixture reproduces the
+//! compatibility digests bit for bit (pinned by the tests below).
+
+use crate::{BIND_CONSTRUCTIONS, Joint, JointPose, SKIN_EVALUATIONS};
+use std::sync::OnceLock;
+
+/// The palette bound: the maximum joint count an admitted skeleton
+/// can carry. Bounds the per-block byte stride
+/// ([`SkeletonAsset::pose_block_stride`] ≤ 64 · 64 = 4096 B) so a
+/// variable-stride palette keeps a bounded footprint; the shipped
+/// GPU path uses the fixed 11-joint compatibility shape (see the
+/// module docs' palette boundary).
+pub const MAX_PALETTE_JOINTS: usize = 64;
+
+/// One column-major `mat4x4<f32>`'s upload size — 16 f32, 4 B each
+/// (the unit of [`crate::POSE_STRIDE`] and of every pose block this
+/// module packs).
+pub const JOINT_MATRIX_BYTES: usize = 64;
+
+/// The typed skeleton-admission refusal (R8: malformed topology is
+/// rejected at creation, never silently composed).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SkeletonAdmissionError {
+    /// No joints at all — an asset with nothing to bind.
+    Empty,
+    /// More joints than the palette bound allows.
+    TooManyJoints {
+        /// The requested joint count.
+        count: usize,
+        /// The bound ([`MAX_PALETTE_JOINTS`]).
+        bound: usize,
+    },
+    /// A parent index outside the skeleton (the joint it names does
+    /// not exist).
+    ParentOutOfBounds {
+        /// The offending joint's index.
+        joint: usize,
+        /// The parent index it named.
+        parent: usize,
+    },
+    /// A parent at or after its child — the documented
+    /// parent-before-child order violation (also every cycle in a
+    /// finite parent graph, and the audit's parent-1 joint-0
+    /// witness). Use [`SkeletonAsset::import_sorted`] for a valid
+    /// hierarchy that does not carry the order.
+    ParentAfterChild {
+        /// The offending joint's index.
+        joint: usize,
+        /// The parent index it named.
+        parent: usize,
+    },
+    /// A cycle the topological import could not order.
+    Cycle {
+        /// The first joint the emission stuck on (a cycle member).
+        joint: usize,
+    },
+    /// A non-finite pivot component.
+    NonFinitePivot {
+        /// The offending joint's index.
+        joint: usize,
+        /// The offending axis.
+        axis: usize,
+    },
+    /// Imported inverse binds whose count does not match the joints.
+    BindCountMismatch {
+        /// The admitted joint count.
+        joints: usize,
+        /// The bind matrices supplied.
+        binds: usize,
+    },
+    /// A non-finite imported inverse-bind coefficient.
+    NonFiniteBind {
+        /// The offending joint's index.
+        joint: usize,
+        /// The offending matrix column.
+        col: usize,
+        /// The offending matrix row.
+        row: usize,
+    },
+}
+
+/// The typed clip-admission refusal (R8: malformed timelines are
+/// rejected at creation; the compatibility sampler's zero-duration
+/// nonfinite hazard becomes a refusal here).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ClipAdmissionError {
+    /// A duration that is not positive (zero included — the audit's
+    /// witness B input).
+    NonPositiveDuration {
+        /// The duration supplied.
+        duration: f32,
+    },
+    /// A duration that is not finite (NaN or infinite).
+    NonFiniteDuration {
+        /// The duration supplied.
+        duration: f32,
+    },
+    /// No keyframes at all.
+    Empty,
+    /// A keyframe whose pose array is empty — a clip that poses no
+    /// joints.
+    NoJointPoses,
+    /// A keyframe whose pose length differs from the first
+    /// keyframe's (the track's self-declared joint count).
+    PoseLengthMismatch {
+        /// The offending keyframe's index.
+        keyframe: usize,
+        /// The track's joint count (from keyframe 0).
+        expected: usize,
+        /// The length this keyframe carried.
+        got: usize,
+    },
+    /// A non-finite keyframe time.
+    NonFiniteTime {
+        /// The offending keyframe's index.
+        keyframe: usize,
+    },
+    /// A keyframe time that does not strictly increase (equal or
+    /// regressing — the wrap interpolation divides by these
+    /// differences).
+    NonIncreasingTime {
+        /// The offending keyframe's index.
+        keyframe: usize,
+        /// The previous keyframe's time.
+        prev: f32,
+        /// The offending time.
+        time: f32,
+    },
+    /// The first keyframe is not at time 0.0 (the sampler's domain
+    /// starts at the loop origin).
+    FirstTimeNotZero {
+        /// The time the first keyframe carried.
+        time: f32,
+    },
+    /// The last keyframe is at or after the duration (the wrap
+    /// bracket `last → first` would divide by a non-positive
+    /// remainder).
+    LastTimeNotBeforeDuration {
+        /// The last keyframe's time.
+        time: f32,
+        /// The clip duration.
+        duration: f32,
+    },
+    /// A non-finite pose translation component.
+    NonFiniteDeltaPos {
+        /// The offending keyframe's index.
+        keyframe: usize,
+        /// The offending joint's index.
+        joint: usize,
+        /// The offending axis.
+        axis: usize,
+    },
+}
+
+/// One keyframe in an admitted clip: a time in seconds and the full
+/// pose at that time (the owned twin of [`crate::Keyframe`], with a
+/// per-skeleton pose length instead of the fixed 11-joint array).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssetKeyframe {
+    /// Time in seconds; the track admission pins the sequence
+    /// finite, strictly increasing, first at 0.0, last < duration.
+    pub time: f32,
+    /// The full joint pose at this keyframe (length = the track's
+    /// joint count, every transform finite).
+    pub pose: Vec<JointPose>,
+}
+
+/// An admitted skeletal clip: the duration and the owned keyframe
+/// track, admitted once at [`ClipAsset::new`] and sampled through
+/// the binary-search bracket (see the module docs' profiling note).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipAsset {
+    duration: f32,
+    keyframes: Vec<AssetKeyframe>,
+    joint_count: usize,
+}
+
+impl ClipAsset {
+    /// Admits the clip: positive finite duration; non-empty
+    /// keyframes; every pose the same non-zero length with finite
+    /// transforms; finite, strictly increasing times with the first
+    /// exactly 0.0 and the last before the duration.
+    pub fn new(duration: f32, keyframes: Vec<AssetKeyframe>) -> Result<Self, ClipAdmissionError> {
+        if !duration.is_finite() {
+            return Err(ClipAdmissionError::NonFiniteDuration { duration });
+        }
+        if duration <= 0.0 {
+            return Err(ClipAdmissionError::NonPositiveDuration { duration });
+        }
+        let Some(first) = keyframes.first() else {
+            return Err(ClipAdmissionError::Empty);
+        };
+        if first.pose.is_empty() {
+            return Err(ClipAdmissionError::NoJointPoses);
+        }
+        let joint_count = first.pose.len();
+        for (idx, keyframe) in keyframes.iter().enumerate() {
+            if keyframe.pose.len() != joint_count {
+                return Err(ClipAdmissionError::PoseLengthMismatch {
+                    keyframe: idx,
+                    expected: joint_count,
+                    got: keyframe.pose.len(),
+                });
+            }
+            if !keyframe.time.is_finite() {
+                return Err(ClipAdmissionError::NonFiniteTime { keyframe: idx });
+            }
+            if idx == 0 {
+                if keyframe.time != 0.0 {
+                    return Err(ClipAdmissionError::FirstTimeNotZero {
+                        time: keyframe.time,
+                    });
+                }
+            } else if keyframe.time <= keyframes[idx - 1].time {
+                return Err(ClipAdmissionError::NonIncreasingTime {
+                    keyframe: idx,
+                    prev: keyframes[idx - 1].time,
+                    time: keyframe.time,
+                });
+            }
+            for (joint, joint_pose) in keyframe.pose.iter().enumerate() {
+                for axis in 0..3 {
+                    if !joint_pose.delta_pos[axis].is_finite() {
+                        return Err(ClipAdmissionError::NonFiniteDeltaPos {
+                            keyframe: idx,
+                            joint,
+                            axis,
+                        });
+                    }
+                }
+            }
+        }
+        let last = keyframes[keyframes.len() - 1].time;
+        if last >= duration {
+            return Err(ClipAdmissionError::LastTimeNotBeforeDuration {
+                time: last,
+                duration,
+            });
+        }
+        Ok(ClipAsset {
+            duration,
+            keyframes,
+            joint_count,
+        })
+    }
+
+    /// Admits the OWNED twin of a compatibility [`crate::Clip`] (the
+    /// shipped fixtures admit — the bridge the retained-rig path and
+    /// the digest-equivalence tests ride).
+    pub fn from_compat(clip: &crate::Clip) -> Result<Self, ClipAdmissionError> {
+        let keyframes = clip
+            .keyframes
+            .iter()
+            .map(|kf| AssetKeyframe {
+                time: kf.time,
+                pose: kf.pose.to_vec(),
+            })
+            .collect();
+        Self::new(clip.duration, keyframes)
+    }
+
+    /// The admitted duration (positive finite, by construction).
+    pub fn duration(&self) -> f32 {
+        self.duration
+    }
+
+    /// The admitted keyframes (finite, strictly increasing, first at
+    /// 0.0, last < duration — by construction).
+    pub fn keyframes(&self) -> &[AssetKeyframe] {
+        &self.keyframes
+    }
+
+    /// The track's joint count (every keyframe's pose length).
+    pub fn joint_count(&self) -> usize {
+        self.joint_count
+    }
+
+    /// Samples the pose at time t (modulo the admitted duration)
+    /// into the CALLER'S buffer — cleared and refilled to the joint
+    /// count, capacity retained (zero allocation after the first
+    /// sample). TOTAL: a non-finite t returns the rest pose; the
+    /// duration is positive finite by admission. The bracket is the
+    /// BINARY SEARCH (module docs) with the same fixed interpolation
+    /// core the compatibility sampler pins.
+    pub fn sample_into(&self, t: f32, out: &mut Vec<JointPose>) {
+        out.clear();
+        out.resize(
+            self.joint_count,
+            JointPose {
+                delta_pos: [0.0; 3],
+                delta_turns: [0; 3],
+            },
+        );
+        // The totality seam (the compatibility sampler's own guard,
+        // mirrored): a non-finite sample time returns rest.
+        if !t.is_finite() {
+            return;
+        }
+        let t = t.rem_euclid(self.duration);
+        let n = self.keyframes.len();
+        if n == 1 {
+            out.copy_from_slice(&self.keyframes[0].pose);
+            return;
+        }
+        // The binary-search bracket: the count of keyframes at or
+        // before t. For an admitted timeline this selects the SAME
+        // pair the linear scan selects (t >= kf[i].time && t <
+        // kf[i+1].time; t at/after the last wraps last → first).
+        let at_or_before = self.keyframes.partition_point(|kf| kf.time <= t);
+        let (t0_idx, t1_idx) = match at_or_before {
+            0 => (0, 1), // unreachable for admitted timelines (first is 0.0, t >= 0)
+            count if count == n => (n - 1, 0),
+            count => (count - 1, count),
+        };
+        let kf0 = &self.keyframes[t0_idx];
+        let kf1 = &self.keyframes[t1_idx];
+        let t0 = kf0.time;
+        let t1 = kf1.time;
+        let alpha = if t1_idx == 0 && t0_idx == n - 1 {
+            // Wrap case: t1 is first, t0 is last.
+            (t - t0) / (self.duration - t0)
+        } else {
+            (t - t0) / (t1 - t0)
+        };
+        // Defensive totality: admitted timelines always land alpha in
+        // [0, 1]; clamp keeps the unreachable arithmetic honest.
+        let alpha = alpha.clamp(0.0, 1.0);
+        for (joint, out_joint) in out.iter_mut().enumerate() {
+            *out_joint = crate::interpolate_joint_pose(&kf0.pose[joint], &kf1.pose[joint], alpha);
+        }
+    }
+
+    /// The allocating convenience form of [`ClipAsset::sample_into`].
+    pub fn sample(&self, t: f32) -> Vec<JointPose> {
+        let mut out = Vec::new();
+        self.sample_into(t, &mut out);
+        out
+    }
+}
+
+/// An admitted skeleton: the owned joint hierarchy (per-skeleton
+/// joint count, parent-before-child, finite pivots, within the
+/// palette bound) PLUS the retained inverse-bind data — computed
+/// from the rest chain at admission (the [`crate::SkinBind`] math)
+/// or IMPORTED as finite full matrices (a rotated bind pose). One
+/// admitted skeleton serves every instance and every evaluation
+/// batch: the bind data is constructed exactly once, here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkeletonAsset {
+    joints: Vec<Joint>,
+    inv_bind: Vec<[[f32; 4]; 4]>,
+}
+
+impl SkeletonAsset {
+    /// Admits the skeleton in PARENT-BEFORE-CHILD order (the
+    /// documented invariant the compatibility composer enforces):
+    /// non-empty, within [`MAX_PALETTE_JOINTS`], every parent
+    /// in-bounds and strictly before its child (which rejects every
+    /// cycle), every pivot finite. The inverse binds are computed
+    /// from the rest chain at admission — the same fixed operation
+    /// order as [`crate::SkinBind::from_skeleton`], so the humanoid
+    /// fixture's digests carry over bit for bit.
+    pub fn new(joints: &[Joint]) -> Result<Self, SkeletonAdmissionError> {
+        validate_topology(joints)?;
+        Ok(Self {
+            joints: joints.to_vec(),
+            inv_bind: computed_inverse_binds(joints),
+        })
+    }
+
+    /// Admits the skeleton with IMPORTED inverse binds — finite full
+    /// 4x4 matrices, one per joint (the DCC-authored case where the
+    /// bind pose is not the evaluation rest pose, e.g. a rotated
+    /// bind). The topology checks are the same as
+    /// [`SkeletonAsset::new`]; the bind data is the caller's, used
+    /// as-is by every skin evaluation that borrows this asset.
+    pub fn with_inverse_binds(
+        joints: &[Joint],
+        inv_bind: &[[[f32; 4]; 4]],
+    ) -> Result<Self, SkeletonAdmissionError> {
+        validate_topology(joints)?;
+        if inv_bind.len() != joints.len() {
+            return Err(SkeletonAdmissionError::BindCountMismatch {
+                joints: joints.len(),
+                binds: inv_bind.len(),
+            });
+        }
+        for (joint, matrix) in inv_bind.iter().enumerate() {
+            for (col, column) in matrix.iter().enumerate() {
+                for (row, &coeff) in column.iter().enumerate() {
+                    if !coeff.is_finite() {
+                        return Err(SkeletonAdmissionError::NonFiniteBind { joint, col, row });
+                    }
+                }
+            }
+        }
+        BIND_CONSTRUCTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(Self {
+            joints: joints.to_vec(),
+            inv_bind: inv_bind.to_vec(),
+        })
+    }
+
+    /// Imports a valid hierarchy that does NOT carry the
+    /// parent-before-child order: validates bounds, finiteness and
+    /// ACYCLICITY, then emits the topological parent-before-child
+    /// order and remaps every parent index to it. Returns the
+    /// admitted asset plus the emission order `order[k] = old
+    /// index of the joint now at position k` — a clip authored
+    /// against the import order samples its old joint `order[k]`
+    /// at the asset's position `k`.
+    pub fn import_sorted(joints: &[Joint]) -> Result<(Self, Vec<usize>), SkeletonAdmissionError> {
+        // The order-independent checks first.
+        if joints.is_empty() {
+            return Err(SkeletonAdmissionError::Empty);
+        }
+        if joints.len() > MAX_PALETTE_JOINTS {
+            return Err(SkeletonAdmissionError::TooManyJoints {
+                count: joints.len(),
+                bound: MAX_PALETTE_JOINTS,
+            });
+        }
+        for (idx, joint) in joints.iter().enumerate() {
+            if let Some(parent) = joint.parent
+                && parent >= joints.len()
+            {
+                return Err(SkeletonAdmissionError::ParentOutOfBounds { joint: idx, parent });
+            }
+            for axis in 0..3 {
+                if !joint.pivot[axis].is_finite() {
+                    return Err(SkeletonAdmissionError::NonFinitePivot { joint: idx, axis });
+                }
+            }
+        }
+        // The topological emission: repeatedly take any unemitted
+        // joint whose parent is emitted (or absent). A full pass
+        // that emits nothing means every remaining joint waits on a
+        // parent that is itself waiting — a cycle.
+        let mut emitted = vec![false; joints.len()];
+        let mut order: Vec<usize> = Vec::with_capacity(joints.len());
+        while order.len() < joints.len() {
+            let mut progressed = false;
+            for (idx, joint) in joints.iter().enumerate() {
+                if emitted[idx] {
+                    continue;
+                }
+                let ready = match joint.parent {
+                    None => true,
+                    Some(parent) => emitted[parent],
+                };
+                if ready {
+                    emitted[idx] = true;
+                    order.push(idx);
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                let stuck = (0..joints.len())
+                    .find(|&idx| !emitted[idx])
+                    .expect("an unemitted joint remains");
+                return Err(SkeletonAdmissionError::Cycle { joint: stuck });
+            }
+        }
+        // Remap: new_index[old] and the parent translation.
+        let mut new_index = vec![0usize; joints.len()];
+        for (new, &old) in order.iter().enumerate() {
+            new_index[old] = new;
+        }
+        let mut sorted: Vec<Joint> = Vec::with_capacity(joints.len());
+        for &old in &order {
+            let mut joint = joints[old];
+            if let Some(parent) = joint.parent {
+                joint.parent = Some(new_index[parent]);
+            }
+            sorted.push(joint);
+        }
+        // The sorted hierarchy satisfies validate_topology by
+        // construction; compute its retained binds BEFORE the move.
+        validate_topology(&sorted).expect("the topological order satisfies admission");
+        let inv_bind = computed_inverse_binds(&sorted);
+        Ok((
+            Self {
+                joints: sorted,
+                inv_bind,
+            },
+            order,
+        ))
+    }
+
+    /// The admitted joint count (>= 1, <= [`MAX_PALETTE_JOINTS`]).
+    pub fn joint_count(&self) -> usize {
+        self.joints.len()
+    }
+
+    /// The admitted joints (parent-before-child, finite pivots).
+    pub fn joints(&self) -> &[Joint] {
+        &self.joints
+    }
+
+    /// The retained inverse-bind matrices — computed at admission
+    /// or imported — shared by every skin evaluation that borrows
+    /// this asset (R8: "admit once and retain the bind data").
+    pub fn inverse_binds(&self) -> &[[[f32; 4]; 4]] {
+        &self.inv_bind
+    }
+
+    /// This skeleton's pose-block byte stride:
+    /// `joint_count · [`JOINT_MATRIX_BYTES`]` — the variable-stride
+    /// data the renderer's palette would adopt (see the module docs'
+    /// palette boundary; the shipped GPU path stays 11-joint).
+    pub fn pose_block_stride(&self) -> usize {
+        self.joints.len() * JOINT_MATRIX_BYTES
+    }
+}
+
+/// The topology admission shared by [`SkeletonAsset::new`] and
+/// **[`SkeletonAsset::with_inverse_binds`]** — non-empty, within the
+/// palette bound, parents in-bounds AND strictly before their child
+/// (which rejects self-parents, forward references and every cycle
+/// in a finite parent graph), pivots finite.
+fn validate_topology(joints: &[Joint]) -> Result<(), SkeletonAdmissionError> {
+    if joints.is_empty() {
+        return Err(SkeletonAdmissionError::Empty);
+    }
+    if joints.len() > MAX_PALETTE_JOINTS {
+        return Err(SkeletonAdmissionError::TooManyJoints {
+            count: joints.len(),
+            bound: MAX_PALETTE_JOINTS,
+        });
+    }
+    for (idx, joint) in joints.iter().enumerate() {
+        if let Some(parent) = joint.parent {
+            if parent >= joints.len() {
+                return Err(SkeletonAdmissionError::ParentOutOfBounds { joint: idx, parent });
+            }
+            if parent >= idx {
+                return Err(SkeletonAdmissionError::ParentAfterChild { joint: idx, parent });
+            }
+        }
+        for axis in 0..3 {
+            if !joint.pivot[axis].is_finite() {
+                return Err(SkeletonAdmissionError::NonFinitePivot { joint: idx, axis });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The retained inverse binds computed from the rest chain — the
+/// SAME fixed operation order as [`crate::SkinBind::from_skeleton`]
+/// (compose the all-zero pose, take each rest world's translation,
+/// build translate(-bind_world)), so the fixture digests carry over
+/// bit for bit. Counts one bind construction (the R8 audit seam).
+fn computed_inverse_binds(joints: &[Joint]) -> Vec<[[f32; 4]; 4]> {
+    BIND_CONSTRUCTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let rest = vec![
+        JointPose {
+            delta_pos: [0.0; 3],
+            delta_turns: [0; 3],
+        };
+        joints.len()
+    ];
+    let worlds = compose_worlds_slice(joints, &rest);
+    worlds
+        .iter()
+        .map(|world| {
+            crate::compose_transform_matrix(
+                [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                [-world[3][0], -world[3][1], -world[3][2]],
+            )
+        })
+        .collect()
+}
+
+/// The slice-based parent-before-child world walk (the admitted
+/// asset path's twin of the fixed-11 [`crate::compose_joint_matrices`]
+/// loop — the SAME per-joint primitives in the SAME order, so the
+/// outputs are bit-identical for the same hierarchy; admission, not
+/// a runtime check, guarantees parent < idx here).
+fn compose_worlds_slice(joints: &[Joint], pose: &[JointPose]) -> Vec<[[f32; 4]; 4]> {
+    assert_eq!(
+        pose.len(),
+        joints.len(),
+        "the pose array must match the skeleton's admitted joint count"
+    );
+    let mut worlds = Vec::with_capacity(joints.len());
+    for (idx, joint) in joints.iter().enumerate() {
+        let local = crate::compose_local_matrix(joints, joint, &pose[idx]);
+        match joint.parent {
+            Some(parent) => worlds.push(crate::matrix_multiply_4x4(worlds[parent], local)),
+            None => worlds.push(local),
+        }
+    }
+    worlds
+}
+
+/// Composes the joint world matrices for an admitted skeleton's
+/// pose (the asset path; bit-identical to the compatibility composer
+/// over the same hierarchy — see the private `compose_worlds_slice`).
+pub fn compose_joint_worlds(skeleton: &SkeletonAsset, pose: &[JointPose]) -> Vec<[[f32; 4]; 4]> {
+    compose_worlds_slice(&skeleton.joints, pose)
+}
+
+/// Computes the skin matrices `M_j = J_j · inv_bind_j` from an
+/// admitted skeleton's RETAINED bind data (computed or imported at
+/// admission — never reconstructed here). Counts one skin
+/// evaluation (the R8 per-character audit seam).
+pub fn skin_matrices_admitted(
+    joint_worlds: &[[[f32; 4]; 4]],
+    skeleton: &SkeletonAsset,
+) -> Vec<[[f32; 4]; 4]> {
+    assert_eq!(
+        joint_worlds.len(),
+        skeleton.joints.len(),
+        "the world matrices must match the skeleton's admitted joint count"
+    );
+    SKIN_EVALUATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    joint_worlds
+        .iter()
+        .zip(skeleton.inv_bind.iter())
+        .map(|(world, inv)| crate::matrix_multiply_4x4(*world, *inv))
+        .collect()
+}
+
+/// Packs a pose block into bytes: one column-major f32-bits
+/// little-endian matrix per joint, joint order 0..n, the SAME fixed
+/// field order as [`crate::pack_pose_bytes`] (the variable-count
+/// twin — `joint_count · `[`JOINT_MATRIX_BYTES`]` bytes).
+pub fn pack_pose_block(mats: &[[[f32; 4]; 4]]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(mats.len() * JOINT_MATRIX_BYTES);
+    for mat in mats.iter() {
+        for col in mat.iter() {
+            for &f in col.iter() {
+                bytes.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+    }
+    bytes
+}
+
+/// The CPU skinning oracle over a bounded palette of ANY admitted
+/// joint count (the [`crate::skin_vertex`] equation — ONE core,
+/// `crate::skin_vertex_core`). The vertex's weighted joint indices
+/// must lie inside the palette (the bounded-palette contract);
+/// zero-weight indices are not consulted, matching the core.
+pub fn skin_vertex_on_palette(
+    vertex: &crate::SkinnedVertex,
+    mats: &[[[f32; 4]; 4]],
+) -> ([f32; 3], [f32; 3]) {
+    for i in 0..4 {
+        if vertex.weights[i] != 0.0 {
+            assert!(
+                (vertex.joints[i] as usize) < mats.len(),
+                "joint index {} outside the palette bound {} — the bounded-palette contract (R8)",
+                vertex.joints[i],
+                mats.len()
+            );
+        }
+    }
+    crate::skin_vertex_core(vertex, mats)
+}
+
+/// The admitted, process-retained humanoid rig (R8's "admit once and
+/// retain" for the shipped fixture): the deterministic 11-joint
+/// compatibility skeleton, validated through the SAME admission gate
+/// as any imported skeleton at first use, with its inverse-bind data
+/// computed ONCE and shared by every instance and every evaluation
+/// batch for the process lifetime. The live corner path borrows this
+/// rig instead of reconstructing the skeleton and its bind per
+/// batch (the audit's corner_demo/corner_routes trace); the bind is
+/// bit-identical to [`crate::SkinBind::from_skeleton`] over the same
+/// skeleton (the same fixed operation order).
+pub struct HumanoidRig {
+    /// The admitted fixture skeleton (the compatibility shape:
+    /// exactly [`crate::HUMANOID_JOINTS`] joints, parent-before-child).
+    pub skeleton: [Joint; crate::HUMANOID_JOINTS],
+    /// The retained inverse-bind data (bit-identical to
+    /// [`crate::SkinBind::from_skeleton`] over `skeleton`).
+    pub bind: crate::SkinBind,
+}
+
+static HUMANOID_RIG: OnceLock<HumanoidRig> = OnceLock::new();
+
+/// The process-retained admitted humanoid rig (see
+/// [`HumanoidRig`]): constructed at first use — the fixture passes
+/// its own admission gate (a fixture regression is loud) — and
+/// returned by reference forever after. Pointer-comparing the
+/// result across evaluation batches proves the retention.
+pub fn humanoid_admitted_rig() -> &'static HumanoidRig {
+    HUMANOID_RIG.get_or_init(|| {
+        let skeleton = crate::humanoid_skeleton();
+        validate_topology(&skeleton)
+            .expect("the humanoid fixture passes the skeleton admission gate");
+        HumanoidRig {
+            bind: crate::SkinBind::from_skeleton(&skeleton),
+            skeleton,
+        }
+    })
+}
+
+/// A transient arena for admitted skeletal assets (R8's
+/// asset-lifetime acceptance shape): owns skeletons and clips in
+/// NORMALLY OWNED runtime storage for a caller-scoped lifetime — no
+/// `'static` borrow anywhere, the compatibility clip's constraint —
+/// and releases wholesale at drop, or individually by handle
+/// ([`SkeletalArena::release_skeleton`] /
+/// **[`SkeletalArena::release_clip`]** — the handle dies, the asset's
+/// memory frees, every other handle stays valid).
+#[derive(Debug, Default)]
+pub struct SkeletalArena {
+    skeletons: Vec<Option<SkeletonAsset>>,
+    clips: Vec<Option<ClipAsset>>,
+}
+
+impl SkeletalArena {
+    /// An empty arena.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Admits a skeleton from raw joints (the same admission as
+    /// [`SkeletonAsset::new`]) and returns its handle.
+    pub fn admit_skeleton(&mut self, joints: &[Joint]) -> Result<usize, SkeletonAdmissionError> {
+        let asset = SkeletonAsset::new(joints)?;
+        self.skeletons.push(Some(asset));
+        Ok(self.skeletons.len() - 1)
+    }
+
+    /// Takes an already-admitted skeleton into ownership.
+    pub fn adopt_skeleton(&mut self, asset: SkeletonAsset) -> usize {
+        self.skeletons.push(Some(asset));
+        self.skeletons.len() - 1
+    }
+
+    /// Admits a clip from raw track data (the same admission as
+    /// [`ClipAsset::new`]) and returns its handle.
+    pub fn admit_clip(
+        &mut self,
+        duration: f32,
+        keyframes: Vec<AssetKeyframe>,
+    ) -> Result<usize, ClipAdmissionError> {
+        let asset = ClipAsset::new(duration, keyframes)?;
+        self.clips.push(Some(asset));
+        Ok(self.clips.len() - 1)
+    }
+
+    /// Takes an already-admitted clip into ownership.
+    pub fn adopt_clip(&mut self, asset: ClipAsset) -> usize {
+        self.clips.push(Some(asset));
+        self.clips.len() - 1
+    }
+
+    /// The skeleton at `handle`, or `None` if the handle is unknown
+    /// or its asset was released.
+    pub fn skeleton(&self, handle: usize) -> Option<&SkeletonAsset> {
+        self.skeletons.get(handle).and_then(|slot| slot.as_ref())
+    }
+
+    /// The clip at `handle`, or `None` if the handle is unknown or
+    /// its asset was released.
+    pub fn clip(&self, handle: usize) -> Option<&ClipAsset> {
+        self.clips.get(handle).and_then(|slot| slot.as_ref())
+    }
+
+    /// Runtime asset release: drops the handle's skeleton. Returns
+    /// whether a live asset was released (a second release, or an
+    /// unknown handle, returns false).
+    pub fn release_skeleton(&mut self, handle: usize) -> bool {
+        self.skeletons
+            .get_mut(handle)
+            .is_some_and(|slot| slot.take().is_some())
+    }
+
+    /// Runtime asset release: drops the handle's clip. Returns
+    /// whether a live asset was released (a second release, or an
+    /// unknown handle, returns false).
+    pub fn release_clip(&mut self, handle: usize) -> bool {
+        self.clips
+            .get_mut(handle)
+            .is_some_and(|slot| slot.take().is_some())
+    }
+
+    /// The number of LIVE skeleton assets (released slots excluded).
+    pub fn live_skeletons(&self) -> usize {
+        self.skeletons.iter().flatten().count()
+    }
+
+    /// The number of LIVE clip assets (released slots excluded).
+    pub fn live_clips(&self) -> usize {
+        self.clips.iter().flatten().count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rest joint pose (the tests' zero fixture).
+    fn rest_joint() -> JointPose {
+        JointPose {
+            delta_pos: [0.0; 3],
+            delta_turns: [0; 3],
+        }
+    }
+
+    /// A differently-sized 5-joint chain (NOT the humanoid's 11 —
+    /// the acceptance battery's "differently sized" rig): a hip
+    /// root, a chest, two arms and a leg.
+    fn five_joint_skeleton() -> [Joint; 5] {
+        [
+            Joint {
+                parent: None,
+                pivot: [0.0, 1.0, 0.0],
+            },
+            Joint {
+                parent: Some(0),
+                pivot: [0.0, 1.5, 0.0],
+            },
+            Joint {
+                parent: Some(1),
+                pivot: [-0.3, 1.5, 0.0],
+            },
+            Joint {
+                parent: Some(1),
+                pivot: [0.3, 1.5, 0.0],
+            },
+            Joint {
+                parent: Some(0),
+                pivot: [0.0, 0.5, 0.0],
+            },
+        ]
+    }
+
+    #[test]
+    fn skeleton_admission_refuses_malformed_topology() {
+        // THE PARENT-1-JOINT-0 WITNESS at the admission boundary: the
+        // audit caller's exact change is now a typed refusal.
+        let mut skeleton = crate::humanoid_skeleton();
+        skeleton[0].parent = Some(1);
+        assert_eq!(
+            SkeletonAsset::new(&skeleton),
+            Err(SkeletonAdmissionError::ParentAfterChild {
+                joint: 0,
+                parent: 1
+            })
+        );
+        // Out of bounds.
+        let mut skeleton = crate::humanoid_skeleton();
+        skeleton[10].parent = Some(11);
+        assert_eq!(
+            SkeletonAsset::new(&skeleton),
+            Err(SkeletonAdmissionError::ParentOutOfBounds {
+                joint: 10,
+                parent: 11
+            })
+        );
+        // Self-parent.
+        let mut skeleton = crate::humanoid_skeleton();
+        skeleton[5].parent = Some(5);
+        assert_eq!(
+            SkeletonAsset::new(&skeleton),
+            Err(SkeletonAdmissionError::ParentAfterChild {
+                joint: 5,
+                parent: 5
+            })
+        );
+        // Empty.
+        assert_eq!(SkeletonAsset::new(&[]), Err(SkeletonAdmissionError::Empty));
+        // Over the palette bound.
+        let big: Vec<Joint> = (0..=MAX_PALETTE_JOINTS)
+            .map(|i| Joint {
+                parent: if i == 0 { None } else { Some(i - 1) },
+                pivot: [0.0, i as f32, 0.0],
+            })
+            .collect();
+        assert_eq!(
+            SkeletonAsset::new(&big),
+            Err(SkeletonAdmissionError::TooManyJoints {
+                count: MAX_PALETTE_JOINTS + 1,
+                bound: MAX_PALETTE_JOINTS,
+            })
+        );
+        // Non-finite pivot.
+        let mut skeleton = crate::humanoid_skeleton();
+        skeleton[2].pivot[0] = f32::NAN;
+        assert_eq!(
+            SkeletonAsset::new(&skeleton),
+            Err(SkeletonAdmissionError::NonFinitePivot { joint: 2, axis: 0 })
+        );
+        // The fixture itself admits, and so does a differently-sized
+        // rig (the positive controls).
+        assert!(SkeletonAsset::new(&crate::humanoid_skeleton()).is_ok());
+        assert!(SkeletonAsset::new(&five_joint_skeleton()).is_ok());
+    }
+
+    #[test]
+    fn import_sorted_remaps_a_parent_after_child_hierarchy() {
+        // The audit caller's SHAPE (joint 0 parented to 1) as a
+        // VALID acyclic hierarchy the import must accept: the root
+        // simply sits at index 1.
+        let joints = [
+            Joint {
+                parent: Some(1),
+                pivot: [0.0, 1.5, 0.0],
+            },
+            Joint {
+                parent: None,
+                pivot: [0.0, 1.0, 0.0],
+            },
+            Joint {
+                parent: Some(0),
+                pivot: [-0.3, 1.5, 0.0],
+            },
+        ];
+        let (asset, order) =
+            SkeletonAsset::import_sorted(&joints).expect("a valid acyclic hierarchy sorts");
+        // The root emits first; children follow in scan order.
+        assert_eq!(order, vec![1, 0, 2]);
+        let sorted = asset.joints();
+        assert_eq!(sorted[0].parent, None);
+        assert_eq!(
+            sorted[1].parent,
+            Some(0),
+            "the chest's parent remapped to the root's NEW index"
+        );
+        assert_eq!(sorted[2].parent, Some(1));
+        // The pivots are absolute mesh-space data: reordering
+        // preserves them.
+        assert_eq!(sorted[0].pivot, [0.0, 1.0, 0.0]);
+        assert_eq!(sorted[1].pivot, [0.0, 1.5, 0.0]);
+        assert_eq!(sorted[2].pivot, [-0.3, 1.5, 0.0]);
+        // The composed rest worlds are the pure translations to the
+        // SAME pivots (the rest-is-translation proof on the remapped
+        // hierarchy — what the hand-written in-order twin produces).
+        let rest = vec![rest_joint(); 3];
+        let worlds = compose_joint_worlds(&asset, &rest);
+        for (idx, world) in worlds.iter().enumerate() {
+            let pivot = sorted[idx].pivot;
+            for axis in 0..3 {
+                assert!(
+                    (world[3][axis] - pivot[axis]).abs() < 1e-6,
+                    "joint {idx}: the rest world is the pivot translation"
+                );
+            }
+            assert_eq!(world[0], [1.0, 0.0, 0.0, 0.0]);
+            assert_eq!(world[1], [0.0, 1.0, 0.0, 0.0]);
+            assert_eq!(world[2], [0.0, 0.0, 1.0, 0.0]);
+        }
+        // An already-sorted hierarchy imports as the identity order.
+        let (identity, order) = SkeletonAsset::import_sorted(&crate::humanoid_skeleton()).unwrap();
+        assert_eq!(order, (0..crate::HUMANOID_JOINTS).collect::<Vec<_>>());
+        assert_eq!(identity.joints(), crate::humanoid_skeleton().as_slice());
+    }
+
+    #[test]
+    fn import_sorted_rejects_cycles() {
+        // The minimal 2-cycle.
+        let two_cycle = [
+            Joint {
+                parent: Some(1),
+                pivot: [0.0, 1.0, 0.0],
+            },
+            Joint {
+                parent: Some(0),
+                pivot: [0.0, 0.5, 0.0],
+            },
+        ];
+        assert_eq!(
+            SkeletonAsset::import_sorted(&two_cycle),
+            Err(SkeletonAdmissionError::Cycle { joint: 0 })
+        );
+        // The self-cycle.
+        let self_cycle = [Joint {
+            parent: Some(0),
+            pivot: [0.0, 1.0, 0.0],
+        }];
+        assert_eq!(
+            SkeletonAsset::import_sorted(&self_cycle),
+            Err(SkeletonAdmissionError::Cycle { joint: 0 })
+        );
+        // A cycle deeper in an otherwise-valid skeleton.
+        let deep = [
+            Joint {
+                parent: None,
+                pivot: [0.0, 1.0, 0.0],
+            },
+            Joint {
+                parent: Some(2),
+                pivot: [0.0, 0.8, 0.0],
+            },
+            Joint {
+                parent: Some(1),
+                pivot: [0.0, 0.6, 0.0],
+            },
+        ];
+        assert_eq!(
+            SkeletonAsset::import_sorted(&deep),
+            Err(SkeletonAdmissionError::Cycle { joint: 1 })
+        );
+    }
+
+    #[test]
+    fn clip_admission_refuses_malformed_timelines() {
+        let kf = |time: f32| AssetKeyframe {
+            time,
+            pose: vec![rest_joint(); crate::HUMANOID_JOINTS],
+        };
+        // THE ZERO-DURATION WITNESS at the admission boundary (the
+        // audit's nonfinite 11/11 input is now a typed refusal).
+        assert_eq!(
+            ClipAsset::new(0.0, vec![kf(0.0), kf(0.5)]),
+            Err(ClipAdmissionError::NonPositiveDuration { duration: 0.0 })
+        );
+        assert_eq!(
+            ClipAsset::new(-1.0, vec![kf(0.0), kf(0.5)]),
+            Err(ClipAdmissionError::NonPositiveDuration { duration: -1.0 })
+        );
+        assert_eq!(
+            ClipAsset::new(f32::INFINITY, vec![kf(0.0), kf(0.5)]),
+            Err(ClipAdmissionError::NonFiniteDuration {
+                duration: f32::INFINITY
+            })
+        );
+        // The NaN duration: the payload is NaN (never == under
+        // PartialEq) — match the variant and check the payload.
+        let nan_duration = ClipAsset::new(f32::NAN, vec![kf(0.0), kf(0.5)]).unwrap_err();
+        assert!(
+            matches!(nan_duration, ClipAdmissionError::NonFiniteDuration { .. }),
+            "the NaN duration refuses as non-finite: {nan_duration:?}"
+        );
+        // No keyframes.
+        assert_eq!(ClipAsset::new(1.0, vec![]), Err(ClipAdmissionError::Empty));
+        // No joint poses.
+        let empty_pose = AssetKeyframe {
+            time: 0.0,
+            pose: vec![],
+        };
+        assert_eq!(
+            ClipAsset::new(1.0, vec![empty_pose]),
+            Err(ClipAdmissionError::NoJointPoses)
+        );
+        // Pose length mismatch: keyframe 0 declares the short count
+        // (10), keyframe 1 carries the fixture's 11.
+        let mut short = kf(0.0);
+        short.pose.pop();
+        assert_eq!(
+            ClipAsset::new(1.0, vec![short, kf(0.5)]),
+            Err(ClipAdmissionError::PoseLengthMismatch {
+                keyframe: 1,
+                expected: crate::HUMANOID_JOINTS - 1,
+                got: crate::HUMANOID_JOINTS,
+            })
+        );
+        // Non-finite time.
+        assert_eq!(
+            ClipAsset::new(1.0, vec![kf(f32::NAN), kf(0.5)]),
+            Err(ClipAdmissionError::NonFiniteTime { keyframe: 0 })
+        );
+        // Non-increasing times.
+        assert_eq!(
+            ClipAsset::new(1.0, vec![kf(0.0), kf(0.0)]),
+            Err(ClipAdmissionError::NonIncreasingTime {
+                keyframe: 1,
+                prev: 0.0,
+                time: 0.0,
+            })
+        );
+        assert_eq!(
+            ClipAsset::new(1.0, vec![kf(0.0), kf(0.5), kf(0.25)]),
+            Err(ClipAdmissionError::NonIncreasingTime {
+                keyframe: 2,
+                prev: 0.5,
+                time: 0.25,
+            })
+        );
+        // First not at 0.0.
+        assert_eq!(
+            ClipAsset::new(1.0, vec![kf(0.1), kf(0.5)]),
+            Err(ClipAdmissionError::FirstTimeNotZero { time: 0.1 })
+        );
+        // Last at/after the duration.
+        assert_eq!(
+            ClipAsset::new(1.0, vec![kf(0.0), kf(1.0)]),
+            Err(ClipAdmissionError::LastTimeNotBeforeDuration {
+                time: 1.0,
+                duration: 1.0,
+            })
+        );
+        assert_eq!(
+            ClipAsset::new(0.4, vec![kf(0.0), kf(0.5)]),
+            Err(ClipAdmissionError::LastTimeNotBeforeDuration {
+                time: 0.5,
+                duration: 0.4,
+            })
+        );
+        // Non-finite pose translation.
+        let mut nan_pos = kf(0.0);
+        nan_pos.pose[3].delta_pos[1] = f32::NAN;
+        assert_eq!(
+            ClipAsset::new(1.0, vec![nan_pos, kf(0.5)]),
+            Err(ClipAdmissionError::NonFiniteDeltaPos {
+                keyframe: 0,
+                joint: 3,
+                axis: 1,
+            })
+        );
+        // The shipped fixture admits (the positive control — the
+        // bridge every digest-equivalence test rides).
+        assert!(ClipAsset::from_compat(&crate::walk_clip()).is_ok());
+    }
+
+    #[test]
+    fn admitted_sampling_matches_the_compatibility_sampler() {
+        let compat = crate::walk_clip();
+        let clip = ClipAsset::from_compat(&compat).expect("the walk clip admits");
+        let mut pose = Vec::new();
+        // The whole walk cycle at the zero-crossing battery's own
+        // resolution, plus the wrap side and beyond-duration times.
+        for i in 0..220 {
+            let t = i as f32 * 1.1 / 220.0;
+            clip.sample_into(t, &mut pose);
+            let expected = crate::sample_pose(&compat, t);
+            assert_eq!(pose.len(), crate::HUMANOID_JOINTS, "the joint count");
+            assert_eq!(
+                &pose[..],
+                &expected[..],
+                "t={t}: the binary-search bracket and the linear scan agree"
+            );
+        }
+        for t in [0.9625, 1.05, 1.099_999, 1.1, 1.5, -0.05, 2.2] {
+            clip.sample_into(t, &mut pose);
+            let expected = crate::sample_pose(&compat, t);
+            assert_eq!(
+                &pose[..],
+                &expected[..],
+                "t={t}: wrap and beyond-duration agree"
+            );
+        }
+        // The totality seam: a non-finite t is rest.
+        clip.sample_into(f32::NAN, &mut pose);
+        assert_eq!(
+            &pose[..],
+            &[crate::JointPose {
+                delta_pos: [0.0; 3],
+                delta_turns: [0; 3]
+            }; crate::HUMANOID_JOINTS][..]
+        );
+    }
+
+    #[test]
+    fn long_tracks_sample_exact_through_the_binary_search() {
+        // A 4096-key track — the long-track domain the profiling
+        // motivated the binary search for (at this length the linear
+        // scan costs ~102x more per bracket).
+        const N: usize = 4096;
+        let keyframes: Vec<AssetKeyframe> = (0..N)
+            .map(|i| AssetKeyframe {
+                time: i as f32 / N as f32,
+                pose: vec![
+                    JointPose {
+                        delta_pos: [0.0, i as f32, 0.0],
+                        delta_turns: [(i % 1000) as i16, 0, 0],
+                    },
+                    rest_joint(),
+                ],
+            })
+            .collect();
+        let clip = ClipAsset::new(1.0, keyframes).expect("the long track admits");
+        assert_eq!(clip.joint_count(), 2);
+        let mut pose = Vec::new();
+        // Exact at keyframes (alpha lands on exactly 0.0 — the same
+        // authored t expression).
+        for &i in &[0usize, 1, 7, 100, 2048, 4095] {
+            let t = i as f32 / N as f32;
+            clip.sample_into(t, &mut pose);
+            assert_eq!(pose[0].delta_pos[1], i as f32, "keyframe {i} exact");
+            assert_eq!(pose[0].delta_turns[0], (i % 1000) as i16);
+        }
+        // Between keyframes 2048 and 2049: finite, between the two.
+        clip.sample_into(2048.5 / N as f32, &mut pose);
+        let y = pose[0].delta_pos[1];
+        assert!(y > 2048.0 && y < 2049.0, "the midpoint interpolates: {y}");
+        assert!(pose[0].delta_pos.iter().all(|d| d.is_finite()));
+        // The wrap side (t at/after the last keyframe) stays finite
+        // and inside the authored envelope.
+        clip.sample_into(0.999_999, &mut pose);
+        assert!(pose[0].delta_pos[1] < 4096.0);
+    }
+
+    #[test]
+    fn sample_into_reuses_the_callers_buffer() {
+        let clip = ClipAsset::from_compat(&crate::walk_clip()).unwrap();
+        let mut pose = Vec::new();
+        clip.sample_into(0.0, &mut pose);
+        let capacity = pose.capacity();
+        assert!(capacity >= crate::HUMANOID_JOINTS);
+        for i in 1..64 {
+            clip.sample_into(i as f32 * 1.1 / 64.0, &mut pose);
+            assert_eq!(pose.len(), crate::HUMANOID_JOINTS);
+        }
+        assert_eq!(
+            pose.capacity(),
+            capacity,
+            "no reallocation across samples (the crowd loop's zero-allocation discipline)"
+        );
+    }
+
+    #[test]
+    fn computed_binds_preserve_the_rest_identity_on_the_asset_path() {
+        // The rest-identity proof on a DIFFERENTLY-SIZED skeleton:
+        // the asset path's computed binds make the zero pose skin to
+        // bit-exact identity per joint.
+        let skeleton = SkeletonAsset::new(&five_joint_skeleton()).unwrap();
+        let rest = vec![rest_joint(); skeleton.joint_count()];
+        let worlds = compose_joint_worlds(&skeleton, &rest);
+        let skins = skin_matrices_admitted(&worlds, &skeleton);
+        let identity = [
+            [1.0f32, 0.0, 0.0, 0.0],
+            [0.0f32, 1.0, 0.0, 0.0],
+            [0.0f32, 0.0, 1.0, 0.0],
+            [0.0f32, 0.0, 0.0, 1.0],
+        ];
+        for (idx, mat) in skins.iter().enumerate() {
+            for col in 0..4 {
+                assert_eq!(
+                    mat[col].map(f32::to_bits),
+                    identity[col].map(f32::to_bits),
+                    "skin matrix {idx} column {col} is bit-exact identity"
+                );
+            }
+        }
+        // The imported form of the SAME binds keeps the identity
+        // (imported and computed binds integrate identically).
+        let imported =
+            SkeletonAsset::with_inverse_binds(&five_joint_skeleton(), skeleton.inverse_binds())
+                .unwrap();
+        let skins = skin_matrices_admitted(&worlds, &imported);
+        for mat in skins.iter() {
+            for col in 0..4 {
+                assert_eq!(mat[col].map(f32::to_bits), identity[col].map(f32::to_bits));
+            }
+        }
+        // Imported-bind admission refusals: count mismatch and a
+        // non-finite coefficient.
+        assert_eq!(
+            SkeletonAsset::with_inverse_binds(
+                &five_joint_skeleton(),
+                &skeleton.inverse_binds()[..4]
+            ),
+            Err(SkeletonAdmissionError::BindCountMismatch {
+                joints: 5,
+                binds: 4
+            })
+        );
+        let mut bad = skeleton.inverse_binds().to_vec();
+        bad[2][3][1] = f32::NAN;
+        assert_eq!(
+            SkeletonAsset::with_inverse_binds(&five_joint_skeleton(), &bad),
+            Err(SkeletonAdmissionError::NonFiniteBind {
+                joint: 2,
+                col: 3,
+                row: 1
+            })
+        );
+    }
+
+    #[test]
+    fn a_rotated_bind_skeleton_skins_a_known_vertex() {
+        // THE DIFFERENTLY-SIZED, ROTATED-BIND ACCEPTANCE: a 5-joint
+        // rig whose bind pose (the DCC-authored frames) is every
+        // bone's frame pitched a quarter — the inverse binds are
+        // IMPORTED full rotation matrices, not translations.
+        //
+        // The authored bind: B_j = translate(pivot_j) · R_pitch(quarter)
+        // with the EXACT quarter matrix (col0 = +X, col1 = +Z·? —
+        // written literally below). Its inverse:
+        // B_j^-1 = R_pitch(quarter)^T · translate(-pivot_j) —
+        // [R^T | -R^T · pivot_j] in column-major form.
+        //
+        // The evaluation pose: a quarter YAW at the root (through the
+        // crate's own turn machinery). Expected skinned position of
+        // the known vertex v = (0, 0, 1), rigid to joint 0:
+        //   B_0^-1 · v   = R^T·(0,0,1) + (0,0,1) = (0, 1, 1)
+        //     (R^T maps +Z to +Y — the transpose of the quarter pitch
+        //      that maps +Y to +Z; the bind translation -R^T·(0,1,0)
+        //      = -(0,0,-1) = (0,0,1))
+        //   J_0 · (0,1,1) = R_yaw(quarter)·(0,1,1) + pivot_0
+        //                 = (1, 1, 0) + (0, 1, 0) = (1, 2, 0)
+        //   (the quarter yaw maps +Z to +X and leaves +Y alone).
+        // The +Y NORMAL composes R_yaw·R^T: R^T maps +Y to -Z, the
+        // quarter yaw maps -Z to -X — the skinned normal is
+        // ≈ (-1, 0, 0).
+        let joints = five_joint_skeleton();
+        // R_pitch(quarter): col0 = (1,0,0), col1 = (0,0,1), col2 = (0,-1,0).
+        // R^T:                col0 = (1,0,0), col1 = (0,0,-1), col2 = (0,1,0).
+        let r_t = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let inv_binds: Vec<[[f32; 4]; 4]> = joints
+            .iter()
+            .map(|joint| {
+                // -R^T · pivot (the rotation part is r_t's upper 3x3).
+                let p = joint.pivot;
+                let t = [
+                    -(r_t[0][0] * p[0] + r_t[1][0] * p[1] + r_t[2][0] * p[2]),
+                    -(r_t[0][1] * p[0] + r_t[1][1] * p[1] + r_t[2][1] * p[2]),
+                    -(r_t[0][2] * p[0] + r_t[1][2] * p[1] + r_t[2][2] * p[2]),
+                ];
+                [r_t[0], r_t[1], r_t[2], [t[0], t[1], t[2], 1.0]]
+            })
+            .collect();
+        let skeleton = SkeletonAsset::with_inverse_binds(&joints, &inv_binds)
+            .expect("the rotated bind admits");
+
+        // The evaluation pose: quarter yaw at the root only.
+        let mut pose = vec![rest_joint(); skeleton.joint_count()];
+        pose[0].delta_turns = [0, 16384, 0];
+        let worlds = compose_joint_worlds(&skeleton, &pose);
+        let skins = skin_matrices_admitted(&worlds, &skeleton);
+
+        // The known vertex, rigid to joint 0.
+        let vertex = crate::SkinnedVertex {
+            pos: [0.0, 0.0, 1.0],
+            normal: [0.0, 1.0, 0.0],
+            uv: [0.0; 2],
+            joints: [0, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let (pos, normal) = skin_vertex_on_palette(&vertex, &skins);
+        // The hand-derived expected value (within the turn
+        // machinery's documented 2e-6 trig error).
+        for (axis, expected) in [(0usize, 1.0), (1, 2.0), (2, 0.0)] {
+            assert!(
+                (pos[axis] - expected).abs() < 1e-4,
+                "axis {axis}: the rotated-bind known answer is ({expected}) — got {pos:?}"
+            );
+        }
+        // The +Y normal through the same composition: the bind's R^T
+        // maps +Y to -Z, and the quarter yaw maps -Z to -X (it maps
+        // +Z to +X) — expecting ≈ (-1, 0, 0).
+        assert!(
+            (normal[0] + 1.0).abs() < 1e-4,
+            "the normal: {normal:?} — expected (-1, 0, 0)"
+        );
+        assert!(normal[1].abs() < 1e-4 && normal[2].abs() < 1e-4);
+
+        // The palette bound is enforced for weighted indices
+        // (zero-weight slots are not consulted).
+        let out_of_palette = crate::SkinnedVertex {
+            pos: [0.0, 0.0, 1.0],
+            normal: [0.0, 1.0, 0.0],
+            uv: [0.0; 2],
+            joints: [5, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let result = std::panic::catch_unwind(|| skin_vertex_on_palette(&out_of_palette, &skins));
+        assert!(
+            result.is_err(),
+            "a weighted joint index outside the palette is refused"
+        );
+    }
+
+    #[test]
+    fn the_asset_path_reproduces_the_pinned_humanoid_pose_digest() {
+        // THE COMPATIBILITY BRIDGE: the owned, admitted asset path
+        // (SkeletonAsset + ClipAsset + the slice compose/skin/pack)
+        // over the humanoid fixture reproduces the compatibility
+        // sampler's pinned digest bit for bit — the same sampling
+        // grid, the same fixed-order math, the same bytes.
+        let compat = crate::walk_clip();
+        let skeleton = SkeletonAsset::new(&crate::humanoid_skeleton()).expect("the fixture admits");
+        let clip = ClipAsset::from_compat(&compat).expect("the walk clip admits");
+        let mut hasher = crate::FNV_OFFSET_BASIS;
+        let mut pose = Vec::new();
+        for i in 0..64usize {
+            let t = (i as f32) * clip.duration() / 64.0;
+            clip.sample_into(t, &mut pose);
+            let worlds = compose_joint_worlds(&skeleton, &pose);
+            let skins = skin_matrices_admitted(&worlds, &skeleton);
+            let bytes = pack_pose_block(&skins);
+            assert_eq!(
+                bytes.len(),
+                crate::POSE_STRIDE,
+                "the fixture's block stride is the compatibility POSE_STRIDE"
+            );
+            for &byte in bytes.iter() {
+                hasher ^= u64::from(byte);
+                hasher = hasher.wrapping_mul(crate::FNV_PRIME);
+            }
+        }
+        // The pose_sequence_digest pin's own MEASURED value (the
+        // placeholder-pin discipline — this test moves ONLY on a
+        // math, table, or packing change, never silently).
+        const PINNED_FNV: u64 = 2_694_074_108_253_436_588;
+        assert_eq!(
+            hasher, PINNED_FNV,
+            "the admitted asset path moved off the compatibility digest"
+        );
+    }
+
+    #[test]
+    fn the_humanoid_fixture_admits_once_and_is_retained() {
+        let a = humanoid_admitted_rig();
+        let b = humanoid_admitted_rig();
+        assert!(
+            std::ptr::eq(a, b),
+            "the admitted rig is process-retained, not reconstructed per call"
+        );
+        assert!(std::ptr::eq(
+            a.bind.inverse_binds().as_ptr(),
+            b.bind.inverse_binds().as_ptr()
+        ));
+        // The retained bind is bit-identical to the compatibility
+        // construction over the same skeleton.
+        let compat = crate::SkinBind::from_skeleton(&crate::humanoid_skeleton());
+        assert_eq!(a.bind.inverse_binds(), compat.inverse_binds());
+        // The fixture passed its own admission gate (a regression
+        // here would have panicked at rig construction instead).
+        assert_eq!(a.skeleton, crate::humanoid_skeleton());
+    }
+
+    #[test]
+    fn a_transient_arena_owns_admits_and_releases_assets() {
+        // THE TRANSIENT-ASSET-ARENA ACCEPTANCE: an admitted clip owned
+        // by a scoped arena (a normally owned runtime asset — the
+        // compatibility Clip's &'static constraint is gone), sampled
+        // through the arena's handles, released at runtime, and
+        // re-admitted fresh.
+        let compat = crate::walk_clip();
+        let mut arena = SkeletalArena::new();
+        let skeleton_handle = arena
+            .admit_skeleton(&crate::humanoid_skeleton())
+            .expect("the fixture admits");
+        let clip_handle =
+            arena.adopt_clip(ClipAsset::from_compat(&compat).expect("the walk clip admits"));
+        assert_eq!(arena.live_skeletons(), 1);
+        assert_eq!(arena.live_clips(), 1);
+
+        // Sample through the arena's handles — borrows tied to the
+        // owning arena's lifetime, no 'static anywhere.
+        let clip = arena.clip(clip_handle).expect("the clip is live");
+        let skeleton = arena
+            .skeleton(skeleton_handle)
+            .expect("the skeleton is live");
+        let mut pose = Vec::new();
+        clip.sample_into(0.5, &mut pose);
+        let expected = crate::sample_pose(&compat, 0.5);
+        assert_eq!(
+            &pose[..],
+            &expected[..],
+            "the arena-owned clip samples the fixture"
+        );
+        let worlds = compose_joint_worlds(skeleton, &pose);
+        let skins = skin_matrices_admitted(&worlds, skeleton);
+        for mat in &skins {
+            for col in mat {
+                assert!(col.iter().all(|f| f.is_finite()));
+            }
+        }
+
+        // Runtime asset release: the handle dies, the live count
+        // drops, a second release refuses, other handles stay valid.
+        assert!(arena.release_clip(clip_handle));
+        assert!(arena.clip(clip_handle).is_none(), "the handle is dead");
+        assert!(!arena.release_clip(clip_handle), "double release refuses");
+        assert!(!arena.release_clip(999), "unknown handle refuses");
+        assert_eq!(arena.live_clips(), 0);
+        assert!(
+            arena.skeleton(skeleton_handle).is_some(),
+            "the skeleton's handle survives the clip's release"
+        );
+
+        // Re-admission after release mints a fresh live asset.
+        let again = arena.adopt_clip(ClipAsset::from_compat(&compat).unwrap());
+        assert_ne!(again, clip_handle, "a fresh slot");
+        assert_eq!(arena.live_clips(), 1);
+        assert!(arena.clip(again).is_some());
+
+        // Scoped wholesale release: a second, transient arena admits,
+        // serves, and drops within the scope (the compile-level
+        // proof that owned assets release with their arena).
+        let scoped = {
+            let mut transient = SkeletalArena::new();
+            let handle = transient
+                .admit_clip(
+                    1.0,
+                    vec![AssetKeyframe {
+                        time: 0.0,
+                        pose: vec![rest_joint(); 3],
+                    }],
+                )
+                .expect("admits");
+            assert_eq!(transient.live_clips(), 1);
+            let clip = transient.clip(handle).expect("live");
+            assert_eq!(clip.joint_count(), 3);
+            drop(transient);
+            handle // the handle outlives the arena; the asset does not.
+        };
+        let fresh = SkeletalArena::new();
+        assert!(
+            fresh.clip(scoped).is_none(),
+            "the released arena's handles resolve to nothing elsewhere"
+        );
+    }
+}

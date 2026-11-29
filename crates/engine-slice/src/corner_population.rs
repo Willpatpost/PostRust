@@ -305,15 +305,18 @@ pub const DEMO_CLOCK_HZ: f32 = 60.0;
 /// (the FNV pins below). The per-npc skin matrices are IDENTICAL to
 /// the pre-dedup evaluation (the identity proof's test).
 pub fn evaluate_population_poses(k: u64, phases: &[Phase], out: &mut Vec<Block>) {
+    use engine_animation::asset::humanoid_admitted_rig;
     use engine_animation::{
-        SkinBind, compose_joint_matrices, humanoid_skeleton, rest_pose_block, sample_pose,
-        skin_matrices_bound, walk_clip,
+        compose_joint_matrices, rest_pose_block, sample_pose, skin_matrices_bound, walk_clip,
     };
     let clip = walk_clip();
-    let skeleton = humanoid_skeleton();
-    // The bind is a pure function of the immutable skeleton: pay the
-    // rest-chain composition ONCE per batch, not per walking NPC.
-    let bind = SkinBind::from_skeleton(&skeleton);
+    // R8 (project-review): the skeleton and its inverse bind are
+    // ADMITTED ONCE and retained for the process lifetime — every
+    // presented frame borrows the retained rig (this function used
+    // to reconstruct the rest chain per frame; the retained bytes
+    // are bit-identical, pinned by the FNV tests below).
+    let rig = humanoid_admitted_rig();
+    let (skeleton, bind) = (&rig.skeleton, &rig.bind);
     // THE INTEGER STRIDE REDUCTION: one stride is exactly 66 frames
     // (1.1 s × 60 Hz), and the frame counter reduces modulo it IN
     // INTEGERS before any float is formed — `66.0/60.0 + p` does NOT
@@ -341,8 +344,8 @@ pub fn evaluate_population_poses(k: u64, phases: &[Phase], out: &mut Vec<Block>)
         if let Phase::Walk(offset) = *phase {
             let t = within_stride + offset as f32 / 65536.0 * WALK_STRIDE_SECONDS;
             let pose = sample_pose(&clip, t);
-            let joint_worlds = compose_joint_matrices(&skeleton, &pose);
-            out.push(skin_matrices_bound(&joint_worlds, &bind));
+            let joint_worlds = compose_joint_matrices(skeleton, &pose);
+            out.push(skin_matrices_bound(&joint_worlds, bind));
         }
     }
 }
