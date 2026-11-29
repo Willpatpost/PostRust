@@ -1550,7 +1550,9 @@ fn an_interrupted_authorship_retry_reuses_the_installed_ledger() {
     drop(pipeline);
     let mut retry = local_pipeline(&dir);
     let cold_after = retry.cold_ledger().cloned();
-    let installed = cold_after.expect("the open walk bounds at the installed ledger");
+    let installed = cold_after
+        .as_ref()
+        .expect("the open walk bounds at the installed ledger");
     assert_eq!(installed.boundary, first.revision);
     assert_eq!(installed.directory_hash, first.directory_hash);
     let retry_delta = retry.ledger_delta();
