@@ -57,6 +57,7 @@ pub mod proxy_instances;
 pub mod proxy_mesh;
 pub mod resource_growth;
 pub mod scene;
+pub mod scene_culling;
 pub mod shadow_filter;
 pub mod shadows;
 pub mod sky;
@@ -101,10 +102,10 @@ pub use renderer::{
     ShadowMapReadback, SkyFrame,
 };
 pub use scene_description::{
-    AdmittedPrimitive, AdmittedScene, DrawTable, GroundPlan, GroundRole, GroundRoles, LitVertex,
-    PASS_FAMILY_MATERIAL_COUNT, SceneDescription, SceneGeneration, SceneHandle, SceneLedger,
-    SceneMesh, SceneProgram, TextureAsset, TextureExtent, VERTICES_PER_TRIANGLE,
-    triangle_list_boundary,
+    AdmittedPrimitive, AdmittedScene, DrawTable, GroundPlan, GroundRole, GroundRoles, IndexStream,
+    IndexedGeometry, LitVertex, PASS_FAMILY_MATERIAL_COUNT, PrimitiveGroup, SceneDescription,
+    SceneGeneration, SceneHandle, SceneLedger, SceneMesh, SceneProgram, TextureAsset,
+    TextureExtent, VERTICES_PER_TRIANGLE, triangle_list_boundary,
 };
 pub use submission::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, PopulationAdmission,

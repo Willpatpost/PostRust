@@ -197,12 +197,15 @@ impl TextureExtent {
 
 /// CA-14 + CA-15: the ADMITTED material/draw table — the typed form
 /// [`SceneMesh`]'s draw ranges take at admission. Built ONLY by
-/// [`SceneMesh::admit_draws`], which performs the whole structural
-/// contract (one range per material in material order, first start
+/// [`SceneMesh::admit_draws`] (the flat form's whole structural
+/// contract: one range per material in material order, first start
 /// at 0, every range non-inverted, contiguous, covering the whole
 /// vertex buffer, and — CA-15's addition — every boundary
-/// TRIANGLE-ALIGNED), so every consumer reads a table whose ranges
-/// assemble the SAME primitive set however they are grouped:
+/// TRIANGLE-ALIGNED), or — R11, an indexed scene — by
+/// `admit_vertex_spans` (the relaxed metadata form over the
+/// deduplicated buffer; see its doc), so every consumer reads a
+/// table whose ranges assemble the SAME primitive set however they
+/// are grouped:
 ///
 /// - the lit pass draws each material's range separately
 ///   (`firstVertex = range.start`, `vertexCount = end − start`);
@@ -894,6 +897,14 @@ impl SceneDescription {
     /// (`1 + position` — the agreement check's own mapping, so the
     /// distilled role carries exactly the reference the recorder
     /// resolves).
+    ///
+    /// R11: the legacy description CANNOT carry indexed geometry or
+    /// spatial groups (its shape is the landed nonindexed
+    /// contract), so the distillation fills every extension with
+    /// its default — no index stream, no groups, no primitive index
+    /// ranges or local bounds — the additive byte-identity the
+    /// whole legacy path depends on. [`Self::into_program`] is the
+    /// same lift at the AUTHORING tier (the attach path's bridge).
     pub fn admit(&self) -> Result<AdmittedScene, RendererError> {
         self.validate()?;
         let draws = self.mesh.admit_draws(self.materials.len())?;
@@ -905,6 +916,8 @@ impl SceneDescription {
             .map(|(material, range)| AdmittedPrimitive {
                 range: range.clone(),
                 material: material as u32,
+                indices: None,
+                bounds: None,
             })
             .collect();
         let textures: Vec<TextureAsset> = self
@@ -917,14 +930,92 @@ impl SceneDescription {
                 role: TextureRole::ProceduralSceneAlbedo,
             })
             .collect();
-        let receiver = GroundRole {
-            primitive: owning_primitive(primitives.as_slice(), self.ground.receiver.start)
+        let ground = lift_ground(&self.ground, &primitives);
+        Ok(AdmittedScene {
+            primitives,
+            vertex_count,
+            indices: None,
+            groups: Vec::new(),
+            materials: self.materials.clone(),
+            textures,
+            bounds: self.bounds,
+            ground: Some(ground),
+        })
+    }
+
+    /// R11: lifts the legacy description into the GENERALIZED
+    /// authoring tier — the attach path's bridge (the legacy
+    /// [`Self::attach_scene`](crate::Renderer::attach_scene) entry
+    /// runs the same one attach path over the program every
+    /// [`crate::Renderer::attach_program`] authoring does). The
+    /// mesh, the material table and the bounds pass through
+    /// VERBATIM; the procedural set enters through the D-G5-1
+    /// grandfather exactly as [`Self::admit`] distills it; the wet
+    /// roles lift into the primitive-referencing [`GroundPlan`]
+    /// through the shared [`lift_ground`] resolution; and the R11
+    /// extension is its DEFAULT (`indexed: None` — the legacy shape
+    /// cannot express it). The lifted program ADMITS to exactly the
+    /// distilled scene [`Self::admit`] produces (the equivalence
+    /// the bridge's unit test pins), so every existing attach is
+    /// byte-identical through the generalized path.
+    pub fn into_program(self) -> SceneProgram {
+        let textures: Vec<TextureAsset> = self
+            .textures
+            .textures
+            .iter()
+            .map(|bytes| TextureAsset {
+                bytes: bytes.clone(),
+                extent: TextureExtent::PROC_ALBEDO,
+                role: TextureRole::ProceduralSceneAlbedo,
+            })
+            .collect();
+        // The primitives the ground roles resolve against — the
+        // vertex-space draw table in material order, the same facts
+        // `admit` builds its primitives from (the mesh's draw table
+        // IS that table; the resolution below only needs the
+        // ranges).
+        let primitives: Vec<AdmittedPrimitive> = self
+            .mesh
+            .draws
+            .iter()
+            .enumerate()
+            .map(|(material, range)| AdmittedPrimitive {
+                range: range.clone(),
+                material: material as u32,
+                indices: None,
+                bounds: None,
+            })
+            .collect();
+        SceneProgram {
+            mesh: self.mesh,
+            indexed: None,
+            materials: self.materials,
+            textures,
+            bounds: self.bounds,
+            ground: Some(lift_ground(&self.ground, &primitives)),
+        }
+    }
+}
+
+/// R4 + R11: the shared ground-role LIFT — the legacy
+/// position-implied [`GroundRoles`] become primitive-referencing
+/// [`GroundRole`]s (the receiver's primitive resolved from its
+/// first vertex's owning draw range, each reflected position's
+/// primitive the material the reflection set layout textures it
+/// with — `1 + position`, the agreement check's own mapping).
+/// Shared by [`SceneDescription::admit`] (the distillation) and
+/// [`SceneDescription::into_program`] (the authoring lift), so the
+/// two bridges can never disagree. Pure.
+fn lift_ground(roles: &GroundRoles, primitives: &[AdmittedPrimitive]) -> GroundPlan {
+    GroundPlan {
+        receiver: GroundRole {
+            primitive: owning_primitive(primitives, roles.receiver.start)
                 .map(|index| index as u32)
                 .unwrap_or(0),
-            range: self.ground.receiver.clone(),
-        };
-        let reflected = self
-            .ground
+            range: roles.receiver.clone(),
+        },
+        receiver_plane_y: roles.receiver_plane_y,
+        reflected: roles
             .reflected
             .iter()
             .enumerate()
@@ -932,19 +1023,7 @@ impl SceneDescription {
                 primitive: 1 + position as u32,
                 range: range.clone(),
             })
-            .collect();
-        Ok(AdmittedScene {
-            primitives,
-            vertex_count,
-            materials: self.materials.clone(),
-            textures,
-            bounds: self.bounds,
-            ground: Some(GroundPlan {
-                receiver,
-                receiver_plane_y: self.ground.receiver_plane_y,
-                reflected,
-            }),
-        })
+            .collect(),
     }
 }
 
@@ -967,19 +1046,216 @@ impl SceneDescription {
 /// a re-derivation, and it is the coupling the material-swap
 /// defect broke. The admitted form names the pair once; a consumer
 /// that needs "the material this geometry draws" reads it here.
-/// R11's planned extension (optional indices, local bounds) builds
-/// on this type; the scene-level bounds live on
-/// [`AdmittedScene::bounds`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// R11 (the rendering audit's extension, LANDED): the primitive
+/// additionally carries its OPTIONAL index draw range
+/// ([`Self::indices`]) and its OPTIONAL local bounds
+/// ([`Self::bounds`]). The `range` field keeps its landed meaning —
+/// the VERTEX-space draw range, the nonindexed shadow — and when
+/// the scene carries an index stream the primitive's DRAW is
+/// `indices` (a slice of the stream); [`Self::draw_range`] names
+/// the LIVE stream's range (the indices when present, the vertex
+/// range otherwise), the coordinates every stream-space consumer
+/// (the ground roles, the culling planner, the pass draw loops)
+/// reads. The scene-level bounds live on
+/// [`AdmittedScene::bounds`]; the spatial groups the CPU culling
+/// consumes live on [`AdmittedScene::groups`].
+#[derive(Debug, Clone, PartialEq)]
 pub struct AdmittedPrimitive {
     /// The mesh range (a triangle-aligned, contiguous slice of the
     /// whole-mesh draw — the whole [`SceneMesh::admit_draws`]
-    /// contract, retained).
+    /// contract, retained). VERTEX space — the nonindexed shadow;
+    /// on an indexed scene this is the flat expansion's range, and
+    /// the primitive's live draw is [`Self::indices`].
     pub range: Range<u32>,
     /// The material this range draws (an index into
     /// [`AdmittedScene::materials`], in-bounds by construction —
     /// `primitives[i].material == i as u32`).
     pub material: u32,
+    /// R11: the primitive's OPTIONAL index draw range — a slice of
+    /// the scene's [`IndexStream`] (in-bounds, non-inverted,
+    /// triangle-aligned at both boundaries, validated at
+    /// admission). `None` on every nonindexed scene (the landed
+    /// shape); `Some` on every primitive of an indexed scene, the
+    /// ranges together forming the same one-per-material,
+    /// contiguous, covering table the vertex shadow carries — the
+    /// depth pass's whole-stream draw and the lit pass's per-range
+    /// draws assemble the same primitive set through EITHER table.
+    pub indices: Option<Range<u32>>,
+    /// R11: the primitive's OPTIONAL local bounds — its own AABB
+    /// (world space; the mesh's vertices are world-space). Finite
+    /// and ordered per axis when present (the R02 domain). Retained
+    /// for the counting oracle, the census and the future GPU
+    /// culling pass; the conservative CPU culling consumes the
+    /// spatial GROUPS ([`AdmittedScene::groups`]), never these.
+    pub bounds: Option<SceneBounds>,
+}
+
+impl AdmittedPrimitive {
+    /// R11: the primitive's LIVE draw range — the index range when
+    /// the scene carries an index stream, the vertex range
+    /// otherwise. Every stream-space consumer (the ground-role
+    /// subrange checks, the culling planner's material table, the
+    /// reflection's material resolution) reads this, so the
+    /// nonindexed shape's facts are VERBATIM the landed vertex
+    /// facts (the additive byte-identity).
+    pub fn draw_range(&self) -> &Range<u32> {
+        self.indices.as_ref().unwrap_or(&self.range)
+    }
+}
+
+/// R11: the optional whole-mesh index stream — the authored
+/// triangle list as REFERENCES into the vertex buffer, in either
+/// width the audit names. The stream NEVER rewrites the vertex
+/// buffer: imported vertex splits (UV seams, per-face normals,
+/// skin weights — vertices that share a position but differ in any
+/// attribute) stay separate vertices the stream references
+/// individually (NO WELDING — the admission is bounds-checking
+/// only). Built for authors by the exact-equality indexer
+/// ([`crate::lit_mesh::indexed_from_flat`]) or hand-authored from
+/// an importer.
+///
+/// The width is the STREAM's own property (one buffer, one type):
+/// `U16` when every reference fits a `u16` (the indexer's choice
+/// below 65 536 unique vertices), `U32` otherwise. Vulkan's
+/// `vk::IndexType` maps 1:1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexStream {
+    /// 16-bit indices (2 bytes each).
+    U16(Vec<u16>),
+    /// 32-bit indices (4 bytes each).
+    U32(Vec<u32>),
+}
+
+impl IndexStream {
+    /// Whether the stream carries no indices at all (the admission
+    /// refuses an empty `Some` — author the nonindexed form — but
+    /// the fact stays observable).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The stream's length in indices (the whole-stream draw count;
+    /// validated a multiple of [`VERTICES_PER_TRIANGLE`] at
+    /// admission — the depth pass's whole-stream draw assembles
+    /// whole triangles exactly as the whole-mesh vertex draw does).
+    pub fn len(&self) -> u32 {
+        match self {
+            Self::U16(indices) => indices.len() as u32,
+            Self::U32(indices) => indices.len() as u32,
+        }
+    }
+
+    /// The vertex index at `position` (the draw's fetch order).
+    pub fn index(&self, position: u32) -> u32 {
+        match self {
+            Self::U16(indices) => indices[position as usize] as u32,
+            Self::U32(indices) => indices[position as usize],
+        }
+    }
+
+    /// The stream's byte length (the upload's demand and the
+    /// census's resident-bytes term).
+    pub fn byte_len(&self) -> u64 {
+        match self {
+            Self::U16(indices) => indices.len() as u64 * size_of::<u16>() as u64,
+            Self::U32(indices) => indices.len() as u64 * size_of::<u32>() as u64,
+        }
+    }
+
+    /// The bytes one index carries (the width in bytes — 2 or 4).
+    pub fn width_bytes(&self) -> u64 {
+        match self {
+            Self::U16(_) => size_of::<u16>() as u64,
+            Self::U32(_) => size_of::<u32>() as u64,
+        }
+    }
+
+    /// The stream's tightly packed bytes (the staging upload's
+    /// source — row-agnostic, a plain buffer copy).
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::U16(indices) => bytemuck::cast_slice(indices),
+            Self::U32(indices) => bytemuck::cast_slice(indices),
+        }
+    }
+
+    /// R11's differential oracle: the EXPANSION of a stream range —
+    /// the nonindexed vertex list the range's indices fetch, in
+    /// draw order. The indexed-vs-nonindexed fixture differential
+    /// demands this equal the authored flat list BYTE FOR BYTE
+    /// (the same triangles, the same fetch order); the split-
+    /// preservation witness demands it keep UV-seam and normal
+    /// splits separate (the expansion references vertices, it never
+    /// merges them).
+    pub fn expand_against(&self, vertices: &[LitVertex], range: Range<u32>) -> Vec<LitVertex> {
+        let mut expanded = Vec::with_capacity((range.end - range.start) as usize);
+        for position in range {
+            expanded.push(vertices[self.index(position) as usize]);
+        }
+        expanded
+    }
+}
+
+/// R11: one SPATIAL GROUP — a contiguous slice of the scene's LIVE
+/// draw stream plus the AABB of the geometry that slice draws. The
+/// conservative CPU culling's granularity (the audit's "cull at
+/// primitive-group granularity"): a group survives a frustum when
+/// its bounds merely INTERSECT (the conservative direction — a
+/// straddling group draws whole), and the surviving ranges are the
+/// union of the surviving groups' stream slices, material-sorted
+/// per pass. Authored with the indexed extension
+/// ([`IndexedGeometry::groups`]); an EMPTY group table is the
+/// landed flat default (no culling — every draw whole,
+/// byte-identical).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrimitiveGroup {
+    /// The group's contiguous draw-stream range (vertex stream on a
+    /// nonindexed scene, index stream on an indexed one): validated
+    /// non-inverted, triangle-aligned at both boundaries, and —
+    /// across the table — starting at 0, contiguous and covering
+    /// the whole live stream (a partition: no vertex of authored
+    /// geometry sits outside every group, so culling can never drop
+    /// ungrouped content).
+    pub range: Range<u32>,
+    /// The group's AABB (world space — the mesh is world-space).
+    /// FINITE and ordered per axis (validated, the R02 domain): the
+    /// conservative frustum test does support-point arithmetic over
+    /// these six floats, and nonfinite endpoints degenerate it
+    /// silently.
+    pub bounds: SceneBounds,
+}
+
+/// R11: the OPTIONAL indexed-geometry extension of a
+/// [`SceneProgram`] — everything the audit's first change item
+/// adds to the authoring tier, in ONE optional value. `None` (the
+/// default, and every legacy bridge lift) is the landed nonindexed
+/// shape: whole-material vertex ranges, no groups, no index buffer
+/// — every existing admission and draw path byte-identical.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexedGeometry {
+    /// The whole-mesh index stream (16/32-bit — see
+    /// [`IndexStream`]). The vertex buffer is NOT rewritten: the
+    /// stream references its vertices, splits included.
+    pub stream: IndexStream,
+    /// One index range per material, in material order — the draw
+    /// table, index-stream edition: the SAME contract the vertex
+    /// shadow carries ([`SceneMesh::admit_draws`]) over the stream
+    /// (first start 0, non-inverted, contiguous, covering the
+    /// stream, triangle-aligned at every boundary, and each range's
+    /// emptiness AGREEING with the vertex shadow's — the two tables
+    /// describe the same geometry).
+    pub draws: Vec<Range<u32>>,
+    /// One OPTIONAL local AABB per material, in material order (the
+    /// admitted primitives' [`AdmittedPrimitive::bounds`] source);
+    /// `None` entries carry no bounds. Finite and ordered when
+    /// present (validated).
+    pub primitive_bounds: Vec<Option<SceneBounds>>,
+    /// The spatial-group partition of the LIVE draw stream (see
+    /// [`PrimitiveGroup`]); EMPTY is the no-culling default (the
+    /// indexed draws still go through the index buffer, but every
+    /// range draws whole).
+    pub groups: Vec<PrimitiveGroup>,
 }
 
 /// R4: one authored texture ASSET — the bytes, their OWN typed
@@ -1061,8 +1337,16 @@ pub struct GroundPlan {
 /// is a DRY scene — no wet roles manufactured).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneProgram {
-    /// The static lit mesh (the same [`SceneMesh`] contract).
+    /// The static lit mesh (the same [`SceneMesh`] contract — the
+    /// vertices plus the NONINDEXED vertex-space draw table, the
+    /// shadow every indexed scene carries beside its stream so the
+    /// indexed-vs-nonindexed differential has its other half).
     pub mesh: SceneMesh,
+    /// R11: the OPTIONAL indexed-geometry extension (the index
+    /// stream, the index draw table, the primitives' local bounds,
+    /// and the spatial groups) — `None` is the landed nonindexed
+    /// shape, additive in every direction.
+    pub indexed: Option<IndexedGeometry>,
     /// The material table, index-stable, ANY count ≥ 1.
     pub materials: Vec<Material>,
     /// The texture assets, per-asset extent + role.
@@ -1090,6 +1374,16 @@ pub struct AdmittedScene {
     /// The whole-mesh vertex count (the depth pass's whole-mesh
     /// draw — the typed admission fact).
     pub vertex_count: u32,
+    /// R11: the whole-mesh index stream, `Some` on an indexed scene
+    /// (retained for the device upload and the census —
+    /// [`Self::resident_device_bytes`] counts its bytes) and the
+    /// source of every primitive's [`AdmittedPrimitive::indices`].
+    pub indices: Option<IndexStream>,
+    /// R11: the spatial-group partition of the LIVE draw stream
+    /// (EMPTY on the flat default — no conservative CPU culling;
+    /// the frame flow plans nothing and every draw range is whole,
+    /// byte-identical to the landed shape).
+    pub groups: Vec<PrimitiveGroup>,
     /// The material table (validated content: positive-power-of-two
     /// shininess, finite specular, in-set texture indices).
     pub materials: Vec<Material>,
@@ -1126,6 +1420,17 @@ impl AdmittedScene {
         self.materials.len()
     }
 
+    /// R11: the LIVE draw stream's length — the index stream's
+    /// length on an indexed scene, the whole-mesh vertex count
+    /// otherwise. The depth pass's whole-stream draw, the group
+    /// partition's covering bound, and the counting oracle's
+    /// denominator all read this ONE fact.
+    pub fn draw_stream_len(&self) -> u32 {
+        self.indices
+            .as_ref()
+            .map_or(self.vertex_count, |stream| stream.len())
+    }
+
     /// The upload plans for the admitted assets, in asset order —
     /// G5's [`plan_texture_upload`] applied per asset through its
     /// OWN role and extent (the wiring surface: the procedural
@@ -1159,6 +1464,12 @@ impl AdmittedScene {
             bytes += planned_chain_storage_bytes(asset.extent, plan.mip_levels);
         }
         bytes += u64::from(self.vertex_count) * size_of::<LitVertex>() as u64;
+        // R11: an indexed scene's device memory carries the index
+        // buffer beside the vertex buffer (the census surface —
+        // the audit's memory comparison).
+        if let Some(stream) = &self.indices {
+            bytes += stream.byte_len();
+        }
         bytes += self.materials.len() as u64 * size_of::<[f32; 4]>() as u64;
         bytes
     }
@@ -1197,18 +1508,25 @@ impl SceneProgram {
     /// every texture index inside the ASSET set; every asset's
     /// bytes at its OWN typed extent (rectangular shapes
     /// admissible); the bounds FINITE and ordered (the R02 domain);
-    /// and the ground plan — `None` passes untouched (the DRY
-    /// scene), `Some` checks the receiver (non-empty, in-mesh,
-    /// triangle-aligned, a subrange of its referenced primitive),
-    /// the mirror plane (finite), and every reflected role (the
-    /// primitive reference in-bounds, the range non-inverted,
-    /// in-mesh, triangle-aligned, and — when non-empty — a SUBRANGE
-    /// of its referenced primitive's range: the material-swap
-    /// refusal's generalized form, by construction rather than by
-    /// position).
+    /// R11's indexed extension (see [`Self::admit`]'s
+    /// [`admit_indexed_geometry`] step: every stream index inside
+    /// the vertex buffer, the index draw table carrying the whole
+    /// [`SceneMesh::admit_draws`] contract over the stream, the
+    /// primitives' local bounds finite and ordered, and the spatial
+    /// groups a triangle-aligned contiguous covering PARTITION of
+    /// the live draw stream); and the ground plan — `None` passes
+    /// untouched (the DRY scene), `Some` checks the receiver
+    /// (non-empty, in-stream, triangle-aligned, a subrange of its
+    /// referenced primitive), the mirror plane (finite), and every
+    /// reflected role (the primitive reference in-bounds, the range
+    /// non-inverted, in-stream, triangle-aligned, and — when
+    /// non-empty — a SUBRANGE of its referenced primitive's LIVE
+    /// draw range: the material-swap refusal's generalized form, by
+    /// construction rather than by position).
     pub fn admit(&self) -> Result<AdmittedScene, RendererError> {
         let SceneProgram {
             mesh,
+            indexed,
             materials,
             textures,
             bounds,
@@ -1229,7 +1547,22 @@ impl SceneProgram {
         if mesh.vertices.is_empty() {
             return Err(RendererError::Vulkan("the scene mesh is empty".into()));
         }
-        let draws = mesh.admit_draws(materials.len())?;
+        // ---- the mesh's vertex draw table + the R5 finite-vertex
+        // domain: the SAME typed admission and checks the legacy
+        // path runs on the flat default (shared verbatim — one
+        // contract, two authoring inputs). An INDEXED scene runs
+        // the RELAXED metadata form instead: its vertex buffer is
+        // the DEDUPLICATED set the stream references, whose
+        // per-material unique spans are generally NOT contiguous
+        // (an importer's shape), so only the table's length,
+        // non-inversion and in-buffer bounds are enforceable — the
+        // DRAWS are the index table's, and the two tables' per-
+        // material EMPTINESS must agree (they describe the same
+        // geometry). ----
+        let draws = match indexed {
+            None => mesh.admit_draws(materials.len())?,
+            Some(_) => admit_vertex_spans(mesh, materials.len())?,
+        };
         let vertex_count = draws.whole_mesh_vertex_count();
         for (index, vertex) in mesh.vertices.iter().enumerate() {
             let finite = vertex
@@ -1312,21 +1645,40 @@ impl SceneProgram {
                 )));
             }
         }
+        // ---- R11: the indexed extension, admitted WHOLE before any
+        // primitive references it (the stream's indices in-bounds,
+        // the index draw table carrying the vertex table's own
+        // contract over the stream, the local bounds finite, and
+        // the spatial groups a partition of the LIVE draw stream).
+        // `None` skips everything — the landed nonindexed shape. --
+        let extension = admit_indexed_geometry(indexed, &draws, vertex_count)?;
+        let stream_len = extension
+            .as_ref()
+            .map_or(vertex_count, |admitted| admitted.stream.len());
         // ---- the primitives: the admitted draw table with the
-        // material named once per range ----
+        // material named once per range, the R11 index ranges and
+        // local bounds attached ----
         let primitives: Vec<AdmittedPrimitive> = draws
             .ranges()
             .iter()
             .enumerate()
-            .map(|(material, range)| AdmittedPrimitive {
-                range: range.clone(),
-                material: material as u32,
+            .map(|(material, range)| {
+                let extension = extension.as_ref();
+                AdmittedPrimitive {
+                    range: range.clone(),
+                    material: material as u32,
+                    indices: extension.map(|admitted| admitted.draws[material].clone()),
+                    bounds: extension.and_then(|admitted| admitted.primitive_bounds[material]),
+                }
             })
             .collect();
         // ---- the ground plan: OPTIONAL. `None` is the DRY scene —
         // no wet roles manufactured (the audit's word: "make ground
         // roles optional"); `Some` admits the plan's roles against
-        // their REFERENCED primitives. ----
+        // their REFERENCED primitives, in the LIVE draw stream's
+        // coordinates (the vertex stream on the flat default —
+        // VERBATIM the landed checks — the index stream on an
+        // indexed scene). ----
         let ground = match ground {
             None => None,
             Some(plan) => {
@@ -1337,12 +1689,12 @@ impl SceneProgram {
                         plan.receiver_plane_y
                     )));
                 }
-                admit_ground_role(&plan.receiver, &primitives, vertex_count, "receiver", true)?;
+                admit_ground_role(&plan.receiver, &primitives, stream_len, "receiver", true)?;
                 for (index, role) in plan.reflected.iter().enumerate() {
                     admit_ground_role(
                         role,
                         &primitives,
-                        vertex_count,
+                        stream_len,
                         &format!("reflected role {index}"),
                         false,
                     )?;
@@ -1353,6 +1705,10 @@ impl SceneProgram {
         Ok(AdmittedScene {
             primitives,
             vertex_count,
+            indices: extension.as_ref().map(|admitted| admitted.stream.clone()),
+            groups: extension
+                .as_ref()
+                .map_or_else(Vec::new, |admitted| admitted.groups.clone()),
             materials: materials.clone(),
             textures: textures.clone(),
             bounds: *bounds,
@@ -1361,22 +1717,372 @@ impl SceneProgram {
     }
 }
 
-/// R4: admits ONE ground role against the primitive table — the
+/// R11: admits an INDEXED scene's vertex-span table — the relaxed
+/// metadata form of [`SceneMesh::admit_draws`]: the table's LENGTH
+/// is the material count and every range is non-inverted and
+/// inside the (deduplicated) vertex buffer. The covering/
+/// contiguity/alignment contracts of the flat form are NOT
+/// imposed: the stream's references make no per-material
+/// contiguity promise over the unique buffer (an importer's
+/// arbitrary vertex order), and the DRAWS are the index table's —
+/// the emptiness agreement between the two tables (in
+/// [`admit_indexed_geometry`]) is the coupling that keeps them
+/// describing the same geometry. Pure.
+fn admit_vertex_spans(mesh: &SceneMesh, material_count: usize) -> Result<DrawTable, RendererError> {
+    if mesh.draws.len() != material_count {
+        return Err(RendererError::Vulkan(format!(
+            "the scene mesh has {} vertex-span entries but the material table has \
+             {} (one span per material — the index draw table carries the draws)",
+            mesh.draws.len(),
+            material_count
+        )));
+    }
+    if mesh.draws.is_empty() {
+        return Err(RendererError::Vulkan(
+            "the scene mesh's vertex-span table is empty (an indexed scene with a \
+             nonempty material table draws through its index ranges)"
+                .into(),
+        ));
+    }
+    let vertex_count = narrow_vertex_count(mesh.vertices.len())?;
+    for (index, span) in mesh.draws.iter().enumerate() {
+        if span.start > span.end {
+            return Err(RendererError::Vulkan(format!(
+                "the scene mesh's vertex span {index} [{}, {}) is inverted",
+                span.start, span.end
+            )));
+        }
+        if span.end > vertex_count {
+            return Err(RendererError::Vulkan(format!(
+                "the scene mesh's vertex span {index} [{}, {}) falls outside the \
+                 vertex buffer ({vertex_count} vertices)",
+                span.start, span.end
+            )));
+        }
+    }
+    // The retained whole count is the buffer's own length (the
+    // census's vertex term).
+    Ok(DrawTable {
+        ranges: mesh.draws.clone(),
+        vertex_count,
+    })
+}
+
+/// R11: the validated indexed extension — the retained stream, the
+/// per-material index draw table, the primitives' local bounds and
+/// the spatial groups [`SceneProgram::admit`] attaches to its
+/// primitives and [`AdmittedScene`]. Built ONLY by
+/// [`admit_indexed_geometry`].
+struct AdmittedIndexed {
+    stream: IndexStream,
+    draws: Vec<Range<u32>>,
+    primitive_bounds: Vec<Option<SceneBounds>>,
+    groups: Vec<PrimitiveGroup>,
+}
+
+/// R11: admits the OPTIONAL indexed extension WHOLE, device-free —
+/// a refusal builds nothing. The contracts, in order:
+///
+/// 1. **The stream non-empty** — `Some` MEANS indexed authoring; an
+///    empty stream is an authoring error (the nonindexed form is
+///    the default), refused fail-visible rather than silently
+///    drawing nothing.
+/// 2. **The stream TRIANGLE-ALIGNED** — its length a multiple of
+///    [`VERTICES_PER_TRIANGLE`], so the depth pass's whole-stream
+///    draw assembles whole triangles exactly as the whole-mesh
+///    vertex draw does (CA-15's contract, stream edition).
+/// 3. **Every index IN BOUNDS** — each references a vertex of the
+///    mesh's buffer; a bad index is an out-of-bounds vertex fetch
+///    on the GPU (silently undefined), refused with the number.
+/// 4. **The index draw table** — the vertex table's own whole
+///    contract over the stream: one range per material, first
+///    start 0, non-inverted, contiguous, covering, every boundary
+///    triangle-aligned, and each range's EMPTINESS agreeing with
+///    the vertex shadow's (the two tables describe the same
+///    geometry — a material drawing through one while absent from
+///    the other is an authoring disagreement, not a legal shape).
+/// 5. **The primitives' local bounds** — one entry per material
+///    (None carries none); every `Some` FINITE and ordered per
+///    axis (the R02 domain: the conservative frustum test does
+///    support-point arithmetic over these floats).
+/// 6. **The spatial groups** — a PARTITION of the live draw stream:
+///    first start 0, non-inverted, contiguous, covering the whole
+///    stream, every boundary triangle-aligned (a group boundary
+///    inside a triangle would make the culler's surviving ranges
+///    assemble primitives no whole draw ever authored), and every
+///    group's bounds finite and ordered (the same R02 domain — the
+///    conservative AABB-frustum test consumes them).
+///
+/// The vertex buffer is NEVER rewritten: the stream references its
+/// vertices, imported splits included (no welding — the audit's
+/// own word).
+fn admit_indexed_geometry(
+    indexed: &Option<IndexedGeometry>,
+    vertex_table: &DrawTable,
+    vertex_count: u32,
+) -> Result<Option<AdmittedIndexed>, RendererError> {
+    let Some(IndexedGeometry {
+        stream,
+        draws,
+        primitive_bounds,
+        groups,
+    }) = indexed
+    else {
+        return Ok(None);
+    };
+    // 1. The stream is non-empty.
+    let stream_len = stream.len();
+    if stream_len == 0 {
+        return Err(RendererError::Vulkan(
+            "the scene's index stream is empty (author the nonindexed form — \
+             an indexed scene draws through its stream)"
+                .into(),
+        ));
+    }
+    // 2. The whole-stream draw's triangle alignment (CA-15).
+    if !triangle_list_boundary(stream_len) {
+        return Err(RendererError::Vulkan(format!(
+            "the scene's index stream carries {stream_len} indices — not a \
+             multiple of {VERTICES_PER_TRIANGLE} (the depth pass's \
+             whole-stream draw would assemble an incomplete trailing \
+             triangle)"
+        )));
+    }
+    // 3. Every index inside the vertex buffer (checked ONCE here;
+    // the GPU fetch is silently undefined outside it).
+    for position in 0..stream_len {
+        let index = stream.index(position);
+        if index >= vertex_count {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's index stream references vertex {index} at \
+                 position {position} but the mesh carries {vertex_count} \
+                 vertices (an out-of-bounds index is an undefined vertex \
+                 fetch on the device)"
+            )));
+        }
+    }
+    // 4. The index draw table — the vertex table's whole contract
+    // over the stream (the table-length equality first, so the
+    // per-range loop below cannot under-index).
+    if draws.len() != vertex_table.ranges().len() {
+        return Err(RendererError::Vulkan(format!(
+            "the scene's index draw table has {} ranges but the vertex table \
+             carries {} (one index range per material, in material order — \
+             the two tables describe the same geometry)",
+            draws.len(),
+            vertex_table.ranges().len()
+        )));
+    }
+    let Some(first) = draws.first() else {
+        return Err(RendererError::Vulkan(
+            "the scene's index draw table is empty (an indexed scene with a \
+             nonempty material table draws through its index ranges)"
+                .into(),
+        ));
+    };
+    if first.start != 0 {
+        return Err(RendererError::Vulkan(format!(
+            "the scene's first index draw range starts at {} (the ranges must \
+             start at index 0 — the depth pass draws the whole stream)",
+            first.start
+        )));
+    }
+    for (index, range) in draws.iter().enumerate() {
+        if range.start > range.end {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's index draw range {index} [{}, {}) is inverted \
+                 (every range must satisfy start ≤ end)",
+                range.start, range.end
+            )));
+        }
+        // CA-15: both boundaries on primitive boundaries of the
+        // stream's triangle-list topology.
+        if !triangle_list_boundary(range.start) || !triangle_list_boundary(range.end) {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's index draw range {index} [{}, {}) is not \
+                 triangle-aligned (triangle-list boundaries are multiples of \
+                 {}; the depth pass's whole-stream draw and the lit pass's \
+                 per-range draws would assemble different primitive sets)",
+                range.start, range.end, VERTICES_PER_TRIANGLE
+            )));
+        }
+        // The emptiness agreement: the vertex shadow and the index
+        // table describe the same geometry, so a material drawing
+        // through one table while absent from the other refuses.
+        let shadow = &vertex_table.ranges()[index];
+        let shadow_empty = shadow.start == shadow.end;
+        let stream_empty = range.start == range.end;
+        if shadow_empty != stream_empty {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's index draw range {index} [{}, {}) disagrees with \
+                 the vertex shadow [{}, {}) — one is empty while the other \
+                 draws (the two tables describe the same geometry; a \
+                 material drawing through only one is an authoring error)",
+                range.start, range.end, shadow.start, shadow.end
+            )));
+        }
+    }
+    for (index, pair) in draws.windows(2).enumerate() {
+        if pair[0].end != pair[1].start {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's index draw ranges must be contiguous (range \
+                 {index} ends at {} but range {} starts at {})",
+                pair[0].end,
+                index + 1,
+                pair[1].start
+            )));
+        }
+    }
+    if draws.last().is_none_or(|range| range.end != stream_len) {
+        return Err(RendererError::Vulkan(format!(
+            "the scene's last index draw range ends at {} but the stream \
+             carries {stream_len} indices (the ranges must cover the whole \
+             stream)",
+            draws.last().map_or(0, |range| range.end)
+        )));
+    }
+    // 5. The primitives' local bounds.
+    if primitive_bounds.len() != vertex_table.ranges().len() {
+        return Err(RendererError::Vulkan(format!(
+            "the scene's primitive local-bounds table has {} entries but the \
+             material table carries {} (one OPTIONAL bounds per material)",
+            primitive_bounds.len(),
+            vertex_table.ranges().len()
+        )));
+    }
+    for (index, bounds) in primitive_bounds.iter().enumerate() {
+        if let Some(bounds) = bounds
+            && !bounds_finite_ordered(bounds)
+        {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's primitive {index}'s local bounds are degenerate \
+                 or nonfinite (min {:?} vs max {:?} — the conservative \
+                 frustum test does support-point arithmetic over them and \
+                 degenerates silently)",
+                bounds.min, bounds.max
+            )));
+        }
+    }
+    // 6. The spatial groups — the partition of the live draw stream.
+    admit_group_partition(groups, stream_len)?;
+    Ok(Some(AdmittedIndexed {
+        stream: stream.clone(),
+        draws: draws.clone(),
+        primitive_bounds: primitive_bounds.clone(),
+        groups: groups.clone(),
+    }))
+}
+
+/// R11: admits the spatial-GROUP table as a PARTITION of the live
+/// draw stream — first start 0, every range non-inverted and
+/// triangle-aligned, contiguous, covering the whole stream (so the
+/// conservative culler can never drop ungrouped authored geometry:
+/// every stream position belongs to exactly one group), and every
+/// group's AABB finite and ordered (the R02 domain). An EMPTY table
+/// is the flat default (no culling) and admits untouched. Pure.
+fn admit_group_partition(groups: &[PrimitiveGroup], stream_len: u32) -> Result<(), RendererError> {
+    let Some(first) = groups.first() else {
+        return Ok(());
+    };
+    if first.range.start != 0 {
+        return Err(RendererError::Vulkan(format!(
+            "the scene's first spatial group starts at stream position {} \
+             (the groups must start at 0 and cover the whole draw stream — \
+             geometry outside every group could never be culled away \
+             correctly)",
+            first.range.start
+        )));
+    }
+    for (index, group) in groups.iter().enumerate() {
+        if group.range.start > group.range.end {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's spatial group {index} [{}, {}) is inverted",
+                group.range.start, group.range.end
+            )));
+        }
+        if group.range.end > stream_len {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's spatial group {index} [{}, {}) falls outside the \
+                 draw stream ({stream_len} positions)",
+                group.range.start, group.range.end
+            )));
+        }
+        if !triangle_list_boundary(group.range.start) || !triangle_list_boundary(group.range.end) {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's spatial group {index} [{}, {}) is not \
+                 triangle-aligned (triangle-list boundaries are multiples of \
+                 {}; a cull boundary inside a triangle would make the \
+                 surviving ranges assemble primitives no whole draw authored)",
+                group.range.start, group.range.end, VERTICES_PER_TRIANGLE
+            )));
+        }
+        if !bounds_finite_ordered(&group.bounds) {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's spatial group {index}'s bounds are degenerate or \
+                 nonfinite (min {:?} vs max {:?} — the conservative \
+                 AABB-frustum test consumes them and degenerates silently)",
+                group.bounds.min, group.bounds.max
+            )));
+        }
+    }
+    for (index, pair) in groups.windows(2).enumerate() {
+        if pair[0].range.end != pair[1].range.start {
+            return Err(RendererError::Vulkan(format!(
+                "the scene's spatial groups must be contiguous (group {index} \
+                 ends at {} but group {} starts at {})",
+                pair[0].range.end,
+                index + 1,
+                pair[1].range.start
+            )));
+        }
+    }
+    if groups
+        .last()
+        .is_none_or(|group| group.range.end != stream_len)
+    {
+        return Err(RendererError::Vulkan(format!(
+            "the scene's last spatial group ends at {} but the draw stream \
+             carries {stream_len} positions (the groups must cover the whole \
+             stream — a gap is geometry no cull decision ever sees)",
+            groups.last().map_or(0, |group| group.range.end)
+        )));
+    }
+    Ok(())
+}
+
+/// R02's domain check, shared by the group bounds and the
+/// primitives' local bounds: FINITE on every endpoint and ordered
+/// min ≤ max per axis (a NaN refuses through the ordering, the
+/// infinities through the finiteness). Pure.
+fn bounds_finite_ordered(bounds: &SceneBounds) -> bool {
+    (0..3).all(|axis| {
+        bounds.min[axis].is_finite()
+            && bounds.max[axis].is_finite()
+            && matches!(
+                bounds.min[axis].partial_cmp(&bounds.max[axis]),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            )
+    })
+}
+
+/// R4 + R11: admits ONE ground role against the primitive table — the
 /// generalized tier's per-role contract (the legacy path's
 /// mesh-wide checks + the primitive REFERENCE): the referenced
-/// primitive exists; the range is non-inverted, inside the mesh,
-/// and TRIANGLE-ALIGNED at both boundaries (the CA-15 uniform role
-/// policy); non-empty when the role requires content (the
-/// receiver); and — the material-swap refusal's generalized form —
-/// a NON-EMPTY range must be a SUBRANGE of its referenced
-/// primitive's range, so the role's re-draw samples exactly the
-/// material the referenced geometry draws. An empty range keeps
-/// the no-op legality (it re-draws nothing; the primitive
-/// reference still must resolve).
+/// primitive exists; the range is non-inverted, inside the LIVE
+/// draw stream, and TRIANGLE-ALIGNED at both boundaries (the CA-15
+/// uniform role policy); non-empty when the role requires content
+/// (the receiver); and — the material-swap refusal's generalized
+/// form — a NON-EMPTY range must be a SUBRANGE of its referenced
+/// primitive's LIVE draw range ([`AdmittedPrimitive::draw_range`]:
+/// the vertex range on the flat default — VERBATIM the landed
+/// check — the index range on an indexed scene), so the role's
+/// re-draw samples exactly the material the referenced geometry
+/// draws. An empty range keeps the no-op legality (it re-draws
+/// nothing; the primitive reference still must resolve).
 fn admit_ground_role(
     role: &GroundRole,
     primitives: &[AdmittedPrimitive],
-    vertex_count: u32,
+    stream_len: u32,
     what: &str,
     require_non_empty: bool,
 ) -> Result<(), RendererError> {
@@ -1394,10 +2100,10 @@ fn admit_ground_role(
             role.range.start, role.range.end
         )));
     }
-    if role.range.end > vertex_count {
+    if role.range.end > stream_len {
         return Err(RendererError::Vulkan(format!(
-            "the wet ground's {what} range [{}, {}) falls outside the mesh \
-             ({vertex_count} vertices)",
+            "the wet ground's {what} range [{}, {}) falls outside the draw \
+             stream ({stream_len} positions)",
             role.range.start, role.range.end
         )));
     }
@@ -1409,15 +2115,15 @@ fn admit_ground_role(
     }
     if !triangle_list_boundary(role.range.start) {
         return Err(RendererError::Vulkan(format!(
-            "the wet ground's {what} range starts at vertex {} — inside a \
-             triangle (triangle-list boundaries are multiples of {}; the \
-             wet re-draw would rasterize primitives the lit pass never drew)",
+            "the wet ground's {what} range starts at stream position {} — \
+             inside a triangle (triangle-list boundaries are multiples of {}; \
+             the wet re-draw would rasterize primitives the lit pass never drew)",
             role.range.start, VERTICES_PER_TRIANGLE
         )));
     }
     if !triangle_list_boundary(role.range.end - role.range.start) {
         return Err(RendererError::Vulkan(format!(
-            "the wet ground's {what} range [{}, {}) is {} vertices long — not \
+            "the wet ground's {what} range [{}, {}) is {} positions long — not \
              a multiple of {} (the wet re-draw would assemble an incomplete \
              trailing triangle)",
             role.range.start,
@@ -1426,8 +2132,9 @@ fn admit_ground_role(
             VERTICES_PER_TRIANGLE
         )));
     }
+    let draw_range = primitive.draw_range().clone();
     if role.range.end > role.range.start
-        && (role.range.start < primitive.range.start || role.range.end > primitive.range.end)
+        && (role.range.start < draw_range.start || role.range.end > draw_range.end)
     {
         return Err(RendererError::Vulkan(format!(
             "the wet ground's {what} range [{}, {}) is not a subrange of its \
@@ -1436,11 +2143,7 @@ fn admit_ground_role(
              draws, so a range drawn from another primitive's geometry would \
              sample the WRONG albedo (the material-swap defect, refused at \
              the reference)",
-            role.range.start,
-            role.range.end,
-            role.primitive,
-            primitive.range.start,
-            primitive.range.end
+            role.range.start, role.range.end, role.primitive, draw_range.start, draw_range.end
         )));
     }
     Ok(())
@@ -3181,6 +3884,7 @@ mod tests {
         // roles: the very defect the audit names).
         SceneProgram {
             mesh: scene.mesh,
+            indexed: None,
             materials: scene.materials,
             textures,
             bounds: scene.bounds,
@@ -3266,6 +3970,7 @@ mod tests {
                 vertices,
                 draws: draws.clone(),
             },
+            indexed: None,
             materials,
             textures,
             bounds: SceneBounds { min, max },
@@ -3287,5 +3992,306 @@ mod tests {
                 ],
             }),
         }
+    }
+
+    // ═══════════════ the R11 indexed-geometry battery ═══════════════
+
+    /// R11: an INDEXED corner-shaped program — the same fixture's
+    /// flat mesh through the exact-equality indexer (the 44-vertex
+    /// deduplicated buffer + the 66-index stream), the index draw
+    /// table mirroring the flat table's split (the indexer preserves
+    /// the fetch order), the per-material vertex SPANS over the
+    /// deduplicated buffer (each material's min/max unique
+    /// reference — the relaxed metadata the indexed admission
+    /// takes), the primitives' local bounds, the per-building
+    /// spatial-group partition, and the wet plan in stream
+    /// coordinates (the mirrored split's own values).
+    fn indexed_corner_program() -> SceneProgram {
+        let mut program = corner_shaped_program(None);
+        let (unique, stream) = crate::lit_mesh::indexed_from_flat(&program.mesh.vertices);
+        let flat = program.mesh.draws.clone();
+        // The vertex spans: each material's min/max unique reference,
+        // walked from the stream through the flat table's split.
+        let mut spans: Vec<Range<u32>> = vec![0..0; flat.len()];
+        for position in 0..stream.len() {
+            let index = stream.index(position);
+            let material = flat
+                .iter()
+                .position(|range| range.contains(&position))
+                .expect("the flat table covers the whole stream");
+            let span = &mut spans[material];
+            if span.end <= span.start {
+                *span = index..index + 1;
+            } else {
+                span.start = span.start.min(index);
+                span.end = span.end.max(index + 1);
+            }
+        }
+        let ground_bounds = SceneBounds {
+            min: [-24.0, 0.0, -24.0],
+            max: [24.0, 0.0, 24.0],
+        };
+        let box_one = SceneBounds {
+            min: [6.0, 0.0, 6.0],
+            max: [24.0, 18.0, 24.0],
+        };
+        let box_two = SceneBounds {
+            min: [-24.0, 0.0, -24.0],
+            max: [-6.0, 9.0, -6.0],
+        };
+        program.mesh = SceneMesh {
+            vertices: unique,
+            draws: spans,
+        };
+        program.ground = Some(GroundPlan {
+            receiver: GroundRole {
+                primitive: 0,
+                range: flat[0].clone(),
+            },
+            receiver_plane_y: 0.0,
+            reflected: vec![
+                GroundRole {
+                    primitive: 1,
+                    range: flat[1].clone(),
+                },
+                GroundRole {
+                    primitive: 2,
+                    range: flat[2].clone(),
+                },
+            ],
+        });
+        program.indexed = Some(IndexedGeometry {
+            stream,
+            draws: flat.clone(),
+            primitive_bounds: vec![Some(ground_bounds), Some(box_one), Some(box_two)],
+            groups: vec![
+                PrimitiveGroup {
+                    range: flat[0].clone(),
+                    bounds: ground_bounds,
+                },
+                PrimitiveGroup {
+                    range: flat[1].clone(),
+                    bounds: box_one,
+                },
+                PrimitiveGroup {
+                    range: flat[2].clone(),
+                    bounds: box_two,
+                },
+            ],
+        });
+        program
+    }
+
+    /// R11: the indexed extension admits and distills — every
+    /// primitive carries its index range and local bounds, the
+    /// stream and the spatial groups are retained on the admitted
+    /// scene, the draw-stream length is the STREAM's (the census
+    /// counts the index bytes beside the deduplicated vertices'),
+    /// and the ground roles live in stream coordinates (each a
+    /// subrange of its referenced primitive's LIVE draw range).
+    #[test]
+    fn the_indexed_program_admits_and_distills() {
+        let program = indexed_corner_program();
+        let admitted = program.admit().expect("the indexed fixture admits");
+        assert_eq!(admitted.vertex_count, 44, "the deduplicated buffer");
+        assert_eq!(admitted.draw_stream_len(), 66, "the stream's length");
+        assert!(admitted.indices.is_some(), "the stream is retained");
+        assert_eq!(admitted.groups.len(), 3, "the spatial partition");
+        for (material, primitive) in admitted.primitives.iter().enumerate() {
+            assert_eq!(primitive.material, material as u32);
+            assert!(
+                primitive.indices.is_some(),
+                "every primitive carries its index range"
+            );
+            assert!(primitive.bounds.is_some(), "the authored local bounds");
+            assert_eq!(
+                primitive.draw_range(),
+                primitive.indices.as_ref().unwrap(),
+                "the live draw range is the INDEX range on an indexed scene"
+            );
+        }
+        assert_eq!(admitted.primitives[1].indices, Some(6..36));
+        assert_eq!(admitted.primitives[2].indices, Some(36..66));
+        // The census: the indexed form's resident geometry bytes are
+        // the deduplicated vertices PLUS the stream, against the
+        // flat twin's whole-buffer vertices (the audit's memory
+        // comparison, as a differential over the same assets).
+        let flat_admitted = corner_shaped_program(None)
+            .admit()
+            .expect("the flat twin admits");
+        // The signed form: the indexed geometry is SMALLER here (the
+        // dedup's 1.5 reuse outruns the u16 stream's overhead).
+        let delta =
+            admitted.resident_device_bytes() as i64 - flat_admitted.resident_device_bytes() as i64;
+        assert_eq!(
+            delta,
+            (44_i64 * 32 + 132) - 66_i64 * 32,
+            "44 unique vertices + the 66-index u16 stream, against the flat 66"
+        );
+        // The wet plan admits in stream coordinates (the mirrored
+        // split — the receiver and both masses whole).
+        let ground = admitted.ground.as_ref().expect("the wet plan");
+        assert_eq!(ground.receiver.range, 0..6);
+        assert_eq!(ground.reflected[0].range, 6..36);
+        assert_eq!(ground.reflected[1].range, 36..66);
+    }
+
+    /// R11: every stream index must reference a vertex of the
+    /// (deduplicated) buffer — an out-of-bounds index is an
+    /// undefined vertex fetch on the device, refused with the
+    /// number at admission.
+    #[test]
+    fn an_index_stream_out_of_bounds_refuses() {
+        let mut program = indexed_corner_program();
+        let Some(indexed) = program.indexed.as_mut() else {
+            panic!("the fixture carries the extension");
+        };
+        let IndexStream::U16(indices) = &mut indexed.stream else {
+            panic!("the fixture's stream fits u16");
+        };
+        indices[9] = 44; // one past the deduplicated buffer.
+        let error = program.admit().expect_err("the bad index must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("references vertex 44"),
+            "the refusal names the number: {text}"
+        );
+    }
+
+    /// R11 (CA-15's contract, stream edition): an index draw range
+    /// boundary inside a triangle refuses — the depth pass's
+    /// whole-stream draw and the lit pass's per-range draws would
+    /// assemble different primitive sets.
+    #[test]
+    fn an_unaligned_index_table_refuses() {
+        let mut program = indexed_corner_program();
+        let Some(indexed) = program.indexed.as_mut() else {
+            panic!("the fixture carries the extension");
+        };
+        // Split material 1's index range one position inside its
+        // first triangle (and keep the table contiguous).
+        indexed.draws[1].start += 1;
+        indexed.draws[0].end += 1;
+        let error = program
+            .admit()
+            .expect_err("the misaligned table must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("triangle-aligned"),
+            "the refusal names the alignment: {text}"
+        );
+    }
+
+    /// R11: the spatial groups must PARTITION the live draw stream —
+    /// a gap is geometry no cull decision ever sees (the conservative
+    /// culler would drop it wholesale on every off-frustum plan).
+    #[test]
+    fn a_non_covering_group_table_refuses() {
+        let mut program = indexed_corner_program();
+        let Some(indexed) = program.indexed.as_mut() else {
+            panic!("the fixture carries the extension");
+        };
+        // Shrink the middle group: the table no longer covers the
+        // stream (a gap [18, 24) nothing owns).
+        indexed.groups[1].range = 6..18;
+        let error = program
+            .admit()
+            .expect_err("the non-covering group table must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("groups must be contiguous") || text.contains("cover the whole"),
+            "the refusal names the partition: {text}"
+        );
+        // The same defect from the other end: the last group stops
+        // short of the stream's tail.
+        let mut program = indexed_corner_program();
+        let indexed = program.indexed.as_mut().expect("the extension");
+        indexed.groups[2].range = 36..60;
+        assert!(
+            program.admit().is_err(),
+            "the short tail must refuse (the covering contract)"
+        );
+    }
+
+    /// R11 (the R02 domain on the culler's own authored floats): a
+    /// group whose bounds are nonfinite or unordered refuses — the
+    /// conservative AABB-frustum test does support-point arithmetic
+    /// over these six floats and degenerates silently on bad input.
+    #[test]
+    fn degenerate_group_bounds_refuse() {
+        let mut program = indexed_corner_program();
+        let Some(indexed) = program.indexed.as_mut() else {
+            panic!("the fixture carries the extension");
+        };
+        indexed.groups[2].bounds.min[1] = f32::NAN;
+        let error = program
+            .admit()
+            .expect_err("the nonfinite group bounds must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("degenerate or nonfinite"),
+            "the refusal names the domain: {text}"
+        );
+        // An inverted (unordered) bounds refuses the same way.
+        let mut program = indexed_corner_program();
+        let indexed = program.indexed.as_mut().expect("the extension");
+        indexed.groups[0].bounds.max[0] = -30.0;
+        assert!(program.admit().is_err(), "the inverted bounds must refuse");
+        // And a nonfinite PRIMITIVE bound (the local-bounds table's
+        // own check).
+        let mut program = indexed_corner_program();
+        let indexed = program.indexed.as_mut().expect("the extension");
+        indexed.primitive_bounds[1] = Some(SceneBounds {
+            min: [f32::NEG_INFINITY, 0.0, 0.0],
+            max: [10.0, 10.0, 10.0],
+        });
+        assert!(
+            program.admit().is_err(),
+            "a nonfinite primitive bound must refuse"
+        );
+    }
+
+    /// R11: the legacy bridge — `into_program` lifts the legacy
+    /// description into the generalized authoring tier so
+    /// `attach_scene` runs the ONE attach path over it — and the
+    /// lifted program admits to EXACTLY the distilled scene the
+    /// legacy `admit` produces (the whole-`AdmittedScene` equality:
+    /// the additive defaults everywhere, the ground plan's shared
+    /// lift, byte-identical behavior for every existing attach).
+    #[test]
+    fn the_legacy_bridge_lifts_the_description_unchanged() {
+        let scene = valid_scene();
+        let via_program = scene
+            .clone()
+            .into_program()
+            .admit()
+            .expect("the lifted program admits");
+        let direct = scene.admit().expect("the legacy distillation admits");
+        assert_eq!(
+            via_program, direct,
+            "the bridge and the legacy distillation agree on the whole admitted scene"
+        );
+        // The lifted program carries the extension's DEFAULTS (the
+        // legacy shape cannot express them).
+        let program = valid_scene().into_program();
+        assert!(program.indexed.is_none());
+        let admitted = program.admit().expect("admits");
+        assert!(admitted.indices.is_none());
+        assert!(admitted.groups.is_empty());
+        assert!(
+            admitted
+                .primitives
+                .iter()
+                .all(|primitive| { primitive.indices.is_none() && primitive.bounds.is_none() })
+        );
+        assert_eq!(admitted.draw_stream_len(), admitted.vertex_count);
     }
 }
