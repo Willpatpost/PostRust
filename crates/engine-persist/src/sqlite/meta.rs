@@ -19,7 +19,6 @@ use super::{SqliteMedium, SqliteMediumConfig, no_rows_as_none, sqlite_err};
 /// The `meta` row keys (the design's §3.1 layout).
 const META_HEAD: &str = "head";
 pub(super) const META_AUTHORITY: &str = "authority";
-#[allow(dead_code)]
 pub(super) const META_PROVENANCE: &str = "provenance";
 
 /// §6.1's migration-target lifecycle (the PP-B1 review corrective):
@@ -59,6 +58,33 @@ CREATE INDEX IF NOT EXISTS records_epoch  ON records(epoch);
 ";
 
 impl SqliteMedium {
+    /// The write-once migration provenance (PERSIST-04's identity
+    /// check): the sealed source head the activation bound, `None`
+    /// when the database was never an activated migration target.
+    /// Readable on every open mode — the read-only audit open
+    /// included — so the completed-migration resume can match the
+    /// archived seal against this binding instead of trusting the
+    /// supplied path. The row is written only by
+    /// [`Self::mark_migrated_from`] (transactionally, write-once), so
+    /// a matching row is proof this database was activated as the
+    /// continuation of a source sealed at exactly that head.
+    pub fn migration_provenance(&self) -> Result<Option<Hash>, MediumError> {
+        match read_meta_row(&self.conn, META_PROVENANCE)? {
+            None => Ok(None),
+            Some(bytes) => {
+                Hash::from_bytes(&bytes)
+                    .map(Some)
+                    .ok_or_else(|| MediumError::CorruptHead {
+                        detail: format!(
+                            "the provenance row has {} bytes (expected the 32-byte \
+                         sealed head)",
+                            bytes.len()
+                        ),
+                    })
+            }
+        }
+    }
+
     /// §6.1's activation (PP-B1, the review corrective — now
     /// transactionally coherent): ONE `BEGIN IMMEDIATE` transaction
     /// that reads the committed head and verifies it equals the
