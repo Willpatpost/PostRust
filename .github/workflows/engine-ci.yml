@@ -2190,8 +2190,19 @@ jobs:
           # green — the SECOND recorded occurrence, a third
           # makes it a register investigation; the weather rig
           # battery 11/11 in the same first run).
-          expected=720
-          if [ "$(uname -s)" != "Linux" ]; then expected=720; fi
+          expected=725
+          if [ "$(uname -s)" != "Linux" ]; then expected=725; fi
+          # P1 (project-review campaign, 2026-11-29): the PERSIST-01 rebind
+          # battery joins the heavy shard — MEASURED on the merged tree
+          # 0e816b1 (Linux, --locked --offline, this step's own awk, raw log
+          # archived): 720 -> 725 passed and 72 -> 75 result lines, ignored
+          # unchanged. The +5 = the binary's own line +2 (the child entry
+          # passing trivially when not env-driven + the parent) and the
+          # parent's three child spawns (one per probe mode) each printing a
+          # counted "1 passed" result line (+3 passed, +3 lines) — the same
+          # counted-children arithmetic the t01 census established. Windows
+          # the platform-uniform inference, to be confirmed by the exact-head
+          # CI run on the candidate.
           # T01 (2026-11-28): the three heavy-shard pins centralized as
           # ONE authoritative variable set — the echo, the assertions and
           # the failure messages all derive from these, so they can no
@@ -2202,7 +2213,7 @@ jobs:
           # exact head a2e6e86 — run 46125284171, both heavy jobs —
           # measured 720 / 60 / 72 IDENTICAL on ubuntu and windows).
           expected_ignored=66
-          expected_results=72
+          expected_results=75
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)

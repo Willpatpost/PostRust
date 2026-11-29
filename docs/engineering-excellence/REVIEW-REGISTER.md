@@ -26,7 +26,7 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 
 | Finding | Package | Owner / worktree | Status | Evidence / next unverified check |
 |---|---|---|---|---|
-| PERSIST-01 | P1 | lane-review-p1, `ee/review-p1` | RUNNING | Audit witness reproduced on Windows; lane reproduces source-level fault-injection witness; next: integrated rotation batteries + exact-head CI |
+| PERSIST-01 | P1 | lane-review-p1, `ee/review-p1` | LANDED (source-level VERIFIED) | Lane `ef238bf` → merged `0e816b1`; orchestrator teeth check + gates re-run; heavy pin measured 725/66/75 on the merged tree; remaining: owner's Windows MediumSource re-run + exact-head CI |
 | PERSIST-02 | P3 | unassigned | OPEN | Audit witness (bound SQLite `Incoherent`); next: failing bound-backup capture |
 | PERSIST-03 | P4 | unassigned | OPEN | Derived residency arithmetic; next: publication workload baseline |
 | PERSIST-04 | P2 | unassigned | OPEN | Audit witness (wrong campaign `resumed = true`); next: archived-seal identity check |
