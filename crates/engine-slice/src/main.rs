@@ -22,14 +22,27 @@
 //! close on exit; `--headless --ticks <n> [--action-at <tick>]` runs
 //! the same lifecycle deterministically without a GPU).
 //!
-//! Dispatch shape (a registered split candidate): `main` is ONE
-//! monolithic CLI cascade — sequential whole-argv mode checks
-//! spanning ~1,200 lines. The engineering-excellence register
-//! (NEW-SLICE-05, folding A15's slice classification) tracks
-//! extracting a `cli.rs` mode table as the P6 candidate; until that
-//! split, new modes extend the cascade in place, and guard clauses
-//! that must precede mode dispatch (like the integrated-soak flag
-//! check at the top of `main`) stay ahead of it.
+//! Dispatch shape (E11, the project-review CLI audit): argv is
+//! collected ONCE and parsed ONCE into a typed [`Command`] with
+//! per-mode options — mode selection, value validation, and the
+//! relational rules all complete inside [`parse_command`], BEFORE any
+//! store, window, or workload initialization in `main`'s dispatch.
+//! Exactly one mode flag is accepted (two different mode flags are
+//! the ambiguous selection the old cascade silently resolved by
+//! order — `--fingerprint-selftest --sim --ticks 1` used to print
+//! only the selftest); malformed and missing values are refused with
+//! a nonzero exit instead of silently retaining the mode's default
+//! (`--sim --ticks invalid` used to exit 0 after the 600-tick
+//! default); unknown options are refused instead of ignored (the
+//! `--corner`/`--scene` precedent, now shared by every mode); and the
+//! automation modes with resolvable options print their resolved
+//! settings before the run (see DECISION-E11-cli-strictness.md for
+//! the compatibility decisions, including the FPS strictness choice
+//! and the kept house clamps). The FPS, present-mode, validation,
+//! and finite-duration parsers are shared across modes. New modes
+//! extend the [`Command`] enum and its parser; guard clauses that
+//! must precede mode dispatch (like the integrated-soak flag check
+//! at the top of [`parse_command`]) stay ahead of it.
 
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -38,19 +51,24 @@ use engine_slice::region::PresenceScenario;
 use engine_slice::session::{Outcome, Session, run_selftest};
 use engine_slice::window_demo;
 
-/// Parses one `--fps` value for the `--render` and `--demo-persist`
-/// modes. `uncapped` selects zero pacing (real rendering every
-/// iteration — the measurement form); a numeric target is 1..=1000
-/// (values above 1000 clamp, the pre-existing behavior). Numeric `0`
-/// is REFUSED with the direction to `uncapped` — the F-09
-/// correction: `0` previously clamped to 1, silently pacing a
-/// supposedly uncapped measurement run at 1 FPS. Any other text is
-/// not a frame-rate value and is ignored by the caller (the
-/// lenient pre-existing CLI contract — the only new strictness is
-/// the `0` refusal).
-fn parse_fps(value: &str) -> Result<Option<u32>, &'static str> {
+/// The FPS parser shared by every graphical mode (`--render`,
+/// `--demo-persist`, `--corner`, `--scene`, `--player`, `--playable`,
+/// `--encounter`, `--combat`). `uncapped` selects zero pacing (real
+/// rendering every iteration — the measurement form); a numeric
+/// target is 1..=1000 (values above 1000 clamp — the pre-existing
+/// house-clamp behavior the unit battery pins). Numeric `0` is
+/// REFUSED with the direction to `uncapped` — the F-09 correction:
+/// `0` previously clamped to 1, silently pacing a supposedly
+/// uncapped measurement run at 1 FPS. Any other text is REFUSED
+/// (E11): the old lenient contract returned `Ok(None)` — silently
+/// keep the 60 default — which let a typo pace a supposedly uncapped
+/// measurement. The strict refusal is corner's pre-E11 message,
+/// now shared by every mode; interactive and automation callers get
+/// the same strictness (the documented compatibility decision — see
+/// DECISION-E11-cli-strictness.md).
+fn parse_fps(value: &str) -> Result<u32, &'static str> {
     if value == "uncapped" {
-        return Ok(Some(0));
+        return Ok(0);
     }
     match value.parse::<u32>() {
         Ok(0) => Err(
@@ -58,8 +76,1137 @@ fn parse_fps(value: &str) -> Result<Option<u32>, &'static str> {
              (0 used to silently clamp to 1 FPS); use `--fps uncapped` for \
              unpaced measurement runs",
         ),
-        Ok(fps) => Ok(Some(fps.clamp(1, 1000))),
-        Err(_) => Ok(None),
+        Ok(fps) => Ok(fps.clamp(1, 1000)),
+        Err(_) => Err("--fps requires 1-1000 or uncapped"),
+    }
+}
+
+/// The present-mode parser shared by every graphical mode.
+fn parse_present(value: &str) -> Result<engine_renderer::PresentModePreference, &'static str> {
+    engine_renderer::PresentModePreference::parse(value)
+        .ok_or("--present requires auto, fifo, mailbox or immediate")
+}
+
+/// The validation parser shared by every graphical mode.
+fn parse_validation(value: &str) -> Result<engine_renderer::ValidationPreference, &'static str> {
+    engine_renderer::ValidationPreference::parse(value)
+        .ok_or("--validation requires auto, on or off")
+}
+
+/// The finite-duration parser (corner's `--day-night` contract):
+/// a positive finite number of seconds, refused loudly — never a
+/// silent clamp, never a NaN/`inf` acceptance.
+fn parse_positive_seconds(flag: &str, value: &str) -> Result<f32, String> {
+    let period = value
+        .parse::<f32>()
+        .map_err(|_| format!("{flag} requires a numeric period"))?;
+    if !period.is_finite() || period <= 0.0 {
+        return Err(format!(
+            "{flag} requires a positive finite period in seconds"
+        ));
+    }
+    Ok(period)
+}
+
+/// A whole-number value with no clamp (seeds, deliberate tick
+/// positions): malformed text is refused with the flag and the
+/// offending value.
+fn parse_u64(flag: &str, value: &str) -> Result<u64, String> {
+    value
+        .parse::<u64>()
+        .map_err(|_| format!("{flag} requires a whole number (got \"{value}\")"))
+}
+
+/// A `u32` value with no clamp (`--sim --near-reserve`, whose raw
+/// value is the historical contract).
+fn parse_u32(flag: &str, value: &str) -> Result<u32, String> {
+    value
+        .parse::<u32>()
+        .map_err(|_| format!("{flag} requires a whole number (got \"{value}\")"))
+}
+
+/// The house tick/frame count (the pinned clamp window): malformed
+/// text is refused loudly; a parseable count clamps into
+/// 1..=1_000_000 — the documented pre-existing contract the unit
+/// battery pins (0 clamps to 1, never a refusal).
+fn parse_tick_count(flag: &str, value: &str) -> Result<u64, String> {
+    let count = value
+        .parse::<u64>()
+        .map_err(|_| format!("{flag} requires an integer count (got \"{value}\")"))?;
+    Ok(count.clamp(1, 1_000_000))
+}
+
+/// The region-budget count (`--budget`, `--sim-budget`,
+/// `--sim-near-reserve`): malformed text refused; parseable values
+/// clamp into 1..=100_000 (the pre-existing window).
+fn parse_budget_count(flag: &str, value: &str) -> Result<u32, String> {
+    let count = value
+        .parse::<u32>()
+        .map_err(|_| format!("{flag} requires an integer count (got \"{value}\")"))?;
+    Ok(count.clamp(1, 100_000))
+}
+
+/// A hertz target (`--rate`, `--cadence`): malformed text refused;
+/// parseable values clamp into 1..=1000 (the pre-existing window).
+fn parse_hertz(flag: &str, value: &str) -> Result<u32, String> {
+    let hz = value
+        .parse::<u32>()
+        .map_err(|_| format!("{flag} requires a hertz count (got \"{value}\")"))?;
+    Ok(hz.clamp(1, 1000))
+}
+
+/// The Stage 4 scripted presence scenarios (`--sim --presence`):
+/// the three authored scripts with their pinned parameters.
+fn parse_presence(value: &str) -> Result<PresenceScenario, String> {
+    match value {
+        "stationary" => Ok(PresenceScenario::Stationary {
+            position: (100.0, 0.0),
+        }),
+        "walk" => Ok(PresenceScenario::Walk {
+            from: (100.0, 0.0),
+            to: (-100.0, 0.0),
+            ticks: 300,
+        }),
+        "tour" => Ok(PresenceScenario::Tour {
+            ticks_per_region: 75,
+        }),
+        _ => Err(format!(
+            "--presence requires stationary, walk or tour (got \"{value}\")"
+        )),
+    }
+}
+
+/// The argument cursor: one forward pass over the tokens after
+/// argv[0] (options may appear before or after their mode keyword —
+/// the historical shape). Reading a value through [`Tokens::value`]
+/// refuses the missing-value shape every lenient mode used to
+/// silently skip.
+struct Tokens<'a> {
+    args: &'a [String],
+    index: usize,
+}
+
+impl<'a> Tokens<'a> {
+    fn new(args: &'a [String]) -> Self {
+        Tokens { args, index: 0 }
+    }
+
+    fn starting_at(args: &'a [String], index: usize) -> Self {
+        Tokens { args, index }
+    }
+
+    fn next_token(&mut self) -> Option<&'a str> {
+        let token = self.args.get(self.index).map(String::as_str);
+        if token.is_some() {
+            self.index += 1;
+        }
+        token
+    }
+
+    fn value(&mut self, flag: &str) -> Result<&'a str, String> {
+        self.next_token()
+            .ok_or_else(|| format!("{flag} requires a value"))
+    }
+}
+
+/// Every mode selector token. Exactly one may be present (a repeated
+/// keyword is the historical no-op; two DIFFERENT keywords are the
+/// ambiguous selection the cascade used to resolve silently by
+/// order — E11 refuses it instead). Returns the token itself (every
+/// accepted spelling is one of the literals below).
+fn mode_keyword(token: &str) -> Option<&str> {
+    match token {
+        "--fingerprint-selftest"
+        | "--save-selftest"
+        | "--sim"
+        | "--demo-persist"
+        | "--scene"
+        | "--corner"
+        | "--render"
+        | "--player"
+        | "--player-headless"
+        | "--playable"
+        | "--playable-headless"
+        | "--encounter"
+        | "--encounter-headless"
+        | "--encounter-failure-headless"
+        | "--encounter-wave-headless"
+        | "--encounter-wave-failure-headless"
+        | "--combat"
+        | "--combat-headless"
+        | "--combat-failure-headless"
+        | "--window"
+        | "--soak"
+        | "--benchmark-perf-sweep"
+        | "--benchmark-persistence"
+        | "--benchmark-instrumentation"
+        | "--benchmark-entity-scale"
+        | "--benchmark-locomotion"
+        | "--benchmark-behavior"
+        | "--benchmark-ripple-visibility"
+        | "--benchmark-sustained-load"
+        | "--benchmark-render"
+        | "--benchmark-encounter"
+        | "--sustained-load-full-matrix"
+        | "--sustained-load-capacity-envelope" => Some(token),
+        _ => None,
+    }
+}
+
+/// The benchmark suite commands: no per-mode options (the workload
+/// IS the mode; each suite prints its own resolved identity and
+/// settings in its output).
+enum Benchmark {
+    Persistence,
+    Instrumentation,
+    EntityScale,
+    Locomotion,
+    Behavior,
+    RippleVisibility,
+    SustainedLoad,
+    FullMatrix,
+    CapacityEnvelope,
+    Render,
+    Encounter,
+}
+
+/// `--sim` — the Stage 3 headless simulation's typed options.
+struct SimArgs {
+    npc_config: engine_slice::npc::NpcConfig,
+    sim_config: engine_slice::sim::SimConfig,
+    ticks: u64,
+    cadence_hz: u32,
+    presence: Option<PresenceScenario>,
+}
+
+/// `--demo-persist` — the fully resolved campaign options: the soak
+/// flags parsed and validated, the evidence config built, and the
+/// headless horizon default applied, all before dispatch touches a
+/// store or window.
+struct DemoPersistArgs {
+    options: engine_slice::persist_demo::DemoOptions,
+}
+
+/// `--scene` — the garage route's typed options.
+struct SceneArgs {
+    wet: bool,
+    frames: Option<u64>,
+    present: engine_renderer::PresentModePreference,
+    validation: engine_renderer::ValidationPreference,
+}
+
+/// `--corner` — the full lit city route's typed options (the
+/// `corner_demo::run` parameter set).
+struct CornerArgs {
+    night: bool,
+    fps: u32,
+    present: engine_renderer::PresentModePreference,
+    validation: engine_renderer::ValidationPreference,
+    populated: bool,
+    proxy_reference: bool,
+    proxy_instanced: bool,
+    shadows: bool,
+    free_look: bool,
+    free_look_frames: Option<u64>,
+    sky: bool,
+    day_night: Option<f32>,
+    post: bool,
+    wet: bool,
+    behavior: bool,
+    weather: Option<String>,
+    ripple_decimation: Option<u32>,
+    audio: bool,
+}
+
+/// `--encounter` — the courtyard demo's typed options.
+struct EncounterArgs {
+    options: engine_slice::encounter_demo::EncounterOptions,
+    hud_scale: f32,
+}
+
+/// The one parsed command (E11): typed per-mode options, validated
+/// in full before any store, window, or workload initialization.
+enum Command {
+    Help,
+    Stdin,
+    FingerprintSelftest,
+    SaveSelftest,
+    Benchmark(Benchmark),
+    PerfSweep {
+        cell: String,
+    },
+    Sim(SimArgs),
+    DemoPersist(Box<DemoPersistArgs>),
+    Scene(SceneArgs),
+    Corner(Box<CornerArgs>),
+    Render(engine_slice::render_demo::RenderOptions),
+    Player(engine_slice::player_demo::PlayerOptions),
+    PlayerHeadless {
+        ticks: u64,
+        script: engine_slice::player_demo::HeadlessScript,
+    },
+    Playable(engine_slice::playable_demo::PlayableOptions),
+    PlayableHeadless,
+    Encounter(EncounterArgs),
+    EncounterHeadless,
+    EncounterFailureHeadless,
+    EncounterWaveHeadless,
+    EncounterWaveFailureHeadless,
+    Combat(engine_slice::combat_demo::CombatOptions),
+    CombatHeadless,
+    CombatFailureHeadless,
+    Window {
+        dummy: bool,
+    },
+    Soak {
+        seconds: u64,
+        real: bool,
+    },
+}
+
+/// The option-less commands (selftests, benchmark suites, scripted
+/// headless scenarios): any extra token is a typo'd option and is
+/// refused loudly (the cascade silently ignored them — a typo could
+/// silently benchmark a different workload).
+fn no_option_mode(mode: &str, args: &[String], command: Command) -> Result<Command, String> {
+    for token in args.iter().map(String::as_str) {
+        if token != mode {
+            return Err(format!(
+                "unrecognized option {token} for {mode} (the command takes no options)"
+            ));
+        }
+    }
+    Ok(command)
+}
+
+/// Parses argv (including argv[0]) into exactly one command. This is
+/// the SINGLE parse pass (E11): help precedence, the integrated-soak
+/// guard, mode selection, option validation, and the relational
+/// rules all complete here — before any store, window, or workload
+/// initialization in `main`'s dispatch.
+fn parse_command(argv: &[String]) -> Result<Command, String> {
+    let args: &[String] = argv.get(1..).unwrap_or(&[]);
+    // Help wins from any position (the historical precedence: the
+    // help check preceded the whole cascade, guards included).
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Ok(Command::Help);
+    }
+    // C3-F5B: the namespaced integrated-soak flags are valid ONLY
+    // within `--demo-persist` — outside it they reject every
+    // top-level mode with a visible nonzero error instead of
+    // falling through to another command path (the Stage 1 `--soak`
+    // legacy command and all other accepted modes are unchanged;
+    // this guard precedes mode dispatch).
+    const INTEGRATED_SOAK_FLAGS: [&str; 5] = [
+        "--soak-wall-seconds",
+        "--scenario",
+        "--scenario-seed",
+        "--evidence-dir",
+        "--stabilization-deadline-secs",
+    ];
+    let uses_soak_flags = INTEGRATED_SOAK_FLAGS
+        .iter()
+        .any(|flag| args.iter().any(|arg| arg == flag));
+    if uses_soak_flags && !args.iter().any(|arg| arg == "--demo-persist") {
+        return Err(format!(
+            "the integrated-soak flags ({}) require --demo-persist \
+             (the integrated persistence demo)",
+            INTEGRATED_SOAK_FLAGS.join(" ")
+        ));
+    }
+    // Mode selection: exactly one mode keyword. A repeated keyword is
+    // the historical no-op; two different keywords are the ambiguous
+    // selection the cascade silently resolved by precedence order.
+    let mut mode: Option<&str> = None;
+    for token in args.iter().map(String::as_str) {
+        let Some(keyword) = mode_keyword(token) else {
+            continue;
+        };
+        match mode {
+            None => mode = Some(keyword),
+            Some(previous) if previous == keyword => {}
+            Some(previous) => {
+                return Err(format!(
+                    "ambiguous mode selection: {previous} with {keyword} — exactly one \
+                     mode flag per invocation (see --help)"
+                ));
+            }
+        }
+    }
+    let Some(mode) = mode else {
+        // No mode selected: the interactive stdin prompt (the
+        // historical default). Positional junk keeps falling through
+        // to it, but a flag-shaped token is a probable mode typo and
+        // is refused loudly instead of silently ignored.
+        if let Some(token) = args.iter().map(String::as_str).find(|t| t.starts_with('-')) {
+            return Err(format!(
+                "unrecognized argument {token} (no mode selected; see --help)"
+            ));
+        }
+        return Ok(Command::Stdin);
+    };
+    match mode {
+        "--fingerprint-selftest" => no_option_mode(mode, args, Command::FingerprintSelftest),
+        "--save-selftest" => no_option_mode(mode, args, Command::SaveSelftest),
+        "--benchmark-persistence" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::Persistence))
+        }
+        "--benchmark-instrumentation" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::Instrumentation))
+        }
+        "--benchmark-entity-scale" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::EntityScale))
+        }
+        "--benchmark-locomotion" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::Locomotion))
+        }
+        "--benchmark-behavior" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::Behavior))
+        }
+        "--benchmark-ripple-visibility" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::RippleVisibility))
+        }
+        "--benchmark-sustained-load" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::SustainedLoad))
+        }
+        "--benchmark-render" => no_option_mode(mode, args, Command::Benchmark(Benchmark::Render)),
+        "--benchmark-encounter" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::Encounter))
+        }
+        "--sustained-load-full-matrix" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::FullMatrix))
+        }
+        "--sustained-load-capacity-envelope" => {
+            no_option_mode(mode, args, Command::Benchmark(Benchmark::CapacityEnvelope))
+        }
+        "--playable-headless" => no_option_mode(mode, args, Command::PlayableHeadless),
+        "--encounter-headless" => no_option_mode(mode, args, Command::EncounterHeadless),
+        "--encounter-failure-headless" => {
+            no_option_mode(mode, args, Command::EncounterFailureHeadless)
+        }
+        "--encounter-wave-headless" => no_option_mode(mode, args, Command::EncounterWaveHeadless),
+        "--encounter-wave-failure-headless" => {
+            no_option_mode(mode, args, Command::EncounterWaveFailureHeadless)
+        }
+        "--combat-headless" => no_option_mode(mode, args, Command::CombatHeadless),
+        "--combat-failure-headless" => no_option_mode(mode, args, Command::CombatFailureHeadless),
+        "--benchmark-perf-sweep" => parse_perf_sweep(args),
+        "--sim" => parse_sim(args).map(Command::Sim),
+        "--demo-persist" => {
+            parse_demo_persist(argv, args).map(|demo| Command::DemoPersist(Box::new(demo)))
+        }
+        "--scene" => parse_scene(args).map(Command::Scene),
+        "--corner" => parse_corner(args).map(|corner| Command::Corner(Box::new(corner))),
+        "--render" => parse_render(args).map(Command::Render),
+        "--player" => parse_player(args).map(Command::Player),
+        "--player-headless" => parse_player_headless(args),
+        "--playable" => parse_playable(args).map(Command::Playable),
+        "--encounter" => parse_encounter(args).map(Command::Encounter),
+        "--combat" => parse_combat(args).map(Command::Combat),
+        "--window" => parse_window(args),
+        "--soak" => parse_soak(args),
+        _ => unreachable!("mode_keyword returned a keyword without a parser arm"),
+    }
+}
+
+/// `--sim` — the Stage 3 headless simulation options. The old
+/// cascade silently retained the defaults on malformed values
+/// (`--ticks invalid` ran the 600-tick default and exited 0); every
+/// value is now validated, with the documented house clamps kept.
+fn parse_sim(args: &[String]) -> Result<SimArgs, String> {
+    let mut npc_config = engine_slice::npc::NpcConfig::default();
+    let mut sim_config = engine_slice::sim::SimConfig::default();
+    let mut ticks: u64 = 600;
+    let mut cadence_hz: u32 = 60;
+    let mut presence: Option<PresenceScenario> = None;
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--sim" => {}
+            "--seed" => {
+                npc_config.seed = parse_u64("--seed", tokens.value("--seed")?)?;
+            }
+            "--ticks" => {
+                ticks = parse_tick_count("--ticks", tokens.value("--ticks")?)?;
+            }
+            "--budget" => {
+                sim_config.budget = parse_budget_count("--budget", tokens.value("--budget")?)?;
+            }
+            "--near-reserve" => {
+                sim_config.near_reserve = Some(parse_u32(
+                    "--near-reserve",
+                    tokens.value("--near-reserve")?,
+                )?);
+            }
+            "--rate" => {
+                sim_config.tick_rate_hz = parse_hertz("--rate", tokens.value("--rate")?)?;
+            }
+            "--cadence" => {
+                let value = tokens.value("--cadence")?;
+                cadence_hz = if value == "irregular" {
+                    0
+                } else {
+                    parse_hertz("--cadence", value)?
+                };
+            }
+            "--presence" => {
+                presence = Some(parse_presence(tokens.value("--presence")?)?);
+            }
+            _ => return Err(format!("unrecognized sim option {token}")),
+        }
+    }
+    Ok(SimArgs {
+        npc_config,
+        sim_config,
+        ticks,
+        cadence_hz,
+        presence,
+    })
+}
+
+/// `--demo-persist` — the Slice 0 integration demonstration's
+/// campaign options. The directory comes from the token after the
+/// FIRST `--demo-persist` (the historical position semantics, now
+/// refused when missing or flag-shaped instead of silently creating
+/// a directory named like a flag); the options parse from the tokens
+/// after it; the namespaced integrated-soak flags are skipped here
+/// and parsed exactly once by the soak scenario's own strict parser
+/// over the full argv (it owns their semantics), then the relational
+/// rules run against the mode context — all before any campaign,
+/// store, or window is initialized.
+fn parse_demo_persist(argv: &[String], args: &[String]) -> Result<DemoPersistArgs, String> {
+    let position = args
+        .iter()
+        .position(|arg| arg == "--demo-persist")
+        .expect("the demo-persist mode was selected");
+    let usage = "--demo-persist requires a campaign directory \
+                 (usage: --demo-persist <campaign-dir> [--headless --ticks <n> \
+                 [--action-at <tick>]] [--fps <1-1000>|uncapped] [--frames <n>] \
+                 [--validation auto|on|off] [--present auto|fifo|mailbox|immediate] \
+                 [--no-overlay])";
+    let Some(dir) = args.get(position + 1) else {
+        return Err(usage.to_string());
+    };
+    if dir.starts_with("--") {
+        return Err(format!("{usage} (got flag {dir})"));
+    }
+    let mut options = engine_slice::persist_demo::DemoOptions {
+        campaign_dir: PathBuf::from(dir),
+        fps: 60,
+        present: engine_renderer::PresentModePreference::Auto,
+        frames: None,
+        overlay: true,
+        validation: engine_renderer::ValidationPreference::Auto,
+        headless: false,
+        headless_ticks: 600,
+        action_at: None,
+        poison_at_tick: None,
+        abort_at_tick: None,
+        park_publication_at_tick: None,
+        evidence: None,
+        evidence_fail_writes: false,
+        scenario: None,
+        scenario_seed: None,
+        soak_wall_seconds: None,
+        stabilization_deadline_secs: None,
+    };
+    let mut ticks_given = false;
+    let mut tokens = Tokens::starting_at(args, position + 2);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--demo-persist" => {}
+            "--headless" => options.headless = true,
+            "--ticks" => {
+                options.headless_ticks = parse_tick_count("--ticks", tokens.value("--ticks")?)?;
+                ticks_given = true;
+            }
+            "--action-at" => {
+                options.action_at = Some(parse_u64("--action-at", tokens.value("--action-at")?)?);
+            }
+            // Test-only (the S6-C4 deterministic interruption seam —
+            // see DemoOptions::abort_at_tick): the controlled hard
+            // exit at a completed tick boundary, reserved code 9.
+            "--abort-after-tick" => {
+                options.abort_at_tick = Some(parse_u64(
+                    "--abort-after-tick",
+                    tokens.value("--abort-after-tick")?,
+                )?);
+            }
+            "--park-publication-at-tick" => {
+                options.park_publication_at_tick = Some(parse_u64(
+                    "--park-publication-at-tick",
+                    tokens.value("--park-publication-at-tick")?,
+                )?);
+            }
+            "--fps" => {
+                options.fps = parse_fps(tokens.value("--fps")?)?;
+            }
+            "--frames" => {
+                options.frames = Some(parse_tick_count("--frames", tokens.value("--frames")?)?);
+            }
+            "--no-overlay" => options.overlay = false,
+            "--validation" => {
+                options.validation = parse_validation(tokens.value("--validation")?)?;
+            }
+            "--present" => {
+                options.present = parse_present(tokens.value("--present")?)?;
+            }
+            // The namespaced integrated-soak flags: skipped here and
+            // validated by the soak parser below.
+            "--soak-wall-seconds"
+            | "--stabilization-deadline-secs"
+            | "--scenario"
+            | "--scenario-seed"
+            | "--evidence-dir" => {
+                let _ = tokens.next_token();
+            }
+            _ => return Err(format!("unrecognized demo-persist option {token}")),
+        }
+    }
+    // S6-C3: the namespaced integrated-soak flags — STRICT parsing
+    // (visible errors with a nonzero exit; never silent defaults,
+    // never silent clamps), then the relational rules against the
+    // mode context. All existing non-soak behavior is unchanged.
+    let soak = engine_slice::soak_scenario::SoakOptions::parse(argv)?;
+    soak.validate(
+        options.headless,
+        options.frames,
+        options.action_at,
+        ticks_given,
+    )?;
+    options.scenario = soak.scenario;
+    options.scenario_seed = soak.scenario_seed;
+    options.soak_wall_seconds = soak.wall_seconds;
+    options.stabilization_deadline_secs = soak.stabilization_deadline_secs;
+    if let Some(evidence_dir) = &soak.evidence_dir {
+        // The collector's exclusive-create destination rule
+        // enforces the fresh evidence directory (a prior package
+        // is never overwritten — the typed refusal names it).
+        let label = options.scenario.map(|id| id.as_str()).unwrap_or("demo");
+        options.evidence = Some(engine_slice::soak_evidence::EvidenceConfig::new(
+            evidence_dir.clone(),
+            label,
+        ));
+    }
+    // The headless replay's tick budget defaults to the scenario
+    // horizon when --scenario is given without --ticks (an explicit
+    // --ticks caps the replay — the interrupted-run fixtures use
+    // exactly that).
+    if options.headless
+        && let Some(id) = options.scenario
+        && !ticks_given
+    {
+        options.headless_ticks = id.horizon();
+    }
+    Ok(DemoPersistArgs { options })
+}
+
+/// `--scene` — the P4 second scene's garage route (the design's §7):
+/// its own small flag set and the shared graphics parsers, with the
+/// corner-precedent strictness it already carried.
+fn parse_scene(args: &[String]) -> Result<SceneArgs, String> {
+    let mut wet = false;
+    let mut frames: Option<u64> = None;
+    let mut present = engine_renderer::PresentModePreference::Auto;
+    let mut validation = engine_renderer::ValidationPreference::Auto;
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--scene" => {
+                let scene = tokens.value("--scene").map_err(|_| {
+                    "--scene requires a value (the one authored scene is 'garage')".to_string()
+                })?;
+                if scene != "garage" {
+                    return Err(format!(
+                        "--scene {scene} is not supported (the one authored scene is \
+                         'garage')"
+                    ));
+                }
+            }
+            // The oiled floor's reflection (the scene's own ground
+            // roles — the receiver is the floor quad, the walls and
+            // crates reflect).
+            "--wet" => wet = true,
+            // The smoke's bounded exit (the free-look precedent:
+            // never a silent truncation of a measurement — this
+            // route is presentation-only, and the full sweep is 240
+            // frames).
+            "--frames" => {
+                frames = Some(parse_tick_count("--frames", tokens.value("--frames")?)?);
+            }
+            "--present" => {
+                present = parse_present(tokens.value("--present")?)?;
+            }
+            "--validation" => {
+                validation = parse_validation(tokens.value("--validation")?)?;
+            }
+            _ => return Err(format!("unrecognized scene option {token}")),
+        }
+    }
+    Ok(SceneArgs {
+        wet,
+        frames,
+        present,
+        validation,
+    })
+}
+
+/// `--corner` — the full lit city route: the strictest pre-E11
+/// parser (unknown options refused, values validated, relational
+/// rules enforced), preserved message-for-message and now sharing
+/// the typed parsers with every other mode.
+fn parse_corner(args: &[String]) -> Result<CornerArgs, String> {
+    let mut corner = CornerArgs {
+        night: false,
+        fps: 60,
+        present: engine_renderer::PresentModePreference::Auto,
+        validation: engine_renderer::ValidationPreference::Auto,
+        populated: false,
+        proxy_reference: false,
+        proxy_instanced: false,
+        shadows: false,
+        free_look: false,
+        free_look_frames: None,
+        sky: false,
+        day_night: None,
+        post: false,
+        wet: false,
+        behavior: false,
+        weather: None,
+        ripple_decimation: None,
+        audio: false,
+    };
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--corner" => {}
+            "--night" => corner.night = true,
+            "--populated" => corner.populated = true,
+            // The 6-E equivalence reference: submit the same
+            // population one draw per instance (the pre-6-E shape)
+            // — the before/after measurement mode.
+            "--proxy-reference" => corner.proxy_reference = true,
+            // The direct-instanced route (the 6-E production shape)
+            // — the indirect submission's A/B partner; the populated
+            // route defaults to the 6-E2 indirect submission.
+            "--proxy-instanced" => corner.proxy_instanced = true,
+            "--shadows" => corner.shadows = true,
+            // Era 1 package 3: the sky layer behind the scene (the
+            // atmosphere_at palette + the sun or moon disc; composes
+            // with every other corner flag — the eyeball form is
+            // `--corner --free-look --sky`).
+            "--sky" => corner.sky = true,
+            // Era 1 package 4: the day/night cycle — the period in
+            // seconds (the atmosphere advances with the demo clock;
+            // implies the sky layer).
+            "--day-night" => {
+                let value = tokens.value("--day-night")?;
+                corner.day_night = Some(parse_positive_seconds("--day-night", value)?);
+            }
+            // Era 1 package 1: the interactive eyeball camera
+            // (presentation only; the scripted measurement route is
+            // the default without it).
+            "--free-look" => corner.free_look = true,
+            // Era 1 package 6: the post chain (the HDR render-target
+            // chain + the bloom mips + the ACES tonemap; composes
+            // with every other corner flag).
+            "--post" => corner.post = true,
+            // Era 1 package 7: the wet-ground reflection (the
+            // mirrored scene + the Schlick-blended ground re-draw;
+            // composes with every other corner flag).
+            "--wet" => corner.wet = true,
+            // The rain layer (Era 2 package C — particles +
+            // weather): the only accepted value is 'rain'. Refuses
+            // without --populated.
+            "--weather" => {
+                corner.weather = Some(tokens.value("--weather")?.to_string());
+            }
+            // THE WALK-TIME DENSITY KNOB (the ripple-visibility
+            // diagnostic's ladder, live on the corner route): swaps
+            // ONLY the ripple admission rate (the decimation) — the
+            // shipped 320:1 policy and its exact pins stay the
+            // default; a value makes this route the DIAGNOSTIC arm
+            // (the exit summary's census shows the difference). The
+            // owner's future-walk decision tool for the density
+            // re-pin-vs-puddles question.
+            "--ripple-decimation" => {
+                let value = tokens.value("--ripple-decimation")?;
+                let decimation: u32 = value
+                    .parse()
+                    .map_err(|_| "--ripple-decimation requires a positive integer".to_string())?;
+                if decimation == 0 {
+                    return Err(
+                        "--ripple-decimation requires a positive integer (the policy's own \
+                         zero-decimation refusal)"
+                            .into(),
+                    );
+                }
+                corner.ripple_decimation = Some(decimation);
+            }
+            // The behavior spine (Era 2 package A part 5 — the
+            // composed gates): the commitment wakes drive the
+            // populated crowd. Refuses without --populated.
+            "--behavior" => corner.behavior = true,
+            // Era 2 package B part 3: the procedural audio — the
+            // walking crowd's footsteps through the trigger
+            // projection and the SDL3 device layer (the free-look
+            // near-field session). Refuses without --free-look and
+            // --populated.
+            "--audio" => corner.audio = true,
+            // The free-look smoke's bounded exit — auto-quit after N
+            // presented frames. Free-look ONLY: the scripted route
+            // has its own fixed 601-frame length, and truncating it
+            // would silently weaken the measurement greps (the
+            // upfront refusal, never a silent mode drop).
+            "--frames" => {
+                corner.free_look_frames =
+                    Some(parse_tick_count("--frames", tokens.value("--frames")?)?);
+            }
+            "--fps" => {
+                corner.fps = parse_fps(tokens.value("--fps")?)?;
+            }
+            "--present" => {
+                corner.present = parse_present(tokens.value("--present")?)?;
+            }
+            "--validation" => {
+                corner.validation = parse_validation(tokens.value("--validation")?)?;
+            }
+            _ => return Err(format!("unrecognized corner option {token}")),
+        }
+    }
+    if corner.free_look_frames.is_some() && !corner.free_look {
+        return Err(
+            "--frames requires --free-look (the scripted route has its own fixed \
+             601-frame length; truncating it would silently weaken the measurement)"
+                .into(),
+        );
+    }
+    if corner.behavior && !corner.populated {
+        return Err(
+            "--behavior requires --populated (the composed crowd drives the populated route's NPCs)"
+                .into(),
+        );
+    }
+    // --weather rain requires --populated.
+    if corner.weather.is_some() && !corner.populated {
+        return Err(
+            "--weather rain requires --populated (the rain kind rides the populated routes)".into(),
+        );
+    }
+    // --ripple-decimation rides the rain layer (the loud typed
+    // refusal — never a silently ignored flag).
+    if corner.ripple_decimation.is_some() && corner.weather.as_deref() != Some("rain") {
+        return Err(
+            "--ripple-decimation requires --weather rain (the knob varies the rain \
+             layer's ripple admission)"
+                .into(),
+        );
+    }
+    // --weather only accepts 'rain' (the loud typed refusal).
+    if let Some(weather_type) = &corner.weather
+        && weather_type != "rain"
+    {
+        return Err(format!(
+            "--weather {} is not supported (only 'rain' is accepted)",
+            weather_type
+        ));
+    }
+    // The audio mode's own gate (the --frames precedent: never a
+    // silent mode drop) — the footsteps ride the free-look session's
+    // listener and come from the walking crowd, so both flags are
+    // prerequisites.
+    if corner.audio && (!corner.free_look || !corner.populated) {
+        return Err(
+            "--audio requires --free-look and --populated (the walking crowd's \
+             footsteps drive the interactive near-field session; the scripted route \
+             keeps its fixed measurement shape)"
+                .into(),
+        );
+    }
+    Ok(corner)
+}
+
+/// `--render` — the Stage 2 Vulkan render demo's options (the old
+/// cascade silently skipped malformed or missing values, retaining
+/// the defaults; every flag is now validated, unknown options
+/// refused).
+fn parse_render(args: &[String]) -> Result<engine_slice::render_demo::RenderOptions, String> {
+    let mut options = engine_slice::render_demo::RenderOptions::default();
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--render" => {}
+            "--present" => {
+                options.present = parse_present(tokens.value("--present")?)?;
+            }
+            "--fps" => {
+                options.fps = parse_fps(tokens.value("--fps")?)?;
+            }
+            "--frames" => {
+                options.frames = Some(parse_tick_count("--frames", tokens.value("--frames")?)?);
+            }
+            "--no-overlay" => options.overlay = false,
+            "--simulate-resize" => options.resize_test = true,
+            "--regions" => options.regions = true,
+            "--replace-pipelines" => options.replace_pipelines = true,
+            "--sim-budget" => {
+                options.sim_budget = Some(parse_budget_count(
+                    "--sim-budget",
+                    tokens.value("--sim-budget")?,
+                )?);
+            }
+            "--sim-near-reserve" => {
+                options.sim_near_reserve = Some(parse_budget_count(
+                    "--sim-near-reserve",
+                    tokens.value("--sim-near-reserve")?,
+                )?);
+            }
+            "--validation" => {
+                options.validation = parse_validation(tokens.value("--validation")?)?;
+            }
+            _ => return Err(format!("unrecognized render option {token}")),
+        }
+    }
+    Ok(options)
+}
+
+/// The shared graphics-option set (`--player`, `--playable`,
+/// `--combat`, `--encounter`): one parser over the same validated
+/// flags, so a typo is refused identically in every graphical mode.
+struct GraphicsOptions {
+    fps: u32,
+    frames: Option<u64>,
+    overlay: bool,
+    present: engine_renderer::PresentModePreference,
+    validation: engine_renderer::ValidationPreference,
+}
+
+fn parse_graphics_options(mode: &str, args: &[String]) -> Result<GraphicsOptions, String> {
+    let mut graphics = GraphicsOptions {
+        fps: 60,
+        frames: None,
+        overlay: true,
+        present: engine_renderer::PresentModePreference::Auto,
+        validation: engine_renderer::ValidationPreference::Auto,
+    };
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        if token == mode {
+            // The mode keyword itself is the historical no-op
+            // wherever it appears.
+            continue;
+        }
+        match token {
+            "--present" => {
+                graphics.present = parse_present(tokens.value("--present")?)?;
+            }
+            "--fps" => {
+                graphics.fps = parse_fps(tokens.value("--fps")?)?;
+            }
+            "--frames" => {
+                graphics.frames = Some(parse_tick_count("--frames", tokens.value("--frames")?)?);
+            }
+            "--no-overlay" => graphics.overlay = false,
+            "--validation" => {
+                graphics.validation = parse_validation(tokens.value("--validation")?)?;
+            }
+            _ => return Err(format!("unrecognized {mode} option {token}")),
+        }
+    }
+    Ok(graphics)
+}
+
+/// `--player` — [cycle1-P3] the player movement/collision prototype
+/// demo (the render loop with the free-flight camera replaced by the
+/// fixed-step player).
+fn parse_player(args: &[String]) -> Result<engine_slice::player_demo::PlayerOptions, String> {
+    let graphics = parse_graphics_options("--player", args)?;
+    Ok(engine_slice::player_demo::PlayerOptions {
+        fps: graphics.fps,
+        present: graphics.present,
+        frames: graphics.frames,
+        overlay: graphics.overlay,
+        validation: graphics.validation,
+    })
+}
+
+/// `--playable` — [cycle2-P1] the playable-world interaction loop
+/// (the gatehouse): movement + camera + interactions + visible
+/// feedback, demonstrated together.
+fn parse_playable(args: &[String]) -> Result<engine_slice::playable_demo::PlayableOptions, String> {
+    let graphics = parse_graphics_options("--playable", args)?;
+    Ok(engine_slice::playable_demo::PlayableOptions {
+        fps: graphics.fps,
+        present: graphics.present,
+        frames: graphics.frames,
+        overlay: graphics.overlay,
+        validation: graphics.validation,
+    })
+}
+
+/// `--combat` — [cycle3-P6] the integrated playable combat encounter
+/// (the arena): movement + camera + fire + the adversary + visible
+/// feedback, demonstrated together.
+fn parse_combat(args: &[String]) -> Result<engine_slice::combat_demo::CombatOptions, String> {
+    let graphics = parse_graphics_options("--combat", args)?;
+    Ok(engine_slice::combat_demo::CombatOptions {
+        fps: graphics.fps,
+        present: graphics.present,
+        frames: graphics.frames,
+        overlay: graphics.overlay,
+        validation: graphics.validation,
+    })
+}
+
+/// `--encounter` — [cycle4-D] the integrated encounter (the
+/// crossfire courtyard): the lifecycle-gated multi-mechanism
+/// scenario, with the HUD scale multiplier (already strict pre-E11:
+/// NaN and out-of-bounds values are refused before a window opens).
+fn parse_encounter(args: &[String]) -> Result<EncounterArgs, String> {
+    let mut options = engine_slice::encounter_demo::EncounterOptions::default();
+    let mut hud_scale = 1.0;
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--encounter" => {}
+            "--present" => {
+                options.present = parse_present(tokens.value("--present")?)?;
+            }
+            "--fps" => {
+                options.fps = parse_fps(tokens.value("--fps")?)?;
+            }
+            "--frames" => {
+                options.frames = Some(parse_tick_count("--frames", tokens.value("--frames")?)?);
+            }
+            "--hud-scale" => {
+                let value = tokens.value("--hud-scale")?;
+                let scale = value
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|scale| (0.75..=4.0).contains(scale));
+                let Some(scale) = scale else {
+                    return Err("--hud-scale requires a number from 0.75 to 4".into());
+                };
+                hud_scale = scale;
+            }
+            "--no-overlay" => options.overlay = false,
+            "--validation" => {
+                options.validation = parse_validation(tokens.value("--validation")?)?;
+            }
+            _ => return Err(format!("unrecognized encounter option {token}")),
+        }
+    }
+    Ok(EncounterArgs { options, hud_scale })
+}
+
+/// `--player-headless` — [cycle1-P3] the deterministic headless
+/// player path (no GPU, no window — the `--sim` pattern). The old
+/// parser silently kept the default script on an unknown name
+/// (`--script spin` ran script=jump).
+fn parse_player_headless(args: &[String]) -> Result<Command, String> {
+    let mut ticks: u64 = 240;
+    let mut script = engine_slice::player_demo::HeadlessScript::WalkJump;
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--player-headless" => {}
+            "--ticks" => {
+                ticks = parse_tick_count("--ticks", tokens.value("--ticks")?)?;
+            }
+            "--script" => {
+                let value = tokens.value("--script")?;
+                let Some(parsed) = engine_slice::player_demo::HeadlessScript::parse(value) else {
+                    return Err(format!(
+                        "--script requires settle, walk, jump or tour (got \"{value}\")"
+                    ));
+                };
+                script = parsed;
+            }
+            _ => return Err(format!("unrecognized player-headless option {token}")),
+        }
+    }
+    Ok(Command::PlayerHeadless { ticks, script })
+}
+
+/// `--window` — the Stage 1 SDL3 shell mode (`--dummy` selects the
+/// headless smoke: 180 frames, ~3 s at the 60 fps target).
+fn parse_window(args: &[String]) -> Result<Command, String> {
+    let mut dummy = false;
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--window" => {}
+            "--dummy" => dummy = true,
+            _ => return Err(format!("unrecognized window option {token}")),
+        }
+    }
+    Ok(Command::Window { dummy })
+}
+
+/// `--soak` — the Stage 1 SDL loop soak. The old parser silently
+/// unwrapped a malformed duration to the 60-second default (and a
+/// missing one); the duration is now validated, with the documented
+/// 1..=3600 clamp kept.
+fn parse_soak(args: &[String]) -> Result<Command, String> {
+    let mut seconds: Option<u64> = None;
+    let mut real = false;
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--soak" => {
+                let value = tokens.value("--soak")?;
+                let duration = value.parse::<u64>().map_err(|_| {
+                    format!("--soak requires a duration in seconds (got \"{value}\")")
+                })?;
+                seconds = Some(duration);
+            }
+            "--real" => real = true,
+            _ => return Err(format!("unrecognized soak option {token}")),
+        }
+    }
+    let seconds = seconds.unwrap_or(60).clamp(1, 3600);
+    Ok(Command::Soak { seconds, real })
+}
+
+/// `--benchmark-perf-sweep` — [cycle4-E] the capability-E
+/// performance sweep: one named cell per process (the cell list and
+/// the reproducibility rules live in
+/// cycle4/deliverables/E-workload-design.md; the sweep's own output
+/// prints the resolved cell). No longer position-1-only: the mode
+/// keyword is honored anywhere, and a missing cell name is refused
+/// during parsing instead of running the empty-cell lookup.
+fn parse_perf_sweep(args: &[String]) -> Result<Command, String> {
+    let mut cell: Option<String> = None;
+    let mut tokens = Tokens::new(args);
+    while let Some(token) = tokens.next_token() {
+        match token {
+            "--benchmark-perf-sweep" => {
+                cell = Some(tokens.value("--benchmark-perf-sweep")?.to_string());
+            }
+            _ => return Err(format!("unrecognized benchmark-perf-sweep option {token}")),
+        }
+    }
+    Ok(Command::PerfSweep {
+        cell: cell.unwrap_or_default(),
+    })
+}
+
+/// The cadence label for the `--sim` resolved-settings line.
+fn cadence_label(hz: u32) -> String {
+    if hz == 0 {
+        "irregular".into()
+    } else {
+        format!("{hz} Hz")
+    }
+}
+
+/// The presence label for the `--sim` resolved-settings line.
+fn presence_label(presence: &Option<PresenceScenario>) -> &str {
+    match presence {
+        None => "none",
+        Some(PresenceScenario::Stationary { .. }) => "stationary",
+        Some(PresenceScenario::Walk { .. }) => "walk",
+        Some(PresenceScenario::Tour { .. }) => "tour",
     }
 }
 
@@ -149,1323 +1296,481 @@ Benchmarks
 Run without a mode for the interactive stdin prompt.";
 
 fn main() {
-    // C3-F5B: the namespaced integrated-soak flags are valid ONLY
-    // within `--demo-persist` — outside it they reject every top-level
-    // mode with a visible nonzero error instead of falling through to
-    // another command path (the Stage 1 `--soak` legacy command and
-    // all other accepted modes are unchanged; this guard precedes the
-    // whole dispatch cascade).
-    const INTEGRATED_SOAK_FLAGS: [&str; 5] = [
-        "--soak-wall-seconds",
-        "--scenario",
-        "--scenario-seed",
-        "--evidence-dir",
-        "--stabilization-deadline-secs",
-    ];
-    let args: Vec<String> = std::env::args().collect();
-    if args
-        .iter()
-        .skip(1)
-        .any(|arg| arg == "--help" || arg == "-h")
-    {
-        println!("{HELP}");
-        return;
-    }
-    let uses_soak_flags = INTEGRATED_SOAK_FLAGS
-        .iter()
-        .any(|flag| args.iter().any(|arg| arg == flag));
-    if uses_soak_flags && !args.iter().any(|arg| arg == "--demo-persist") {
-        eprintln!(
-            "error: the integrated-soak flags ({}) require --demo-persist \
-             (the integrated persistence demo)",
-            INTEGRATED_SOAK_FLAGS.join(" ")
-        );
-        std::process::exit(1);
-    }
-    if std::env::args().any(|arg| arg == "--fingerprint-selftest") {
-        let (engine, state) = run_selftest();
-        println!("engine={engine}");
-        println!("state={state}");
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--save-selftest") {
-        // Stage 5 Batch 1: canonical save bytes of a fixed scenario —
-        // length + FNV-1a digest, deterministic across processes and
-        // platforms (CI double-runs this and pins both values).
-        let (len, digest) = engine_slice::save_demo::run_save_selftest();
-        println!("save-len={len}");
-        println!("save-fnv={digest}");
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--benchmark-persistence") {
-        // Stage 5 Batch 5: the persistence performance benchmark (the
-        // GO's fourth item) — pod results, NOT physical-rig evidence.
-        engine_slice::benchmark::run();
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--benchmark-instrumentation") {
-        // S6-C1: the instrumentation-overhead benchmark — the same
-        // deterministic headless workload with evidence collection
-        // disabled and enabled, plus the produce-path cost (pod
-        // results, observational; never CI thresholds).
-        engine_slice::benchmark::run_instrumentation_overhead();
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--benchmark-entity-scale") {
-        // The quality audit's F-06/F-08 runway: the CPU/LOD stress
-        // benchmark — the real spine over a parameterized entity
-        // count (1k → 5k → 20k) under three region-LOD views, with
-        // the double-run determinism proof (pod results,
-        // observational; never CI thresholds).
-        engine_slice::benchmark::run_entity_scale_benchmark();
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--benchmark-locomotion") {
-        // Era 2 package A part 3: the §8.5 locomotion measurement —
-        // the near-lane batch step's p99 per-tick cost at the
-        // corner's 24-walker scale and the 1,000-walker pathological
-        // all-present case (hit, miss, and no-query collision
-        // variants), with the double-run determinism proof (pod
-        // results, observational; never CI thresholds).
-        engine_slice::benchmark::run_locomotion_scale();
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--benchmark-behavior") {
-        // Era 2 package A part 6: the §8.5 measurement surface — the
-        // behavior-workload sustained matrix (§8.4 item 7), witness
-        // enumeration cost, activation latency with schedule catch-up
-        // (E-09), skip-cost curves (E-08), and memory-per-NPC by tier
-        // (pod results, observational; never CI thresholds).
-        engine_slice::behavior_measurement::run_behavior_measurements();
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--benchmark-ripple-visibility") {
-        // The sign-off review's pre-puddle diagnostic: the matched
-        // density A/B (the shipped 320:1 admission vs 160:1 vs 80:1,
-        // the same camera/seed/warm start) — the opportunity census
-        // that decides between a policy re-pin and the authored
-        // puddle package (pod-observational; never a CI threshold).
-        engine_slice::ripple_visibility::run_ripple_visibility_diagnostic();
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--benchmark-sustained-load") {
-        // [cycle1-P2] The F-08/F-12 sustained-load harness: the
-        // measured composition table first, then the run matrix over
-        // the six workload classes (pod reference evidence,
-        // observational; never CI thresholds; the deterministic CI
-        // regressions live in tests/sustained_load.rs).
-        engine_slice::sustained_load::run_sustained_load_benchmark();
-        return;
-    }
-
-    if let Some(arg) = std::env::args()
-        .nth(1)
-        .filter(|arg| arg == "--benchmark-perf-sweep")
-    {
-        // [cycle4-E] The capability-E performance sweep: one named cell
-        // per process (`--benchmark-perf-sweep <cell>`; the cell list
-        // and the reproducibility rules live in
-        // cycle4/deliverables/E-workload-design.md). Wall-clock cells
-        // are meaningful in --release; the logical counters are
-        // profile-independent (pod evidence, observational; the
-        // deterministic CI regressions live in the module's tests).
-        let _ = arg;
-        let cell = std::env::args().nth(2).unwrap_or_default();
-        if !engine_slice::perf_sweep::run_named(&cell) {
-            eprintln!("unknown perf-sweep cell '{cell}'");
-            std::process::exit(2);
-        }
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--sustained-load-full-matrix") {
-        // [cycle1-P2] The full reference matrix (pod evidence,
-        // double-run per cell, mechanical N/A skip rules) plus the
-        // reduced-budget and compacted-representation variants.
-        engine_slice::sustained_load::run_reference_matrix();
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--sustained-load-capacity-envelope") {
-        // [cycle2-P2] The Phase-1 capacity-envelope sweep: spine
-        // isolation plus the budget sweep over the real chains
-        // (reserve = 30% of budget; pod evidence, double-run per
-        // cell; never CI thresholds; release is the binding CPU
-        // profile).
-        engine_slice::sustained_load::run_capacity_envelope();
-        return;
-    }
-
-    if std::env::args().any(|arg| arg == "--benchmark-render") {
-        // The 2026-11-12 quality audit's F-02/F-05 render-path CPU
-        // benchmark — the per-frame derived-render costs in isolation
-        // (pod CPU evidence only, never real-GPU or CI-threshold
-        // claims; the owner's rig is the authoritative GPU benchmark).
-        engine_slice::render_benchmark::run();
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--sim") {
-        // Stage 3 headless simulation (deterministic; no GPU, no window).
-        let mut npc_config = engine_slice::npc::NpcConfig::default();
-        let mut sim_config = engine_slice::sim::SimConfig::default();
-        let mut ticks: u64 = 600;
-        let mut cadence_hz: u32 = 60;
-        let mut presence: Option<PresenceScenario> = None;
-        let mut index = 1;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--seed" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(seed) = value.parse::<u64>()
-                    {
-                        npc_config.seed = seed;
-                        index += 1;
-                    }
-                }
-                "--ticks" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(count) = value.parse::<u64>()
-                    {
-                        ticks = count.clamp(1, 1_000_000);
-                        index += 1;
-                    }
-                }
-                "--budget" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(budget) = value.parse::<u32>()
-                    {
-                        sim_config.budget = budget.clamp(1, 100_000);
-                        index += 1;
-                    }
-                }
-                "--near-reserve" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(reserve) = value.parse::<u32>()
-                    {
-                        sim_config.near_reserve = Some(reserve);
-                        index += 1;
-                    }
-                }
-                "--rate" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(rate) = value.parse::<u32>()
-                    {
-                        sim_config.tick_rate_hz = rate.clamp(1, 1000);
-                        index += 1;
-                    }
-                }
-                "--cadence" => {
-                    if let Some(value) = args.get(index + 1) {
-                        if value == "irregular" {
-                            cadence_hz = 0;
-                            index += 1;
-                        } else if let Ok(hz) = value.parse::<u32>() {
-                            cadence_hz = hz.clamp(1, 1000);
-                            index += 1;
-                        }
-                    }
-                }
-                "--presence" => {
-                    // Stage 4 region scenarios (deterministic scripted
-                    // presence over the default region ring layout).
-                    if let Some(value) = args.get(index + 1) {
-                        match value.as_str() {
-                            "stationary" => {
-                                presence = Some(PresenceScenario::Stationary {
-                                    position: (100.0, 0.0),
-                                });
-                                index += 1;
-                            }
-                            "walk" => {
-                                presence = Some(PresenceScenario::Walk {
-                                    from: (100.0, 0.0),
-                                    to: (-100.0, 0.0),
-                                    ticks: 300,
-                                });
-                                index += 1;
-                            }
-                            "tour" => {
-                                presence = Some(PresenceScenario::Tour {
-                                    ticks_per_region: 75,
-                                });
-                                index += 1;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            }
-            index += 1;
-        }
-        if let Err(message) = engine_slice::sim_demo::run_sim_demo(
-            npc_config, sim_config, ticks, cadence_hz, presence,
-        ) {
+    // E11: argv is collected ONCE and parsed ONCE into the typed
+    // command; every mode's values and relational rules are
+    // validated before any store, window, or workload below.
+    let argv: Vec<String> = std::env::args().collect();
+    let command = match parse_command(&argv) {
+        Ok(command) => command,
+        Err(message) => {
             eprintln!("error: {message}");
             std::process::exit(1);
         }
-        return;
-    }
-
-    if let Some(position) = args.iter().position(|arg| arg == "--demo-persist") {
-        // Slice 0 integration demonstration: ONE authoritative,
-        // persistently-orchestrated campaign behind the render loop
-        // (founded-and-anchored or recovered; the Space action; the
-        // truthful persistence overlay; the graceful durable close).
-        let Some(dir) = args.get(position + 1) else {
-            eprintln!(
-                "usage: --demo-persist <campaign-dir> [--headless --ticks <n> \
-                 [--action-at <tick>]] [--fps <1-1000>|uncapped] [--frames <n>] \
-                 [--validation auto|on|off] [--present auto|fifo|mailbox|immediate] \
-                 [--no-overlay] [--scenario stage6-v1|stage6-v1-short \
-                 [--scenario-seed <n>] [--evidence-dir <dir>]] \
-                 [--soak-wall-seconds <n> --scenario <id> --evidence-dir <dir> \
-                 [--stabilization-deadline-secs <n>]]"
+    };
+    match command {
+        Command::Help => {
+            println!("{HELP}");
+        }
+        Command::Stdin => {
+            println!(
+                "Sektor7 original engine — interactive slice (stdin CLI; \
+                 --render for the Stage 2 Vulkan demo; \
+                 --demo-persist <dir> for the Slice 0 integration demonstration; \
+                 --window / --window --dummy for the Stage 1 shell; \
+                 --soak <secs> for the loop soak; --fingerprint-selftest for determinism)"
             );
-            std::process::exit(1);
-        };
-        let mut options = engine_slice::persist_demo::DemoOptions {
-            campaign_dir: PathBuf::from(dir),
-            fps: 60,
-            present: engine_renderer::PresentModePreference::Auto,
-            frames: None,
-            overlay: true,
-            validation: engine_renderer::ValidationPreference::Auto,
-            headless: false,
-            headless_ticks: 600,
-            action_at: None,
-            poison_at_tick: None,
-            abort_at_tick: None,
-            park_publication_at_tick: None,
-            evidence: None,
-            evidence_fail_writes: false,
-            scenario: None,
-            scenario_seed: None,
-            soak_wall_seconds: None,
-            stabilization_deadline_secs: None,
-        };
-        let mut ticks_given = false;
-        let mut index = position + 2;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--headless" => options.headless = true,
-                "--ticks" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(ticks) = value.parse::<u64>()
-                    {
-                        options.headless_ticks = ticks.clamp(1, 1_000_000);
-                        ticks_given = true;
-                        index += 1;
-                    }
-                }
-                "--action-at" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(tick) = value.parse::<u64>()
-                    {
-                        options.action_at = Some(tick);
-                        index += 1;
-                    }
-                }
-                // Test-only (the S6-C4 deterministic interruption
-                // seam — see DemoOptions::abort_at_tick): the
-                // controlled hard exit at a completed tick boundary,
-                // reserved code 9.
-                "--abort-after-tick" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(tick) = value.parse::<u64>()
-                    {
-                        options.abort_at_tick = Some(tick);
-                        index += 1;
-                    }
-                }
-                "--park-publication-at-tick" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(tick) = value.parse::<u64>()
-                    {
-                        options.park_publication_at_tick = Some(tick);
-                        index += 1;
-                    }
-                }
-                "--fps" => {
-                    if let Some(value) = args.get(index + 1) {
-                        match parse_fps(value) {
-                            Ok(Some(fps)) => {
-                                options.fps = fps;
-                                index += 1;
-                            }
-                            Ok(None) => {}
-                            Err(message) => {
-                                eprintln!("error: {message}");
-                                std::process::exit(1);
+            println!("Type 'help' for commands; 'quit' or Ctrl-D exits cleanly.");
+
+            let mut session = Session::new();
+            let stdin = io::stdin();
+            let mut stdout = io::stdout();
+            let mut line = String::new();
+            loop {
+                print!("> ");
+                let _ = stdout.flush();
+                line.clear();
+                match stdin.read_line(&mut line) {
+                    Ok(0) => break, // EOF: clean shutdown
+                    Ok(_) => match session.execute_line(&line) {
+                        Ok(Outcome::Running(text)) => {
+                            if !text.is_empty() {
+                                let _ = writeln!(stdout, "{text}");
                             }
                         }
+                        Ok(Outcome::Quit) => break,
+                        Err(message) => {
+                            let _ = writeln!(stdout, "error: {message}");
+                        }
+                    },
+                    Err(error) => {
+                        let _ = writeln!(stdout, "input error: {error}");
+                        break;
                     }
                 }
-                "--frames" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(frames) = value.parse::<u64>()
-                    {
-                        options.frames = Some(frames.clamp(1, 1_000_000));
-                        index += 1;
-                    }
-                }
-                "--no-overlay" => options.overlay = false,
-                "--validation" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(preference) =
-                            engine_renderer::ValidationPreference::parse(value)
-                    {
-                        options.validation = preference;
-                        index += 1;
-                    }
-                }
-                "--present" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(mode) = engine_renderer::PresentModePreference::parse(value)
-                    {
-                        options.present = mode;
-                        index += 1;
-                    }
-                }
-                _ => {}
             }
-            index += 1;
+            let _ = writeln!(stdout, "clean shutdown");
         }
-        // S6-C3: the namespaced integrated-soak flags — STRICT
-        // parsing (visible errors with a nonzero exit; never silent
-        // defaults, never silent clamps), then the relational rules
-        // against the mode context. All existing non-soak behavior is
-        // unchanged (the legacy lenient flags above stay exactly as
-        // they were).
-        let soak = match engine_slice::soak_scenario::SoakOptions::parse(&args) {
-            Ok(soak) => soak,
-            Err(message) => {
+        Command::FingerprintSelftest => {
+            let (engine, state) = run_selftest();
+            println!("engine={engine}");
+            println!("state={state}");
+        }
+        Command::SaveSelftest => {
+            // Stage 5 Batch 1: canonical save bytes of a fixed
+            // scenario — length + FNV-1a digest, deterministic
+            // across processes and platforms (CI double-runs this
+            // and pins both values).
+            let (len, digest) = engine_slice::save_demo::run_save_selftest();
+            println!("save-len={len}");
+            println!("save-fnv={digest}");
+        }
+        Command::Benchmark(Benchmark::Persistence) => {
+            // Stage 5 Batch 5: the persistence performance benchmark
+            // (the GO's fourth item) — pod results, NOT
+            // physical-rig evidence.
+            engine_slice::benchmark::run();
+        }
+        Command::Benchmark(Benchmark::Instrumentation) => {
+            // S6-C1: the instrumentation-overhead benchmark — the
+            // same deterministic headless workload with evidence
+            // collection disabled and enabled, plus the
+            // produce-path cost (pod results, observational; never
+            // CI thresholds).
+            engine_slice::benchmark::run_instrumentation_overhead();
+        }
+        Command::Benchmark(Benchmark::EntityScale) => {
+            // The quality audit's F-06/F-08 runway: the CPU/LOD
+            // stress benchmark — the real spine over a parameterized
+            // entity count (1k → 5k → 20k) under three region-LOD
+            // views, with the double-run determinism proof (pod
+            // results, observational; never CI thresholds).
+            engine_slice::benchmark::run_entity_scale_benchmark();
+        }
+        Command::Benchmark(Benchmark::Locomotion) => {
+            // Era 2 package A part 3: the §8.5 locomotion
+            // measurement — the near-lane batch step's p99 per-tick
+            // cost at the corner's 24-walker scale and the
+            // 1,000-walker pathological all-present case (hit, miss,
+            // and no-query collision variants), with the double-run
+            // determinism proof (pod results, observational; never
+            // CI thresholds).
+            engine_slice::benchmark::run_locomotion_scale();
+        }
+        Command::Benchmark(Benchmark::Behavior) => {
+            // Era 2 package A part 6: the §8.5 measurement surface —
+            // the behavior-workload sustained matrix (§8.4 item 7),
+            // witness enumeration cost, activation latency with
+            // schedule catch-up (E-09), skip-cost curves (E-08), and
+            // memory-per-NPC by tier (pod results, observational;
+            // never CI thresholds).
+            engine_slice::behavior_measurement::run_behavior_measurements();
+        }
+        Command::Benchmark(Benchmark::RippleVisibility) => {
+            // The sign-off review's pre-puddle diagnostic: the
+            // matched density A/B (the shipped 320:1 admission vs
+            // 160:1 vs 80:1, the same camera/seed/warm start) — the
+            // opportunity census that decides between a policy
+            // re-pin and the authored puddle package
+            // (pod-observational; never a CI threshold).
+            engine_slice::ripple_visibility::run_ripple_visibility_diagnostic();
+        }
+        Command::Benchmark(Benchmark::SustainedLoad) => {
+            // [cycle1-P2] The F-08/F-12 sustained-load harness: the
+            // measured composition table first, then the run matrix
+            // over the six workload classes (pod reference evidence,
+            // observational; never CI thresholds; the deterministic
+            // CI regressions live in tests/sustained_load.rs).
+            engine_slice::sustained_load::run_sustained_load_benchmark();
+        }
+        Command::Benchmark(Benchmark::FullMatrix) => {
+            // [cycle1-P2] The full reference matrix (pod evidence,
+            // double-run per cell, mechanical N/A skip rules) plus
+            // the reduced-budget and compacted-representation
+            // variants.
+            engine_slice::sustained_load::run_reference_matrix();
+        }
+        Command::Benchmark(Benchmark::CapacityEnvelope) => {
+            // [cycle2-P2] The Phase-1 capacity-envelope sweep: spine
+            // isolation plus the budget sweep over the real chains
+            // (reserve = 30% of budget; pod evidence, double-run per
+            // cell; never CI thresholds; release is the binding CPU
+            // profile).
+            engine_slice::sustained_load::run_capacity_envelope();
+        }
+        Command::Benchmark(Benchmark::Render) => {
+            // The 2026-11-12 quality audit's F-02/F-05 render-path
+            // CPU benchmark — the per-frame derived-render costs in
+            // isolation (pod CPU evidence only, never real-GPU or
+            // CI-threshold claims; the owner's rig is the
+            // authoritative GPU benchmark).
+            engine_slice::render_benchmark::run();
+        }
+        Command::Benchmark(Benchmark::Encounter) => {
+            if let Err(error) = engine_slice::encounter_benchmark::run() {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
+        Command::PerfSweep { cell } => {
+            // [cycle4-E] The capability-E performance sweep: one
+            // named cell per process. Wall-clock cells are
+            // meaningful in --release; the logical counters are
+            // profile-independent (pod evidence, observational; the
+            // deterministic CI regressions live in the module's
+            // tests). The unknown-cell refusal keeps its historical
+            // exit code 2.
+            if !engine_slice::perf_sweep::run_named(&cell) {
+                eprintln!("unknown perf-sweep cell '{cell}'");
+                std::process::exit(2);
+            }
+        }
+        Command::Sim(sim) => {
+            // Stage 3 headless simulation (deterministic; no GPU, no
+            // window). E11: the resolved workload prints before the
+            // report — the target ticks, cadence, and presence the
+            // parser selected (the report's own config line carries
+            // the driver-resolved rate/budget/reserve/seed).
+            println!(
+                "sim: ticks={} cadence={} presence={}",
+                sim.ticks,
+                cadence_label(sim.cadence_hz),
+                presence_label(&sim.presence)
+            );
+            if let Err(message) = engine_slice::sim_demo::run_sim_demo(
+                sim.npc_config,
+                sim.sim_config,
+                sim.ticks,
+                sim.cadence_hz,
+                sim.presence,
+            ) {
                 eprintln!("error: {message}");
                 std::process::exit(1);
             }
-        };
-        if let Err(message) = soak.validate(
-            options.headless,
-            options.frames,
-            options.action_at,
-            ticks_given,
-        ) {
-            eprintln!("error: {message}");
-            std::process::exit(1);
         }
-        options.scenario = soak.scenario;
-        options.scenario_seed = soak.scenario_seed;
-        options.soak_wall_seconds = soak.wall_seconds;
-        options.stabilization_deadline_secs = soak.stabilization_deadline_secs;
-        if let Some(evidence_dir) = &soak.evidence_dir {
-            // The collector's exclusive-create destination rule
-            // enforces the fresh evidence directory (a prior package
-            // is never overwritten — the typed refusal names it).
-            let label = options.scenario.map(|id| id.as_str()).unwrap_or("demo");
-            options.evidence = Some(engine_slice::soak_evidence::EvidenceConfig::new(
-                evidence_dir.clone(),
-                label,
-            ));
-        }
-        // The headless replay's tick budget defaults to the scenario
-        // horizon when --scenario is given without --ticks (an
-        // explicit --ticks caps the replay — the interrupted-run
-        // fixtures use exactly that).
-        if options.headless
-            && let Some(id) = options.scenario
-            && !ticks_given
-        {
-            options.headless_ticks = id.horizon();
-        }
-        if options.headless {
-            match engine_slice::persist_demo::run_persist_demo_headless(options) {
-                Ok(report) => {
-                    report.print();
-                    if report.application_failure.is_some()
-                        || report.close.failure.is_some()
-                        || report.evidence_failed()
-                        || report.scenario_failed()
-                    {
-                        std::process::exit(1);
-                    }
-                }
-                Err(message) => {
-                    eprintln!("error: {message}");
-                    std::process::exit(1);
-                }
-            }
-        } else if let Err(message) = engine_slice::persist_demo::run_persist_demo(options) {
-            eprintln!("error: {message}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    // THE P4 SECOND SCENE'S CLI ROUTE (the design's §7, open
-    // question 1's shape — one more early-return arm in the
-    // current cascade style; P6's cli.rs split absorbs it): the
-    // garage route with its own small flag set (--wet, --frames)
-    // and the shared graphics options.
-    if args.iter().any(|arg| arg == "--scene") {
-        let run = || -> Result<(), String> {
-            let mut garage = false;
-            let mut wet = false;
-            let mut frames: Option<u64> = None;
-            let mut present = engine_renderer::PresentModePreference::Auto;
-            let mut validation = engine_renderer::ValidationPreference::Auto;
-            let mut options = args.iter().skip(1);
-            while let Some(arg) = options.next() {
-                match arg.as_str() {
-                    "--scene" => {
-                        let scene = options.next().ok_or(
-                            "--scene requires a value (the one authored scene is 'garage')",
-                        )?;
-                        if scene != "garage" {
-                            return Err(format!(
-                                "--scene {scene} is not supported (the one authored scene is \
-                                 'garage')"
-                            ));
-                        }
-                        garage = true;
-                    }
-                    // The oiled floor's reflection (the scene's own
-                    // ground roles — the receiver is the floor quad,
-                    // the walls and crates reflect).
-                    "--wet" => wet = true,
-                    // The smoke's bounded exit (the free-look
-                    // precedent: never a silent truncation of a
-                    // measurement — this route is presentation-only,
-                    // and the full sweep is 240 frames).
-                    "--frames" => {
-                        frames = Some(
-                            options
-                                .next()
-                                .ok_or("--frames requires a value")?
-                                .parse::<u64>()
-                                .map_err(|_| "--frames requires an integer count")?
-                                .clamp(1, 1_000_000),
-                        );
-                    }
-                    "--present" => {
-                        present = options
-                            .next()
-                            .and_then(|v| engine_renderer::PresentModePreference::parse(v))
-                            .ok_or("--present requires auto, fifo, mailbox or immediate")?;
-                    }
-                    "--validation" => {
-                        validation = options
-                            .next()
-                            .and_then(|v| engine_renderer::ValidationPreference::parse(v))
-                            .ok_or("--validation requires auto, on or off")?;
-                    }
-                    _ => return Err(format!("unrecognized scene option {arg}")),
-                }
-            }
-            if !garage {
-                return Err("--scene requires a value (the one authored scene is 'garage')".into());
-            }
-            engine_slice::garage_demo::run(frames, wet, present, validation)
-        };
-        if let Err(e) = run() {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--corner") {
-        let run = || -> Result<(), String> {
-            let mut night = false;
-            let mut populated = false;
-            let mut proxy_reference = false;
-            let mut proxy_instanced = false;
-            let mut shadows = false;
-            let mut sky = false;
-            let mut day_night: Option<f32> = None;
-            let mut free_look = false;
-            let mut free_look_frames: Option<u64> = None;
-            let mut post = false;
-            let mut wet = false;
-            let mut behavior = false;
-            let mut weather: Option<String> = None;
-            let mut ripple_decimation: Option<u32> = None;
-            let mut audio = false;
-            let mut fps = 60;
-            let mut present = engine_renderer::PresentModePreference::Auto;
-            let mut validation = engine_renderer::ValidationPreference::Auto;
-            let mut options = args.iter().skip(1);
-            while let Some(arg) = options.next() {
-                match arg.as_str() {
-                    "--corner" => {}
-                    "--night" => night = true,
-                    "--populated" => populated = true,
-                    // The 6-E equivalence reference: submit the same
-                    // population one draw per instance (the pre-6-E
-                    // shape) — the before/after measurement mode.
-                    "--proxy-reference" => proxy_reference = true,
-                    // The direct-instanced route (the 6-E production
-                    // shape) — the indirect submission's A/B partner;
-                    // the populated route defaults to the 6-E2
-                    // indirect submission.
-                    "--proxy-instanced" => proxy_instanced = true,
-                    "--shadows" => shadows = true,
-                    // Era 1 package 3: the sky layer behind the
-                    // scene (the atmosphere_at palette + the sun or
-                    // moon disc; composes with every other corner
-                    // flag — the eyeball form is --corner
-                    // --free-look --sky).
-                    "--sky" => sky = true,
-                    // Era 1 package 4: the day/night cycle — the
-                    // period in seconds (the atmosphere advances
-                    // with the demo clock; implies the sky layer).
-                    "--day-night" => {
-                        let period = options
-                            .next()
-                            .ok_or("--day-night requires a period in seconds")?
-                            .parse::<f32>()
-                            .map_err(|_| "--day-night requires a numeric period")?;
-                        // Typed refusal, never a silent clamp: the
-                        // period must be a positive finite number.
-                        if !period.is_finite() || period <= 0.0 {
-                            return Err(
-                                "--day-night requires a positive finite period in seconds".into()
-                            );
-                        }
-                        day_night = Some(period);
-                    }
-                    // Era 1 package 1: the interactive eyeball
-                    // camera (presentation only; the scripted
-                    // measurement route is the default without it).
-                    "--free-look" => free_look = true,
-                    // Era 1 package 6: the post chain (the HDR
-                    // render-target chain + the bloom mips + the
-                    // ACES tonemap; composes with every other
-                    // corner flag).
-                    "--post" => post = true,
-                    // Era 1 package 7: the wet-ground reflection
-                    // (the mirrored scene + the Schlick-blended
-                    // ground re-draw; composes with every other
-                    // corner flag).
-                    "--wet" => wet = true,
-                    // The rain layer (Era 2 package C — particles +
-                    // weather): the only accepted value is 'rain'.
-                    // Refuses without --populated.
-                    "--weather" => {
-                        weather = Some(options.next().ok_or("--weather requires a value")?.clone());
-                    }
-                    // THE WALK-TIME DENSITY KNOB (the ripple-visibility
-                    // diagnostic's ladder, live on the corner route):
-                    // swaps ONLY the ripple admission rate (the
-                    // decimation) — the shipped 320:1 policy and its
-                    // exact pins stay the default; a value makes this
-                    // route the DIAGNOSTIC arm (the exit summary's
-                    // census shows the difference). The owner's
-                    // future-walk decision tool for the density
-                    // re-pin-vs-puddles question.
-                    "--ripple-decimation" => {
-                        let value = options
-                            .next()
-                            .ok_or("--ripple-decimation requires a value")?;
-                        let decimation: u32 = value
-                            .parse()
-                            .map_err(|_| "--ripple-decimation requires a positive integer")?;
-                        if decimation == 0 {
-                            return Err("--ripple-decimation requires a positive integer (the \
-                                 policy's own zero-decimation refusal)"
-                                .into());
-                        }
-                        ripple_decimation = Some(decimation);
-                    }
-                    // The behavior spine (Era 2 package A part 5 — the
-                    // composed gates): the commitment wakes drive the
-                    // populated crowd. Refuses without --populated.
-                    "--behavior" => behavior = true,
-                    // Era 2 package B part 3: the procedural audio —
-                    // the walking crowd's footsteps through the
-                    // trigger projection and the SDL3 device layer
-                    // (the free-look near-field session). Refuses
-                    // without --free-look and --populated.
-                    "--audio" => audio = true,
-                    // The free-look smoke's bounded exit — auto-quit
-                    // after N presented frames. Free-look ONLY: the
-                    // scripted route has its own fixed 601-frame
-                    // length, and truncating it would silently
-                    // weaken the measurement greps (the upfront
-                    // refusal, never a silent mode drop).
-                    "--frames" => {
-                        free_look_frames = Some(
-                            options
-                                .next()
-                                .ok_or("--frames requires a value")?
-                                .parse::<u64>()
-                                .map_err(|_| "--frames requires an integer count")?
-                                .clamp(1, 1_000_000),
-                        );
-                    }
-                    "--fps" => {
-                        fps = parse_fps(options.next().ok_or("--fps requires a value")?)?
-                            .ok_or("--fps requires 1-1000 or uncapped")?;
-                    }
-                    "--present" => {
-                        present = options
-                            .next()
-                            .and_then(|v| engine_renderer::PresentModePreference::parse(v))
-                            .ok_or("--present requires auto, fifo, mailbox or immediate")?;
-                    }
-                    "--validation" => {
-                        validation = options
-                            .next()
-                            .and_then(|v| engine_renderer::ValidationPreference::parse(v))
-                            .ok_or("--validation requires auto, on or off")?;
-                    }
-                    _ => return Err(format!("unrecognized corner option {arg}")),
-                }
-            }
-            if free_look_frames.is_some() && !free_look {
-                return Err(
-                    "--frames requires --free-look (the scripted route has its own fixed \
-                     601-frame length; truncating it would silently weaken the measurement)"
-                        .into(),
-                );
-            }
-            if behavior && !populated {
-                return Err(
-                    "--behavior requires --populated (the composed crowd drives the populated route's NPCs)"
-                        .into(),
-                );
-            }
-            // --weather rain requires --populated.
-            if weather.is_some() && !populated {
-                return Err("--weather rain requires --populated (the rain kind rides the populated routes)".into());
-            }
-            // --ripple-decimation rides the rain layer (the loud
-            // typed refusal — never a silently ignored flag).
-            if ripple_decimation.is_some() && weather.as_ref() != Some(&"rain".to_string()) {
-                return Err(
-                    "--ripple-decimation requires --weather rain (the knob varies the \
-                     rain layer's ripple admission)"
-                        .into(),
-                );
-            }
-            // --weather only accepts 'rain' (the loud typed refusal).
-            if let Some(ref weather_type) = weather
-                && weather_type != "rain"
-            {
-                return Err(format!(
-                    "--weather {} is not supported (only 'rain' is accepted)",
-                    weather_type
-                ));
-            }
-            // The audio mode's own gate (the --frames precedent: never
-            // a silent mode drop) — the footsteps ride the free-look
-            // session's listener and come from the walking crowd, so
-            // both flags are prerequisites.
-            if audio && (!free_look || !populated) {
-                return Err(
-                    "--audio requires --free-look and --populated (the walking crowd's \
-                     footsteps drive the interactive near-field session; the scripted \
-                     route keeps its fixed measurement shape)"
-                        .into(),
-                );
-            }
-            engine_slice::corner_demo::run(
-                night,
-                fps,
-                present,
-                validation,
-                populated,
-                proxy_reference,
-                proxy_instanced,
-                shadows,
-                free_look.then_some(engine_slice::corner_demo::FreeLookOptions {
-                    frames: free_look_frames,
-                }),
-                sky,
-                day_night,
-                post,
-                wet,
-                behavior,
-                weather,
-                ripple_decimation,
-                audio,
-            )
-        };
-        if let Err(e) = run() {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--render") {
-        let mut options = engine_slice::render_demo::RenderOptions::default();
-        let mut index = 1;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--present" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(mode) = engine_renderer::PresentModePreference::parse(value)
-                    {
-                        options.present = mode;
-                        index += 1;
-                    }
-                }
-                "--fps" => {
-                    if let Some(value) = args.get(index + 1) {
-                        match parse_fps(value) {
-                            Ok(Some(fps)) => {
-                                options.fps = fps;
-                                index += 1;
-                            }
-                            Ok(None) => {}
-                            Err(message) => {
-                                eprintln!("error: {message}");
-                                std::process::exit(1);
-                            }
-                        }
-                    }
-                }
-                "--frames" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(frames) = value.parse::<u64>()
-                    {
-                        options.frames = Some(frames.clamp(1, 1_000_000));
-                        index += 1;
-                    }
-                }
-                "--no-overlay" => options.overlay = false,
-                "--simulate-resize" => options.resize_test = true,
-                "--regions" => options.regions = true,
-                "--replace-pipelines" => options.replace_pipelines = true,
-                "--sim-budget" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(budget) = value.parse::<u32>()
-                    {
-                        options.sim_budget = Some(budget.clamp(1, 100_000));
-                        index += 1;
-                    }
-                }
-                "--sim-near-reserve" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(reserve) = value.parse::<u32>()
-                    {
-                        options.sim_near_reserve = Some(reserve.clamp(1, 100_000));
-                        index += 1;
-                    }
-                }
-                "--validation" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(preference) =
-                            engine_renderer::ValidationPreference::parse(value)
-                    {
-                        options.validation = preference;
-                        index += 1;
-                    }
-                }
-                _ => {}
-            }
-            index += 1;
-        }
-        if let Err(message) = engine_slice::render_demo::run_render_demo(options) {
-            eprintln!("error: {message}");
-            if message.contains("Vulkan loader") {
-                eprintln!(
-                    "(no Vulkan runtime installed? headless smoke uses \
-                     SDL_VIDEODRIVER=offscreen plus a software ICD)"
-                );
-            }
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--player") {
-        // [cycle1-P3] the player movement/collision prototype demo —
-        // the render loop with the free-flight camera replaced by the
-        // fixed-step player (delimited wiring; the integrator
-        // reconciles CLI registration).
-        let mut options = engine_slice::player_demo::PlayerOptions::default();
-        let mut index = 1;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--present" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(mode) = engine_renderer::PresentModePreference::parse(value)
-                    {
-                        options.present = mode;
-                        index += 1;
-                    }
-                }
-                "--fps" => {
-                    if let Some(value) = args.get(index + 1) {
-                        match parse_fps(value) {
-                            Ok(Some(fps)) => {
-                                options.fps = fps;
-                                index += 1;
-                            }
-                            Ok(None) => {}
-                            Err(message) => {
-                                eprintln!("error: {message}");
-                                std::process::exit(1);
-                            }
-                        }
-                    }
-                }
-                "--frames" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(frames) = value.parse::<u64>()
-                    {
-                        options.frames = Some(frames.clamp(1, 1_000_000));
-                        index += 1;
-                    }
-                }
-                "--no-overlay" => options.overlay = false,
-                "--validation" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(preference) =
-                            engine_renderer::ValidationPreference::parse(value)
-                    {
-                        options.validation = preference;
-                        index += 1;
-                    }
-                }
-                _ => {}
-            }
-            index += 1;
-        }
-        if let Err(message) = engine_slice::player_demo::run_player_demo(options) {
-            eprintln!("error: {message}");
-            if message.contains("Vulkan loader") {
-                eprintln!(
-                    "(no Vulkan runtime installed? headless smoke uses \
-                     SDL_VIDEODRIVER=offscreen plus a software ICD)"
-                );
-            }
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--player-headless") {
-        // [cycle1-P3] the deterministic headless player path (no GPU,
-        // no window — the --sim pattern).
-        let mut ticks: u64 = 240;
-        let mut script = engine_slice::player_demo::HeadlessScript::WalkJump;
-        let mut index = 1;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--ticks" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(count) = value.parse::<u64>()
-                    {
-                        ticks = count.clamp(1, 1_000_000);
-                        index += 1;
-                    }
-                }
-                "--script" => {
-                    if let Some(value) = args.get(index + 1) {
-                        if let Some(parsed) =
-                            engine_slice::player_demo::HeadlessScript::parse(value)
+        Command::DemoPersist(demo) => {
+            // Slice 0 integration demonstration: ONE authoritative,
+            // persistently-orchestrated campaign behind the render
+            // loop (founded-and-anchored or recovered; the Space
+            // action; the truthful persistence overlay; the graceful
+            // durable close). E11: the resolved campaign settings
+            // print before any store or window work.
+            let options = demo.options;
+            println!(
+                "demo-persist: dir={} headless={} ticks={} action-at={} fps={} frames={} \
+                 present={:?} validation={:?} overlay={} scenario={} \
+                 soak-wall-seconds={}",
+                options.campaign_dir.display(),
+                options.headless,
+                options.headless_ticks,
+                match options.action_at {
+                    Some(tick) => tick.to_string(),
+                    None => "none".into(),
+                },
+                if options.fps == 0 {
+                    "uncapped".into()
+                } else {
+                    options.fps.to_string()
+                },
+                match options.frames {
+                    Some(frames) => frames.to_string(),
+                    None => "none".into(),
+                },
+                options.present,
+                options.validation,
+                options.overlay,
+                options.scenario.map(|id| id.as_str()).unwrap_or("none"),
+                match options.soak_wall_seconds {
+                    Some(seconds) => seconds.to_string(),
+                    None => "none".into(),
+                },
+            );
+            if options.headless {
+                match engine_slice::persist_demo::run_persist_demo_headless(options) {
+                    Ok(report) => {
+                        report.print();
+                        if report.application_failure.is_some()
+                            || report.close.failure.is_some()
+                            || report.evidence_failed()
+                            || report.scenario_failed()
                         {
-                            script = parsed;
-                        }
-                        index += 1;
-                    }
-                }
-                _ => {}
-            }
-            index += 1;
-        }
-        println!(
-            "{}",
-            engine_slice::player_demo::run_player_headless(ticks, script)
-        );
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--playable") {
-        // [cycle2-P1] The playable-world interaction loop (the
-        // gatehouse): movement + camera + interactions + visible
-        // feedback, demonstrated together (delimited wiring; the
-        // integrator reconciles).
-        let mut options = engine_slice::playable_demo::PlayableOptions::default();
-        let mut index = 1;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--present" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(mode) = engine_renderer::PresentModePreference::parse(value)
-                    {
-                        options.present = mode;
-                        index += 1;
-                    }
-                }
-                "--fps" => {
-                    if let Some(value) = args.get(index + 1) {
-                        match parse_fps(value) {
-                            Ok(Some(fps)) => {
-                                options.fps = fps;
-                                index += 1;
-                            }
-                            Ok(None) => {}
-                            Err(message) => {
-                                eprintln!("error: {message}");
-                                std::process::exit(1);
-                            }
+                            std::process::exit(1);
                         }
                     }
-                }
-                "--frames" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(frames) = value.parse::<u64>()
-                    {
-                        options.frames = Some(frames.clamp(1, 1_000_000));
-                        index += 1;
-                    }
-                }
-                "--no-overlay" => options.overlay = false,
-                "--validation" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(preference) =
-                            engine_renderer::ValidationPreference::parse(value)
-                    {
-                        options.validation = preference;
-                        index += 1;
-                    }
-                }
-                _ => {}
-            }
-            index += 1;
-        }
-        if let Err(message) = engine_slice::playable_demo::run_playable_demo(options) {
-            eprintln!("error: {message}");
-            if message.contains("Vulkan loader") {
-                eprintln!(
-                    "(no Vulkan runtime installed? headless smoke uses \
-                     SDL_VIDEODRIVER=offscreen plus a software ICD)"
-                );
-            }
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--playable-headless") {
-        // [cycle2-P1] The deterministic headless scenario: the full
-        // gatehouse loop with the event log, camera samples, and the
-        // trace fingerprint (no GPU, no window).
-        println!("{}", engine_slice::playable_demo::run_playable_headless());
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--benchmark-encounter") {
-        if let Err(error) = engine_slice::encounter_benchmark::run() {
-            eprintln!("error: {error}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--encounter") {
-        // [cycle4-D] The integrated encounter (the crossfire
-        // courtyard): the Cycle-4 capability-D demonstration — the
-        // lifecycle-gated multi-mechanism scenario (delimited
-        // wiring; the weapons/population/geometry stages land with
-        // their interface contracts).
-        let mut options = engine_slice::encounter_demo::EncounterOptions::default();
-        let mut hud_scale = 1.0;
-        let mut index = 1;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--present" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(mode) = engine_renderer::PresentModePreference::parse(value)
-                    {
-                        options.present = mode;
-                        index += 1;
-                    }
-                }
-                "--fps" => {
-                    if let Some(value) = args.get(index + 1) {
-                        match parse_fps(value) {
-                            Ok(Some(fps)) => {
-                                options.fps = fps;
-                                index += 1;
-                            }
-                            Ok(None) => {}
-                            Err(message) => {
-                                eprintln!("error: {message}");
-                                std::process::exit(1);
-                            }
-                        }
-                    }
-                }
-                "--frames" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(frames) = value.parse::<u64>()
-                    {
-                        options.frames = Some(frames.clamp(1, 1_000_000));
-                        index += 1;
-                    }
-                }
-                "--hud-scale" => {
-                    let scale = args
-                        .get(index + 1)
-                        .and_then(|value| value.parse::<f32>().ok())
-                        .filter(|value| (0.75..=4.0).contains(value));
-                    let Some(scale) = scale else {
-                        eprintln!("error: --hud-scale requires a number from 0.75 to 4");
+                    Err(message) => {
+                        eprintln!("error: {message}");
                         std::process::exit(1);
-                    };
-                    hud_scale = scale;
-                    index += 1;
-                }
-                "--no-overlay" => options.overlay = false,
-                "--validation" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(preference) =
-                            engine_renderer::ValidationPreference::parse(value)
-                    {
-                        options.validation = preference;
-                        index += 1;
                     }
                 }
-                _ => {}
+            } else if let Err(message) = engine_slice::persist_demo::run_persist_demo(options) {
+                eprintln!("error: {message}");
+                std::process::exit(1);
             }
-            index += 1;
         }
-        if let Err(message) =
-            engine_slice::encounter_demo::run_encounter_demo_with_hud_scale(options, hud_scale)
-        {
-            eprintln!("error: {message}");
-            if message.contains("Vulkan loader") {
-                eprintln!(
-                    "(no Vulkan runtime installed? headless smoke uses \
-                     SDL_VIDEODRIVER=offscreen plus a software ICD)"
-                );
+        Command::Scene(scene) => {
+            // THE P4 SECOND SCENE'S CLI ROUTE (the design's §7, open
+            // question 1's shape): the garage route with its own
+            // small flag set (--wet, --frames) and the shared
+            // graphics options.
+            if let Err(e) = engine_slice::garage_demo::run(
+                scene.frames,
+                scene.wet,
+                scene.present,
+                scene.validation,
+            ) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
             }
-            std::process::exit(1);
         }
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--encounter-headless") {
-        // [cycle4-D] The deterministic WINNABLE encounter scenario:
-        // the event log, the healths, the terminal record, and the
-        // trace fingerprints (no GPU, no window) — labels per the
-        // ratified EVENT-TIMESTAMPS contract.
-        println!(
-            "{}",
-            engine_slice::encounter_demo::run_encounter_winnable_headless()
-        );
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--encounter-failure-headless") {
-        // [cycle4-D] The reproducible FAILURE scenario (the player
-        // who does not fight back loses).
-        println!(
-            "{}",
-            engine_slice::encounter_demo::run_encounter_failure_headless()
-        );
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--encounter-wave-headless") {
-        // [cycle4-D] The deterministic WAVE winnable scenario: the
-        // 4-adversary 2-wave composition, both weapons (NEW pins —
-        // the single-adversary traces are guards).
-        println!(
-            "{}",
-            engine_slice::encounter_demo::run_encounter_wave_winnable_headless()
-        );
-        return;
-    }
-
-    if args
-        .iter()
-        .any(|arg| arg == "--encounter-wave-failure-headless")
-    {
-        // [cycle4-D] The WAVE failure scenario (the multi-adversary
-        // pressure defeats the standing player).
-        println!(
-            "{}",
-            engine_slice::encounter_demo::run_encounter_wave_failure_headless()
-        );
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--combat") {
-        // [cycle3-P6] The integrated playable combat encounter (the
-        // arena): movement + camera + fire + the adversary + visible
-        // feedback, demonstrated together (delimited wiring; the
-        // integrator reconciles).
-        let mut options = engine_slice::combat_demo::CombatOptions::default();
-        let mut index = 1;
-        while index < args.len() {
-            match args[index].as_str() {
-                "--present" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(mode) = engine_renderer::PresentModePreference::parse(value)
-                    {
-                        options.present = mode;
-                        index += 1;
-                    }
-                }
-                "--fps" => {
-                    if let Some(value) = args.get(index + 1) {
-                        match parse_fps(value) {
-                            Ok(Some(fps)) => {
-                                options.fps = fps;
-                                index += 1;
-                            }
-                            Ok(None) => {}
-                            Err(message) => {
-                                eprintln!("error: {message}");
-                                std::process::exit(1);
-                            }
-                        }
-                    }
-                }
-                "--frames" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Ok(frames) = value.parse::<u64>()
-                    {
-                        options.frames = Some(frames.clamp(1, 1_000_000));
-                        index += 1;
-                    }
-                }
-                "--no-overlay" => options.overlay = false,
-                "--validation" => {
-                    if let Some(value) = args.get(index + 1)
-                        && let Some(preference) =
-                            engine_renderer::ValidationPreference::parse(value)
-                    {
-                        options.validation = preference;
-                        index += 1;
-                    }
-                }
-                _ => {}
+        Command::Corner(corner) => {
+            if let Err(e) = engine_slice::corner_demo::run(
+                corner.night,
+                corner.fps,
+                corner.present,
+                corner.validation,
+                corner.populated,
+                corner.proxy_reference,
+                corner.proxy_instanced,
+                corner.shadows,
+                corner
+                    .free_look
+                    .then_some(engine_slice::corner_demo::FreeLookOptions {
+                        frames: corner.free_look_frames,
+                    }),
+                corner.sky,
+                corner.day_night,
+                corner.post,
+                corner.wet,
+                corner.behavior,
+                corner.weather,
+                corner.ripple_decimation,
+                corner.audio,
+            ) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
             }
-            index += 1;
         }
-        if let Err(message) = engine_slice::combat_demo::run_combat_demo(options) {
-            eprintln!("error: {message}");
-            if message.contains("Vulkan loader") {
-                eprintln!(
-                    "(no Vulkan runtime installed? headless smoke uses \
-                     SDL_VIDEODRIVER=offscreen plus a software ICD)"
-                );
-            }
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--combat-headless") {
-        // [cycle3-P6] The deterministic WINNABLE encounter scenario:
-        // the event log, both healths, the outcome, and the trace
-        // fingerprint (no GPU, no window).
-        println!("{}", engine_slice::combat_demo::run_combat_headless());
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--combat-failure-headless") {
-        // [cycle3-P6] The reproducible FAILURE scenario (the player
-        // who does not fight back loses).
-        println!(
-            "{}",
-            engine_slice::combat_demo::run_combat_failure_headless()
-        );
-        return;
-    }
-
-    if args.iter().any(|arg| arg == "--window") {
-        let dummy = args.iter().any(|arg| arg == "--dummy");
-        // Headless smoke: 180 frames (~3 s at the 60 fps target).
-        let frame_limit = if dummy { Some(180) } else { None };
-        if let Err(message) = window_demo::run_window_demo(dummy, frame_limit) {
-            eprintln!("error: {message}");
-            if !dummy {
-                eprintln!(
-                    "(no graphical session available? \
-                     use `--window --dummy` for the headless smoke)"
-                );
-            }
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    if let Some(position) = args.iter().position(|arg| arg == "--soak") {
-        let seconds: u64 = args
-            .get(position + 1)
-            .and_then(|text| text.parse().ok())
-            .unwrap_or(60)
-            .clamp(1, 3600);
-        let real = args.iter().any(|arg| arg == "--real");
-        if let Err(message) = window_demo::run_soak(seconds, real) {
-            eprintln!("error: {message}");
-            std::process::exit(1);
-        }
-        return;
-    }
-
-    println!(
-        "Sektor7 original engine — interactive slice (stdin CLI; \
-         --render for the Stage 2 Vulkan demo; \
-         --demo-persist <dir> for the Slice 0 integration demonstration; \
-         --window / --window --dummy for the Stage 1 shell; \
-         --soak <secs> for the loop soak; --fingerprint-selftest for determinism)"
-    );
-    println!("Type 'help' for commands; 'quit' or Ctrl-D exits cleanly.");
-
-    let mut session = Session::new();
-    let stdin = io::stdin();
-    let mut stdout = io::stdout();
-    let mut line = String::new();
-    loop {
-        print!("> ");
-        let _ = stdout.flush();
-        line.clear();
-        match stdin.read_line(&mut line) {
-            Ok(0) => break, // EOF: clean shutdown
-            Ok(_) => match session.execute_line(&line) {
-                Ok(Outcome::Running(text)) => {
-                    if !text.is_empty() {
-                        let _ = writeln!(stdout, "{text}");
-                    }
+        Command::Render(options) => {
+            if let Err(message) = engine_slice::render_demo::run_render_demo(options) {
+                eprintln!("error: {message}");
+                if message.contains("Vulkan loader") {
+                    eprintln!(
+                        "(no Vulkan runtime installed? headless smoke uses \
+                         SDL_VIDEODRIVER=offscreen plus a software ICD)"
+                    );
                 }
-                Ok(Outcome::Quit) => break,
-                Err(message) => {
-                    let _ = writeln!(stdout, "error: {message}");
+                std::process::exit(1);
+            }
+        }
+        Command::Player(options) => {
+            if let Err(message) = engine_slice::player_demo::run_player_demo(options) {
+                eprintln!("error: {message}");
+                if message.contains("Vulkan loader") {
+                    eprintln!(
+                        "(no Vulkan runtime installed? headless smoke uses \
+                         SDL_VIDEODRIVER=offscreen plus a software ICD)"
+                    );
                 }
-            },
-            Err(error) => {
-                let _ = writeln!(stdout, "input error: {error}");
-                break;
+                std::process::exit(1);
+            }
+        }
+        Command::PlayerHeadless { ticks, script } => {
+            // [cycle1-P3] the deterministic headless player path (no
+            // GPU, no window — the --sim pattern). The run's own
+            // summary line prints the resolved script and ticks.
+            println!(
+                "{}",
+                engine_slice::player_demo::run_player_headless(ticks, script)
+            );
+        }
+        Command::Playable(options) => {
+            if let Err(message) = engine_slice::playable_demo::run_playable_demo(options) {
+                eprintln!("error: {message}");
+                if message.contains("Vulkan loader") {
+                    eprintln!(
+                        "(no Vulkan runtime installed? headless smoke uses \
+                         SDL_VIDEODRIVER=offscreen plus a software ICD)"
+                    );
+                }
+                std::process::exit(1);
+            }
+        }
+        Command::PlayableHeadless => {
+            // [cycle2-P1] The deterministic headless scenario: the
+            // full gatehouse loop with the event log, camera
+            // samples, and the trace fingerprint (no GPU, no
+            // window).
+            println!("{}", engine_slice::playable_demo::run_playable_headless());
+        }
+        Command::Encounter(encounter) => {
+            // [cycle4-D] The integrated encounter (the crossfire
+            // courtyard): the Cycle-4 capability-D demonstration —
+            // the lifecycle-gated multi-mechanism scenario.
+            if let Err(message) = engine_slice::encounter_demo::run_encounter_demo_with_hud_scale(
+                encounter.options,
+                encounter.hud_scale,
+            ) {
+                eprintln!("error: {message}");
+                if message.contains("Vulkan loader") {
+                    eprintln!(
+                        "(no Vulkan runtime installed? headless smoke uses \
+                         SDL_VIDEODRIVER=offscreen plus a software ICD)"
+                    );
+                }
+                std::process::exit(1);
+            }
+        }
+        Command::EncounterHeadless => {
+            // [cycle4-D] The deterministic WINNABLE encounter
+            // scenario: the event log, the healths, the terminal
+            // record, and the trace fingerprints (no GPU, no window)
+            // — labels per the ratified EVENT-TIMESTAMPS contract.
+            println!(
+                "{}",
+                engine_slice::encounter_demo::run_encounter_winnable_headless()
+            );
+        }
+        Command::EncounterFailureHeadless => {
+            // [cycle4-D] The reproducible FAILURE scenario (the
+            // player who does not fight back loses).
+            println!(
+                "{}",
+                engine_slice::encounter_demo::run_encounter_failure_headless()
+            );
+        }
+        Command::EncounterWaveHeadless => {
+            // [cycle4-D] The deterministic WAVE winnable scenario:
+            // the 4-adversary 2-wave composition, both weapons (NEW
+            // pins — the single-adversary traces are guards).
+            println!(
+                "{}",
+                engine_slice::encounter_demo::run_encounter_wave_winnable_headless()
+            );
+        }
+        Command::EncounterWaveFailureHeadless => {
+            // [cycle4-D] The WAVE failure scenario (the
+            // multi-adversary pressure defeats the standing player).
+            println!(
+                "{}",
+                engine_slice::encounter_demo::run_encounter_wave_failure_headless()
+            );
+        }
+        Command::Combat(options) => {
+            // [cycle3-P6] The integrated playable combat encounter
+            // (the arena): movement + camera + fire + the adversary
+            // + visible feedback, demonstrated together.
+            if let Err(message) = engine_slice::combat_demo::run_combat_demo(options) {
+                eprintln!("error: {message}");
+                if message.contains("Vulkan loader") {
+                    eprintln!(
+                        "(no Vulkan runtime installed? headless smoke uses \
+                         SDL_VIDEODRIVER=offscreen plus a software ICD)"
+                    );
+                }
+                std::process::exit(1);
+            }
+        }
+        Command::CombatHeadless => {
+            // [cycle3-P6] The deterministic WINNABLE encounter
+            // scenario: the event log, both healths, the outcome,
+            // and the trace fingerprint (no GPU, no window).
+            println!("{}", engine_slice::combat_demo::run_combat_headless());
+        }
+        Command::CombatFailureHeadless => {
+            // [cycle3-P6] The reproducible FAILURE scenario (the
+            // player who does not fight back loses).
+            println!(
+                "{}",
+                engine_slice::combat_demo::run_combat_failure_headless()
+            );
+        }
+        Command::Window { dummy } => {
+            // Headless smoke: 180 frames (~3 s at the 60 fps target).
+            let frame_limit = if dummy { Some(180) } else { None };
+            if let Err(message) = window_demo::run_window_demo(dummy, frame_limit) {
+                eprintln!("error: {message}");
+                if !dummy {
+                    eprintln!(
+                        "(no graphical session available? \
+                         use `--window --dummy` for the headless smoke)"
+                    );
+                }
+                std::process::exit(1);
+            }
+        }
+        Command::Soak { seconds, real } => {
+            if let Err(message) = window_demo::run_soak(seconds, real) {
+                eprintln!("error: {message}");
+                std::process::exit(1);
             }
         }
     }
-    let _ = writeln!(stdout, "clean shutdown");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_fps;
+    use super::{Command, parse_command, parse_fps};
+
+    fn argv(list: &[&str]) -> Vec<String> {
+        let mut full = vec![String::from("engine-slice")];
+        full.extend(list.iter().map(|token| token.to_string()));
+        full
+    }
+
+    fn parse(list: &[&str]) -> Result<Command, String> {
+        parse_command(&argv(list))
+    }
+
+    /// The refusal message for a list that must not parse.
+    fn refusal(list: &[&str]) -> String {
+        match parse(list) {
+            Ok(_) => panic!("{list:?} must be refused"),
+            Err(message) => message,
+        }
+    }
 
     #[test]
     fn fps_uncapped_selects_zero_pacing() {
-        assert_eq!(parse_fps("uncapped"), Ok(Some(0)));
+        assert_eq!(parse_fps("uncapped"), Ok(0));
     }
 
     #[test]
@@ -1487,20 +1792,24 @@ mod tests {
 
     #[test]
     fn fps_numeric_targets_clamp_from_above_only() {
-        assert_eq!(parse_fps("1"), Ok(Some(1)));
-        assert_eq!(parse_fps("60"), Ok(Some(60)));
-        assert_eq!(parse_fps("1000"), Ok(Some(1000)));
-        assert_eq!(parse_fps("2400"), Ok(Some(1000)));
+        assert_eq!(parse_fps("1"), Ok(1));
+        assert_eq!(parse_fps("60"), Ok(60));
+        assert_eq!(parse_fps("1000"), Ok(1000));
+        assert_eq!(parse_fps("2400"), Ok(1000));
     }
 
     #[test]
-    fn fps_non_numeric_values_stay_lenient() {
-        // The pre-existing lenient contract: unparseable values are
-        // not frame-rate targets and are ignored by the caller (the
-        // F-09 correction adds no strictness beyond the 0 refusal).
-        assert_eq!(parse_fps("banana"), Ok(None));
-        assert_eq!(parse_fps("-1"), Ok(None));
-        assert_eq!(parse_fps("sixty"), Ok(None));
+    fn fps_non_numeric_values_are_refused() {
+        // E11 (ADAPTED from fps_non_numeric_values_stay_lenient —
+        // flagged for orchestrator verification): the pre-E11
+        // lenient contract returned Ok(None) — the caller silently
+        // kept the 60 default — which let a typo pace a supposedly
+        // uncapped measurement. The typed CLI refuses non-numeric
+        // values in every mode with corner's pre-E11 message.
+        for text in ["banana", "-1", "sixty"] {
+            let refusal = parse_fps(text).expect_err("non-numeric values must be refused");
+            assert_eq!(refusal, "--fps requires 1-1000 or uncapped");
+        }
     }
 
     #[test]
@@ -1540,5 +1849,284 @@ mod tests {
             options.validation,
             engine_renderer::ValidationPreference::Auto
         );
+    }
+
+    #[test]
+    fn mode_selection_help_guards_and_the_stdin_fallback() {
+        // Help wins from any position, over every guard and mode
+        // (the historical precedence).
+        assert!(matches!(parse(&["--sim", "--help"]), Ok(Command::Help)));
+        assert!(matches!(parse(&["-h"]), Ok(Command::Help)));
+        assert!(matches!(
+            parse(&["--scenario", "stage6-v1", "--help"]),
+            Ok(Command::Help)
+        ));
+        // No mode selected: the interactive stdin prompt; positional
+        // junk keeps falling through to it, but a flag-shaped token
+        // (a probable mode typo) is refused.
+        assert!(matches!(parse(&[]), Ok(Command::Stdin)));
+        assert!(matches!(parse(&["extra"]), Ok(Command::Stdin)));
+        let refusal = refusal(&["--rendr"]);
+        assert!(
+            refusal.contains("unrecognized argument --rendr"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn ambiguous_mode_selection_is_refused() {
+        // The cascade silently resolved these by precedence order
+        // (--sim outranked --render; the selftest outranked --sim);
+        // the typed CLI refuses the ambiguity instead.
+        for list in [
+            &["--sim", "--render"][..],
+            &["--fingerprint-selftest", "--save-selftest"][..],
+            &["--sim", "--benchmark-perf-sweep", "floor-4"][..],
+        ] {
+            let refusal = refusal(list);
+            assert!(refusal.contains("ambiguous mode selection"), "{refusal}");
+        }
+        // A repeated keyword is the historical no-op, not ambiguity.
+        assert!(matches!(
+            parse(&["--sim", "--sim", "--ticks", "5"]),
+            Ok(Command::Sim(_))
+        ));
+    }
+
+    #[test]
+    fn integrated_soak_flags_still_require_demo_persist() {
+        // The C3-F5B guard fires before mode dispatch — a soak flag
+        // without --demo-persist is refused even when a mode like
+        // --sim is present.
+        let refusal = refusal(&["--sim", "--scenario", "stage6-v1"]);
+        assert!(refusal.contains("require --demo-persist"), "{refusal}");
+    }
+
+    #[test]
+    fn sim_options_defaults_clamps_and_refusals() {
+        // The documented defaults (600 ticks, 60 Hz cadence, no
+        // presence, the lib configs untouched).
+        match parse(&["--sim"]) {
+            Ok(Command::Sim(sim)) => {
+                assert_eq!(sim.ticks, 600);
+                assert_eq!(sim.cadence_hz, 60);
+                assert!(sim.presence.is_none());
+                assert_eq!(
+                    sim.npc_config.seed,
+                    engine_slice::npc::NpcConfig::default().seed
+                );
+                assert_eq!(
+                    sim.sim_config.budget,
+                    engine_slice::sim::SimConfig::default().budget
+                );
+            }
+            _ => panic!("--sim must parse"),
+        }
+        // The pinned house clamps stay clamps (never refusals).
+        match parse(&["--sim", "--ticks", "0"]) {
+            Ok(Command::Sim(sim)) => assert_eq!(sim.ticks, 1),
+            _ => panic!("--sim --ticks 0 must parse"),
+        }
+        match parse(&["--sim", "--ticks", "2000000", "--rate", "2000"]) {
+            Ok(Command::Sim(sim)) => {
+                assert_eq!(sim.ticks, 1_000_000);
+                assert_eq!(sim.sim_config.tick_rate_hz, 1000);
+            }
+            _ => panic!("the clamped values must parse"),
+        }
+        match parse(&["--sim", "--cadence", "irregular", "--presence", "tour"]) {
+            Ok(Command::Sim(sim)) => {
+                assert_eq!(sim.cadence_hz, 0);
+                assert!(sim.presence.is_some());
+            }
+            _ => panic!("irregular cadence and tour presence must parse"),
+        }
+        // Malformed values are refused, never silently defaulted
+        // (the audit's defect: --ticks invalid ran 600 ticks, exit 0).
+        for list in [
+            &["--sim", "--ticks", "invalid"][..],
+            &["--sim", "--seed", "not-a-number"][..],
+            &["--sim", "--cadence", "sometimes"][..],
+            &["--sim", "--presence", "wander"][..],
+            &["--sim", "--tick", "5"][..],
+            &["--sim", "--ticks"][..],
+        ] {
+            assert!(parse(list).is_err(), "{list:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn demo_persist_directory_and_soak_contract() {
+        // The campaign directory is required and must not be a flag.
+        let missing = refusal(&["--demo-persist"]);
+        assert!(missing.contains("--demo-persist requires a campaign directory"));
+        assert!(parse(&["--demo-persist", "--headless"]).is_err());
+        // The scenario horizon defaults the headless replay budget
+        // when --ticks is absent; an explicit --ticks caps it.
+        match parse(&[
+            "--demo-persist",
+            "d",
+            "--headless",
+            "--scenario",
+            "stage6-v1-short",
+        ]) {
+            Ok(Command::DemoPersist(demo)) => {
+                let horizon = demo
+                    .options
+                    .scenario
+                    .expect("the scenario parses")
+                    .horizon();
+                assert_eq!(demo.options.headless_ticks, horizon);
+            }
+            _ => panic!("the scenario headless form must parse"),
+        }
+        match parse(&[
+            "--demo-persist",
+            "d",
+            "--headless",
+            "--scenario",
+            "stage6-v1-short",
+            "--ticks",
+            "7",
+        ]) {
+            Ok(Command::DemoPersist(demo)) => assert_eq!(demo.options.headless_ticks, 7),
+            _ => panic!("the explicit tick cap must parse"),
+        }
+        // Malformed values are refused before any store exists.
+        for list in [
+            &["--demo-persist", "d", "--headless", "--ticks", "abc"][..],
+            &["--demo-persist", "d", "--headless", "--action-at", "soon"][..],
+            &["--demo-persist", "d", "--fps", "banana"][..],
+            &["--demo-persist", "d", "--bogus"][..],
+        ] {
+            assert!(parse(list).is_err(), "{list:?} must be refused");
+        }
+        // The integrated graphical soak (the CI smoke shape) parses:
+        // the soak flags are skipped here and resolved by the soak
+        // scenario's own strict parser, with the evidence config
+        // built and the relational rules green.
+        match parse(&[
+            "--demo-persist",
+            "d",
+            "--soak-wall-seconds",
+            "40",
+            "--scenario",
+            "stage6-v1-short",
+            "--evidence-dir",
+            "evidence",
+            "--validation",
+            "on",
+        ]) {
+            Ok(Command::DemoPersist(demo)) => {
+                assert_eq!(demo.options.soak_wall_seconds, Some(40));
+                assert!(!demo.options.headless);
+                assert!(demo.options.evidence.is_some());
+                assert_eq!(
+                    demo.options.validation,
+                    engine_renderer::ValidationPreference::On
+                );
+            }
+            _ => panic!("the graphical soak form must parse"),
+        }
+    }
+
+    #[test]
+    fn corner_relational_and_unknown_option_rules_preserved() {
+        // Corner's pre-E11 strictness, message for message (the
+        // relational rules fire before the weather value check).
+        let lists: [&[&str]; 6] = [
+            &["--corner", "--frames", "70"],
+            &["--corner", "--behavior"],
+            &["--corner", "--weather", "rain"],
+            &["--corner", "--populated", "--ripple-decimation", "8"],
+            &["--corner", "--populated", "--weather", "sunshine"],
+            &["--corner", "--bogus"],
+        ];
+        for list in lists {
+            let refusal = refusal(list);
+            assert!(!refusal.is_empty(), "{list:?}");
+        }
+        // The valid composed route parses.
+        assert!(matches!(
+            parse(&[
+                "--corner",
+                "--populated",
+                "--weather",
+                "rain",
+                "--ripple-decimation",
+                "160",
+                "--fps",
+                "uncapped",
+                "--validation",
+                "on"
+            ]),
+            Ok(Command::Corner(_))
+        ));
+    }
+
+    #[test]
+    fn shared_graphics_parsers_validate_every_mode() {
+        // One parser, the same refusals in every graphical mode (the
+        // old cascade silently kept the defaults here).
+        for mode in [
+            "--render",
+            "--player",
+            "--playable",
+            "--encounter",
+            "--combat",
+        ] {
+            for list in [
+                &[mode, "--present", "bogus"][..],
+                &[mode, "--validation", "sometimes"][..],
+                &[mode, "--fps", "banana"][..],
+                &[mode, "--fps"][..],
+                &[mode, "--bogus"][..],
+            ] {
+                assert!(parse(list).is_err(), "{list:?} must be refused");
+            }
+        }
+        // The encounter HUD scale keeps its pre-E11 bounds refusal.
+        assert!(parse(&["--encounter", "--hud-scale", "0.5"]).is_err());
+        assert!(matches!(
+            parse(&["--encounter", "--hud-scale", "1.5"]),
+            Ok(Command::Encounter(_))
+        ));
+        // The scene route shares the parsers too.
+        assert!(parse(&["--scene", "garage", "--present", "bogus"]).is_err());
+        assert!(matches!(
+            parse(&["--scene", "garage", "--wet", "--frames", "20"]),
+            Ok(Command::Scene(_))
+        ));
+    }
+
+    #[test]
+    fn soak_and_perf_sweep_value_contracts() {
+        // The soak duration: malformed text refused (the old parser
+        // silently unwrapped to 60), the 1..=3600 clamp kept.
+        assert!(parse(&["--soak", "abc"]).is_err());
+        assert!(parse(&["--soak"]).is_err());
+        match parse(&["--soak", "999999", "--real"]) {
+            Ok(Command::Soak { seconds, real }) => {
+                assert_eq!(seconds, 3600);
+                assert!(real);
+            }
+            _ => panic!("the soak must parse"),
+        }
+        // The perf-sweep cell comes from the token after the flag
+        // (no longer position-1-only), and a missing cell name is
+        // refused during parsing.
+        match parse(&["--benchmark-perf-sweep", "floor-4"]) {
+            Ok(Command::PerfSweep { cell }) => assert_eq!(cell, "floor-4"),
+            _ => panic!("the perf sweep must parse"),
+        }
+        assert!(parse(&["--benchmark-perf-sweep"]).is_err());
+        // The option-less commands refuse stray tokens (the old
+        // cascade silently ignored them).
+        assert!(parse(&["--fingerprint-selftest", "--verbose"]).is_err());
+        assert!(parse(&["--benchmark-render", "--ticks", "5"]).is_err());
+        assert!(matches!(
+            parse(&["--fingerprint-selftest"]),
+            Ok(Command::FingerprintSelftest)
+        ));
     }
 }
