@@ -1186,7 +1186,7 @@ fn a_rotated_bound_sqlite_source_backs_up_its_selected_generation() {
     // bound root (the binding's location is the root — no resolver
     // needed for the authorized destination), and the retained
     // outstanding work is there to confirm.
-    let (_spine, _director, mut crossing) = SessionCrossing::recover_at(
+    let (mut spine, mut director, mut crossing) = SessionCrossing::recover_at(
         &StoreLocation::Database(dir.db()),
         &dir.journal(),
         "bound-rotated-campaign",
@@ -1199,6 +1199,35 @@ fn a_rotated_bound_sqlite_source_backs_up_its_selected_generation() {
         !receipt.keys.is_empty(),
         "the rotation's retained outstanding work re-drives over the restored pair"
     );
+    // THE SUBSEQUENT MAINTENANCE on the restored rotated copy: the
+    // checkpoint anchor + the reclamation plan publication. The
+    // restored root owns NO stale generations — the prior generation
+    // and the ownership record did not travel (the portable-set
+    // policy) — so the plan publishes with NO journal obligations;
+    // a plan installed BEFORE the capture whose obligations named
+    // the absent generation fails closed at the execution boundary
+    // (the bound collector's missing-generation refusal), the
+    // documented limitation, never a guess.
+    let checkpoint = crossing
+        .publish_checkpoint(&mut spine, &mut director, 10)
+        .expect("the post-restore maintenance checkpoint publishes");
+    let (plan_id, outcome) = crossing
+        .publish_reclamation_plan_bound(&checkpoint.mk, 1024, 200)
+        .expect("the post-restore maintenance plan publishes");
+    assert!(
+        matches!(&outcome, PlanPublicationOutcome::Accepted { id } if *id == plan_id),
+        "the plan is accepted: {outcome:?}"
+    );
+    {
+        let mut medium = SqliteMedium::open_read_only(dir.db()).unwrap();
+        let (_id, plan) = engine_persist::reclaim::find_installed_plan(&mut medium, &checkpoint.mk)
+            .unwrap()
+            .expect("the plan is installed");
+        assert!(
+            plan.journal_files.is_empty(),
+            "the restored rotated root owns no stale generations — the portable-set policy"
+        );
+    }
 }
 
 #[test]
