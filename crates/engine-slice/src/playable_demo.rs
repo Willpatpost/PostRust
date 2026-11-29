@@ -353,6 +353,14 @@ pub struct PlayableDemo {
     pub driver: PlayerDriver,
     pub gatehouse: GatehouseState,
     ticks: u64,
+    /// An interact press observed on a frame that executed no logical
+    /// tick (possible when frames outpace the 60 Hz tick rate):
+    /// buffered to the next executed tick's transition — input is
+    /// never dropped (SIM-07's latched-edge prescription; the same
+    /// review-F2 pacing discipline the combat and encounter demos
+    /// give their fire edge). Cleared with the rest of the pending
+    /// input on focus loss.
+    pending_interact: bool,
 }
 
 impl Default for PlayableDemo {
@@ -373,6 +381,7 @@ impl PlayableDemo {
             driver,
             gatehouse: GatehouseState::default(),
             ticks: 0,
+            pending_interact: false,
         }
     }
 
@@ -384,102 +393,206 @@ impl PlayableDemo {
     /// closeout's obligation A): the E-edge interaction (once per
     /// press, at the given logical timestamp) and the goal-pad
     /// completion registration, applied to the post-movement state.
-    /// Called by BOTH progression paths after their respective
-    /// movement advancement — the scripted logical tick and the
-    /// frame-sampled live frame — so the gameplay semantics exist
-    /// exactly once. The paths keep their intentional differences
-    /// (headless ticks advance one logical step; live frames run the
-    /// accumulator's bounded catch-up on the raw interval); no
-    /// cross-render-cadence determinism is implied between them.
-    fn apply_gameplay_transition(&mut self, tick: u64, interact: bool) {
+    /// An ASSOCIATED fn over the PARTS (the gatehouse state, the
+    /// post-step player state, the collision world that governed the
+    /// step, the eye height) returning the tick's optional WORLD
+    /// CHANGE (the gate swap) — the C3-R1 form the combat and
+    /// encounter transitions already use, so the frame path can
+    /// interleave it between the driver's movement steps. Called by
+    /// BOTH progression paths after their respective movement
+    /// advancement — the scripted logical tick and every executed
+    /// tick of a frame-sampled live frame — so the gameplay semantics
+    /// exist exactly once. The paths keep their intentional
+    /// differences (headless ticks advance one logical step; live
+    /// frames run the accumulator's bounded catch-up on the raw
+    /// interval); no cross-render-cadence determinism is implied
+    /// between them.
+    fn apply_gatehouse_transition(
+        gatehouse: &mut GatehouseState,
+        state: &PlayerState,
+        world: &CollisionWorld,
+        eye_height: f32,
+        tick: u64,
+        interact: bool,
+    ) -> Option<CollisionWorld> {
+        let mut world_change = None;
         if interact {
-            self.try_interact(tick);
+            world_change = Self::interact_at(gatehouse, state, world, eye_height, tick);
         }
-        if self.gatehouse.complete.is_none() && goal_reached(self.driver.state()) {
-            self.gatehouse.complete = Some(tick);
-            self.log(
+        if gatehouse.complete.is_none() && goal_reached(state) {
+            gatehouse.complete = Some(tick);
+            gatehouse.events.push((
                 tick,
                 format!(
                     "GOAL — scenario complete ({} ticks, {}/3 pickups)",
                     tick,
-                    self.gatehouse.collected_count()
+                    gatehouse.collected_count()
                 ),
-            );
+            ));
+        }
+        world_change
+    }
+
+    /// The interaction resolution, parts-scoped (the split-borrow
+    /// composition's observer cannot reach the driver): select
+    /// (engine mechanics), filter by the exact-slab line of sight
+    /// against the world that governed the step, then apply the
+    /// demo-layer semantics — what interactions DO lives here. A
+    /// switch toggle returns the REPLACEMENT world (the gate swap);
+    /// everything else returns `None`.
+    fn interact_at(
+        gatehouse: &mut GatehouseState,
+        state: &PlayerState,
+        world: &CollisionWorld,
+        eye_height: f32,
+        tick: u64,
+    ) -> Option<CollisionWorld> {
+        let eye = [
+            state.position[0],
+            state.position[1] + eye_height,
+            state.position[2],
+        ];
+        let forward = look_direction(state.yaw, state.pitch);
+        let targets = gatehouse_interactables(&gatehouse.pickups);
+        let id = select_target(&targets, eye, forward, &PLAYABLE_QUERY)?;
+        let position = targets.iter().find(|target| target.id == id)?.position;
+        // The offered-target filter's parity ([`Self::current_target`]
+        // filters occluded targets out): a press at a selected-but-
+        // occluded target resolves to NOTHING (the historical
+        // `try_interact` semantics — its occlusion-log branch sat
+        // behind this same filter and was unreachable; the occlusion
+        // feedback lives in the scripted probe and the HUD's filtered
+        // offer, never in a new event class here).
+        if world.segment_hit(eye, position, 0.0).is_some() {
+            return None;
+        }
+        if id == SWITCH_ID {
+            gatehouse.switch_on = !gatehouse.switch_on;
+            let word = if gatehouse.gate_open() {
+                "opens"
+            } else {
+                "closes"
+            };
+            let new_world = gatehouse_world(gatehouse.gate_open());
+            gatehouse
+                .events
+                .push((tick, format!("switch toggled — the gate {word}")));
+            Some(new_world)
+        } else if let Some(index) = PICKUP_IDS.iter().position(|pid| *pid == id) {
+            gatehouse.pickups[index] = true;
+            gatehouse.events.push((
+                tick,
+                format!(
+                    "pickup {} collected ({}/3)",
+                    index + 1,
+                    gatehouse.collected_count()
+                ),
+            ));
+            None
+        } else {
+            None
         }
     }
 
     /// The scripted-logical-tick path: one movement tick plus the
-    /// gameplay transition. `interact` is the E EDGE for this tick
-    /// (the mapping layer derives it from `keys_pressed`; holding is
-    /// not a new press).
+    /// gameplay transition (observing that tick's post-step state).
+    /// `interact` is the E EDGE for this tick (the mapping layer
+    /// derives it from `keys_pressed`; holding is not a new press).
+    /// The tick label is the path's existing convention (the tick
+    /// index before the increment).
     pub fn tick(&mut self, intent: MoveIntent, interact: bool) {
         let tick = self.ticks;
         self.ticks += 1;
         self.driver.run_headless(1, |_| intent);
-        self.apply_gameplay_transition(tick, interact);
+        let eye_height = self.driver.config().eye_height;
+        let state = *self.driver.state();
+        let world_change = Self::apply_gatehouse_transition(
+            &mut self.gatehouse,
+            &state,
+            self.driver.world(),
+            eye_height,
+            tick,
+            interact,
+        );
+        if let Some(world) = world_change {
+            self.driver.set_world(world);
+        }
     }
 
     /// The interactive frame path: one frame's elapsed time, the
     /// frame-sampled live intent, and the frame's E edge. The
     /// movement stays on the driver's fixed-step accumulator (the
     /// full raw interval, bounded catch-up, no discarded
-    /// obligations); the gameplay update runs at the frame boundary
-    /// on the post-advance state through the SAME single transition
-    /// the headless [`Self::tick`] uses (the Cycle-2 R1 corrective,
-    /// deduplicated by the R2 closeout).
+    /// obligations); the gameplay update — the SAME single
+    /// transition the headless [`Self::tick`] uses — runs after EACH
+    /// executed movement step through the C3-R1 interleaved
+    /// composition (`advance_observed_with_world`), each tick
+    /// observing THAT tick's own resulting state, never the frame's
+    /// final state (SIM-07: a catch-up batch must not carry the
+    /// player across the goal pad or a toggle moment with its only
+    /// evaluation landing outside the trigger). The frame's E edge
+    /// lands on the FIRST executed tick; a 0-tick frame runs NO
+    /// transition and BUFFERS the press to the next executed tick —
+    /// input is never dropped. A gate toggle returns the replacement
+    /// world through the seam, installed BEFORE the batch's next
+    /// movement step (the audit's world-change hazard). The labels
+    /// keep the live path's existing increment-first convention
+    /// (asserted by regression).
     pub fn advance_frame(
         &mut self,
         elapsed: Duration,
         intent: MoveIntent,
         interact: bool,
     ) -> engine_core::DriveStep {
-        let step = self.driver.advance(elapsed, intent);
-        self.ticks += u64::from(step.executed_ticks);
-        self.apply_gameplay_transition(self.ticks, interact);
+        // The split-field composition: the observer holds the
+        // gatehouse state while the driver advances — disjoint
+        // borrows; the state and the world arrive as the seam's
+        // per-tick snapshots.
+        let PlayableDemo {
+            driver,
+            gatehouse,
+            ticks,
+            pending_interact,
+        } = self;
+        let pending_before = *pending_interact;
+        *pending_interact = false;
+        let interact_edge = interact || pending_before;
+        let eye_height = driver.config().eye_height;
+        let step = driver.advance_observed_with_world(elapsed, intent, |state, world, index| {
+            *ticks += 1;
+            Self::apply_gatehouse_transition(
+                gatehouse,
+                state,
+                world,
+                eye_height,
+                *ticks,
+                interact_edge && index == 1,
+            )
+        });
+        // A 0-tick frame runs no transition — the press (or a
+        // carried pending press) buffers to the next executed tick.
+        if u64::from(step.executed_ticks) == 0 && interact_edge {
+            *pending_interact = true;
+        }
         step
     }
 
-    /// The interaction resolution: select (engine mechanics), filter
-    /// by the exact-slab line of sight, then apply the demo-layer
-    /// semantics (what interactions DO lives here).
+    /// The interaction resolution against the driver's live state:
+    /// the parts-scoped [`Self::interact_at`] plus the world swap
+    /// (the public per-call form the scripted probes and the
+    /// world-swap regression use).
     pub fn try_interact(&mut self, tick: u64) {
-        let Some(target) = self.current_target() else {
-            return;
-        };
-        let (id, position) = target;
-        let eye = self.eye();
-        if self
-            .driver
-            .world()
-            .segment_hit(eye, position, 0.0)
-            .is_some()
-        {
-            self.log(
-                tick,
-                format!("target {id} occluded — line of sight blocked"),
-            );
-            return;
-        }
-        if id == SWITCH_ID {
-            self.gatehouse.switch_on = !self.gatehouse.switch_on;
-            let word = if self.gatehouse.gate_open() {
-                "opens"
-            } else {
-                "closes"
-            };
-            let world = gatehouse_world(self.gatehouse.gate_open());
+        let eye_height = self.driver.config().eye_height;
+        let state = *self.driver.state();
+        let world_change = Self::interact_at(
+            &mut self.gatehouse,
+            &state,
+            self.driver.world(),
+            eye_height,
+            tick,
+        );
+        if let Some(world) = world_change {
             self.driver.set_world(world);
-            self.log(tick, format!("switch toggled — the gate {word}"));
-        } else if let Some(index) = PICKUP_IDS.iter().position(|pid| *pid == id) {
-            self.gatehouse.pickups[index] = true;
-            self.log(
-                tick,
-                format!(
-                    "pickup {} collected ({}/3)",
-                    index + 1,
-                    self.gatehouse.collected_count()
-                ),
-            );
         }
     }
 
@@ -528,8 +641,14 @@ impl PlayableDemo {
         )
     }
 
-    fn log(&mut self, tick: u64, line: String) {
-        self.gatehouse.events.push((tick, line));
+    /// Discards unconsumed input when the window loses focus — the
+    /// driver's pending look/jump AND the demo's latched interact
+    /// edge (the anti-stuck discipline; the latched press is input
+    /// state, so it clears with the rest — the same form the combat
+    /// and encounter loops give their buffered fire edge).
+    pub fn clear_pending_input(&mut self) {
+        self.driver.clear_pending_input();
+        self.pending_interact = false;
     }
 
     /// The visible world as an iterator (the zero-allocation form the
@@ -1107,7 +1226,7 @@ pub fn run_playable_demo(options: PlayableOptions) -> Result<(), String> {
         app.frame_into(&mut snapshot);
         let sprint_held = controls.map_frame(&mut snapshot, |key| app.is_held(key));
         if snapshot.focus_lost || snapshot.minimized {
-            demo.driver.clear_pending_input();
+            demo.clear_pending_input();
         }
         if snapshot.quit_requested || snapshot.keys_pressed.contains(&Keycode::Escape) {
             break;
@@ -1124,10 +1243,13 @@ pub fn run_playable_demo(options: PlayableOptions) -> Result<(), String> {
 
         // Fixed-step movement on the full raw interval (the Cycle-1
         // discipline) through the SHARED gameplay-update path (the
-        // R1 corrective): the interaction applies once per press at
-        // the frame boundary, the goal contact registers, and the
-        // event timestamps track the live logical position — exactly
-        // as the headless tick path does.
+        // R1 corrective): movement and the gatehouse transition
+        // advance TOGETHER at each executed logical tick (the C3-R1
+        // interleaved composition, SIM-07), the frame's E edge lands
+        // on the first executed tick (a 0-tick frame buffers it), the
+        // goal contact registers per tick, and the event timestamps
+        // track the live logical position — exactly as the headless
+        // tick path does.
         demo.advance_frame(split.sim_advance, mapped.intent, mapped.interact_pressed);
 
         if snapshot.minimized {

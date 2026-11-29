@@ -1820,6 +1820,15 @@ impl PlayerDriver {
         self.record_trace = on;
     }
 
+    /// The current trace-recording policy (E7's session-policy read):
+    /// a caller that rebuilds a driver — a gameplay reset, a round
+    /// restart — can INHERIT the previous policy instead of silently
+    /// re-enabling per-tick recording (the interactive loops disable
+    /// it at startup; the scripted replay path never does).
+    pub fn trace_recording(&self) -> bool {
+        self.record_trace
+    }
+
     /// Swaps the collision world (C2-P1): an explicit GAME-LAYER act —
     /// the demo owns world content, and opening a gate or spawning
     /// geometry replaces the whole static box set at a logical moment.
@@ -1866,6 +1875,39 @@ impl PlayerDriver {
         intent: MoveIntent,
         mut after_step: impl FnMut(&PlayerState, u64),
     ) -> DriveStep {
+        self.advance_observed_with_world(elapsed, intent, |state, _world, index| {
+            after_step(state, index);
+            None
+        })
+    }
+
+    /// Advances by elapsed monotonic time — IDENTICAL accounting to
+    /// [`Self::advance`] and [`Self::advance_observed`] (ONE shared
+    /// implementation: the accumulator's bounded catch-up, the
+    /// domain clamp, the no-discard drain, the per-step input
+    /// validity inside [`Self::tick`]), with `after_step` invoked
+    /// after EACH executed movement step, receiving the POST-STEP
+    /// player state, the collision world that governed that step,
+    /// and the 1-based step count within this call, and returning an
+    /// optional REPLACEMENT collision world: `Some(world)` is
+    /// installed before the NEXT movement step of this same call
+    /// (and persists after it) — the game layer's world swap
+    /// interleaved at the logical tick boundary. This is the
+    /// SIM-07 world-change form of the C3-R1 seam: a gate toggle (or
+    /// any geometry change a tick's gameplay transition makes) must
+    /// govern the steps that FOLLOW it inside the same catch-up
+    /// batch, never only the frames after the batch — a frame hitch
+    /// that grants several ticks must not run them all against the
+    /// stale world. The observer still cannot reach the driver (the
+    /// state and the world arrive as snapshots), so the movement
+    /// accounting is structurally untouched; an observer returning
+    /// `None` makes this exactly [`Self::advance_observed`].
+    pub fn advance_observed_with_world(
+        &mut self,
+        elapsed: Duration,
+        intent: MoveIntent,
+        mut after_step: impl FnMut(&PlayerState, &CollisionWorld, u64) -> Option<CollisionWorld>,
+    ) -> DriveStep {
         let requested = elapsed.as_nanos();
         let remaining = MAX_TOTAL_ADVANCE_NS - self.total_advanced_ns;
         let granted = requested.min(remaining);
@@ -1884,7 +1926,9 @@ impl PlayerDriver {
                 ..intent
             };
             self.tick(tick_intent);
-            after_step(&self.state, index as u64 + 1);
+            if let Some(world) = after_step(&self.state, &self.world, index as u64 + 1) {
+                self.world = world;
+            }
         }
         self.accumulator_ns -= executed * self.period_ns;
         DriveStep {
@@ -2559,6 +2603,80 @@ mod tests {
         assert_eq!(
             batched.trace_fingerprint_hex(),
             headless.trace_fingerprint_hex()
+        );
+    }
+
+    /// SIM-07's engine seam: a world change returned by the tick
+    /// observer is installed BEFORE the batch's next movement step
+    /// (the observer of step 1 sees the pre-change world; every later
+    /// step both SEES and MOVES against the replacement), while the
+    /// accounting is untouched — the same grant, the same due total,
+    /// and a no-world-change observer reproduces plain `advance`
+    /// bit-for-bit.
+    #[test]
+    fn observed_world_changes_apply_between_batch_steps() {
+        // 100 Hz, sprint: one tick moves 0.12 m toward −Z. The wall
+        // (installed by the first step's observer) sits at
+        // z ∈ [−0.65, −0.55]: step 1's box (min z −0.47) clears it,
+        // step 2 would cross the −0.55 face and clamps there.
+        let make = || {
+            let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+            state.on_ground = true;
+            PlayerDriver::with_catchup(
+                state,
+                PlayerConfig::default(),
+                CollisionWorld::new(0.0),
+                100,
+                4,
+            )
+        };
+        let wall = CollisionWorld::new(0.0).with_box([0.0, 0.0, -0.6], 0.1, 3.0);
+        let sprint_forward = MoveIntent {
+            forward: 1,
+            sprint: true,
+            ..idle()
+        };
+        let batch = Duration::from_nanos(40_000_000); // exactly 4 ticks
+
+        // The control: no observer, no wall — four free steps.
+        let mut control = make();
+        control.advance(batch, sprint_forward);
+        assert_eq!(control.executed_ticks_total(), 4);
+        assert_eq!(control.state().position[2], -0.48);
+
+        // The world-change composition: the observer installs the
+        // wall after the FIRST step and records the world each step
+        // SEES (the pre-change world for step 1, the replacement for
+        // every later step).
+        let mut observed_worlds: Vec<usize> = Vec::new();
+        let mut demo = make();
+        let step = demo.advance_observed_with_world(batch, sprint_forward, |_, world, index| {
+            observed_worlds.push(world.colliders().len());
+            (index == 1).then_some(wall.clone())
+        });
+        assert_eq!(step.executed_ticks, 4, "the grant is untouched");
+        assert_eq!(step.outstanding_ticks, 0);
+        assert_eq!(demo.ticks_due_total(), 4, "the accounting is untouched");
+        assert_eq!(observed_worlds, vec![0, 1, 1, 1]);
+        assert_eq!(
+            demo.world().colliders().len(),
+            1,
+            "the replacement persists after the batch"
+        );
+        // Step 2 clamped at the wall's −0.55 face (feet z ≈ −0.2),
+        // distinct from the control's free −0.48 — the later steps
+        // moved against the REPLACEMENT world, not the stale one.
+        assert!(demo.state().position[2] > control.state().position[2]);
+        assert!((demo.state().position[2] + 0.2).abs() < 1e-3);
+
+        // A no-world-change observer is exactly `advance` (the
+        // delegation's parity, bit-for-bit).
+        let mut noop = make();
+        noop.advance_observed_with_world(batch, sprint_forward, |_, _, _| None);
+        assert_eq!(bits(noop.state().position), bits(control.state().position));
+        assert_eq!(
+            noop.trace_fingerprint_hex(),
+            control.trace_fingerprint_hex()
         );
     }
 

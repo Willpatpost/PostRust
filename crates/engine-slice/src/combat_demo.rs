@@ -1101,12 +1101,24 @@ impl CombatDemo {
     /// round counter is the only thing that survives.
     pub fn reset(&mut self) {
         let rounds = self.encounter.rounds + 1;
-        let driver = PlayerDriver::new(
+        // E7 (the project-review audit): the trace policy is a SESSION
+        // policy — the rebuilt driver INHERITS the previous driver's
+        // recording setting instead of silently re-enabling per-tick
+        // recording. The interactive loop disables recording at
+        // startup (the cadence-dependent live input is not a
+        // determinism surface); before this, every reset turned an
+        // unbounded trace back on (the audit measured six retained
+        // entries per 100 ms — 28 B/entry, ≈ 6 MB/h at 60 ticks/s).
+        // The scripted replay path never disables recording, so its
+        // full traces survive the reset unchanged.
+        let trace_policy = self.driver.trace_recording();
+        let mut driver = PlayerDriver::new(
             PlayerState::spawn(PLAYER_SPAWN),
             playable_player_config(),
             arena_world(),
             crate::player_demo::DEMO_TICK_HZ,
         );
+        driver.set_trace_recording(trace_policy);
         self.driver = driver;
         self.encounter = EncounterState::fresh(&self.config);
         self.encounter.rounds = rounds;
