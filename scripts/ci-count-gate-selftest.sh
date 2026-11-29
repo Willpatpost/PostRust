@@ -27,6 +27,14 @@
 #      Linux pins sum to EXACTLY the superseded aggregate main-shard
 #      pin (1935/2/48) — a shard pin cannot move without its
 #      siblings reconciling.
+#   4. (bc11, 2026-11-29) The heavy-suite sharding's decomposition
+#      control: the ONE serial heavy Tests step became the
+#      heavy-shard matrix's three per-group steps (g1/g2/g3) —
+#      same log-agreement rule per group, the three groups' Linux
+#      pins must sum to EXACTLY the superseded aggregate heavy pin
+#      (858/68/91), and the three --test lists must partition the
+#      battery (every metadata-enumerated target in exactly one
+#      group; the lib/bins/doc-tests invocation in g1 alone).
 #
 # Runs locally and as a CI step (bash + awk + grep only; no bash-4
 # constructs — the macOS bash 3.2 discipline).
@@ -106,11 +114,17 @@ wf=.github/workflows/engine-ci.yml
 
 # The heavy echo line must print the centralized variables,
 # not literals (a literal here is how 74 drifted from 64 and 72).
-if grep -q 'echo "heavy shard: \$passed passed, \$ignored ignored, \$results test-result lines (expected \$expected / \$expected_ignored / \$expected_results)"' "$wf"; then
-  note "heavy echo derives from the centralized variables"
-else
-  failed "heavy echo no longer derives from the centralized variables"
-fi
+# (bc11, 2026-11-29) The ONE heavy step became the heavy-shard
+# matrix's three per-group steps (g1/g2/g3); each group's echo
+# must print the centralized variables (the same duplicate-literal
+# drift class, now per group).
+for g in g1 g2 g3; do
+  if grep -q "echo \"heavy shard $g: \$passed passed, \$ignored ignored, \$results test-result lines (expected \$expected / \$expected_ignored / \$expected_results)\"" "$wf"; then
+    note "heavy-shard $g echo derives from the centralized variables"
+  else
+    failed "heavy-shard $g echo no longer derives from the centralized variables"
+  fi
+done
 
 # (bc9, 2026-11-29) The main-shard Tests step was sharded by crate
 # into the tests-shard job's three per-shard steps (core / persist /
@@ -125,12 +139,13 @@ for s in core persist renderer; do
 done
 
 # Every shard's ignored and result-line assertions must enforce the
-# same variables the echo prints (heavy + the three bc9 shards x 2
-# gates; the renderer-release shard pins no ignored count).
+# same variables the echo prints (the three bc11 heavy groups + the
+# three bc9 shards x 2 gates; the renderer-release shard pins no
+# ignored count).
 n=$(grep -c '\[ "\$ignored" -eq "\$expected_ignored" \]' "$wf")
-[ "$n" -eq 4 ] && note "all four ignored gates enforce \$expected_ignored (heavy + three bc9 shards)" || failed "expected 4 ignored gates on \$expected_ignored (heavy + three bc9 shards), found $n"
+[ "$n" -eq 6 ] && note "all six ignored gates enforce \$expected_ignored (three bc11 heavy groups + three bc9 shards)" || failed "expected 6 ignored gates on \$expected_ignored (three bc11 heavy groups + three bc9 shards), found $n"
 n=$(grep -c '\[ "\$results" -eq "\$expected_results" \]' "$wf")
-[ "$n" -eq 5 ] && note "all five result-line gates enforce \$expected_results (heavy/renderer-release/three bc9 shards)" || failed "expected 5 result-line gates on \$expected_results (heavy/renderer-release/three bc9 shards), found $n"
+[ "$n" -eq 7 ] && note "all seven result-line gates enforce \$expected_results (three bc11 heavy groups/renderer-release/three bc9 shards)" || failed "expected 7 result-line gates on \$expected_results (three bc11 heavy groups/renderer-release/three bc9 shards), found $n"
 
 # The renderer-release shard derives its echo and gates from the
 # centralized variables too (the T05 completion of the T01 class).
@@ -140,7 +155,7 @@ else
   failed "renderer-release echo no longer derives from the centralized variables"
 fi
 n=$(grep -c '\[ "\$passed" -eq "\$expected" \]' "$wf")
-[ "$n" -eq 5 ] && note "all five passed gates enforce \$expected (heavy/renderer-release/three bc9 shards)" || failed "expected 5 passed gates on \$expected (heavy/renderer-release/three bc9 shards), found $n"
+[ "$n" -eq 7 ] && note "all seven passed gates enforce \$expected (three bc11 heavy groups/renderer-release/three bc9 shards)" || failed "expected 7 passed gates on \$expected (three bc11 heavy groups/renderer-release/three bc9 shards), found $n"
 
 # The centralized variables must be defined exactly once per shard
 # step, after the passed pin (the one-authoritative-set rule).
@@ -151,10 +166,12 @@ n=$(grep -c '\[ "\$passed" -eq "\$expected" \]' "$wf")
 # the enforced pins); every other macOS pin rides the base
 # definitions (renderer platform-uniform, persist adjusting only
 # the passed pin through its case statement).
+# (bc11, 2026-11-29) The census now also counts the three heavy
+# groups' pin definitions (one set per group step, same rule).
 n=$(grep -c 'expected_ignored=' "$wf")
-[ "$n" -eq 5 ] && note "all five ignored-gate pin definitions accounted (heavy + three bc9 shards + the bc10 Darwin leg)" || failed "expected 5 expected_ignored definitions (heavy + three bc9 shards + the bc10 Darwin leg), found $n"
+[ "$n" -eq 7 ] && note "all seven ignored-gate pin definitions accounted (three bc11 heavy groups + three bc9 shards + the bc10 Darwin leg)" || failed "expected 7 expected_ignored definitions (three bc11 heavy groups + three bc9 shards + the bc10 Darwin leg), found $n"
 n=$(grep -c 'expected_results=' "$wf")
-[ "$n" -eq 6 ] && note "all six result-line pin definitions accounted (heavy/renderer-release/three bc9 shards + the bc10 Darwin leg)" || failed "expected 6 expected_results definitions (heavy/renderer-release/three bc9 shards + the bc10 Darwin leg), found $n"
+[ "$n" -eq 8 ] && note "all eight result-line pin definitions accounted (three bc11 heavy groups/renderer-release/three bc9 shards + the bc10 Darwin leg)" || failed "expected 8 expected_results definitions (three bc11 heavy groups/renderer-release/three bc9 shards + the bc10 Darwin leg), found $n"
 
 # (bc9, 2026-11-29) The per-crate sharding's structural checks, per
 # shard step: the tee target and all three parse expressions must
@@ -289,6 +306,134 @@ if grep -q 'Tests (engine-shell library' "$wf" && grep -q 'one test per process,
   note "engine-shell macOS coverage stays in macos-arm64 (shell-lib + E4 discovery)"
 else
   failed "engine-shell macOS shell-lib/E4-discovery steps missing"
+fi
+
+# (bc11, 2026-11-29) The heavy-suite sharding census: the ONE serial
+# heavy Tests step (measured 516s at run 46313263182) became the
+# heavy-shard matrix (os x group g1/g2/g3, fail-fast: false), each
+# group with its own tee log, its own centralized pin set and its
+# own count gate. Every case below pins a structural fact of that
+# restructure; the sum control and the partition control are the
+# decomposition proofs (a group pin or a --test target that moves
+# without its siblings reconciling fails here — the bc9 forced-
+# touchpoint discipline).
+echo "heavy-suite sharding (bc11):"
+# The matrix: the group list appears in EXACTLY ONE matrix (the new
+# heavy-shard job); the superseded heavy-tests job id and its
+# aggregate log name are GONE; the macOS heavy step keeps the
+# whole-battery command (bc10, untouched by bc11 — see the bc11
+# note in that job for the documented rationale).
+n=$(grep -c 'group: \[g1, g2, g3\]' "$wf")
+[ "$n" -eq 1 ] && note "the heavy-shard group matrix appears exactly once" || failed "expected exactly 1 group matrix line (g1/g2/g3), found $n"
+n=$(grep -c '^  heavy-shard:' "$wf" || true)
+[ "$n" -eq 1 ] && note "the heavy-shard job id present exactly once" || failed "expected exactly 1 heavy-shard job id, found $n"
+n=$(grep -c '^  heavy-tests:' "$wf" || true)
+[ "$n" -eq 0 ] && note "the superseded heavy-tests job id is gone" || failed "the superseded heavy-tests job id still appears ($n occurrence(s))"
+n=$(grep -cF 'tests-heavy.log' "$wf" || true)
+[ "$n" -eq 0 ] && note "the superseded aggregate heavy log name is gone" || failed "tests-heavy.log still referenced ($n occurrence(s))"
+if grep -qF "if: runner.os == 'Linux' && matrix.group == 'g1'" "$wf"; then
+  note "the F-06 canary stays exactly once (Linux, g1 only)"
+else
+  failed "the F-06 canary lost its exactly-once gating (Linux && g1)"
+fi
+
+# Per group: the tee target and all three parse expressions read
+# the SAME log (a log-name drift would parse a stale or empty file
+# and silently miscount), and the Linux pins are extractable.
+heavy_sum_p=0
+heavy_sum_i=0
+heavy_sum_r=0
+for g in g1 g2 g3; do
+  blk=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$wf")
+  if [ -n "$blk" ]; then note "heavy-shard $g step found"; else failed "heavy-shard $g step not found"; continue; fi
+  log=$(printf '%s\n' "$blk" | sed -n 's/.*tee \(tests-heavy-g[0-9]*\.log\).*/\1/p' | head -1)
+  if [ -n "$log" ]; then
+    # g1 tees TWICE (cargo refuses --doc mixed with the other target
+    # selectors, so the doc-tests append via `tee -a` to the same
+    # log): one tee + one tee -a + three parses = 5 references;
+    # g2/g3 have no doc leg: one tee + three parses = 4.
+    want=4
+    if [ "$g" = "g1" ]; then want=5; fi
+    n=$(printf '%s\n' "$blk" | grep -cF "$log" || true)
+    [ "$n" -eq "$want" ] && note "heavy-shard $g tee and all three parses read $log" || failed "heavy-shard $g log $log referenced $n times (want exactly $want: tee(s) + three parses)"
+  else
+    failed "heavy-shard $g tee log not found"
+  fi
+  ep=$(printf '%s\n' "$blk" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
+  ei=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_ignored=\([0-9][0-9]*\)$/\1/p' | head -1)
+  er=$(printf '%s\n' "$blk" | sed -n 's/^ *expected_results=\([0-9][0-9]*\)$/\1/p' | head -1)
+  if [ -n "$ep" ] && [ -n "$ei" ] && [ -n "$er" ]; then
+    note "heavy-shard $g Linux pins: $ep passed / $ei ignored / $er result lines"
+    heavy_sum_p=$((heavy_sum_p + ep))
+    heavy_sum_i=$((heavy_sum_i + ei))
+    heavy_sum_r=$((heavy_sum_r + er))
+  else
+    failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
+  fi
+done
+[ "$heavy_sum_p" -eq 858 ] && note "the three heavy-group passed pins sum to the superseded aggregate (858)" || failed "heavy-group passed pins sum to $heavy_sum_p, the superseded aggregate pin is 858"
+[ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
+[ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
+
+# The mechanical partition control: the three groups' --test lists
+# must partition the battery — every listed target in exactly one
+# group, 79 in total (the cargo-metadata enumeration at the bc11
+# base a7fbbb0, name-sorted; a new engine-slice test target
+# requires re-deriving the groups and updating this census in the
+# same change — the documented maintenance obligation), and the
+# lib/bins/doc-tests invocation rides in g1 ALONE (the aggregate
+# command's lib/bin/doc coverage, exactly once).
+listed=$(for g in g1 g2 g3; do
+  sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$wf"
+done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort)
+n=$(printf '%s\n' "$listed" | grep -c .)
+[ "$n" -eq 79 ] && note "the three groups list 79 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 79)"
+dups=$(printf '%s\n' "$listed" | uniq -d)
+if [ -z "$dups" ]; then
+  note "no test target appears in two groups"
+else
+  failed "test target(s) listed in more than one group: $dups"
+fi
+blk=$(sed -n "/- name: Tests (heavy shard g1 /,/RESULT-LINE MISMATCH/p" "$wf")
+if printf '%s\n' "$blk" | grep -qF -- '--lib --bins' && printf '%s\n' "$blk" | grep -qF -- '--doc'; then
+  note "g1 carries the lib/bins invocation plus the doc-tests leg"
+else
+  failed "g1 lost the lib/bins/doc-tests invocation"
+fi
+for g in g2 g3; do
+  blk=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$wf")
+  if printf '%s\n' "$blk" | grep -q -- '--lib\|--bins\|--doc'; then
+    failed "heavy shard $g grew a lib/bins/doc flag (g1's alone)"
+  else
+    note "heavy shard $g is integration-binary-only (no lib/bins/doc flag)"
+  fi
+done
+
+# Negative controls (the checks above must actually bite): a
+# doctored workflow with ONE group's passed pin moved by one breaks
+# the sum control; a doctored workflow with ONE g3 target also
+# listed in g2 breaks the partition control.
+doctor="$tmp/bc11-doctored.yml"
+ep1=$(sed -n "/- name: Tests (heavy shard g1 /,/RESULT-LINE MISMATCH/p" "$wf" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
+sed "s/^          expected=$ep1\$/          expected=$((ep1 + 1))/" "$wf" > "$doctor"
+dsum=0
+for g in g1 g2 g3; do
+  dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
+  dsum=$((dsum + dp))
+done
+if [ "$dsum" -eq 858 ]; then
+  failed "a moved group pin still summed to 858 (the sum control cannot bite)"
+else
+  note "a moved group pin breaks the sum control (doctored sum $dsum)"
+fi
+sed "s/ --test audit_f07_persistence/ --test audit_f07_persistence --test s6_soak/" "$wf" > "$doctor"
+dlisted=$(for g in g1 g2 g3; do
+  sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor"
+done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort | uniq -d)
+if [ -n "$dlisted" ]; then
+  note "a target listed in two groups breaks the partition control ($dlisted)"
+else
+  failed "a duplicated --test target was not detected by the partition control"
 fi
 
 if [ "$failures" -ne 0 ]; then
