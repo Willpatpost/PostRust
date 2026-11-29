@@ -14,6 +14,11 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
+      # E1 (project review): the gate scripts this workflow executes
+      # (ci-count-gate-selftest.sh, ci-docs-gate.sh) — before this
+      # entry a script-only change matched no path, so the workflow
+      # that is supposed to check it never ran.
+      - "scripts/**"
   pull_request:
     paths:
       - "crates/**"
@@ -23,15 +28,26 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
+      - "scripts/**"
       # The status index is load-bearing evidence (capabilities,
       # counts, pins): the branch protection's required checks
       # demand a green run on every PR, and a docs-only settlement
       # otherwise never triggers one — the R2-audit-era
       # reconciliation PRs (post-protection) were unmergeable
-      # without this. The push filter above stays untouched
+      # without this. E1: the watched file is the LIVING index
+      # (docs/engineering-excellence/README.md) — the old
+      # docs/CURRENT-STATUS.md was swept 2026-11-28 (commit 9012f4a)
+      # and watching a removed path never fires; the maintained
+      # entry documents join it because the docs gate below
+      # validates them, so their PRs need the required check too.
+      # The push filter above deliberately carries no docs paths
       # (post-merge re-runs for docs-only merges stay skipped; the
-      # PR run already validated the tree).
-      - "docs/CURRENT-STATUS.md"
+      # PR run already validated the tree) — it gains only the gate
+      # scripts, which change executable CI behavior.
+      - "docs/engineering-excellence/README.md"
+      - "README.md"
+      - "docs/README.md"
+      - "docs/PLAYER-INPUT.md"
   workflow_dispatch:
 
 jobs:
@@ -78,6 +94,20 @@ jobs:
       - name: CI count-gate self-test (the T01 control-plane fixture)
         shell: bash
         run: bash scripts/ci-count-gate-selftest.sh
+      # E1 (project review, 2026-11-29): the docs gate — every local
+      # Markdown link in the maintained entry documents resolves, and
+      # the README's crate list covers exactly the cargo-metadata
+      # workspace members. Runs before Build (cargo metadata parses
+      # manifests without compiling); deliberately scoped to the four
+      # entry documents so the program's archival evidence records
+      # (audits, registers, decision ledgers referencing the swept
+      # pre-2026-11-28 paths) keep their historical meaning. The
+      # macOS job mirrors CPU gates only — this gate is
+      # OS-independent (text + metadata), so the matrix job's two
+      # runners cover it.
+      - name: Docs gate (E1 entry-document links + README crate inventory)
+        shell: bash
+        run: bash scripts/ci-docs-gate.sh
       - name: Build
         run: cargo build --workspace
       # R16 (the K2-C1 final-review activation-isolation check): the
