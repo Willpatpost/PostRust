@@ -26,7 +26,7 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 
 | Finding | Package | Owner / worktree | Status | Evidence / next unverified check |
 |---|---|---|---|---|
-| PERSIST-01 | P1 | lane-review-p1, `ee/review-p1` | LANDED (source-level VERIFIED) | Lane `ef238bf` → merged `0e816b1`; orchestrator teeth check + gates re-run; heavy pin measured 725/66/75 on the merged tree; remaining: owner's Windows MediumSource re-run + exact-head CI |
+| PERSIST-01 | P1 | lane-review-p1, `ee/review-p1` | LANDED (VERIFIED + AUDIT-1 ACCEPT) | Lane `ef238bf` → merged `0e816b1`; teeth-checked by orchestrator; heavy pin 725/66/75 measured; AUDIT-1: conformance + acceptance + pins MATCH (report in campaign logs); remaining: owner's Windows MediumSource re-run + exact-head CI |
 | PERSIST-02 | P3 | unassigned | OPEN | Audit witness (bound SQLite `Incoherent`); next: failing bound-backup capture |
 | PERSIST-03 | P4 | unassigned | OPEN | Derived residency arithmetic; next: publication workload baseline |
 | PERSIST-04 | P2 | unassigned | OPEN | Audit witness (wrong campaign `resumed = true`); next: archived-seal identity check |
@@ -46,7 +46,7 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 | R3 | G1 | unassigned | OPEN | Spec-verified; next: capabilities-table + occlusion test |
 | R4 | G4 | unassigned | OPEN | Source-confirmed; next: admitted-primitives design |
 | R5 | G3 | unassigned | OPEN | Reproduced (empty-draw panic; specular 4-vs-12 both 0.25); next: typed refusals |
-| R6 | G2 | lane-review-g2, `ee/review-g2` | LANDED (source-level VERIFIED) | Lane `5a385c7` → merged `7d88941`; orchestrator teeth check (both new tests red with preflight neutralized) + gates re-run; main pin 1712/2/38 + renderer-release 239/3 MEASURED; remaining: the owner-rig device witness + exact-head CI |
+| R6 | G2 | lane-review-g2, `ee/review-g2` | LANDED (VERIFIED + AUDIT-1 ACCEPT-WITH-NOTES) | Lane `5a385c7` → merged `7d88941`; teeth-checked by orchestrator; main 1712/2/38 + renderer-release 239/3 measured; AUDIT-1: conformance + acceptance + pins MATCH, notes immaterial (line-count drift in the report); remaining: owner-rig device witness + exact-head CI |
 | R7 | G7 | unassigned | OPEN | Operation count (3.28 MB hashed/submission @ 4k+4k); next: adapter benchmark |
 | R8 | G6 | unassigned | OPEN | Reproduced (cycle→zero matrix; zero-duration→11/11 nonfinite); next: asset admission |
 | R9 | G3 | unassigned | OPEN | Reproduced (12 nonfinite coefficients); next: light-space bounds validation |
