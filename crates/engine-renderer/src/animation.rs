@@ -100,6 +100,25 @@ impl PoseSourceToken {
 /// The maximum number of pose blocks (the same bound as instances).
 pub const MAX_POSE_BLOCKS: usize = crate::proxy_instances::MAX_INSTANCES;
 
+/// R6 — the pose half's capacity preflight: the typed refusal both
+/// repack forms raise, extracted as ONE construction so the
+/// submission adapter can run it BEFORE any digest, identity
+/// record, or buffer byte is touched (the transactional admission:
+/// an over-budget palette refuses with nothing committed, where the
+/// repack-internal check alone fired only after the instance half
+/// had already committed — see `submission.rs`'s adapter). The
+/// bound is the CONFIGURED cap ([`crate::config::PoseCapacity`]),
+/// never the current carve.
+pub(crate) fn ensure_pose_capacity(capacity: usize, requested: usize) -> Result<(), PosePackError> {
+    if requested > capacity {
+        return Err(PosePackError::Capacity {
+            capacity,
+            requested,
+        });
+    }
+    Ok(())
+}
+
 /// Repacks multiple pose blocks into a retained buffer (clear + reserve + append).
 /// Capacity bound MAX_POSE_BLOCKS — typed refusal above, never truncation.
 /// Takes the blocks BY VALUE slice (no caller-side reference juggling —
@@ -122,12 +141,7 @@ pub fn repack_poses_bounded(
     blocks: &[[[[f32; 4]; 4]; HUMANOID_JOINTS]],
     capacity: usize,
 ) -> Result<(), PosePackError> {
-    if blocks.len() > capacity {
-        return Err(PosePackError::Capacity {
-            capacity,
-            requested: blocks.len(),
-        });
-    }
+    ensure_pose_capacity(capacity, blocks.len())?;
 
     buffer.clear();
     buffer.reserve(blocks.len() * POSE_STRIDE);
@@ -159,12 +173,7 @@ pub fn repack_poses_generation(
     generation: u64,
     buffer_generation: &mut u64,
 ) -> Result<GenerationDecision, PosePackError> {
-    if blocks.len() > capacity {
-        return Err(PosePackError::Capacity {
-            capacity,
-            requested: blocks.len(),
-        });
-    }
+    ensure_pose_capacity(capacity, blocks.len())?;
     if generation != 0
         && *buffer_generation == generation
         && buffer.len() == blocks.len() * POSE_STRIDE
