@@ -773,7 +773,7 @@ fn the_time_accounting_equation_holds_across_founding_and_recovery() {
     );
     assert_eq!(
         demo.ticks_due_total(),
-        demo.session().clock().as_u64() + u64::from(demo.outstanding_ticks()),
+        demo.session().clock().as_u64() + demo.outstanding_ticks(),
         "the conservation invariant holds with the retained obligation"
     );
     assert_eq!(
@@ -787,7 +787,7 @@ fn the_time_accounting_equation_holds_across_founding_and_recovery() {
         demo.advance(Duration::from_millis(700)).unwrap();
         assert_eq!(
             demo.ticks_due_total(),
-            demo.session().clock().as_u64() + u64::from(demo.outstanding_ticks()),
+            demo.session().clock().as_u64() + demo.outstanding_ticks(),
             "the conservation invariant holds at every drain step"
         );
     }

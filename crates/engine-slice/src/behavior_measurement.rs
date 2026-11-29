@@ -1470,8 +1470,8 @@ struct StallFrame {
     /// The driver's retained tick obligation AFTER the frame: due
     /// ticks accrued but not executed (the per-frame catch-up
     /// bound's remainder — the no-discard invariant's
-    /// "outstanding" term).
-    outstanding: u32,
+    /// "outstanding" term). u64 (SIM-01): the driver's wide count.
+    outstanding: u64,
     /// The spine queue's armed population after the frame (events
     /// scheduled, not yet executed).
     pending: usize,
@@ -1522,7 +1522,7 @@ fn run_stall_script(
         // stall may DEFER work, never drop it.
         assert_eq!(
             driver.ticks_due_total(),
-            spine.clock().as_u64() + u64::from(outstanding),
+            spine.clock().as_u64() + outstanding,
             "no-discard: clock + outstanding == ticks due, at frame {frame}"
         );
         // The spine conservation (this harness's wide law).
@@ -2258,8 +2258,7 @@ mod tests {
         let config = SimConfig::default();
         let stall_due_ticks = 2_000_000_000u64 / (1_000_000_000 / u64::from(config.tick_rate_hz));
         assert!(
-            u64::from(worst_outstanding)
-                >= stall_due_ticks - u64::from(config.max_catchup_per_frame),
+            worst_outstanding >= stall_due_ticks - u64::from(config.max_catchup_per_frame),
             "the stall's retained obligation is at least its due ticks minus the bound"
         );
         // The drain completes inside every cycle (no cross-cycle
@@ -2274,7 +2273,8 @@ mod tests {
         }
 
         assert_eq!(
-            worst_outstanding, PINNED_STALL_OUTSTANDING,
+            worst_outstanding,
+            u64::from(PINNED_STALL_OUTSTANDING),
             "retained-obligation worst-case pin"
         );
         assert_eq!(

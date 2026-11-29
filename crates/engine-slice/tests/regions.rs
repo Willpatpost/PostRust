@@ -63,7 +63,10 @@ fn conservation(driver: &SimDriver) -> bool {
 /// cadence of 0 selects the irregular pattern including the
 /// beyond-catch-up-bound stall.
 fn run_frames_until(driver: &mut SimDriver, target: u64, cadence_hz: u32) {
-    let period_ns = 1_000_000_000u64 / u64::from(driver.config().tick_rate_hz.max(1));
+    // SIM-01: the driver's published period and the full-width
+    // remaining count — never a locally recomputed period or a u32
+    // narrowing.
+    let period_ns = driver.tick_period_ns();
     let mut frame_index = 0u64;
     loop {
         let clock = driver.spine().clock().as_u64();
@@ -71,16 +74,20 @@ fn run_frames_until(driver: &mut SimDriver, target: u64, cadence_hz: u32) {
             break;
         }
         let outstanding = driver.outstanding_ticks();
-        let remaining = (target - clock) as u32;
+        let remaining = target - clock;
         if outstanding >= remaining {
-            driver.run_headless(u64::from(remaining));
+            driver.run_headless(remaining);
             break;
         }
         let frame = match cadence_hz {
             0 => irregular_frame(frame_index),
             hz => Duration::from_secs_f64(1.0 / f64::from(hz.max(1))),
         };
-        let cap = Duration::from_nanos(u64::from(remaining - outstanding) * period_ns);
+        let cap = Duration::from_nanos(
+            remaining
+                .saturating_sub(outstanding)
+                .saturating_mul(period_ns),
+        );
         driver.advance(frame.min(cap));
         frame_index += 1;
     }
@@ -771,7 +778,9 @@ fn scripted_presence_is_equivalent_across_frame_cadences() {
     let fingerprint = |mode: Option<u32>| {
         let mut driver = region_driver(scenario);
         match mode {
-            None => driver.run_headless(300),
+            None => {
+                driver.run_headless(300);
+            }
             Some(hz) => run_frames_until(&mut driver, 300, hz),
         }
         stage4_state_fingerprint_hex(driver.spine(), driver.director().as_ref().unwrap())

@@ -48,7 +48,13 @@ pub fn run_sim_demo(
         }
         None => SimDriver::new(npc_config.clone(), sim_config),
     };
-    let period_ns = 1_000_000_000u64 / u64::from(rate.max(1));
+    // SIM-01 (the project-review simulation audit): the cap arithmetic
+    // uses the driver's PUBLISHED period — the accepted (clamped)
+    // rate's — never a locally recomputed one (a raw rate above 1 GHz
+    // divided to a zero period here), and the remaining target is
+    // never narrowed to u32 (the old `as u32` exited early at exactly
+    // 2³² requested ticks).
+    let period_ns = driver.tick_period_ns();
     let mut frame_index = 0u64;
     loop {
         let clock = driver.spine().clock().as_u64();
@@ -60,10 +66,11 @@ pub fn run_sim_demo(
         // (corrective finding B) — this loop no longer feeds presence
         // per frame.
         let outstanding = driver.outstanding_ticks();
-        let remaining = (target_ticks - clock) as u32;
+        let remaining = target_ticks - clock;
         if outstanding >= remaining {
-            // Enough accrued work to finish: land exactly on target.
-            driver.run_headless(u64::from(remaining));
+            // Enough accrued work to finish: land exactly on target —
+            // the full remaining width, never a u32 narrowing.
+            driver.run_headless(remaining);
             break;
         }
         let frame = match cadence_hz {
@@ -73,7 +80,10 @@ pub fn run_sim_demo(
         // Cap the frame so it cannot accrue more due ticks than remain —
         // every cadence reports at exactly the same campaign tick, which
         // is what makes cadence fingerprints comparable.
-        let cap = Duration::from_nanos(u64::from(remaining - outstanding) * period_ns);
+        let cap_ns = remaining
+            .saturating_sub(outstanding)
+            .saturating_mul(period_ns);
+        let cap = Duration::from_nanos(cap_ns);
         driver.advance(frame.min(cap));
         frame_index += 1;
     }
