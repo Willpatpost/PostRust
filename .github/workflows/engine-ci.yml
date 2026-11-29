@@ -2203,8 +2203,16 @@ jobs:
           # green — the SECOND recorded occurrence, a third
           # makes it a register investigation; the weather rig
           # battery 11/11 in the same first run).
-          expected=725
-          if [ "$(uname -s)" != "Linux" ]; then expected=725; fi
+          expected=736
+          if [ "$(uname -s)" != "Linux" ]; then expected=736; fi
+          # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
+          # battery — MEASURED on the merged tree 1e9df3f (Linux,
+          # --locked --offline, this step's own awk, exit 0, the stage4
+          # pin assertions green in the same run): 725 -> 736 passed
+          # (+11: npc_lod +3, region_save +8, both pre-existing
+          # binaries so result lines 75 and ignored 66 unchanged).
+          # Windows the platform-uniform +11 inference, to be confirmed
+          # by the exact-head CI run.
           # P1 (project-review campaign, 2026-11-29): the PERSIST-01 rebind
           # battery joins the heavy shard — MEASURED on the merged tree
           # 0e816b1 (Linux, --locked --offline, this step's own awk, raw log

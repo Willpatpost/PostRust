@@ -34,11 +34,11 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 | PERSIST-06 | P2 | unassigned | OPEN | Source-derived peak; next: streaming migration copy |
 | PERSIST-07 | P2 | unassigned | OPEN | Source-traced interruption window; next: kill/inject before/after seal publication |
 | SIM-01 | S1 | lane-review-s1, `ee/review-s1` | RUNNING | Audit witness (2³² due: zero executed/outstanding); next: accumulator contract tests |
-| SIM-02 | S2 | unassigned | OPEN | Audit witness (65,536-miss panic/reversal); next: wide-type clamp + restore test |
+| SIM-02 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED) | Lane `64a200a` → merged `1e9df3f`; teeth-checked (raw conversion → 2 red); heavy pin 736/66/75 MEASURED; report `reports/s2-d5752c9.md` (campaign logs) |
 | SIM-03 | S4 | unassigned | OPEN | Measured ledger growth (91,856 records @ 600 ticks); next: history-consumer census |
 | SIM-04 | S5 | unassigned | OPEN | Source-derived O(N log N); next: canonical-plan baseline |
-| SIM-05 | S2 | unassigned | OPEN | Witness (equal Stage 4 digests, different thresholds); next: versioned config digest |
-| SIM-06 | S2 | unassigned | OPEN | Witness (NaN center save-then-refuse); next: `RegionConfig` boundary validation |
+| SIM-05 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED) | Additive config digests (npc-config/1, region-config/1, stage4-config/1); state domains + CI stage4 pins byte-identical; the dormant-pair discriminant proven |
+| SIM-06 | S2 | lane-review-s2, `ee/review-s2` | LANDED (VERIFIED) | `RegionConfig::validated` boundary for construction+restore with typed region/axis errors; accepted-config corpus round-trips |
 | SIM-07 | S3 | unassigned | OPEN | Witness (8×1-tick completes, 1×8-tick does not); next: per-tick contact evaluation |
 | SIM-08 | S6 | unassigned | OPEN | Measured 65→2,941 ns (0→1,024 oversized); next: authored distribution census |
 | R1 | G1 | unassigned | OPEN | Source-traced; device test pending; next: validation-enabled device witness |
