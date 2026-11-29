@@ -16,6 +16,7 @@
 //! Presentation-only (the E10 headless configuration never builds
 //! this file — the static architecture and the frame adapter are
 //! `presentation`-gated with the renderer edge they ride).
+#![cfg(feature = "presentation")]
 
 use std::time::Instant;
 
