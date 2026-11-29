@@ -90,13 +90,23 @@
 //! fail CLOSED onto the exact linear path — behavior never depends
 //! on the broad phase being available. Bounded construction (Q01):
 //! a collider covering more than [`GRID_OVERSIZED_CELL_LIMIT`] cells
-//! is stored on the grid's oversized list — one resident entry,
-//! consulted by every query, entering the same candidate re-sort —
-//! so no finite in-domain collider can amplify the grid's memory or
-//! build time (total resident entries are bounded by
-//! (cap + 1) × collider count; the oversized-equivalence battery
-//! pins the bit-identity and the insertion-order tie with oversized
-//! colliders present).
+//! leaves the base grid — and, since SIM-08, enters a TWO-LEVEL
+//! lane: a SECOND, coarser uniform grid
+//! ([`GRID_OVERSIZED_CELL_SIZE`], the same 64-cell cap at the coarse
+//! scale) localizes the oversized population (a remote megastructure
+//! costs only the queries whose conservative extent overlaps its
+//! coarse cells, not every query), and a capped RESIDUAL list
+//! carries the colliders still beyond the coarse cap (the
+//! whole-domain class) as one universally-consulted entry each.
+//! Total resident entries stay bounded by (cap + 1) × collider
+//! count — a collider is resident at exactly ONE level — and every
+//! query walks BOTH levels under its own extent plus the residual,
+//! then performs the SAME single re-sort to (list, index) insertion
+//! order, so every result and every tie stays bit-identical to the
+//! linear path (the oversized-equivalence battery pins the order tie
+//! at K=2; the coarse-level batteries pin it at the audit's K=64
+//! scale, with the K-slope measurement matrix recording the
+//! fan-out's removal).
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
@@ -198,21 +208,27 @@ pub const GRID_CELL_WASTE_FACTOR: u64 = 4;
 
 /// The per-collider cell-occupancy cap (Q01 — the bounded-construction
 /// contract): a collider whose world AABB covers more than this many
-/// grid cells is OVERSIZED. It is stored on the grid's dedicated
-/// oversized list as ONE resident entry — never amplified into
-/// per-cell entries — and EVERY query consults that list unconditionally,
-/// so conservative correctness is preserved exactly (an oversized
-/// collider is always a candidate, the same re-sort-to-insertion-order
-/// discipline applies, and results stay bit-identical to the linear
-/// path; the oversized-equivalence battery pins this, order ties
-/// included).
+/// grid cells is OVERSIZED — it leaves the base grid and enters the
+/// TWO-LEVEL lane (SIM-08): the COARSE grid first (at
+/// [`GRID_OVERSIZED_CELL_SIZE`], under this same cap at the coarse
+/// scale — the localized lane), and the capped RESIDUAL list for a
+/// collider still beyond the coarse cap (ONE resident entry,
+/// universally consulted). The cap applies per level, and a collider
+/// is resident at exactly ONE level, so conservative correctness is
+/// preserved exactly (an in-caps collider is always found by the
+/// queries whose conservative extent overlaps it; a residual collider
+/// is always a candidate), the same re-sort-to-insertion-order
+/// discipline applies at every level, and results stay bit-identical
+/// to the linear path; the oversized-equivalence and coarse-level
+/// batteries pin this, order ties included.
 ///
 /// THE BOUND this cap establishes: total resident grid entries ≤
 /// ( [`GRID_OVERSIZED_CELL_LIMIT`] + 1 ) × total collider count —
 /// each in-cells collider contributes at most the cap's worth of
-/// entries, each oversized collider exactly one. Without it, a single
-/// finite, IN-DOMAIN collider (e.g. one spanning ±4,000,000 m on
-/// every axis — well inside the [`GRID_CELL_LIMIT`] coordinate
+/// entries, each coarse-resident collider at most the cap's worth of
+/// coarse entries, each residual collider exactly one. Without it, a
+/// single finite, IN-DOMAIN collider (e.g. one spanning ±4,000,000 m
+/// on every axis — well inside the [`GRID_CELL_LIMIT`] coordinate
 /// domain) covers ~6.4×10¹⁹ cells and the insertion loop amplifies
 /// one collider into more cell entries than could ever be allocated:
 /// the amplification Q01 names. The cap does NOT replace the
@@ -228,14 +244,66 @@ pub const GRID_CELL_WASTE_FACTOR: u64 = 4;
 /// 2 m cell size); 64 admits more than double that margin, so no
 /// real collider changes behavior. Beyond the cap a collider is
 /// geographically structural — an arena wall, a terrain slab — the
-/// class the oversized list exists for. The trade the knob sets: an
-/// oversized collider costs every query one extra candidate
-/// evaluation (the list is universally consulted), an in-cells
-/// collider costs memory and build work proportional to its coverage.
+/// class the coarse level exists to localize (and the residual list
+/// exists to bound). The trade the knob sets: an in-caps collider
+/// costs memory and build work proportional to its coverage, an
+/// oversized collider costs the coarse level's smaller census, a
+/// residual collider costs every query one extra candidate
+/// evaluation (the residual list is universally consulted).
 /// 64 puts that trade where a collider must span roughly 8× the hot
 /// query extents (the 0.6–2.4 m mover family) before it becomes
-/// universally consulted instead of cell-localized.
+/// coarse-resident instead of cell-localized.
 pub const GRID_OVERSIZED_CELL_LIMIT: u64 = 64;
+
+/// The coarse level's stratum factor (SIM-08): the second grid over
+/// the oversized population uses cells
+/// [`GRID_CELL_SIZE`] × this factor wide. A power of two, so the
+/// `coordinate / GRID_OVERSIZED_CELL_SIZE` division is EXACT in f32
+/// (the same determinism discipline as [`GRID_CELL_SIZE`]).
+///
+/// THE MECHANISM (the audit's design): colliders beyond
+/// [`GRID_OVERSIZED_CELL_LIMIT`] base cells are NOT stored on one
+/// flat universally-consulted list (the audit's measured pathology:
+/// a local segment query's median went 65 ns at K=0 → 2,941 ns at
+/// K=1,024 remote 400 m slabs, ~45×, because every query appended
+/// and pretested every remote slab). They go to a SECOND, coarser
+/// uniform hash grid under the SAME 64-cell cap discipline at the
+/// coarse scale; a collider still spanning more than the coarse cap
+/// (the whole-domain class — coverage that overflows the checked
+/// product or exceeds 64 coarse cells) goes to the capped RESIDUAL
+/// list, ONE resident entry, universally consulted. Every query
+/// walks BOTH levels' cells under its own conservative extent and
+/// the residual list, then performs the SAME single re-sort to
+/// (list, index) insertion order — the canonical order the narrow
+/// phases have always seen, restored before the narrow phase runs
+/// (the determinism bar; the coarse-level batteries pin
+/// bit-identity and the order tie at K=64).
+///
+/// THE VALUE (a cost knob, pinned from the lane's measurement
+/// matrix): 8 puts the coarse cell at 16 m — the audit's own 400 m
+/// slabs cover 26 coarse cells (coarse-localized, zero residual in
+/// the measured row), a 2 m street probe walks one to two coarse
+/// cells per axis (a handful of hash lookups, empty near a remote
+/// slab row), and the residual threshold lands at ~1 km spans
+/// (2⁶ coarse cells × 16 m) — beyond every authored world's largest
+/// collider (the encounter courtyard's 26 m wall covers ~28 BASE
+/// cells, under the base cap: the coarse level is empty in every
+/// shipped world, and no authored result changes). Larger strata
+/// push more genuinely-huge geometry into the coarse grid but
+/// enlarge the dense-bucket radius one level up (colliders within
+/// ~cell-size distance of a query share its coarse cells); smaller
+/// strata shrink that radius but overflow terrain-scale slabs into
+/// the residual tail sooner. The measured matrix (the lane report)
+/// shows 8 flat in K at the audit's shape.
+pub const GRID_OVERSIZED_CELL_STRATA: u32 = 8;
+
+/// The coarse level's cell edge (m):
+/// [`GRID_CELL_SIZE`] × [`GRID_OVERSIZED_CELL_STRATA`] — 16 m, a
+/// power of two (exact f32 division), reusing
+/// [`GRID_CELL_LIMIT`]'s cell-index domain (a coarse cell index is
+/// at most the base cell index's magnitude, so every base-in-domain
+/// coordinate is coarse-in-domain too — no new poison surface).
+pub const GRID_OVERSIZED_CELL_SIZE: f32 = GRID_CELL_SIZE * GRID_OVERSIZED_CELL_STRATA as f32;
 
 /// Movement intent for one tick — the application maps its input
 /// snapshots onto this; the engine never sees keys or devices.
@@ -433,22 +501,41 @@ impl BuildHasher for CellHasherBuilder {
 /// collider entries inserted into it, in insertion order (push, never
 /// sorted — the candidate re-sort relies only on the indices, but
 /// keeping the per-cell lists in insertion order makes the
-/// construction itself canonical), plus the OVERSIZED list (Q01's
-/// bounded construction: colliders covering more than
-/// [`GRID_OVERSIZED_CELL_LIMIT`] cells, one resident entry each,
-/// consulted by every query).
+/// construction itself canonical), plus the TWO-LEVEL oversized lane
+/// (Q01's bounded construction, localized by SIM-08): colliders
+/// covering more than [`GRID_OVERSIZED_CELL_LIMIT`] cells go to the
+/// COARSE grid — a second occupied-only hash grid at
+/// [`GRID_OVERSIZED_CELL_SIZE`] under the same cap — and colliders
+/// still beyond the coarse cap go to the capped RESIDUAL list, one
+/// resident entry each, universally consulted.
 #[derive(Debug, Clone, Default)]
 struct StaticGrid {
     /// Cell key = (floor(x/s), floor(y/s), floor(z/s)) with
     /// s = [`GRID_CELL_SIZE`]; value = (is_rotated, index into that
     /// list).
     cells: HashMap<[i32; 3], Vec<(bool, u32)>, CellHasherBuilder>,
-    /// Colliders whose covered-cell count exceeds
-    /// [`GRID_OVERSIZED_CELL_LIMIT`] (or overflows the checked
-    /// product — a whole-domain collider): ONE entry each, in
-    /// insertion order, universally consulted. Never deduplicated
-    /// against the cells (an oversized collider is in NO cell), so
-    /// the candidate dedup sees each oversized entry exactly once.
+    /// The COARSE second level (SIM-08): cell key =
+    /// (floor(x/s'), floor(y/s'), floor(z/s')) with s' =
+    /// [`GRID_OVERSIZED_CELL_SIZE`]; value = (is_rotated, index).
+    /// Carries ONLY the colliders beyond the base cap but within the
+    /// coarse cap — the audit's remote megastructures no longer cost
+    /// every local query their candidacy, because a query walks only
+    /// the coarse cells under its own conservative extent. Occupied
+    /// cells only, per-cell lists in insertion order (the same
+    /// construction discipline; the candidate re-sort makes any walk
+    /// order behavior-invisible anyway).
+    coarse: HashMap<[i32; 3], Vec<(bool, u32)>, CellHasherBuilder>,
+    /// The capped RESIDUAL list (the former flat oversized list,
+    /// re-scoped by SIM-08): colliders whose coarse coverage exceeds
+    /// [`GRID_OVERSIZED_CELL_LIMIT`] coarse cells (or overflows the
+    /// checked product — the whole-domain class): ONE entry each, in
+    /// insertion order, universally consulted by every query. Never
+    /// deduplicated against the cells (a residual collider is in NO
+    /// cell at either level), so the candidate dedup sees each
+    /// residual entry exactly once. The residual is the designed
+    /// honest tail: bounded at one entry per collider, empty for
+    /// every collider within the coarse cap (the audit's 400 m slabs
+    /// cover 26 coarse cells — coarse-resident, not residual).
     oversized: Vec<(bool, u32)>,
 }
 
@@ -507,6 +594,58 @@ fn grid_query_spans(min: [f32; 3], max: [f32; 3]) -> Option<([(i32, i32); 3], u6
     Some((spans, walked))
 }
 
+/// The coarse-level cell index of one coordinate: floor(coord /
+/// [`GRID_OVERSIZED_CELL_SIZE`]). The division is exact
+/// (power-of-two divisor) and the mapping is MONOTONE
+/// non-decreasing, so the inclusive-span coverage argument holds
+/// exactly as the base grid's: a query extent and a coarse-resident
+/// collider that overlap share a point, and that point's coarse
+/// cell lies in both inclusive coarse spans — the collider IS a
+/// candidate (no false negatives; the coarse-level batteries pin
+/// the bit-identity). `None` when non-finite or outside the
+/// [`GRID_CELL_LIMIT`] domain — UNREACHABLE after the base span
+/// succeeded (a coarse cell index never exceeds the base cell
+/// index's magnitude), so the callers treat it as a fail-safe
+/// routing to the residual list / the linear path, never a skip.
+fn grid_coarse_cell_of(coordinate: f32) -> Option<i32> {
+    if !coordinate.is_finite() {
+        return None;
+    }
+    let cell = (coordinate / GRID_OVERSIZED_CELL_SIZE).floor();
+    if cell.abs() >= GRID_CELL_LIMIT as f32 {
+        return None;
+    }
+    Some(cell as i32)
+}
+
+/// The inclusive COARSE cell span covering the (already sorted)
+/// interval [lo, hi] — the coarse twin of [`grid_cell_span`].
+fn grid_coarse_span(lo: f32, hi: f32) -> Option<(i32, i32)> {
+    let lo_cell = grid_coarse_cell_of(lo)?;
+    let hi_cell = grid_coarse_cell_of(hi)?;
+    Some((lo_cell, hi_cell))
+}
+
+/// The per-axis COARSE cell spans covering a (sorted-per-axis)
+/// query extent. The coarse walk a query performs is bounded by its
+/// base walk (coarse cells are strata× wider, so the same interval
+/// covers at most as many of them), which the
+/// [`GRID_CELL_WASTE_FACTOR`] crossover guard already bounds — no
+/// separate coarse guard. Raw finiteness is re-checked for the
+/// helper's self-containment (the base spans already demanded it).
+fn grid_coarse_query_spans(min: [f32; 3], max: [f32; 3]) -> Option<[(i32, i32); 3]> {
+    let mut spans = [(0i32, 0i32); 3];
+    for axis in 0..3 {
+        if !min[axis].is_finite() || !max[axis].is_finite() {
+            return None;
+        }
+        let lo = min[axis].min(max[axis]);
+        let hi = max[axis].max(min[axis]);
+        spans[axis] = grid_coarse_span(lo, hi)?;
+    }
+    Some(spans)
+}
+
 /// The full-grid build over both lists (the gate-crossing path and
 /// the test forcing path share it). `None` when any collider's AABB
 /// is non-finite or outside the cell domain (fail-closed — the world
@@ -533,11 +672,15 @@ fn build_static_grid(
 impl StaticGrid {
     /// Inserts one collider's entry into every cell its world AABB
     /// covers — unless the coverage exceeds
-    /// [`GRID_OVERSIZED_CELL_LIMIT`], in which case the collider goes
-    /// to the OVERSIZED list as one entry (Q01's bounded
-    /// construction: no finite in-domain collider can amplify the
-    /// grid, because its resident contribution is capped at either
-    /// its coverage or exactly one entry). The AABB is sorted PER
+    /// [`GRID_OVERSIZED_CELL_LIMIT`], in which case the collider
+    /// enters the TWO-LEVEL oversized lane (SIM-08): the COARSE grid
+    /// at [`GRID_OVERSIZED_CELL_SIZE`] first — locality over the
+    /// oversized population — and the capped RESIDUAL list for a
+    /// collider still beyond the coarse cap (Q01's bounded
+    /// construction, kept at every level: no finite in-domain
+    /// collider can amplify the grid, because its resident
+    /// contribution is capped at either its coverage, its coarse
+    /// coverage, or exactly one entry). The AABB is sorted PER
     /// AXIS first: the linear narrow phases consult INVERTED
     /// `StaticCollider` literals too (an inverted interval can still
     /// overlap a straddling query box), so the grid must cover the
@@ -553,6 +696,7 @@ impl StaticGrid {
     /// or an out-of-domain coordinate the linear arms still read.
     fn insert(&mut self, rotated: bool, index: u32, min: [f32; 3], max: [f32; 3]) -> bool {
         let mut spans = [(0i32, 0i32); 3];
+        let mut sorted = [[0.0f32; 2]; 3];
         for axis in 0..3 {
             if !min[axis].is_finite() || !max[axis].is_finite() {
                 return false;
@@ -563,11 +707,14 @@ impl StaticGrid {
                 return false;
             };
             spans[axis] = span;
+            sorted[axis] = [lo, hi];
         }
         // The covered-cell count, checked (a whole-domain collider's
         // product exceeds u64 — itself proof it is over the cap).
-        // Over-limit or overflow: ONE oversized entry, never the
-        // per-cell amplification.
+        // Over-limit or overflow: the TWO-LEVEL oversized lane
+        // (SIM-08) — the coarse grid first (locality over the
+        // oversized population), the capped residual list for what
+        // still spans too many cells.
         let mut covered: u64 = 1;
         for span in &spans {
             let per_axis = (span.1 - span.0 + 1) as u64;
@@ -580,7 +727,49 @@ impl StaticGrid {
             }
         }
         if covered > GRID_OVERSIZED_CELL_LIMIT {
-            self.oversized.push((rotated, index));
+            // The coarse spans from the SAME per-axis sorted interval
+            // the base spans came from (the conservative enclosure of
+            // every face value any linear arm can read). None is
+            // unreachable here (a coarse cell index never exceeds the
+            // base cell index's magnitude, and the base span already
+            // validated the domain) — routed to the residual list as
+            // the fail-safe, never a skip.
+            let mut coarse_spans = [(0i32, 0i32); 3];
+            for axis in 0..3 {
+                let Some(span) = grid_coarse_span(sorted[axis][0], sorted[axis][1]) else {
+                    self.oversized.push((rotated, index));
+                    return true;
+                };
+                coarse_spans[axis] = span;
+            }
+            // The coarse coverage, checked under the SAME cap
+            // discipline at the coarse scale: within the cap →
+            // per-coarse-cell entries (the audit's remote slabs,
+            // localized); over the cap or overflow → ONE residual
+            // entry (the whole-domain class, universally consulted).
+            let mut coarse_covered: u64 = 1;
+            for span in &coarse_spans {
+                let per_axis = (span.1 - span.0 + 1) as u64;
+                match coarse_covered.checked_mul(per_axis) {
+                    Some(product) => coarse_covered = product,
+                    None => {
+                        self.oversized.push((rotated, index));
+                        return true;
+                    }
+                }
+            }
+            if coarse_covered > GRID_OVERSIZED_CELL_LIMIT {
+                self.oversized.push((rotated, index));
+                return true;
+            }
+            let entry = (rotated, index);
+            for cx in coarse_spans[0].0..=coarse_spans[0].1 {
+                for cy in coarse_spans[1].0..=coarse_spans[1].1 {
+                    for cz in coarse_spans[2].0..=coarse_spans[2].1 {
+                        self.coarse.entry([cx, cy, cz]).or_default().push(entry);
+                    }
+                }
+            }
             return true;
         }
         let entry = (rotated, index);
@@ -595,29 +784,54 @@ impl StaticGrid {
     }
 
     /// The conservative candidate set for precomputed query cell
-    /// spans: walk the covered cells row-major (the canonical order —
-    /// the design's rule; any fixed order would do, since the re-sort
-    /// restores the contract order), collect the entries PLUS the
-    /// entire oversized list (Q01: every query consults it — an
-    /// oversized collider can overlap any extent, so conservative
-    /// correctness requires it as a candidate always), re-sort to
-    /// (list, index) insertion order, dedup. Duplicates (a collider
-    /// covering several walked cells) collapse here; they are
-    /// provably no-ops anyway (every accumulator update is
-    /// strict-<, so a re-evaluated collider never re-clamps), but
-    /// removing them keeps the candidate walk honest. The oversized
-    /// entries enter the SAME re-sort — they are (list, index) pairs
-    /// like any other — so the candidate sequence stays exactly the
-    /// linear walk's iteration order over a conservative superset:
-    /// bit-identity holds with oversized colliders present, ties
-    /// included (the oversized-equivalence battery pins the order tie
-    /// explicitly).
-    fn candidates(&self, spans: [(i32, i32); 3]) -> Vec<(bool, u32)> {
+    /// spans at BOTH levels (SIM-08): walk the covered BASE cells
+    /// row-major (the canonical order — the design's rule; any fixed
+    /// order would do, since the re-sort restores the contract
+    /// order), collect the entries; walk the covered COARSE cells
+    /// row-major the same way, collecting the coarse-resident
+    /// oversized colliders whose coarse cells the query's own
+    /// conservative extent overlaps (a remote megastructure no
+    /// longer enters every candidate set — only the coarse cells
+    /// near the query do); extend the RESIDUAL list (the capped
+    /// universally-consulted tail); then ONE re-sort to (list,
+    /// index) insertion order and dedup. The coarse spans come from
+    /// the SAME raw extent the base spans did — both sides of every
+    /// residency decision (insert and query) use the same monotone
+    /// floor(coord / [`GRID_OVERSIZED_CELL_SIZE`]) map, so a
+    /// coarse-resident collider whose AABB overlaps the query extent
+    /// shares the overlap point's coarse cell with the query's
+    /// coarse span (no false negatives; the coarse-level batteries
+    /// pin the bit-identity and the order tie at K=64). Duplicates
+    /// (a collider covering several walked cells at either level)
+    /// collapse in the dedup; they are provably no-ops anyway (every
+    /// accumulator update is strict-<, so a re-evaluated collider
+    /// never re-clamps), but removing them keeps the candidate walk
+    /// honest. The coarse, base, and residual entries all enter the
+    /// SAME re-sort — they are (list, index) pairs like any other —
+    /// so the candidate sequence stays exactly the linear walk's
+    /// iteration order over a conservative superset: bit-identity
+    /// holds with oversized colliders present, ties included (the
+    /// oversized-equivalence battery pins the order tie explicitly,
+    /// and the coarse-level battery extends it to the audit's scale).
+    fn candidates(
+        &self,
+        spans: [(i32, i32); 3],
+        coarse_spans: [(i32, i32); 3],
+    ) -> Vec<(bool, u32)> {
         let mut entries: Vec<(bool, u32)> = Vec::new();
         for cx in spans[0].0..=spans[0].1 {
             for cy in spans[1].0..=spans[1].1 {
                 for cz in spans[2].0..=spans[2].1 {
                     if let Some(cell) = self.cells.get(&[cx, cy, cz]) {
+                        entries.extend_from_slice(cell);
+                    }
+                }
+            }
+        }
+        for cx in coarse_spans[0].0..=coarse_spans[0].1 {
+            for cy in coarse_spans[1].0..=coarse_spans[1].1 {
+                for cz in coarse_spans[2].0..=coarse_spans[2].1 {
+                    if let Some(cell) = self.coarse.get(&[cx, cy, cz]) {
                         entries.extend_from_slice(cell);
                     }
                 }
@@ -755,7 +969,14 @@ impl CollisionWorld {
         if walked > GRID_CELL_WASTE_FACTOR * population {
             return None;
         }
-        Some(grid.candidates(spans))
+        // The coarse spans from the SAME extent (SIM-08): a
+        // coarse-resident collider overlapping the extent shares the
+        // overlap point's coarse cell with these spans. None is
+        // unreachable after the base spans succeeded (coarse cell
+        // indices never exceed the base indices' magnitude) — the
+        // linear path as the fail-safe, never a skip.
+        let coarse_spans = grid_coarse_query_spans(extent_min, extent_max)?;
+        Some(grid.candidates(spans, coarse_spans))
     }
 
     /// The broad-phase candidates for one axis sweep: the SWEPT box
@@ -4686,11 +4907,30 @@ mod tests {
         let BroadPhase::Grid(grid) = &world.grid else {
             panic!("the mixed oversized world keeps the grid active");
         };
+        // SIM-08's two-level lane: the ±4 M m slab's coarse coverage
+        // (500,001)² itself exceeds the coarse cap → ONE RESIDUAL
+        // entry, universally consulted; the 60 m prism's coarse
+        // coverage is 6×6×1 = 36 coarse cells → COARSE-RESIDENT (in
+        // NO base cell, in no residual entry — localized, the exact
+        // class the second level exists for). Both remain candidates
+        // for every query that can reach them, through the same
+        // re-sort, so every behavioral assertion below is unchanged.
         assert_eq!(
             grid.oversized,
-            vec![(false, 0), (true, 0)],
-            "the slab (axis-aligned index 0) and the big prism (rotated \
-             index 0) are the two oversized entries, in push order"
+            vec![(false, 0)],
+            "only the whole-domain slab (axis-aligned index 0) is \
+             residual — the big prism (rotated index 0) is \
+             coarse-resident, not on the residual list"
+        );
+        let prism_coarse_entries: usize = grid
+            .coarse
+            .values()
+            .map(|cell| cell.iter().filter(|&&entry| entry.0).count())
+            .sum();
+        assert_eq!(
+            prism_coarse_entries, 36,
+            "the 60 m prism covers exactly 36 coarse cells (6×6×1 at the \
+             16 m coarse cell over its ~71×71×2 m world AABB)"
         );
         let mut linear = world.clone();
         force_broad_phase(&mut linear, false);
@@ -4821,11 +5061,7 @@ mod tests {
             let mut world = CollisionWorld::new(0.0);
             for row in 0..16 {
                 for col in 0..32 {
-                    world = world.with_box(
-                        [col as f32 * 4.0, 0.0, row as f32 * 4.0],
-                        0.5,
-                        1.0,
-                    );
+                    world = world.with_box([col as f32 * 4.0, 0.0, row as f32 * 4.0], 0.5, 1.0);
                 }
             }
             // The audit's oversized row: 400×2×0.5 m slabs starting
@@ -5034,11 +5270,15 @@ mod tests {
     fn broad_phase_oversized_canonical_order_through_coarse_level() {
         let config = PlayerConfig::default();
         // The LOCAL oversized slab (axis-aligned index 0): y ∈ [0, 2],
-        // x ±200 m, z ∈ [0, 0.5] — 26×1×1 coarse cells, straddling
-        // the probe street.
+        // x ±200 m, z ∈ [−2, 2] — 26×1×2 = 52 coarse cells,
+        // straddling the probe street. The z-span MIRRORS the tie
+        // box's (±2 m): the z-pushes (±2.35) exceed the tie
+        // magnitude (1.0001), so the +Y/+X magnitude TIE is the
+        // minimal push and the order decides it (the landed K=2
+        // battery used a ±4 M m z-span for the same reason).
         let slab = StaticCollider {
-            min: [-200.0, 0.0, 0.0],
-            max: [200.0, 2.0, 0.5],
+            min: [-200.0, 0.0, -2.0],
+            max: [200.0, 2.0, 2.0],
         };
         // The local tie box (index 1): its +X push is the SAME
         // expression as the slab's +Y push (col.max + SKIN −
@@ -5065,11 +5305,7 @@ mod tests {
         // sources: base cells AND the coarse level in one query).
         for i in 0..8 {
             world = world.with_box(
-                [
-                    (i % 4) as f32 * 2.0 - 3.0,
-                    0.0,
-                    4.0 + (i / 4) as f32 * 2.0,
-                ],
+                [(i % 4) as f32 * 2.0 - 3.0, 0.0, 4.0 + (i / 4) as f32 * 2.0],
                 0.5,
                 1.0,
             );
@@ -5223,11 +5459,7 @@ mod tests {
             let mut world = CollisionWorld::new(0.0);
             for row in 0..16 {
                 for col in 0..32 {
-                    world = world.with_box(
-                        [col as f32 * 4.0, 0.0, row as f32 * 4.0],
-                        0.5,
-                        1.0,
-                    );
+                    world = world.with_box([col as f32 * 4.0, 0.0, row as f32 * 4.0], 0.5, 1.0);
                 }
             }
             for k in 0..remote_slabs {
@@ -5371,35 +5603,34 @@ mod tests {
             let mut vy = 0.0f32;
             let start = std::time::Instant::now();
             for tick in 0..50 {
-                for m in 0..movers.len() {
-                    let (min, max) = player_box(movers[m], &config);
+                for (m, mover) in movers.iter_mut().enumerate() {
+                    let (min, max) = player_box(*mover, &config);
                     let dx = ((m + tick) % 7) as f32 * 0.05 - 0.15;
                     let dz = ((m + tick) % 5) as f32 * 0.06 - 0.12;
                     let (allowed_x, _) = world.sweep_axis(min, max, 0, dx);
-                    movers[m][0] += allowed_x;
-                    let (min, max) = player_box(movers[m], &config);
+                    mover[0] += allowed_x;
+                    let (min, max) = player_box(*mover, &config);
                     let (allowed_z, _) = world.sweep_axis(min, max, 2, dz);
-                    movers[m][2] += allowed_z;
+                    mover[2] += allowed_z;
                     vy = (vy - 0.166).max(-4.0);
-                    let (min, max) = player_box(movers[m], &config);
+                    let (min, max) = player_box(*mover, &config);
                     let (allowed_y, hit_ground) = world.sweep_axis(min, max, 1, vy);
-                    movers[m][1] += allowed_y;
+                    mover[1] += allowed_y;
                     if hit_ground {
                         vy = 0.0;
                     }
-                    let (min, max) = player_box(movers[m], &config);
+                    let (min, max) = player_box(*mover, &config);
                     if let Some(push) = world.depenetration(min, max) {
-                        movers[m][0] += push[0];
-                        movers[m][1] += push[1];
-                        movers[m][2] += push[2];
+                        mover[0] += push[0];
+                        mover[1] += push[1];
+                        mover[2] += push[2];
                     }
                 }
                 if tick % 10 == 9 {
                     trace.extend_from_slice(&movers);
                 }
             }
-            let per_mover_tick_ns =
-                start.elapsed().as_secs_f64() / (64.0 * 50.0) * 1e9;
+            let per_mover_tick_ns = start.elapsed().as_secs_f64() / (64.0 * 50.0) * 1e9;
             (trace, per_mover_tick_ns)
         };
         let (grid_trace, grid_move_ns) = simulate(&world);
