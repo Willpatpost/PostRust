@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! The Cycle 6-F shadow gates (see docs/AUTONOMOUS-CYCLE-PROTOCOL.md
 //! §2 item 2) and the Era-1 SOFT-shadow gate: the shadow map's depth
 //! values pinned against the CPU raycaster (the known-answer check —

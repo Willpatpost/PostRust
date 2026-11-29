@@ -12,25 +12,47 @@
 pub mod backup;
 pub mod behavior_measurement;
 pub mod benchmark;
+// E10 (the project-review headless-consumer finding): the
+// whole-module presentation surface — every SDL shell mode, the
+// Vulkan render demos, the lit-city/garage scene routes, the render
+// census harness, the encounter presentation adapters, and the
+// renderer-dependent benchmarks — compiles ONLY under the
+// default-on `presentation` feature (the crate's engine-renderer
+// and engine-shell edges resolve through it; a headless consumer
+// builds none of it). The mixed demo modules (persist, player,
+// playable, encounter, combat) and the crowd spine
+// (corner_population/corner_routes/corner_behavior) carry their own
+// finer-grained cfg split instead: their headless halves and
+// simulation spines stay always-compiled.
+#[cfg(feature = "presentation")]
 pub mod census;
 pub mod combat_adoption;
 pub mod combat_demo;
 pub mod corner_behavior;
+#[cfg(feature = "presentation")]
 pub mod corner_demo;
 pub mod corner_population;
 pub mod corner_routes;
+#[cfg(feature = "presentation")]
 pub mod corner_scene;
 pub mod corner_timing;
+#[cfg(feature = "presentation")]
 pub mod corner_weather;
 pub mod crossing;
+#[cfg(feature = "presentation")]
 pub mod encounter_benchmark;
 pub mod encounter_demo;
 pub mod encounter_events;
+#[cfg(feature = "presentation")]
 pub mod encounter_frame;
+#[cfg(feature = "presentation")]
 mod encounter_hud;
+#[cfg(feature = "presentation")]
 pub mod encounter_visuals;
 pub mod frame_timing;
+#[cfg(feature = "presentation")]
 pub mod garage_demo;
+#[cfg(feature = "presentation")]
 pub mod garage_scene;
 pub mod math;
 pub mod npc;
@@ -39,12 +61,18 @@ pub mod orchestration;
 pub mod perf_sweep;
 pub mod persist_demo;
 pub mod playable_demo;
+#[cfg(feature = "presentation")]
 mod player_controls;
 pub mod player_demo;
+pub mod presentation_options;
 pub mod region;
+#[cfg(feature = "presentation")]
 pub mod region_render;
+#[cfg(feature = "presentation")]
 pub mod render_benchmark;
+#[cfg(feature = "presentation")]
 pub mod render_demo;
+#[cfg(feature = "presentation")]
 pub mod ripple_visibility;
 pub mod save_demo;
 pub mod session;
@@ -55,6 +83,7 @@ pub mod soak_evidence;
 pub mod soak_scenario;
 pub mod store;
 pub mod sustained_load;
+#[cfg(feature = "presentation")]
 pub mod window_demo;
 pub mod worker;
 pub mod world;

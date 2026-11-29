@@ -57,10 +57,10 @@ fn headless_options(dir: &TestDir, ticks: u64, action_at: Option<u64>) -> DemoOp
     DemoOptions {
         campaign_dir: dir.root.clone(),
         fps: 60,
-        present: engine_renderer::PresentModePreference::Auto,
+        present: engine_slice::presentation_options::PresentModePreference::Auto,
         frames: None,
         overlay: true,
-        validation: engine_renderer::ValidationPreference::Auto,
+        validation: engine_slice::presentation_options::ValidationPreference::Auto,
         headless: true,
         headless_ticks: ticks,
         action_at,

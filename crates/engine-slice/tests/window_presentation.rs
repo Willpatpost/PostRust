@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! E2 (project review §E2) — the demo loops' PRESENTATION DECISION
 //! driven by the real shell through the real timing policy.
 //!

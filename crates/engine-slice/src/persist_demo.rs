@@ -81,36 +81,58 @@ use engine_persist::{
     AuthorityMode, CanonicalMedium, CommitOutcome, ConsequenceId, Hash, RevisionRecord, SyncTier,
     T1Journal, UnknownReason,
 };
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+// E10: the graphical campaign's presentation imports — the renderer
+// and shell types resolve only under the default-on `presentation`
+// feature. The HEADLESS path (run_persist_demo_headless) and the
+// shared DemoOptions below carry no renderer type at all: the
+// present/validation preferences live in
+// crate::presentation_options (the always-compiled mirror), and the
+// one conversion to the renderer's own enums happens inside
+// run_persist_demo, at RenderConfig construction.
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+#[cfg(feature = "presentation")]
 use engine_shell::{
     DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig, resident_set_kib,
 };
 
 use crate::crossing::TransitionError;
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
+#[cfg(feature = "presentation")]
 use crate::math;
 use crate::npc::{NPC_COUNT, NpcConfig, NpcWorld, REGION_COUNT, install_initial_schedules};
 use crate::orchestration::{
     CloseReport, CompletionDisposition, OrchestratedSession, PublicationHandle, PublicationOutcome,
     SessionPhase, SubmitRefusal,
 };
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
 use crate::region::{
     RegionConfig, RegionDirector, stage4_config_fingerprint_hex, stage4_state_fingerprint_hex,
 };
+#[cfg(feature = "presentation")]
 use crate::region_render::{build_region_scene_into, camera_presence, levels_compact};
 use crate::sim::{FixedStepClock, SimConfig};
 use crate::soak_evidence::{
-    EvidenceCollector, EvidenceConfig, EvidenceError, EvidenceOutcome, EvidenceRecord, FrameSample,
-    MemorySample, PackageVerification, PersistenceKind, PersistenceSample, RegionSample,
-    TickSample, lod_ordinal, verify_package,
+    EvidenceCollector, EvidenceConfig, EvidenceError, EvidenceOutcome, EvidenceRecord,
+    PackageVerification, PersistenceKind, PersistenceSample, RegionSample, TickSample, lod_ordinal,
 };
+// E10: the frame/memory sample records and the package verification
+// CALL feed the GRAPHICAL soak's summary path (the headless report
+// reads its evidence through the collector's own finalization; the
+// PackageVerification TYPE stays imported — the summary helpers'
+// public signatures carry it in every configuration).
+#[cfg(feature = "presentation")]
+use crate::soak_evidence::{FrameSample, MemorySample, verify_package};
 use crate::soak_scenario::{
-    CoverageReport, DEFAULT_STABILIZATION_DEADLINE_SECS, PublicationTerminal, STAGE6_SCENARIO_SEED,
-    ScenarioRunReport, SoakScenario, SoakScenarioId, burst_payload, coverage_gate_failure,
+    CoverageReport, PublicationTerminal, STAGE6_SCENARIO_SEED, ScenarioRunReport, SoakScenario,
+    SoakScenarioId, burst_payload,
 };
+// E10: the deadline default and the coverage-gate failure helper
+// feed the GRAPHICAL integrated soak's summary (the headless replay
+// carries its own terminal accounting).
+#[cfg(feature = "presentation")]
+use crate::soak_scenario::{DEFAULT_STABILIZATION_DEADLINE_SECS, coverage_gate_failure};
 use crate::store::{SessionStore, StoreLocation};
 
 /// The demonstration campaign's identity (the founding record's
@@ -2200,12 +2222,17 @@ impl PersistDemo {
 }
 
 // --------------------------------------------------- the graphical loop
+// (E10: everything from here through run_persist_demo's helpers is
+// presentation-only — the headless twin shares the campaign, the
+// crossings, the publication, and the close, never the camera, the
+// shell, or the renderer.)
 
 /// The demo's camera policy — the Stage 2/4 navigation verbatim (the
 /// application owns camera policy, not the renderer). `Space` is the
 /// deliberate action key; every historical binding (WASD, mouse look,
 /// Q/E roll, R/F vertical, Shift sprint, O overlay, Esc quit) behaves
 /// exactly as the render demo's does.
+#[cfg(feature = "presentation")]
 struct Camera {
     position: [f32; 3],
     yaw: f32,
@@ -2213,6 +2240,7 @@ struct Camera {
     roll: f32,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for Camera {
     fn default() -> Self {
         Camera {
@@ -2224,6 +2252,7 @@ impl Default for Camera {
     }
 }
 
+#[cfg(feature = "presentation")]
 impl Camera {
     fn update(&mut self, snapshot: &InputSnapshot, app: &ShellApp, dt: f32) -> [f32; 3] {
         let look = 0.0025;
@@ -2263,6 +2292,11 @@ impl Camera {
 /// S6-C4) plus the structural dormant occupancy (held obligations per
 /// region) and the capture ledger's pending total. Attribution
 /// metadata, never an allocation-exact per-NPC cost.
+///
+/// (E10: the RSS sampler is the SHELL's — the graphical loop's
+/// evidence emission; the headless path's memory evidence is the
+/// structural occupancy the scenario report already carries.)
+#[cfg(feature = "presentation")]
 fn emit_memory_evidence(demo: &PersistDemo, evidence: &EvidenceCollector) {
     let session = demo.session();
     let spine = session.spine();
@@ -2644,6 +2678,13 @@ pub fn soak_summary_json(
 /// OR an application-level failure — a refused tick, a render error)
 /// runs the graceful durable close, with the original error preserved
 /// and the close outcome reported independently.
+/// The GRAPHICAL campaign demo (`--demo-persist <dir>` without
+/// `--headless`) — presentation-only (E10): the SDL shell, the
+/// Vulkan renderer, the region scene adapter, and the integrated
+/// wall-clock soak all live here, behind the default-on
+/// `presentation` feature. The headless twin below shares every
+/// gameplay, persistence, and replay transition with this path.
+#[cfg(feature = "presentation")]
 pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
     // C3-F2A: the integrated soak REQUIRES its scenario and its
     // evidence package (the workload definition and the audit trail
@@ -2672,8 +2713,8 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
     // The explicit opt-in (P3): the campaign visualization presents
     // over the Stage-2 demonstration scene, as it always has.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,

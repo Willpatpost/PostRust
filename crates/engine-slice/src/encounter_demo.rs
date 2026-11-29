@@ -49,20 +49,35 @@ use engine_core::{
     MoveIntent, PlayerDriver, PlayerState, RotatedCollider, Spine, StaticCollider, Tick, WeaponId,
     WeaponSet, WeaponSpec, camera_pose_obstructed, health_full, look_direction, try_fire,
 };
+// E10: the interactive courtyard's presentation imports — the four
+// deterministic HEADLESS scenarios below (winnable, failure, wave
+// winnable, wave failure) share the arena, the configs, the state,
+// and the evidence strings, never the renderer, the shell, the
+// audio cues, or the frame adapter.
+#[cfg(feature = "presentation")]
 use engine_renderer::scene::SceneVertex;
-use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, Renderer,
-    ValidationPreference,
-};
+#[cfg(feature = "presentation")]
+use engine_renderer::{DemoScenePreference, DepthFormatPreference, RenderConfig, Renderer};
+// E10: the option fields carry the always-compiled preference
+// mirror (the fields themselves are presentation-gated with the
+// interactive half).
+#[cfg(feature = "presentation")]
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
+#[cfg(feature = "presentation")]
 use engine_shell::{
     Audio, AudioStatus, DriverPreference, InputSnapshot, Keycode, MouseButton, ShellApp,
     ShellConfig,
 };
 
 use crate::encounter_events::{PresentationEvent, PresentationStream, RayFact, RayImpact, Volley};
+#[cfg(feature = "presentation")]
 use crate::encounter_frame::EncounterFrame;
+#[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
-use crate::playable_demo::{map_playable_input, playable_player_config};
+#[cfg(feature = "presentation")]
+use crate::playable_demo::map_playable_input;
+use crate::playable_demo::playable_player_config;
+#[cfg(feature = "presentation")]
 use crate::player_controls::{Action, PlayerControls};
 
 // ==================================================== the arena layout
@@ -2000,6 +2015,9 @@ pub fn encounter_fingerprint_hex(demo: &EncounterDemo) -> String {
 /// (movement, look, camera toggle — the SAME mapping, so the
 /// corrected mouse controls hold) plus the fire edge.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+// E10: the shell-snapshot input mapping is the interactive
+// half's.
+#[cfg(feature = "presentation")]
 pub struct EncounterMappedInput {
     pub intent: MoveIntent,
     /// A fresh left-mouse press this frame (edge-triggered).
@@ -2019,6 +2037,7 @@ pub struct EncounterMappedInput {
 /// Maps a shell snapshot onto the encounter intents: the playable
 /// mapping verbatim plus left-mouse fire, R reset, and the weapon
 /// selection edges.
+#[cfg(feature = "presentation")]
 pub fn map_encounter_input(snapshot: &InputSnapshot, sprint_held: bool) -> EncounterMappedInput {
     let playable = map_playable_input(snapshot, sprint_held);
     let neutral = snapshot.focus_lost || snapshot.minimized;
@@ -2044,6 +2063,7 @@ pub fn map_encounter_input(snapshot: &InputSnapshot, sprint_held: bool) -> Encou
 
 /// Demo options; CLI parsing lives in the binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "presentation")]
 pub struct EncounterOptions {
     pub fps: u32,
     pub present: PresentModePreference,
@@ -2052,6 +2072,7 @@ pub struct EncounterOptions {
     pub validation: ValidationPreference,
 }
 
+#[cfg(feature = "presentation")]
 impl Default for EncounterOptions {
     fn default() -> Self {
         EncounterOptions {
@@ -2065,6 +2086,7 @@ impl Default for EncounterOptions {
 }
 
 /// Eight corners are indexed by the high X, Y and Z bits respectively.
+#[cfg(feature = "presentation")]
 fn box_corners(min: [f32; 3], max: [f32; 3]) -> [[f32; 3]; 8] {
     std::array::from_fn(|i| {
         std::array::from_fn(|axis| {
@@ -2079,6 +2101,7 @@ fn box_corners(min: [f32; 3], max: [f32; 3]) -> [[f32; 3]; 8] {
 
 /// Clockwise faces as seen from outside, matching the Vulkan scene pipeline.
 /// Both oriented cover and axis-aligned bodies use the same winding.
+#[cfg(feature = "presentation")]
 fn append_box(vertices: &mut Vec<SceneVertex>, corners: [[f32; 3]; 8], color: [f32; 3]) {
     for ([a, b, c, d], light) in [
         ([6, 2, 3, 7], 1.0),
@@ -2152,10 +2175,14 @@ pub fn cover_render_pieces() -> [(RotatedCollider, [f32; 3]); 2] {
 /// Assembles one encounter frame's scene geometry into `out`
 /// (cleared first) — the shared presentation seam (the playable
 /// demo's discipline).
+#[cfg(feature = "presentation")]
 pub fn build_encounter_vertices_into(out: &mut Vec<SceneVertex>, demo: &EncounterDemo) {
     build_arena(out, demo, true);
 }
 
+// (E10: the arena's scene-geometry assembly is the presentation
+// seam — the headless scenarios never build vertices.)
+#[cfg(feature = "presentation")]
 pub(crate) fn build_arena(out: &mut Vec<SceneVertex>, demo: &EncounterDemo, box_proxy: bool) {
     out.clear();
     visit_encounter_boxes(demo, box_proxy, |min, max, color| {
@@ -2170,6 +2197,7 @@ pub(crate) fn build_arena(out: &mut Vec<SceneVertex>, demo: &EncounterDemo, box_
 }
 
 /// Append the exact collision shape, including its rotation, to the world batch.
+#[cfg(feature = "presentation")]
 pub fn push_rotated_box(
     vertices: &mut Vec<SceneVertex>,
     collider: &RotatedCollider,
@@ -2192,11 +2220,14 @@ pub fn push_rotated_box(
 /// — gameplay never gates on audio), and the HUD data consumed by
 /// the basic overlay (SEAT F renders the refined presentation
 /// against the same `EncounterHud` read).
+// E10: the interactive courtyard demo — presentation-only.
+#[cfg(feature = "presentation")]
 pub fn run_encounter_demo(options: EncounterOptions) -> Result<(), String> {
     run_encounter_demo_with_hud_scale(options, 1.0)
 }
 
 /// Runs the encounter with HUD text and geometry scaled relative to the default.
+#[cfg(feature = "presentation")]
 pub fn run_encounter_demo_with_hud_scale(
     options: EncounterOptions,
     hud_scale: f32,
@@ -2226,8 +2257,8 @@ pub fn run_encounter_demo_with_hud_scale(
     // The scene-separation idiom: a game scene — the default omitted
     // renderer with the demo's OWN geometry.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: false,
         demo_scene: DemoScenePreference::Omitted,
         depth_format: DepthFormatPreference::Auto,

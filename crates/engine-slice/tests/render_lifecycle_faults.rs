@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! THE CA-01/CA-10/CA-11 LIFECYCLE FAULT BATTERY (the renderer
 //! lifecycle/sync trio — the Codex full-engine audit's
 //! highest-severity cluster): the three injected-failure

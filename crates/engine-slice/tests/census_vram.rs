@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! THE P5 R0 §9.1 BATTERY (the VRAM census — the row that gates
 //! §6/B14): per feature family {dry, +shadows, +post, +wet,
 //! +wet+post, maximal composition} × extent {1280×720, 1920×1080,

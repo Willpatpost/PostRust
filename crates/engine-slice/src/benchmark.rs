@@ -1253,10 +1253,13 @@ fn overhead_options(root: &Path, evidence: Option<EvidenceConfig>) -> DemoOption
     DemoOptions {
         campaign_dir: root.to_path_buf(),
         fps: 60,
-        present: engine_renderer::PresentModePreference::Auto,
+        // E10: the preference mirror (always compiled) — the headless
+        // benchmark's DemoOptions carries the same parsed values the
+        // CLI would, without resolving the renderer dependency.
+        present: crate::presentation_options::PresentModePreference::Auto,
         frames: None,
         overlay: true,
-        validation: engine_renderer::ValidationPreference::Auto,
+        validation: crate::presentation_options::ValidationPreference::Auto,
         headless: true,
         headless_ticks: 600,
         action_at: Some(300),

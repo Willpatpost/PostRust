@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! THE P5 R0 §9.2 BATTERY (the repack matrix — A18/R2's
 //! before/after row): populations {6, 24, 1k, 4k} × dirty fraction
 //! {0%, the stander mix, 100%} × {instance repack, pose evaluation,

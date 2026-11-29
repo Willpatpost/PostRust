@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! The orientation corrective's A6 regression: the REAL renderer
 //! (instance, swapchain, pipelines, capture readback) under a software
 //! Vulkan ICD, driven through the EXACT mvp chain the demos use

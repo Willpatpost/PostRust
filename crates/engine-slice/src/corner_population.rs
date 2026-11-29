@@ -64,42 +64,87 @@
 //! non-cardinal coverage belongs to the gate fixture (and the
 //! scaffold's known-answer tests), not to this table.
 
+// E10: the crowd's placement table is PLAIN DATA (the behavior
+// spine, the routes, and the memory lane read it headlessly); the
+// renderer's ProxyInstance view of the same records is derived
+// behind the presentation feature (`CrowdAppearance::proxy`).
+#[cfg(feature = "presentation")]
 use engine_renderer::proxy_instances::{InstanceTransform, ProxyInstance};
+
+/// One crowd member's appearance record — the placement table's
+/// plain-data form (E10): position, facing, scale, tint, pose slot,
+/// and alpha are SIMULATION-SIDE world content, carried always; the
+/// renderer's own `ProxyInstance` is a field-for-field projection
+/// of this record (byte-identical by construction — the conversion
+/// is the presentation seam, never a re-authoring).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrowdAppearance {
+    /// The instance origin (the proxy mesh's feet).
+    pub pos: [f32; 3],
+    /// The yaw as a turn fraction (u16 turn units).
+    pub turn: u16,
+    /// The uniform scale.
+    pub scale: f32,
+    /// The per-instance albedo tint.
+    pub tint: [f32; 3],
+    /// The pose palette slot.
+    pub pose_index: u32,
+    /// The per-instance alpha (opaque populations: 1.0).
+    pub alpha: f32,
+}
+
+#[cfg(feature = "presentation")]
+impl CrowdAppearance {
+    /// The renderer's instance view — the field-for-field
+    /// conversion (the placement table's historical bytes).
+    pub fn proxy(self) -> ProxyInstance {
+        ProxyInstance {
+            transform: InstanceTransform {
+                pos: self.pos,
+                turn: self.turn,
+                scale: self.scale,
+            },
+            tint: self.tint,
+            pose_index: self.pose_index,
+            alpha: self.alpha,
+        }
+    }
+}
 
 /// The 24 pedestrian placements, in fixed order: the crosswalk
 /// waiters (8), the crossers (2), then the sidewalk strollers (14).
 /// Tints are a hand-authored street palette (deliberately not a
 /// gradient or a seeded generator — pure data).
 #[rustfmt::skip]
-const NPC_TABLE: [ProxyInstance; 24] = [
+const NPC_TABLE: [CrowdAppearance; 24] = [
     // -- Crosswalk waiters (8): two per end of the west and north
     //    crosswalks — the two crosswalks the camera route passes.
     // West crosswalk, south end (the south band at the crosswalk
     // line): facing north (turn 0), waiting to cross the west arm.
-    ProxyInstance { transform: InstanceTransform { pos: [-5.0, 0.02, -4.5], turn: 0, scale: 1.0 }, tint: [0.85, 0.70, 0.55] , pose_index: 0, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-5.7, 0.02, -4.8], turn: 0, scale: 1.0 }, tint: [0.20, 0.45, 0.75] , pose_index: 1, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.0, 0.02, -4.5], turn: 0, scale: 1.0, tint: [0.85, 0.70, 0.55] , pose_index: 0, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.7, 0.02, -4.8], turn: 0, scale: 1.0, tint: [0.20, 0.45, 0.75] , pose_index: 1, alpha: 1.0 },
     // West crosswalk, north end (the north band at the crosswalk
     // line): facing south (turn 32768).
-    ProxyInstance { transform: InstanceTransform { pos: [-5.1, 0.02, 4.5], turn: 32768, scale: 1.0 }, tint: [0.90, 0.35, 0.20] , pose_index: 2, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-5.7, 0.02, 4.9], turn: 32768, scale: 1.0 }, tint: [0.35, 0.75, 0.30] , pose_index: 3, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.1, 0.02, 4.5], turn: 32768, scale: 1.0, tint: [0.90, 0.35, 0.20] , pose_index: 2, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.7, 0.02, 4.9], turn: 32768, scale: 1.0, tint: [0.35, 0.75, 0.30] , pose_index: 3, alpha: 1.0 },
     // North crosswalk, west end (the west band at the crosswalk
     // line): facing east (turn 16384), waiting to cross the north
     // arm. The lead stands tight to the road edge, off the corner
     // the west crosswalk's north-end pair occupies.
-    ProxyInstance { transform: InstanceTransform { pos: [-4.5, 0.02, 5.1], turn: 16384, scale: 1.0 }, tint: [0.75, 0.30, 0.60] , pose_index: 4, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-4.9, 0.02, 5.7], turn: 16384, scale: 1.0 }, tint: [0.95, 0.80, 0.40] , pose_index: 5, alpha: 1.0 },
+    CrowdAppearance { pos: [-4.5, 0.02, 5.1], turn: 16384, scale: 1.0, tint: [0.75, 0.30, 0.60] , pose_index: 4, alpha: 1.0 },
+    CrowdAppearance { pos: [-4.9, 0.02, 5.7], turn: 16384, scale: 1.0, tint: [0.95, 0.80, 0.40] , pose_index: 5, alpha: 1.0 },
     // North crosswalk, east end (the east band at the crosswalk
     // line): facing west (turn 49152).
-    ProxyInstance { transform: InstanceTransform { pos: [4.5, 0.02, 5.1], turn: 49152, scale: 1.0 }, tint: [0.15, 0.55, 0.85] , pose_index: 6, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [4.9, 0.02, 5.7], turn: 49152, scale: 1.0 }, tint: [0.60, 0.60, 0.65] , pose_index: 7, alpha: 1.0 },
+    CrowdAppearance { pos: [4.5, 0.02, 5.1], turn: 49152, scale: 1.0, tint: [0.15, 0.55, 0.85] , pose_index: 6, alpha: 1.0 },
+    CrowdAppearance { pos: [4.9, 0.02, 5.7], turn: 49152, scale: 1.0, tint: [0.60, 0.60, 0.65] , pose_index: 7, alpha: 1.0 },
     // -- Crossers (2): mid-crosswalk, the only pedestrians in the
     //    road. The west crosswalk is crossed northbound (turn 0),
     //    the north crosswalk eastbound (turn 16384); both hold
     //    >= 1.0 m of footprint-inclusive clearance from the camera
     //    route, which runs z~0 through the west arm and x~0 through
     //    the north arm.
-    ProxyInstance { transform: InstanceTransform { pos: [-5.0, 0.02, 1.5], turn: 0, scale: 1.0 }, tint: [0.45, 0.80, 0.75] , pose_index: 8, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [1.5, 0.02, 5.0], turn: 16384, scale: 1.0 }, tint: [0.70, 0.20, 0.20] , pose_index: 9, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.0, 0.02, 1.5], turn: 0, scale: 1.0, tint: [0.45, 0.80, 0.75] , pose_index: 8, alpha: 1.0 },
+    CrowdAppearance { pos: [1.5, 0.02, 5.0], turn: 16384, scale: 1.0, tint: [0.70, 0.20, 0.20] , pose_index: 9, alpha: 1.0 },
     // -- Sidewalk strollers (14): walking along the bands (parallel
     //    to the road they border), both directions represented. The
     //    far south-east strip is deliberately empty — the route's
@@ -109,29 +154,29 @@ const NPC_TABLE: [ProxyInstance; 24] = [
     // south (turn 32768). The v2 footprint (0.36 m) moved the
     // band's building-clear line outward — the southbound stroller
     // stands at x -4.8 (the corner clearance 1.2 m).
-    ProxyInstance { transform: InstanceTransform { pos: [-5.0, 0.02, 7.5], turn: 0, scale: 1.0 }, tint: [0.55, 0.40, 0.30] , pose_index: 10, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-4.8, 0.02, 10.0], turn: 32768, scale: 1.0 }, tint: [0.80, 0.50, 0.30] , pose_index: 11, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.0, 0.02, 7.5], turn: 0, scale: 1.0, tint: [0.55, 0.40, 0.30] , pose_index: 10, alpha: 1.0 },
+    CrowdAppearance { pos: [-4.8, 0.02, 10.0], turn: 32768, scale: 1.0, tint: [0.80, 0.50, 0.30] , pose_index: 11, alpha: 1.0 },
     // West band, south of the E-W road.
-    ProxyInstance { transform: InstanceTransform { pos: [-5.1, 0.02, -7.5], turn: 32768, scale: 1.0 }, tint: [0.30, 0.30, 0.35] , pose_index: 12, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-4.9, 0.02, -10.0], turn: 0, scale: 1.0 }, tint: [0.90, 0.75, 0.60] , pose_index: 13, alpha: 1.0 },
+    CrowdAppearance { pos: [-5.1, 0.02, -7.5], turn: 32768, scale: 1.0, tint: [0.30, 0.30, 0.35] , pose_index: 12, alpha: 1.0 },
+    CrowdAppearance { pos: [-4.9, 0.02, -10.0], turn: 0, scale: 1.0, tint: [0.90, 0.75, 0.60] , pose_index: 13, alpha: 1.0 },
     // East band, north of the E-W road. The southbound stroller
     // stands at x 4.8 for the v2 footprint's corner clearance.
-    ProxyInstance { transform: InstanceTransform { pos: [5.0, 0.02, 8.0], turn: 0, scale: 1.0 }, tint: [0.25, 0.60, 0.40] , pose_index: 14, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [4.8, 0.02, 10.5], turn: 32768, scale: 1.0 }, tint: [0.85, 0.60, 0.70] , pose_index: 15, alpha: 1.0 },
+    CrowdAppearance { pos: [5.0, 0.02, 8.0], turn: 0, scale: 1.0, tint: [0.25, 0.60, 0.40] , pose_index: 14, alpha: 1.0 },
+    CrowdAppearance { pos: [4.8, 0.02, 10.5], turn: 32768, scale: 1.0, tint: [0.85, 0.60, 0.70] , pose_index: 15, alpha: 1.0 },
     // East band, south of the E-W road.
-    ProxyInstance { transform: InstanceTransform { pos: [5.1, 0.02, -7.0], turn: 0, scale: 1.0 }, tint: [0.40, 0.40, 0.55] , pose_index: 16, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [4.9, 0.02, -9.5], turn: 32768, scale: 1.0 }, tint: [0.95, 0.55, 0.30] , pose_index: 17, alpha: 1.0 },
+    CrowdAppearance { pos: [5.1, 0.02, -7.0], turn: 0, scale: 1.0, tint: [0.40, 0.40, 0.55] , pose_index: 16, alpha: 1.0 },
+    CrowdAppearance { pos: [4.9, 0.02, -9.5], turn: 32768, scale: 1.0, tint: [0.95, 0.55, 0.30] , pose_index: 17, alpha: 1.0 },
     // North band, west of the N-S road: walking east (turn 16384)
     // and west (turn 49152). The westbound stroller stands at
     // z 4.8 for the v2 footprint's corner clearance.
-    ProxyInstance { transform: InstanceTransform { pos: [-7.5, 0.02, 5.0], turn: 16384, scale: 1.0 }, tint: [0.65, 0.75, 0.30] , pose_index: 18, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-10.0, 0.02, 4.8], turn: 49152, scale: 1.0 }, tint: [0.50, 0.65, 0.80] , pose_index: 19, alpha: 1.0 },
+    CrowdAppearance { pos: [-7.5, 0.02, 5.0], turn: 16384, scale: 1.0, tint: [0.65, 0.75, 0.30] , pose_index: 18, alpha: 1.0 },
+    CrowdAppearance { pos: [-10.0, 0.02, 4.8], turn: 49152, scale: 1.0, tint: [0.50, 0.65, 0.80] , pose_index: 19, alpha: 1.0 },
     // North band, east of the N-S road.
-    ProxyInstance { transform: InstanceTransform { pos: [7.5, 0.02, 5.0], turn: 49152, scale: 1.0 }, tint: [0.80, 0.35, 0.45] , pose_index: 20, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [10.0, 0.02, 4.9], turn: 16384, scale: 1.0 }, tint: [0.30, 0.70, 0.55] , pose_index: 21, alpha: 1.0 },
+    CrowdAppearance { pos: [7.5, 0.02, 5.0], turn: 49152, scale: 1.0, tint: [0.80, 0.35, 0.45] , pose_index: 20, alpha: 1.0 },
+    CrowdAppearance { pos: [10.0, 0.02, 4.9], turn: 16384, scale: 1.0, tint: [0.30, 0.70, 0.55] , pose_index: 21, alpha: 1.0 },
     // South band, west of the N-S road.
-    ProxyInstance { transform: InstanceTransform { pos: [-7.0, 0.02, -5.0], turn: 16384, scale: 1.0 }, tint: [0.70, 0.65, 0.50] , pose_index: 22, alpha: 1.0 },
-    ProxyInstance { transform: InstanceTransform { pos: [-9.5, 0.02, -5.1], turn: 49152, scale: 1.0 }, tint: [0.55, 0.30, 0.65] , pose_index: 23, alpha: 1.0 },
+    CrowdAppearance { pos: [-7.0, 0.02, -5.0], turn: 16384, scale: 1.0, tint: [0.70, 0.65, 0.50] , pose_index: 22, alpha: 1.0 },
+    CrowdAppearance { pos: [-9.5, 0.02, -5.1], turn: 49152, scale: 1.0, tint: [0.55, 0.30, 0.65] , pose_index: 23, alpha: 1.0 },
 ];
 
 /// The 2 vehicle placements, in fixed order (westbound then
@@ -142,13 +187,14 @@ const NPC_TABLE: [ProxyInstance; 24] = [
 /// entering camera), the northbound one DEPARTED (north of the north
 /// crosswalk, nose north — the east crosser passes behind it).
 #[rustfmt::skip]
-const VEHICLE_TABLE: [ProxyInstance; 2] = [
+#[cfg(feature = "presentation")]
+const VEHICLE_TABLE: [CrowdAppearance; 2] = [
     // Westbound, the north lane (z = +2) of the E-W road's east arm:
     // nose west (turn 49152), stopped short east of the box.
-    ProxyInstance { transform: InstanceTransform { pos: [9.0, 0.0, 2.0], turn: 49152, scale: 1.0 }, tint: [0.75, 0.18, 0.15] , pose_index: 0, alpha: 1.0 },
+    CrowdAppearance { pos: [9.0, 0.0, 2.0], turn: 49152, scale: 1.0, tint: [0.75, 0.18, 0.15] , pose_index: 0, alpha: 1.0 },
     // Northbound, the east lane (x = +2) of the N-S road's north
     // arm: nose north (turn 0), departed clear of the crosswalk.
-    ProxyInstance { transform: InstanceTransform { pos: [2.0, 0.0, 9.0], turn: 0, scale: 1.0 }, tint: [0.15, 0.25, 0.70] , pose_index: 0, alpha: 1.0 },
+    CrowdAppearance { pos: [2.0, 0.0, 9.0], turn: 0, scale: 1.0, tint: [0.15, 0.25, 0.70] , pose_index: 0, alpha: 1.0 },
 ];
 
 /// The corner population: 24 NPCs then 2 vehicles, in the fixed
@@ -253,8 +299,9 @@ const NPC_PHASE: [Phase; 24] = [
 /// skinning claim (the packed-bytes pin below was repinned
 /// consciously; the pixels are identical by the skin-matrix
 /// identity proof).
+#[cfg(feature = "presentation")]
 pub fn corner_population() -> (Vec<ProxyInstance>, Vec<ProxyInstance>) {
-    let mut npc = NPC_TABLE.to_vec();
+    let mut npc: Vec<ProxyInstance> = NPC_TABLE.iter().map(|e| e.proxy()).collect();
     let mapping = stander_dedup_block_indices(
         &NPC_PHASE
             .iter()
@@ -264,7 +311,7 @@ pub fn corner_population() -> (Vec<ProxyInstance>, Vec<ProxyInstance>) {
     for (instance, &block) in npc.iter_mut().zip(mapping.iter()) {
         instance.pose_index = block;
     }
-    (npc, VEHICLE_TABLE.to_vec())
+    (npc, VEHICLE_TABLE.iter().map(|e| e.proxy()).collect())
 }
 
 /// The placement table's phase column (the animated-population
@@ -357,21 +404,28 @@ pub type Block = [[[f32; 4]; 4]; engine_animation::HUMANOID_JOINTS];
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "presentation")]
     use engine_renderer::lit_scene::{SCENE_EXTENT, camera_route};
+    #[cfg(feature = "presentation")]
     use engine_renderer::proxy_instances::{INSTANCE_STRIDE, repack_populations};
 
     /// The pedestrian footprint radius: the v2 humanoid's worst
     /// corner (the upper arms at |x| 0.33, z 0.06 → half-diagonal
     /// ~0.335; the lower legs' forward feet smaller; rounded up).
+    #[cfg(feature = "presentation")]
     const FOOTPRINT: f32 = 0.36;
     /// The v2 sedan's half extents (width x, length z at turn 0):
     /// the wheels' outer edge 0.975 and the body's nose/tail 2.20.
+    #[cfg(feature = "presentation")]
     const VEHICLE_HALF_WIDTH: f32 = 0.98;
+    #[cfg(feature = "presentation")]
     const VEHICLE_HALF_LENGTH: f32 = 2.20;
     /// The building masses begin where BOTH coordinates reach 6 m
     /// (the corner blocks; the road edge is 4 m, the sidewalk ring
     /// spans between).
+    #[cfg(feature = "presentation")]
     const BUILDING_LINE: f32 = 6.0;
+    #[cfg(feature = "presentation")]
     const ROAD_EDGE: f32 = 4.0;
 
     /// The counts, heights, scales, and cardinal turns are pinned:
@@ -379,6 +433,7 @@ mod tests {
     /// convention puts feet at 0.02 and vehicles at 0.0, and this is
     /// a placement table (uniform scale, cardinal facings only).
     #[test]
+    #[cfg(feature = "presentation")]
     fn counts_heights_scales_and_turns_are_pinned() {
         let (npc, vehicle) = corner_population();
         assert_eq!(npc.len(), 24, "the ladder's 24-NPC pin");
@@ -437,6 +492,7 @@ mod tests {
     /// extent) — except the crossers, who stand mid-crosswalk: on
     /// the road, inside their crosswalk band with footprint margin.
     #[test]
+    #[cfg(feature = "presentation")]
     fn pedestrians_stand_on_the_sidewalk_ring_or_a_crosswalk() {
         let (npc, _) = corner_population();
         for (index, instance) in npc.iter().enumerate() {
@@ -477,6 +533,7 @@ mod tests {
     /// masses, the pedestrians, and each other (all footprint-
     /// inclusive >= 0.5 m).
     #[test]
+    #[cfg(feature = "presentation")]
     fn vehicles_rest_in_their_lanes_clear_of_everything() {
         let (npc, vehicle) = corner_population();
         let [westbound, northbound] = &vehicle[..] else {
@@ -538,6 +595,7 @@ mod tests {
     /// was 0.26 m (a deliberate near-pass); this table is strictly
     /// more conservative.
     #[test]
+    #[cfg(feature = "presentation")]
     fn population_clears_the_camera_route() {
         let (npc, vehicle) = corner_population();
         let route = route_segments();
@@ -576,6 +634,7 @@ mod tests {
     /// rule's 0.04 m of margin); the 0.72 m arbitrary-orientation
     /// bounding circle is not reachable at cardinal turns.
     #[test]
+    #[cfg(feature = "presentation")]
     fn pedestrians_never_overlap() {
         let (npc, _) = corner_population();
         for (i, a) in npc.iter().enumerate() {
@@ -695,6 +754,7 @@ mod tests {
     /// changed (fewer blocks, remapped indices), the ink gates
     /// cannot.
     #[test]
+    #[cfg(feature = "presentation")]
     fn stander_dedup_preserves_every_npcs_skin_matrices() {
         use engine_animation::{
             SkinBind, compose_joint_matrices, humanoid_skeleton, rest_pose_block, sample_pose,
@@ -826,6 +886,7 @@ mod tests {
     /// before a byte exists, so this pin also proves the whole table
     /// passes the packer's contract.
     #[test]
+    #[cfg(feature = "presentation")]
     fn population_packed_bytes_fnv_pin() {
         let (npc, vehicle) = corner_population();
         let mut buffer = Vec::new();
@@ -863,6 +924,7 @@ mod tests {
     /// → 1 + j) — the params vec4's x claim moved with it, the pin
     /// fired on the change exactly as designed, and the pixels are
     /// identical by the skin-matrix identity proof.
+    #[cfg(feature = "presentation")]
     const PINNED_FNV: u64 = 11_575_762_803_608_534_537; // R2 MEASURED (the dedup remap), frozen.
 
     // ------------------------------------------------------- helpers
@@ -870,6 +932,7 @@ mod tests {
     // cannot flip them — only the byte pin requires bit-stability,
     // and the packing provides it.)
 
+    #[cfg(feature = "presentation")]
     fn xz(instance: &ProxyInstance) -> (f32, f32) {
         (instance.transform.pos[0], instance.transform.pos[2])
     }
@@ -877,6 +940,7 @@ mod tests {
     /// The distance from (x, z) to the nearest building-quadrant
     /// region {|u| >= 6 AND |v| >= 6} (a point; the sign reflection
     /// folds all four quadrants into the northeast one).
+    #[cfg(feature = "presentation")]
     fn quadrant_distance(x: f32, z: f32) -> f32 {
         let mut best = f32::INFINITY;
         for (sx, sz) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
@@ -890,6 +954,7 @@ mod tests {
     /// The sedan's axis-aligned half extents at its turn (cardinal
     /// turns only — pinned above; a quarter turn swaps width and
     /// length).
+    #[cfg(feature = "presentation")]
     fn vehicle_half_extents(instance: &ProxyInstance) -> (f32, f32) {
         match instance.transform.turn {
             0 | 32768 => (VEHICLE_HALF_WIDTH, VEHICLE_HALF_LENGTH),
@@ -899,6 +964,7 @@ mod tests {
 
     /// The camera route as 2D segments (the demo interpolates exactly
     /// along these lines at 120 steps per segment).
+    #[cfg(feature = "presentation")]
     fn route_segments() -> Vec<([f32; 2], [f32; 2])> {
         let route = camera_route();
         route
@@ -913,6 +979,7 @@ mod tests {
     }
 
     /// The exact point-to-segment distance in 2D.
+    #[cfg(feature = "presentation")]
     fn point_segment_distance(px: f32, pz: f32, a: [f32; 2], b: [f32; 2]) -> f32 {
         let ab = [b[0] - a[0], b[1] - a[1]];
         let ap = [px - a[0], pz - a[1]];
@@ -929,6 +996,7 @@ mod tests {
     }
 
     /// Whether two 2D segments cross (the orientation test).
+    #[cfg(feature = "presentation")]
     fn segments_intersect(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> bool {
         let cross = |o: [f32; 2], p: [f32; 2], q: [f32; 2]| {
             (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
@@ -946,6 +1014,7 @@ mod tests {
     /// disjoint segments — for parallel segments the perpendicular
     /// foot of an endpoint is interior, and for crossing lines the
     /// closest pair faces an endpoint).
+    #[cfg(feature = "presentation")]
     fn segment_segment_distance(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> f32 {
         if segments_intersect(a, b, c, d) {
             return 0.0;
@@ -961,6 +1030,7 @@ mod tests {
     }
 
     /// The distance from a 2D point to an axis-aligned box.
+    #[cfg(feature = "presentation")]
     fn point_box_distance(px: f32, pz: f32, cx: f32, cz: f32, hx: f32, hz: f32) -> f32 {
         let dx = (px - cx).abs() - hx;
         let dz = (pz - cz).abs() - hz;
@@ -968,6 +1038,7 @@ mod tests {
     }
 
     /// The box's four edges as segment endpoint pairs.
+    #[cfg(feature = "presentation")]
     fn box_edges(cx: f32, cz: f32, hx: f32, hz: f32) -> [[[f32; 2]; 2]; 4] {
         let corners = [
             [cx - hx, cz - hz],

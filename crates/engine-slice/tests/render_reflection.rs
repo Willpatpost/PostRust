@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! The Era-1 wet-ground reflection gates (see
 //! docs/CYCLE6-ERA1-BRIEF.md, package 7): the known-answer blend
 //! checks at grazing vs overhead view angles — the CPU function

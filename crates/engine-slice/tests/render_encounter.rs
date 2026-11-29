@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! Real swapchain/readback regression. Run this test on a graphical desktop, or with
 //! SDL_VIDEODRIVER=offscreen on Linux. CYCLE5_CAPTURE_DIR optionally retains PPMs.
 use engine_core::{MoveIntent, WeaponId};

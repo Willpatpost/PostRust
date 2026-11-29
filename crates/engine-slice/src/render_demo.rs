@@ -10,9 +10,13 @@ use std::time::{Duration, Instant};
 use crate::npc::REGION_COUNT;
 use engine_core::LodLevel;
 use engine_renderer::{
-    DemoScenePreference, DepthFormatPreference, PresentModePreference, RenderConfig, RenderStats,
-    Renderer, ValidationPreference,
+    DemoScenePreference, DepthFormatPreference, RenderConfig, RenderStats, Renderer,
 };
+// E10: the option fields carry the always-compiled preference mirror
+// (crate::presentation_options — same variants, same parse map, same
+// Debug formatting); the renderer's own enums are only touched at
+// RenderConfig construction and the Immediate-mode comparison below.
+use crate::presentation_options::{PresentModePreference, ValidationPreference};
 use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConfig};
 
 use crate::frame_timing::FrameTiming;
@@ -260,8 +264,8 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
     // The explicit opt-in (P3): this IS the rendering demonstration —
     // the Stage-2 scene it presents is its subject, not an imposition.
     let render_config = RenderConfig {
-        present_mode: options.present,
-        validation: options.validation,
+        present_mode: options.present.to_renderer(),
+        validation: options.validation.to_renderer(),
         replace_pipelines: options.replace_pipelines,
         demo_scene: DemoScenePreference::Included,
         depth_format: DepthFormatPreference::Auto,

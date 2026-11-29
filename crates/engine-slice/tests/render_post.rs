@@ -1,3 +1,11 @@
+//! (E10: this battery drives the presentation surface — the SDL
+//! shell, the Vulkan renderer, the render census, or the graphical
+//! campaign route — and compiles only under the default-on
+//! `presentation` feature. The headless configuration builds it as
+//! an EMPTY test binary; every headless battery lives in the
+//! feature-independent files.)
+#![cfg(feature = "presentation")]
+
 //! The Era-1 post gates (see docs/CYCLE6-ERA1-BRIEF.md, package 6):
 //! the tonemap/bloom equations vs `post.rs` through the REAL render
 //! path — known-answer pixels at the sun-disc center (an HDR value

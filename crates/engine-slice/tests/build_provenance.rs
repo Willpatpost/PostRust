@@ -525,10 +525,10 @@ fn the_evidence_manifest_identifies_the_revision_or_discloses() {
     let options = DemoOptions {
         campaign_dir: cleaner.root.join("campaign"),
         fps: 60,
-        present: engine_renderer::PresentModePreference::Auto,
+        present: engine_slice::presentation_options::PresentModePreference::Auto,
         frames: None,
         overlay: true,
-        validation: engine_renderer::ValidationPreference::Auto,
+        validation: engine_slice::presentation_options::ValidationPreference::Auto,
         headless: true,
         headless_ticks: 2,
         action_at: None,
