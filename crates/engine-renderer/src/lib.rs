@@ -78,9 +78,9 @@ mod vulkan;
 // `engine_animation` (the §3 P6 API-pass fold, unchanged here).
 pub use animation::{MAX_POSE_BLOCKS, PosePackError, repack_poses, repack_poses_bounded};
 pub use config::{
-    DemoScenePreference, DepthFormatPreference, InstanceCapacity, LifecycleFaultSite, PoseCapacity,
-    PresentModePreference, RegionCapacity, RenderConfig, TargetFaultSite, TargetFaultStage,
-    ValidationPreference,
+    CaptureSurfacePreference, DemoScenePreference, DepthFormatPreference, InstanceCapacity,
+    LifecycleFaultSite, PoseCapacity, PresentModePreference, RegionCapacity, RenderConfig,
+    TargetFaultSite, TargetFaultStage, ValidationPreference,
 };
 pub use engine_animation::{
     BOX_JOINT, Clip, HUMANOID_BOXES, HUMANOID_JOINTS, Joint, JointPose, Keyframe, POSE_STRIDE,
@@ -111,4 +111,7 @@ pub use submission::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, PopulationAdmission,
     PopulationGenerations, SceneBounds, SceneFrame, ShadowFrame, WetFrame, population_admission,
 };
-pub use vulkan::{CaptureFormat, CapturedFrame, RendererError};
+pub use vulkan::{
+    CaptureFormat, CaptureFrameEvent, CaptureHandshake, CapturedFrame, RendererError,
+    capture_publication,
+};

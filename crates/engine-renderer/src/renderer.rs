@@ -341,6 +341,12 @@ pub struct RenderStats {
     pub api_version: String,
     pub present_mode: String,
     pub supported_present_modes: Vec<String>,
+    /// R3 (review-audit): the NEGOTIATED composite-alpha mode's name
+    /// (the first supported entry of the opaque-window policy's
+    /// preference order — observable surface facts as strings, the
+    /// `present_mode` discipline; the output-alpha obligation it
+    /// imposes rides the negotiated choice on the swapchain state).
+    pub composite_alpha: String,
     pub surface_format: String,
     pub extent: (u32, u32),
     pub swapchain_images: u32,
@@ -524,6 +530,14 @@ pub struct Renderer {
     /// calls, losslessly), so the CPU typed-refusal boundary and
     /// the device carve ceiling are the same number by construction.
     arena_budgets: ArenaBudgets,
+    /// R3 (review-audit, lane `ee/review-g1`): the EXPLICIT
+    /// capture-surface mode — the swapchain's `clipped` flag, live
+    /// through [`Self::set_capture_surface`] and threaded into every
+    /// frame policy so each recreation honors it. Kept OUT of
+    /// `RenderConfig` (four exhaustive engine-slice construction
+    /// literals this crate does not own); the default `Clipped` is
+    /// today's presentation byte-for-byte.
+    capture_surface: crate::CaptureSurfacePreference,
     /// T06 (strict audit IV, §4.1): the renderer's LIFECYCLE state —
     /// CA-13's device-loss latch absorbed as the `DeviceLost` state
     /// (first observation wins, stable operation context, `refusal`
@@ -775,6 +789,10 @@ impl Renderer {
             &ctx,
             (width, height),
             config.present_mode,
+            // R3: the construction-time capture-surface mode — the
+            // `Clipped` default (today's behavior, byte-identical);
+            // `set_capture_surface` changes it live.
+            crate::CaptureSurfacePreference::default(),
             format,
             color_space,
             pipes.render_pass,
@@ -807,6 +825,8 @@ impl Renderer {
                 .iter()
                 .map(|mode| present_mode_str(*mode).to_string())
                 .collect(),
+            composite_alpha: crate::config::composite_alpha_str(swapchain.composite_alpha.mode)
+                .to_string(),
             surface_format: format!("{:?}", swapchain.format),
             extent: (swapchain.extent.width, swapchain.extent.height),
             swapchain_images: swapchain.image_count,
@@ -853,6 +873,10 @@ impl Renderer {
             proxy_draw_mode: ProxyDrawMode::default(),
             ripple_debug: RippleDebugMode::Off,
             arena_budgets,
+            // R3: the capture-surface mode's construction default —
+            // `Clipped`, today's presentation byte-for-byte; the
+            // explicit opt-in is `set_capture_surface`.
+            capture_surface: crate::CaptureSurfacePreference::default(),
             lifecycle: vulkan::RendererLifecycle::new(),
         })
     }
@@ -1609,6 +1633,37 @@ impl Renderer {
         self.ripple_debug = mode;
     }
 
+    /// R3 (review-audit): sets the EXPLICIT capture-surface mode —
+    /// the swapchain's `clipped` flag. The default
+    /// [`CaptureSurfacePreference::Clipped`] is today's presentation
+    /// byte-for-byte (the presentation engine MAY discard obscured
+    /// pixels; a capture of a partly occluded window may read
+    /// undefined texels). [`CaptureSurfacePreference::Unclipped`] is
+    /// the deterministic full-frame capture form: the renderer's
+    /// passes are full-frame (it writes every pixel every frame —
+    /// exactly the unclipped contract's obligation on the
+    /// application), so captures read defined texels even while the
+    /// window is partly occluded.
+    ///
+    /// The flag is swapchain-CREATE-time state, so a CHANGE takes
+    /// effect through ONE probe-gated swapchain recreation at the
+    /// next frame's preparation (this latches the recreation intent;
+    /// the frame flow's probe defers while the drawable is
+    /// unavailable, and the recreation itself runs the device-idle
+    /// discipline — never inline here). A no-op when the preference
+    /// is already live.
+    pub fn set_capture_surface(&mut self, preference: crate::CaptureSurfacePreference) {
+        if self.capture_surface != preference {
+            self.capture_surface = preference;
+            self.frames.needs_recreate = true;
+        }
+    }
+
+    /// The live capture-surface mode (see [`Self::set_capture_surface`]).
+    pub fn capture_surface(&self) -> crate::CaptureSurfacePreference {
+        self.capture_surface
+    }
+
     /// Requests the NEXT shadowed frame's shadow-map readback (the
     /// 6-F known-answer path — the depth-only pass's map, one f32
     /// per texel, row-major). Single-flight like the color capture.
@@ -1683,6 +1738,9 @@ impl Renderer {
             instance_capacity: self.arena_budgets.instance,
             pose_capacity: self.arena_budgets.pose,
             region_capacity: self.arena_budgets.region,
+            // R3: the LIVE capture-surface mode — every recreation
+            // resolves the clipped flag through this value.
+            capture_surface: self.capture_surface,
         }
     }
 

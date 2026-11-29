@@ -477,6 +477,106 @@ pub(crate) struct ShadowReadbackState {
     pub(super) buffer: vk::Buffer,
 }
 
+/// R1 (review-audit, lane `ee/review-g1`): one capture family's
+/// publication-visible handshake — the `(pending, ready)` pair plus
+/// the recording slot a published capture must stamp. The pure
+/// transition below operates on this value; the frame state's two
+/// handshakes (`CaptureState`'s inline trio,
+/// [`ShadowReadbackState`]) map through it at the publication
+/// boundary.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureHandshake {
+    /// A capture was requested for a future frame (survives deferred
+    /// frames — retried until a frame actually records).
+    pub pending: bool,
+    /// A recorded copy was PUBLISHED: the queue accepted the command
+    /// buffer that carries it, so the slot's fence will prove the
+    /// copy complete before the take reads.
+    pub ready: bool,
+    /// The recording slot of the published capture (whose fence the
+    /// take waits).
+    pub slot: usize,
+}
+
+/// R1: what happened to the frame that a capture family's copy intent
+/// rode on — the publication decision's event input. The frame flow's
+/// CONTROL FLOW fixes which events can reach the publication boundary
+/// (only the accepted-submission arm calls it); the failure events
+/// exist so the table they govern is differentially testable and the
+/// contract is explicit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureFrameEvent {
+    /// The frame recorded this family's copy AND the queue accepted
+    /// the command buffer (the submission fence will signal with the
+    /// copy complete).
+    RecordedAndSubmitted,
+    /// The frame recorded this family's copy but the frame FAILED
+    /// BEFORE the queue accepted the buffer — `end_command_buffer`,
+    /// the slot-fence reset, or `queue_submit` itself refused (or the
+    /// CA-10 fault knob fired at the submit boundary). The recorded
+    /// commands NEVER execute: the destination buffer still holds a
+    /// PREVIOUS capture's bytes, or bytes no capture ever wrote.
+    RecordedButSubmitFailed,
+    /// This frame recorded no copy for the family — a plain frame
+    /// (the shadow request survives until a shadowed frame), a
+    /// deferred frame, or the record-time destination-mismatch drop
+    /// (which consumes the request itself, with the typed refusal
+    /// recorded).
+    NotRecordedThisFrame,
+    /// The frame submitted and the publication already happened, then
+    /// PRESENTATION alone failed (a hard `queue_present` error — the
+    /// deferred out-of-date arm is not an error at all): the
+    /// submission's readback is valid regardless of what the
+    /// presentation engine did with the image.
+    PresentFailedAfterPublish,
+}
+
+/// R1 — the capture publication transition (the pure state machine):
+/// whether a frame's outcome publishes a pending request's recorded
+/// copy. The audit's rule: "Publish the pending-to-ready transition,
+/// buffer identity and slot ONLY after the queue accepts that command
+/// buffer" — so ONLY [`CaptureFrameEvent::RecordedAndSubmitted`]
+/// publishes; a pre-submit failure PRESERVES the request for retry
+/// (never published, never silently dropped — the recording's copy
+/// never executed, so the destination still holds a previous
+/// capture's bytes or bytes no capture ever wrote), and a
+/// presentation-only failure leaves a published readback intact
+/// (the submission's fence signals regardless of what the
+/// presentation engine did with the image).
+///
+/// The wiring contract: the frame flow's CONTROL FLOW guarantees
+/// only the accepted-submission arm reaches this table with a
+/// recorded intent ([`acquire_to_submit`][super::frame::acquire_to_submit]
+/// publishes after `queue_submit` accepted the buffer, before
+/// presenting); the failure rows exist so the table they govern is
+/// differentially testable and the contract explicit.
+pub fn capture_publication(
+    handshake: CaptureHandshake,
+    event: CaptureFrameEvent,
+    slot: usize,
+) -> CaptureHandshake {
+    match (event, handshake.pending) {
+        // The queue accepted the command buffer that carries the
+        // copy — the copy is real GPU work this slot's fence will
+        // prove complete before the take reads. Publish: the request
+        // consumes, readiness lands, the recording slot stamps.
+        (CaptureFrameEvent::RecordedAndSubmitted, true) => CaptureHandshake {
+            pending: false,
+            ready: true,
+            slot,
+        },
+        // Every other outcome preserves the handshake exactly: a
+        // pre-submit failure keeps the request PENDING for retry
+        // (the copy never executed — publishing would report stale
+        // or never-written bytes as success), a frame that recorded
+        // nothing for the family leaves a pending request pending
+        // (the deferred-frame survival) and a published readback
+        // ready (its fence already proves it), and a
+        // presentation-only failure cannot un-run the submission.
+        _ => handshake,
+    }
+}
+
 #[cfg(test)]
 mod policy_tests {
     use super::*;

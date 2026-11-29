@@ -433,6 +433,146 @@ pub(crate) fn present_mode_str(mode: vk::PresentModeKHR) -> &'static str {
     }
 }
 
+/// The composite-alpha mode's name for the run summary (the
+/// `present_mode_str` discipline — the negotiated surface facts are
+/// observable as strings).
+pub(crate) fn composite_alpha_str(mode: vk::CompositeAlphaFlagsKHR) -> &'static str {
+    use vk::CompositeAlphaFlagsKHR as Alpha;
+    if mode == Alpha::OPAQUE {
+        "opaque"
+    } else if mode == Alpha::PRE_MULTIPLIED {
+        "pre-multiplied"
+    } else if mode == Alpha::POST_MULTIPLIED {
+        "post-multiplied"
+    } else if mode == Alpha::INHERIT {
+        "inherit"
+    } else {
+        "other"
+    }
+}
+
+/// R3 (review-audit, lane `ee/review-g1`): the output-alpha obligation
+/// the selected composite-alpha mode imposes on the presented image —
+/// the opaque-window policy's alpha half. "The output alpha matches
+/// it": the compositor's blend semantics under the mode decide what
+/// the renderer's presented alpha must be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputAlphaObligation {
+    /// `OPAQUE`: the presentation engine IGNORES the swapchain image's
+    /// alpha channel entirely — the window is opaque regardless of
+    /// what the fragments store. The renderer still writes alpha 1.0
+    /// (deterministic capture bytes), but no mode-level obligation
+    /// exists.
+    IgnoredByCompositor,
+    /// `PRE_MULTIPLIED` / `POST_MULTIPLIED` (and the conservative
+    /// reading of `INHERIT`): the presentation engine BLENDS the
+    /// window using the output alpha — the opaque-window policy holds
+    /// only if every presented fragment carries alpha 1.0 (under
+    /// premultiplied semantics `rgb·1 = rgb`, so the color channels
+    /// need no change).
+    MustBeOne,
+}
+
+/// R3: one negotiated composite-alpha row — the mode to request in
+/// `VkSwapchainCreateInfoKHR::compositeAlpha` plus the output-alpha
+/// obligation that mode imposes (never request a mode whose
+/// obligation the renderer cannot satisfy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompositeAlphaChoice {
+    /// The single-bit mode to request (the Vulkan spec requires a
+    /// SUPPORTED mode — an unsupported request is a validation error
+    /// strict drivers refuse).
+    pub mode: vk::CompositeAlphaFlagsKHR,
+    /// The presented-alpha obligation under this mode.
+    pub output_alpha: OutputAlphaObligation,
+}
+
+/// R3 — the composite-alpha selection over a surface's supported
+/// modes: the FIRST mode in the opaque-window policy's preference
+/// order that the capabilities table supports. The order:
+///
+/// 1. `OPAQUE` — the policy's direct expression: the compositor
+///    ignores alpha, no output obligation (every classic window
+///    surface offers it);
+/// 2. `PRE_MULTIPLIED` — the policy holds through output alpha 1.0
+///    (the more common supported fallback, and the safer blend
+///    semantics if a fragment ever leaks alpha below 1);
+/// 3. `POST_MULTIPLIED` — likewise alpha 1.0;
+/// 4. `INHERIT` — the native window's own mode decides; the
+///    conservative direction treats it as blending (alpha 1.0).
+///
+/// `None` when the table supports no mode at all — the caller refuses
+/// fail-visibly (the spec requires a supported composite-alpha mode,
+/// so an empty table is an unusable surface, never a silent guess).
+///
+/// The base's defect (review-audit R3): `swapchain.rs` requested
+/// `OPAQUE` UNCONDITIONALLY — against a table without OPAQUE that is
+/// an unsupported, spec-violating request strict drivers refuse. The
+/// wiring consults this selection at every swapchain creation
+/// (`SwapchainState::build`).
+pub fn resolve_composite_alpha(
+    supported: vk::CompositeAlphaFlagsKHR,
+) -> Option<CompositeAlphaChoice> {
+    use vk::CompositeAlphaFlagsKHR as Alpha;
+    if supported.contains(Alpha::OPAQUE) {
+        Some(CompositeAlphaChoice {
+            mode: Alpha::OPAQUE,
+            output_alpha: OutputAlphaObligation::IgnoredByCompositor,
+        })
+    } else if supported.contains(Alpha::PRE_MULTIPLIED) {
+        Some(CompositeAlphaChoice {
+            mode: Alpha::PRE_MULTIPLIED,
+            output_alpha: OutputAlphaObligation::MustBeOne,
+        })
+    } else if supported.contains(Alpha::POST_MULTIPLIED) {
+        Some(CompositeAlphaChoice {
+            mode: Alpha::POST_MULTIPLIED,
+            output_alpha: OutputAlphaObligation::MustBeOne,
+        })
+    } else if supported.contains(Alpha::INHERIT) {
+        Some(CompositeAlphaChoice {
+            mode: Alpha::INHERIT,
+            output_alpha: OutputAlphaObligation::MustBeOne,
+        })
+    } else {
+        None
+    }
+}
+
+/// R3 — the swapchain's clipping policy for full-frame capture (the
+/// audit's "make the capture mode explicit"): with `clipped = true`
+/// the presentation engine MAY discard obscured pixels and reads of
+/// them return undefined values — the capture API promises a complete
+/// pixel array, so deterministic full-frame capture needs the
+/// unclipped form (the renderer writes every pixel every frame — its
+/// passes are full-frame — which is exactly the unclipped contract's
+/// obligation on the application).
+///
+/// The default is `Clipped`: today's presentation behavior,
+/// byte-identical (the unclipped form is the explicit opt-in that
+/// costs one probe-gated swapchain recreation through
+/// `Renderer::set_capture_surface`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CaptureSurfacePreference {
+    /// Today's behavior: `clipped = true` — captures of a partly
+    /// occluded window may read undefined texels (diagnosable through
+    /// the environment channel when a capture is requested).
+    #[default]
+    Clipped,
+    /// Full-frame capture determinism: `clipped = false` — the
+    /// renderer writes every pixel (full-frame passes), so captures
+    /// read defined texels even while the window is partly occluded.
+    Unclipped,
+}
+
+impl CaptureSurfacePreference {
+    /// The `VkSwapchainCreateInfoKHR::clipped` value this preference
+    /// resolves to (pure — the creation site's single mapping).
+    pub fn present_clipped(&self) -> bool {
+        matches!(self, Self::Clipped)
+    }
+}
+
 /// The single admission decision for one dynamic-geometry upload+draw
 /// pair (F-03 Step 1, fail-visible over fail-silent; T04/D-EE-10 §1E,
 /// complete-primitive admission): what the frame supplied (requested
