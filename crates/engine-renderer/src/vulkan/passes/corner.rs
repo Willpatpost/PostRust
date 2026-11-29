@@ -7,14 +7,20 @@
 //! The name keeps its history (the corner was the first — and so
 //! far only — attached scene); the CONTENT is caller data now.
 use super::descriptors::create_sets_sized;
-use super::staging::{FlushDisposition, FlushMode, UploadTicket};
-use super::textures::{TextureRole, plan_texture_upload};
+use super::staging::{
+    FlushDisposition, FlushMode, STAGING_CHUNK_BUDGET_BYTES, UploadTicketAggregate,
+};
+use super::textures::{TextureRole, plan_texture_upload, texel_bytes};
 use super::{
-    RendererError, SamplerPool, Texture, VulkanContext, create_device_local_buffer_staged,
-    create_device_local_buffer_with_data, create_mapped_buffer, shader_layout_pins,
+    RendererError, SamplerPool, Texture, VulkanContext, create_device_local_buffer_pair,
+    create_device_local_buffer_staged, create_device_local_buffer_with_data, create_mapped_buffer,
+    shader_layout_pins,
 };
 use crate::config::FRAMES_IN_FLIGHT;
 use crate::lit_scene::{LightParams, Material};
+use crate::resource_growth::{
+    UploadItem, attach_needs_chunks, attach_staging_total, plan_upload_chunks,
+};
 use crate::scene_description::{DrawTable, GroundRoles, SceneDescription};
 use ash::vk;
 use bytemuck::{Pod, Zeroable};
@@ -74,8 +80,17 @@ impl FrameParams {
     }
 }
 
+/// R10: one chunk-plan item's destination — the mesh (item 0) or
+/// the texture at the table index (the pure plan's `slice.item`
+/// indexes the item list this enum zips).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChunkTarget {
+    Mesh,
+    Texture(usize),
+}
+
 #[derive(Default)]
-pub(super) struct CornerResources {
+pub(crate) struct CornerResources {
     pub layout: vk::DescriptorSetLayout,
     pool: vk::DescriptorPool,
     /// One descriptor set per attached material (the description's
@@ -117,15 +132,18 @@ impl CornerResources {
     /// description, and a construction failure releases exactly
     /// what exists). Partial-failure safe, as ever.
     ///
-    /// T03 (the transaction): returns the build's DEFERRED batch's
-    /// [`UploadTicket`] too — the identity the attach transaction
-    /// tracks until the drain proves readiness (`None` on the
-    /// pool-unavailable fallback arm, whose per-object uploads
-    /// complete inline).
+    /// T03 (the transaction) + R10 (the aggregation): returns the
+    /// build's flushed batches' [`UploadTicketAggregate`] too — the
+    /// identity the attach transaction tracks until the drain proves
+    /// readiness (`None` on the pool-unavailable fallback arm, whose
+    /// per-object uploads complete inline; the monolithic path's
+    /// aggregate holds at most the one deferred ticket; the chunked
+    /// path's holds the chunks' unresolved tickets, publication only
+    /// after every chunk succeeded).
     pub fn new(
         ctx: &VulkanContext,
         description: &SceneDescription,
-    ) -> Result<(Self, Option<UploadTicket>), RendererError> {
+    ) -> Result<(Self, Option<UploadTicketAggregate>), RendererError> {
         let mut state = Self::default();
         let ticket = match state.build(ctx, description) {
             Ok(ticket) => ticket,
@@ -141,7 +159,7 @@ impl CornerResources {
         &mut self,
         ctx: &VulkanContext,
         description: &SceneDescription,
-    ) -> Result<Option<UploadTicket>, RendererError> {
+    ) -> Result<Option<UploadTicketAggregate>, RendererError> {
         let materials = &description.materials;
         self.materials = materials.clone();
         // CA-14/CA-15: the TYPED admission — the same whole
@@ -169,24 +187,34 @@ impl CornerResources {
         // fallback (the sticky unsupported-memory arm, or a TRANSIENT
         // pressure failure that retries the backing next call); a
         // device error at the pool propagates (never masked).
-        let mut staging_batch = ctx.begin_staging_batch()?;
-        let mesh_bytes = bytemuck::cast_slice(&description.mesh.vertices);
-        (self.vertices, self.vertex_memory) = match &mut staging_batch {
-            Some(batch) => create_device_local_buffer_staged(
-                batch,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
-                mesh_bytes,
-            ),
-            None => create_device_local_buffer_with_data(
-                ctx,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
-                mesh_bytes,
-            ),
-        }?;
-        // CA-01 fault knob: the vertex pair exists — a plan armed
-        // here fires with it created, exercising this build's own
-        // partial-failure release below.
-        ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
+        // R10 (the project-review rendering audit): the joint staging
+        // demand is PLANNED from the scene counts BEFORE anything
+        // stages — the mesh plus every albedo, alignment-rounded
+        // (the pure model's `attach_staging_total`). Two shapes
+        // follow:
+        //
+        // - the JOINT demand fits the pool's cap (every shipped
+        //   attach, ~1 MiB): ONE batch exactly as before, its backing
+        //   now RESERVED once for the whole demand (the
+        //   "reserve from scene counts" item — one growth event
+        //   where the per-item growth took two or three; the staged
+        //   byte layout and the recorded copies are UNCHANGED, so
+        //   every capture/digest pin holds).
+        // - the joint demand EXCEEDS the cap (several individually
+        //   admissible assets — the audit's scenario, a typed
+        //   `StagingCapacity` refusal before this lane): the BOUNDED
+        //   CHUNK arm — the pure `plan_upload_chunks` splits the
+        //   demand under the chunk budget, each chunk its own batch
+        //   flushed and waited INLINE (the region recycles between
+        //   chunks, so the backing serves every chunk from the same
+        //   quantum), a single texture larger than the budget tiling
+        //   its copies on ROW boundaries (the pure
+        //   `plan_tiled_copies` arithmetic — the tiles are the chunk
+        //   planner's grain-slices, one face), and the flushed
+        //   batches' tickets aggregating into the ATTACH
+        //   TRANSACTION's identity (publication only after every
+        //   chunk succeeds; a stuck chunk's destinations quarantine
+        //   under its own ticket — the T03 semantics, per chunk).
         // CA-14 (Q06): the TYPED extent — the upload consumes the
         // same shape the admission matched the bytes against (the
         // description's `albedo_extent`, single-sourced from the
@@ -207,53 +235,285 @@ impl CornerResources {
             TextureRole::ProceduralSceneAlbedo,
             (extent.width, extent.height),
         );
-        for bytes in &description.textures.textures {
-            // G5: the plan's DEPTH selects the upload form — a
-            // single-level plan (the grandfathered procedural role,
-            // pixel art, the glyph atlas) rides the existing pooled
-            // single-level path byte-identically; a chain-bearing plan
-            // (a world-material role, once descriptions carry roles)
-            // generates its OFFLINE chain under the plan's semantics
-            // and uploads it through the mip-chain form. The staged
-            // batch stays open either way (the chain form's own submit
-            // is independent of it — see upload_mip_chain's doc).
-            let texture = if upload_plan.mip_levels > 1 {
-                let chain = super::textures::generate_mip_chain(
-                    upload_plan.semantics,
-                    vk::Extent2D {
-                        width: extent.width,
-                        height: extent.height,
-                    },
-                    bytes,
-                );
-                Texture::upload_mip_chain(ctx, upload_plan.format, &chain)?
-            } else {
-                match &mut staging_batch {
-                    Some(batch) => Texture::upload_in(
-                        batch,
-                        ctx,
-                        upload_plan.format,
-                        vk::Extent2D {
-                            width: extent.width,
-                            height: extent.height,
-                        },
-                        bytes,
-                    ),
-                    None => Texture::upload(
-                        ctx,
-                        upload_plan.format,
-                        vk::Extent2D {
-                            width: extent.width,
-                            height: extent.height,
-                        },
-                        bytes,
-                    ),
-                }?
+        let mesh_bytes = bytemuck::cast_slice(&description.mesh.vertices);
+        let texture_lens: Vec<u64> = description
+            .textures
+            .textures
+            .iter()
+            .map(|bytes| bytes.len() as u64)
+            .collect();
+        let mut staging_batch = ctx.begin_staging_batch()?;
+        let pooled_total = attach_staging_total(mesh_bytes.len() as u64, &texture_lens);
+        let chunked = staging_batch.is_some() && attach_needs_chunks(pooled_total);
+        let mut aggregate = UploadTicketAggregate::default();
+        if chunked {
+            // The pool cannot serve the joint demand in one batch:
+            // close the just-opened (empty — nothing staged) batch
+            // and drive the PURE chunk plan instead.
+            drop(staging_batch.take());
+            // R10: the chain-bearing textures (the G5 world-material
+            // role) never stage through the pool — upload_mip_chain
+            // owns its submit — so they neither contribute to the
+            // joint cap nor ride the chunk plan. The single-level
+            // textures are the plan's items, in texture order.
+            let mut staged: Vec<Option<Texture>> = (0..texture_lens.len()).map(|_| None).collect();
+            let extent_2d = vk::Extent2D {
+                width: extent.width,
+                height: extent.height,
             };
-            self.textures.push(texture);
-            // CA-01 fault knob: the just-pushed texture exists (the
-            // ordinal selects which of the table's textures).
-            ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneTexture)?;
+            let row_bytes = extent.width as u64 * texel_bytes(upload_plan.format)?;
+            let mut items: Vec<UploadItem> = Vec::with_capacity(texture_lens.len() + 1);
+            let mut targets: Vec<ChunkTarget> = Vec::with_capacity(texture_lens.len() + 1);
+            // The mesh first (the monolithic path's own order).
+            items.push(UploadItem {
+                bytes: mesh_bytes.len() as u64,
+                grain: 1,
+            });
+            targets.push(ChunkTarget::Mesh);
+            for (index, bytes) in texture_lens.iter().enumerate() {
+                if upload_plan.mip_levels > 1 {
+                    // The chain form rides its own submit (pool-free).
+                    let chain = super::textures::generate_mip_chain(
+                        upload_plan.semantics,
+                        extent_2d,
+                        &description.textures.textures[index],
+                    );
+                    staged[index] =
+                        Some(Texture::upload_mip_chain(ctx, upload_plan.format, &chain)?);
+                    continue;
+                }
+                items.push(UploadItem {
+                    bytes: *bytes,
+                    grain: row_bytes.max(1),
+                });
+                targets.push(ChunkTarget::Texture(index));
+            }
+            let chunk_plan = plan_upload_chunks(&items, STAGING_CHUNK_BUDGET_BYTES);
+            let mut mesh_created = false;
+            for chunk in &chunk_plan.chunks {
+                let mut batch = ctx.begin_staging_batch()?.ok_or_else(|| {
+                    RendererError::Vulkan(
+                        "the chunked attach requires the staging pool (a transient \
+                         backing failure — retry the attach)"
+                            .into(),
+                    )
+                })?;
+                // The chunk's own quantum, reserved once (the region
+                // recycles between chunks — the backing stays at the
+                // chunk budget's power of two, never the joint demand).
+                batch.reserve(chunk.bytes)?;
+                // The destinations created beside THIS chunk (the
+                // SubmittedUnwaited arm's quarantine-detach list).
+                let mut chunk_mesh = false;
+                let mut chunk_textures: Vec<usize> = Vec::new();
+                for slice in &chunk.slices {
+                    let target = targets[slice.item];
+                    let start = slice.byte_range.start as usize;
+                    let end = slice.byte_range.end as usize;
+                    match target {
+                        ChunkTarget::Mesh => {
+                            if !mesh_created {
+                                // The pair at the mesh's FULL size;
+                                // the slices copy into their own
+                                // destination offsets.
+                                (self.vertices, self.vertex_memory) =
+                                    create_device_local_buffer_pair(
+                                        batch.ctx(),
+                                        vk::BufferUsageFlags::VERTEX_BUFFER,
+                                        mesh_bytes.len() as vk::DeviceSize,
+                                    )?;
+                                mesh_created = true;
+                                chunk_mesh = true;
+                                batch.register_destination(
+                                    super::staging::StagingDestination::Buffer {
+                                        buffer: self.vertices,
+                                        memory: self.vertex_memory,
+                                    },
+                                );
+                            } else {
+                                // A later chunk's mesh slice: the pair
+                                // registers with EVERY chunk that
+                                // copies into it (the stuck-chunk
+                                // quarantine's ownership).
+                                batch.register_destination(
+                                    super::staging::StagingDestination::Buffer {
+                                        buffer: self.vertices,
+                                        memory: self.vertex_memory,
+                                    },
+                                );
+                            }
+                            let region = batch.stage(&mesh_bytes[start..end])?;
+                            batch.record_buffer_copy(
+                                self.vertices,
+                                slice.byte_range.start as vk::DeviceSize,
+                                region,
+                            );
+                            // CA-01 fault knob: the vertex pair exists.
+                            ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
+                        }
+                        ChunkTarget::Texture(index) => {
+                            if staged[index].is_none() {
+                                // The image WHOLE (the tiles copy into
+                                // their own row offsets); the packing
+                                // check re-runs inside.
+                                staged[index] = Some(Texture::create_pooled_image(
+                                    ctx,
+                                    upload_plan.format,
+                                    extent_2d,
+                                    texture_lens[index],
+                                )?);
+                                chunk_textures.push(index);
+                                batch.register_destination(
+                                    super::staging::StagingDestination::Image {
+                                        image: staged[index].as_ref().expect("just created").image,
+                                        memory: staged[index]
+                                            .as_ref()
+                                            .expect("just created")
+                                            .memory,
+                                        view: staged[index].as_ref().expect("just created").view,
+                                    },
+                                );
+                            } else {
+                                let texture = staged[index].as_ref().expect("created above");
+                                batch.register_destination(
+                                    super::staging::StagingDestination::Image {
+                                        image: texture.image,
+                                        memory: texture.memory,
+                                        view: texture.view,
+                                    },
+                                );
+                            }
+                            let texture = staged[index].as_ref().expect("created above");
+                            // The tile: a contiguous run of WHOLE rows
+                            // (the slice's grain is the row bytes).
+                            let row_start = (slice.byte_range.start / row_bytes) as u32;
+                            let rows = ((end - start) as u64 / row_bytes) as u32;
+                            let region =
+                                batch.stage(&description.textures.textures[index][start..end])?;
+                            let first = slice.byte_range.start == 0;
+                            let last = slice.byte_range.end == texture_lens[index];
+                            batch.record_tiled_texture_copy(super::staging::TiledTextureCopySpec {
+                                image: texture.image,
+                                extent: vk::Extent3D {
+                                    width: extent.width,
+                                    height: extent.height,
+                                    depth: 1,
+                                },
+                                row_start,
+                                rows,
+                                region,
+                                pre_barrier: first,
+                                post_barrier: last,
+                            });
+                            // CA-01 fault knob: the just-created
+                            // texture exists (the ordinal selects).
+                            ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneTexture)?;
+                        }
+                    }
+                }
+                // The chunk's ONE submit — INLINE (the region recycles
+                // before the next chunk's staging; the bounded
+                // per-chunk wait is the chunk arm's cost, the joint
+                // cap's price). T03 §3.3 per chunk: a stuck chunk's
+                // destinations move to its ticket's quarantine — the
+                // partial state below DETACHES them so this build's
+                // failure destroy never races the pending copies.
+                match batch.flush(FlushMode::InlineWait) {
+                    FlushDisposition::Completed => {}
+                    FlushDisposition::NotSubmitted(error) => return Err(error),
+                    FlushDisposition::SubmittedUnwaited { error, ticket } => {
+                        aggregate.push(ticket);
+                        if chunk_mesh {
+                            self.vertices = vk::Buffer::null();
+                            self.vertex_memory = vk::DeviceMemory::null();
+                        }
+                        for index in chunk_textures {
+                            staged[index] = None;
+                        }
+                        return Err(error);
+                    }
+                    // Structurally impossible in InlineWait mode; the
+                    // defended arm tracks the ticket anyway.
+                    FlushDisposition::Deferred { ticket } => aggregate.push(ticket),
+                }
+            }
+            self.textures = staged
+                .into_iter()
+                .map(|texture| texture.expect("every texture staged through its chunk slices"))
+                .collect();
+        } else {
+            // The monolithic path (every shipped attach): today's
+            // single batch, its backing RESERVED once for the whole
+            // scene-count demand (the byte layout unchanged — only
+            // the backing's growth consolidates).
+            if let Some(batch) = staging_batch.as_mut() {
+                batch.reserve(pooled_total)?;
+            }
+            (self.vertices, self.vertex_memory) = match &mut staging_batch {
+                Some(batch) => create_device_local_buffer_staged(
+                    batch,
+                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    mesh_bytes,
+                ),
+                None => create_device_local_buffer_with_data(
+                    ctx,
+                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    mesh_bytes,
+                ),
+            }?;
+            // CA-01 fault knob: the vertex pair exists — a plan armed
+            // here fires with it created, exercising this build's own
+            // partial-failure release below.
+            ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
+            for bytes in &description.textures.textures {
+                // G5: the plan's DEPTH selects the upload form — a
+                // single-level plan (the grandfathered procedural role,
+                // pixel art, the glyph atlas) rides the existing pooled
+                // single-level path byte-identically; a chain-bearing
+                // plan (a world-material role, once descriptions carry
+                // roles) generates its OFFLINE chain under the plan's
+                // semantics and uploads it through the mip-chain form.
+                // The staged batch stays open either way (the chain
+                // form's own submit is independent of it — see
+                // upload_mip_chain's doc).
+                let texture = if upload_plan.mip_levels > 1 {
+                    let chain = super::textures::generate_mip_chain(
+                        upload_plan.semantics,
+                        vk::Extent2D {
+                            width: extent.width,
+                            height: extent.height,
+                        },
+                        bytes,
+                    );
+                    Texture::upload_mip_chain(ctx, upload_plan.format, &chain)?
+                } else {
+                    match &mut staging_batch {
+                        Some(batch) => Texture::upload_in(
+                            batch,
+                            ctx,
+                            upload_plan.format,
+                            vk::Extent2D {
+                                width: extent.width,
+                                height: extent.height,
+                            },
+                            bytes,
+                        ),
+                        None => Texture::upload(
+                            ctx,
+                            upload_plan.format,
+                            vk::Extent2D {
+                                width: extent.width,
+                                height: extent.height,
+                            },
+                            bytes,
+                        ),
+                    }?
+                };
+                self.textures.push(texture);
+                // CA-01 fault knob: the just-pushed texture exists (the
+                // ordinal selects which of the table's textures).
+                ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneTexture)?;
+            }
         }
         self.sampler = SamplerPool::with_address_mode(ctx, vk::SamplerAddressMode::REPEAT)?;
         // CA-01 fault knob: the sampler pool exists.
@@ -359,23 +619,27 @@ impl CornerResources {
         // (an abort reclaims the regions, nothing submitted), and
         // from here the submission overlaps the caller's
         // pipeline-group build until the attach's drain waits it.
-        // T16/T03: the flush's TYPED disposition — the Deferred
-        // success carries the batch's [`UploadTicket`] (the identity
-        // the attach transaction tracks to readiness), and a
+        // T16/T03 + R10: the flush's TYPED disposition — the Deferred
+        // success carries the batch's ticket into the AGGREGATE (the
+        // identity the attach transaction tracks to readiness; the
+        // chunked arm's unresolved tickets joined it above), and a
         // `NotSubmitted` failure (nothing pending — the submit
         // failed) propagates as before.
-        let mut ticket = None;
         if let Some(batch) = staging_batch.as_mut() {
             match batch.flush(FlushMode::Deferred) {
                 FlushDisposition::Completed => {}
-                FlushDisposition::Deferred { ticket: flushed } => ticket = Some(flushed),
+                FlushDisposition::Deferred { ticket: flushed } => aggregate.push(flushed),
                 FlushDisposition::NotSubmitted(error) => return Err(error),
                 // Structurally impossible in Deferred mode (no wait
                 // runs); defended anyway — propagate, never swallow.
                 FlushDisposition::SubmittedUnwaited { error, .. } => return Err(error),
             }
         }
-        Ok(ticket)
+        Ok(if aggregate.is_empty() {
+            None
+        } else {
+            Some(aggregate)
+        })
     }
 
     pub fn texture_bytes(&self) -> u64 {

@@ -262,7 +262,37 @@ pub(super) fn create_device_local_buffer_staged(
     data: &[u8],
 ) -> Result<(vk::Buffer, vk::DeviceMemory), RendererError> {
     let ctx = batch.ctx();
-    let size = data.len() as vk::DeviceSize;
+    let (buffer, memory) =
+        create_device_local_buffer_pair(ctx, usage, data.len() as vk::DeviceSize)?;
+    // The pooled staging: one region in the shared backing, one
+    // recorded copy — the bytes and the destination semantics
+    // identical to the per-object path's pair-and-copy. T03 §3.3:
+    // the DESTINATION registers with the open batch — on a
+    // `SubmittedUnwaited` flush the registration moves to the
+    // ticket's quarantine (the caller is then forbidden to
+    // destroy these handles: a submitted copy may still reference
+    // them); on every other disposition the registration is
+    // discarded (the caller owns the pair).
+    let region = batch.stage(data)?;
+    batch.record_buffer_copy(buffer, 0, region);
+    batch.register_destination(super::staging::StagingDestination::Buffer { buffer, memory });
+    Ok((buffer, memory))
+}
+
+/// R10 (the chunked attach arm's creation half): the DEVICE-LOCAL
+/// pair alone — the retained helper's creation steps (buffer,
+/// DEVICE_LOCAL memory, binding, the TRANSFER_DST usage bit the
+/// staged copy's VUID needs), WITHOUT any staging. The monolithic
+/// pooled helper above composes this with the whole-item staging;
+/// the chunked arm creates the pair ONCE at the mesh's full size and
+/// stages its SLICES across the chunks (each slice a
+/// `record_buffer_copy` at its own destination offset). Partial-
+/// failure safe (the tracked handles release on any step's failure).
+pub(super) fn create_device_local_buffer_pair(
+    ctx: &VulkanContext,
+    usage: vk::BufferUsageFlags,
+    size: vk::DeviceSize,
+) -> Result<(vk::Buffer, vk::DeviceMemory), RendererError> {
     // Partial-initialization cleanup (corrective finding G), the
     // retained helper's own discipline: tracked handles are released
     // when any step fails.
@@ -272,7 +302,7 @@ pub(super) fn create_device_local_buffer_staged(
         let buffer_info = vk::BufferCreateInfo::default()
             .size(size)
             // The staging copy's destination must allow transfers
-            // (VUID-vkCmdCopyBuffer-dstBuffer-00120 — surfaced by the
+            // (VUID-VkCmdCopyBuffer-dstBuffer-00120 — surfaced by the
             // CI validation-enabled smoke, invisible to the layer-less
             // pod kit).
             .usage(usage | vk::BufferUsageFlags::TRANSFER_DST)
@@ -293,18 +323,6 @@ pub(super) fn create_device_local_buffer_staged(
             .map_err(|error| RendererError::vk(error, "allocate_memory"))?;
         unsafe { ctx.device.bind_buffer_memory(buffer, memory, 0) }
             .map_err(|error| RendererError::vk(error, "bind_buffer_memory"))?;
-        // The pooled staging: one region in the shared backing, one
-        // recorded copy — the bytes and the destination semantics
-        // identical to the per-object path's pair-and-copy. T03 §3.3:
-        // the DESTINATION registers with the open batch — on a
-        // `SubmittedUnwaited` flush the registration moves to the
-        // ticket's quarantine (the caller is then forbidden to
-        // destroy these handles: a submitted copy may still reference
-        // them); on every other disposition the registration is
-        // discarded (the caller owns the pair).
-        let region = batch.stage(data)?;
-        batch.record_buffer_copy(buffer, 0, region);
-        batch.register_destination(super::staging::StagingDestination::Buffer { buffer, memory });
         Ok(())
     })();
     match result {

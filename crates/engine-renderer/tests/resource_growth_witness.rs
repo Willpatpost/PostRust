@@ -306,7 +306,9 @@ fn the_live_scene_swap_retires_the_old_generation_on_its_last_fence() {
 #[test]
 fn the_ledger_pure_contract_stands() {
     let mut ledger = SceneLedger::new();
-    let first = ledger.begin_replacement().expect("the first generation mints");
+    let first = ledger
+        .begin_replacement()
+        .expect("the first generation mints");
     assert_eq!(first, SceneGeneration::FIRST);
     ledger
         .publish(first, false)
@@ -338,7 +340,9 @@ fn the_ledger_retirement_ordering_stands() {
     let first = ledger.begin_replacement().expect("mint");
     ledger.publish(first, true).expect("publish");
     let second = ledger.begin_replacement().expect("the replacement mints");
-    ledger.publish(second, true).expect("the replacement publishes");
+    ledger
+        .publish(second, true)
+        .expect("the replacement publishes");
     assert!(
         ledger.reap().is_empty(),
         "the retiring generation stays while its last fence is unsignaled"
@@ -364,7 +368,9 @@ fn the_ledger_retirement_ordering_stands() {
 fn scene_generations_burn_on_abandon() {
     let mut ledger = SceneLedger::new();
     let first = ledger.begin_replacement().expect("mint");
-    ledger.abandon_upload(first).expect("the failed upload burns");
+    ledger
+        .abandon_upload(first)
+        .expect("the failed upload burns");
     let retry = ledger.begin_replacement().expect("the retry mints fresh");
     assert_eq!(
         retry,

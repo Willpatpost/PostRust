@@ -448,7 +448,7 @@ pub fn mip_chain_overhead_ratio(chain: &[MipLevel]) -> f64 {
 /// plain-UNORM and the sRGB form (G5: the `_SRGB` view is the
 /// per-texture semantics' decode carrier — same 4 bytes per texel, the
 /// hardware applies the conversion at the sampling boundary).
-fn texel_bytes(format: vk::Format) -> Result<u64, RendererError> {
+pub(crate) fn texel_bytes(format: vk::Format) -> Result<u64, RendererError> {
     match format {
         vk::Format::R8_UNORM => Ok(1),
         vk::Format::R8G8B8A8_UNORM | vk::Format::R8G8B8A8_SRGB => Ok(4),
@@ -563,6 +563,20 @@ impl Texture {
                 "expected tightly packed, nonempty texture".into(),
             ));
         }
+        Self::validate_extent(ctx, format, extent)
+    }
+
+    /// The validation prefix's device half on its own (R10's chunked
+    /// creation path): the format's texel size is the caller's fact
+    /// (the whole byte length it plans to reproduce through tiles),
+    /// so this half checks only the device's format/usage support at
+    /// the requested extent — the same query
+    /// [`Self::validate_upload`] makes.
+    fn validate_extent(
+        ctx: &VulkanContext,
+        format: vk::Format,
+        extent: vk::Extent2D,
+    ) -> Result<(), RendererError> {
         let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
         // SAFETY: the physical device is live; query the exact tiling and usage.
         let limits = unsafe {
@@ -584,19 +598,33 @@ impl Texture {
         Ok(())
     }
 
-    /// The POOLED upload (P5 R3, design §4.3): the image-only
-    /// allocation plus one staged region and one recorded copy in the
-    /// caller's batch — the recorded command sequence (the barrier
-    /// pair around the buffer→image copy) is the per-object path's
-    /// own, verbatim; only the copy's SOURCE is the shared backing.
-    fn upload_pooled(
-        batch: &mut StagingBatch<'_>,
+    /// R10 (the chunked attach arm's creation half): the pooled
+    /// image WITHOUT any staging — the shared validation prefix plus
+    /// the image-only DEVICE_LOCAL allocation and the view (the
+    /// `upload_pooled` creation steps, extracted so a texture larger
+    /// than a staging chunk can create its image WHOLE and stage its
+    /// ROW TILES across the chunks — see
+    /// [`crate::resource_growth::plan_tiled_copies`]). Partial-
+    /// failure safe (the tracked handles release on any step's
+    /// failure, the same closure discipline).
+    pub(crate) fn create_pooled_image(
         ctx: &VulkanContext,
         format: vk::Format,
         extent: vk::Extent2D,
-        texels: &[u8],
+        total_bytes: u64,
     ) -> Result<Self, RendererError> {
-        Self::validate_upload(ctx, format, extent, texels)?;
+        // The shared validation prefix's two halves, re-stated for
+        // the chunked caller (which knows the WHOLE byte length the
+        // tiles will reproduce): the tight-packing arithmetic and
+        // the device's format/usage support at the requested extent.
+        let bytes_per_pixel = texel_bytes(format)?;
+        let pixels = u64::from(extent.width) * u64::from(extent.height);
+        if total_bytes == 0 || pixels.checked_mul(bytes_per_pixel) != Some(total_bytes) {
+            return Err(RendererError::Vulkan(
+                "expected tightly packed, nonempty texture".into(),
+            ));
+        }
+        Self::validate_extent(ctx, format, extent)?;
         let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
         let mut texture = Self {
             format,
@@ -630,8 +658,8 @@ impl Texture {
             // need no mapping of the destination), so the allocation
             // is the image's own requirement in plain DEVICE_LOCAL
             // memory (the hardware-strategy discipline: the pool is
-            // primary on every device with any HOST_VISIBLE type —
-            // all of them, per Vulkan's minimum guarantees).
+            // primary on every device with any HOST_VISIBLE type — all
+            // of them, per Vulkan's minimum guarantees).
             let memory_type = find_memory_type(
                 ctx,
                 image_req.memory_type_bits,
@@ -650,11 +678,6 @@ impl Texture {
             ctx.device
                 .bind_image_memory(texture.image, texture.memory, 0)
                 .map_err(|e| RendererError::vk(e, "bind texture image"))?;
-            // The staged region + the recorded copy (the barrier pair
-            // and the tightly packed copy live in the batch's replay
-            // log — executed at the batch's one submit).
-            let region = batch.stage(texels)?;
-            batch.record_texture_copy(texture.image, image_extent, region);
             let view_info = vk::ImageViewCreateInfo::default()
                 .image(texture.image)
                 .view_type(vk::ImageViewType::TYPE_2D)
@@ -669,6 +692,39 @@ impl Texture {
                 .device
                 .create_image_view(&view_info, None)
                 .map_err(|e| RendererError::vk(e, "create texture view"))?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            texture.destroy(ctx);
+            return Err(e);
+        }
+        Ok(texture)
+    }
+
+    /// The POOLED upload (P5 R3, design §4.3): the image-only
+    /// allocation plus one staged region and one recorded copy in the
+    /// caller's batch — the recorded command sequence (the barrier
+    /// pair around the buffer→image copy) is the per-object path's
+    /// own, verbatim; only the copy's SOURCE is the shared backing.
+    fn upload_pooled(
+        batch: &mut StagingBatch<'_>,
+        ctx: &VulkanContext,
+        format: vk::Format,
+        extent: vk::Extent2D,
+        texels: &[u8],
+    ) -> Result<Self, RendererError> {
+        let mut texture = Self::create_pooled_image(ctx, format, extent, texels.len() as u64)?;
+        let image_extent = vk::Extent3D {
+            width: extent.width,
+            height: extent.height,
+            depth: 1,
+        };
+        // The staged region + the recorded copy (the barrier pair
+        // and the tightly packed copy live in the batch's replay
+        // log — executed at the batch's one submit).
+        let result = (|| {
+            let region = batch.stage(texels)?;
+            batch.record_texture_copy(texture.image, image_extent, region);
             // T03 §3.3: the destination registers with the open
             // batch — on a `SubmittedUnwaited` flush the registration
             // moves to the ticket's quarantine (the caller is then

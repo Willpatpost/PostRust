@@ -381,6 +381,17 @@ impl IndirectResources {
 /// frame; owned by [`super::PipelineState`] (rebuilt identically on
 /// pipeline replacement — the finding-A re-ensure discipline, since
 /// the proxy pipelines that read these buffers die with that state).
+/// R10: one RETIRING instance carve — the versioned growth's
+/// retained old backing (see [`RetirementGate`]; the region carve's
+/// own doc carries the full argument).
+struct RetiringInstances {
+    buffer: vk::Buffer,
+    memory: vk::DeviceMemory,
+    mapped: *mut core::ffi::c_void,
+    slot_bytes: u64,
+    gate: crate::resource_growth::RetirementGate,
+}
+
 pub(crate) struct ProxyResources {
     npc_vbo: vk::Buffer,
     npc_memory: vk::DeviceMemory,
@@ -400,6 +411,13 @@ pub(crate) struct ProxyResources {
     instances: vk::Buffer,
     instances_memory: vk::DeviceMemory,
     instances_mapped: *mut core::ffi::c_void,
+    /// R10: the instance carve's RETIRING generations (the versioned
+    /// growth's retained old backings — at most one under the
+    /// old+new bound; the pressure arm drains and reaps before any
+    /// second install). Each slot adopts at its own Phase-3 fence
+    /// wait; the carve releases at the reap (every slot adopted) or
+    /// at this state's release (the recreation/teardown idle).
+    retiring: Vec<RetiringInstances>,
     /// The instance carve's per-slot capacity, INSTANCES (P5 §1.3,
     /// A11/R1 — demand-sized under the configured cap, was the
     /// MAX_INSTANCES constant). One frame slot's byte region is
@@ -463,6 +481,7 @@ impl ProxyResources {
             instances: vk::Buffer::null(),
             instances_memory: vk::DeviceMemory::null(),
             instances_mapped: core::ptr::null_mut(),
+            retiring: Vec::new(),
             capacity,
             slot_bytes: (capacity as usize * INSTANCE_STRIDE) as u64,
             indirect: None,
@@ -610,10 +629,16 @@ impl ProxyResources {
         &mut self,
         ctx: &VulkanContext,
         target: u32,
+        window: &mut super::pipelines::GrowthWindow<'_>,
     ) -> Result<(), RendererError> {
         if target <= self.capacity {
             return Ok(());
         }
+        // R10: the pressure rule (the model's old+new bound) — at
+        // most ONE retiring carve. The ramp case drains EXACTLY the
+        // pending carve's unadopted slots' fences through the shared
+        // window and reaps; a stuck fence surfaces typed.
+        self.drain_instance_pressure(ctx, window)?;
         let slot_bytes = u64::from(target) * INSTANCE_STRIDE as u64;
         // CA-11 (the growth-handle-loss fix): the replacement pair
         // lives in a SCOPED OWNER from creation to commit — a
@@ -631,25 +656,26 @@ impl ProxyResources {
             // discipline needs no smaller carve.
             slot_bytes * FRAMES_IN_FLIGHT as u64,
         )?;
-        // The replacement point: the device is drained FIRST, the
-        // new buffer exists BEFORE the old one dies (a failure above
-        // leaves the prior state fully intact — the finding-G
-        // discipline), and the event is counted. The stall is the
-        // renderer's own ordered-teardown helper (device_wait_idle,
-        // typed). The CA-11 fault knob sits immediately before the
-        // wait: a plan armed here fires with the replacement
-        // allocated and the old carve still live — the exact leak
-        // window the guard closes.
+        // R10: the replacement point — the new buffer exists BEFORE
+        // the old one dies (a failure above leaves the prior state
+        // fully intact — the finding-G discipline), and the event is
+        // counted. The stall the CA-11 knob guarded (the device-wide
+        // idle) is GONE from this path: the old carve RETIRES
+        // (retained until every slot adopts at its own Phase-3 fence
+        // wait), and the knob keeps its exact state shape (the
+        // replacement allocated, the old carve still live — the leak
+        // window the guard closes).
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::InstanceGrowthIdle)?;
-        super::device_idle(ctx)?;
         let (instances, instances_memory, instances_mapped) = replacement.commit();
-        unsafe {
-            if !self.instances_mapped.is_null() {
-                ctx.device.unmap_memory(self.instances_memory);
-            }
-            ctx.device.destroy_buffer(self.instances, None);
-            ctx.device.free_memory(self.instances_memory, None);
-        }
+        self.retiring.push(RetiringInstances {
+            buffer: self.instances,
+            memory: self.instances_memory,
+            mapped: self.instances_mapped,
+            slot_bytes: self.slot_bytes,
+            gate: crate::resource_growth::RetirementGate::new(
+                crate::config::FRAMES_IN_FLIGHT as usize,
+            ),
+        });
         self.instances = instances;
         self.instances_memory = instances_memory;
         self.instances_mapped = instances_mapped;
@@ -663,6 +689,78 @@ impl ProxyResources {
         self.allocation_epoch = ctx.mint_resource_epoch();
         ctx.record_arena_growth();
         Ok(())
+    }
+
+    /// R10: the versioned instance growth's PRESSURE arm (the region
+    /// carve's own doc carries the full argument): drain the pending
+    /// carve's unadopted slots' fences through the shared window,
+    /// adopt, reap — the typed refusal only if a drain-proof carve
+    /// somehow remains (structurally unreachable).
+    fn drain_instance_pressure(
+        &mut self,
+        ctx: &VulkanContext,
+        window: &mut super::pipelines::GrowthWindow<'_>,
+    ) -> Result<(), RendererError> {
+        let unadopted: Vec<usize> = self
+            .retiring
+            .iter()
+            .flat_map(|carve| carve.gate.unadopted_slots())
+            .collect();
+        if !unadopted.is_empty() {
+            window.drain(ctx, &unadopted)?;
+            for carve in &mut self.retiring {
+                for &slot in &unadopted {
+                    carve.gate.adopt(slot, true).expect("a waited slot adopts");
+                }
+            }
+            self.reap_retired(ctx);
+        }
+        if let Some(carve) = self.retiring.first() {
+            return Err(RendererError::Vulkan(format!(
+                "the instance carve's replacement is bounded to ONE retiring generation \
+                 ({} unadopted slot(s), {} bytes per slot old+new — the typed growth \
+                 pressure refusal; the outstanding slots' fences did not signal)",
+                carve.gate.unadopted_slots().len(),
+                carve.slot_bytes + self.slot_bytes
+            )));
+        }
+        Ok(())
+    }
+
+    /// R10: reaps the READY retirements (every slot adopted — the
+    /// last referencing fence signaled). SAFETY: every frame slot's
+    /// fence wait passed since the install, so no pending submission
+    /// reads the released backing.
+    fn reap_retired(&mut self, ctx: &VulkanContext) {
+        let mut index = 0;
+        while index < self.retiring.len() {
+            if self.retiring[index].gate.ready() {
+                let carve = self.retiring.remove(index);
+                // SAFETY: the backing is this state's own; every
+                // referencing submission's fence signaled (the
+                // adoption proof).
+                unsafe {
+                    if !carve.mapped.is_null() {
+                        ctx.device.unmap_memory(carve.memory);
+                    }
+                    ctx.device.destroy_buffer(carve.buffer, None);
+                    ctx.device.free_memory(carve.memory, None);
+                }
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    /// R10: the Phase-3 adoption hook (the pipeline state forwards
+    /// it): this slot's fence wait proved its prior submission
+    /// complete — the slot adopts every retiring carve, and the
+    /// ready retirements reap.
+    pub(super) fn note_slot_fence_waited(&mut self, ctx: &VulkanContext, slot: usize) {
+        for carve in &mut self.retiring {
+            carve.gate.adopt(slot, true).expect("a waited slot adopts");
+        }
+        self.reap_retired(ctx);
     }
 
     /// Creates the 6-E2 indirect command state if absent (the lazy
@@ -1131,6 +1229,17 @@ impl ProxyResources {
             }
             ctx.device.destroy_buffer(self.instances, None);
             ctx.device.free_memory(self.instances_memory, None);
+            // R10: the retiring carves release under the same proof
+            // (the state's destroy runs only while the device is
+            // idle — the replacement/teardown waits — so no pending
+            // submission reads them).
+            for carve in self.retiring.drain(..) {
+                if !carve.mapped.is_null() {
+                    ctx.device.unmap_memory(carve.memory);
+                }
+                ctx.device.destroy_buffer(carve.buffer, None);
+                ctx.device.free_memory(carve.memory, None);
+            }
             ctx.device.destroy_buffer(self.vehicle_vbo, None);
             ctx.device.free_memory(self.vehicle_memory, None);
             ctx.device.destroy_buffer(self.rain_vbo, None);

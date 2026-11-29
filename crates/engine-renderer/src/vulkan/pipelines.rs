@@ -27,12 +27,132 @@ use super::swapchain::SwapchainState;
 use super::{
     FramePolicy, post_draw, proxy_draw, reflection_draw, shadow_draw, skinned_draw, sky_draw,
 };
-use crate::config::{DemoScenePreference, FRAMES_IN_FLIGHT, arena_capacity_for};
+use crate::config::{DemoScenePreference, FRAMES_IN_FLIGHT};
 use crate::overlay::OverlayVertex;
+use crate::resource_growth::{
+    FrameArenaCaps, FrameArenaCarves, FrameArenaDemands, RetirementGate, plan_frame_arenas,
+};
 use crate::scene::SceneVertex;
 
 /// Shader entry point for all Stage 2 pipelines.
 const ENTRY_MAIN: &CStr = c"main";
+
+/// R10 (the project-review rendering audit): the frame arenas' ONE
+/// shared growth window — the coordination the audit's first change
+/// item demands ("plan growth once for all affected arenas"). The
+/// pure [`plan_frame_arenas`] derives every arena's target once at
+/// the ladder's top; the growth sites that need submissions drained
+/// (the pose tier's descriptor-set rewrite; the versioned arenas'
+/// pressure arm) wait EXACTLY the frame slots' fences through THIS
+/// window — once per frame, shared — never the device-wide
+/// `device_wait_idle` the base's three independent growth sites each
+/// paid (the audit's source trace).
+///
+/// The window holds only the slot FENCE HANDLES (borrowed from the
+/// frame state) and a per-slot drained mask — no context reference,
+/// so it never conflicts with the ladder's `&mut` context borrows.
+/// Each wait is bounded and CLASSIFIED (the T06 discipline: a
+/// timeout surfaces as the typed stuck-fence refusal only when the
+/// device itself reports the fence unsignaled; a loss surfaces as
+/// the typed loss).
+pub(crate) struct GrowthWindow<'a> {
+    fences: &'a [vk::Fence],
+    drained: Vec<bool>,
+}
+
+impl GrowthWindow<'_> {
+    pub(crate) fn new(fences: &[vk::Fence]) -> GrowthWindow<'_> {
+        GrowthWindow {
+            fences,
+            drained: vec![false; fences.len()],
+        }
+    }
+
+    /// Waits the named slots' fences ONCE per window (a slot already
+    /// drained this frame is free). SAFETY: the fences are the frame
+    /// state's own slot fences, waited WITHOUT reset — the Phase-3
+    /// `wait_slot_fence` re-wait is then instant, and no slot-recycle
+    /// protocol is disturbed (only `commit_slot_fence` resets).
+    pub(crate) fn drain(
+        &mut self,
+        ctx: &VulkanContext,
+        slots: &[usize],
+    ) -> Result<(), RendererError> {
+        for &slot in slots {
+            if slot >= self.fences.len() || self.drained[slot] {
+                continue;
+            }
+            let fence = self.fences[slot];
+            if fence == vk::Fence::null() {
+                self.drained[slot] = true;
+                continue;
+            }
+            // SAFETY: the fence is owned by the frame state; the wait
+            // is bounded by the frame path's own timeout.
+            let waited = unsafe {
+                ctx.device
+                    .wait_for_fences(&[fence], true, super::WAIT_TIMEOUT_NS)
+            };
+            match waited {
+                Ok(()) => self.drained[slot] = true,
+                Err(vk::Result::TIMEOUT) => {
+                    // T06 §4.3: classify the timeout through ONE
+                    // status poll before calling the fence stuck.
+                    // SAFETY: the fence is owned by the frame state.
+                    let polled = unsafe { ctx.device.get_fence_status(fence) };
+                    match super::classify_fence_timeout(polled) {
+                        super::FenceTimeoutClass::Signaled => self.drained[slot] = true,
+                        super::FenceTimeoutClass::Stuck => {
+                            return Err(RendererError::StuckFence {
+                                site: "GrowthWindow::drain (the growth pressure drain)",
+                            });
+                        }
+                        super::FenceTimeoutClass::DeviceLost => {
+                            return Err(RendererError::DeviceLost {
+                                operation: "get_fence_status (growth window drain, after timeout)"
+                                    .into(),
+                            });
+                        }
+                        super::FenceTimeoutClass::PollError(error) => {
+                            return Err(RendererError::vk(
+                                error,
+                                "get_fence_status (growth window drain)",
+                            ));
+                        }
+                    }
+                }
+                Err(error) => {
+                    return Err(RendererError::vk(error, "wait_for_fences (growth window)"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Drains EVERY frame slot (the pose tier's set-rewrite hazard
+    /// needs every pending submission that binds the sets done — the
+    /// frame slots' fences are exactly those submissions, a strict
+    /// improvement over the base's device-wide idle: the staging
+    /// pool's in-flight batches bind no descriptor sets).
+    pub(super) fn drain_all(&mut self, ctx: &VulkanContext) -> Result<(), RendererError> {
+        let slots: Vec<usize> = (0..self.fences.len()).collect();
+        self.drain(ctx, &slots)
+    }
+}
+
+/// R10: one RETIRING region carve — the versioned growth's retained
+/// old backing. The carve's readers are the frame slots' pending
+/// submissions; each slot adopts (its fence wait passed) through the
+/// embedded [`RetirementGate`], and the carve releases at the reap
+/// when every slot adopted ("retire the old backing after its last
+/// referencing fence").
+struct RetiringRegionCarve {
+    buffer: vk::Buffer,
+    memory: vk::DeviceMemory,
+    mapped: *mut core::ffi::c_void,
+    slot_bytes: vk::DeviceSize,
+    gate: RetirementGate,
+}
 
 /// Render pass, pipelines, and the scene/overlay vertex + index buffers.
 pub(crate) struct PipelineState {
@@ -152,6 +272,12 @@ pub(crate) struct PipelineState {
     #[allow(dead_code)]
     pub region_allocation_epoch: u64,
     pub(super) region_mapped: *mut core::ffi::c_void,
+    /// R10: the region carve's RETIRING generations (the versioned
+    /// growth's retained old backings — at most one under the
+    /// old+new bound; the pressure arm drains and reaps before any
+    /// second install). Released at the reap (every slot adopted) or
+    /// at this state's destroy (the recreation/teardown idle).
+    region_retiring: Vec<RetiringRegionCarve>,
 }
 
 /// The corner-family pipeline group held by a SCOPED OWNER while
@@ -306,6 +432,7 @@ impl PipelineState {
             region_slot_bytes: 0,
             region_allocation_epoch: 0,
             region_mapped: core::ptr::null_mut(),
+            region_retiring: Vec::new(),
             proxy: None,
             shadows: None,
             sky: None,
@@ -438,38 +565,52 @@ impl PipelineState {
     pub(crate) fn ensure_region_capacity(
         &mut self,
         ctx: &VulkanContext,
-        cap: u32,
-        required: u32,
+        step: crate::resource_growth::ArenaStep,
+        window: &mut GrowthWindow<'_>,
     ) -> Result<(), RendererError> {
-        let target = arena_capacity_for(self.region_capacity, required, cap);
+        // R10: the target is the PLAN's (the pure model's per-arena
+        // quantum — the reservation-equals-the-sums oracle proves it
+        // is exactly the number this ensure computed on its own at
+        // the base).
+        let target = step.target().unwrap_or(self.region_capacity);
         if self.region_vbo != vk::Buffer::null() {
             if target <= self.region_capacity {
                 return Ok(());
             }
-            // GROWTH — the overlay slot's reserve shape on the
-            // SHARED per-slot buffer: the region VBO is one buffer
-            // object every slot's draws read (disjoint regions,
-            // shared handles), so the old buffer's destruction
-            // requires no PENDING submission anywhere, not just this
-            // slot's fence. `device_wait_idle` is the conservative,
-            // already-precedented point (the design's "device-idle
-            // recreation window" arm); bounded by the pow2 quantum,
-            // counted on the context's arena counter. No content
-            // copy: every frame that DRAWS from a slot's region
-            // first WROTE it (the fence-before-write discipline), so
-            // the first draw after the growth is preceded by that
-            // slot's write at the new offsets — the overlay
-            // growth's own argument.
+            // R10: VERSIONED growth — NO device-wide idle on the
+            // frame path. The region VBO is one buffer object every
+            // slot's draws read through DISJOINT per-slot regions,
+            // so the replacement installs as the new CURRENT carve
+            // (every frame after the growth records against it —
+            // the record path reads the current fields), and the
+            // OLD carve RETIRES: retained behind a fresh
+            // [`RetirementGate`], each frame slot adopting it at its
+            // own Phase-3 fence wait
+            // ([`Self::note_slot_fence_waited`]), released at the
+            // reap when every slot adopted — "retire the old backing
+            // after its last referencing fence", where the
+            // referencing fences are the frame slots' own. No
+            // content copy: every frame that DRAWS from a slot's
+            // region first WROTE it (the fence-before-write
+            // discipline) — the overlay growth's own argument.
+            //
+            // The pressure rule (the model's old+new bound): at most
+            // ONE retiring carve at a time. The ramp case (two
+            // growths inside one slot cycle) drains EXACTLY the
+            // pending carve's unadopted slots' fences through the
+            // shared window — the TARGETED, bounded, classified wait
+            // — and reaps; a stuck fence surfaces as the typed
+            // stuck-fence refusal (never a silent stall, never the
+            // device-wide idle).
+            self.drain_region_pressure(ctx, window)?;
             let region_capacity = target;
             let region_slot_bytes = region_capacity as vk::DeviceSize
                 * std::mem::size_of::<SceneVertex>() as vk::DeviceSize;
             let region_size = region_slot_bytes * FRAMES_IN_FLIGHT as vk::DeviceSize;
             // CA-11 (the growth-handle-loss fix): the replacement
             // pair lives in a SCOPED OWNER from creation to commit —
-            // a failure at the fallible idle wait below drops the
-            // guard, which destroys the NEW buffer and memory (the
-            // old bindings intact), instead of dropping the bare
-            // handles on the floor as the pre-fix tuple did. The
+            // a failure below drops the guard, which destroys the
+            // NEW buffer and memory (the old bindings intact). The
             // staging/release events land on the census pair
             // (`arena_replacements`/`arena_replacement_frees`).
             let replacement =
@@ -477,21 +618,22 @@ impl PipelineState {
             // The replacement point: the new buffer exists before
             // the old one dies (a failure above leaves the prior
             // state fully intact), and the event is counted. The
-            // stall is the renderer's own ordered-teardown helper
-            // (device_wait_idle, typed). The CA-11 fault knob sits
-            // immediately before the wait: a plan armed here fires
-            // with the replacement allocated and the old carve still
-            // live — the exact leak window the guard closes.
+            // CA-11 fault knob sits at the same state shape as the
+            // pre-R10 growth (the replacement allocated, the old
+            // carve still live — the exact leak window the guard
+            // closes); the stall it guarded (device_wait_idle) is
+            // GONE from this path.
             ctx.check_lifecycle_fault(crate::LifecycleFaultSite::RegionGrowthIdle)?;
-            super::device_idle(ctx)?;
             let (region_vbo, region_vbo_memory, region_mapped) = replacement.commit();
-            unsafe {
-                if !self.region_mapped.is_null() {
-                    ctx.device.unmap_memory(self.region_vbo_memory);
-                }
-                ctx.device.destroy_buffer(self.region_vbo, None);
-                ctx.device.free_memory(self.region_vbo_memory, None);
-            }
+            // The old carve RETIRES (retained until every slot
+            // adopts — never destroyed here).
+            self.region_retiring.push(RetiringRegionCarve {
+                buffer: self.region_vbo,
+                memory: self.region_vbo_memory,
+                mapped: self.region_mapped,
+                slot_bytes: self.region_slot_bytes,
+                gate: RetirementGate::new(FRAMES_IN_FLIGHT as usize),
+            });
             self.region_vbo = region_vbo;
             self.region_vbo_memory = region_vbo_memory;
             self.region_mapped = region_mapped;
@@ -523,6 +665,91 @@ impl PipelineState {
         Ok(())
     }
 
+    /// R10: the versioned region growth's PRESSURE arm — a retiring
+    /// carve whose slots have not all adopted (two growths inside
+    /// one slot cycle, the demand ramp). The explicit handling: drain
+    /// EXACTLY the unadopted slots' fences (the targeted, bounded,
+    /// classified wait through the shared window), mark them adopted,
+    /// and reap — the install then proceeds against a drained
+    /// registry. A stuck fence surfaces typed (the window's refusal);
+    /// a still-unready registry after the drain (structurally
+    /// unreachable — every unadopted slot was waited) refuses typed
+    /// with the numbers: the old+new bound, never a silent stall.
+    fn drain_region_pressure(
+        &mut self,
+        ctx: &VulkanContext,
+        window: &mut GrowthWindow<'_>,
+    ) -> Result<(), RendererError> {
+        let unadopted: Vec<usize> = self
+            .region_retiring
+            .iter()
+            .flat_map(|carve| carve.gate.unadopted_slots())
+            .collect();
+        if !unadopted.is_empty() {
+            window.drain(ctx, &unadopted)?;
+            for carve in &mut self.region_retiring {
+                for &slot in &unadopted {
+                    // The window's wait proved the fence signaled —
+                    // the adoption's proof rule.
+                    carve.gate.adopt(slot, true).expect("a waited slot adopts");
+                }
+            }
+            self.reap_region_retired(ctx);
+        }
+        if let Some(carve) = self.region_retiring.first() {
+            return Err(RendererError::Vulkan(format!(
+                "the region carve's replacement is bounded to ONE retiring generation \
+                 ({} unadopted slot(s), {} bytes per slot old+new — the typed growth \
+                 pressure refusal; the outstanding slots' fences did not signal)",
+                carve.gate.unadopted_slots().len(),
+                carve.slot_bytes + self.region_slot_bytes
+            )));
+        }
+        Ok(())
+    }
+
+    /// R10: reaps the region carve's READY retirements (every slot
+    /// adopted — the last referencing fence signaled). SAFETY: every
+    /// frame slot's fence wait passed since the install, so no
+    /// pending submission reads the released backing.
+    fn reap_region_retired(&mut self, ctx: &VulkanContext) {
+        let mut index = 0;
+        while index < self.region_retiring.len() {
+            if self.region_retiring[index].gate.ready() {
+                let carve = self.region_retiring.remove(index);
+                // SAFETY: the backing is this state's own; every
+                // referencing submission's fence signaled (the
+                // adoption proof).
+                unsafe {
+                    if !carve.mapped.is_null() {
+                        ctx.device.unmap_memory(carve.memory);
+                    }
+                    ctx.device.destroy_buffer(carve.buffer, None);
+                    ctx.device.free_memory(carve.memory, None);
+                }
+            } else {
+                index += 1;
+            }
+        }
+    }
+
+    /// R10: the Phase-3 adoption hook — the frame flow calls this
+    /// after `wait_slot_fence(slot)` proved the slot's prior
+    /// submission complete: the slot ADOPTS every retiring carve,
+    /// and the ready retirements reap (their last referencing fence
+    /// signaled). Infailable by construction (the release is the
+    /// spec's own destroy semantics over proven-idle handles).
+    pub(crate) fn note_slot_fence_waited(&mut self, ctx: &VulkanContext, slot: usize) {
+        for carve in &mut self.region_retiring {
+            // The caller's proof: this slot's fence WAIT passed.
+            carve.gate.adopt(slot, true).expect("a waited slot adopts");
+        }
+        self.reap_region_retired(ctx);
+        if let Some(proxy) = self.proxy.as_mut() {
+            proxy.note_slot_fence_waited(ctx, slot);
+        }
+    }
+
     /// Allocates the Cycle 6-E proxy resources on first populated
     /// corner frame (the same lazy discipline as the region buffer:
     /// the unpopulated corner path pays nothing). A no-op once
@@ -539,22 +766,31 @@ impl PipelineState {
     pub(crate) fn ensure_proxy_resources(
         &mut self,
         ctx: &VulkanContext,
-        cap: u32,
-        required: u32,
+        step: crate::resource_growth::ArenaStep,
+        window: &mut GrowthWindow<'_>,
     ) -> Result<(), RendererError> {
         let existing = self.proxy.as_ref().map_or(0, |state| state.capacity());
+        // R10: the target is the PLAN's (over the FLOORED demand —
+        // the ladder floors it before planning, so the quantum is
+        // the same one this ensure computed on its own at the base);
+        // the creation floor is this ensure's own (see below).
+        let target = step.target().unwrap_or(existing);
         // The creation floor is 1 instance (96 B): a degenerate
         // zero-cap config still refuses every non-empty population
         // at the CAP (the typed boundary) while an EMPTY population
         // keeps a live buffer for the instance-rate vertex binding —
         // a zero-sized VkBuffer is spec-invalid, never created.
-        // (CA-12: `cap` is the construction-VALIDATED u32 — the same
-        // number the CPU repack refuses above, no re-narrowing.)
-        let target = arena_capacity_for(existing, required.max(1), cap).max(1);
+        // (CA-12: the cap entered the plan's quantum construction-
+        // VALIDATED — the same number the CPU repack refuses above,
+        // no re-narrowing.)
         match &mut self.proxy {
-            Some(state) => state.ensure_capacity(ctx, target)?,
+            // R10: the instance carve's growth is VERSIONED like the
+            // region carve's (no device-wide idle; the retiring
+            // generation adopts per slot at Phase 3) — the window is
+            // its pressure arm's drain.
+            Some(state) => state.ensure_capacity(ctx, target, window)?,
             None => {
-                self.proxy = Some(proxy_draw::ProxyResources::new(ctx, target)?);
+                self.proxy = Some(proxy_draw::ProxyResources::new(ctx, target.max(1))?);
             }
         }
         Ok(())
@@ -585,8 +821,10 @@ impl PipelineState {
         ctx: &mut VulkanContext,
         pose_cap: u32,
         required_blocks: u32,
+        step: crate::resource_growth::ArenaStep,
+        window: &mut GrowthWindow<'_>,
     ) -> Result<(), RendererError> {
-        ctx.ensure_skinned_retained(required_blocks, pose_cap)?;
+        ctx.ensure_skinned_retained(required_blocks, pose_cap, step, window)?;
         if let Some(shadowed) = &mut self.shadowed_proxy {
             let retained = ctx.skinned_retained.as_ref().expect(
                 "the retained ensure above makes a missing retained \
@@ -792,8 +1030,49 @@ impl PipelineState {
         slot: usize,
         plan: &FramePlan,
         policy: FramePolicy,
+        slot_fences: &[vk::Fence],
     ) -> Result<(), RendererError> {
         let uses = &plan.uses;
+        // R10 (the audit's first change item): growth is planned ONCE
+        // for all three affected arenas — the pure
+        // [`plan_frame_arenas`] over (current carves, this frame's
+        // demand counts, the configured caps). The per-arena targets
+        // are EXACTLY each arena's own quantum (the model's
+        // reservation-equals-the-sums oracle), so nothing per arena
+        // moves; what changes is the COORDINATION: every growth site
+        // in this ladder shares ONE [`GrowthWindow`] — the region and
+        // instance tiers grow VERSIONED (zero drains on the frame
+        // path), the pose tier's set-rewrite drains the frame slots'
+        // fences through the same window (once per frame, shared),
+        // and the base's per-arena device-wide idles are gone.
+        let growth_plan = plan_frame_arenas(
+            FrameArenaCarves {
+                region_vertices: self.region_capacity,
+                instances: self
+                    .proxy
+                    .as_ref()
+                    .map_or(0, proxy_draw::ProxyResources::capacity),
+                pose_blocks: ctx.skinned_retained.as_ref().map_or(0, |retained| {
+                    skinned_draw::SkinnedRetained::blocks_capacity(retained)
+                }),
+            },
+            FrameArenaDemands {
+                region_vertices: plan.region_demand_vertices,
+                // The instance quantum's own floor (the ensure's
+                // historical `required.max(1)` — an empty population
+                // keeps a live buffer for the instance-rate binding):
+                // floored BEFORE planning so the plan's step is the
+                // same quantum the ensure computed on its own.
+                instances: plan.instance_demand.max(1),
+                pose_blocks: plan.pose_demand_blocks,
+            },
+            FrameArenaCaps {
+                region_vertices: policy.region_capacity,
+                instances: policy.instance_capacity,
+                pose_blocks: policy.pose_capacity,
+            },
+        );
+        let mut window = GrowthWindow::new(slot_fences);
         // Lazy region-scene buffer (Stage 4 final-verification finding):
         // allocated on first use only, outside command recording — the
         // default renderer path (no dynamic region geometry) pays no
@@ -801,7 +1080,7 @@ impl PipelineState {
         // sized by THIS frame's demand (the plan's count) under the
         // configured per-slot budget (the policy's cap).
         if uses.region_layers {
-            self.ensure_region_capacity(ctx, policy.region_capacity, plan.region_demand_vertices)?;
+            self.ensure_region_capacity(ctx, growth_plan.region, &mut window)?;
         }
 
         // The 6-E lazy proxy resources (the same discipline): created at
@@ -816,14 +1095,20 @@ impl PipelineState {
         // path's allocation pins (the 6-E gates) pay nothing for the
         // mechanism they never touch.
         if uses.populated && ctx.corner.is_some() {
-            self.ensure_proxy_resources(ctx, policy.instance_capacity, plan.instance_demand)?;
+            self.ensure_proxy_resources(ctx, growth_plan.instances, &mut window)?;
             // The Era-2 companion: the npc kind ALWAYS skins (the
             // pose storage + the skinned pipeline exist from the
             // first populated frame; the vehicle kind's plain path
             // never reads them). One level deeper: the HDR variant
             // waits for a populated POST frame (the family-growth
             // block below).
-            self.ensure_skinned_resources(ctx, policy.pose_capacity, plan.pose_demand_blocks)?;
+            self.ensure_skinned_resources(
+                ctx,
+                policy.pose_capacity,
+                plan.pose_demand_blocks,
+                growth_plan.pose_blocks,
+                &mut window,
+            )?;
             if uses.indirect
                 && let Some(proxy_state) = self.proxy.as_mut()
             {
@@ -1700,6 +1985,45 @@ impl PipelineState {
         Ok(())
     }
 
+    /// R10 / G4's F-3 (the live-scene swap's honest boundary): the
+    /// pass families that BIND the attached scene's resources — the
+    /// shadow depth family (the corner's materials/mesh), the
+    /// skinned family (the retained binding-5 sets against the
+    /// corner's uniform buffer and albedo), the shadowed-populated
+    /// family, the wet reflection (the corner's sets/textures/mesh),
+    /// and the post chain (its pipelines bind the corner group's
+    /// layouts) — cannot survive a live-scene swap without a rebuild
+    /// against the NEW scene's resources (the dynamic-count
+    /// generalization `scene_contract_design.rs`'s migration plan
+    /// step 1 flags). A replacement attach on a renderer with ANY of
+    /// these live refuses typed, naming them; the swappable shape is
+    /// the attach-only renderer (no scene-backed frame drew yet —
+    /// the CI/test shape and the author-then-replace flow). The
+    /// families that do NOT bind the scene (the proxy carve, the
+    /// sky, the overlay) survive every swap.
+    pub(crate) fn scene_binding_families_live(&self, ctx: &VulkanContext) -> Option<String> {
+        let mut blockers: Vec<&'static str> = Vec::new();
+        if self.shadows.is_some() {
+            blockers.push("the shadow depth family");
+        }
+        if ctx.skinned_retained.is_some() || self.skinned.is_some() {
+            blockers.push("the skinned family");
+        }
+        if self.shadowed_proxy.is_some() {
+            blockers.push("the shadowed-populated family");
+        }
+        if self.reflection.is_some() {
+            blockers.push("the wet reflection family");
+        }
+        if self.post.is_some() {
+            blockers.push("the post chain");
+        }
+        if blockers.is_empty() {
+            return None;
+        }
+        Some(blockers.join(", "))
+    }
+
     /// T03 (strict audit IV, §3.2 — the quarantine's retry): releases
     /// the COMMITTED corner pipeline group. Called when a quarantined
     /// scene's resources release (the reconciliation's `Released`
@@ -1790,6 +2114,17 @@ impl PipelineState {
             }
             ctx.device.destroy_buffer(self.region_vbo, None);
             ctx.device.free_memory(self.region_vbo_memory, None);
+            // R10: the retiring region carves release under the same
+            // proof (this destroy runs only while the device is idle
+            // — the recreation/teardown waits — so no pending
+            // submission reads them).
+            for carve in self.region_retiring.drain(..) {
+                if !carve.mapped.is_null() {
+                    ctx.device.unmap_memory(carve.memory);
+                }
+                ctx.device.destroy_buffer(carve.buffer, None);
+                ctx.device.free_memory(carve.memory, None);
+            }
             ctx.device.destroy_buffer(self.scene_ibo, None);
             ctx.device.free_memory(self.scene_ibo_memory, None);
             ctx.device.destroy_buffer(self.scene_vbo, None);

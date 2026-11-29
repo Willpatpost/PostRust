@@ -114,15 +114,15 @@
 mod capture;
 mod context;
 mod frame;
-mod pipelines;
+pub(crate) mod pipelines;
 mod resources;
-mod staging;
+pub(crate) mod staging;
 mod swapchain;
 mod uploads;
 
 // The T03/T16 transaction surface (renderer.rs consumes these
 // through the `vulkan::` path the S4 split froze).
-pub(crate) use staging::UploadTicket;
+pub(crate) use staging::UploadTicketAggregate;
 
 // The pass-resource family modules (design §5.1's passes row): the
 // files live under `vulkan/passes/` but stay declared HERE — not under
@@ -192,8 +192,9 @@ pub(crate) use swapchain::{
 use ash::vk;
 use context::depth_aspect;
 use resources::{
-    ScopedMappedBuffer, create_device_local_buffer_staged, create_device_local_buffer_with_data,
-    create_mapped_buffer, create_shader_module, find_memory_type, with_upload_commands,
+    ScopedMappedBuffer, create_device_local_buffer_pair, create_device_local_buffer_staged,
+    create_device_local_buffer_with_data, create_mapped_buffer, create_shader_module,
+    find_memory_type, with_upload_commands,
 };
 use swapchain::{drawable_extent, recreate_swapchain};
 use textures::{SamplerPool, Texture};

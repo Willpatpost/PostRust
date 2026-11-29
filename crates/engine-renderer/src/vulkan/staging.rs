@@ -82,11 +82,27 @@ pub(crate) const STAGING_POOL_FLOOR_BYTES: vk::DeviceSize = 64 * 1024;
 /// chunk; revisitable with rig evidence, never silently.
 pub(crate) const STAGING_POOL_MAX_BYTES: vk::DeviceSize = 64 * 1024 * 1024;
 
+/// R10 (the project-review rendering audit): the per-CHUNK budget —
+/// the bound one chunk of a jointly-oversized attach set stages
+/// under (a quarter of the pool's cap). An asset set whose JOINT
+/// demand exceeds [`STAGING_POOL_MAX_BYTES`] (several individually
+/// admissible resources — the audit's scenario, a typed
+/// `StagingCapacity` refusal before this lane) uploads through
+/// BOUNDED chunks of this size instead: each chunk is one batch,
+/// flushed and waited INLINE (the region recycles between chunks, so
+/// the backing serves every chunk from the same quantum), a single
+/// texture larger than the budget tiles its copies on row boundaries
+/// ([`super::super::resource_growth::plan_tiled_copies`]), and the
+/// tickets aggregate — publication only after EVERY chunk succeeds
+/// (the model's [`ChunkTickets`] oracle). Revisitable with rig
+/// evidence, never silently.
+pub(crate) const STAGING_CHUNK_BUDGET_BYTES: vk::DeviceSize = 16 * 1024 * 1024;
+
 /// Every staged region's start offset alignment. Buffer→image copies
 /// require the source offset to be a multiple of the texel size and
 /// of 4 (VUID-VkBufferImageCopy-bufferOffset-00195); 16 covers every
 /// shipped format (R8, RGBA8) with margin.
-const STAGING_REGION_ALIGN: vk::DeviceSize = 16;
+pub(crate) const STAGING_REGION_ALIGN: vk::DeviceSize = 16;
 
 /// The pure capacity quantum (the overlay's `capacity_for` on
 /// bytes): the smallest backing that serves `required` bytes — the
@@ -134,6 +150,21 @@ pub(crate) struct StagedRegion {
     pub(crate) len: vk::DeviceSize,
 }
 
+/// R10: one tiled-copy record's facts — the image, its full extent,
+/// the tile's row run, the staged region, and the chunk plan's
+/// barrier flags (the first tile's pre-barrier, the last tile's
+/// post-barrier).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TiledTextureCopySpec {
+    pub(crate) image: vk::Image,
+    pub(crate) extent: vk::Extent3D,
+    pub(crate) row_start: u32,
+    pub(crate) rows: u32,
+    pub(crate) region: StagedRegion,
+    pub(crate) pre_barrier: bool,
+    pub(crate) post_barrier: bool,
+}
+
 /// One recorded copy in a batch's replay log. The entries carry
 /// DESTINATION handles and pool offsets only — never the pool's own
 /// buffer handle — so the log survives mid-batch backing growth
@@ -157,6 +188,30 @@ pub(crate) enum StagingRecord {
         image: vk::Image,
         extent: vk::Extent3D,
         src_offset: vk::DeviceSize,
+    },
+    /// R10: the TILED texture shape — one chunk's CONTIGUOUS run of
+    /// whole rows of a texture larger than a staging chunk (the
+    /// pure planner's tile; see
+    /// [`super::super::resource_growth::plan_tiled_copies`]). The
+    /// barrier flags carry the chunk's position in the texture's
+    /// tile sequence: the chunk holding the FIRST tile emits the
+    /// UNDEFINED→TRANSFER_DST pre-barrier, the chunk holding the
+    /// LAST emits the TRANSFER_DST→SHADER_READ_ONLY post-barrier,
+    /// and the image stays in TRANSFER_DST across the intermediate
+    /// chunks (each chunk's inline wait orders its tile's copies
+    /// after the previous chunk's — the host wait is the
+    /// dependency). The copy itself: `imageOffset.y = row_start`,
+    /// `imageExtent.height = rows`, the staged region tightly packed
+    /// (`bufferRowLength` defaults to the image width — the tile's
+    /// rows are contiguous in the region).
+    TiledTexture {
+        image: vk::Image,
+        extent: vk::Extent3D,
+        row_start: u32,
+        rows: u32,
+        src_offset: vk::DeviceSize,
+        pre_barrier: bool,
+        post_barrier: bool,
     },
 }
 
@@ -249,6 +304,49 @@ pub(crate) struct UploadTicket {
     pub(crate) batch: u64,
     /// The batch's fence handle.
     pub(crate) fence: vk::Fence,
+}
+
+/// R10 (the project-review rendering audit): the AGGREGATED ticket
+/// identity of a chunked attach — "aggregate their tickets and
+/// publish only after all chunks succeed". One entry per UNRESOLVED
+/// chunk: a chunk whose inline wait PROVED completion contributes no
+/// ticket (nothing pending — the fence signaled and retired); a
+/// chunk whose wait timed out (the `SubmittedUnwaited` arm) keeps
+/// its ticket here, and the ATTACH TRANSACTION's failure arm hands
+/// the aggregate to the scene quarantine — the T03 reconciliation
+/// then re-drains exactly these tickets before any retry. The
+/// single-batch attach's aggregate holds at most the one deferred
+/// ticket (the monolithic path's identity, unchanged in shape).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct UploadTicketAggregate {
+    tickets: Vec<UploadTicket>,
+}
+
+impl UploadTicketAggregate {
+    /// Records one unresolved chunk's ticket (the monolithic
+    /// deferred flush's single ticket included).
+    pub(crate) fn push(&mut self, ticket: UploadTicket) {
+        self.tickets.push(ticket);
+    }
+
+    /// Whether any unresolved ticket remains.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.tickets.is_empty()
+    }
+
+    /// R10's publish gate: the aggregate completes when EVERY ticket
+    /// completed — each through the pool's own T16 typed poll (a
+    /// retired entry completed by definition; a loss at any poll
+    /// surfaces typed, never masked). `Ok(true)` publishes; `Ok(false)`
+    /// holds; `Err` is the classified poll failure.
+    pub(crate) fn completed(&self, ctx: &VulkanContext) -> Result<bool, RendererError> {
+        for ticket in &self.tickets {
+            if !ctx.staging_ticket_completed(*ticket)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// T03 §3.3 / T16 §5.3: the TYPED outcome of a flush — the caller's
@@ -876,6 +974,40 @@ impl<'a> StagingBatch<'a> {
         });
     }
 
+    /// R10: records one TILED texture copy — one chunk's contiguous
+    /// run of whole rows of a texture larger than a staging chunk
+    /// (see [`StagingRecord::TiledTexture`]). The spec carries the
+    /// chunk plan's facts (the pure planner computed which chunk
+    /// holds the texture's first and last tile).
+    pub(crate) fn record_tiled_texture_copy(&mut self, spec: TiledTextureCopySpec) {
+        self.records.push(StagingRecord::TiledTexture {
+            image: spec.image,
+            extent: spec.extent,
+            row_start: spec.row_start,
+            rows: spec.rows,
+            src_offset: spec.region.offset,
+            pre_barrier: spec.pre_barrier,
+            post_barrier: spec.post_barrier,
+        });
+    }
+
+    /// R10 ("reserve from scene counts where possible"): reserves the
+    /// backing for a KNOWN whole demand up front — the attach build's
+    /// scene counts (the mesh plus every albedo, alignment-rounded)
+    /// grow the backing ONCE to the demand's quantum instead of once
+    /// per staged item crossing the frontier. The staged BYTE
+    /// LAYOUT is unchanged (the bump arithmetic is `stage`'s own —
+    /// this only pre-grows the backing the regions land in), so the
+    /// recorded copies and the device-local contents are identical;
+    /// only the census's `staging_pool_growth_events` consolidates
+    /// (one event per attach where the per-item growth took two or
+    /// three — the owner-rig census note in the lane report).
+    pub(crate) fn reserve(&mut self, total_bytes: u64) -> Result<(), RendererError> {
+        let mut pool = self.ctx.staging.borrow_mut();
+        let needed_end = self.start + total_bytes as vk::DeviceSize;
+        pool.ensure_space(self.ctx, needed_end)
+    }
+
     /// Executes the replay log ONCE — one command buffer, ONE queue
     /// submit, ONE fence — then either waits inline (the first
     /// milestone) or defers (the wait lands at the caller's drain).
@@ -1244,6 +1376,93 @@ unsafe fn execute_records(
                             .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
                             .dst_access_mask(vk::AccessFlags::SHADER_READ)],
                     );
+                }
+            }
+            StagingRecord::TiledTexture {
+                image,
+                extent,
+                row_start,
+                rows,
+                src_offset,
+                pre_barrier,
+                post_barrier,
+            } => {
+                let range = vk::ImageSubresourceRange::default()
+                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .level_count(1)
+                    .layer_count(1);
+                let barrier = vk::ImageMemoryBarrier::default()
+                    .image(image)
+                    .subresource_range(range)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                let staging_ready = vk::MemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+                // SAFETY: the image is the caller's TRANSFER_DST |
+                // SAMPLED texture, freshly created; the tile's rows
+                // are whole (the pure planner's row-boundary
+                // discipline), and the barrier flags carry the
+                // chunk's position in the tile sequence — the first
+                // chunk transitions UNDEFINED→TRANSFER_DST, the last
+                // TRANSFER_DST→SHADER_READ_ONLY, the image holding
+                // TRANSFER_DST across the intermediate chunks (each
+                // chunk's inline fence wait ordered its tiles after
+                // the previous chunk's copies).
+                unsafe {
+                    if pre_barrier {
+                        device.cmd_pipeline_barrier(
+                            command,
+                            vk::PipelineStageFlags::TRANSFER,
+                            vk::PipelineStageFlags::TRANSFER,
+                            vk::DependencyFlags::empty(),
+                            &[staging_ready],
+                            &[],
+                            &[barrier
+                                .old_layout(vk::ImageLayout::UNDEFINED)
+                                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                                .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)],
+                        );
+                    }
+                    let copy = vk::BufferImageCopy::default()
+                        .buffer_offset(src_offset)
+                        .image_offset(vk::Offset3D {
+                            x: 0,
+                            y: row_start as i32,
+                            z: 0,
+                        })
+                        .image_extent(vk::Extent3D {
+                            width: extent.width,
+                            height: rows,
+                            depth: 1,
+                        })
+                        .image_subresource(
+                            vk::ImageSubresourceLayers::default()
+                                .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                .layer_count(1),
+                        );
+                    device.cmd_copy_buffer_to_image(
+                        command,
+                        src,
+                        image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &[copy],
+                    );
+                    if post_barrier {
+                        device.cmd_pipeline_barrier(
+                            command,
+                            vk::PipelineStageFlags::TRANSFER,
+                            vk::PipelineStageFlags::FRAGMENT_SHADER,
+                            vk::DependencyFlags::empty(),
+                            &[],
+                            &[],
+                            &[barrier
+                                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                                .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                                .dst_access_mask(vk::AccessFlags::SHADER_READ)],
+                        );
+                    }
                 }
             }
         }
