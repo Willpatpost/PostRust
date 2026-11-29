@@ -94,6 +94,8 @@ production ≈ 126k / test ≈ 205k lines; the bonus cleanup wave re-measures.
 | `FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md` | **frozen** pre-handover records (the overnight log stays readable: the live audit cites its T13/T14 revert record) |
 | `audits/*` (pre-handover set) | **frozen** audit evidence: strict-audit-IV, core/persist/renderer/shell/slice, full-95408c9, INDEPENDENT-AUDIT-be910bf |
 | `designs/T10-oversized-lane.md` | kept: cited by the live audit's SIM-08 finding (removable when the audit becomes historical) |
+| `FUTURE-APP.md` | the engine-app product plan (owner-ratified direction, D-EE-13) |
+| `FUTURE-SCRIPTING-AND-DEPS.md` | the scripting ladder, dependency elimination, build-own physics (D-EE-13) |
 
 ## Standing constraints (every lane brief inherits)
 

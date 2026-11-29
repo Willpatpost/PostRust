@@ -122,3 +122,28 @@ Prior-program decisions D-EE-01..11 stand unchanged. Current-campaign decision v
 (owner ratification pending where marked). The pre-handover records are frozen; the
 executed working designs of the prior campaign were removed at the 2026-11-29 docs
 reconciliation (recoverable via commit permalinks).
+
+## D-EE-13 (2026-11-29, owner-ratified at the post-campaign discussion): the engine's future-work directions
+
+At the 38/38 campaign close, the owner ruled on the engine's product future (full plans
+in `FUTURE-APP.md` and `FUTURE-SCRIPTING-AND-DEPS.md`):
+1. **The product is a game-development engine editor** — standard desktop-app
+   distribution (installer + GUI), front door = the industry-standard project hub
+   (new/load/settings/guides/quit); projects = campaign roots; one project per editor
+   instance, many projects per hub. The product layer grows in place first (the
+   A06/E10 staged precedent), extracting an `engine-app` crate only when the boundary
+   earns itself; engine-slice (the composition + gameplay) is NOT disposable — only
+   the workbench binary and tests stay unshipped.
+2. **Scripting: support all major languages** through one seam and many hosts — the
+   ladder Rust-native (day 1) → Rhai (the gentle path) → WASM via the pure-Rust
+   `wasmi` interpreter (the universal adapter); the invariant is bit-identical script
+   replay inside the deterministic spine (a wedge no engine offers).
+3. **Dependencies: eliminate ALL barring SDL3** — hand-rolled SHA-256 (the F-08
+   precedent), hand-rolled Pod casts replacing bytemuck, embedded public-domain font
+   data, the hand-rolled Vulkan loader replacing ash (used-subset only), rusqlite
+   already config-level; SDL3 stays the vendored-static exception until the platform
+   layer is hand-rolled (Win32 first, per-platform retirement).
+4. **Physics: build our own, deterministic by construction** (fixed-order/fixed-point
+   discipline) — collision already exists in engine-core; the dynamics layer
+   (rigid-body integration, constraint solver, islands, CCD) is future work sequenced
+   after the editor.
