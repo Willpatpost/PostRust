@@ -2251,6 +2251,17 @@ mod tests {
             "the cadence fired repeatedly ({} firings)",
             b.retention_stats().compactions
         );
+        println!(
+            "  corner crowd: executed {} · peak retained {} records ({} B) of bound {} · \
+             firings {} (summarized {}, max chunk {})",
+            b.stats().executed,
+            peak_retained,
+            peak_retained * std::mem::size_of::<engine_core::event::ExecutionRecord>() as u64,
+            bound,
+            b.retention_stats().compactions,
+            b.retention_stats().summarized_total,
+            b.retention_stats().max_chunk,
+        );
         match b.history_kind() {
             engine_core::HistoryKind::Compacted {
                 summarized_records,
