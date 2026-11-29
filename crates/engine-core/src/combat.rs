@@ -65,9 +65,14 @@
 //! another — the pre-Q02 length-only guard passed exactly that case
 //! and served a wrong answer (the discriminating test reconstructs
 //! it). Q01 — the bounded construction: a hitbox covering more than
-//! [`GRID_OVERSIZED_CELL_LIMIT`] cells goes to the grid's oversized
-//! list (one resident entry, consulted by every query), so no
-//! finite in-domain hitbox can amplify the index.
+//! [`GRID_OVERSIZED_CELL_LIMIT`] cells goes to the index's
+//! TWO-LEVEL oversized lane (SIM-08, the StaticGrid twin): the
+//! COARSE grid at [`GRID_OVERSIZED_CELL_SIZE`] localizes the
+//! oversized hitbox population (a remote mega-hitbox costs only the
+//! traces whose conservative extent overlaps its coarse cells), and
+//! the capped RESIDUAL list bounds the still-beyond class at one
+//! universally-consulted entry each — so no finite in-domain hitbox
+//! can amplify the index, at either level.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
@@ -75,7 +80,7 @@ use std::hash::{BuildHasher, Hasher};
 use crate::event::EventClass;
 use crate::player::{
     CollisionWorld, GRID_CELL_LIMIT, GRID_CELL_SIZE, GRID_CELL_WASTE_FACTOR,
-    GRID_OVERSIZED_CELL_LIMIT, StaticCollider,
+    GRID_OVERSIZED_CELL_LIMIT, GRID_OVERSIZED_CELL_SIZE, StaticCollider,
 };
 
 /// The combat event payload namespace's type tag (the top 16 bits of
@@ -589,36 +594,99 @@ fn combat_query_spans(from: [f32; 3], to: [f32; 3]) -> Option<([(i32, i32); 3], 
     Some((spans, walked))
 }
 
+/// The coarse-level cell index of one coordinate (SIM-08, the
+/// StaticGrid twin): floor(coord /
+/// [`GRID_OVERSIZED_CELL_SIZE`]) — exact power-of-two division,
+/// MONOTONE, so the inclusive-span shared-point coverage argument
+/// holds exactly as the base grid's (an oversized hitbox whose box
+/// overlaps a trace's AABB shares the overlap point's coarse cell
+/// with the trace's coarse span — the hitbox IS a candidate; no
+/// false negatives). `None` when non-finite or outside the
+/// [`GRID_CELL_LIMIT`] domain — unreachable after the base span
+/// succeeded (a coarse cell index never exceeds the base cell
+/// index's magnitude); callers route it fail-safe, never a skip.
+fn combat_coarse_cell_of(coordinate: f32) -> Option<i32> {
+    if !coordinate.is_finite() {
+        return None;
+    }
+    let cell = (coordinate / GRID_OVERSIZED_CELL_SIZE).floor();
+    if cell.abs() >= GRID_CELL_LIMIT as f32 {
+        return None;
+    }
+    Some(cell as i32)
+}
+
+/// The inclusive COARSE cell span covering the (already sorted)
+/// interval [lo, hi] — the coarse twin of [`combat_cell_span`].
+fn combat_coarse_span(lo: f32, hi: f32) -> Option<(i32, i32)> {
+    let lo_cell = combat_coarse_cell_of(lo)?;
+    let hi_cell = combat_coarse_cell_of(hi)?;
+    Some((lo_cell, hi_cell))
+}
+
+/// The per-axis COARSE cell spans covering one trace's conservative
+/// extent. The coarse walk is bounded by the base walk (coarse
+/// cells are strata× wider), which the [`GRID_CELL_WASTE_FACTOR`]
+/// guard already bounds — no separate coarse guard.
+fn combat_coarse_query_spans(from: [f32; 3], to: [f32; 3]) -> Option<[(i32, i32); 3]> {
+    let mut spans = [(0i32, 0i32); 3];
+    for axis in 0..3 {
+        if !from[axis].is_finite() || !to[axis].is_finite() {
+            return None;
+        }
+        let lo = from[axis].min(to[axis]);
+        let hi = to[axis].max(from[axis]);
+        spans[axis] = combat_coarse_span(lo, hi)?;
+    }
+    Some(spans)
+}
+
 /// The uniform grid over one roster's valid hitboxes: OCCUPIED cells
 /// only (a hash grid — no dense world-space allocation, the galaxy
 /// rule), each carrying the SLICE POSITIONS of the combatants
 /// inserted into it, in insertion order (push, never sorted — the
 /// candidate re-sort relies only on the positions, but keeping the
 /// per-cell lists in insertion order makes the construction itself
-/// canonical). Lookup-only — never iterated. Plus the OVERSIZED list
-/// (Q01's bounded construction, the StaticGrid twin): hitboxes whose
-/// covered-cell count exceeds [`GRID_OVERSIZED_CELL_LIMIT`] — one
-/// resident entry each, consulted by every query.
+/// canonical). Lookup-only — never iterated. Plus the TWO-LEVEL
+/// oversized lane (Q01's bounded construction, localized by SIM-08,
+/// the StaticGrid twin): hitboxes whose covered-cell count exceeds
+/// [`GRID_OVERSIZED_CELL_LIMIT`] cells go to the COARSE grid (at
+/// [`GRID_OVERSIZED_CELL_SIZE`], the same cap at the coarse scale),
+/// and hitboxes still beyond the coarse cap go to the capped
+/// RESIDUAL list — one resident entry each, universally consulted.
 #[derive(Debug, Clone, Default)]
 struct CombatantGrid {
     /// Cell key = (floor(x/s), floor(y/s), floor(z/s)) with
     /// s = [`GRID_CELL_SIZE`]; value = slice positions.
     cells: HashMap<[i32; 3], Vec<u32>, CellHasherBuilder>,
-    /// VALID hitboxes covering more than [`GRID_OVERSIZED_CELL_LIMIT`]
-    /// cells (or whose coverage overflows the checked product): ONE
+    /// The COARSE second level (SIM-08): cell key at
+    /// [`GRID_OVERSIZED_CELL_SIZE`]; value = slice positions.
+    /// Carries ONLY the valid hitboxes beyond the base cap but
+    /// within the coarse cap — the audit's remote mega-hitboxes no
+    /// longer cost every local trace their candidacy, because a
+    /// trace walks only the coarse cells under its own conservative
+    /// extent. Occupied cells only, per-cell lists in insertion
+    /// order (the same construction discipline).
+    coarse: HashMap<[i32; 3], Vec<u32>, CellHasherBuilder>,
+    /// The capped RESIDUAL list (the former flat oversized list,
+    /// re-scoped by SIM-08): VALID hitboxes whose coarse coverage
+    /// exceeds [`GRID_OVERSIZED_CELL_LIMIT`] coarse cells (or
+    /// overflows the checked product — the whole-domain class): ONE
     /// entry each, universally consulted. A finite in-domain hitbox
-    /// can never amplify the index's memory or build time — the
-    /// resident-entry bound (cap + 1) per combatant.
+    /// can never amplify the index's memory or build time at either
+    /// level — the resident-entry bound (cap + 1) per combatant, one
+    /// level each.
     oversized: Vec<u32>,
 }
 
 impl CombatantGrid {
     /// Inserts one VALID combatant's entry into every cell its
     /// hitbox covers — unless the coverage exceeds
-    /// [`GRID_OVERSIZED_CELL_LIMIT`], in which case the position goes
-    /// to the OVERSIZED list as one entry (Q01's bounded
-    /// construction, identical to the static grid's mechanism). The
-    /// caller has already validated the box
+    /// [`GRID_OVERSIZED_CELL_LIMIT`], in which case the position
+    /// enters the TWO-LEVEL oversized lane (SIM-08): the coarse
+    /// grid first (locality over the oversized population), the
+    /// capped residual list for coverage still beyond the coarse
+    /// cap. The caller has already validated the box
     /// ([`Combatant::hit_box_valid`] — finite, `min <= max` on every
     /// axis), so no per-axis sort is needed here (unlike the static
     /// grid, whose linear arms also consult inverted collider
@@ -627,8 +695,8 @@ impl CombatantGrid {
     /// outside the [`GRID_CELL_LIMIT`] domain — the caller poisons
     /// the index (fail-closed), because an out-of-domain VALID box
     /// is hit-able by the linear path and therefore cannot simply
-    /// be skipped; the domain rule wins over the oversized list
-    /// exactly as it does in the static grid.
+    /// be skipped; the domain rule wins over both levels and the
+    /// residual list exactly as it does in the static grid.
     fn insert(&mut self, position: u32, min: [f32; 3], max: [f32; 3]) -> bool {
         let mut spans = [(0i32, 0i32); 3];
         for axis in 0..3 {
@@ -651,7 +719,45 @@ impl CombatantGrid {
             }
         }
         if covered > GRID_OVERSIZED_CELL_LIMIT {
-            self.oversized.push(position);
+            // The coarse spans from the same validated interval.
+            // None is unreachable here (coarse cell indices never
+            // exceed the base indices' magnitude) — routed to the
+            // residual list as the fail-safe, never a skip.
+            let mut coarse_spans = [(0i32, 0i32); 3];
+            for axis in 0..3 {
+                let Some(span) = combat_coarse_span(min[axis], max[axis]) else {
+                    self.oversized.push(position);
+                    return true;
+                };
+                coarse_spans[axis] = span;
+            }
+            // The coarse coverage, checked under the SAME cap
+            // discipline at the coarse scale: within the cap →
+            // per-coarse-cell entries (localized); over the cap or
+            // overflow → ONE residual entry (universally
+            // consulted).
+            let mut coarse_covered: u64 = 1;
+            for span in &coarse_spans {
+                let per_axis = (span.1 - span.0 + 1) as u64;
+                match coarse_covered.checked_mul(per_axis) {
+                    Some(product) => coarse_covered = product,
+                    None => {
+                        self.oversized.push(position);
+                        return true;
+                    }
+                }
+            }
+            if coarse_covered > GRID_OVERSIZED_CELL_LIMIT {
+                self.oversized.push(position);
+                return true;
+            }
+            for cx in coarse_spans[0].0..=coarse_spans[0].1 {
+                for cy in coarse_spans[1].0..=coarse_spans[1].1 {
+                    for cz in coarse_spans[2].0..=coarse_spans[2].1 {
+                        self.coarse.entry([cx, cy, cz]).or_default().push(position);
+                    }
+                }
+            }
             return true;
         }
         for cx in spans[0].0..=spans[0].1 {
@@ -665,26 +771,46 @@ impl CombatantGrid {
     }
 
     /// The conservative candidate set for precomputed query cell
-    /// spans: walk the covered cells row-major (the canonical order
-    /// — any fixed order would do, since the re-sort restores the
-    /// contract order), collect the positions PLUS the entire
-    /// oversized list (Q01: every query consults it — conservative
-    /// correctness with oversized hitboxes present), re-sort to slice
-    /// position (the linear scan's own iteration order), dedup.
-    /// Duplicates (a hitbox covering several walked cells) collapse
-    /// here; they are provable no-ops anyway (the accumulator
-    /// accepts only a strictly smaller (distance, id) pair, so a
-    /// re-evaluated combatant never re-displaces), but removing them
-    /// keeps the candidate walk honest. The oversized entries enter
-    /// the SAME re-sort, so the candidate sequence is exactly the
-    /// linear scan's iteration order over a conservative superset —
-    /// bit-identity holds, ties included.
-    fn candidates(&self, spans: [(i32, i32); 3]) -> Vec<u32> {
+    /// spans at BOTH levels (SIM-08): walk the covered BASE cells
+    /// row-major (the canonical order — any fixed order would do,
+    /// since the re-sort restores the contract order), collect the
+    /// positions; walk the covered COARSE cells the same way,
+    /// collecting the coarse-resident oversized hitboxes whose
+    /// coarse cells the trace's own conservative extent overlaps (a
+    /// remote mega-hitbox no longer enters every candidate set);
+    /// extend the RESIDUAL list (the capped universally-consulted
+    /// tail); then ONE re-sort to slice position (the linear scan's
+    /// own iteration order) and dedup. The coarse spans come from
+    /// the SAME raw endpoints the base spans did — both sides of
+    /// every residency decision use the same monotone
+    /// floor(coord / [`GRID_OVERSIZED_CELL_SIZE`]) map, so an
+    /// overlapping coarse-resident hitbox always shares the overlap
+    /// point's coarse cell (no false negatives). Duplicates (a
+    /// hitbox covering several walked cells at either level)
+    /// collapse here; they are provable no-ops anyway (the
+    /// accumulator accepts only a strictly smaller (distance, id)
+    /// pair, so a re-evaluated combatant never re-displaces), but
+    /// removing them keeps the candidate walk honest. The coarse,
+    /// base, and residual entries all enter the SAME re-sort, so
+    /// the candidate sequence is exactly the linear scan's
+    /// iteration order over a conservative superset — bit-identity
+    /// holds, ties included (the coarse-level batteries pin it at
+    /// the audit's K=64 scale).
+    fn candidates(&self, spans: [(i32, i32); 3], coarse_spans: [(i32, i32); 3]) -> Vec<u32> {
         let mut positions: Vec<u32> = Vec::new();
         for cx in spans[0].0..=spans[0].1 {
             for cy in spans[1].0..=spans[1].1 {
                 for cz in spans[2].0..=spans[2].1 {
                     if let Some(cell) = self.cells.get(&[cx, cy, cz]) {
+                        positions.extend_from_slice(cell);
+                    }
+                }
+            }
+        }
+        for cx in coarse_spans[0].0..=coarse_spans[0].1 {
+            for cy in coarse_spans[1].0..=coarse_spans[1].1 {
+                for cz in coarse_spans[2].0..=coarse_spans[2].1 {
+                    if let Some(cell) = self.coarse.get(&[cx, cy, cz]) {
                         positions.extend_from_slice(cell);
                     }
                 }
@@ -859,9 +985,12 @@ impl<'p> CombatIndex<'p> {
     /// for this roster, fail-closed). INVALID hitboxes never poison
     /// — they are skipped, exactly as the linear scan skips them;
     /// oversized VALID hitboxes (coverage over
-    /// [`GRID_OVERSIZED_CELL_LIMIT`]) go to the grid's oversized
-    /// list — one resident entry, universally consulted (Q01's
-    /// bounded construction).
+    /// [`GRID_OVERSIZED_CELL_LIMIT`]) go to the index's TWO-LEVEL
+    /// oversized lane (SIM-08) — the coarse grid at
+    /// [`GRID_OVERSIZED_CELL_SIZE`] first (localized), the capped
+    /// residual list for the still-beyond class (one resident
+    /// entry, universally consulted — Q01's bounded construction,
+    /// kept at every level).
     pub fn build(targets: &'p [Combatant]) -> CombatIndex<'p> {
         let mut index = CombatIndex {
             population: targets,
@@ -910,7 +1039,13 @@ impl<'p> CombatIndex<'p> {
         if walked > GRID_CELL_WASTE_FACTOR * self.population.len() as u64 {
             return None;
         }
-        Some(grid.candidates(spans))
+        // The coarse spans from the SAME endpoints (SIM-08): a
+        // coarse-resident hitbox overlapping the trace's extent
+        // shares the overlap point's coarse cell with these spans.
+        // None is unreachable after the base spans succeeded — the
+        // linear path as the fail-safe, never a skip.
+        let coarse_spans = combat_coarse_query_spans(from, to)?;
+        Some(grid.candidates(spans, coarse_spans))
     }
 }
 
@@ -2732,6 +2867,378 @@ mod tests {
             huge_index.resolve_attack(&world, &far),
             resolve_attack(&world, &far, &control)
         ));
+    }
+
+    /// SIM-08's demanded contract, part 1 (the combatant twin):
+    /// LOCALITY over the oversized hitbox population — a VALID
+    /// hitbox beyond the base cap but within the coarse level's cap
+    /// must be stored in the index's SECOND, coarser grid, and a
+    /// local trace's candidate set must contain only the oversized
+    /// hitboxes whose coarse cells the trace's own conservative
+    /// extent overlaps — NOT the entire oversized population (the
+    /// StaticGrid pathology's exact twin: the flat oversized list is
+    /// appended to every query). The witness: a gate-crossing local
+    /// roster plus K=256 remote 400×2×0.5 m hitboxes must produce,
+    /// for a street-local trace, a candidate set with NO remote
+    /// position and a count independent of K — while every resolve
+    /// stays bit-identical to the linear resolver (the determinism
+    /// bar, at scale).
+    #[test]
+    fn combat_index_oversized_fanout_is_coarse_localized() {
+        let world = CollisionWorld::new(0.0);
+        // The local roster at the gate: human-scale bodies on a 4 m
+        // lattice (the street), plus the audit's remote oversized row
+        // (400×2×0.5 m hitboxes 2,048 m off, eight meters apart —
+        // base coverage 402 cells, coarse coverage 26).
+        let roster = |remote: usize| {
+            let mut targets: Vec<Combatant> = (0..COMBAT_INDEX_GATE)
+                .map(|i| {
+                    let x = (i % 16) as f32 * 4.0;
+                    let z = (i / 16) as f32 * 4.0;
+                    Combatant {
+                        id: i as u32 + 1,
+                        hit_box: StaticCollider {
+                            min: [x - 0.3, 0.0, z - 0.3],
+                            max: [x + 0.3, 1.8, z + 0.3],
+                        },
+                    }
+                })
+                .collect();
+            for k in 0..remote {
+                let z = 2_048.0 + k as f32 * 8.0;
+                targets.push(Combatant {
+                    id: 100_000 + k as u32,
+                    hit_box: StaticCollider {
+                        min: [-200.0, 0.0, z],
+                        max: [200.0, 2.0, z + 0.5],
+                    },
+                });
+            }
+            targets
+        };
+        let with_remote = roster(256);
+        let index = CombatIndex::build(&with_remote);
+        assert!(
+            matches!(index.phase, CombatPhase::Grid(_)),
+            "the mixed roster keeps the index active (the remote hitboxes \
+             are finite, in-domain, merely oversized)"
+        );
+        let without_remote = roster(0);
+        let empty_index = CombatIndex::build(&without_remote);
+        assert!(matches!(empty_index.phase, CombatPhase::Grid(_)));
+
+        // A street-local trace: 2 m along the row between z = 32 and
+        // z = 36 (the same street shape the static witness uses).
+        let from = [1.0, 1.0, 34.0];
+        let to = [3.0, 1.0, 34.0];
+        let remote_candidates = index
+            .candidates(from, to)
+            .expect("the index serves the street-local trace");
+        let local_candidates = empty_index
+            .candidates(from, to)
+            .expect("the index serves the street-local trace");
+        for k in 0..256 {
+            let position = (COMBAT_INDEX_GATE + k) as u32;
+            assert!(
+                !remote_candidates.contains(&position),
+                "the remote oversized hitbox {k} is NOT a candidate for a \
+                 street-local trace (SIM-08: the coarse level localizes \
+                 the oversized population)"
+            );
+        }
+        assert_eq!(
+            remote_candidates.len(),
+            local_candidates.len(),
+            "the street-local candidate count is independent of the remote \
+             oversized population"
+        );
+
+        // THE DETERMINISM BAR (at scale, K=256): the same roster
+        // through the index vs the linear resolver — bit-identical.
+        let request = |origin: [f32; 3]| AttackRequest {
+            attacker: 0,
+            origin,
+            direction: [1.0, 0.0, 0.0],
+            profile: AttackProfile {
+                range: 2.0,
+                occlusion_margin: 0.0,
+            },
+        };
+        let mut rng = FixtureRng(0x0E08_0003);
+        for probe in 0..16 {
+            let origin = [rng.range(1.0, 60.0), 1.0, 32.0 + rng.range(1.0, 3.0)];
+            let req = request(origin);
+            assert!(
+                same_resolution(
+                    index.resolve_attack(&world, &req),
+                    resolve_attack(&world, &req, &with_remote)
+                ),
+                "probe {probe}: the mixed-roster resolve is bit-identical"
+            );
+            // The remote hitboxes never changed a street result.
+            let empty_req = request(origin);
+            let via_index = index.resolve_attack(&world, &req);
+            let via_empty = empty_index.resolve_attack(&world, &empty_req);
+            assert!(
+                same_resolution(via_index, via_empty),
+                "probe {probe}: the remote hitboxes are invisible to the \
+                 street trace on BOTH paths ({via_index:?} vs {via_empty:?})"
+            );
+        }
+    }
+
+    /// SIM-08's demanded contract, part 2 (the combatant twin) — the
+    /// SECOND-LEVEL STRUCTURE: a VALID hitbox beyond the BASE cap
+    /// but within the COARSE cap is resident in the index's coarse
+    /// grid (bounded: at most [`GRID_OVERSIZED_CELL_LIMIT`] coarse
+    /// entries), NOT on the residual list; a hitbox beyond even the
+    /// coarse cap is ONE residual entry, universally consulted; the
+    /// cross-level resident bound holds (a combatant is resident at
+    /// exactly ONE level).
+    #[test]
+    fn combat_index_oversized_second_level_structure() {
+        let world = CollisionWorld::new(0.0);
+        // The control roster at the gate (human-scale bodies).
+        let mut targets: Vec<Combatant> = (0..COMBAT_INDEX_GATE)
+            .map(|i| {
+                let x = (i % 16) as f32 * 4.0;
+                let z = (i / 16) as f32 * 4.0;
+                Combatant {
+                    id: i as u32 + 1,
+                    hit_box: StaticCollider {
+                        min: [x - 0.3, 0.0, z - 0.3],
+                        max: [x + 0.3, 1.8, z + 0.3],
+                    },
+                }
+            })
+            .collect();
+        // (a) The audit's 400×2×0.5 m hitbox, remote: base coverage
+        // 402 cells (over the cap), coarse coverage 26 (within the
+        // coarse cap) → COARSE-RESIDENT.
+        targets.push(Combatant {
+            id: 100_000,
+            hit_box: StaticCollider {
+                min: [-200.0, 0.0, 2_048.0],
+                max: [200.0, 2.0, 2_048.5],
+            },
+        });
+        let index = CombatIndex::build(&targets);
+        assert!(matches!(index.phase, CombatPhase::Grid(_)));
+        let CombatPhase::Grid(grid) = &index.phase else {
+            unreachable!("checked above");
+        };
+        assert!(
+            grid.oversized.is_empty(),
+            "the mid-size oversized hitbox is NOT residual — it is \
+             coarse-resident"
+        );
+        let slab_entries: usize = grid.coarse.values().map(Vec::len).sum();
+        assert_eq!(
+            slab_entries, 26,
+            "the 400 m hitbox covers exactly 26 coarse cells"
+        );
+        // (b) The whole-domain hitbox: the coarse coverage product
+        // overflows → ONE residual entry.
+        targets.push(Combatant {
+            id: 100_001,
+            hit_box: StaticCollider {
+                min: [-4_000_000.0; 3],
+                max: [4_000_000.0; 3],
+            },
+        });
+        let residual_index = CombatIndex::build(&targets);
+        assert!(matches!(residual_index.phase, CombatPhase::Grid(_)));
+        let CombatPhase::Grid(residual_grid) = &residual_index.phase else {
+            unreachable!("checked above");
+        };
+        assert_eq!(
+            residual_grid.oversized,
+            vec![COMBAT_INDEX_GATE as u32 + 1],
+            "only the whole-domain hitbox is residual (ONE entry, its \
+             slice position)"
+        );
+        assert_eq!(
+            residual_grid.coarse.values().map(Vec::len).sum::<usize>(),
+            slab_entries,
+            "the whole-domain hitbox contributed ZERO coarse entries"
+        );
+        // (c) The cross-level resident bound.
+        let cell_entries: usize = residual_grid.cells.values().map(Vec::len).sum();
+        let total = targets.len();
+        assert!(
+            cell_entries + slab_entries + residual_grid.oversized.len()
+                <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
+            "the cross-level resident bound: {cell_entries} cell + \
+             {slab_entries} coarse + {} residual over {total} combatants",
+            residual_grid.oversized.len()
+        );
+        // (d) The residual hitbox is still hit-able everywhere (the
+        // universally-consulted tail) — bit-identical to the linear
+        // resolver.
+        let far = AttackRequest {
+            attacker: 0,
+            origin: [1_000_000.0, 1.6, 1_000_000.0],
+            direction: [0.0, 0.0, -1.0],
+            profile: AttackProfile {
+                range: 30.0,
+                occlusion_margin: 0.0,
+            },
+        };
+        assert!(
+            same_resolution(
+                residual_index.resolve_attack(&world, &far),
+                resolve_attack(&world, &far, &targets)
+            ),
+            "the residual-present resolve is bit-identical"
+        );
+    }
+
+    /// SIM-08's measurement matrix, the combatant twin: local rosters
+    /// at the composition scale (2,048 bodies) with K remote
+    /// oversized hitboxes; resolve medians over the short-trace mix
+    /// (the audit's 2 m street probes), the MOVING-ROSTER REBUILD
+    /// row (build cost vs K over 32 jittered revisions — the
+    /// encounter's `encounter_targets` cadence shape), every probe
+    /// bit-compared against the linear resolver (matched results).
+    /// Printed, not gated: generous sanity bounds only (the F-06
+    /// rule). CAVEAT: the lib battery runs the UNOPTIMIZED test
+    /// profile — ratios are the evidence; release-profile medians
+    /// are recorded in the lane report.
+    #[test]
+    fn combat_index_oversized_k_slope_evidence() {
+        let world = CollisionWorld::new(0.0);
+        #[cfg(debug_assertions)]
+        const BATCH: usize = 500;
+        #[cfg(not(debug_assertions))]
+        const BATCH: usize = 20_000;
+        const BATCHES: usize = 5;
+
+        fn median_ns(batch: usize, mut run: impl FnMut()) -> f64 {
+            let mut samples = Vec::with_capacity(BATCHES);
+            for b in 0..=BATCHES {
+                let start = std::time::Instant::now();
+                for _ in 0..batch {
+                    run();
+                }
+                let ns = start.elapsed().as_secs_f64() / batch as f64 * 1e9;
+                if b > 0 {
+                    samples.push(ns);
+                }
+            }
+            samples.sort_by(|a, b| a.partial_cmp(b).expect("finite ns"));
+            samples[samples.len() / 2]
+        }
+
+        // The composition-scale local roster (2,048 bodies on the 4 m
+        // street lattice) plus the audit's remote oversized row.
+        let roster = |remote: usize, jitter: u64| {
+            let mut rng = FixtureRng(0x0E08_0004 ^ jitter);
+            let mut targets: Vec<Combatant> = (0..2048)
+                .map(|i| {
+                    let x = (i % 64) as f32 * 4.0 + rng.range(-0.2, 0.2);
+                    let z = (i / 64) as f32 * 4.0 + rng.range(-0.2, 0.2);
+                    Combatant {
+                        id: i as u32 + 1,
+                        hit_box: StaticCollider {
+                            min: [x - 0.3, 0.0, z - 0.3],
+                            max: [x + 0.3, 1.8, z + 0.3],
+                        },
+                    }
+                })
+                .collect();
+            for k in 0..remote {
+                let z = 2_048.0 + k as f32 * 8.0;
+                targets.push(Combatant {
+                    id: 100_000 + k as u32,
+                    hit_box: StaticCollider {
+                        min: [-200.0, 0.0, z],
+                        max: [200.0, 2.0, z + 0.5],
+                    },
+                });
+            }
+            targets
+        };
+        let request = |origin: [f32; 3]| AttackRequest {
+            attacker: 0,
+            origin,
+            direction: [1.0, 0.0, 0.0],
+            profile: AttackProfile {
+                range: 2.0,
+                occlusion_margin: 0.0,
+            },
+        };
+        let probe_origins: Vec<[f32; 3]> =
+            (0..32).map(|x| [x as f32 * 4.0 + 3.0, 1.0, 34.0]).collect();
+
+        // THE K-ROW: resolve medians, grid vs linear, matched
+        // results inline. One resolve per batch iteration (cycling
+        // the 32 street origins), so a batch is exactly BATCH
+        // resolves — the audit's batch shape.
+        let mut probe_i = 0usize;
+        for k in [0usize, 64, 256, 1024] {
+            let targets = roster(k, 0);
+            let index = CombatIndex::build(&targets);
+            assert!(matches!(index.phase, CombatPhase::Grid(_)));
+            let resolve_one = |origin: [f32; 3]| {
+                let req = std::hint::black_box(request(origin));
+                index.resolve_attack(std::hint::black_box(&world), &req)
+            };
+            for origin in &probe_origins {
+                let req = request(*origin);
+                assert!(
+                    same_resolution(resolve_one(*origin), resolve_attack(&world, &req, &targets)),
+                    "K={k} origin {origin:?}: matched results"
+                );
+            }
+            let grid_ns = median_ns(BATCH, || {
+                resolve_one(probe_origins[probe_i]);
+                probe_i = (probe_i + 1) % probe_origins.len();
+            });
+            let linear_ns = median_ns(BATCH, || {
+                let req = request(probe_origins[probe_i]);
+                resolve_attack(&world, &req, &targets);
+                probe_i = (probe_i + 1) % probe_origins.len();
+            });
+            println!(
+                "[combat-oversized-k-slope] K {k:5} · street resolve median \
+                 grid {grid_ns:9.1} ns vs linear {linear_ns:9.1} ns"
+            );
+        }
+
+        // THE MOVING-ROSTER REBUILD ROW: 32 revisions with jittered
+        // positions (the roster-mutation cadence — the index is
+        // rebuilt per revision), 32 resolves per revision, at
+        // K ∈ {0, 1024}.
+        for k in [0usize, 1024] {
+            let mut rng = FixtureRng(0x0E08_0005);
+            let revisions = 32;
+            let resolves_per_revision = 32;
+            let start = std::time::Instant::now();
+            for revision in 0..revisions {
+                let targets = roster(k, rng.next_u32() as u64);
+                let index = CombatIndex::build(&targets);
+                for p in 0..resolves_per_revision {
+                    let origin = [
+                        (p % 32) as f32 * 4.0 + 3.0,
+                        1.0,
+                        32.0 + (p / 32) as f32 * 4.0,
+                    ];
+                    let req = request(origin);
+                    let grid_hit = index.resolve_attack(&world, &req);
+                    assert!(
+                        same_resolution(grid_hit, resolve_attack(&world, &req, &targets)),
+                        "rebuild K={k} revision {revision} probe {p}: \
+                         matched results"
+                    );
+                }
+            }
+            let per_revision_ns = start.elapsed().as_secs_f64() / revisions as f64 * 1e9;
+            println!(
+                "[combat-oversized-rebuild] K {k:5} · {revisions} revisions \
+                 × build+{resolves_per_revision} resolves · {per_revision_ns:11.1} \
+                 ns per revision"
+            );
+        }
     }
 
     /// The B06 scaling evidence — the design's §9.2 measurement
