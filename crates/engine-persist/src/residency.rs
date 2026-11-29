@@ -1068,6 +1068,30 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
     }
     // The idempotent publication: the keyed descent finds a prior
     // installation of this exact content first.
+    // (P5, the p5-shadow's adversarial pre-commit review) THIS ARM
+    // IS A DEAD PATH under the single-writer discipline — kept as
+    // the belt-and-suspenders backstop, never deleted: the key
+    // below is POSITION-TIED, f(key-domain, directory content,
+    // parent head), so the descent finds a record only if this
+    // same directory content was already published chained onto
+    // the CURRENT head. Under single-writer (the crossing holds
+    // the serialization boundary; the head only ever advances),
+    // any installed record with parent H sits strictly above H,
+    // so no later authorship can re-derive a spent (content,
+    // parent) pair. The only same-content recurrences — the two
+    // retry shapes — are both served BEFORE this point by
+    // dedicated arms: the fresh-process retry over an installed
+    // boundary (the empty-delta write-once reuse above) and the
+    // in-process post-append-failure retry (the head-adjacency
+    // reuse above; the shadow's double-publication probe
+    // empirically confirmed the descent MISSES in exactly that
+    // window). Hence the `.first()` read below is
+    // position-brittle yet UNREACHABLE today: with_content_refs
+    // hash-SORTS the refs, so `.first()` names the minimum hash,
+    // not necessarily the directory (the crossing.rs arms
+    // recognize ledger objects by content for exactly this
+    // reason). If a multi-writer discipline ever makes this arm
+    // live, adopt the by-content find first.
     let key = confirmed_ledger_idempotency_key(&directory_object.hash(), &head);
     if let Some((revision, record)) = find_record_by_key(medium, &key)? {
         let installed =
@@ -2254,10 +2278,13 @@ mod tests {
 /// `journal_streaming_differential.rs` precedent): the oracle
 /// triangle (the production cold path, the permanent reference
 /// probe, the resident form) over the corpus families and the T14
-/// fault matrix, proven green on the pre-mechanism tree FIRST and
-/// re-proven through the stage-2 arms. See the module's own
-/// documentation for the corpus discipline and the in-module
-/// placement rationale.
+/// fault matrix — authored RED at the pre-mechanism base `8760724`
+/// (compile-RED by symbol absence, by design: the file cannot
+/// compile where the mechanism's surfaces do not yet exist) and
+/// proven green at the mechanism commit `2e11f61`, re-proven
+/// through the stage-2 arms. See the module's own documentation
+/// for the corpus discipline and the in-module placement
+/// rationale.
 #[cfg(test)]
 #[path = "residency_cold_differential.rs"]
 mod residency_cold_differential;
