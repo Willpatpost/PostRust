@@ -18,7 +18,7 @@ use engine_shell::{DriverPreference, InputSnapshot, Keycode, ShellApp, ShellConf
 use crate::frame_timing::FrameTiming;
 use crate::math;
 use crate::npc::NpcConfig;
-use crate::region::{RegionConfig, stage4_state_fingerprint_hex};
+use crate::region::{RegionConfig, stage4_config_fingerprint_hex, stage4_state_fingerprint_hex};
 use crate::region_render::{build_region_scene_into, camera_presence, levels_compact};
 use crate::sim::{SimConfig, SimDriver};
 
@@ -743,9 +743,12 @@ pub fn run_render_demo(options: RenderOptions) -> Result<(), String> {
                     + spine.held_count() as u64
         );
         println!(
-            "  fingerprints: stage4 {} · held {}",
+            "  fingerprints: stage4 {} · held {} · cfg {}",
             stage4_state_fingerprint_hex(spine, director),
-            spine.held_fingerprint_hex()
+            spine.held_fingerprint_hex(),
+            // SIM-05: the behavioral-configuration digest — the
+            // authoritative Stage 4 comparison is state PLUS behavior.
+            stage4_config_fingerprint_hex(spine, director)
         );
     }
     for message in &stats.recent_validation {

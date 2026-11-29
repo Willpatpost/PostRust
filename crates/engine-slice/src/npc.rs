@@ -458,6 +458,12 @@ impl NpcWorld {
     /// boundary (`from_due + missed × period`), so a later
     /// reconstruction resumes from there and this span is never
     /// re-represented. Returns the synthesized count.
+    ///
+    /// SIM-02: the displacement is clamped in the wide unsigned type
+    /// to the largest distance that can affect an on-grid coordinate
+    /// BEFORE the signed conversion — constant-time synthesis at any
+    /// dormancy length, with short-span behavior preserved exactly
+    /// (the clamp is invisible under the final coordinate clamp).
     pub fn synthesize_routine_span(
         &mut self,
         npc: usize,
@@ -473,7 +479,17 @@ impl NpcWorld {
         // in a seeded direction — bounded by `missed`, so reachability
         // holds by construction.
         let direction = mix64(self.config.seed ^ ((npc as u64) << 32) ^ cursor ^ 0x5151) % 4;
-        let travel = (missed / 2) as i16;
+        // SIM-02 (project review, simulation audit): clamp travel in
+        // the WIDE unsigned type to the largest displacement that can
+        // affect an on-grid coordinate — `REGION_GRID − 1` cells;
+        // beyond it the final coordinate clamp saturates identically —
+        // and only then convert to the signed type, applying the
+        // direction once. The raw `missed / 2` u64→i16 conversion
+        // wrapped at the 65,536-miss boundary (−32,768: a checked-build
+        // panic in the displacement arithmetic, an unchecked reversal
+        // to the opposite edge) and truncated to zero at 131,072
+        // (eliminating the displacement entirely).
+        let travel = (missed / 2).min(u64::from(REGION_GRID) - 1) as i16;
         let (x, y) = self.positions[npc];
         let (dx, dy) = match direction {
             0 => (travel, 0),
@@ -557,6 +573,32 @@ impl NpcWorld {
                 LodLevel::Dormant => 3,
             });
         }
+    }
+
+    /// Stage 4 behavioral-configuration fingerprint (domain
+    /// "engine-slice/npc-config/1" — SIM-05, project review simulation
+    /// audit): the workload configuration's future-driving settings —
+    /// seed, near/far classification, base cadence, the LOD cadence
+    /// factors, and the region-LOD switch — the fields the save codec
+    /// writes as behavioral identity (npc.rs's Batch 4 section) that
+    /// BOTH state domains omit: the frozen `npc-world/1` domain
+    /// (never touched) and `npc-spatial`. ADDITIVE only: the existing
+    /// state digests and their historical pins are unchanged; consumed
+    /// by the `stage4-config` combined domain.
+    pub fn config_fingerprint(&self, fp: &mut Fingerprinter) {
+        fp.write_str("engine-slice/npc-config/1");
+        fp.write_u64(self.config.seed);
+        let mut near_mask = 0u64;
+        for (index, near) in self.config.near_regions.iter().enumerate() {
+            if *near {
+                near_mask |= 1 << index;
+            }
+        }
+        fp.write_u64(near_mask);
+        fp.write_u64(self.config.activity_period);
+        fp.write_u64(self.config.simplify_factor);
+        fp.write_u64(self.config.commitment_window);
+        fp.write_u8(u8::from(self.config.region_lods_enabled));
     }
 }
 

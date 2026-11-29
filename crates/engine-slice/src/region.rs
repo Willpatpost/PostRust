@@ -362,6 +362,65 @@ impl Default for RegionConfig {
     }
 }
 
+/// The offending coordinate of a non-finite region center (SIM-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CenterAxis {
+    /// The center's X coordinate.
+    X,
+    /// The center's Y coordinate.
+    Y,
+}
+
+/// Rejection reasons for an invalid [`RegionConfig`] at the
+/// [`RegionDirector::new`] boundary (SIM-06, project review simulation
+/// audit). The construction path previously validated the LOD
+/// sub-configuration but retained region centers unchanged — a NaN or
+/// infinite center constructed a director whose saved bytes (the raw
+/// bit patterns) its own restore then refused with
+/// `Integrity("region-director-save/finite-f64")`, the
+/// construct-save-restore divergence. The same boundary now refuses it
+/// at construction, identifying the bad region and coordinate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegionConfigError {
+    /// The LOD thresholds, hysteresis bands, or lookahead are invalid
+    /// (the pre-existing [`LodConfig::validated`] gate).
+    Lod(LodConfigError),
+    /// A region center is not a finite coordinate: `region` indexes
+    /// [`RegionConfig::centers`], `axis` names the offending
+    /// coordinate.
+    Center { region: usize, axis: CenterAxis },
+}
+
+impl RegionConfig {
+    /// Validates the whole configuration — the single boundary both
+    /// live construction and restore validate through (SIM-06): every
+    /// region center must be finite on both axes (the decision path
+    /// computes distances to centers, and the save path writes each
+    /// center's raw bit pattern while restore requires finite
+    /// coordinates — a non-finite center is a director that cannot
+    /// round-trip through its own bytes), and the LOD
+    /// sub-configuration must pass its own [`LodConfig::validated`]
+    /// gate.
+    pub fn validated(self) -> Result<Self, RegionConfigError> {
+        for (region, &(x, y)) in self.centers.iter().enumerate() {
+            if !x.is_finite() {
+                return Err(RegionConfigError::Center {
+                    region,
+                    axis: CenterAxis::X,
+                });
+            }
+            if !y.is_finite() {
+                return Err(RegionConfigError::Center {
+                    region,
+                    axis: CenterAxis::Y,
+                });
+            }
+        }
+        self.lod.validated().map_err(RegionConfigError::Lod)?;
+        Ok(self)
+    }
+}
+
 /// Capture key for one NPC's consequences in one deactivation episode:
 /// region (bits 54+) | episode (bits 10+) | npc. Episodes increment per
 /// deactivation, so every episode's captures are keyed fresh; the
@@ -712,8 +771,14 @@ pub struct RegionDirector {
 }
 
 impl RegionDirector {
-    pub fn new(config: RegionConfig) -> Result<Self, LodConfigError> {
-        let controller = LodController::new(config.lod)?;
+    pub fn new(config: RegionConfig) -> Result<Self, RegionConfigError> {
+        // SIM-06: the whole configuration validates at the one
+        // boundary live construction and restore share — a non-finite
+        // center is refused HERE, with the region and coordinate
+        // identified, never a director whose saved bytes its own
+        // restore would reject.
+        let config = config.validated()?;
+        let controller = LodController::new(config.lod).map_err(RegionConfigError::Lod)?;
         Ok(RegionDirector {
             config,
             controller,
@@ -1279,6 +1344,39 @@ impl RegionDirector {
         }
         self.ledger.fingerprint(fp);
     }
+
+    /// Stage 4 behavioral-configuration fingerprint (domain
+    /// "engine-slice/region-config/1" — SIM-05, project review
+    /// simulation audit): the director configuration's future-driving
+    /// settings — the region centers, the LOD thresholds, hysteresis
+    /// bands, and lookahead, and the adaptive reconstruction threshold
+    /// — exactly the behavioral configuration the save codec writes
+    /// (region.rs's Batch 4 section) that the `region-state/3` state
+    /// domain omits. Canonical scalar fields through the existing
+    /// [`Fingerprinter`]; floats as normalized bit patterns (see
+    /// [`canonical_f64_bits`]). ADDITIVE only: the state digest, its
+    /// domain, and its historical pins are unchanged; consumed by the
+    /// `stage4-config` combined domain.
+    pub fn config_fingerprint(&self, fp: &mut Fingerprinter) {
+        fp.write_str("engine-slice/region-config/1");
+        for (x, y) in &self.config.centers {
+            fp.write_u64(canonical_f64_bits(*x));
+            fp.write_u64(canonical_f64_bits(*y));
+        }
+        let lod = &self.config.lod;
+        for value in [
+            lod.full_enter,
+            lod.full_exit,
+            lod.simplified_enter,
+            lod.simplified_exit,
+            lod.event_enter,
+            lod.event_exit,
+            lod.lookahead,
+        ] {
+            fp.write_u64(canonical_f64_bits(value));
+        }
+        fp.write_u64(self.config.adaptive_threshold);
+    }
 }
 
 impl RegionDirector {
@@ -1397,8 +1495,14 @@ impl RegionDirector {
         }
         let mut centers = [(0.0, 0.0); REGION_COUNT];
         for center in &mut centers {
-            let x = read_finite_f64(dec)?;
-            let y = read_finite_f64(dec)?;
+            // SIM-06: the centers ride the SAME RegionConfig boundary
+            // as live construction — the raw bit patterns the save
+            // wrote, validated (with the region and coordinate
+            // identified) by [`RegionDirector::new`] below, instead of
+            // an anonymous finite-f64 gate whose error cannot name the
+            // offender.
+            let x = f64::from_bits(dec.read_u64()?);
+            let y = f64::from_bits(dec.read_u64()?);
             *center = (x, y);
         }
         let lod = LodConfig {
@@ -1574,8 +1678,12 @@ impl RegionDirector {
                 }
             }
         }
-        let mut director = RegionDirector::new(config)
-            .map_err(|_| SaveError::Integrity("region-director-save/lod-config"))?;
+        let mut director = RegionDirector::new(config).map_err(|error| match error {
+            RegionConfigError::Lod(_) => SaveError::Integrity("region-director-save/lod-config"),
+            RegionConfigError::Center { region, axis } => {
+                SaveError::Integrity(center_finite_tag(region, axis))
+            }
+        })?;
         director.states = states;
         director.ledger = CaptureLedger {
             pending,
@@ -1614,6 +1722,33 @@ fn read_finite_f64(dec: &mut Decoder) -> Result<f64, SaveError> {
     Ok(value)
 }
 
+/// The restore-side mirror of [`RegionConfigError::Center`] (SIM-06):
+/// the wire codec's static integrity names, identifying the region and
+/// coordinate a non-finite center bit pattern offended.
+/// [`SaveError::Integrity`] carries a static string, so the
+/// region × axis grid is spelled out.
+fn center_finite_tag(region: usize, axis: CenterAxis) -> &'static str {
+    const TAGS: [&str; 2 * REGION_COUNT] = [
+        "region-director-save/center-finite/0/x",
+        "region-director-save/center-finite/0/y",
+        "region-director-save/center-finite/1/x",
+        "region-director-save/center-finite/1/y",
+        "region-director-save/center-finite/2/x",
+        "region-director-save/center-finite/2/y",
+        "region-director-save/center-finite/3/x",
+        "region-director-save/center-finite/3/y",
+        "region-director-save/center-finite/4/x",
+        "region-director-save/center-finite/4/y",
+        "region-director-save/center-finite/5/x",
+        "region-director-save/center-finite/5/y",
+        "region-director-save/center-finite/6/x",
+        "region-director-save/center-finite/6/y",
+        "region-director-save/center-finite/7/x",
+        "region-director-save/center-finite/7/y",
+    ];
+    TAGS[region * 2 + usize::from(axis == CenterAxis::Y)]
+}
+
 /// Reads a boolean flag (fail-closed on unknown discriminants).
 pub(crate) fn read_flag(dec: &mut Decoder, section: &'static str) -> Result<bool, SaveError> {
     match dec.read_u8()? {
@@ -1638,6 +1773,20 @@ fn read_consequence_id(dec: &mut Decoder) -> Result<ConsequenceId, SaveError> {
     Ok(ConsequenceId::new(region, episode, npc))
 }
 
+/// The canonical digest form of a validated configuration float
+/// (SIM-05): the bit pattern, with signed zero normalized (+0.0 and
+/// −0.0 behave identically in every comparison the decision path
+/// makes, so behaviorally equal configurations digest equally).
+/// Non-finite values never reach here — the [`RegionConfig`] boundary
+/// refuses them at construction and restore.
+fn canonical_f64_bits(value: f64) -> u64 {
+    if value == 0.0 {
+        0f64.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
 /// The authoritative Stage 4 combined state fingerprint (domain
 /// "engine-slice/stage4-state/1"): the spine's lane-state fingerprint
 /// (which includes the frozen `npc-world/1` domain), the held-state
@@ -1657,6 +1806,30 @@ pub fn stage4_state_fingerprint(spine: &Spine<NpcWorld>, director: &RegionDirect
 
 pub fn stage4_state_fingerprint_hex(spine: &Spine<NpcWorld>, director: &RegionDirector) -> String {
     format!("{:016x}", stage4_state_fingerprint(spine, director))
+}
+
+/// The authoritative Stage 4 behavioral-CONFIGURATION fingerprint
+/// (domain "engine-slice/stage4-config/1" — SIM-05, project review
+/// simulation audit): the world's `npc-config/1` domain and the
+/// director's `region-config/1` domain together — every future-driving
+/// setting the compared pair carries. ADDITIVE alongside
+/// [`stage4_state_fingerprint`], whose value, domain, and CI pins are
+/// unchanged: the state digest alone equated two fresh directors over
+/// the same spine whose different `adaptive_threshold` selects
+/// different reconstruction methods on the same future activation
+/// (reproduced pre-fix: equal `stage4=…` digests for the default and
+/// `u64::MAX` thresholds). The authoritative Stage 4 comparison is
+/// BOTH digests — state plus behavior.
+pub fn stage4_config_fingerprint(spine: &Spine<NpcWorld>, director: &RegionDirector) -> u64 {
+    let mut fp = Fingerprinter::new();
+    fp.write_str("engine-slice/stage4-config/1");
+    spine.world().config_fingerprint(&mut fp);
+    director.config_fingerprint(&mut fp);
+    fp.finish()
+}
+
+pub fn stage4_config_fingerprint_hex(spine: &Spine<NpcWorld>, director: &RegionDirector) -> String {
+    format!("{:016x}", stage4_config_fingerprint(spine, director))
 }
 
 pub(crate) fn lod_byte(level: LodLevel) -> u8 {
