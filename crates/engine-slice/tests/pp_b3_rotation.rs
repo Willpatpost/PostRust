@@ -28,7 +28,9 @@ use engine_persist::{
     active_journal_path, read_journal_generations,
 };
 use engine_slice::backup::{backup_campaign, verify_backup};
-use engine_slice::crossing::{ROTATION_SWAP_FAULT, SessionCrossing, TransitionError};
+use engine_slice::crossing::{
+    ROTATION_REBIND_PROBE_FAULT, ROTATION_SWAP_FAULT, SessionCrossing, TransitionError,
+};
 use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT, install_initial_schedules};
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::StoreLocation;
@@ -868,6 +870,10 @@ fn an_interrupted_later_flip_selects_the_previous_authoritative_journal() {
 /// outcomes firsthand.
 const ROTATION_CHILD_STORE_ENV: &str = "S7_PP_B3_ROTATION_CHILD_STORE";
 const ROTATION_CHILD_JOURNAL_ENV: &str = "S7_PP_B3_ROTATION_CHILD_JOURNAL";
+/// The rebind child's probe selector (the PERSIST-01 fault
+/// injection): 1 = the medium reopen, 2 = the founding-revision
+/// discovery, 3 = the installed-binding read.
+const ROTATION_CHILD_REBIND_PROBE_ENV: &str = "S7_PP_B3_ROTATION_CHILD_REBIND_PROBE";
 
 /// The R4 child (the pre-flip manifest I/O failure): the campaign,
 /// the armed ownership-record fault, the refused rotation, and the
@@ -1378,5 +1384,209 @@ fn a_pipeline_rebuild_failure_after_the_flip_poisons_the_crossing() {
         assert!(lineage.contains(&root_name));
         assert!(lineage.contains(&active_name));
         assert!(lineage.contains(&new_name));
+    }
+}
+
+// ------------------------------- the PERSIST-01 rebind-probe suspension
+
+/// The PERSIST-01 child (the post-flip rebind-probe failure): the
+/// campaign, the armed one-shot probe fault (the mode names which of
+/// the three fallible provider operations between the durably
+/// established flip and the pipeline replacement fails — the reopen,
+/// the founding-revision discovery, the installed-binding read), the
+/// refused rotation with the provider RESUMED (the seam disarms
+/// itself when it fires), and the suspended authority — proving the
+/// retired generation's writer never resumes: the rotation returns
+/// the injected error, the pointer names the successor, the
+/// in-memory pipeline still holds the RETIRED journal, and every
+/// authoritative operation — the journal-only mutation included —
+/// refuses while the old journal stays byte-identical.
+#[test]
+fn pp_b3_rotation_child_rebind_probe_fault() {
+    let Ok(store) = std::env::var(ROTATION_CHILD_STORE_ENV) else {
+        return;
+    };
+    let journal_path = std::env::var(ROTATION_CHILD_JOURNAL_ENV).unwrap();
+    let probe_mode: u8 = std::env::var(ROTATION_CHILD_REBIND_PROBE_ENV)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let near = near_region_4();
+    let far = far_from_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let journal = T1Journal::open(&journal_path).unwrap();
+    let mut crossing =
+        SessionCrossing::open(Path::new(&store), journal, "child-rebind-fault").unwrap();
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    let mut journaled = Vec::new();
+    durable_boundary_receipts(
+        &mut crossing,
+        &mut spine,
+        &mut director,
+        &far,
+        &mut journaled,
+    );
+    // The retired generation's exact pre-rotation bytes (the parent
+    // re-verifies the durable state; this in-process pair is the
+    // byte-identity witness).
+    let legacy_before = std::fs::read(&journal_path).unwrap();
+    // THE INJECTED POST-FLIP REBIND FAILURE (one-shot: the provider
+    // "resumes" the moment it fires — every subsequent refusal is
+    // the AUTHORITY gate, never the provider).
+    ROTATION_REBIND_PROBE_FAULT.store(probe_mode, Ordering::SeqCst);
+    let error = crossing
+        .rotate_journal()
+        .expect_err("the injected rebind-probe failure refuses the rotation");
+    assert!(
+        matches!(
+            error,
+            TransitionError::JournalFailed(PipelineError::Medium(MediumError::Io { .. }))
+        ),
+        "the injected probe failure surfaces: {error:?}"
+    );
+    // THE PROVIDER RESUMED: the one-shot seam disarmed itself.
+    assert_eq!(
+        ROTATION_REBIND_PROBE_FAULT.load(Ordering::SeqCst),
+        0,
+        "the one-shot fault consumed itself — the provider is resumed"
+    );
+    // THE AUTHORITY HAS CHANGED: the pointer names the successor.
+    let active = active_journal_path(Path::new(&journal_path)).unwrap();
+    assert_ne!(active, Path::new(&journal_path));
+    // THE RETIRED HANDLE (the PERSIST-01 surface): the in-memory
+    // pipeline still holds the OLD journal — the swap never
+    // happened — so a healthy authority here would be a writer over
+    // a generation the campaign root no longer selects.
+    assert_eq!(crossing.pipeline_journal_path(), Path::new(&journal_path));
+    // THE SUSPENSION: with the provider resumed, every authoritative
+    // operation refuses — no T1 write may silently continue through
+    // the retired journal.
+    for detail in [
+        match crossing.publish_snapshot(&spine, &director) {
+            Err(TransitionError::InstallIncompatible { detail, .. }) => detail,
+            Err(other) => panic!("the suspended publication refuses, got {other:?}"),
+            Ok(_) => panic!(
+                "PERSIST-01: the retired-generation writer kept healthy authority — \
+                 the publication was accepted over the journal the root no longer \
+                 selects"
+            ),
+        },
+        match crossing.commit_canonical() {
+            Err(TransitionError::InstallIncompatible { detail, .. }) => detail,
+            Err(other) => panic!("the suspended commit refuses, got {other:?}"),
+            Ok(_) => panic!(
+                "PERSIST-01: the retired-generation writer kept healthy authority — \
+                 the commit was accepted over the journal the root no longer selects"
+            ),
+        },
+        match crossing.reclaim_checkpoint(Path::new(&journal_path), 1) {
+            Err(TransitionError::InstallIncompatible { detail, .. }) => detail,
+            Err(other) => panic!("the suspended reclamation refuses, got {other:?}"),
+            Ok(_) => panic!(
+                "PERSIST-01: the retired-generation writer kept healthy authority — \
+                 the reclamation was accepted over the retired journal"
+            ),
+        },
+    ] {
+        assert_eq!(detail, "rotation/authority-lost");
+    }
+    let now = spine.clock();
+    match crossing.deactivate(&mut spine, &mut director, 4, now) {
+        Err(TransitionError::InstallIncompatible { detail, .. }) => {
+            assert_eq!(detail, "rotation/authority-lost");
+        }
+        Err(other) => panic!("the suspended deactivation refuses, got {other:?}"),
+        Ok(_) => panic!(
+            "PERSIST-01: the retired-generation writer kept healthy authority — the \
+             journal-only mutation was accepted into the generation fresh recovery \
+             skips"
+        ),
+    }
+    // THE RETIRED JOURNAL STAYS BYTE-IDENTICAL: nothing the crossing
+    // attempted after the failed rotation reached it.
+    assert_eq!(
+        std::fs::read(&journal_path).unwrap(),
+        legacy_before,
+        "the retired journal is byte-identical to its pre-rotation state"
+    );
+}
+
+#[test]
+fn a_post_flip_rebind_probe_failure_never_returns_the_retired_writer() {
+    // THE PERSIST-01 SUSPENSION (the project-review persistence
+    // audit): a transient provider failure at ANY of the three
+    // post-flip rebind probes — the medium reopen, the
+    // founding-revision discovery, the installed-binding read —
+    // returns the rotation's error while the pointer already names
+    // the successor, so the crossing must NEVER return a healthy
+    // writer over the retired journal: the child proves every
+    // authoritative operation (the journal-only mutation included)
+    // refuses with the provider resumed and the old journal
+    // byte-identical; the parent proves the fresh recovery selects
+    // the successor generation and the lineage continues coherently.
+    for (probe_mode, probe_name) in [(1u8, "reopen"), (2u8, "founding"), (3u8, "binding")] {
+        let dir = TestDir::new(&format!("rebind-probe-{probe_name}"));
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "pp_b3_rotation_child_rebind_probe_fault"])
+            .env(ROTATION_CHILD_STORE_ENV, dir.store())
+            .env(ROTATION_CHILD_JOURNAL_ENV, dir.journal())
+            .env(ROTATION_CHILD_REBIND_PROBE_ENV, probe_mode.to_string())
+            .status()
+            .expect("the child spawns");
+        assert_eq!(
+            status.code(),
+            Some(0),
+            "the child's assertion chain passed for the {probe_name} probe: the \
+             injected failure refused the rotation, the resumed provider's every \
+             authoritative operation refused, and the retired journal stayed \
+             byte-identical"
+        );
+        // THE AUTHORITY HAS CHANGED: the pointer names the successor.
+        let active = active_journal_path(&dir.journal()).unwrap();
+        assert_ne!(active, dir.journal());
+        // THE FRESH RECOVERY selects the SUCCESSOR generation — never
+        // the retired writer's journal — and the outstanding plan
+        // replays exactly once through it.
+        let (mut spine, mut director, mut crossing) =
+            SessionCrossing::recover(&dir.store(), &dir.journal(), "child-rebind-fault")
+                .expect("the recovery resolves the successor generation");
+        assert_eq!(
+            director.levels()[4],
+            LodLevel::Dormant,
+            "the outstanding plan replayed exactly once through the successor"
+        );
+        assert_eq!(
+            crossing.pipeline_journal_path(),
+            active,
+            "the recovery selects the successor generation — never the retired \
+             writer's journal"
+        );
+        // THE LINEAGE CONTINUES: the recovered crossing accepts new
+        // work and a repeat rotation keeps the family coherent.
+        let near = near_region_4();
+        let far = far_from_region_4();
+        let mut journaled = Vec::new();
+        durable_boundary_receipts(
+            &mut crossing,
+            &mut spine,
+            &mut director,
+            &near,
+            &mut journaled,
+        );
+        run_ticks_near(&mut spine, &mut director, &near, 100);
+        durable_boundary_receipts(
+            &mut crossing,
+            &mut spine,
+            &mut director,
+            &far,
+            &mut journaled,
+        );
+        let rotation = crossing
+            .rotate_journal()
+            .expect("the repeat rotation succeeds after the recovery");
+        assert_eq!(
+            active_journal_path(&dir.journal()).unwrap(),
+            rotation.new_path
+        );
     }
 }

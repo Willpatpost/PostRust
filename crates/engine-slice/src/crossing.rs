@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use engine_core::wire::{MAX_COLLECTION_COUNT, MAX_TAG_LEN};
 use engine_core::{
@@ -643,7 +643,8 @@ struct CoveringSnapshot {
 enum JournalAuthority {
     /// Healthy: authoritative progression permitted.
     Healthy,
-    /// R4: the pointer changed but the pipeline rebuild failed —
+    /// R4 (extended by PERSIST-01): the pointer changed but the rebind
+    /// — the provider probe or the pipeline rebuild — failed;
     /// unrecoverable in-process; only a fresh recovery repairs it.
     Lost,
     /// R5: the pointer flipped but its power-loss durability is
@@ -2320,15 +2321,58 @@ impl<S: MediumSource> SessionCrossing<S> {
                 detail: "rotation/pointer-durability",
             });
         }
+        // (PERSIST-01) THE REBIND SUSPENSION: the flip is durably
+        // established — the live authority IS the new journal — but
+        // this crossing still holds the RETIRED generation's pipeline
+        // and journal handle. From this instant until the ENTIRE
+        // provider probe and pipeline replacement succeed, the
+        // crossing refuses writes: a transient reopen or read failure
+        // anywhere in the rebind must never return a healthy writer
+        // over a generation the campaign root no longer selects (the
+        // mutation gate would admit work future recovery skips).
+        // Healthy authority is restored in exactly ONE place — the
+        // success branch after the full probe AND the replacement —
+        // and every failure between leaves the R4-lost state (only a
+        // fresh recovery repairs it), exactly like the swap failure.
+        self.journal_authority = JournalAuthority::Lost;
         // (F4-R1) THE REBUILD'S BOUND IDENTITIES: the crossing's own
         // post-flip probe (the same chain-verified pair the
         // session-bound entry used for the arm selection — the
         // rebuild opens the successor through the bound form when
-        // the campaign is bound).
+        // the campaign is bound). The authority is already suspended:
+        // every `?` below returns with the fail-closed state in
+        // force — never a healthy writer on the retired journal.
         let bound_identities = {
+            if rebind_probe_fault(1) {
+                return Err(TransitionError::JournalFailed(PipelineError::Medium(
+                    MediumError::Io {
+                        op: "rotation rebind reopen (injected fault)",
+                        path: self.journal_root.display().to_string(),
+                        source: std::io::Error::other("injected rebind reopen failure"),
+                    },
+                )));
+            }
             let mut probe = self.source.open_medium().map_err(PipelineError::Medium)?;
+            if rebind_probe_fault(2) {
+                return Err(TransitionError::JournalFailed(PipelineError::Medium(
+                    MediumError::Io {
+                        op: "rotation rebind founding (injected fault)",
+                        path: self.journal_root.display().to_string(),
+                        source: std::io::Error::other("injected rebind founding failure"),
+                    },
+                )));
+            }
             let founding = engine_persist::reclaim::founding_identity_medium(&mut probe)
                 .map_err(PipelineError::Medium)?;
+            if rebind_probe_fault(3) {
+                return Err(TransitionError::JournalFailed(PipelineError::Medium(
+                    MediumError::Io {
+                        op: "rotation rebind binding (injected fault)",
+                        path: self.journal_root.display().to_string(),
+                        source: std::io::Error::other("injected rebind binding failure"),
+                    },
+                )));
+            }
             engine_persist::reclaim::find_installed_journal_root_binding(&mut probe, &founding)
                 .map_err(PipelineError::Medium)?
                 .map(|(_id, binding)| (binding.founding, binding.root_id))
@@ -2336,22 +2380,25 @@ impl<S: MediumSource> SessionCrossing<S> {
         // THE SWAP: this crossing's pipeline reopens over the new
         // journal — the keys reseeded from it, the confirmed set
         // re-derived from the chain. THE POST-FLIP FAILURE RULE
-        // (the review corrective R4): the pointer now names the new
-        // journal, so a failure here must NEVER return control to an
-        // operational stale-journal writer — the crossing is
-        // explicitly unusable for further authoritative progression
-        // (every mutation refuses) until a fresh recovery re-derives
-        // it from the pointer.
-        match self.rebuild_pipeline_after_rotation(
+        // (the review corrective R4, extended by PERSIST-01 over the
+        // rebind probes): the pointer now names the new journal, so
+        // a failure anywhere between the flip and the completed
+        // replacement must NEVER return control to an operational
+        // stale-journal writer — the crossing is explicitly unusable
+        // for further authoritative progression (every mutation
+        // refuses) until a fresh recovery re-derives it from the
+        // pointer. The suspension is already in force; a failure
+        // here simply keeps it.
+        self.rebuild_pipeline_after_rotation(
             &rotation.new_path,
             bound_identities.as_ref().map(|(f, r)| (f, r)),
-        ) {
-            Ok(()) => Ok(rotation),
-            Err(error) => {
-                self.journal_authority = JournalAuthority::Lost;
-                Err(error)
-            }
-        }
+        )?;
+        // (PERSIST-01) THE SINGLE RESTORE: the ENTIRE provider probe
+        // and the pipeline replacement succeeded — the crossing again
+        // holds exactly the journal the campaign root selects, and
+        // authoritative progression reopens.
+        self.journal_authority = JournalAuthority::Healthy;
+        Ok(rotation)
     }
 
     /// THE R5 REPAIR: re-establish the pointer's power-loss
@@ -3782,6 +3829,33 @@ fn reclaim_before_completion_seam() {
 /// never arms this; the static is process-local.
 #[doc(hidden)]
 pub static ROTATION_SWAP_FAULT: AtomicBool = AtomicBool::new(false);
+
+/// Test-only (the PERSIST-01 deterministic fault injection): when
+/// armed with a probe mode, the NEXT post-flip rebind probe at that
+/// mode fails ONE-SHOT with a real I/O error — the transient
+/// provider failure between the durably established pointer flip and
+/// the pipeline replacement that must never return a healthy writer
+/// over the retired journal. Mode 1 fails the medium reopen, mode 2
+/// the founding-revision discovery, mode 3 the installed-binding
+/// read; the seam disarms itself when it fires (the provider
+/// "resumes"), so the subsequent refusal of every authoritative
+/// operation is the AUTHORITY gate, never the provider's transient
+/// failure. Engine code never arms this; the static is
+/// process-local.
+#[doc(hidden)]
+pub static ROTATION_REBIND_PROBE_FAULT: AtomicU8 = AtomicU8::new(0);
+
+/// The rebind seam's one-shot consumption (see
+/// [`ROTATION_REBIND_PROBE_FAULT`]): fires only at the armed mode,
+/// disarming itself in the act.
+fn rebind_probe_fault(mode: u8) -> bool {
+    if ROTATION_REBIND_PROBE_FAULT.load(Ordering::SeqCst) == mode {
+        ROTATION_REBIND_PROBE_FAULT.store(0, Ordering::SeqCst);
+        true
+    } else {
+        false
+    }
+}
 
 /// Phase 5 — the staged prepare/install bundle (§5.5.2): PREPARE
 /// performs every fallible step and precondition re-validation
