@@ -459,6 +459,17 @@ pub struct Renderer {
     /// per frame in the submission's [`crate::SceneFrame`], the
     /// authored value the caller holds with the description).
     scene: Option<AttachedScene>,
+    /// R10 / G4's F-3: the attach transaction's GENERATION LEDGER —
+    /// the landed [`crate::SceneLedger`], wired. Every attach (the
+    /// first and every replacement) begins a generation
+    /// (`begin_replacement`), publishes it only after the drain
+    /// proved the uploads and bindings ready, and RETIRES the
+    /// previous generation on its LAST submission fence (the frame
+    /// slots the retiring scene's stamps name — see
+    /// `FrameState::scene_stamps`); a failed upload ABANDONS its
+    /// generation (the number burns, the live generation never
+    /// displaced — the T03 quarantine's shape, unified).
+    scene_ledger: crate::SceneLedger,
     overlay_enabled: bool,
     overlay_color: [f32; 4],
     /// The F-05 retained overlay-vertex buffer: rebuilt in place every
@@ -634,17 +645,22 @@ struct AttachedScene {
 /// the handle only on full success, rolling the install back
 /// through [`VulkanContext::release_staged_scene_resources`]
 /// otherwise (CA-01 — see the public method's doc). ONE scene per
-/// renderer lifetime (the context's attach refuses a second; the
-/// device-lifetime pass families bind the attached buffers).
+/// context at a time — the REPLACEMENT's caller (the public method)
+/// holds the live scene out for its retirement first, so the
+/// context's one-scene budget serves every attach (the swap's abort
+/// arm restores the held-out scene — the failed upload never
+/// displaces the live generation).
 ///
-/// T03 (the transaction): the retained facts travel WITH the build's
-/// deferred-batch [`UploadTicket`] — the identity the transaction
-/// tracks until the drain proves readiness (`None` on the
-/// pool-unavailable fallback arm).
+/// T03 (the transaction) + R10 (the aggregation): the retained facts
+/// travel WITH the build's flushed batches' aggregated tickets — the
+/// identity the transaction tracks until the drain proves EVERY
+/// upload's readiness (`None` on the pool-unavailable fallback arm;
+/// the chunked arm's unresolved tickets join the monolithic arm's
+/// deferred one).
 fn attach_description(
     ctx: &mut VulkanContext,
     description: SceneDescription,
-) -> Result<(AttachedScene, Option<vulkan::UploadTicket>), RendererError> {
+) -> Result<(AttachedScene, Option<vulkan::UploadTicketAggregate>), RendererError> {
     description.validate()?;
     let material_count = description.materials.len() as u32;
     let ticket = ctx.attach_scene_resources(&description)?;
@@ -820,6 +836,7 @@ impl Renderer {
             config,
             stats,
             scene: None,
+            scene_ledger: crate::SceneLedger::new(),
             overlay_enabled: true,
             overlay_color: [0.72, 1.0, 0.78, 0.85],
             overlay_vertices: Vec::new(),
@@ -977,16 +994,29 @@ impl Renderer {
     /// renderer is exactly as it was and a RETRY of the same
     /// description is as clean as a first attach.
     ///
-    /// ONE scene per renderer lifetime: the device-lifetime pass
-    /// families (the retained skinned state, the shadow/reflection
-    /// per-material sets) bind the attached mesh/material buffers,
-    /// so a second attachment is a typed refusal — construct a
-    /// fresh renderer for different content. Since S6 this is the
-    /// ONLY way authored scene content reaches the renderer (the
-    /// `Corner` construction preference and its migration shim are
-    /// deleted); the corner demo and every corner gate attach
-    /// their own description through this call, and the second
-    /// scene (engine-slice's garage) proves the boundary.
+    /// ONE LIVE scene at a time, REPLACEABLE in the swappable shape
+    /// (R10 / G4's F-3, since this lane): the landed
+    /// [`crate::SceneLedger`] drives every attach — a first attach
+    /// publishes generation 1 after the drain proved its uploads and
+    /// bindings ready, and a LATER attach on a renderer whose
+    /// scene-binding pass families have not been built (no
+    /// scene-backed frame drew yet — the attach-only shape) is a
+    /// REPLACEMENT: the old generation retires on its LAST submission
+    /// fence (the frame slots that drew it), its corner pipeline
+    /// group and resources releasing only then, and the failed
+    /// replacement never displaces the live generation (the retry
+    /// mints a fresh generation — the T03 quarantine's shape). A
+    /// renderer with any scene-binding family live (the shadow,
+    /// skinned, shadowed-populated, reflection, or post families)
+    /// keeps the typed refusal naming them — those families bind the
+    /// attached mesh/material buffers and need the dynamic-count
+    /// rebuild to swap; construct a fresh renderer for that content
+    /// today. Since S6 this is the ONLY way authored scene content
+    /// reaches the renderer (the `Corner` construction preference
+    /// and its migration shim are deleted); the corner demo and
+    /// every corner gate attach their own description through this
+    /// call, and the second scene (engine-slice's garage) proves the
+    /// fresh-renderer boundary.
     pub fn attach_scene(&mut self, scene: SceneDescription) -> Result<SceneHandle, RendererError> {
         // CA-13 (F13/A14) + T06: the lifecycle entry gate — attach is
         // a device-touching entry (uploads, pipeline creation); a
@@ -1025,6 +1055,57 @@ impl Renderer {
                 return Err(error);
             }
         }
+        // R10 / G4's F-3 — THE REPLACEMENT GATE: a second attach on a
+        // renderer whose scene is still live is a REPLACEMENT (the
+        // landed [`crate::SceneLedger`]'s contract), not the base's
+        // lifetime refusal — but only in the swappable shape: the
+        // pass families that BIND the live scene's resources (the
+        // shadow, skinned, shadowed-populated, reflection, and post
+        // families) cannot survive the swap without a rebuild against
+        // the new scene (the dynamic-count generalization the
+        // `scene_contract_design.rs` migration plan flags), so a
+        // renderer with ANY of them live keeps the typed refusal,
+        // naming the blockers. The swappable shape — no scene-backed
+        // frame drew yet (the attach-only renderer) — holds the old
+        // scene OUT for its retirement below.
+        let old_scene: Option<(vulkan::corner::CornerResources, crate::SceneGeneration)> =
+            if self.ctx.corner.is_some() {
+                if let Some(families) = self.pipes.scene_binding_families_live(&self.ctx) {
+                    return Err(RendererError::Vulkan(format!(
+                        "a scene is attached and {families} bind its resources — one \
+                         scene per renderer while the scene-binding families live (the \
+                         dynamic-count rebuild is the flagged generalization; construct \
+                         a fresh renderer for different content)"
+                    )));
+                }
+                let old_generation = self
+                    .scene_ledger
+                    .live()
+                    .expect("a live scene carries its ledger generation");
+                Some((
+                    self.ctx
+                        .take_live_scene()
+                        .expect("the corner existed above"),
+                    old_generation,
+                ))
+            } else {
+                None
+            };
+        // The ledger's generation — the FIRST attach and every
+        // replacement alike mint through `begin_replacement` (the
+        // in-flight refusal here is the quarantine's own shape;
+        // every prior attach published or abandoned, so it is
+        // structurally unreachable — the old scene restores on the
+        // defended arm).
+        let generation = match self.scene_ledger.begin_replacement() {
+            Ok(generation) => generation,
+            Err(error) => {
+                if let Some((old, old_generation)) = old_scene {
+                    self.ctx.restore_live_scene(old, old_generation);
+                }
+                return Err(error);
+            }
+        };
         // CA-01 (attach atomicity): the attach is a STAGED
         // transaction. The resources install FIRST (the pipeline
         // group binds their descriptor layout), but until the group
@@ -1032,23 +1113,52 @@ impl Renderer {
         // fails, the guard below releases them, leaving the
         // renderer exactly as it was: no installed resources (the
         // context's one-scene budget unconsumed), no partial
-        // pipeline group (the assembly stages in a scoped owner and
-        // adopts only on full success), no published handle — and
-        // the RETRY of the same description is as clean as a first
-        // attach. Before this guard, a pipeline failure left the
-        // resources installed behind a `None` scene: the retry was
-        // refused ("a scene is already attached") and the renderer
-        // was unusable for scene-backed frames — the stranded
-        // no-scene state the audit's CA-01 named.
-        let (attached, ticket) = match attach_description(&mut self.ctx, scene) {
+        // pipeline group, no published handle — and the RETRY of the
+        // same description is as clean as a first attach. The
+        // replacement's abort arm additionally RESTORES the held-out
+        // old scene (the ledger's abandon: the failed number burns,
+        // the live generation never displaced).
+        let (attached, tickets) = match attach_description(&mut self.ctx, scene) {
             Ok(attached) => attached,
-            // CA-13 + T06: the loss latches on its way out (the
-            // uploads inside the attach are device work).
             Err(error) => {
+                self.abort_replacement(old_scene, generation);
                 self.lifecycle.observe(&error);
                 return Err(error);
             }
         };
+        // R10 / F-3 — THE RETIREMENT GATE: wait the OLD generation's
+        // LAST REFERENCING FENCES — the frame slots whose submissions
+        // drew it (the per-slot scene stamps) — BEFORE releasing the
+        // old corner group (its pipelines were bound by exactly those
+        // submissions) and the old resources. The wait is the growth
+        // window's own bounded, classified drain (no device-wide
+        // idle); a stuck fence surfaces typed and takes the T03
+        // quarantine arm below (the new scene's deferred batch may
+        // still be in flight under its ticket).
+        if let Some((_, old_generation)) = &old_scene
+            && let Err(error) = self.wait_scene_reference_fences(*old_generation)
+        {
+            self.lifecycle.observe(&error);
+            match classify_attach_drain_failure(&error) {
+                AttachDrainOutcome::TerminalLoss => {
+                    self.retire_on_terminal_loss(old_scene, generation);
+                    return Err(error);
+                }
+                AttachDrainOutcome::QuarantineAndRetry => {
+                    self.ctx.quarantine_staged_scene(tickets);
+                    self.abort_replacement(old_scene, generation);
+                    return Err(error);
+                }
+            }
+        }
+        // The old group releases NOW (its referencing submissions'
+        // fences signaled above); the new group builds against the
+        // new layout immediately after (the ensure's non-null
+        // heuristic rebuilds because the release nulled the fields —
+        // the T03 reconciliation's own shape).
+        if old_scene.is_some() {
+            self.pipes.release_corner_group(&self.ctx);
+        }
         // The corner-family pipelines (P4 S6): the scene attaches
         // AFTER construction, so the lit/proxy/rain objects — which
         // bind the ATTACHED scene's descriptor layout — are assembled
@@ -1065,7 +1175,9 @@ impl Renderer {
             // The rollback guard: the staged resources die here, the
             // pipeline state was never written (the group staging),
             // and the error propagates — the retry re-runs the whole
-            // attach from a clean context.
+            // attach from a clean context. The replacement's abort
+            // arm restores the old scene and REBUILDS its corner
+            // group (the T03 reconciliation's own retry shape).
             self.ctx.release_staged_scene_resources();
             // T06 §3.4/§4.2: a loss observed INSIDE the rollback's
             // disposal (the classified idle/drain record) surfaces to
@@ -1073,6 +1185,17 @@ impl Renderer {
             if let Some(disposal) = self.ctx.take_release_idle_failure() {
                 self.lifecycle.observe(&disposal);
             }
+            if old_scene.is_some() {
+                // The held-out old scene returns live, its group
+                // rebuilt against its OWN (still-live) descriptor
+                // layout — a failure here rides the lifecycle
+                // observe below (the original error rules; the
+                // rebuilt group is the retry's path).
+                if let Err(rebuild) = self.pipes.ensure_corner_pipelines(&self.ctx) {
+                    self.lifecycle.observe(&rebuild);
+                }
+            }
+            self.abort_replacement(old_scene, generation);
             // CA-13: the pipeline creation is device work — the loss
             // latches here too.
             self.lifecycle.observe(&error);
@@ -1080,15 +1203,15 @@ impl Renderer {
         }
         // T03 (the transaction) — STEP 4, THE DRAIN MOVED BEFORE THE
         // PUBLISH: the scene and its handle become frame-visible
-        // only on PROVEN upload readiness. The pre-fix order
-        // published first and drained later (renderer.rs:988→1004 at
-        // the design's SHA) — a drain failure then returned `Err`
-        // with the scene already live and the committed pipeline
-        // group un-releasable (the CA-01 discipline ends at the
-        // commit). The deferral's PERFORMANCE value is preserved:
-        // the pipeline-group build above still overlaps the copies;
-        // only the publication moves behind the drain (the µ-scale
-        // tail the R3 lane's own honest assessment named).
+        // only on PROVEN upload readiness (R10: EVERY chunk's
+        // readiness — the aggregate's unresolved tickets drain with
+        // the pool). The pre-fix order published first and drained
+        // later — a drain failure then returned `Err` with the scene
+        // already live and the committed pipeline group un-releasable
+        // (the CA-01 discipline ends at the commit). The deferral's
+        // PERFORMANCE value is preserved: the pipeline-group build
+        // above still overlaps the copies; only the publication moves
+        // behind the drain.
         if let Err(error) = self.ctx.drain_staging() {
             // CA-13 + T06: the drain is device work — the loss
             // latches/poisons on its way out like every other
@@ -1099,34 +1222,126 @@ impl Renderer {
                 // refused; the staged resources stay installed for
                 // the DEVICE-LOSS TEARDOWN (destroys proceed on the
                 // loss-abandon semantics — the spec's supported path
-                // after ERROR_DEVICE_LOST).
-                AttachDrainOutcome::TerminalLoss => return Err(error),
+                // after ERROR_DEVICE_LOST; the held-out old scene
+                // releases under the same semantics).
+                AttachDrainOutcome::TerminalLoss => {
+                    self.retire_on_terminal_loss(old_scene, generation);
+                    return Err(error);
+                }
                 // Outcome (b): QUARANTINE, do not destroy — the
-                // staged resources move under their ticket (the
+                // staged resources move under their tickets (the
                 // in-flight copies may still reference them; a
                 // timeout is not completion), the one-scene budget
-                // frees (`ctx.corner` is `None` again), and the
-                // handle was never published: the renderer is
-                // exactly as it was, and the RETRY is supported (the
-                // reconciliation above re-drains the ticket — the
-                // fence may have signaled in the meantime — and
-                // releases on completion). The committed pipeline
-                // group stays alive with the quarantined resources
-                // (releasing them now would orphan it — the CA-01
-                // discipline); the reconciliation releases the pair
-                // together at the next attach attempt.
+                // frees for the RESTORED old scene (the replacement
+                // never displaced the live generation — the ledger's
+                // abandon), and the handle was never published: the
+                // renderer is exactly as it was, and the RETRY is
+                // supported (the reconciliation above re-drains the
+                // tickets and releases on completion).
                 AttachDrainOutcome::QuarantineAndRetry => {
-                    self.ctx.quarantine_staged_scene(ticket);
+                    self.ctx.quarantine_staged_scene(tickets);
+                    self.abort_replacement(old_scene, generation);
                     return Err(error);
                 }
             }
         }
+        // R10 / F-3 — THE PUBLISH: the new generation goes live (the
+        // ledger's single visibility point, after the drain proved
+        // every upload ready); the old generation (if any) RETIRES —
+        // its last referencing fences already signaled above, so the
+        // signal + reap release it NOW (its corner group released,
+        // its resources destroyed — the retirement's end), and the
+        // per-slot scene stamps clear (the new generation's stamps
+        // begin; the old stamps were the retirement's proof,
+        // consumed).
+        self.scene_ledger
+            .publish(generation, true)
+            .expect("the attach's own uploading generation publishes");
+        if let Some((old, old_generation)) = old_scene {
+            self.scene_ledger
+                .signal_last_fence(old_generation)
+                .expect("the retiring generation stays in the ledger");
+            let released = self.scene_ledger.reap();
+            debug_assert_eq!(
+                released,
+                vec![old_generation],
+                "the reaper releases exactly the retired generation"
+            );
+            // SAFETY: every referencing submission's fence signaled
+            // (the wait above) and the pending-capture count is zero
+            // (the device captures reference swapchain images, never
+            // the scene's resources — the ledger's capture arm stays
+            // available for a future capture-rebind consumer).
+            old.destroy(&self.ctx);
+            self.frames.scene_stamps = std::array::from_fn(|_| None);
+        }
+        self.ctx.note_live_scene_generation(generation);
         // Full success — publish the retained facts and the handle
         // together (the one place the attach becomes visible to
         // frames; T03's single visibility point).
         let handle = attached.handle;
         self.scene = Some(attached);
         Ok(handle)
+    }
+
+    /// R10 / F-3: the replacement's ABORT arm — the failed upload (or
+    /// assembly, or drain) never displaces the live generation: the
+    /// held-out old scene restores, and the failed generation's
+    /// number BURNS (the ledger's `abandon_upload`; the retry mints
+    /// fresh, never reuses). The first attach's abort is the same
+    /// call with nothing to restore.
+    fn abort_replacement(
+        &mut self,
+        old_scene: Option<(vulkan::corner::CornerResources, crate::SceneGeneration)>,
+        generation: crate::SceneGeneration,
+    ) {
+        if let Some((old, old_generation)) = old_scene {
+            self.ctx.restore_live_scene(old, old_generation);
+        }
+        // The failed number burns; best-effort by construction (the
+        // generation is Uploading — the only arm the ledger refuses
+        // is a structural double-abandon, defended against).
+        let _ = self.scene_ledger.abandon_upload(generation);
+    }
+
+    /// R10 / F-3: the terminal-loss arm's held-out old scene — the
+    /// device is dead (the lifecycle latch refuses every later entry;
+    /// the teardown destroys on the loss-abandon semantics), so the
+    /// held-out resources release under those same semantics instead
+    /// of leaking in the local, and the failed generation burns.
+    fn retire_on_terminal_loss(
+        &mut self,
+        old_scene: Option<(vulkan::corner::CornerResources, crate::SceneGeneration)>,
+        generation: crate::SceneGeneration,
+    ) {
+        if let Some((old, _)) = old_scene {
+            // SAFETY: the loss-abandon semantics (the spec's supported
+            // teardown path after ERROR_DEVICE_LOST — the same proof
+            // the teardown's own destroys carry).
+            old.destroy(&self.ctx);
+        }
+        let _ = self.scene_ledger.abandon_upload(generation);
+    }
+
+    /// R10 / F-3: waits the RETIRING generation's LAST REFERENCING
+    /// FENCES — the frame slots whose last submitted frame drew that
+    /// generation (the per-slot scene stamps) — through the growth
+    /// window's bounded, classified drain (a stuck fence surfaces as
+    /// the typed stuck-fence refusal; a loss as the typed loss; no
+    /// device-wide idle). A generation no slot stamped (the
+    /// attach-only scene) waits nothing.
+    fn wait_scene_reference_fences(
+        &mut self,
+        generation: crate::SceneGeneration,
+    ) -> Result<(), RendererError> {
+        let slots: Vec<usize> = (0..crate::config::FRAMES_IN_FLIGHT as usize)
+            .filter(|&slot| self.frames.scene_stamps[slot] == Some(generation))
+            .collect();
+        if slots.is_empty() {
+            return Ok(());
+        }
+        let mut window = vulkan::pipelines::GrowthWindow::new(&self.frames.in_flight);
+        window.drain(&self.ctx, &slots)
     }
 
     /// The currently attached scene's handle, if any (the

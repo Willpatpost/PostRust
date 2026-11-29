@@ -258,6 +258,7 @@ impl SkinnedRetained {
         &mut self,
         ctx: &VulkanContext,
         target: u32,
+        window: &mut super::pipelines::GrowthWindow<'_>,
     ) -> Result<(), RendererError> {
         if u64::from(target) <= u64::from(self.blocks_capacity) {
             return Ok(());
@@ -277,20 +278,25 @@ impl SkinnedRetained {
             vk::BufferUsageFlags::STORAGE_BUFFER,
             slot_stride * FRAMES_IN_FLIGHT as u64,
         )?;
-        // The replacement point: everything above can fail with the
-        // prior state intact; below the guard's commit the swap is
-        // commit-only (update_descriptor_sets cannot fail). The
-        // stall is the renderer's own ordered-teardown helper
-        // (device_wait_idle, typed) — the ONE fallible step in the
-        // window, which is why the CA-11 fault knob sits immediately
-        // before it: a plan armed there fires with the replacement
+        // R10: the replacement point — everything above can fail with
+        // the prior state intact; below the guard's commit the swap is
+        // commit-only (update_descriptor_sets cannot fail). The ONE
+        // fallible step in the window is the DRAIN: the frame slots'
+        // fences waited through the SHARED growth window (every
+        // pending submission that binds the retained's binding-5 sets
+        // is a frame-slot submission — the staging pool's batches and
+        // the captures bind no scene sets — so the frame slots'
+        // fences are the COMPLETE dependency, a strict improvement
+        // over the base's device-wide `device_wait_idle`: no unrelated
+        // work waits). The CA-11 fault knob sits immediately before
+        // it: a plan armed there fires with the replacement
         // allocated, the binding-5 sets not yet rewritten, and the
         // old carve still live — the exact leak window the guard
         // closes (the pre-fix comment here claimed "below this line
         // the swap is commit-only", which the fallible wait itself
         // falsified).
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::PoseGrowthIdle)?;
-        super::device_idle(ctx)?;
+        window.drain_all(ctx)?;
         let (buffer, memory, mapped) = replacement.commit();
         let storage_dynamic = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
         for set in self.sets {

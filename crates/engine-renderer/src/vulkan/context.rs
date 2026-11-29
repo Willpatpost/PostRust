@@ -23,7 +23,7 @@ use super::corner;
 use super::descriptors::DescriptorFoundation;
 use super::resources::advance_target_fault_plan;
 use super::skinned_draw;
-use super::staging::{StagingPool, UploadTicket};
+use super::staging::{StagingPool, UploadTicketAggregate};
 use super::textures::{SamplerPool, Texture};
 use crate::config::{DepthFormatPreference, RenderConfig, TargetFaultSite, TargetFaultStage};
 use std::cell::RefCell;
@@ -62,7 +62,15 @@ pub(crate) struct VulkanContext {
     /// replacements REUSE the warmed cache instead of each building a
     /// fresh empty one that dies with its state.
     pub pipeline_cache: vk::PipelineCache,
-    pub(super) corner: Option<corner::CornerResources>,
+    pub(crate) corner: Option<corner::CornerResources>,
+    /// R10 (the F-3 wiring): the LIVE scene's generation — the
+    /// frame flow's per-slot scene stamps read it (which generation
+    /// each submitted frame drew), so a replacement can wait exactly
+    /// the stamped slots' fences before releasing the retiring
+    /// generation. `None` while no scene is live (the swap's build
+    /// window included — the renderer holds `&mut` through it, so no
+    /// frame reads the transient).
+    pub(super) live_scene_generation: Option<crate::SceneGeneration>,
     /// The skinned family's PASS-INDEPENDENT resources (the Era-2
     /// ownership transfer): the mapped pose storage, the skinned set
     /// layout/pool/sets, and the skinned pipeline layout — created
@@ -236,10 +244,12 @@ pub(crate) struct VulkanContext {
 /// shadow).
 pub(crate) struct QuarantinedScene {
     pub(crate) resources: corner::CornerResources,
-    /// The deferred batch's identity — `None` on the pool-unavailable
-    /// fallback arm (reconciled by a bounded drain attempt instead
-    /// of the non-blocking poll).
-    pub(crate) ticket: Option<UploadTicket>,
+    /// The flushed batches' aggregated identity (R10: the chunked
+    /// arm's unresolved tickets join the monolithic arm's deferred
+    /// one) — `None` on the pool-unavailable fallback arm
+    /// (reconciled by a bounded drain attempt instead of the
+    /// non-blocking poll).
+    pub(crate) ticket: Option<UploadTicketAggregate>,
 }
 
 /// T03 §3.2: the quarantine reconciliation's decision — the attach
@@ -583,6 +593,7 @@ impl VulkanContext {
             supported_present_modes,
             pipeline_cache,
             corner: None,
+            live_scene_generation: None,
             skinned_retained: None,
             texture: Default::default(),
             samplers: Default::default(),
@@ -653,7 +664,7 @@ impl VulkanContext {
     pub(crate) fn attach_scene_resources(
         &mut self,
         description: &crate::scene_description::SceneDescription,
-    ) -> Result<Option<super::staging::UploadTicket>, RendererError> {
+    ) -> Result<Option<super::staging::UploadTicketAggregate>, RendererError> {
         if self.corner.is_some() {
             return Err(RendererError::Vulkan(
                 "a scene is already attached (one scene per renderer — \
@@ -666,6 +677,39 @@ impl VulkanContext {
         Ok(ticket)
     }
 
+    /// R10 / G4's F-3: the live-scene SWAP's first half — the old
+    /// scene's resources leave the context (held by the CALLER for
+    /// their retirement; the one-scene budget frees for the
+    /// replacement's build, which reuses
+    /// [`Self::attach_scene_resources`] exactly). The live
+    /// generation clears with it (the frame stamps are the OLD
+    /// generation's references, consumed at its retirement; the
+    /// renderer holds `&mut` through the whole transaction, so no
+    /// frame reads the transient).
+    pub(crate) fn take_live_scene(&mut self) -> Option<corner::CornerResources> {
+        self.live_scene_generation = None;
+        self.corner.take()
+    }
+
+    /// R10 / G4's F-3: the swap's ABORT arm — the failed replacement
+    /// never displaces the live generation (the ledger's
+    /// `abandon_upload` shape): the held-out scene restores as the
+    /// live one, its generation with it.
+    pub(crate) fn restore_live_scene(
+        &mut self,
+        old: corner::CornerResources,
+        generation: crate::SceneGeneration,
+    ) {
+        self.corner = Some(old);
+        self.live_scene_generation = Some(generation);
+    }
+
+    /// R10 / G4's F-3: the swap's COMMIT arm — the new generation
+    /// goes live (the frame stamps begin referencing it).
+    pub(crate) fn note_live_scene_generation(&mut self, generation: crate::SceneGeneration) {
+        self.live_scene_generation = Some(generation);
+    }
+
     /// T03 (strict audit IV, §3.2 step 5): QUARANTINES the staged
     /// scene resources under their ticket — the drain-failure arm of
     /// the attach transaction. The one-scene budget frees (`corner`
@@ -676,7 +720,10 @@ impl VulkanContext {
     /// attach attempt reconciles the ticket
     /// ([`Self::probe_quarantined_scene`]); the teardown's classified
     /// idle releases them if the fence never signals.
-    pub(crate) fn quarantine_staged_scene(&mut self, ticket: Option<super::staging::UploadTicket>) {
+    pub(crate) fn quarantine_staged_scene(
+        &mut self,
+        ticket: Option<super::staging::UploadTicketAggregate>,
+    ) {
         if let Some(resources) = self.corner.take() {
             self.quarantined_scenes
                 .push(QuarantinedScene { resources, ticket });
@@ -698,8 +745,8 @@ impl VulkanContext {
         let Some(quarantined) = self.quarantined_scenes.first() else {
             return QuarantineReconciliation::None;
         };
-        match quarantined.ticket {
-            Some(ticket) => match self.staging_ticket_completed(ticket) {
+        match &quarantined.ticket {
+            Some(tickets) => match tickets.completed(self) {
                 Ok(true) => QuarantineReconciliation::Released,
                 Ok(false) => QuarantineReconciliation::StillInFlight,
                 Err(error) => QuarantineReconciliation::Failed(error),
@@ -1217,17 +1264,22 @@ impl VulkanContext {
         &mut self,
         required_blocks: u32,
         cap: u32,
+        step: crate::resource_growth::ArenaStep,
+        window: &mut super::pipelines::GrowthWindow<'_>,
     ) -> Result<(), RendererError> {
         // The growth dispatch: take the retained state out so the
         // growth path can borrow the context (its device, its
         // counters) beside the &mut state — put back on BOTH arms
         // (the growth path is failure-atomic: it creates the new
         // buffer before the old one dies, so an error leaves the
-        // prior state exactly as it was).
+        // prior state exactly as it was). R10: the GROWTH target is
+        // the pure plan's step (the same quantum the inline
+        // computation produced at the base — the model's
+        // reservation-equals-the-sums oracle); the CREATE arm below
+        // keeps its own documented floor formula.
         if let Some(mut retained) = self.skinned_retained.take() {
-            let target =
-                crate::config::arena_capacity_for(retained.blocks_capacity(), required_blocks, cap);
-            let result = retained.ensure_capacity(self, target);
+            let target = step.target().unwrap_or_else(|| retained.blocks_capacity());
+            let result = retained.ensure_capacity(self, target, window);
             self.skinned_retained = Some(retained);
             return result;
         }

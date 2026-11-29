@@ -137,6 +137,15 @@ pub(crate) struct FrameState {
     /// compatibility stamps' mirror — see
     /// [`crate::population_snapshot::SparseSlotRecords`]).
     pub(crate) sparse_records: crate::population_snapshot::SparseSlotRecords,
+    /// R10 (the F-3 retirement's proof): per frame slot, WHICH scene
+    /// generation that slot's last SUBMITTED frame drew (`None` on a
+    /// scene-less frame, or before any scene attached). A scene
+    /// replacement waits exactly the stamped slots' fences before
+    /// releasing the retiring generation — "retire the old backing
+    /// after its last referencing fence", per slot, no device-wide
+    /// idle. Cleared when a new generation publishes (the stamps are
+    /// the OLD generation's references, consumed at its retirement).
+    pub(crate) scene_stamps: [Option<crate::SceneGeneration>; FRAMES_IN_FLIGHT as usize],
     /// Created with `RESET_COMMAND_BUFFER` (corrective finding D): the
     /// per-slot command buffers are re-recorded every frame, and the
     /// per-slot fence proves a buffer is no longer pending when its
@@ -330,6 +339,7 @@ impl FrameState {
             overlay_slots: std::array::from_fn(|_| OverlaySlot::default()),
             population_stamps: PopulationStamps::default(),
             sparse_records: crate::population_snapshot::SparseSlotRecords::new(),
+            scene_stamps: std::array::from_fn(|_| None),
             command_pool: vk::CommandPool::null(),
             command_buffers: Vec::new(),
             image_available: Vec::new(),
@@ -773,6 +783,12 @@ pub(crate) fn render_frame(
     // Phase 3 — wait_slot_fence (plus this slot's overlay growth,
     // which the design's §1.2 inventory grouped with the wait).
     wait_slot_fence(ctx, frames, frame, slot)?;
+    // R10: the Phase-3 ADOPTION — this slot's fence wait proved its
+    // prior submission complete, so the slot adopts every retiring
+    // arena carve (the versioned growth's per-slot retirement gate;
+    // the ready retirements release here, after their LAST
+    // referencing fence). Infailable by construction.
+    pipes.note_slot_fence_waited(ctx, slot);
 
     // Phase 4 — acquire_with_retry: the out-of-date inline recreation
     // and the retry acquire live inside.
@@ -839,7 +855,26 @@ pub(crate) fn render_frame(
         image_index,
     );
     let (gpu_render_ms, _world_drawn, present_semaphore) = match submitted {
-        Ok(triple) => triple,
+        Ok(triple) => {
+            // R10 (the F-3 retirement's proof): this slot's submission
+            // is committed — stamp WHICH scene generation it drew (the
+            // frame's scene half referencing the attached corner's
+            // mesh/material sets; a scene-less frame stamps None). A
+            // later replacement waits exactly the stamped slots'
+            // fences before releasing the retiring scene — the
+            // last-referencing-fence proof, per slot.
+            // The scene half's flow-level fact: `corner_params` is
+            // `Some` on every scene-backed frame (the submission
+            // adapter's mapping — the conservative over-stamp is
+            // safe: a stamped slot's fence is waited at the
+            // retirement, never skipped).
+            frames.scene_stamps[slot] = if frame.inputs.corner_params.is_some() {
+                ctx.live_scene_generation
+            } else {
+                None
+            };
+            triple
+        }
         Err(error) => {
             return Err(dispose_failed_acquisition(
                 ctx,
