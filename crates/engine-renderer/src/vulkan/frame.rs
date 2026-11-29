@@ -50,7 +50,9 @@ use ash::vk;
 
 use super::RendererError;
 use super::WAIT_TIMEOUT_NS;
-use super::capture::{CaptureState, ShadowReadbackState};
+use super::capture::{
+    CaptureFrameEvent, CaptureHandshake, CaptureState, ShadowReadbackState, capture_publication,
+};
 use super::context::VulkanContext;
 use super::frame_plan::FramePlan;
 use super::frame_prepare::{FramePreparationResult, prepare_after_recreation, prepare_frame};
@@ -60,7 +62,10 @@ use super::swapchain::{SwapchainState, mark_suboptimal};
 use super::uploads::{LayerPriority, upload_layers};
 use super::{FenceTimeoutClass, classify_fence_timeout};
 use super::{corner, post_draw, proxy_draw, scene_record};
-use crate::config::{DemoScenePreference, DynamicClamp, FRAMES_IN_FLIGHT, PresentModePreference};
+use crate::config::{
+    CaptureSurfacePreference, DemoScenePreference, DynamicClamp, FRAMES_IN_FLIGHT,
+    PresentModePreference,
+};
 use crate::overlay::OverlayVertex;
 use crate::proxy_instances::population_write_needed;
 use crate::submission::FrameInputs;
@@ -631,6 +636,16 @@ pub(crate) struct FramePolicy {
     /// ceiling AND the F-03 clamp's boundary (unchanged semantics:
     /// truncation above it stays fail-visible with the counters).
     pub region_capacity: u32,
+    /// R3 (review-audit): the EXPLICIT capture-surface mode — the
+    /// swapchain's `clipped` flag every creation and recreation
+    /// resolves through (`CaptureSurfacePreference::present_clipped`).
+    /// The default `Clipped` keeps today's presentation
+    /// byte-for-byte; `Renderer::set_capture_surface` is the live
+    /// setter (the `RenderConfig` field was ruled out — four
+    /// exhaustive engine-slice construction literals this crate does
+    /// not own), so the preference rides here exactly like the
+    /// present-mode preference it sits beside.
+    pub capture_surface: CaptureSurfacePreference,
 }
 
 /// One validated frame, one level down (P4 D2 §3.4, stage A04): the
@@ -962,8 +977,9 @@ fn acquire_to_submit(
     let present_semaphore = frames.present_semaphore_for(ctx, image_index)?;
 
     // Phase 7 — record: the pass cascade into this slot's command
-    // buffer.
-    record_command_buffer(
+    // buffer. R1: the cascade RETURNS its copy intents — the
+    // publication is deferred past the submission (below).
+    let recorded = record_command_buffer(
         ctx,
         swapchain,
         pipes,
@@ -983,6 +999,17 @@ fn acquire_to_submit(
 
     // Phase 8 — submit.
     submit_command_buffer(ctx, frames, present_semaphore, slot)?;
+
+    // R1 (review-audit) — the publication boundary: the queue
+    // ACCEPTED the command buffer, so the recorded capture copies
+    // are real GPU work this slot's fence will prove — publish the
+    // pending-to-ready transition, buffer identity and slot NOW,
+    // before presenting. Every failure above (the uploads, the
+    // semaphore, the recording, the fence commit, the submission
+    // itself) returned through dispose_failed_acquisition WITHOUT
+    // publishing: the request stays pending for retry, never a
+    // fence-vouched copy that never executed.
+    publish_recorded_captures(frames, recorded, slot);
 
     Ok((gpu_render_ms, world_drawn, present_semaphore))
 }
@@ -2067,6 +2094,26 @@ fn upload_frame_data(
     Ok(world_drawn)
 }
 
+/// R1 (review-audit, lane `ee/review-g1`): the copy intents command
+/// recording returns — WHICH capture families this frame's command
+/// buffer carries copy commands for, so the frame flow can publish
+/// them ONLY after the queue accepts that buffer (the audit's first
+/// change word: "Return the two recorded copy intents from command
+/// recording"). Recording places the commands; it never marks a
+/// destination ready (see [`record_command_buffer`]'s R1 note).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RecordedCaptures {
+    /// The color capture's whole-image copy recorded this frame
+    /// against the prepared destination (publishes post-submit with
+    /// the recording slot; the destination buffer's identity is the
+    /// frame state's own prepared `CaptureState`).
+    pub color: bool,
+    /// The shadow readback's map copy recorded this frame, carrying
+    /// the producing shadow state's buffer identity (the generation
+    /// pin the take compares against a later replacement).
+    pub shadow: Option<vk::Buffer>,
+}
+
 /// Phase 7 — `record` (§4.2(2), the cascade): the pass recording
 /// into this slot's command buffer, in the fixed order the module
 /// manifest documents — shadow depth → wet mirrored-scene (+barrier)
@@ -2081,6 +2128,18 @@ fn upload_frame_data(
 /// draw. `ctx`, `pipes`, and `swapchain` are immutable here: the
 /// cascade records through the states; only the frame state's
 /// readback handshake bits mutate.
+///
+/// R1 (review-audit): the cascade RETURNS its copy intents as
+/// [`RecordedCaptures`] and no longer marks either readback ready —
+/// "recording no longer marks buffers ready itself". The
+/// pending-to-ready transition, buffer identity and slot publish
+/// ONLY after the queue accepts this command buffer (see
+/// [`publish_recorded_captures`], called by [`acquire_to_submit`]
+/// after the submission): ending the buffer, resetting the fence and
+/// submitting all remain fallible after the recording, and the
+/// failure disposition's command-buffer reset plus empty heal
+/// submission would leave a record-time `ready` flag vouching for a
+/// copy that never executed — the stale-bytes defect.
 #[allow(clippy::too_many_arguments)]
 fn record_command_buffer(
     ctx: &VulkanContext,
@@ -2093,9 +2152,13 @@ fn record_command_buffer(
     image_index: u32,
     world_drawn: u32,
     outcome: &mut FrameOutcome,
-) -> Result<(), RendererError> {
+) -> Result<RecordedCaptures, RendererError> {
     let frame_inputs = &frame.inputs;
     let plan = &frame.plan;
+    // R1: the copy intents this cascade records (returned — the
+    // recording itself never flips a handshake; the publication is
+    // acquire_to_submit's post-submit boundary).
+    let mut captures = RecordedCaptures::default();
     // CA-10 fault knob: the RECORD boundary (Phase 7, post-acquire,
     // after the semaphore growth) — a plan armed here fires with
     // nothing recorded and the slot fence still signaled; the
@@ -2569,10 +2632,16 @@ fn record_command_buffer(
             && let (Some(_), Some(shadow_state), Some(_)) = (&ctx.corner, &pipes.shadows, shadowed)
         {
             shadow_state.record_readback(ctx, command, slot);
-            frames.shadow_readback.pending = false;
-            frames.shadow_readback.ready = true;
-            frames.shadow_readback.slot = slot;
-            frames.shadow_readback.buffer = shadow_state.readback_buffer();
+            // R1: the intent returns — the readback's pending→ready
+            // transition, buffer identity and slot publish only after
+            // the queue accepts this command buffer
+            // (publish_recorded_captures); the base flipped all three
+            // HERE, before the fallible end/reset/submit chain, so a
+            // recovered pre-submit failure left `ready` vouching for
+            // a copy the reset discarded (the heal submission's empty
+            // fence signal made the take read stale or never-written
+            // bytes as success).
+            captures.shadow = Some(shadow_state.readback_buffer());
         }
         if frames.timestamps_supported {
             ctx.device.cmd_write_timestamp(
@@ -2688,9 +2757,12 @@ fn record_command_buffer(
                     &[],
                     &[to_present],
                 );
-                frames.capture.pending = false;
-                frames.capture.ready = true;
-                frames.capture.slot = slot;
+                // R1: the intent returns — the publication (the
+                // pending→ready transition and the slot) is the
+                // post-submit boundary's, never the recording's (the
+                // base's `:2691-2693` flips; the same stale-bytes
+                // defect as the shadow family's).
+                captures.color = true;
             } else {
                 // The prepared destination does not match the image
                 // being recorded (the swapchain changed mid-frame —
@@ -2710,7 +2782,60 @@ fn record_command_buffer(
             .end_command_buffer(command)
             .map_err(|error| RendererError::vk(error, "end_command_buffer"))?;
     }
-    Ok(())
+    Ok(captures)
+}
+
+/// R1 (review-audit, lane `ee/review-g1`) — the PUBLICATION
+/// boundary: publish the frame's recorded capture copies, called by
+/// [`acquire_to_submit`] only AFTER `queue_submit` accepted the
+/// command buffer and BEFORE presenting (the audit's rule: "Publish
+/// the pending-to-ready transition, buffer identity and slot only
+/// after the queue accepts that command buffer"). Both families map
+/// their frame-state handshake through the pure
+/// [`capture_publication`][super::capture_publication] table's
+/// accepted-submission row: the request consumes, readiness lands,
+/// the recording slot stamps, and the shadow family's buffer
+/// identity publishes from the recording's returned intent.
+///
+/// Infallible by construction — the queue already accepted the
+/// buffer, so the copies are real GPU work this slot's fence will
+/// prove complete before either take reads. A frame that fails
+/// BEFORE the submission never reaches this function: the recording
+/// left the request pending (the retry arm — the disposition's
+/// command-buffer reset and empty heal submission cannot fake a
+/// fence-proven copy), and a presentation-only failure AFTER the
+/// publication cannot un-run the submission (the readback stays
+/// valid — the pure table's `PresentFailedAfterPublish` row).
+fn publish_recorded_captures(frames: &mut FrameState, recorded: RecordedCaptures, slot: usize) {
+    if let Some(buffer) = recorded.shadow {
+        let published = capture_publication(
+            CaptureHandshake {
+                pending: frames.shadow_readback.pending,
+                ready: frames.shadow_readback.ready,
+                slot: frames.shadow_readback.slot,
+            },
+            CaptureFrameEvent::RecordedAndSubmitted,
+            slot,
+        );
+        frames.shadow_readback.pending = published.pending;
+        frames.shadow_readback.ready = published.ready;
+        frames.shadow_readback.slot = published.slot;
+        frames.shadow_readback.buffer = buffer;
+    }
+    if recorded.color {
+        let published = capture_publication(
+            CaptureHandshake {
+                pending: frames.capture.pending,
+                ready: frames.capture.ready,
+                slot: frames.capture.slot,
+            },
+            CaptureFrameEvent::RecordedAndSubmitted,
+            slot,
+        );
+        frames.capture.pending = published.pending;
+        frames.capture.ready = published.ready;
+        frames.capture.slot = published.slot;
+    }
 }
 
 /// Phase 8 — `submit` (§5.4): queue the recorded buffer — waiting

@@ -13,7 +13,10 @@ use super::context::{VulkanContext, pick_surface_format};
 use super::frame::{FramePolicy, FrameState};
 use super::pipelines::PipelineState;
 use super::resources::find_memory_type;
-use crate::config::{FRAMES_IN_FLIGHT, PresentModePreference, resolve_present_mode};
+use crate::config::{
+    CaptureSurfacePreference, CompositeAlphaChoice, FRAMES_IN_FLIGHT, OutputAlphaObligation,
+    PresentModePreference, resolve_composite_alpha, resolve_present_mode,
+};
 
 /// Swapchain + attachments + framebuffers. Recreated on resize,
 /// out-of-date, and suboptimal-present.
@@ -37,6 +40,13 @@ pub(crate) struct SwapchainState {
     pub extent: vk::Extent2D,
     pub format: vk::Format,
     pub present_mode: vk::PresentModeKHR,
+    /// R3 (review-audit): the NEGOTIATED composite-alpha row — the
+    /// mode every creation requested through
+    /// [`resolve_composite_alpha`] plus the output-alpha obligation
+    /// it imposes (observable; the run summary reports the mode's
+    /// name). The dead-state value is the base's unconditional
+    /// request, overwritten by every successful `build`.
+    pub composite_alpha: CompositeAlphaChoice,
     pub image_count: u32,
     pub depth_format: vk::Format,
     /// Whether the surface's swapchain images support TRANSFER_SRC
@@ -68,6 +78,7 @@ impl SwapchainState {
         ctx: &VulkanContext,
         window_size: (u32, u32),
         preference: PresentModePreference,
+        capture_surface: CaptureSurfacePreference,
         format: vk::Format,
         color_space: vk::ColorSpaceKHR,
         render_pass: vk::RenderPass,
@@ -90,6 +101,10 @@ impl SwapchainState {
             extent: vk::Extent2D::default(),
             format,
             present_mode: vk::PresentModeKHR::FIFO,
+            composite_alpha: CompositeAlphaChoice {
+                mode: vk::CompositeAlphaFlagsKHR::OPAQUE,
+                output_alpha: OutputAlphaObligation::IgnoredByCompositor,
+            },
             image_count: 0,
             depth_format,
             transfer_src_supported: false,
@@ -99,6 +114,7 @@ impl SwapchainState {
             ctx,
             window_size,
             preference,
+            capture_surface,
             format,
             color_space,
             render_pass,
@@ -118,6 +134,7 @@ impl SwapchainState {
         ctx: &VulkanContext,
         window_size: (u32, u32),
         preference: PresentModePreference,
+        capture_surface: CaptureSurfacePreference,
         format: vk::Format,
         color_space: vk::ColorSpaceKHR,
         render_pass: vk::RenderPass,
@@ -160,6 +177,26 @@ impl SwapchainState {
             image_usage |= vk::ImageUsageFlags::TRANSFER_SRC;
         }
 
+        // R3 (review-audit, the surface negotiation): the
+        // composite-alpha mode is NEGOTIATED against the surface's
+        // capabilities table — the first entry of the opaque-window
+        // policy's preference order the table supports (OPAQUE, then
+        // PRE_MULTIPLIED, then POST_MULTIPLIED, then INHERIT). The
+        // base requested OPAQUE unconditionally, which the Vulkan
+        // specification forbids against a table without it (a
+        // supported mode is REQUIRED — strict drivers refuse the
+        // creation). A table supporting no mode at all is an unusable
+        // surface: refuse fail-visibly, never a silent guess.
+        let composite_alpha = resolve_composite_alpha(capabilities.supported_composite_alpha)
+            .ok_or_else(|| {
+                RendererError::Vulkan(format!(
+                    "no supported composite-alpha mode on this surface (supported: {:?}) — \
+                     the surface cannot present",
+                    capabilities.supported_composite_alpha
+                ))
+            })?;
+        self.composite_alpha = composite_alpha;
+
         let create_info = vk::SwapchainCreateInfoKHR::default()
             .surface(surface)
             .min_image_count(image_count)
@@ -170,10 +207,17 @@ impl SwapchainState {
             .image_usage(image_usage)
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(capabilities.current_transform)
-            .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
+            .composite_alpha(composite_alpha.mode)
             .present_mode(self.present_mode)
             .old_swapchain(old_swapchain)
-            .clipped(true);
+            // R3: the clipping flag is the EXPLICIT capture-surface
+            // mode's resolution — `clipped(true)` (today's default,
+            // byte-identical presentation) or the unclipped form the
+            // deterministic full-frame capture mode opts into through
+            // `Renderer::set_capture_surface` (one probe-gated
+            // recreation; the renderer's passes are full-frame, the
+            // unclipped contract's obligation on the application).
+            .clipped(capture_surface.present_clipped());
         self.swapchain = unsafe { ctx.swapchain_ext.create_swapchain(&create_info, None) }
             .map_err(|error| RendererError::vk(error, "create_swapchain"))?;
         let images = unsafe { ctx.swapchain_ext.get_swapchain_images(self.swapchain) }
@@ -610,6 +654,11 @@ pub(super) fn recreate_swapchain(
         ctx,
         window_size,
         policy.present_preference,
+        // R3: every recreation honors the LIVE capture-surface mode
+        // (the frame policy threads the setter's value; the clipped
+        // flag is create-time state, so a mode change lands through
+        // this exact path).
+        policy.capture_surface,
         new_format,
         new_color_space,
         render_pass_for_new,

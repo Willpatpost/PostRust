@@ -433,6 +433,24 @@ pub(crate) fn present_mode_str(mode: vk::PresentModeKHR) -> &'static str {
     }
 }
 
+/// The composite-alpha mode's name for the run summary (the
+/// `present_mode_str` discipline — the negotiated surface facts are
+/// observable as strings).
+pub(crate) fn composite_alpha_str(mode: vk::CompositeAlphaFlagsKHR) -> &'static str {
+    use vk::CompositeAlphaFlagsKHR as Alpha;
+    if mode == Alpha::OPAQUE {
+        "opaque"
+    } else if mode == Alpha::PRE_MULTIPLIED {
+        "pre-multiplied"
+    } else if mode == Alpha::POST_MULTIPLIED {
+        "post-multiplied"
+    } else if mode == Alpha::INHERIT {
+        "inherit"
+    } else {
+        "other"
+    }
+}
+
 /// R3 (review-audit, lane `ee/review-g1`): the output-alpha obligation
 /// the selected composite-alpha mode imposes on the presented image —
 /// the opaque-window policy's alpha half. "The output alpha matches
@@ -487,23 +505,38 @@ pub struct CompositeAlphaChoice {
 /// fail-visibly (the spec requires a supported composite-alpha mode,
 /// so an empty table is an unusable surface, never a silent guess).
 ///
-/// **RED-lane state (held at today's answer, per the campaign's
-/// witness-first discipline):** `swapchain.rs` today requests
-/// `OPAQUE` UNCONDITIONALLY at `:173` — the capabilities table is
-/// never consulted (the audit's defect: "always requests opaque
-/// composite alpha ... The Vulkan specification requires a supported
-/// composite-alpha mode"). This pure function therefore HELDS that
-/// answer: `OPAQUE` regardless of the table. The implementation
-/// commit flips it to the preference order above and wires
-/// `SwapchainState::build` through it.
+/// The base's defect (review-audit R3): `swapchain.rs` requested
+/// `OPAQUE` UNCONDITIONALLY — against a table without OPAQUE that is
+/// an unsupported, spec-violating request strict drivers refuse. The
+/// wiring consults this selection at every swapchain creation
+/// (`SwapchainState::build`).
 pub fn resolve_composite_alpha(
     supported: vk::CompositeAlphaFlagsKHR,
 ) -> Option<CompositeAlphaChoice> {
-    let _ = supported;
-    Some(CompositeAlphaChoice {
-        mode: vk::CompositeAlphaFlagsKHR::OPAQUE,
-        output_alpha: OutputAlphaObligation::IgnoredByCompositor,
-    })
+    use vk::CompositeAlphaFlagsKHR as Alpha;
+    if supported.contains(Alpha::OPAQUE) {
+        Some(CompositeAlphaChoice {
+            mode: Alpha::OPAQUE,
+            output_alpha: OutputAlphaObligation::IgnoredByCompositor,
+        })
+    } else if supported.contains(Alpha::PRE_MULTIPLIED) {
+        Some(CompositeAlphaChoice {
+            mode: Alpha::PRE_MULTIPLIED,
+            output_alpha: OutputAlphaObligation::MustBeOne,
+        })
+    } else if supported.contains(Alpha::POST_MULTIPLIED) {
+        Some(CompositeAlphaChoice {
+            mode: Alpha::POST_MULTIPLIED,
+            output_alpha: OutputAlphaObligation::MustBeOne,
+        })
+    } else if supported.contains(Alpha::INHERIT) {
+        Some(CompositeAlphaChoice {
+            mode: Alpha::INHERIT,
+            output_alpha: OutputAlphaObligation::MustBeOne,
+        })
+    } else {
+        None
+    }
 }
 
 /// R3 — the swapchain's clipping policy for full-frame capture (the

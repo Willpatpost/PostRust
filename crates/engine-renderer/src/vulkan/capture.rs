@@ -537,37 +537,42 @@ pub enum CaptureFrameEvent {
 /// buffer identity and slot ONLY after the queue accepts that command
 /// buffer" — so ONLY [`CaptureFrameEvent::RecordedAndSubmitted`]
 /// publishes; a pre-submit failure PRESERVES the request for retry
-/// (never published, never silently dropped), and a
-/// presentation-only failure leaves a published readback intact.
+/// (never published, never silently dropped — the recording's copy
+/// never executed, so the destination still holds a previous
+/// capture's bytes or bytes no capture ever wrote), and a
+/// presentation-only failure leaves a published readback intact
+/// (the submission's fence signals regardless of what the
+/// presentation engine did with the image).
 ///
-/// **RED-lane state (held at today's answer, per the campaign's
-/// witness-first discipline):** `vulkan/frame.rs` today marks the
-/// handshakes ready INSIDE command recording (`:2572-2575` shadow,
-/// `:2691-2693` color) — before `end_command_buffer`, the slot-fence
-/// reset, and `queue_submit`, all of which remain fallible. This pure
-/// function therefore HOLDS that answer: a RECORDED copy publishes at
-/// record time regardless of the submission outcome — exactly the
-/// dimension the base ignores. The non-recording rows already behave
-/// (a plain or deferred frame never flipped the handshake at the
-/// base); the implementation commit flips the submission dimension
-/// and moves the publication to the frame flow's post-submit
-/// boundary.
+/// The wiring contract: the frame flow's CONTROL FLOW guarantees
+/// only the accepted-submission arm reaches this table with a
+/// recorded intent ([`acquire_to_submit`][super::frame::acquire_to_submit]
+/// publishes after `queue_submit` accepted the buffer, before
+/// presenting); the failure rows exist so the table they govern is
+/// differentially testable and the contract explicit.
 pub fn capture_publication(
     handshake: CaptureHandshake,
     event: CaptureFrameEvent,
     slot: usize,
 ) -> CaptureHandshake {
     match (event, handshake.pending) {
-        // Today's held answer: recording IS publication — the
-        // submission outcome is not consulted.
-        (
-            CaptureFrameEvent::RecordedAndSubmitted | CaptureFrameEvent::RecordedButSubmitFailed,
-            true,
-        ) => CaptureHandshake {
+        // The queue accepted the command buffer that carries the
+        // copy — the copy is real GPU work this slot's fence will
+        // prove complete before the take reads. Publish: the request
+        // consumes, readiness lands, the recording slot stamps.
+        (CaptureFrameEvent::RecordedAndSubmitted, true) => CaptureHandshake {
             pending: false,
             ready: true,
             slot,
         },
+        // Every other outcome preserves the handshake exactly: a
+        // pre-submit failure keeps the request PENDING for retry
+        // (the copy never executed — publishing would report stale
+        // or never-written bytes as success), a frame that recorded
+        // nothing for the family leaves a pending request pending
+        // (the deferred-frame survival) and a published readback
+        // ready (its fence already proves it), and a
+        // presentation-only failure cannot un-run the submission.
         _ => handshake,
     }
 }
