@@ -14,6 +14,11 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
+      # E1 (project review): the gate scripts this workflow executes
+      # (ci-count-gate-selftest.sh, ci-docs-gate.sh) — before this
+      # entry a script-only change matched no path, so the workflow
+      # that is supposed to check it never ran.
+      - "scripts/**"
   pull_request:
     paths:
       - "crates/**"
@@ -23,15 +28,26 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
+      - "scripts/**"
       # The status index is load-bearing evidence (capabilities,
       # counts, pins): the branch protection's required checks
       # demand a green run on every PR, and a docs-only settlement
       # otherwise never triggers one — the R2-audit-era
       # reconciliation PRs (post-protection) were unmergeable
-      # without this. The push filter above stays untouched
+      # without this. E1: the watched file is the LIVING index
+      # (docs/engineering-excellence/README.md) — the old
+      # docs/CURRENT-STATUS.md was swept 2026-11-28 (commit 9012f4a)
+      # and watching a removed path never fires; the maintained
+      # entry documents join it because the docs gate below
+      # validates them, so their PRs need the required check too.
+      # The push filter above deliberately carries no docs paths
       # (post-merge re-runs for docs-only merges stay skipped; the
-      # PR run already validated the tree).
-      - "docs/CURRENT-STATUS.md"
+      # PR run already validated the tree) — it gains only the gate
+      # scripts, which change executable CI behavior.
+      - "docs/engineering-excellence/README.md"
+      - "README.md"
+      - "docs/README.md"
+      - "docs/PLAYER-INPUT.md"
   workflow_dispatch:
 
 jobs:
@@ -78,6 +94,20 @@ jobs:
       - name: CI count-gate self-test (the T01 control-plane fixture)
         shell: bash
         run: bash scripts/ci-count-gate-selftest.sh
+      # E1 (project review, 2026-11-29): the docs gate — every local
+      # Markdown link in the maintained entry documents resolves, and
+      # the README's crate list covers exactly the cargo-metadata
+      # workspace members. Runs before Build (cargo metadata parses
+      # manifests without compiling); deliberately scoped to the four
+      # entry documents so the program's archival evidence records
+      # (audits, registers, decision ledgers referencing the swept
+      # pre-2026-11-28 paths) keep their historical meaning. The
+      # macOS job mirrors CPU gates only — this gate is
+      # OS-independent (text + metadata), so the matrix job's two
+      # runners cover it.
+      - name: Docs gate (E1 entry-document links + README crate inventory)
+        shell: bash
+        run: bash scripts/ci-docs-gate.sh
       - name: Build
         run: cargo build --workspace
       # R16 (the K2-C1 final-review activation-isolation check): the
@@ -1533,11 +1563,34 @@ jobs:
       # lifecycle contract) aborts by SDL's own assertion (run 39510757458,
       # signal 6). The real application is single-threaded per process and
       # unaffected. CI-level correction only — no engine or test changes:
-      # every test still runs, with the three SDL-touching engine-shell
-      # suites executed one test per process (--exact), restoring the
-      # one-thread-per-process invariant SDL requires.
+      # every test still runs, with the SDL-touching engine-shell
+      # integration suites (every suite under tests/ initializes SDL)
+      # executed one test per process (--exact), restoring the
+      # one-thread-per-process invariant SDL requires. The shell's LIBRARY
+      # battery contains no SDL initialization at all (the mixer is driven
+      # through MixerCore directly, the documented test seam; frame
+      # statistics and the input state machine are pure computation), so it
+      # runs under the default harness like the SDL-free workspace crates.
+      # E4 (project review, 2026-11-29): before this change the workspace
+      # command excluded the ENTIRE engine-shell crate — the library
+      # battery (the callback mixer, frame statistics, input dispatch)
+      # never ran on ARM64 — and the per-test loop enumerated three of the
+      # four integration suites by hand, omitting `audio` (the
+      # dummy-device device-path smoke that Linux and Windows run in their
+      # main shards). The suites are now DISCOVERED from cargo metadata so
+      # a new tests/*.rs target can never be silently missed, and the
+      # logs this job tees are accounted below (ignored tests classified,
+      # never mistaken for executed).
       - name: Tests (workspace, SDL-free suites)
-        run: cargo test --workspace --exclude engine-shell --features engine-persist/composite-test-fixture,engine-slice/crash-test-seams
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --exclude engine-shell --features engine-persist/composite-test-fixture,engine-slice/crash-test-seams 2>&1 | tee macos-workspace.log
+      - name: Tests (engine-shell library — SDL-free, default harness)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p engine-shell --lib 2>&1 | tee macos-shell-lib.log
       # (V2X-CP3-B-P1 F3, extended to B-R1a2) The feature-disabled
       # production-path regression on macOS ARM64, identical to the
       # matrix job's step: the B-P1 and B-R1a2 production tests run
@@ -1546,20 +1599,101 @@ jobs:
         run: |
           cargo test -p engine-persist --lib bp1_production_tests
           cargo test -p engine-persist --lib r1a2_production_tests
-      - name: Tests (engine-shell, one test per process)
+      - name: Tests (engine-shell integration — one test per process, metadata-discovered)
         shell: bash
         run: |
-          for suite in input_dispatch lifecycle soak; do
+          set -o pipefail
+          # E4: discovery from cargo metadata — the same --no-deps source
+          # the heavy job's inventory guard reads (python3 is
+          # runner-provided on macos-15 images): every engine-shell
+          # target of kind "test", name-sorted. A new suite joins this
+          # loop with no workflow edit; a removed suite fails the
+          # accounting below instead of silently vanishing.
+          suites=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; meta=json.load(sys.stdin); pkg=next(p for p in meta["packages"] if p["name"]=="engine-shell"); print("\n".join(sorted(t["name"] for t in pkg["targets"] if "test" in t["kind"])))')
+          [ -n "$suites" ] || { echo "metadata discovery found no engine-shell integration targets"; exit 1; }
+          echo "discovered engine-shell integration suites: $(printf '%s ' $suites)"
+          suite_total=0
+          discovered_tests=0
+          executed_tests=0
+          rm -f macos-shell-integration.log
+          for suite in $suites; do
+            suite_total=$((suite_total + 1))
             list=$(cargo test -q -p engine-shell --test "$suite" -- --list --format terse)
+            suite_count=0
             while IFS= read -r line; do
               case "$line" in
                 *": test") name=${line%": test"} ;;
                 *) continue ;;
               esac
+              suite_count=$((suite_count + 1))
               echo "== $suite :: $name"
-              cargo test -q -p engine-shell --test "$suite" -- --exact "$name"
+              cargo test -q -p engine-shell --test "$suite" -- --exact "$name" 2>&1 | tee -a macos-shell-integration.log
+              executed_tests=$((executed_tests + 1))
             done <<< "$list"
+            [ "$suite_count" -gt 0 ] || { echo "UNEXPECTED EMPTY SUITE: $suite listed zero tests"; exit 1; }
+            discovered_tests=$((discovered_tests + suite_count))
+            echo "-- $suite: $suite_count test(s), one process each"
           done
+          [ "$executed_tests" -eq "$discovered_tests" ] || { echo "EXECUTION MISMATCH: executed $executed_tests, discovered $discovered_tests"; exit 1; }
+          echo "engine-shell integration: $executed_tests test(s) across $suite_total metadata-discovered suite(s), one process per test"
+      # E4: the not-executed accounting. This runner has no Vulkan at
+      # all, so the harness-ignored tests — the rig-only real-device
+      # gates, the software-Vulkan (lavapipe) correctness gates, the
+      # pod-only long-run measurements — can never execute here, and a
+      # bare ignored count must never be read as coverage. Every
+      # ignored test this job produced is accounted for by its own
+      # recorded ignore reason, parsed from the teed logs (the harness
+      # prints `... ignored, <reason>` per test; quiet mode prints
+      # `test: <name>, ignore_message: <reason>`). An unaccounted
+      # ignored count is a hard failure (parse drift), never a silent
+      # pass. NO pins here: this is classification, not a count gate —
+      # the pinned-count gates and their centralized expectation
+      # variables stay owned by the matrix/heavy jobs.
+      - name: Account for not-executed tests (rig-only vs software-Vulkan vs pod-only)
+        shell: bash
+        run: |
+          set -o pipefail
+          logs="macos-workspace.log macos-shell-lib.log macos-shell-integration.log"
+          for log in $logs; do
+            [ -f "$log" ] || { echo "missing log $log (the step that tees it did not run?)"; exit 1; }
+          done
+          mac_passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' $logs)
+          mac_ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' $logs)
+          rig=0
+          lavapipe=0
+          podonly=0
+          classified=0
+          for log in $logs; do
+            while IFS= read -r line; do
+              case "$line" in
+                "test: "*", ignore_message: "*)
+                  name=${line#"test: "}; name=${name%%", ignore_message:"*}
+                  reason=${line#*", ignore_message: "} ;;
+                "test "*" ... ignored"*)
+                  name=${line#"test "}; name=${name%%" ..."*}
+                  case "$line" in
+                    *" ... ignored, "*) reason=${line#*" ... ignored, "} ;;
+                    *) reason="no recorded reason" ;;
+                  esac ;;
+                *) continue ;;
+              esac
+              classified=$((classified + 1))
+              case "$reason" in
+                *"the rig"*|*"real Vulkan device"*)
+                  rig=$((rig + 1))
+                  echo "  rig-only (owner device rig, never CI): $name — $reason" ;;
+                *lavapipe*|*"software Vulkan ICD"*|*"Vulkan"*)
+                  lavapipe=$((lavapipe + 1))
+                  echo "  software-Vulkan correctness (this workflow's Linux lavapipe steps): $name — $reason" ;;
+                *)
+                  podonly=$((podonly + 1))
+                  echo "  pod-only / long-running (explicit --ignored run): $name — $reason" ;;
+              esac
+            done < "$log"
+          done
+          echo "macOS ARM64 accounting: $mac_passed passed (executed on this runner); $mac_ignored ignored (NOT executed here):"
+          echo "  rig-only: $rig · software-Vulkan correctness: $lavapipe · pod-only/long-running: $podonly"
+          [ "$classified" -eq "$mac_ignored" ] || { echo "ACCOUNTING MISMATCH: $classified classified ignore lines vs $mac_ignored ignored in the result lines"; exit 1; }
       - name: Fingerprint self-test double run (pinned Stage 0 values)
         shell: bash
         run: |

@@ -29,27 +29,61 @@ work, with Vulkan presentation on top.
 
 ## Status — read this first
 
-[`docs/CURRENT-STATUS.md`](docs/CURRENT-STATUS.md) is the maintained,
-always-current index of what the engine actually is: integrated
-capabilities, verified test coverage, real performance evidence, and
-known limitations. The stage-by-stage workspace narrative (Stages 0–5)
-is retained as history at
-[`docs/ENGINE-WORKSPACE-NARRATIVE.md`](docs/ENGINE-WORKSPACE-NARRATIVE.md);
-the architecture blueprint and the decision ledger live at
-[`docs/TECH-ARCHITECTURE.md`](docs/TECH-ARCHITECTURE.md) and
-[`docs/DECISIONS.md`](docs/DECISIONS.md).
+The maintained, always-current index is the engineering-excellence
+control plane:
+[`docs/engineering-excellence/README.md`](docs/engineering-excellence/README.md)
+— integrated capabilities with landing SHAs, what is in flight, measured
+coverage, and the next-actions queue. The detail records live alongside
+it: [`FINDINGS.md`](docs/engineering-excellence/FINDINGS.md) (the finding
+register), [`DECISIONS.md`](docs/engineering-excellence/DECISIONS.md)
+(the program decision ledger) and
+[`designs/`](docs/engineering-excellence/designs/) (the architecture
+decision records for the simulation, persistence, renderer and
+resource-residency work).
+
+The earlier-era documents — the old status page, the stage narrative,
+the architecture blueprint and the pre-program decision ledger — were
+deliberately removed in the 2026-11-28 docs sweep
+([`docs/README.md`](docs/README.md)). They stay readable at their final
+revision (the recoverable-by-SHA rule), pinned at `ba46501`, the last
+commit before the sweep:
+
+- [`docs/CURRENT-STATUS.md` @ `ba46501`](https://github.com/Willpatpost/PostRust/blob/ba46501147b8b35314a7c74bd9c9f431f68b0ad0/docs/CURRENT-STATUS.md) — the pre-sweep status index
+- [`docs/ENGINE-WORKSPACE-NARRATIVE.md` @ `ba46501`](https://github.com/Willpatpost/PostRust/blob/ba46501147b8b35314a7c74bd9c9f431f68b0ad0/docs/ENGINE-WORKSPACE-NARRATIVE.md) — the stage-by-stage workspace narrative
+- [`docs/TECH-ARCHITECTURE.md` @ `ba46501`](https://github.com/Willpatpost/PostRust/blob/ba46501147b8b35314a7c74bd9c9f431f68b0ad0/docs/TECH-ARCHITECTURE.md) — the architecture blueprint
+- [`docs/DECISIONS.md` @ `ba46501`](https://github.com/Willpatpost/PostRust/blob/ba46501147b8b35314a7c74bd9c9f431f68b0ad0/docs/DECISIONS.md) — the pre-program decision ledger
 
 ## Layout
+
+Six workspace crates:
 
 | Path | Contents |
 |---|---|
 | `crates/engine-core` | The deterministic simulation spine (events, clock, fingerprints, player/combat/collision/adversary modules) |
+| `crates/engine-animation` | The deterministic skeletal pose-evaluation core (pure pose math; `bytemuck` only) |
 | `crates/engine-persist` | The persistence stack (revision store, journal, commit pipeline, recovery) |
 | `crates/engine-renderer` | The Vulkan backend (ash) |
-| `crates/engine-shell` | The SDL3 application shell |
+| `crates/engine-shell` | The SDL3 application shell (windowing, input intents, audio device) |
 | `crates/engine-slice` | The integration/demo driver and test batteries |
-| `docs/` | Architecture, decisions, and acceptance records |
+| `docs/` | The engineering-excellence control plane (status, findings, decisions, designs, audits) |
 | `experiments/` | The pre-engine research harnesses that informed the architecture |
+| `scripts/` | The CI gate scripts (count-gate self-test, docs gate) |
+
+The measured crate graph — workspace members and their direct
+dependencies:
+
+```text
+engine-core            no dependencies (the zero-registry-dep spine)
+├─ engine-animation    bytemuck only (the SkinnedVertex byte boundary)
+├─ engine-persist      core + rusqlite + sha2
+├─ engine-renderer     core + animation + ash, bytemuck, font8x8, sdl3, naga (shader build)
+├─ engine-shell        core + sdl3, sdl3-sys
+└─ engine-slice        all five engine crates (the integration driver)
+```
+
+Every crate is consumable through its public API; the measured
+minimal-consumer builds are recorded in
+[`docs/engineering-excellence/FOOTPRINT.md`](docs/engineering-excellence/FOOTPRINT.md).
 
 Historical records reference the `engine/` prefix from the
 Sektor7-era layout; PostRust was extracted from
@@ -58,14 +92,23 @@ and the workspace now lives at the repository root.
 
 ## Running
 
-```bash
-cargo test --workspace --exclude engine-slice --features engine-persist/composite-test-fixture  # the main shard
-cargo test -p engine-slice --release --features crash-test-seams                              # the heavy battery
-cargo run --release -p engine-slice -- --help                                                 # the demo driver
-```
-
 The pinned toolchain installs automatically via `rust-toolchain.toml`;
 the vendored SDL builds through the normal `cargo build` flow.
+
+The test workspace is sharded exactly as CI runs it:
+
+```bash
+cargo test --workspace --exclude engine-slice --features engine-persist/composite-test-fixture  # the main shard
+cargo test -p engine-slice --features engine-slice/crash-test-seams                            # the heavy battery
+```
+
+Headless entry points need no GPU:
+
+```bash
+cargo run --release -p engine-slice -- --help               # every mode and flag
+cargo run --release -p engine-slice -- --sim --ticks 300    # the deterministic 300-tick smoke (CI-pinned)
+cargo run --release -p engine-slice -- --fingerprint-selftest  # the pinned engine/state fingerprints
+```
 
 [Player controls](docs/PLAYER-INPUT.md) covers rebinding, mouse sensitivity, and encounter HUD scale.
 

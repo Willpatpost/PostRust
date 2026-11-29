@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# ci-docs-gate.sh — the E1 docs gate (project review, 2026-11-29).
+#
+# Two checks on the contributor's first route into the engine:
+#
+#   1. Link check: every LOCAL Markdown link in the maintained entry
+#      documents resolves to a file in the tree (http(s)/mailto and
+#      same-page anchors are out of scope — the acceptance is that a
+#      fresh checkout can follow each active link).
+#   2. Crate inventory: the root README's crate list covers EXACTLY
+#      the cargo-metadata workspace members — no omission (a crate
+#      silently missing from the contributor map) and no phantom (a
+#      removed crate still advertised).
+#
+# Deliberately limited to the maintained ENTRY documents. The
+# program's evidence records (docs/engineering-excellence/audits/,
+# DECISIONS.md, FINDINGS.md, EVIDENCE.md, OVERNIGHT-LOG.md, the
+# registers) legitimately reference historical paths swept on
+# 2026-11-28 (commit 9012f4a; final shapes at ba46501) — their
+# meaning is archival and this gate must never force a rewrite of
+# evidence. A new entry document joins ENTRY_DOCS by an explicit,
+# reviewed edit of this list (mirroring the workspace inventory
+# guard's philosophy: an omission is an inventory review, never a
+# silent pass-through).
+#
+# bash + grep + awk + cargo metadata only (runs locally and as a CI
+# step on every OS; no build required — cargo metadata --no-deps
+# parses manifests without compiling).
+
+set -u
+cd "$(dirname "$0")/.."
+
+failures=0
+note()  { printf '  ok: %s\n' "$1"; }
+failed() { printf '  FAIL: %s\n' "$1"; failures=$((failures + 1)); }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+tab=$(printf '\t')
+
+# The maintained entry documents (see the header comment).
+ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/engineering-excellence/README.md"
+
+echo "entry-document link check:"
+for doc in $ENTRY_DOCS; do
+  if [ ! -f "$doc" ]; then
+    failed "entry document $doc is missing"
+    continue
+  fi
+  dir=$(dirname "$doc")
+  # Every markdown link in the doc, one "lineno<TAB>target" per hit
+  # (written to a file so the reader loop below is NOT a pipeline —
+  # a subshell would lose the failure count).
+  awk '{
+    line = $0
+    while (match(line, /\]\([^)]+\)/)) {
+      tgt = substr(line, RSTART + 2, RLENGTH - 3)
+      print NR "\t" tgt
+      line = substr(line, RSTART + RLENGTH)
+    }
+  }' "$doc" > "$tmp/links.tsv"
+  before=$failures
+  while IFS="$tab" read -r lineno target; do
+    [ -n "${target:-}" ] || continue
+    case "$target" in
+      http://*|https://*|mailto:*) continue ;;   # external, out of scope
+      '#'*) continue ;;                          # same-page anchor
+    esac
+    path=${target%%#*}                           # strip the file fragment
+    [ -n "$path" ] || continue
+    case "$path" in
+      /*) resolved="$path" ;;
+      *)  resolved="$dir/$path" ;;
+    esac
+    [ -e "$resolved" ] || failed "$doc:$lineno -> $target (no such path)"
+  done < "$tmp/links.tsv"
+  if [ "$failures" -eq "$before" ]; then
+    note "$doc: local links resolve"
+  fi
+done
+
+echo "README crate inventory (cargo metadata):"
+members=$(cargo metadata --no-deps --format-version 1 \
+  | grep -oE '"workspace_members":\[[^]]*\]' \
+  | grep -oE '[A-Za-z0-9_-]+#[0-9][0-9.]*' | sed 's/#.*//' | sort -u)
+if [ -z "$members" ]; then
+  failed "cargo metadata produced no workspace members (parse drift?)"
+else
+  member_count=$(printf '%s\n' "$members" | wc -l | tr -d ' ')
+  echo "  workspace members ($member_count): $(printf '%s\n' "$members" | tr '\n' ' ')"
+  before=$failures
+  for member in $members; do
+    if ! grep -q "crates/$member" README.md; then
+      failed "README.md does not mention crates/$member (the contributor map is missing a crate)"
+    fi
+  done
+  for mentioned in $(grep -oE 'crates/[A-Za-z0-9_-]+' README.md | sort -u); do
+    name=${mentioned#crates/}
+    found=0
+    for member in $members; do
+      [ "$member" = "$name" ] && found=1
+    done
+    if [ "$found" != "1" ]; then
+      failed "README.md mentions $mentioned, which is not a workspace member (a phantom crate)"
+    fi
+  done
+  if [ "$failures" -eq "$before" ]; then
+    note "README.md crate list covers exactly the workspace members"
+  fi
+fi
+
+if [ "$failures" -ne 0 ]; then
+  printf 'ci-docs-gate: %d FAILURE(S)\n' "$failures"
+  exit 1
+fi
+printf 'ci-docs-gate: all cases green\n'
