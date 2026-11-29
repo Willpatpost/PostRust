@@ -92,8 +92,10 @@ pub use renderer::{
     ShadowMapReadback, SkyFrame,
 };
 pub use scene_description::{
-    DrawTable, GroundRoles, LitVertex, PASS_FAMILY_MATERIAL_COUNT, SceneDescription, SceneHandle,
-    SceneMesh, TextureExtent, VERTICES_PER_TRIANGLE, triangle_list_boundary,
+    AdmittedPrimitive, AdmittedScene, DrawTable, GroundPlan, GroundRole, GroundRoles,
+    PASS_FAMILY_MATERIAL_COUNT, SceneDescription, SceneGeneration, SceneHandle, SceneLedger,
+    SceneMesh, SceneProgram, TextureAsset, TextureExtent, VERTICES_PER_TRIANGLE,
+    triangle_list_boundary,
 };
 pub use submission::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, SceneBounds, SceneFrame,
