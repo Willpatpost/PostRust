@@ -3865,7 +3865,10 @@ pub(crate) fn io_err(op: &'static str, path: &Path, source: io::Error) -> Journa
 /// Windows directory flush — the tier carries the limitation).
 #[cfg(unix)]
 pub(crate) fn sync_parent_dir(path: &Path) -> io::Result<()> {
-    let parent = path.parent().unwrap_or(Path::new("."));
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     File::open(parent)?.sync_all()
 }
 

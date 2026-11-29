@@ -1649,11 +1649,9 @@ pub fn constrain_camera_pose(
 // no-extrapolation trade (the audit's own observation that ordinary
 // interpolation adds up to a tick of presentation delay; the
 // first-person look channel is exempted by its pending-look
-// choice). At an EXACT tick boundary (accumulator zero — every
-// 60 Hz-render/60 Hz-tick frame, and every headless
-// tick-then-render read) the presented pose is the CURRENT state,
-// so the 1:1 cadence and every tick-then-render caller keep
-// today's zero-lag behavior verbatim.
+// choice). Exact live tick boundaries start at the previous pose,
+// continuing the prior window. Explicit scripted steps present the
+// latest pose and hold it until live advancement executes a tick.
 
 /// Interpolates one angle along the SHORTEST ARC from `from` toward
 /// `to` at fraction `alpha`: the rotation delta is first mapped into
@@ -2067,6 +2065,9 @@ pub struct PlayerDriver {
     /// pose was stepped FROM); never read by the simulation, the
     /// trace, or any fingerprint — presentation only.
     previous_state: PlayerState,
+    /// A scripted step presents its resulting pose immediately. Hold
+    /// that pose until a live tick opens a new interpolation window.
+    hold_scripted_pose: bool,
     config: PlayerConfig,
     world: CollisionWorld,
     dt: f32,
@@ -2119,6 +2120,7 @@ impl PlayerDriver {
             // some pre-construction pose. A reset that rebuilds the
             // driver (the encounter's full-round reset) inherits this.
             previous_state: state,
+            hold_scripted_pose: false,
             config,
             world,
             dt: 1.0 / (rate as f32),
@@ -2281,6 +2283,9 @@ impl PlayerDriver {
             }
         }
         self.accumulator_ns -= executed * self.period_ns;
+        if executed > 0 {
+            self.hold_scripted_pose = false;
+        }
         DriveStep {
             executed_ticks: executed as u32,
             outstanding_ticks: (self.accumulator_ns / self.period_ns) as u64,
@@ -2290,13 +2295,15 @@ impl PlayerDriver {
 
     /// Runs exactly `ticks` fixed ticks with scripted intents — the
     /// headless deterministic path (`intent_at` receives the global
-    /// headless tick index).
+    /// headless tick index). A nonempty run presents the latest
+    /// scripted pose until live advancement executes another tick.
     pub fn run_headless(&mut self, ticks: u64, intent_at: impl Fn(u64) -> MoveIntent) {
         for _ in 0..ticks {
             let intent = intent_at(self.headless_ticks);
             self.headless_ticks += 1;
             self.tick(intent);
         }
+        self.hold_scripted_pose |= ticks > 0;
     }
 
     fn tick(&mut self, intent: MoveIntent) {
@@ -2354,19 +2361,13 @@ impl PlayerDriver {
         (self.accumulator_ns % self.period_ns) as f32 / self.period_ns as f32
     }
 
-    /// E9: the render interpolation alpha — the presentation policy
-    /// over [`Self::interpolation_fraction`]. TWO pin rules: while
-    /// ticks are OUTSTANDING (the bounded catch-up clamp left due
-    /// ticks unexecuted) the alpha is 1.0 — the presentation falls
-    /// back to the current authoritative pose and NEVER extrapolates
-    /// ahead of the simulation; and at an EXACT tick boundary
-    /// (remainder zero) the alpha is likewise 1.0 — the presented
-    /// instant coincides with the just-completed tick, so the pose
-    /// IS the current state (every 60 Hz-render/60 Hz-tick frame and
-    /// every headless tick-then-render read keeps today's zero-lag
-    /// behavior verbatim). Otherwise it is the fractional remainder.
+    /// The fractional remainder for live interpolation, including
+    /// zero at the start of each new tick window. Outstanding ticks
+    /// and explicit scripted steps present the current pose. Leaving
+    /// either hold requires a live tick, so interpolation resumes
+    /// with a new pair of poses.
     pub fn render_alpha(&self) -> f32 {
-        if self.outstanding_ticks() > 0 || self.accumulator_ns.is_multiple_of(self.period_ns) {
+        if self.outstanding_ticks() > 0 || self.hold_scripted_pose {
             1.0
         } else {
             self.interpolation_fraction()
@@ -2393,7 +2394,9 @@ impl PlayerDriver {
     /// takes the plain interpolation (smooth follow, at most one
     /// tick of presentation lag — the accepted camera-follow trade;
     /// pending look is NOT applied ahead of the tick there).
-    /// Non-finite pending-look components are zeroed for the
+    /// An invalid config leaves the first-person orientation at the
+    /// authoritative pose, matching the simulation's refusal to apply
+    /// input. Non-finite pending-look components are zeroed for the
     /// presentation read only — the tick's own sanitation (F5) and
     /// its counters are untouched, and a focus-loss
     /// [`Self::clear_pending_input`] discards the presentation lead
@@ -2403,9 +2406,13 @@ impl PlayerDriver {
         let mut presented =
             interpolate_player_state(&self.previous_state, &self.state, self.render_alpha());
         if presented.camera_mode == CameraMode::FirstPerson {
-            presented.yaw = self.state.yaw + finite_or_zero(self.pending_look.0);
-            presented.pitch = (self.state.pitch + finite_or_zero(self.pending_look.1))
-                .clamp(-self.config.pitch_limit, self.config.pitch_limit);
+            presented.yaw = self.state.yaw;
+            presented.pitch = self.state.pitch;
+            if config_is_valid(&self.config) {
+                presented.yaw += finite_or_zero(self.pending_look.0);
+                presented.pitch = (presented.pitch + finite_or_zero(self.pending_look.1))
+                    .clamp(-self.config.pitch_limit, self.config.pitch_limit);
+            }
         }
         presented
     }
@@ -3610,6 +3617,14 @@ mod tests {
         );
         assert_eq!(driver.state().velocity, [0.0, 0.0, 0.0]);
         assert_eq!(driver.trace().len(), 10, "the frozen state is traced");
+        driver.advance(
+            Duration::from_millis(1),
+            MoveIntent {
+                look: (0.3, 0.3),
+                ..idle()
+            },
+        );
+        assert_eq!(driver.presentation_state(), *driver.state());
     }
 
     fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {

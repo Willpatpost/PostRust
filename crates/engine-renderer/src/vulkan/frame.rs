@@ -517,6 +517,8 @@ pub(crate) struct FrameOutcome {
     /// The drawable was temporarily unavailable (zero-sized surface
     /// capabilities) — nothing was created, destroyed, or presented.
     pub deferred: bool,
+    /// Presentation rejected the submitted frame because the swapchain is out of date.
+    pub present_out_of_date: bool,
     pub gpu_render_ms: Option<f64>,
     /// F-03 Step 1: the frame's region-scene and overlay capacity
     /// decisions (supplied / per-slot capacity / drawn / omitted). Both
@@ -1370,7 +1372,7 @@ fn commit_slot_fence(
 /// that arm submits the MINIMAL `UNDEFINED → PRESENT_SRC_KHR`
 /// transition first (one barrier, no accesses, `TOP_OF_PIPE →
 /// BOTTOM_OF_PIPE`), the submit waiting `image_available[slot]` at
-/// `COLOR_ATTACHMENT_OUTPUT` and signaling the image's present
+/// the barrier's source stage and signaling the image's present
 /// semaphore, then presents waiting THAT semaphore: the release is
 /// layout-legal BY CONSTRUCTION, premise-independent (the rig's
 /// core validation remains the arbiter of the premise itself). An
@@ -1471,7 +1473,7 @@ fn dispose_failed_acquisition(
     // `dstAccessMask = 0` — the WSI-acquire idiom; general queue
     // families in scope since the barrier's stages are
     // `TOP_OF_PIPE → BOTTOM_OF_PIPE`), submitted waiting
-    // `image_available[slot]` at `COLOR_ATTACHMENT_OUTPUT` and
+    // `image_available[slot]` at the barrier's source stage and
     // signaling the image's present semaphore, then the present
     // waits THAT semaphore. The transition submit carries no fence
     // (the slot fence's heal is the separate empty-submit idiom
@@ -1546,6 +1548,9 @@ fn dispose_failed_acquisition(
         };
         let command = frames.command_buffers[slot];
         let image = swapchain.images[image_index as usize];
+        // Wait at the barrier's source stage so the layout transition
+        // executes after the presentation engine has released the image.
+        let acquire_stage = vk::PipelineStageFlags::TOP_OF_PIPE;
         let transition = (|| unsafe {
             ctx.device
                 .begin_command_buffer(
@@ -1563,7 +1568,7 @@ fn dispose_failed_acquisition(
             // bottom-of-pipe).
             ctx.device.cmd_pipeline_barrier(
                 command,
-                vk::PipelineStageFlags::TOP_OF_PIPE,
+                acquire_stage,
                 vk::PipelineStageFlags::BOTTOM_OF_PIPE,
                 vk::DependencyFlags::empty(),
                 &[],
@@ -1587,7 +1592,7 @@ fn dispose_failed_acquisition(
                 .end_command_buffer(command)
                 .map_err(|error| RendererError::vk(error, "release transition end"))?;
             let wait_semaphores = [frames.image_available[slot]];
-            let wait_stages = [vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
+            let wait_stages = [acquire_stage];
             let signal_semaphores = [present_semaphore];
             let commands = [command];
             let submits = [vk::SubmitInfo::default()
@@ -1675,73 +1680,51 @@ fn dispose_failed_acquisition(
             release: Box::new(release_error),
         };
     }
-    if !semaphore_trusted {
-        // The release present was rejected or failed: the acquire
-        // semaphore's signal may still be pending, and a pending
-        // signal poisons the slot's next acquire (signaling an
-        // already-signaled binary semaphore). REPLACE it — the
-        // drain above proved no queued operation refers to it, so
-        // the destroy is legal whatever its signal state, and the
-        // fresh semaphore gives the slot a clean acquire.
-        let stale = frames.image_available[slot];
-        if stale != vk::Semaphore::null() {
-            unsafe {
-                ctx.device.destroy_semaphore(stale, None);
-            }
-        }
-        let fresh = match unsafe {
+    let replacement = if !semaphore_trusted {
+        // A failed direct release may leave an unconsumed acquire signal.
+        Some((
+            &mut frames.image_available[slot],
+            "release (acquire semaphore replacement)",
+        ))
+    } else if replace_present_semaphore {
+        // The first-use transition consumed the acquire signal. A failed
+        // presentation can leave its separate present signal unconsumed.
+        Some((
+            &mut frames.present_semaphores[image_index as usize],
+            "release (present semaphore replacement)",
+        ))
+    } else {
+        None
+    };
+    if let Some((owned, operation)) = replacement {
+        let fresh = unsafe {
             ctx.device
                 .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
-        }
-        .map_err(|error| RendererError::vk(error, "release (acquire semaphore replacement)"))
-        {
-            Ok(fresh) => fresh,
-            Err(release_error) => {
-                return RendererError::FrameSlotUnrecoverable {
-                    source: Box::new(error),
-                    release: Box::new(release_error),
-                };
-            }
         };
-        frames.image_available[slot] = fresh;
-    }
-    if replace_present_semaphore {
-        // T06 §4.4 (the first-use arm's rejected-present shape): the
-        // transition submit consumed the acquire wait, but the
-        // PRESENT semaphore it signaled may hold an unconsumed
-        // signal (the rejected present may not have waited it) — a
-        // future submission signaling it again would signal an
-        // already-signaled binary semaphore. REPLACE it under the
-        // same drain proof (no queued operation refers to it), and
-        // do NOT mark the image ever-presented (the presentation was
-        // rejected — the image's layout is the transition's
-        // PRESENT_SRC, tracked at the successful arms only).
-        if let Some(&stale) = frames.present_semaphores.get(image_index as usize)
-            && stale != vk::Semaphore::null()
-        {
-            unsafe {
-                ctx.device.destroy_semaphore(stale, None);
-            }
-        }
-        let fresh = match unsafe {
-            ctx.device
-                .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
-        }
-        .map_err(|error| RendererError::vk(error, "release (present semaphore replacement)"))
-        {
-            Ok(fresh) => fresh,
-            Err(release_error) => {
-                return RendererError::FrameSlotUnrecoverable {
-                    source: Box::new(error),
-                    release: Box::new(release_error),
-                };
-            }
-        };
-        if (image_index as usize) < frames.present_semaphores.len() {
-            frames.present_semaphores[image_index as usize] = fresh;
+        if let Err(release_error) = replace_idle_semaphore(owned, fresh, |stale| unsafe {
+            ctx.device.destroy_semaphore(stale, None);
+        }) {
+            return RendererError::FrameSlotUnrecoverable {
+                source: Box::new(error),
+                release: Box::new(RendererError::vk(release_error, operation)),
+            };
         }
     }
     error
+}
+
+/// Replaces a semaphore after draining all GPU work that could refer to it.
+/// Allocation failure leaves the old handle owned by frame teardown.
+fn replace_idle_semaphore(
+    owned: &mut vk::Semaphore,
+    fresh: Result<vk::Semaphore, vk::Result>,
+    destroy: impl FnOnce(vk::Semaphore),
+) -> Result<(), vk::Result> {
+    let stale = std::mem::replace(owned, fresh?);
+    if stale != vk::Semaphore::null() {
+        destroy(stale);
+    }
+    Ok(())
 }
 
 /// CA-12 (F12): the admitted-counts-vs-physical-carve check before
@@ -2909,22 +2892,36 @@ fn present_image(
         .wait_semaphores(&present_wait_semaphores)
         .swapchains(&present_swapchains)
         .image_indices(&present_image_indices);
-    match unsafe {
+    let result = unsafe {
         ctx.swapchain_ext
             .queue_present(ctx.graphics_queue, &present_info)
-    } {
+    };
+    record_present_result(
+        result,
+        outcome,
+        &mut frames.needs_recreate,
+        &mut frames.surface_probe_pending,
+    )?;
+    if outcome.presented
+        && let Some(ever) = frames.image_ever_presented.get_mut(image_index as usize)
+    {
+        *ever = true;
+    }
+    Ok(())
+}
+
+fn record_present_result(
+    result: Result<bool, vk::Result>,
+    outcome: &mut FrameOutcome,
+    needs_recreate: &mut bool,
+    surface_probe_pending: &mut bool,
+) -> Result<(), RendererError> {
+    match result {
         Ok(present_suboptimal) => {
             outcome.presented = true;
-            // T06 §4.4: a successful present hands the image to the
-            // presentation engine in `PRESENT_SRC` — the first-use
-            // tracking marks it (a later release-present of this
-            // image is the previously-presented arm).
-            if let Some(ever) = frames.image_ever_presented.get_mut(image_index as usize) {
-                *ever = true;
-            }
             if present_suboptimal || outcome.suboptimal {
                 outcome.suboptimal = true;
-                mark_suboptimal(&mut frames.needs_recreate);
+                mark_suboptimal(needs_recreate);
             }
         }
         Err(vk::Result::ERROR_OUT_OF_DATE_KHR) => {
@@ -2936,8 +2933,9 @@ fn present_image(
             // once the drawable is available again. This frame's
             // submission completed and its fence will signal normally;
             // no synchronization state is touched here.
-            mark_suboptimal(&mut frames.needs_recreate);
-            frames.surface_probe_pending = true;
+            outcome.present_out_of_date = true;
+            mark_suboptimal(needs_recreate);
+            *surface_probe_pending = true;
         }
         Err(error) => return Err(RendererError::vk(error, "queue_present")),
     }
@@ -3005,6 +3003,48 @@ pub(crate) fn present_semaphore_len_for(current_len: usize, required: usize) -> 
 mod policy_tests {
     use super::*;
     use crate::proxy_instances::generation_write_needed;
+
+    #[test]
+    fn out_of_date_present_requests_recreation_after_submission() {
+        let mut outcome = FrameOutcome {
+            proxy_draw_calls: 2,
+            ..Default::default()
+        };
+        let mut needs_recreate = false;
+        let mut surface_probe_pending = false;
+        record_present_result(
+            Err(vk::Result::ERROR_OUT_OF_DATE_KHR),
+            &mut outcome,
+            &mut needs_recreate,
+            &mut surface_probe_pending,
+        )
+        .unwrap();
+        assert!(outcome.present_out_of_date && !outcome.presented && !outcome.deferred);
+        assert!(needs_recreate && surface_probe_pending);
+        assert_eq!(outcome.proxy_draw_calls, 2);
+    }
+
+    #[test]
+    fn semaphore_replacement_retires_only_after_a_successful_allocation() {
+        use ash::vk::Handle;
+
+        let original = vk::Semaphore::from_raw(17);
+        let fresh = vk::Semaphore::from_raw(18);
+        let mut owned = original;
+        let mut retired = Vec::new();
+        let unavailable = vk::Result::ERROR_OUT_OF_DEVICE_MEMORY;
+
+        assert_eq!(
+            replace_idle_semaphore(&mut owned, Err(unavailable), |handle| retired.push(handle)),
+            Err(unavailable)
+        );
+        assert_eq!(owned, original);
+        assert!(retired.is_empty());
+
+        replace_idle_semaphore(&mut owned, Ok(fresh), |handle| retired.push(handle)).unwrap();
+        assert_eq!(owned, fresh);
+        assert_eq!(retired, [original]);
+    }
 
     /// THE A04 ZERO-COST STATEMENT (design §3.4, the type-level
     /// half): the collapsed parameter set is plain stack data —

@@ -22,6 +22,17 @@ A solo developer can land the first two fixes, then alternate editor features wi
 
 ## M1 — Project hub and project contract
 
+The terminal scaffold creates a bound SQLite campaign with a starter crate.
+Each move saves a versioned authored scene revision. Reopen the project in a
+separate process to recover the crate's ID and translation. Run from the
+workspace root.
+
+```sh
+cargo run -p engine-slice -- --app new "./Test Project"
+cargo run -p engine-slice -- --app move "./Test Project" 1 3.5 0 -2
+cargo run -p engine-slice -- --app open "./Test Project"
+```
+
 Grow an app module and an `--app` entry point inside engine-slice. Provide New, Open, Recent Projects, Settings, Guides, and Quit. Store preferences separately from project data. Use a campaign root for project identity and locking. Support one project per editor instance.
 
 Define what is authored, what belongs to a running simulation, and what is a local preference. The existing recovery API returns a `Spine<NpcWorld>`, a `RegionDirector`, and a session crossing. The editor also needs stable object IDs, transforms, asset references, and a versioned representation of edits. Work out how one authored object saves and recovers before committing several UI panels to that format. [Session recovery](../crates/engine-slice/src/crossing.rs#L3333)

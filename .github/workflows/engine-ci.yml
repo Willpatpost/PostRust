@@ -1000,8 +1000,10 @@ jobs:
           # (pure persist-side tests, no cfg gates) — inference, to
           # be confirmed by this candidate's own push-triggered CI
           # run (the 82b94b7 discipline).
-          expected=1935
-          if [ "$(uname -s)" != "Linux" ]; then expected=1882; fi
+          # Out-of-date presentation and semaphore ownership add two
+          # platform-independent renderer unit tests in the existing binary.
+          expected=1937
+          if [ "$(uname -s)" != "Linux" ]; then expected=1884; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -1278,7 +1280,9 @@ jobs:
           # and every other binary unmoved). Windows = the same +13
           # platform-uniform (pure CPU witness) — inference, to be
           # confirmed by the exact-head CI run.
-          expected=369
+          # Out-of-date presentation and semaphore ownership add two
+          # platform-independent tests to the renderer unit-test binary.
+          expected=371
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2945,8 +2949,11 @@ jobs:
           # ignored 68 unchanged — the lavapipe/rig gates stay
           # ignored-counted). The G1-era 850 pin (a1dbd3f's
           # window_presentation merge) is the base this moves from.
-          expected=858
-          if [ "$(uname -s)" != "Linux" ]; then expected=858; fi
+          # Editor scaffold: +1 CLI project lifecycle test and +1
+          # backup source refusal test in existing binaries. Windows
+          # measured 860/68/91. Both tests also run on Linux.
+          expected=860
+          if [ "$(uname -s)" != "Linux" ]; then expected=860; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4

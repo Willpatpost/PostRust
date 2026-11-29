@@ -58,7 +58,9 @@
 //!   `FlushFileBuffers` on a write handle opened with
 //!   `FILE_FLAG_BACKUP_SEMANTICS` — the read-only-handle idiom the
 //!   code once swallowed with `let _` measurably fails
-//!   access-denied on Windows and never synced anything). A failure
+//!   access-denied on Windows and never synced anything). On Unix,
+//!   the backup's parent directory is also synced to persist the
+//!   newly created backup directory entry. A failure
 //!   at any of these boundaries is a typed
 //!   [`BackupError::Durability`] refusal propagated BEFORE durable
 //!   completion is reported — the set is never called complete on an
@@ -125,7 +127,7 @@
 //!   restoration before the set is called usable.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use engine_core::{Decoder, Encoder};
@@ -311,7 +313,8 @@ pub struct BackupReport {
 /// (CA-20) The durability tier a completed backup set carries: every
 /// artifact's bytes flushed before the manifest rename, the rename
 /// atomic, and the destination-directory entry flushed after it
-/// through the named platform method. The `directory_sync` field
+/// through the named platform method. On Unix, publication also
+/// syncs the backup directory's parent. The `directory_sync` field
 /// records WHICH platform arm performed the flush (the
 /// per-platform classification the audit asked for — the method is
 /// load-bearing evidence, not decoration: the read-only-handle
@@ -386,17 +389,19 @@ fn sync_directory(dir: &Path) -> Result<DirectorySyncMethod, std::io::Error> {
 /// (`fs::copy` flushes nothing; a crash after it could lose the
 /// journal's tail while the manifest already binds its hash).
 fn copy_file_synced(source: &Path, destination: &Path) -> Result<(), std::io::Error> {
-    let mut reader = File::open(source)?;
-    let mut writer = File::create(destination)?;
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        writer.write_all(&buffer[..read])?;
-    }
+    let mut writer = File::create_new(destination)?;
+    copy_into_synced(source, &mut writer)
+}
+
+fn copy_into_synced(source: &Path, writer: &mut File) -> Result<(), std::io::Error> {
+    std::io::copy(&mut File::open(source)?, writer)?;
     writer.sync_all()
+}
+
+fn containing_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
 }
 
 /// (CA-20) The classified durability refusal: an artifact-flush or
@@ -844,11 +849,13 @@ pub fn backup_campaign(
             detail: format!("the active-journal pointer does not resolve: {error}"),
         })?;
     let journal_guard = JournalGuard::try_acquire(journal_path)?;
-    fs::create_dir(output_dir).map_err(|e| io_err("create the backup directory", output_dir, e))?;
     // (1) The source must validate — the actual chain validation; a
     // corrupt source is refused before anything is captured.
-    let mut source = SqliteMedium::open(db_path).map_err(BackupError::Medium)?;
-    let summary = source.validate().map_err(BackupError::Medium)?;
+    let summary = SqliteMedium::open_read_only(db_path)
+        .and_then(|mut audit| audit.validate())
+        .map_err(BackupError::Medium)?;
+    let mut source = SqliteMedium::open_existing(db_path).map_err(BackupError::Medium)?;
+    fs::create_dir(output_dir).map_err(|e| io_err("create the backup directory", output_dir, e))?;
     // (2) THE CAPTURE with the head-stability verification (the
     // canonical-write half of the boundary): the head is read before
     // and after the capture, and any movement — a writer outside the
@@ -1363,11 +1370,10 @@ pub fn read_bound_provenance(backup_dir: &Path) -> Result<Option<BoundSetProvena
 ///   that ordinary recovery would then refuse. (Recovering a
 ///   relocated COPY for verification or read/replay is the isolated
 ///   resolver's province — [`SessionCrossing::recover_at_isolated`].)
-/// * Never a quiet overwrite: both destinations must be absent, and
-///   the destination root must be CLEAN of the rotation's control
-///   files (a stale pointer or generations record beside the
-///   destination would shadow or misattribute the restored journal)
-///   — all checked before the first byte is written.
+/// * Both destinations are claimed exclusively. SQLite sidecars and
+///   journal rotation control files must be absent before any backup
+///   bytes are copied. These files can change database recovery or
+///   redirect the journal away from the restored file.
 /// * The copies follow the capture's own (CA-20) discipline: each
 ///   artifact flushes through the write handle that wrote it, and
 ///   each destination directory entry is flushed after — a
@@ -1433,62 +1439,83 @@ pub fn restore_backup(
             ),
         });
     }
-    // The rotation's control files beside the destination root: a
-    // stale pointer would shadow the restored journal (the active
-    // resolution would select a generation that is not there), and a
-    // stale generations record would misattribute ownership. Both
-    // refuse — the destination root must be clean.
-    let beside = |path: &Path, suffix: &str| -> Option<PathBuf> {
-        let mut name = path.file_name()?.to_os_string();
-        name.push(suffix);
-        Some(path.with_file_name(name))
-    };
-    for (sidecar, role) in [
-        (
-            beside(
+    // Let the filesystem arbitrate aliases and concurrent creation.
+    // Claim both outputs before copying either payload.
+    let mut database = File::create_new(db_destination)
+        .map_err(|e| io_err("claim the database destination", db_destination, e))?;
+    let mut journal = match File::create_new(journal_destination) {
+        Ok(file) => file,
+        Err(error) => {
+            drop(database);
+            fs::remove_file(db_destination)
+                .map_err(|e| io_err("release the empty database destination", db_destination, e))?;
+            return Err(io_err(
+                "claim the journal destination",
                 journal_destination,
-                engine_persist::rotation::JOURNAL_ACTIVE_SUFFIX,
-            ),
-            "an active-journal pointer",
-        ),
-        (
-            beside(
-                journal_destination,
-                engine_persist::rotation::JOURNAL_GENERATIONS_SUFFIX,
-            ),
-            "a journal-generations ownership record",
-        ),
-    ] {
-        if let Some(sidecar) = sidecar
-            && sidecar.exists()
-        {
-            return Err(BackupError::Layout {
-                detail: format!(
-                    "{} exists beside the journal destination {} — the destination \
-                     root must be clean before a restore (a stale control file would \
-                     shadow or misattribute the restored journal)",
-                    role,
-                    journal_destination.display()
-                ),
-            });
+                error,
+            ));
         }
+    };
+    let copied = (|| {
+        // Check after both claims so a destination that aliases the other
+        // destination's sidecar is visible to the filesystem probe too.
+        require_clear_restore_sidecars(db_destination, journal_destination)?;
+        copy_into_synced(&backup_dir.join(BACKUP_DB), &mut database).map_err(|e| {
+            classify_durability_failure("restore database copy flush", db_destination, e)
+        })?;
+        copy_into_synced(&backup_dir.join(BACKUP_JOURNAL), &mut journal).map_err(|e| {
+            classify_durability_failure("restore journal copy flush", journal_destination, e)
+        })
+    })();
+    drop((database, journal));
+    if let Err(error) = copied {
+        let journal_cleanup = fs::remove_file(journal_destination);
+        let database_cleanup = fs::remove_file(db_destination);
+        journal_cleanup
+            .map_err(|e| io_err("remove the partial journal", journal_destination, e))?;
+        database_cleanup.map_err(|e| io_err("remove the partial database", db_destination, e))?;
+        return Err(error);
     }
-    // (3) THE COPIES — each artifact flushed through the write
-    // handle that wrote it (the capture's own CA-20 discipline).
-    copy_file_synced(&backup_dir.join(BACKUP_DB), db_destination).map_err(|e| {
-        classify_durability_failure("restore database copy flush", db_destination, e)
-    })?;
-    copy_file_synced(&backup_dir.join(BACKUP_JOURNAL), journal_destination).map_err(|e| {
-        classify_durability_failure("restore journal copy flush", journal_destination, e)
-    })?;
     // (4) The destination directory entries — flushed through the
     // platform's real directory-sync arm, the same classified
     // boundary the manifest rename uses.
     for destination in [db_destination, journal_destination] {
-        if let Some(parent) = destination.parent() {
-            sync_directory(parent).map_err(|e| {
-                classify_durability_failure("restore destination-directory sync", parent, e)
-            })?;
+        let parent = containing_directory(destination);
+        sync_directory(parent).map_err(|e| {
+            classify_durability_failure("restore destination-directory sync", parent, e)
+        })?;
+    }
+    Ok(())
+}
+
+fn require_clear_restore_sidecars(
+    db_destination: &Path,
+    journal_destination: &Path,
+) -> Result<(), BackupError> {
+    for (destination, suffix) in [
+        (db_destination, "-wal"),
+        (db_destination, "-shm"),
+        (db_destination, "-journal"),
+        (
+            journal_destination,
+            engine_persist::rotation::JOURNAL_ACTIVE_SUFFIX,
+        ),
+        (
+            journal_destination,
+            engine_persist::rotation::JOURNAL_GENERATIONS_SUFFIX,
+        ),
+    ] {
+        let mut name = destination.as_os_str().to_os_string();
+        name.push(suffix);
+        let sidecar = PathBuf::from(name);
+        match fs::symlink_metadata(&sidecar) {
+            Ok(_) => {
+                return Err(BackupError::Layout {
+                    detail: format!("restore sidecar {} already exists", sidecar.display()),
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_err("probe the restore sidecar", &sidecar, e)),
         }
     }
     Ok(())
@@ -1518,13 +1545,28 @@ fn write_manifest(
     // failure is the classified [`BackupError::Durability`] refusal —
     // durable completion is never reported on an unproven directory
     // entry.
-    let directory_sync = sync_directory(output_dir).map_err(|e| {
+    sync_manifest_directories(output_dir, sync_directory)
+}
+
+fn sync_manifest_directories(
+    output_dir: &Path,
+    mut sync: impl FnMut(&Path) -> Result<DirectorySyncMethod, std::io::Error>,
+) -> Result<DirectorySyncMethod, BackupError> {
+    let directory_sync = sync(output_dir).map_err(|e| {
         classify_durability_failure(
             "destination-directory sync after the manifest rename",
             output_dir,
             e,
         )
     })?;
+    #[cfg(unix)]
+    {
+        // The manifest directory sync persists the set's contents. Its
+        // own directory entry was created in the parent.
+        let parent = containing_directory(output_dir);
+        sync(parent)
+            .map_err(|e| classify_durability_failure("backup parent-directory sync", parent, e))?;
+    }
     Ok(directory_sync)
 }
 
@@ -1809,16 +1851,9 @@ mod tests {
     /// propagation arm `write_manifest` routes through.
     #[test]
     fn a_failed_directory_sync_classifies_the_renamed_manifest_boundary() {
-        let absent = TestDir::new("ca20-absent-dir").0.join("never-created");
-        let failure = sync_directory(&absent)
-            .map_err(|e| {
-                classify_durability_failure(
-                    "destination-directory sync after the manifest rename",
-                    &absent,
-                    e,
-                )
-            })
-            .unwrap_err();
+        let dir = TestDir::new("ca20-absent-dir");
+        let absent = dir.0.join("never-created");
+        let failure = sync_manifest_directories(&absent, sync_directory).unwrap_err();
         let BackupError::Durability { artifact, .. } = &failure else {
             panic!("the failure must classify as Durability, got {failure:?}")
         };
@@ -1827,5 +1862,28 @@ mod tests {
             &"destination-directory sync after the manifest rename"
         );
         assert!(failure.to_string().contains("never reported"));
+
+        #[cfg(unix)]
+        {
+            let output = dir.output();
+            fs::create_dir(&output).unwrap();
+            let mut attempts = Vec::new();
+            let failure = sync_manifest_directories(&output, |path| {
+                attempts.push(path.to_path_buf());
+                if path == dir.0 {
+                    return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+                }
+                sync_directory(path)
+            })
+            .unwrap_err();
+            assert_eq!(attempts, [output, dir.0.clone()]);
+            assert!(matches!(
+                failure,
+                BackupError::Durability {
+                    artifact: "backup parent-directory sync",
+                    source,
+                } if source.kind() == std::io::ErrorKind::PermissionDenied
+            ));
+        }
     }
 }

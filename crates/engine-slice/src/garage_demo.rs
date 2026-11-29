@@ -189,7 +189,7 @@ pub fn run(
                 }),
             })
             .map_err(|e| e.to_string())?;
-        if frame.deferred {
+        if frame.deferred || frame.present_out_of_date {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }

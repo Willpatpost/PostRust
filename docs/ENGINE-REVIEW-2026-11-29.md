@@ -65,4 +65,23 @@ Reviewed on 2026-11-29 after PR #73 merged. This review found eight issues in pr
 | Two 300-tick simulation runs at cadence 60 | Identical output. Each executed 45,717 events with engine fingerprint `5591d3eb05643e78` and state fingerprint `9d90cb3bbd45b032`. |
 | Save self-test | 1,209 bytes, FNV digest `c6c1b46c7d21843b`. |
 
-The reproduction probes used temporary fixtures. The acceptance tests above are proposed regressions for the corresponding fixes. The Vulkan failure paths still need device verification.
+The reproduction probes used temporary fixtures. The results below cover the fixes developed after the review.
+
+## Fixes and verification
+
+| Finding | Fix and verification |
+|---|---|
+| 1. Restore destinations alias | Restore exclusively creates both files before copying. The backup suite checks case aliases on Windows, equivalent paths, preservation of existing destinations, and cleanup after a failed second claim. |
+| 2. A rejected backup changes the source | The capture validates the existing database read-only before opening it for the checkpoint. The backup suite verifies that a missing database stays absent and an unrelated WAL database retains its bytes. |
+| 3. Backup publication omits the parent sync | Capture flushes the finished SQLite file after closing the connection. Publication syncs the output directory and then its parent on Unix. The Unix regression injects a failure at the parent sync and verifies the typed durability error and call order. |
+| 4. Bare restore filenames fail | Restore and Unix journal recovery resolve empty parent paths to the current directory. The backup suite restores to two bare filenames in a child process and opens the result through ordinary recovery. |
+| 5. Live interpolation reverses movement | Exact live tick boundaries start at the previous pose in the new window. The player suite checks monotonic movement across boundaries and when catch-up debt clears. Scripted steps still present the completed pose immediately. |
+| 6. Invalid pitch bounds panic on presentation | The presentation read applies the simulation configuration guard before using the pitch clamp. The player suite checks presentation immediately after refused simulation steps. |
+| 7. Out-of-date present terminates demos | The renderer reports a retryable post-submit outcome that garage and free-look consume. The CPU test checks the outcome and recreation request. The Vulkan rig test resizes, minimizes, and restores the same renderer, then verifies resumed presentation. |
+| 8. Failed semaphore replacement leaves a destroyed handle | Both recovery branches retain the original handle until allocation succeeds. The ownership regression verifies retention on failure and one retirement on success. The Vulkan rig also exposed a first-use release barrier that could run before acquisition. Its submission now waits at the barrier's source stage. |
+
+The Windows rig recorded one swapchain recreation and zero validation errors through the resize and restore test on the RTX 5070 Ti. Both garage and corner free-look completed a separate 60-frame smoke with zero validation errors. [Backup tests](../crates/engine-slice/tests/pp_b1_backup.rs) · [Player tests](../crates/engine-core/tests/player_interpolation.rs) · [Vulkan lifecycle test](../crates/engine-slice/tests/render_lifecycle_faults.rs)
+
+Ubuntu 24.04 under WSL passed four backup unit tests and all 16 backup integration tests. A syscall trace confirmed that the final database, journal, and temporary manifest were flushed before the manifest rename. The backup directory and its parent were flushed in that order after the rename.
+
+The Windows main shard passed 1,884 tests with two ignored. The integration shard passed 860 tests with 68 ignored. The release renderer shard passed 371 tests. Formatting, workspace Clippy, and the docs and test-count gates passed.
