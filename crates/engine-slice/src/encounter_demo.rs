@@ -2313,7 +2313,7 @@ pub fn run_encounter_demo_with_hud_scale(
         if snapshot.keys_pressed.contains(&Keycode::O) {
             renderer.set_overlay_enabled(!renderer.overlay_enabled());
         }
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
 
         let mapped = map_encounter_input(&snapshot, sprint_held);
         if mapped.toggle_camera {
@@ -2345,11 +2345,17 @@ pub fn run_encounter_demo_with_hud_scale(
         demo.advance_frame(split.sim_advance, mapped.intent, mapped.fire_pressed);
 
         frame.observe(&mut demo, split.sim_advance, |cue| {
-            if !snapshot.minimized {
+            // The cue gate follows the window's PERSISTENT state (E2):
+            // suppressed on the minimize poll AND the empty polls that
+            // follow — the edge alone re-armed dispatch while still
+            // minimized. Observation itself continues (the
+            // presentation events drain with their age policy; only
+            // the audible dispatch is gated).
+            if !snapshot.window_minimized {
                 audio.play(cue);
             }
         });
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }

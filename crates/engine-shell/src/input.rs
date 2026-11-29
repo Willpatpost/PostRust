@@ -63,11 +63,24 @@ pub struct InputSnapshot {
     pub focus_gained: bool,
     /// Focus lost in this snapshot (held keys were cleared).
     pub focus_lost: bool,
-    /// Window minimized in this snapshot (held keys were cleared). Stage 2:
-    /// the render loop suspends presentation while minimized.
+    /// Window minimized in this snapshot (held keys were cleared).
+    /// Per-poll NOTIFICATION edge: it fires on the poll that drained
+    /// a `Minimized` event and is cleared after — an edge-pair alone
+    /// cannot tell a caller whether the window is STILL minimized.
     pub minimized: bool,
-    /// Window restored from minimization in this snapshot.
+    /// Window restored from minimization in this snapshot (the same
+    /// per-poll notification shape as [`Self::minimized`]).
     pub restored: bool,
+    /// The window's CURRENT minimized state — the final window
+    /// event's word in event order, CARRIED ACROSS POLLS (E2,
+    /// project review): one `Minimized` event followed by any number
+    /// of empty polls still reads minimized here, until a `Restored`
+    /// event arrives. This is the presentation decision's reading
+    /// (the demo loops' rendering/camera-time gate); the
+    /// `minimized`/`restored` edges above remain the notification
+    /// surface for callers that need to know a transition happened
+    /// (the input clearing, diagnostics).
+    pub window_minimized: bool,
     /// A quit was requested (window close or SDL quit); sticky once set.
     pub quit_requested: bool,
 }
@@ -90,6 +103,11 @@ pub struct InputState {
     focus_lost: bool,
     minimized: bool,
     restored: bool,
+    /// The window's persistent minimized state (E2, project review):
+    /// NOT cleared at poll — it survives empty polls and holds the
+    /// FINAL window event's word in event order (a minimize followed
+    /// by a restore in one batch ends the batch restored).
+    window_minimized: bool,
     quit_requested: bool,
 }
 
@@ -115,6 +133,7 @@ impl InputState {
             focus_lost: false,
             minimized: false,
             restored: false,
+            window_minimized: false,
             quit_requested: false,
         }
     }
@@ -199,12 +218,25 @@ impl InputState {
             }
             WindowEvent::Minimized => {
                 self.minimized = true;
+                // The persistent state (E2): the window IS minimized
+                // from this event's position in event order until a
+                // restore arrives — carried across empty polls, so a
+                // later poll with no window events still reports the
+                // window the demos must not present for.
+                self.window_minimized = true;
                 // A minimized window receives no input; apply the same
                 // anti-stuck-key discipline as focus loss (Stage 2).
                 self.keys_held.clear();
                 self.look_delta = (0.0, 0.0);
             }
-            WindowEvent::Restored => self.restored = true,
+            WindowEvent::Restored => {
+                self.restored = true;
+                // The persistent state follows event order: a restore
+                // after a minimize in the same batch ends the batch
+                // restored (and a lone restore while already restored
+                // changes nothing).
+                self.window_minimized = false;
+            }
             _ => {}
         }
     }
@@ -244,6 +276,11 @@ impl InputState {
             focus_lost: self.focus_lost,
             minimized: self.minimized,
             restored: self.restored,
+            // The persistent window state (E2): copied, never cleared —
+            // it holds the final window event's word across empty
+            // polls, so the presentation decision reads the window,
+            // not the transition.
+            window_minimized: self.window_minimized,
             quit_requested: self.quit_requested,
         };
         self.look_delta = (0.0, 0.0);
