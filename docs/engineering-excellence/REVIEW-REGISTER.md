@@ -1,0 +1,72 @@
+# Project-review campaign register
+
+Compact per-finding rows per the [implementation plan](PROJECT-REVIEW-IMPLEMENTATION-PLAN.md).
+Audit base `a21f625` (the four `audits/project-review-*` reports); campaign base `62e4f69`
+(docs-only between audit base and campaign base — every audit line reference valid at base).
+First dispatch 2026-11-29: **P1, S1, G2** per the plan.
+
+Statuses: OPEN → RUNNING → LANDED (awaiting review) → VERIFIED-CLOSED, or PARKED.
+Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRust`).
+
+## Baseline (day one, this host)
+
+- Platform: Linux x64 (ODU cloud workspace), Rust 1.99.1 per `rust-toolchain.toml`, `--locked --offline`.
+- Main shard (`cargo test --workspace --exclude engine-slice --features engine-persist/composite-test-fixture`):
+  pins 1709 passed / 2 ignored / 38 result lines (Linux). Local baseline run at `62e4f69`:
+  [BASELINE-PENDING — filled on completion].
+- Heavy shard and persist battery: confirmed by the exact-head CI run on the integration
+  branch (heavy 720 / 66 ignored / 72 result lines; persist exclusion 132 local-only).
+- GPU/validation layers: none on this host (software-Vulkan presence unverified). Device
+  bars (G1/G2 capture/retry) are rig-pending and land as FIXED-AWAITING-RIG per the
+  established pattern.
+
+## Per-finding rows
+
+| Finding | Package | Owner / worktree | Status | Evidence / next unverified check |
+|---|---|---|---|---|
+| PERSIST-01 | P1 | lane-review-p1, `ee/review-p1` | RUNNING | Audit witness reproduced on Windows; lane reproduces source-level fault-injection witness; next: integrated rotation batteries + exact-head CI |
+| PERSIST-02 | P3 | unassigned | OPEN | Audit witness (bound SQLite `Incoherent`); next: failing bound-backup capture |
+| PERSIST-03 | P4 | unassigned | OPEN | Derived residency arithmetic; next: publication workload baseline |
+| PERSIST-04 | P2 | unassigned | OPEN | Audit witness (wrong campaign `resumed = true`); next: archived-seal identity check |
+| PERSIST-05 | P5 | unassigned | OPEN | T13/T14 revert `74328f0` convergence blocker; next: reproduce death-retry vs clean-twin divergence first |
+| PERSIST-06 | P2 | unassigned | OPEN | Source-derived peak; next: streaming migration copy |
+| PERSIST-07 | P2 | unassigned | OPEN | Source-traced interruption window; next: kill/inject before/after seal publication |
+| SIM-01 | S1 | lane-review-s1, `ee/review-s1` | RUNNING | Audit witness (2³² due: zero executed/outstanding); next: accumulator contract tests |
+| SIM-02 | S2 | unassigned | OPEN | Audit witness (65,536-miss panic/reversal); next: wide-type clamp + restore test |
+| SIM-03 | S4 | unassigned | OPEN | Measured ledger growth (91,856 records @ 600 ticks); next: history-consumer census |
+| SIM-04 | S5 | unassigned | OPEN | Source-derived O(N log N); next: canonical-plan baseline |
+| SIM-05 | S2 | unassigned | OPEN | Witness (equal Stage 4 digests, different thresholds); next: versioned config digest |
+| SIM-06 | S2 | unassigned | OPEN | Witness (NaN center save-then-refuse); next: `RegionConfig` boundary validation |
+| SIM-07 | S3 | unassigned | OPEN | Witness (8×1-tick completes, 1×8-tick does not); next: per-tick contact evaluation |
+| SIM-08 | S6 | unassigned | OPEN | Measured 65→2,941 ns (0→1,024 oversized); next: authored distribution census |
+| R1 | G1 | unassigned | OPEN | Source-traced; device test pending; next: validation-enabled device witness |
+| R2 | G5 | unassigned | OPEN | Source-verified constraints; next: color swatches + transfer references |
+| R3 | G1 | unassigned | OPEN | Spec-verified; next: capabilities-table + occlusion test |
+| R4 | G4 | unassigned | OPEN | Source-confirmed; next: admitted-primitives design |
+| R5 | G3 | unassigned | OPEN | Reproduced (empty-draw panic; specular 4-vs-12 both 0.25); next: typed refusals |
+| R6 | G2 | lane-review-g2, `ee/review-g2` | RUNNING | CPU witness executed (missing instance repack on corrected retry); next: sequence test + device bar (rig) |
+| R7 | G7 | unassigned | OPEN | Operation count (3.28 MB hashed/submission @ 4k+4k); next: adapter benchmark |
+| R8 | G6 | unassigned | OPEN | Reproduced (cycle→zero matrix; zero-duration→11/11 nonfinite); next: asset admission |
+| R9 | G3 | unassigned | OPEN | Reproduced (12 nonfinite coefficients); next: light-space bounds validation |
+| R10 | G8 | unassigned | OPEN | Source-traced sync/bound; next: staging-pressure baseline |
+| R11 | G9 | unassigned | OPEN | Source census; next: indexed-geometry + cull comparison |
+| E1 | X1 | unassigned | OPEN | Direct read (dead links, stale crate list); next: README refresh + link gate |
+| E2 | X3 | unassigned | OPEN | Observed (`[true,false,false]` minimize edge); next: persistent minimized state |
+| E3 | X4 | unassigned | OPEN | Source-traced benchmark routing; next: which-series-move harness |
+| E4 | X1 | unassigned | OPEN | Workflow read (macOS omits shell/audio); next: metadata-driven target discovery |
+| E5 | X2 | unassigned | OPEN | Source-traced provenance defect; next: Cargo-env change tracking |
+| E6 | X3 | unassigned | OPEN | Source-traced pool stealing; next: bed-protection test |
+| E7 | S3 | unassigned | OPEN | Native probe (0→6 entries across reset); next: trace policy carry |
+| E8 | G9 | unassigned | OPEN | Source-traced per-frame rebuild; next: static-range cache comparison |
+| E9 | S7 | unassigned | OPEN | Native probe (24 frames→7 positions); next: presentation interpolation design |
+| E10 | X6 | unassigned | OPEN | Cargo-metadata confirmed unconditional deps; next: presentation feature |
+| E11 | X5 | unassigned | OPEN | Observed (`--ticks invalid` → 600 ticks, exit 0); next: typed command enum |
+| E12 | X4 | unassigned | OPEN | Derived byte counts (9.6 KB/tick shifts); next: ring + cached ranks |
+
+## Coordination notes
+
+- `persist_demo.rs` is shared between S1 (clock accounting) and X2 (evidence schema, E5) — S1 makes the minimal SIM-01 correction and flags the file for X2.
+- `sim.rs`/`region.rs` shared between S1/S2 and X4 (statistics) — X4 adjusts only after S1/S2 release.
+- The stale pre-handover `lane-t19-animation` RUNNING row in `AGENTS.md` is an open owner
+  question (integrate the lane's work or retire it under the clean-slate plan); no action
+  taken by the orchestrator without direction.
