@@ -185,9 +185,14 @@ struct ReflectionTargets {
     /// subresource range over the shared image.
     depth_aspect: vk::ImageAspectFlags,
     framebuffers: Vec<vk::Framebuffer>,
-    /// The reflected lit pipeline's per-material × slot sets.
+    /// The reflected lit pipeline's per-material × slot sets —
+    /// sized from the ADMITTED material count (R4: "size
+    /// descriptors from the admitted material count" — the family's
+    /// set count is scene data, not the corner-era compiled six;
+    /// the legacy attach boundary admits exactly three materials
+    /// today, so the allocation is identical to the fixed array's).
     reflected_pool: vk::DescriptorPool,
-    reflected_sets: [vk::DescriptorSet; 6],
+    reflected_sets: Vec<vk::DescriptorSet>,
     /// The ground re-draw's per-slot sets (the reflection view, the
     /// linear sampler, the corner's own frame buffer).
     ground_pool: vk::DescriptorPool,
@@ -949,7 +954,7 @@ impl ReflectionResources {
             max_depth: 1.0,
         };
         let slots = FRAMES_IN_FLIGHT as usize;
-        let (vertices, _) = corner.mesh();
+        let (vertices, draws) = corner.mesh();
         // SAFETY: this slot's reflection framebuffer and mirrored
         // params region (written above, after the fence wait); the
         // corner mesh's building ranges; the sets are this state's
@@ -970,18 +975,36 @@ impl ReflectionResources {
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.lit_reflected);
             ctx.device
                 .cmd_bind_vertex_buffers(cmd, 0, &[vertices], &[0]);
-            // The building ranges only (materials 1 and 2; material
-            // 0 is the ground — the mirror's glass, never drawn).
-            // The descriptor set indexing is MATERIAL * slots + slot:
-            // position 0 in `reflected` → material 1, position 1 → material 2.
-            // This matches the current behavior: sets[1*slots+slot] and sets[2*slots+slot].
+            // The building ranges only (the masses the mirror
+            // reflects — the ground is the mirror's glass, never
+            // drawn). R4: the material comes from the REFERENCED
+            // PRIMITIVE — the draw-table range that owns the
+            // reflected range's geometry (`owning_material` below)
+            // — never the role array's position ALONE. The
+            // admission's reflected-range/primitive agreement
+            // (scene_description.rs) guarantees the resolution is
+            // `1 + position` on every admitted description — the
+            // sets are laid out per MATERIAL (0-based:
+            // material·slots + slot), so the building material N
+            // binds its OWN set (the first version handed the
+            // buildings the ground's asphalt texture — the mirror
+            // rendered dark asphalt walls); this resolution is the
+            // recorder's half of the same contract, so a range the
+            // admission did not check renders with its OWN
+            // material instead of silently sampling another's
+            // albedo (the audit's swapped-pairs defect). An empty
+            // range at a position no non-empty primitive contains
+            // falls back to the position's material (the range
+            // draws zero vertices; no set is observed).
             for (position, range) in reflected.iter().enumerate() {
-                let material = 1 + position as u32;
-                // The sets are laid out per MATERIAL (0-based:
-                // material·slots + slot) — the building material N
-                // binds its OWN set, not (N-1)'s (the first version
-                // handed the buildings the ground's asphalt texture —
-                // the mirror rendered dark asphalt walls).
+                let material = owning_material(draws, range).unwrap_or(1 + position as u32);
+                debug_assert_eq!(
+                    material,
+                    1 + position as u32,
+                    "the admitted reflected range {range:?} disagrees with its \
+                     position's material — the admission's range/primitive \
+                     agreement was bypassed"
+                );
                 let set = targets.reflected_sets[material as usize * slots + slot];
                 ctx.device.cmd_bind_descriptor_sets(
                     cmd,
@@ -1252,7 +1275,7 @@ impl ReflectionTargets {
             depth_aspect: super::depth_aspect(depth_format),
             framebuffers: Vec::new(),
             reflected_pool: vk::DescriptorPool::null(),
-            reflected_sets: [vk::DescriptorSet::null(); 6],
+            reflected_sets: Vec::new(),
             ground_pool: vk::DescriptorPool::null(),
             ground_sets: [vk::DescriptorSet::null(); 2],
         };
@@ -1477,20 +1500,26 @@ impl ReflectionTargets {
         // (binding 0 = the corner's own albedo + repeat sampler,
         // binding 2 = this state's mirrored-params regions, binding
         // 3 = the material tail — the shadow state's set shape).
+        // R4: the family's count is the ADMITTED material count ×
+        // slots — scene data, not the corner-era compiled six (the
+        // legacy attach boundary admits three materials, so the
+        // pool and set counts are identical to the fixed array's).
+        let material_count = corner.materials().len();
+        let set_count = material_count * slots;
         let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
         let dynamic = vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
         let uniform = vk::DescriptorType::UNIFORM_BUFFER;
         let reflected_sizes = [combined, dynamic, uniform].map(|ty| vk::DescriptorPoolSize {
             ty,
-            descriptor_count: 6,
+            descriptor_count: set_count as u32,
         });
         // SAFETY: fresh pool; the sets reference the corner's
         // textures and this state's buffer, which share or outlive
         // this bundle's lifetime.
         let (reflected_pool, reflected_sets) =
-            alloc_sets::<6>(ctx, reflected_layout, &reflected_sizes, 6)?;
+            alloc_sets_sized(ctx, reflected_layout, &reflected_sizes, set_count)?;
         self.reflected_pool = reflected_pool;
-        let material_count = corner.materials().len();
+        self.reflected_sets = reflected_sets;
         for material in 0..material_count {
             let view = corner
                 .albedo_view(material as u32)
@@ -1498,7 +1527,7 @@ impl ReflectionTargets {
             let tail_offset =
                 slots as u64 * u64::from(params_stride) + material as u64 * u64::from(tail_stride);
             for slot in 0..slots {
-                let set = reflected_sets[material * slots + slot];
+                let set = self.reflected_sets[material * slots + slot];
                 let image = [vk::DescriptorImageInfo::default()
                     .image_view(view)
                     .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
@@ -1525,7 +1554,6 @@ impl ReflectionTargets {
                 // SAFETY: fresh set from a live pool; every
                 // referenced object shares or outlives this bundle.
                 unsafe { ctx.device.update_descriptor_sets(&writes, &[]) };
-                self.reflected_sets[material * slots + slot] = set;
             }
         }
         // --- the ground re-draw's per-slot sets: the reflection
@@ -1642,6 +1670,23 @@ impl ReflectionTargets {
     }
 }
 
+/// R4: the material a reflected range's geometry BELONGS to —
+/// resolved through the live draw table (the admitted primitive
+/// whose range contains the reflected range's first vertex), never
+/// the role array's position alone. The draw table is contiguous,
+/// covering, and non-inverted (the admission's whole contract), so
+/// exactly one NON-EMPTY material range contains any in-mesh
+/// vertex; a vertex at an empty range's position belongs to the
+/// next non-empty range. `None` for a vertex outside every
+/// non-empty range (an empty role at the mesh tail) — the caller's
+/// position fallback (the range draws zero vertices). Pure.
+fn owning_material(draws: &[Range<u32>], range: &Range<u32>) -> Option<u32> {
+    draws
+        .iter()
+        .position(|primitive| primitive.start <= range.start && range.start < primitive.end)
+        .map(|material| material as u32)
+}
+
 /// Allocates a pool and `N` sets from a given layout (the post
 /// package's `create_pool_sets` shape, with the same allocation
 /// counters).
@@ -1674,6 +1719,49 @@ fn alloc_sets<const N: usize>(
                 ctx.descriptor_sets
                     .set(ctx.descriptor_sets.get() + N as u64);
                 Ok((pool, std::array::from_fn(|index| sets[index])))
+            }
+            Err(error) => {
+                ctx.device.destroy_descriptor_pool(pool, None);
+                Err(RendererError::vk(error, "reflection descriptor sets"))
+            }
+        }
+    }
+}
+
+/// Allocates a pool and `count` sets from a given layout — the
+/// fixed-`N` form's dynamic-count generalization (R4: the reflected
+/// family's set count is the ADMITTED material count × slots, scene
+/// data). The same allocation counters as [`alloc_sets`].
+fn alloc_sets_sized(
+    ctx: &VulkanContext,
+    layout: vk::DescriptorSetLayout,
+    sizes: &[vk::DescriptorPoolSize],
+    count: usize,
+) -> Result<(vk::DescriptorPool, Vec<vk::DescriptorSet>), RendererError> {
+    // SAFETY: fresh pool; the sets reference the caller's live
+    // layout; on allocation failure the pool is released before the
+    // error escapes.
+    unsafe {
+        let pool = ctx
+            .device
+            .create_descriptor_pool(
+                &vk::DescriptorPoolCreateInfo::default()
+                    .max_sets(count as u32)
+                    .pool_sizes(sizes),
+                None,
+            )
+            .map_err(|error| RendererError::vk(error, "reflection descriptor pool"))?;
+        ctx.descriptor_pools.set(ctx.descriptor_pools.get() + 1);
+        let layouts = vec![layout; count];
+        match ctx.device.allocate_descriptor_sets(
+            &vk::DescriptorSetAllocateInfo::default()
+                .descriptor_pool(pool)
+                .set_layouts(&layouts),
+        ) {
+            Ok(sets) => {
+                ctx.descriptor_sets
+                    .set(ctx.descriptor_sets.get() + count as u64);
+                Ok((pool, sets))
             }
             Err(error) => {
                 ctx.device.destroy_descriptor_pool(pool, None);

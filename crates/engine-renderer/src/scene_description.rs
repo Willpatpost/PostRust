@@ -84,6 +84,7 @@ use std::ops::Range;
 use crate::lit_scene::Material;
 use crate::submission::SceneBounds;
 use crate::vulkan::RendererError;
+use crate::vulkan::textures::{TextureRole, TextureUploadPlan, plan_texture_upload};
 
 pub use crate::lit_mesh::LitVertex;
 
@@ -820,6 +821,46 @@ impl SceneDescription {
                 )));
             }
         }
+        // ---- R4: the reflected-range/primitive AGREEMENT — the
+        // silent material-swap defect, closed. The reflection
+        // recorder picks the descriptor set from the range's ARRAY
+        // POSITION (reflection_draw.rs's set layout: position i ↔
+        // material 1+i), and every check above is MESH-WIDE
+        // (in-mesh, aligned, non-inverted) — so two VALID reflected
+        // ranges swapped passed the whole admission, and the mirror
+        // then textured each mass with the OTHER's material: a
+        // silent visual corruption no refusal caught. The
+        // agreement: each NON-EMPTY reflected range must be a
+        // SUBRANGE of the material the set layout textures it with
+        // (position i ↔ material 1+i's admitted draw range) — the
+        // geometry a range draws belongs to exactly that material.
+        // An EMPTY range keeps its documented no-op legality above
+        // (it reflects nothing, so no set is ever bound for it —
+        // the material choice is moot). Both live scenes (the
+        // corner and the garage) author the agreement shape — each
+        // reflected range IS its material's own draw range — so
+        // every existing capture is unchanged; the recorder gains
+        // the matching half (it resolves the material through the
+        // owning primitive, not the position). ----
+        for (position, range) in ground.reflected.iter().enumerate() {
+            let material = 1 + position;
+            let primitive = draws.ranges()[material].clone();
+            if range.end > range.start
+                && (range.start < primitive.start || range.end > primitive.end)
+            {
+                return Err(RendererError::Vulkan(format!(
+                    "the wet ground's reflected range {position} [{}, {}) is not a \
+                     subrange of material {material}'s draw range [{}, {}) — the \
+                     reflection pass textures reflected position {position} with \
+                     material {material}'s descriptor set (the set layout's \
+                     contract), so a range drawn from another material's geometry \
+                     would sample the WRONG albedo (two valid reflected ranges \
+                     swapped silently textured each with the other's material \
+                     before this check existed)",
+                    range.start, range.end, primitive.start, primitive.end
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -830,6 +871,892 @@ impl SceneDescription {
     /// the design record's migration plan (`scene_contract_design`).
     pub fn albedo_extent(&self) -> TextureExtent {
         TextureExtent::PROC_ALBEDO
+    }
+
+    /// R4: distills the VALIDATED legacy description into the
+    /// generalized [`AdmittedScene`] — the ONE admitted form both
+    /// authoring tiers produce (this bridge and
+    /// [`SceneProgram::admit`]). The legacy boundary checks
+    /// ([`Self::validate`]'s whole contract, the compiled family
+    /// shape and the uniform procedural extent included) run FIRST —
+    /// this bridge's domain is the ATTACH domain. The procedural set
+    /// enters through the D-G5-1 grandfather EXACTLY as the attach
+    /// path applies it (corner.rs's build): every texture at
+    /// [`TextureExtent::PROC_ALBEDO`] with
+    /// [`TextureRole::ProceduralSceneAlbedo`] — linear data, the
+    /// UNORM view, a single level, nearest — so the distilled
+    /// scene's upload plans are byte-identical to the live path's.
+    /// The legacy [`GroundRoles`] become primitive-referencing
+    /// [`GroundRole`]s: the receiver's primitive is resolved from
+    /// its first vertex's owning draw range (the corner authoring's
+    /// ground quad → primitive 0), and each reflected position's
+    /// primitive is the material the set layout textures it with
+    /// (`1 + position` — the agreement check's own mapping, so the
+    /// distilled role carries exactly the reference the recorder
+    /// resolves).
+    pub fn admit(&self) -> Result<AdmittedScene, RendererError> {
+        self.validate()?;
+        let draws = self.mesh.admit_draws(self.materials.len())?;
+        let vertex_count = draws.whole_mesh_vertex_count();
+        let primitives: Vec<AdmittedPrimitive> = draws
+            .ranges()
+            .iter()
+            .enumerate()
+            .map(|(material, range)| AdmittedPrimitive {
+                range: range.clone(),
+                material: material as u32,
+            })
+            .collect();
+        let textures: Vec<TextureAsset> = self
+            .textures
+            .textures
+            .iter()
+            .map(|bytes| TextureAsset {
+                bytes: bytes.clone(),
+                extent: TextureExtent::PROC_ALBEDO,
+                role: TextureRole::ProceduralSceneAlbedo,
+            })
+            .collect();
+        let receiver = GroundRole {
+            primitive: owning_primitive(primitives.as_slice(), self.ground.receiver.start)
+                .map(|index| index as u32)
+                .unwrap_or(0),
+            range: self.ground.receiver.clone(),
+        };
+        let reflected = self
+            .ground
+            .reflected
+            .iter()
+            .enumerate()
+            .map(|(position, range)| GroundRole {
+                primitive: 1 + position as u32,
+                range: range.clone(),
+            })
+            .collect();
+        Ok(AdmittedScene {
+            primitives,
+            vertex_count,
+            materials: self.materials.clone(),
+            textures,
+            bounds: self.bounds,
+            ground: Some(GroundPlan {
+                receiver,
+                receiver_plane_y: self.ground.receiver_plane_y,
+                reflected,
+            }),
+        })
+    }
+}
+
+// ═══════════════════════ the R4 generalized tier ═══════════════════════
+// (the audit's "describe materials and reflection roles as data": the
+// admitted primitive that names mesh + material once, per-asset
+// rectangular textures carrying G5 roles, the OPTIONAL ground plan,
+// the generalized admission that produces it, and the scene
+// GENERATION ledger modeling publication/retirement. The legacy
+// [`SceneDescription`]/[`GroundRoles`] above stay the ATTACH path's
+// compatibility input — [`SceneDescription::admit`] is the bridge
+// that distills them into this tier's one admitted form.)
+
+/// R4: one ADMITTED PRIMITIVE — an immutable mesh range and the
+/// material that range draws, named ONCE. The legacy authoring
+/// path carries the two halves SEPARATELY (the mesh's draw table
+/// in material order, the material table beside it), so every
+/// consumer re-derives the coupling at each read — the reflection
+/// recorder's set pick (`material = 1 + position`) is exactly such
+/// a re-derivation, and it is the coupling the material-swap
+/// defect broke. The admitted form names the pair once; a consumer
+/// that needs "the material this geometry draws" reads it here.
+/// R11's planned extension (optional indices, local bounds) builds
+/// on this type; the scene-level bounds live on
+/// [`AdmittedScene::bounds`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmittedPrimitive {
+    /// The mesh range (a triangle-aligned, contiguous slice of the
+    /// whole-mesh draw — the whole [`SceneMesh::admit_draws`]
+    /// contract, retained).
+    pub range: Range<u32>,
+    /// The material this range draws (an index into
+    /// [`AdmittedScene::materials`], in-bounds by construction —
+    /// `primitives[i].material == i as u32`).
+    pub material: u32,
+}
+
+/// R4: one authored texture ASSET — the bytes, their OWN typed
+/// extent (RECTANGULAR shapes admissible; the legacy path's uniform
+/// [`TextureExtent::PROC_ALBEDO`] is this type's grandfathered
+/// special case), and the G5 [`TextureRole`] that fixes the asset's
+/// semantics, filtering and mip chain through
+/// [`plan_texture_upload`] BEFORE any upload is planned. This is
+/// the color/sampling contract's wiring surface: an authored
+/// world-material albedo enters as [`TextureRole::WorldMaterial`]
+/// and gains the sRGB decode view, the offline chain and the
+/// trilinear sampler; the procedural set keeps its D-G5-1
+/// grandfather (linear data, UNORM, single level, nearest) exactly
+/// as the attach path applies it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextureAsset {
+    /// The tightly packed RGBA8 texels (row-major,
+    /// `extent.width × extent.height × 4` bytes — validated
+    /// against the asset's OWN extent at admission).
+    pub bytes: Vec<u8>,
+    /// The asset's own extent — per-asset dimensions.
+    pub extent: TextureExtent,
+    /// The G5 role (the upload plan's source).
+    pub role: TextureRole,
+}
+
+/// R4: one wet-ground role as DATA — the mesh subrange the role
+/// re-draws plus the PRIMITIVE it references (the role's material
+/// is the referenced primitive's material, read through the
+/// admitted table — never a position in a role array). The legacy
+/// [`GroundRoles`] shape (a fixed two-entry array whose position
+/// implied the material) is the compatibility input
+/// [`SceneDescription::admit`] distills from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroundRole {
+    /// The referenced primitive (an index into
+    /// [`AdmittedScene::primitives`], validated in-bounds at
+    /// admission).
+    pub primitive: u32,
+    /// The role's mesh subrange — validated a SUBRANGE of the
+    /// referenced primitive's range when non-empty (the
+    /// material-swap refusal's generalized form); an empty role
+    /// re-draws nothing and keeps the no-op legality.
+    pub range: Range<u32>,
+}
+
+/// R4: the wet-ground PLAN — the generalized [`GroundRoles`]: the
+/// receiver is the ground quad the wet re-draw re-rasterizes (the
+/// mirrored scene sampled at the same screen position), the plane
+/// is the height the wet camera mirrors across, and the reflected
+/// roles are the masses the mirror draws toward the receiver —
+/// each referencing its primitive.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroundPlan {
+    /// The receiver role (NON-EMPTY — validated; a subrange of its
+    /// referenced primitive, the ground material's geometry in the
+    /// corner authoring).
+    pub receiver: GroundRole,
+    /// The receiver's world-plane height (FINITE — validated; the
+    /// mirrored camera's `2 · plane_y − eye` arithmetic consumes
+    /// it).
+    pub receiver_plane_y: f32,
+    /// The reflected roles — ANY count (the strict-subset
+    /// reflection the audit's five-material witness exercises; may
+    /// be empty wholesale: a mirror that reflects nothing).
+    pub reflected: Vec<GroundRole>,
+}
+
+/// R4: the GENERALIZED scene authoring input — the data-driven
+/// successor to [`SceneDescription`] at the ADMISSION level. The
+/// differences from the legacy shape, each the audit's own word:
+/// the material table carries ANY count ≥ 1 (the descriptor
+/// families size from the ADMITTED count — the legacy attach path
+/// keeps its compiled three-material boundary as the documented S6
+/// refusal until the shadowed/skinned set families are rebuilt
+/// against dynamic counts, the flagged follow-up this tier is the
+/// data contract for); the textures are PER-ASSET rectangular
+/// extents with G5 roles; and the ground plan is OPTIONAL (`None`
+/// is a DRY scene — no wet roles manufactured).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneProgram {
+    /// The static lit mesh (the same [`SceneMesh`] contract).
+    pub mesh: SceneMesh,
+    /// The material table, index-stable, ANY count ≥ 1.
+    pub materials: Vec<Material>,
+    /// The texture assets, per-asset extent + role.
+    pub textures: Vec<TextureAsset>,
+    /// The scene's world AABB (the shadow cascade's projection
+    /// domain — FINITE and ordered, the legacy path's own checks).
+    pub bounds: SceneBounds,
+    /// The wet-ground plan — `None` for a DRY scene.
+    pub ground: Option<GroundPlan>,
+}
+
+/// R4: the ADMITTED SCENE — the immutable, validated form the
+/// generalized consumers read: the per-material primitives (mesh +
+/// material named once), the material table, the per-asset
+/// textures, the world bounds, and the OPTIONAL wet-ground plan.
+/// Produced ONLY by admission ([`SceneProgram::admit`], the
+/// generalized path, or [`SceneDescription::admit`], the legacy
+/// bridge) — every structural contract is checked at that boundary
+/// and nothing downstream re-derives it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdmittedScene {
+    /// One primitive per material, in material order (the admitted
+    /// draw table).
+    pub primitives: Vec<AdmittedPrimitive>,
+    /// The whole-mesh vertex count (the depth pass's whole-mesh
+    /// draw — the typed admission fact).
+    pub vertex_count: u32,
+    /// The material table (validated content: positive-power-of-two
+    /// shininess, finite specular, in-set texture indices).
+    pub materials: Vec<Material>,
+    /// The texture assets (validated: bytes match their OWN
+    /// extents).
+    pub textures: Vec<TextureAsset>,
+    /// The scene's world AABB.
+    pub bounds: SceneBounds,
+    /// The wet-ground plan — `None` on a dry scene (no wet roles
+    /// manufactured).
+    pub ground: Option<GroundPlan>,
+}
+
+/// R4: the primitive whose range CONTAINS a vertex — the owning
+/// primitive a role's material resolves through (the recorder's
+/// `owning_material` mirrors this resolution over the live draw
+/// table). The first non-empty range with `start ≤ vertex < end`
+/// wins (the table is contiguous and covering, so exactly one
+/// non-empty primitive contains any in-mesh vertex; a vertex at an
+/// empty range's position belongs to the next non-empty range).
+/// Pure.
+fn owning_primitive(primitives: &[AdmittedPrimitive], vertex: u32) -> Option<usize> {
+    primitives
+        .iter()
+        .position(|primitive| primitive.range.start <= vertex && vertex < primitive.range.end)
+}
+
+impl AdmittedScene {
+    /// The admitted material count — the descriptor families'
+    /// sizing source (R4: "size descriptors from the admitted
+    /// material count"; the reflection set family reads exactly
+    /// this).
+    pub fn material_count(&self) -> usize {
+        self.materials.len()
+    }
+
+    /// The upload plans for the admitted assets, in asset order —
+    /// G5's [`plan_texture_upload`] applied per asset through its
+    /// OWN role and extent (the wiring surface: the procedural
+    /// grandfather keeps the attach path's exact plan — linear
+    /// data, UNORM, one level, nearest; an authored world material
+    /// gains the sRGB decode view, the offline chain and the
+    /// trilinear sampler).
+    pub fn texture_upload_plans(&self) -> Vec<TextureUploadPlan> {
+        self.textures
+            .iter()
+            .map(|asset| plan_texture_upload(asset.role, (asset.extent.width, asset.extent.height)))
+            .collect()
+    }
+
+    /// R4 + D-G5-4: the generation's RESIDENT device-memory
+    /// estimate — the census surface for the replacement peak (the
+    /// audit's "measure peak memory during replacement"; RSS is
+    /// owner-rig, the documented estimate is the CPU-verifiable
+    /// form): every texture asset's storage — the base level plus
+    /// the OFFLINE CHAIN's floor-rule levels when the role plans
+    /// one, the exact byte sum `mip_chain_storage_bytes` reports
+    /// for a generated chain — plus the mesh's vertex bytes plus
+    /// the per-material uniform tails ([f32; 4] each). A
+    /// replacement's PEAK is this value summed over the ledger's
+    /// [`SceneLedger::peak_resident_generations`] — during a swap
+    /// the retiring and the publishing generation are both
+    /// resident.
+    pub fn resident_device_bytes(&self) -> u64 {
+        let mut bytes = 0_u64;
+        for (asset, plan) in self.textures.iter().zip(self.texture_upload_plans()) {
+            bytes += planned_chain_storage_bytes(asset.extent, plan.mip_levels);
+        }
+        bytes += u64::from(self.vertex_count) * size_of::<LitVertex>() as u64;
+        bytes += self.materials.len() as u64 * size_of::<[f32; 4]>() as u64;
+        bytes
+    }
+}
+
+/// R4 + D-G5-4: the storage a planned mip chain occupies — the
+/// floor-rule level extents (`max(1, base >> k)`, Vulkan's own
+/// arithmetic — the same rule `generate_mip_chain` applies against
+/// the BASE extent), summed with the extent's bytes per texel.
+/// EXACT, not an approximation: it equals
+/// `mip_chain_storage_bytes(&generate_mip_chain(..))` for the same
+/// extent and plan depth (the in-file battery pins this on
+/// rectangular shapes) — the estimate needs no generated chain.
+/// Pure.
+fn planned_chain_storage_bytes(extent: TextureExtent, mip_levels: u32) -> u64 {
+    let mut bytes = 0_u64;
+    for level in 0..mip_levels {
+        let width = (extent.width >> level).max(1);
+        let height = (extent.height >> level).max(1);
+        bytes += u64::from(width) * u64::from(height) * u64::from(extent.bytes_per_texel);
+    }
+    bytes
+}
+
+impl SceneProgram {
+    /// R4: admits the program WHOLE, device-free — the generalized
+    /// admission ([`SceneDescription::validate`]'s contracts minus
+    /// the compiled-family boundary, plus the per-asset and
+    /// primitive-reference contracts). A refusal builds nothing
+    /// (the capture-refusal discipline, attach-time form). The
+    /// checks, in order: the material table non-empty (ANY count ≥
+    /// 1 — the families size from the admitted count); the mesh's
+    /// draw table through the SAME typed admission
+    /// ([`SceneMesh::admit_draws`]); the mesh's floats finite (the
+    /// R5 domain); the material table's CONTENT (the R5 checks) and
+    /// every texture index inside the ASSET set; every asset's
+    /// bytes at its OWN typed extent (rectangular shapes
+    /// admissible); the bounds FINITE and ordered (the R02 domain);
+    /// and the ground plan — `None` passes untouched (the DRY
+    /// scene), `Some` checks the receiver (non-empty, in-mesh,
+    /// triangle-aligned, a subrange of its referenced primitive),
+    /// the mirror plane (finite), and every reflected role (the
+    /// primitive reference in-bounds, the range non-inverted,
+    /// in-mesh, triangle-aligned, and — when non-empty — a SUBRANGE
+    /// of its referenced primitive's range: the material-swap
+    /// refusal's generalized form, by construction rather than by
+    /// position).
+    pub fn admit(&self) -> Result<AdmittedScene, RendererError> {
+        let SceneProgram {
+            mesh,
+            materials,
+            textures,
+            bounds,
+            ground,
+        } = self;
+        // ---- the material table's shape: ANY count ≥ 1 (the
+        // descriptor families size from the admitted count — the
+        // legacy attach boundary is NOT re-imposed here; the
+        // attach path keeps its own documented refusal) ----
+        if materials.is_empty() {
+            return Err(RendererError::Vulkan(
+                "the scene material table is empty".into(),
+            ));
+        }
+        // ---- the mesh's draw table + the R5 finite-vertex domain:
+        // the SAME typed admission and checks the legacy path runs
+        // (shared verbatim — one contract, two authoring inputs) --
+        if mesh.vertices.is_empty() {
+            return Err(RendererError::Vulkan("the scene mesh is empty".into()));
+        }
+        let draws = mesh.admit_draws(materials.len())?;
+        let vertex_count = draws.whole_mesh_vertex_count();
+        for (index, vertex) in mesh.vertices.iter().enumerate() {
+            let finite = vertex
+                .pos
+                .iter()
+                .chain(vertex.normal.iter())
+                .chain(vertex.uv.iter())
+                .all(|value| value.is_finite());
+            if !finite {
+                return Err(RendererError::Vulkan(format!(
+                    "scene mesh vertex {index} carries a nonfinite component \
+                     (position {:?}, normal {:?}, uv {:?} — malformed geometry \
+                     reaches the shaders silently)",
+                    vertex.pos, vertex.normal, vertex.uv
+                )));
+            }
+        }
+        // ---- the material table's content (R5) and the per-asset
+        // extents: every texture index inside the ASSET set, every
+        // shininess a positive power of two, every specular color
+        // finite, and every asset's bytes at its OWN typed extent
+        // (the per-asset dimensions — rectangular shapes included)
+        // ----
+        for (index, material) in materials.iter().enumerate() {
+            if material.texture as usize >= textures.len() {
+                return Err(RendererError::Vulkan(format!(
+                    "scene material {index}'s albedo texture index {} falls \
+                     outside the attached set ({} assets)",
+                    material.texture,
+                    textures.len()
+                )));
+            }
+            if !material.shininess.is_power_of_two() {
+                return Err(RendererError::Vulkan(format!(
+                    "scene material {index}'s shininess {} is not a positive \
+                     power of two (the specular shader's repeated-squaring \
+                     exponent is exact only for powers of two; author 8 or \
+                     16 — not 12 or 0)",
+                    material.shininess
+                )));
+            }
+            if !material.specular.iter().all(|value| value.is_finite()) {
+                return Err(RendererError::Vulkan(format!(
+                    "scene material {index}'s specular color {:?} is not \
+                     finite (nonfinite coefficients reach the lit shader's \
+                     arithmetic silently)",
+                    material.specular
+                )));
+            }
+        }
+        for (index, asset) in textures.iter().enumerate() {
+            if !asset.extent.matches(&asset.bytes) {
+                return Err(RendererError::Vulkan(format!(
+                    "scene texture asset {index} is {} bytes; its own typed \
+                     extent is {}×{}×{} B/texel ({} bytes) — per-asset \
+                     dimensions, rectangular shapes included",
+                    asset.bytes.len(),
+                    asset.extent.width,
+                    asset.extent.height,
+                    asset.extent.bytes_per_texel,
+                    asset.extent.byte_len()
+                )));
+            }
+        }
+        // ---- the bounds: FINITE and ordered per axis (the R02
+        // domain, shared with the legacy path) ----
+        for axis in 0..3 {
+            if !matches!(
+                bounds.min[axis].partial_cmp(&bounds.max[axis]),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            ) || !bounds.min[axis].is_finite()
+                || !bounds.max[axis].is_finite()
+            {
+                return Err(RendererError::Vulkan(format!(
+                    "the scene bounds are degenerate or nonfinite on axis \
+                     {axis} (min {} vs max {} — the shadow cascade's \
+                     projection math consumes the AABB and degenerates on \
+                     nonfinite input)",
+                    bounds.min[axis], bounds.max[axis]
+                )));
+            }
+        }
+        // ---- the primitives: the admitted draw table with the
+        // material named once per range ----
+        let primitives: Vec<AdmittedPrimitive> = draws
+            .ranges()
+            .iter()
+            .enumerate()
+            .map(|(material, range)| AdmittedPrimitive {
+                range: range.clone(),
+                material: material as u32,
+            })
+            .collect();
+        // ---- the ground plan: OPTIONAL. `None` is the DRY scene —
+        // no wet roles manufactured (the audit's word: "make ground
+        // roles optional"); `Some` admits the plan's roles against
+        // their REFERENCED primitives. ----
+        let ground = match ground {
+            None => None,
+            Some(plan) => {
+                if !plan.receiver_plane_y.is_finite() {
+                    return Err(RendererError::Vulkan(format!(
+                        "the wet ground's mirror-plane height {} is not finite \
+                         (the reflection camera mirrors across it)",
+                        plan.receiver_plane_y
+                    )));
+                }
+                admit_ground_role(&plan.receiver, &primitives, vertex_count, "receiver", true)?;
+                for (index, role) in plan.reflected.iter().enumerate() {
+                    admit_ground_role(
+                        role,
+                        &primitives,
+                        vertex_count,
+                        &format!("reflected role {index}"),
+                        false,
+                    )?;
+                }
+                Some(plan.clone())
+            }
+        };
+        Ok(AdmittedScene {
+            primitives,
+            vertex_count,
+            materials: materials.clone(),
+            textures: textures.clone(),
+            bounds: *bounds,
+            ground,
+        })
+    }
+}
+
+/// R4: admits ONE ground role against the primitive table — the
+/// generalized tier's per-role contract (the legacy path's
+/// mesh-wide checks + the primitive REFERENCE): the referenced
+/// primitive exists; the range is non-inverted, inside the mesh,
+/// and TRIANGLE-ALIGNED at both boundaries (the CA-15 uniform role
+/// policy); non-empty when the role requires content (the
+/// receiver); and — the material-swap refusal's generalized form —
+/// a NON-EMPTY range must be a SUBRANGE of its referenced
+/// primitive's range, so the role's re-draw samples exactly the
+/// material the referenced geometry draws. An empty range keeps
+/// the no-op legality (it re-draws nothing; the primitive
+/// reference still must resolve).
+fn admit_ground_role(
+    role: &GroundRole,
+    primitives: &[AdmittedPrimitive],
+    vertex_count: u32,
+    what: &str,
+    require_non_empty: bool,
+) -> Result<(), RendererError> {
+    let Some(primitive) = primitives.get(role.primitive as usize) else {
+        return Err(RendererError::Vulkan(format!(
+            "the wet ground's {what} references primitive {} but the admitted \
+             table carries {} primitives",
+            role.primitive,
+            primitives.len()
+        )));
+    };
+    if role.range.start > role.range.end {
+        return Err(RendererError::Vulkan(format!(
+            "the wet ground's {what} range [{}, {}) is inverted",
+            role.range.start, role.range.end
+        )));
+    }
+    if role.range.end > vertex_count {
+        return Err(RendererError::Vulkan(format!(
+            "the wet ground's {what} range [{}, {}) falls outside the mesh \
+             ({vertex_count} vertices)",
+            role.range.start, role.range.end
+        )));
+    }
+    if require_non_empty && role.range.start >= role.range.end {
+        return Err(RendererError::Vulkan(format!(
+            "the wet ground's {what} range [{}, {}) is empty",
+            role.range.start, role.range.end
+        )));
+    }
+    if !triangle_list_boundary(role.range.start) {
+        return Err(RendererError::Vulkan(format!(
+            "the wet ground's {what} range starts at vertex {} — inside a \
+             triangle (triangle-list boundaries are multiples of {}; the \
+             wet re-draw would rasterize primitives the lit pass never drew)",
+            role.range.start, VERTICES_PER_TRIANGLE
+        )));
+    }
+    if !triangle_list_boundary(role.range.end - role.range.start) {
+        return Err(RendererError::Vulkan(format!(
+            "the wet ground's {what} range [{}, {}) is {} vertices long — not \
+             a multiple of {} (the wet re-draw would assemble an incomplete \
+             trailing triangle)",
+            role.range.start,
+            role.range.end,
+            role.range.end - role.range.start,
+            VERTICES_PER_TRIANGLE
+        )));
+    }
+    if role.range.end > role.range.start
+        && (role.range.start < primitive.range.start || role.range.end > primitive.range.end)
+    {
+        return Err(RendererError::Vulkan(format!(
+            "the wet ground's {what} range [{}, {}) is not a subrange of its \
+             referenced primitive {}'s draw range [{}, {}) — the role's \
+             re-draw samples exactly the material the referenced geometry \
+             draws, so a range drawn from another primitive's geometry would \
+             sample the WRONG albedo (the material-swap defect, refused at \
+             the reference)",
+            role.range.start,
+            role.range.end,
+            role.primitive,
+            primitive.range.start,
+            primitive.range.end
+        )));
+    }
+    Ok(())
+}
+
+// ═══════════════ the R4 scene GENERATION ledger ═══════════════
+
+/// R4: the identity of one scene GENERATION — the monotonic tag a
+/// published scene carries (the population/carve dirty-generation
+/// protocol's scene-level counterpart; pending captures reference
+/// it, and a replacement's retirement is keyed on it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SceneGeneration(u64);
+
+impl SceneGeneration {
+    /// The first generation a fresh [`SceneLedger`] mints.
+    pub const FIRST: Self = Self(1);
+
+    /// The next generation in the monotonic sequence (failures burn
+    /// numbers — a retried replacement mints fresh, never reuses).
+    pub fn next(self) -> Self {
+        Self(self.0 + 1)
+    }
+
+    /// The raw sequence number (diagnostics and the battery's
+    /// burn-proof).
+    pub fn sequence(self) -> u64 {
+        self.0
+    }
+}
+
+/// R4: one ledger entry's lifecycle phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenerationPhase {
+    /// UPLOADING: the generation's uploads and bindings are
+    /// building — NOT published (the pre-publication quarantine
+    /// shape: a failure here never touches the live generation).
+    Uploading,
+    /// LIVE: the renderer's one published scene (at most one at a
+    /// time).
+    Live,
+    /// RETIRING: replaced by a newer LIVE generation; its resources
+    /// are RETAINED until its last submission fence signaled AND
+    /// every pending capture referencing it completed.
+    Retiring,
+}
+
+/// One generation's ledger entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LedgerEntry {
+    generation: SceneGeneration,
+    phase: GenerationPhase,
+    /// Whether the generation's LAST submission fence has signaled
+    /// (the fence-owning caller's report — the frame slots' fences;
+    /// a Retiring generation releases only after this).
+    last_fence_signaled: bool,
+    /// Pending captures still referencing the generation (the
+    /// retention count — "retaining its resources while pending
+    /// captures need them").
+    pending_captures: u32,
+}
+
+/// R4: the publication/retirement LEDGER — the pure, CPU-verifiable
+/// model of the audit's replacement contract:
+///
+/// - a new scene generation publishes ONLY AFTER its uploads and
+///   bindings are ready (the T03 attach transaction's
+///   drain-before-publish discipline, generalized from the first
+///   attach to every replacement);
+/// - at most ONE live generation at a time (the renderer's scene);
+/// - publishing a new generation RETIRES the previous one on its
+///   LAST submission fence, RETAINING its resources while pending
+///   captures need them (the existing attach quarantine and
+///   allocation-epoch machinery's semantics — the quarantine
+///   retains a failed attach's staged resources under its ticket;
+///   this ledger extends the same retention to a REPLACED live
+///   generation);
+/// - a FAILED upload never displaces the live generation (the
+///   quarantine's catch — the failed number burns, the retry mints
+///   fresh).
+///
+/// THE WIRING BOUNDARY (honest): the live attach path publishes
+/// exactly ONE scene per renderer (context.rs's one-scene budget),
+/// and its failed-upload/retry half IS this ledger's
+/// abandon-then-retry shape — already landed as the T03 quarantine.
+/// Wiring the RETIREMENT half into `Renderer::attach_scene` needs
+/// the corner pipeline group's release-on-retirement and the
+/// context's live-scene swap (context.rs/pipelines.rs, outside this
+/// lane's file ownership) — flagged for the G8-coordinated
+/// follow-up (the plan's row: "coordinate scene generations and
+/// retirement with G8"). This ledger is the data contract that
+/// follow-up consumes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SceneLedger {
+    /// The last-minted generation (monotonic; `None` before the
+    /// first).
+    last_minted: Option<SceneGeneration>,
+    /// The entries (uploading, live, retiring), in mint order.
+    entries: Vec<LedgerEntry>,
+    /// The high-water mark of simultaneously-RESIDENT generations
+    /// (live + retiring) — the replacement's peak-memory shape:
+    /// during a swap the retiring and the publishing generation are
+    /// BOTH resident (the documented estimate multiplies this by
+    /// the admitted scene's [`AdmittedScene::resident_device_bytes`]).
+    peak_resident: usize,
+}
+
+impl SceneLedger {
+    /// A fresh ledger (no generations minted).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Begins a replacement: mints the next generation in the
+    /// UPLOADING phase (nothing published — the pre-publication
+    /// quarantine shape). Refuses while another replacement's
+    /// upload is still in flight (the attach quarantine's
+    /// reconciliation contract — "a timeout is not completion"; the
+    /// in-flight upload must be published or abandoned first).
+    pub fn begin_replacement(&mut self) -> Result<SceneGeneration, RendererError> {
+        if self
+            .entries
+            .iter()
+            .any(|entry| entry.phase == GenerationPhase::Uploading)
+        {
+            return Err(RendererError::Vulkan(
+                "a previous replacement's upload is still in flight (the \
+                 attach quarantine's shape — publish or abandon it before \
+                 beginning another)"
+                    .into(),
+            ));
+        }
+        let generation = self
+            .last_minted
+            .map_or(SceneGeneration::FIRST, SceneGeneration::next);
+        self.last_minted = Some(generation);
+        self.entries.push(LedgerEntry {
+            generation,
+            phase: GenerationPhase::Uploading,
+            last_fence_signaled: false,
+            pending_captures: 0,
+        });
+        Ok(generation)
+    }
+
+    /// Publishes a generation — ONLY after its uploads and bindings
+    /// are ready (the caller's proof; publishing unready content is
+    /// the typed refusal the T03 drain-before-publish step enforces
+    /// on the live path). The previous live generation (if any)
+    /// RETIRES: retained until its last submission fence signals
+    /// and its pending captures complete. At most one LIVE
+    /// generation exists after every publish.
+    pub fn publish(
+        &mut self,
+        generation: SceneGeneration,
+        uploads_and_bindings_ready: bool,
+    ) -> Result<(), RendererError> {
+        let index = self.entry_index(generation)?;
+        if self.entries[index].phase != GenerationPhase::Uploading {
+            return Err(RendererError::Vulkan(format!(
+                "scene generation {} is not awaiting publication (its phase is \
+                 {:?} — only an uploading generation publishes)",
+                generation.sequence(),
+                self.entries[index].phase
+            )));
+        }
+        if !uploads_and_bindings_ready {
+            return Err(RendererError::Vulkan(
+                "a scene generation publishes only AFTER its uploads and \
+                 bindings are ready (the drain-before-publish discipline — \
+                 a timeout is not completion)"
+                    .into(),
+            ));
+        }
+        for entry in &mut self.entries {
+            if entry.phase == GenerationPhase::Live {
+                entry.phase = GenerationPhase::Retiring;
+            }
+        }
+        self.entries[index].phase = GenerationPhase::Live;
+        self.peak_resident = self.peak_resident.max(self.resident_generations());
+        Ok(())
+    }
+
+    /// The FAILED-upload arm (the quarantine's catch): the building
+    /// generation is abandoned — its number BURNS (a retry mints
+    /// fresh) — and the live generation is untouched (a failed
+    /// upload never displaces it). Only an UPLOADING generation can
+    /// be abandoned.
+    pub fn abandon_upload(&mut self, generation: SceneGeneration) -> Result<(), RendererError> {
+        let index = self.entry_index(generation)?;
+        if self.entries[index].phase != GenerationPhase::Uploading {
+            return Err(RendererError::Vulkan(format!(
+                "scene generation {} is not uploading (its phase is {:?} — \
+                 only a building generation can be abandoned)",
+                generation.sequence(),
+                self.entries[index].phase
+            )));
+        }
+        self.entries.remove(index);
+        Ok(())
+    }
+
+    /// Reports a generation's LAST submission fence signaled (the
+    /// fence-owning caller's report — the frame slots' fences; the
+    /// last fence is the final slot that submitted against the
+    /// generation). Idempotent; typed for an unknown generation.
+    pub fn signal_last_fence(&mut self, generation: SceneGeneration) -> Result<(), RendererError> {
+        let index = self.entry_index(generation)?;
+        self.entries[index].last_fence_signaled = true;
+        Ok(())
+    }
+
+    /// Records a pending capture referencing a generation (the
+    /// retention count — a retiring generation's resources stay
+    /// while captures need them). Typed for an unknown generation.
+    pub fn capture_referenced(&mut self, generation: SceneGeneration) -> Result<(), RendererError> {
+        let index = self.entry_index(generation)?;
+        self.entries[index].pending_captures = self.entries[index]
+            .pending_captures
+            .checked_add(1)
+            .ok_or_else(|| {
+                RendererError::Vulkan(format!(
+                    "scene generation {}'s pending-capture count overflowed",
+                    generation.sequence()
+                ))
+            })?;
+        Ok(())
+    }
+
+    /// Completes one pending capture referencing a generation.
+    /// Typed: a completion without a matching reference refuses
+    /// (the count never underflows).
+    pub fn capture_completed(&mut self, generation: SceneGeneration) -> Result<(), RendererError> {
+        let index = self.entry_index(generation)?;
+        if self.entries[index].pending_captures == 0 {
+            return Err(RendererError::Vulkan(format!(
+                "scene generation {} has no pending capture to complete",
+                generation.sequence()
+            )));
+        }
+        self.entries[index].pending_captures -= 1;
+        Ok(())
+    }
+
+    /// REAPS the releasable generations: every RETIRING entry whose
+    /// last submission fence signaled AND whose pending captures
+    /// completed leaves the ledger (its resources may release — the
+    /// retirement's end). Returns the released generations, oldest
+    /// first. A live or uploading generation is never reaped.
+    pub fn reap(&mut self) -> Vec<SceneGeneration> {
+        let mut released = Vec::new();
+        let mut index = 0;
+        while index < self.entries.len() {
+            let entry = &self.entries[index];
+            if entry.phase == GenerationPhase::Retiring
+                && entry.last_fence_signaled
+                && entry.pending_captures == 0
+            {
+                released.push(entry.generation);
+                self.entries.remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        released
+    }
+
+    /// The LIVE generation (at most one — the renderer's scene).
+    pub fn live(&self) -> Option<SceneGeneration> {
+        self.entries
+            .iter()
+            .find(|entry| entry.phase == GenerationPhase::Live)
+            .map(|entry| entry.generation)
+    }
+
+    /// The RESIDENT generation count (live + retiring) — the
+    /// replacement's instantaneous memory shape.
+    pub fn resident_generations(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.phase,
+                    GenerationPhase::Live | GenerationPhase::Retiring
+                )
+            })
+            .count()
+    }
+
+    /// The high-water mark of resident generations across the
+    /// ledger's life — the replacement's PEAK-memory shape (the
+    /// documented estimate's multiplier).
+    pub fn peak_resident_generations(&self) -> usize {
+        self.peak_resident
+    }
+
+    /// A generation's retention facts (its fence state and pending
+    /// capture count), or `None` for an unknown generation.
+    pub fn retention(&self, generation: SceneGeneration) -> Option<(bool, u32)> {
+        self.entries
+            .iter()
+            .find(|entry| entry.generation == generation)
+            .map(|entry| (entry.last_fence_signaled, entry.pending_captures))
+    }
+
+    fn entry_index(&self, generation: SceneGeneration) -> Result<usize, RendererError> {
+        self.entries
+            .iter()
+            .position(|entry| entry.generation == generation)
+            .ok_or_else(|| {
+                RendererError::Vulkan(format!(
+                    "scene generation {} is not in the ledger",
+                    generation.sequence()
+                ))
+            })
     }
 }
 
@@ -1688,6 +2615,677 @@ mod tests {
                 text.contains("beyond the u32 vertex-index domain"),
                 "the refusal names the domain: {text}"
             );
+        }
+    }
+
+    // ═════════════ the R4 generalized-tier battery ═════════════
+    // (the audit's acceptance, CPU-verifiable form: one DRY scene,
+    // one FIVE-MATERIAL scene with rectangular textures and a
+    // strict subset reflected, the bridge's lossless distillation,
+    // the storage-estimate exactness, and the generation ledger's
+    // publication/retirement contract.)
+
+    /// R4: the agreement check's LEGAL strict-subset case — a
+    /// NON-EMPTY reflected range that is a PROPER subrange of its
+    /// material's draw range admits (the mirror may reflect part of
+    /// a mass; only ranges drawn from ANOTHER material's geometry
+    /// refuse). Both cuts stay triangle-aligned.
+    #[test]
+    fn a_strict_subrange_of_the_referenced_material_is_legal() {
+        let mut scene = valid_scene();
+        let material_one = scene.ground.reflected[0].clone();
+        // A strict interior subrange of material 1's range: quad
+        // boundaries (multiples of 6) stay aligned, the range is
+        // non-empty and inside [start, end).
+        scene.ground.reflected[0] = material_one.start + 6..material_one.end - 6;
+        scene
+            .validate()
+            .expect("a strict subrange of the referenced material admits");
+        // A range SPANNING two materials' geometry refuses: it
+        // crosses material 1's end into material 2's, so no single
+        // material's set can texture it.
+        let mut scene = valid_scene();
+        let boundary = scene.mesh.draws[1].end;
+        let last = scene.mesh.draws[2].end;
+        scene.ground.reflected[0] = boundary - 6..(boundary + 6).min(last);
+        let error = scene
+            .validate()
+            .expect_err("a range spanning two materials must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("is not a subrange of material 1's draw range"),
+            "the refusal names the agreement: {text}"
+        );
+    }
+
+    /// THE R4 DRY-SCENE WITNESS: a program whose ground plan is
+    /// `None` admits with NO wet roles manufactured — the admitted
+    /// form carries `ground: None` (before R4 the description's
+    /// ground field was mandatory, so a dry author fabricated a
+    /// receiver and empty reflected ranges to attach at all).
+    #[test]
+    fn a_dry_scene_admits_without_manufacturing_wet_roles() {
+        let program = corner_shaped_program(None);
+        let admitted = program
+            .admit()
+            .expect("a dry scene (no ground plan) admits");
+        assert!(
+            admitted.ground.is_none(),
+            "the admitted form carries no wet roles for a dry scene"
+        );
+        assert_eq!(admitted.material_count(), 3);
+        assert_eq!(admitted.primitives.len(), 3);
+    }
+
+    /// THE R4 FIVE-MATERIAL WITNESS (the audit's acceptance): a
+    /// five-material program with RECTANGULAR textures (per-asset
+    /// extents — 128×64 and 96×160 authored WorldMaterial assets
+    /// beside the procedural grandfather) and a STRICT SUBSET
+    /// reflected (a proper interior subrange of primitive 2 plus
+    /// primitive 4's whole range). Admits; the material count comes
+    /// from the table; the upload plans wire the roles through G5's
+    /// planner (authored = sRGB + trilinear + the offline chain;
+    /// procedural = the corner.rs grandfather); the reflected
+    /// roles' materials resolve through their PRIMITIVE IDs.
+    #[test]
+    fn a_five_material_scene_with_rectangular_textures_admits() {
+        let program = five_material_program();
+        let admitted = program
+            .admit()
+            .expect("the five-material rectangular program admits");
+        assert_eq!(admitted.material_count(), 5, "the count is table data");
+        assert_eq!(admitted.primitives.len(), 5);
+        assert_eq!(admitted.vertex_count, program.mesh.vertices.len() as u32);
+        // The primitives name mesh + material ONCE, in table order.
+        for (index, primitive) in admitted.primitives.iter().enumerate() {
+            assert_eq!(primitive.material, index as u32);
+            assert_eq!(primitive.range, program.mesh.draws[index]);
+        }
+        // The strict-subset reflected plan survives with its
+        // primitive references intact.
+        let ground = admitted.ground.as_ref().expect("the program is wet");
+        assert_eq!(ground.reflected.len(), 2);
+        assert_eq!(ground.reflected[0].primitive, 2);
+        assert_eq!(ground.reflected[1].primitive, 4);
+        // The roles resolve materials THROUGH the primitive IDs.
+        let material_of = |role: &GroundRole| admitted.primitives[role.primitive as usize].material;
+        assert_eq!(material_of(&ground.reflected[0]), 2);
+        assert_eq!(material_of(&ground.reflected[1]), 4);
+        // The strict subset: role 0's range is a PROPER subrange of
+        // primitive 2's range (the audit's "a strict subset
+        // reflected").
+        let primitive_two = admitted.primitives[2].range.clone();
+        let subset = ground.reflected[0].range.clone();
+        assert!(subset.start > primitive_two.start || subset.end < primitive_two.end);
+        assert!(subset.start >= primitive_two.start && subset.end <= primitive_two.end);
+        // The upload plans: the authored assets through the
+        // WorldMaterial role (sRGB semantics, the _SRGB decode view,
+        // the offline chain at the asset's OWN rectangular depth,
+        // trilinear); the procedural grandfather exactly as the
+        // attach path consumes it.
+        let plans = admitted.texture_upload_plans();
+        assert_eq!(plans.len(), 5);
+        let grandfather = plans[0];
+        assert_eq!(grandfather.format, ash::vk::Format::R8G8B8A8_UNORM);
+        assert_eq!(grandfather.mip_levels, 1);
+        assert_eq!(
+            grandfather.filtering,
+            crate::vulkan::textures::AssetSamplerPolicy::Nearest
+        );
+        let authored = plans[3];
+        assert_eq!(authored.format, ash::vk::Format::R8G8B8A8_SRGB);
+        // 128×64: the chain's depth is ilog2(max(128, 64)) + 1 = 8.
+        assert_eq!(authored.mip_levels, 8);
+        assert_eq!(
+            authored.filtering,
+            crate::vulkan::textures::AssetSamplerPolicy::Trilinear
+        );
+        let tall = plans[4];
+        assert_eq!(tall.mip_levels, 8, "96×160: ilog2(160) + 1");
+    }
+
+    /// R4: the generalized admission's role-reference refusals — a
+    /// role referencing a primitive outside the table, and a
+    /// non-empty role range drawn from another primitive's
+    /// geometry (the material-swap defect refused AT THE REFERENCE,
+    /// by construction rather than by position).
+    #[test]
+    fn the_generalized_admission_refuses_role_disagreement() {
+        // An out-of-table primitive reference.
+        let mut program = corner_shaped_program(None);
+        program.ground = Some(GroundPlan {
+            receiver: GroundRole {
+                primitive: 0,
+                range: 0..6,
+            },
+            receiver_plane_y: 0.0,
+            reflected: vec![GroundRole {
+                primitive: 7,
+                range: 6..12,
+            }],
+        });
+        let error = program
+            .admit()
+            .expect_err("an out-of-table primitive reference must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("references primitive 7"),
+            "the refusal names the reference: {text}"
+        );
+        // A role whose range is drawn from another primitive's
+        // geometry (the swap, generalized form).
+        let mut program = corner_shaped_program(None);
+        let draws = program.mesh.draws.clone();
+        program.ground = Some(GroundPlan {
+            receiver: GroundRole {
+                primitive: 0,
+                range: draws[0].clone(),
+            },
+            receiver_plane_y: 0.0,
+            reflected: vec![GroundRole {
+                primitive: 1,
+                range: draws[2].clone(),
+            }],
+        });
+        let error = program
+            .admit()
+            .expect_err("a role drawn from another primitive's geometry must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("is not a subrange of its referenced primitive 1's draw range"),
+            "the refusal names the referenced primitive: {text}"
+        );
+        // The receiver's own contracts: empty refuses, non-finite
+        // plane refuses (the legacy checks, generalized).
+        let mut program = corner_shaped_program(None);
+        program.ground = Some(GroundPlan {
+            receiver: GroundRole {
+                primitive: 0,
+                range: 0..0,
+            },
+            receiver_plane_y: 0.0,
+            reflected: Vec::new(),
+        });
+        assert!(
+            program.admit().is_err(),
+            "an empty receiver must refuse at the generalized admission"
+        );
+        let mut program = corner_shaped_program(None);
+        program.ground = Some(GroundPlan {
+            receiver: GroundRole {
+                primitive: 0,
+                range: 0..6,
+            },
+            receiver_plane_y: f32::NAN,
+            reflected: Vec::new(),
+        });
+        assert!(
+            program.admit().is_err(),
+            "a nonfinite mirror plane must refuse at the generalized admission"
+        );
+        // An EMPTY reflected role keeps the no-op legality (its
+        // primitive reference still must resolve).
+        let mut program = corner_shaped_program(None);
+        let draws = program.mesh.draws.clone();
+        program.ground = Some(GroundPlan {
+            receiver: GroundRole {
+                primitive: 0,
+                range: draws[0].clone(),
+            },
+            receiver_plane_y: 0.0,
+            reflected: vec![GroundRole {
+                primitive: 2,
+                range: draws[2].start..draws[2].start,
+            }],
+        });
+        program
+            .admit()
+            .expect("an empty reflected role is a legal no-op");
+    }
+
+    /// R4: the generalized admission's per-asset extent refusal —
+    /// an asset whose bytes do not match its OWN typed extent
+    /// refuses (rectangular shapes are admissible; mismatched bytes
+    /// are not), and the material-content checks (R5) apply
+    /// unchanged to the generalized table.
+    #[test]
+    fn the_generalized_admission_checks_assets_and_material_content() {
+        let mut program = corner_shaped_program(None);
+        program.textures[1].bytes = vec![0_u8; 128 * 64 * 4];
+        program.materials[1].texture = 1;
+        let error = program
+            .admit()
+            .expect_err("bytes that do not match the asset's own extent must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("its own typed extent is 256×256×4 B/texel"),
+            "the refusal names the asset's own extent: {text}"
+        );
+        let mut program = corner_shaped_program(None);
+        program.materials[2].shininess = 12;
+        let error = program
+            .admit()
+            .expect_err("the R5 content checks apply to the generalized table");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("shininess 12"),
+            "the refusal names the exponent: {text}"
+        );
+    }
+
+    /// R4: the BRIDGE — the legacy description distills into the
+    /// admitted form LOSSLESSLY: the same primitives (the draw
+    /// table with materials named), the grandfathered texture
+    /// assets (PROC_ALBEDO extent + ProceduralSceneAlbedo role —
+    /// exactly what corner.rs's attach consumes, so the upload
+    /// plans are byte-identical to the live path's), and the ground
+    /// roles carrying the primitive references the recorder
+    /// resolves (receiver → the ground quad's primitive 0, each
+    /// reflected position → its material's primitive).
+    #[test]
+    fn the_legacy_description_distills_into_the_admitted_form() {
+        let scene = valid_scene();
+        let admitted = scene
+            .admit()
+            .expect("the validated legacy description distills");
+        assert_eq!(admitted.material_count(), PASS_FAMILY_MATERIAL_COUNT);
+        assert_eq!(admitted.vertex_count, scene.mesh.vertices.len() as u32);
+        for (index, primitive) in admitted.primitives.iter().enumerate() {
+            assert_eq!(primitive.range, scene.mesh.draws[index]);
+            assert_eq!(primitive.material, index as u32);
+        }
+        for asset in &admitted.textures {
+            assert_eq!(asset.extent, TextureExtent::PROC_ALBEDO);
+            assert_eq!(asset.role, TextureRole::ProceduralSceneAlbedo);
+        }
+        // The plans are the grandfather's: identical to what
+        // plan_texture_upload serves the attach path for the
+        // procedural set.
+        for plan in admitted.texture_upload_plans() {
+            assert_eq!(plan.format, ash::vk::Format::R8G8B8A8_UNORM);
+            assert_eq!(plan.mip_levels, 1);
+        }
+        let ground = admitted.ground.as_ref().expect("the legacy scene is wet");
+        assert_eq!(ground.receiver.primitive, 0, "the ground quad's primitive");
+        assert_eq!(ground.receiver.range, scene.ground.receiver);
+        assert_eq!(ground.receiver_plane_y, scene.ground.receiver_plane_y);
+        for (position, role) in ground.reflected.iter().enumerate() {
+            assert_eq!(role.primitive, 1 + position as u32);
+            assert_eq!(role.range, scene.ground.reflected[position]);
+        }
+        // The bridge runs the legacy boundary FIRST: a four-material
+        // legacy description refuses at the attach boundary even
+        // though the generalized tier would admit the count.
+        let mut scene = valid_scene();
+        scene.materials.push(scene.materials[0]);
+        scene.mesh.draws.push(scene.mesh.draws[2].clone());
+        assert!(
+            scene.admit().is_err(),
+            "the bridge's domain is the ATTACH domain (the S6 boundary)"
+        );
+    }
+
+    /// R4 + D-G5-4: the storage ESTIMATE is exact — for rectangular
+    /// and square extents, the floor-rule arithmetic equals the
+    /// byte sum of the chain `generate_mip_chain` actually produces
+    /// (the estimate needs no generated chain), and a nearest role
+    /// stores exactly its base level.
+    #[test]
+    fn the_storage_estimate_is_the_generated_chains_exact_bytes() {
+        for (width, height) in [(256_u32, 256_u32), (128, 64), (96, 160), (13, 7)] {
+            let extent = TextureExtent {
+                width,
+                height,
+                bytes_per_texel: 4,
+            };
+            let plan = plan_texture_upload(TextureRole::WorldMaterial, (width, height));
+            let base = vec![7_u8; extent.byte_len() as usize];
+            let chain = crate::vulkan::textures::generate_mip_chain(
+                crate::vulkan::textures::ColorSemantics::Srgb,
+                ash::vk::Extent2D { width, height },
+                &base,
+            );
+            assert_eq!(
+                planned_chain_storage_bytes(extent, plan.mip_levels),
+                crate::vulkan::textures::mip_chain_storage_bytes(&chain),
+                "the estimate equals the generated chain's storage at {width}×{height}"
+            );
+            // A nearest role plans a single level: the base alone.
+            let nearest = plan_texture_upload(TextureRole::ProceduralSceneAlbedo, (width, height));
+            assert_eq!(
+                planned_chain_storage_bytes(extent, nearest.mip_levels),
+                extent.byte_len()
+            );
+        }
+    }
+
+    /// R4: the resident-bytes accounting — the estimate is the
+    /// scene-shaped allocation census: every asset's planned
+    /// storage (chains included) plus the vertex bytes plus the
+    /// per-material uniform tails, hand-computed here against the
+    /// five-material fixture.
+    #[test]
+    fn resident_device_bytes_accounts_the_scene_shaped_allocations() {
+        let admitted = five_material_program()
+            .admit()
+            .expect("the five-material fixture admits");
+        let mut expected = 0_u64;
+        for (asset, plan) in admitted
+            .textures
+            .iter()
+            .zip(admitted.texture_upload_plans())
+        {
+            expected += planned_chain_storage_bytes(asset.extent, plan.mip_levels);
+        }
+        expected += u64::from(admitted.vertex_count) * size_of::<LitVertex>() as u64;
+        expected += admitted.materials.len() as u64 * size_of::<[f32; 4]>() as u64;
+        assert_eq!(admitted.resident_device_bytes(), expected);
+        // The replacement peak during a swap of this scene against
+        // the corner-shaped one: BOTH residents (the documented
+        // estimate the report carries).
+        let other = corner_shaped_program(None)
+            .admit()
+            .expect("the corner-shaped program admits");
+        let peak = admitted.resident_device_bytes() + other.resident_device_bytes();
+        assert!(peak > admitted.resident_device_bytes());
+    }
+
+    /// R4: the LEDGER — repeated swaps inside ONE ledger: each
+    /// publish retires the previous live generation; a reaped
+    /// generation left the ledger only after its last fence
+    /// signaled; at most one LIVE generation exists at any time;
+    /// and the peak resident count during a replacement is TWO
+    /// (the retiring and the publishing generation both resident —
+    /// the replacement's memory shape).
+    #[test]
+    fn generations_publish_retire_and_reap_through_repeated_swaps() {
+        let mut ledger = SceneLedger::new();
+        assert_eq!(ledger.live(), None, "a fresh ledger has no live scene");
+        // The first scene.
+        let first = ledger.begin_replacement().expect("the first mint");
+        assert_eq!(first, SceneGeneration::FIRST);
+        ledger.publish(first, true).expect("the first publish");
+        assert_eq!(ledger.live(), Some(first));
+        assert_eq!(ledger.peak_resident_generations(), 1);
+        // The second: the first RETIRES on publish.
+        let second = ledger.begin_replacement().expect("the second mint");
+        assert_eq!(second, first.next());
+        ledger.publish(second, true).expect("the second publish");
+        assert_eq!(ledger.live(), Some(second));
+        assert_eq!(ledger.resident_generations(), 2, "the retiring + the live");
+        assert_eq!(ledger.peak_resident_generations(), 2);
+        // The first cannot release before its last fence signals.
+        assert_eq!(ledger.reap(), Vec::new());
+        ledger.signal_last_fence(first).expect("the fence report");
+        assert_eq!(ledger.reap(), vec![first], "the first releases");
+        assert_eq!(ledger.resident_generations(), 1);
+        // The third swap, repeated inside the SAME ledger.
+        let third = ledger.begin_replacement().expect("the third mint");
+        ledger.publish(third, true).expect("the third publish");
+        assert_eq!(ledger.live(), Some(third));
+        assert_eq!(ledger.peak_resident_generations(), 2);
+        ledger.signal_last_fence(second).expect("the fence report");
+        assert_eq!(ledger.reap(), vec![second]);
+        assert_eq!(ledger.live(), Some(third));
+        assert_eq!(ledger.resident_generations(), 1);
+    }
+
+    /// R4: the ledger's FAILED-UPLOAD arm (the quarantine's catch) —
+    /// a failed upload never displaces the live generation, the
+    /// failed number BURNS (the retry mints fresh), and the retry
+    /// publishes cleanly (the T03 quarantine's shape, generalized).
+    #[test]
+    fn a_failed_upload_never_displaces_the_live_generation() {
+        let mut ledger = SceneLedger::new();
+        let first = ledger.begin_replacement().expect("the first mint");
+        ledger.publish(first, true).expect("the first publish");
+        // The failed replacement: abandoned mid-upload.
+        let failed = ledger.begin_replacement().expect("the failed mint");
+        ledger.abandon_upload(failed).expect("the abandonment");
+        assert_eq!(
+            ledger.live(),
+            Some(first),
+            "a failed upload never displaces the live generation"
+        );
+        assert_eq!(ledger.resident_generations(), 1);
+        // The retry mints a FRESH number (the failed one burned).
+        let retry = ledger.begin_replacement().expect("the retry mint");
+        assert_eq!(retry, failed.next(), "the failed number burned");
+        assert_ne!(retry, failed);
+        ledger.publish(retry, true).expect("the retry publishes");
+        assert_eq!(ledger.live(), Some(retry));
+        assert_eq!(ledger.retention(first), Some((false, 0)));
+    }
+
+    /// R4: the ledger's typed refusals — publishing before the
+    /// uploads and bindings are ready refuses (the
+    /// drain-before-publish discipline), beginning a second
+    /// replacement while one is in flight refuses (the attach
+    /// quarantine's reconciliation shape), and unknown generations
+    /// refuse every operation.
+    #[test]
+    fn the_ledger_refuses_unready_publication_and_in_flight_begins() {
+        let mut ledger = SceneLedger::new();
+        let first = ledger.begin_replacement().expect("the mint");
+        // Publishing UNREADY content refuses; nothing publishes.
+        let error = ledger
+            .publish(first, false)
+            .expect_err("publishing before readiness must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("only AFTER its uploads and bindings are ready"),
+            "the refusal names the discipline: {text}"
+        );
+        assert_eq!(ledger.live(), None);
+        ledger.publish(first, true).expect("the ready publish");
+        // A second replacement while one is in flight refuses (the
+        // quarantine's reconciliation contract).
+        let second = ledger.begin_replacement().expect("the second mint");
+        let error = ledger
+            .begin_replacement()
+            .expect_err("a second in-flight replacement must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("still in flight"),
+            "the refusal names the in-flight upload: {text}"
+        );
+        // Double publication refuses (the phase contract).
+        assert!(ledger.publish(first, true).is_err());
+        // Unknown generations refuse every operation.
+        let unknown = second.next();
+        assert!(ledger.publish(unknown, true).is_err());
+        assert!(ledger.signal_last_fence(unknown).is_err());
+        assert!(ledger.capture_referenced(unknown).is_err());
+        assert!(ledger.capture_completed(unknown).is_err());
+        assert!(ledger.abandon_upload(unknown).is_err());
+        assert_eq!(ledger.retention(unknown), None);
+    }
+
+    /// R4: the ledger's CAPTURE RETENTION — a retiring generation's
+    /// resources stay while a pending capture references it (the
+    /// fence alone does not release), and release once the capture
+    /// completes; the completion count never underflows.
+    #[test]
+    fn pending_captures_retain_a_retired_generation() {
+        let mut ledger = SceneLedger::new();
+        let first = ledger.begin_replacement().expect("the first mint");
+        ledger.publish(first, true).expect("the first publish");
+        // A capture referencing the LIVE generation (a readback in
+        // flight when the replacement lands).
+        ledger
+            .capture_referenced(first)
+            .expect("the capture reference");
+        let second = ledger.begin_replacement().expect("the second mint");
+        ledger.publish(second, true).expect("the second publish");
+        // The fence signaled, but the capture still needs the
+        // generation's resources.
+        ledger.signal_last_fence(first).expect("the fence report");
+        assert_eq!(
+            ledger.reap(),
+            Vec::new(),
+            "the capture retains the resources"
+        );
+        assert_eq!(ledger.retention(first), Some((true, 1)));
+        ledger
+            .capture_completed(first)
+            .expect("the capture completes");
+        assert_eq!(ledger.reap(), vec![first]);
+        // A completion without a matching reference refuses.
+        let error = ledger
+            .capture_completed(second)
+            .expect_err("an unmatched completion must refuse");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("no pending capture to complete"),
+            "the refusal names the count: {text}"
+        );
+    }
+
+    // The witness fixtures' generalized builders.
+
+    /// The corner-shaped program: the admission fixture's own shape
+    /// as a [`SceneProgram`] (three materials, the procedural
+    /// grandfather assets, and the ground plan given by the caller
+    /// — `None` for the dry variant, the agreement shape for the
+    /// wet one).
+    fn corner_shaped_program(ground: Option<GroundPlan>) -> SceneProgram {
+        let scene = valid_scene();
+        let textures = scene
+            .textures
+            .textures
+            .iter()
+            .map(|bytes| TextureAsset {
+                bytes: bytes.clone(),
+                extent: TextureExtent::PROC_ALBEDO,
+                role: TextureRole::ProceduralSceneAlbedo,
+            })
+            .collect();
+        // The caller's ground plan passes through VERBATIM — `None`
+        // is the DRY variant (this helper must not manufacture wet
+        // roles: the very defect the audit names).
+        SceneProgram {
+            mesh: scene.mesh,
+            materials: scene.materials,
+            textures,
+            bounds: scene.bounds,
+            ground,
+        }
+    }
+
+    /// The audit's five-material acceptance fixture: FIVE materials
+    /// (the procedural three plus two authored), RECTANGULAR
+    /// authored assets (128×64 and 96×160 WorldMaterial), and a
+    /// wet plan whose reflected roles are a STRICT SUBSET of
+    /// primitive 2's range plus primitive 4's whole range.
+    fn five_material_program() -> SceneProgram {
+        let boxes = [
+            crate::lit_scene::SceneBox {
+                min: [6.0, 0.0, 6.0],
+                max: [24.0, 18.0, 24.0],
+                material: 1,
+            },
+            crate::lit_scene::SceneBox {
+                min: [-24.0, 0.0, -24.0],
+                max: [-6.0, 9.0, -6.0],
+                material: 2,
+            },
+            crate::lit_scene::SceneBox {
+                min: [6.0, 0.0, -24.0],
+                max: [24.0, 12.0, -6.0],
+                material: 3,
+            },
+            crate::lit_scene::SceneBox {
+                min: [-24.0, 0.0, 6.0],
+                max: [-6.0, 15.0, 24.0],
+                material: 4,
+            },
+        ];
+        let (vertices, draws) = crate::lit_mesh::mesh_from_boxes(&boxes, 24.0, 0.0, 5);
+        let (min, max) = crate::shadows::scene_bounds(&boxes);
+        // The procedural grandfather set (the reference table's
+        // three) plus two AUTHORED rectangular assets.
+        let mut materials = crate::lit_scene::materials().to_vec();
+        materials.push(Material {
+            texture: 3,
+            specular: [0.3, 0.28, 0.24],
+            shininess: 32,
+        });
+        materials.push(Material {
+            texture: 4,
+            specular: [0.4, 0.36, 0.3],
+            shininess: 64,
+        });
+        let mut textures: Vec<TextureAsset> = (0..crate::proc_texture::TEXTURE_COUNT)
+            .map(|index| TextureAsset {
+                bytes: crate::proc_texture::procedural_texture(index),
+                extent: TextureExtent::PROC_ALBEDO,
+                role: TextureRole::ProceduralSceneAlbedo,
+            })
+            .collect();
+        textures.push(TextureAsset {
+            bytes: vec![9_u8; 128 * 64 * 4],
+            extent: TextureExtent {
+                width: 128,
+                height: 64,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::WorldMaterial,
+        });
+        textures.push(TextureAsset {
+            bytes: vec![11_u8; 96 * 160 * 4],
+            extent: TextureExtent {
+                width: 96,
+                height: 160,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::WorldMaterial,
+        });
+        // The receiver: the ground quad (primitive 0). The
+        // reflected roles: a STRICT SUBSET of primitive 2's range
+        // (one quad in from each end — quad boundaries stay
+        // triangle-aligned) and primitive 4's whole range.
+        let reflected_subset = draws[2].start + 6..draws[2].end - 6;
+        SceneProgram {
+            mesh: SceneMesh {
+                vertices,
+                draws: draws.clone(),
+            },
+            materials,
+            textures,
+            bounds: SceneBounds { min, max },
+            ground: Some(GroundPlan {
+                receiver: GroundRole {
+                    primitive: 0,
+                    range: draws[0].clone(),
+                },
+                receiver_plane_y: 0.0,
+                reflected: vec![
+                    GroundRole {
+                        primitive: 2,
+                        range: reflected_subset,
+                    },
+                    GroundRole {
+                        primitive: 4,
+                        range: draws[4].clone(),
+                    },
+                ],
+            }),
         }
     }
 }
