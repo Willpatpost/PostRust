@@ -97,10 +97,14 @@ use engine_shell::{
 };
 
 use crate::crossing::TransitionError;
+// (X4 F-1) The shared E12 ring — ungated (the math module itself is
+// presentation-independent; the broad `use crate::math` below serves
+// the presentation-only matrix helpers).
 #[cfg(feature = "presentation")]
 use crate::frame_timing::FrameTiming;
 #[cfg(feature = "presentation")]
 use crate::math;
+use crate::math::ExactWindowStats;
 use crate::npc::{NPC_COUNT, NpcConfig, NpcWorld, REGION_COUNT, install_initial_schedules};
 use crate::orchestration::{
     CloseReport, CompletionDisposition, OrchestratedSession, PublicationHandle, PublicationOutcome,
@@ -929,17 +933,24 @@ pub struct PersistDemo {
     /// founding; the recovered clock for a relaunch) — the absolute
     /// time-accounting offset (HOLD-2).
     start_tick: u64,
-    tick_ms_history: Vec<f64>,
+    /// (X4 F-1, adopted) The rolling per-tick `session.tick` duration
+    /// window — the shared `ExactWindowStats` fixed-capacity ring
+    /// (E12's landed public helper; the identical nearest-rank
+    /// percentile definition, one cached sort per observed sample
+    /// instead of clone-and-sort per read). Rolling 600 samples;
+    /// never fingerprinted, never an evidence schema field.
+    tick_ms_history: ExactWindowStats,
     /// The separately named COMPLETE-boundary measurement (the S6-C4
     /// corrective's instrumentation): the authoritative tick PLUS its
     /// capture-bearing confirmation and action lifecycle — the full
     /// `run_ticks` per-tick work — measured independently of `tick_ms`
     /// (whose existing meaning — the `session.tick` call alone — is
     /// preserved exactly). Rolling 600 samples, percentile-read like
-    /// `tick_ms_history`; never fingerprinted, never an evidence
+    /// `tick_ms_history` (the same `ExactWindowStats` ring — the X4
+    /// F-1 adoption); never fingerprinted, never an evidence
     /// schema field (the confirmation latency already lives in the
     /// persistence evidence family).
-    boundary_ms_history: Vec<f64>,
+    boundary_ms_history: ExactWindowStats,
     /// Complete boundary duration for every tick that changed region LOD.
     region_boundaries: engine_core::timing::TimingSamples,
     /// The FULL-RUN maximum complete-boundary duration and its
@@ -986,8 +997,8 @@ impl PersistDemo {
             clock: FixedStepClock::new(timing.tick_rate_hz, timing.max_catchup_per_frame),
             timing,
             start_tick,
-            tick_ms_history: Vec::new(),
-            boundary_ms_history: Vec::new(),
+            tick_ms_history: ExactWindowStats::with_capacity(600),
+            boundary_ms_history: ExactWindowStats::with_capacity(600),
             region_boundaries: engine_core::timing::TimingSamples::default(),
             boundary_max_ms: 0.0,
             boundary_max_tick: 0,
@@ -1443,11 +1454,8 @@ impl PersistDemo {
                 self.clock.charge_headless_tick();
             }
             let tick_ms = start.elapsed().as_secs_f64() * 1000.0;
+            // (X4 F-1) The ring bounds itself — no manual drain.
             self.tick_ms_history.push(tick_ms);
-            let len = self.tick_ms_history.len();
-            if len > 600 {
-                self.tick_ms_history.drain(0..len - 600);
-            }
             // The COMPLETE-boundary sample (the S6-C4 instrumentation):
             // the same `start`, elapsed AFTER the confirmation and the
             // action lifecycle — the full per-tick `run_ticks` work,
@@ -1576,11 +1584,8 @@ impl PersistDemo {
                 self.region_boundaries.record(boundary_duration);
             }
             let boundary_ms = boundary_duration.as_secs_f64() * 1000.0;
+            // (X4 F-1) The ring bounds itself — no manual drain.
             self.boundary_ms_history.push(boundary_ms);
-            let boundary_len = self.boundary_ms_history.len();
-            if boundary_len > 600 {
-                self.boundary_ms_history.drain(0..boundary_len - 600);
-            }
             if boundary_ms > self.boundary_max_ms {
                 self.boundary_max_ms = boundary_ms;
                 self.boundary_max_tick = report.tick.as_u64();
@@ -2131,15 +2136,9 @@ impl PersistDemo {
     /// spine execution as one timed unit, under its own label (never
     /// presented as bare spine time).
     pub fn tick_ms_percentile(&self, quantile: f64) -> f64 {
-        if self.tick_ms_history.is_empty() {
-            return 0.0;
-        }
-        let mut sorted = self.tick_ms_history.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let index = ((quantile * sorted.len() as f64).ceil() as usize)
-            .saturating_sub(1)
-            .min(sorted.len() - 1);
-        sorted[index]
+        // (X4 F-1) The shared ring's cached nearest-rank percentile —
+        // the IDENTICAL definition the clone-and-sort form held.
+        self.tick_ms_history.percentile(quantile)
     }
 
     pub fn tick_sample_count(&self) -> usize {
@@ -2155,15 +2154,9 @@ impl PersistDemo {
     /// boundary in the run summaries, where `tick_ms` alone
     /// structurally excludes the confirmation).
     pub fn boundary_ms_percentile(&self, quantile: f64) -> f64 {
-        if self.boundary_ms_history.is_empty() {
-            return 0.0;
-        }
-        let mut sorted = self.boundary_ms_history.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let index = ((quantile * sorted.len() as f64).ceil() as usize)
-            .saturating_sub(1)
-            .min(sorted.len() - 1);
-        sorted[index]
+        // (X4 F-1) The shared ring's cached nearest-rank percentile —
+        // the IDENTICAL definition the clone-and-sort form held.
+        self.boundary_ms_history.percentile(quantile)
     }
 
     pub fn boundary_sample_count(&self) -> usize {

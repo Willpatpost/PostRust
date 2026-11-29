@@ -461,7 +461,7 @@ fn reconstruct_confirm_and_verify(dir: &TestDir, expect_applied_marker: bool) {
     // recovered exactly once (never silently discarded on batch
     // identity alone); from the published anchor the chain tier
     // suppresses.
-    let confirmed = pipeline.confirmed_evidence();
+    let confirmed = pipeline.confirmed_evidence().unwrap();
     let from_old = reconcile(&anchor, &scan, &confirmed).unwrap();
     assert_recovery_invariants(&from_old);
     assert!(from_old.report.applied.is_empty());

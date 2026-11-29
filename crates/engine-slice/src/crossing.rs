@@ -3828,8 +3828,17 @@ impl<S: MediumSource> SessionCrossing<S> {
         //    own per-identity state (journal-independent; a compacted
         //    snapshot's summarized coverage reconstructs from the
         //    same chain evidence under the lane boundary's
-        //    attestation — PP-B2).
-        let confirmed = crossing.pipeline.confirmed_evidence();
+        //    attestation — PP-B2). (CA-17 stage 2, P5) Under a
+        //    rotation-authored cold boundary this export first
+        //    RESTORES the full covered history from the ledger — the
+        //    recovery's documented one-shot cost, fail-closed on any
+        //    cold evidence damage (the restore is fallible: a
+        //    damaged cold store refuses the recovery, never a
+        //    silently-degraded anchor).
+        let confirmed = crossing
+            .pipeline
+            .confirmed_evidence()
+            .map_err(TransitionError::from)?;
         let anchor = build_anchor(&spine, &director, &confirmed)?;
         // (P3-L4) The coherence verification borrows the single
         // decoded journal's own committed transactions and
@@ -4665,6 +4674,28 @@ fn walk_checkpoint_range(
                 record,
                 kind: RangeKind::Anchor,
             });
+        } else if domain == engine_persist::residency::CONFIRMED_LEDGER_DOMAIN {
+            // (CA-17 stage 2, D-EE-11 item 3) The rotation-authored
+            // confirmed ledger: RETAINED EVIDENCE — the cold
+            // membership index a rotation published (a directory or
+            // a segment; the record's hash-sorted refs carry either,
+            // so the recognition is by content through the ONE
+            // shared interpretation). Strict-decoded (an invalid,
+            // missing, or incoherent ledger object refuses the
+            // checkpoint — never merely skipped); its retained
+            // position participates in the ancestry and the skip
+            // tables exactly like the reclamation audit arm.
+            if engine_persist::residency::is_ledger_directory(&bytes) {
+                engine_persist::residency::ConfirmedLedgerDirectory::decode(&bytes)
+                    .map_err(PipelineError::Format)?;
+            } else {
+                engine_persist::residency::ConfirmedLedgerSegment::decode(&bytes)
+                    .map_err(PipelineError::Format)?;
+            }
+            walked.push(WalkedRecord {
+                record,
+                kind: RangeKind::Anchor,
+            });
         } else if domain == RECLAMATION_COMPLETE_DOMAIN {
             // The K2-C2B completion marker (P2-F4: the reader arm
             // ships BEFORE any writer — no marker-bearing history
@@ -5038,6 +5069,24 @@ fn find_installed_reclamation(
                         ReclamationLedger::decode(&bytes).map_err(PipelineError::Format)?;
                     if &ledger.mk == target_mk {
                         return Ok(Some((current, ledger)));
+                    }
+                } else if domain == engine_persist::residency::CONFIRMED_LEDGER_DOMAIN {
+                    // (CA-17 stage 2, D-EE-11 item 3) The
+                    // rotation-authored confirmed ledger on the
+                    // audit-target descent: retained evidence, never
+                    // an audit — strict-decoded so a damaged ledger
+                    // object refuses the descent, then skipped (the
+                    // descent continues through the parents exactly
+                    // as past any other retained evidence; the
+                    // record's hash-sorted refs carry a directory or
+                    // a segment, so the recognition is by content
+                    // through the ONE shared interpretation).
+                    if engine_persist::residency::is_ledger_directory(&bytes) {
+                        engine_persist::residency::ConfirmedLedgerDirectory::decode(&bytes)
+                            .map_err(PipelineError::Format)?;
+                    } else {
+                        engine_persist::residency::ConfirmedLedgerSegment::decode(&bytes)
+                            .map_err(PipelineError::Format)?;
                     }
                 } else if domain == CHECKPOINT_METADATA_DOMAIN {
                     let metadata =

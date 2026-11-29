@@ -21,11 +21,11 @@ use std::sync::atomic::Ordering;
 
 use engine_core::{LodLevel, PresenceSample, Spine};
 use engine_persist::{
-    AwardCheckpoint, CancellationReason, ClassifiedSpan, ConsequenceEnvelope, ConsequenceId,
-    CounterValues, Coverage, DurabilityClass, FrontierEntry, GENERATIONS_IO_FAULT, JournalError,
-    MediumError, OccurrenceSpan, POINTER_DIR_SYNC_FAULT, PipelineError, PointerDurability,
-    SignalLane, SourceBaseline, SourcePosition, T1Journal, TransactionId, TransactionInput,
-    active_journal_path, read_journal_generations,
+    AwardCheckpoint, CancellationReason, CanonicalMedium, ClassifiedSpan, ConsequenceEnvelope,
+    ConsequenceId, CounterValues, Coverage, DurabilityClass, FrontierEntry, GENERATIONS_IO_FAULT,
+    JournalError, LocalFileMedium, MediumError, OccurrenceSpan, POINTER_DIR_SYNC_FAULT,
+    PipelineError, PointerDurability, SignalLane, SourceBaseline, SourcePosition, T1Journal,
+    TransactionId, TransactionInput, active_journal_path, read_journal_generations,
 };
 use engine_slice::backup::{backup_campaign, verify_backup};
 use engine_slice::crossing::{
@@ -1003,6 +1003,201 @@ fn a_manifest_io_failure_before_the_flip_leaves_the_authority_unchanged() {
         PointerDurability::Established,
         "the retry rotation's flip is durably established"
     );
+}
+
+/// (P5) The manifest-fault IN-PROCESS-RETRY child: the campaign, the
+/// armed ownership-record fault, the refused rotation (the ledger
+/// WAS appended — the authorship precedes the ownership record),
+/// then — WITHOUT any recovery or reopen, the SAME crossing — the
+/// disarmed retry. The retry must REUSE the head publication (the
+/// head-adjacency rule): exactly ONE ledger record across both
+/// attempts, the head unchanged by the retry. (The fault static is
+/// process-local; the arming lives in the spawned child exactly as
+/// the manifest-fault child above — never racing the parallel
+/// battery.)
+#[test]
+fn pp_b3_rotation_child_manifest_fault_in_process_retry() {
+    let Ok(store) = std::env::var(ROTATION_CHILD_STORE_ENV) else {
+        return;
+    };
+    let journal_path = std::env::var(ROTATION_CHILD_JOURNAL_ENV).unwrap();
+    let near = near_region_4();
+    let far = far_from_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let journal = T1Journal::open(&journal_path).unwrap();
+    let mut crossing =
+        SessionCrossing::open(Path::new(&store), journal, "child-manifest-retry").unwrap();
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    let mut journaled = Vec::new();
+    durable_boundary_receipts(
+        &mut crossing,
+        &mut spine,
+        &mut director,
+        &far,
+        &mut journaled,
+    );
+    // THE CONFIRMATION CYCLE: the boundary's captures confirm on the
+    // chain (the non-empty delta — the rotation's ledger
+    // publication must exist for the interrupted-retry window to be
+    // under test).
+    match crossing.commit_canonical() {
+        Ok(engine_persist::CommitOutcome::Confirmed(_)) => {}
+        Ok(other) => panic!("the boundary's captures confirm, got {other:?}"),
+        Err(error) => panic!("the boundary's captures confirm, got {error:?}"),
+    }
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    let records_before = {
+        let mut medium = LocalFileMedium::open(Path::new(&store)).unwrap();
+        medium.validate().unwrap().records
+    };
+    // THE INJECTED PRE-FLIP FAILURE (after the ledger append): the
+    // ownership record's I/O error.
+    GENERATIONS_IO_FAULT.store(true, Ordering::SeqCst);
+    let error = crossing
+        .rotate_journal()
+        .expect_err("the ownership-record I/O failure refuses the rotation");
+    assert!(
+        matches!(
+            error,
+            TransitionError::JournalFailed(PipelineError::Journal(JournalError::Io { .. }))
+        ),
+        "the injected manifest I/O error surfaces: {error:?}"
+    );
+    // THE IN-PROCESS RETRY: the SAME crossing, the fault disarmed —
+    // no recovery, no reopen. The head-adjacency reuse must return
+    // the first publication (never a second chained record).
+    GENERATIONS_IO_FAULT.store(false, Ordering::SeqCst);
+    let rotation = crossing
+        .rotate_journal()
+        .expect("the in-process retry completes");
+    let publication = rotation
+        .confirmed_ledger
+        .expect("the retry reports the reused boundary");
+    let records_after = {
+        let mut medium = LocalFileMedium::open(Path::new(&store)).unwrap();
+        medium.validate().unwrap().records
+    };
+    assert_eq!(
+        records_after,
+        records_before + 1,
+        "exactly ONE ledger record across BOTH attempts (no double publication)"
+    );
+    let head = {
+        let mut medium = LocalFileMedium::open(Path::new(&store)).unwrap();
+        medium.head().unwrap().unwrap()
+    };
+    assert_eq!(
+        head, publication.revision,
+        "the head IS the reused first publication — the retry appended nothing"
+    );
+    assert_eq!(
+        active_journal_path(Path::new(&journal_path)).unwrap(),
+        rotation.new_path,
+        "the retry's flip landed"
+    );
+}
+
+/// (P5) THE MANIFEST-FAULT IN-PROCESS-RETRY CONVERGENCE — the shadow
+/// review's Phase B.2 pre-landing finding, closed and pinned at the
+/// session level: a rotation failing AFTER the ledger append and
+/// retried by the SAME session (the exact window the reverted
+/// implementation would have double-published in — the position-tied
+/// key recomputes against the moved head and the keyed descent
+/// misses) must converge onto the cleanly-rotated twin's exact chain
+/// state: the same ledger revision, the same head, byte-identical
+/// records, identical object sets.
+#[test]
+fn a_manifest_fault_in_process_retry_converges_onto_the_clean_twin() {
+    let dir = TestDir::new("manifest-retry-convergence");
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "pp_b3_rotation_child_manifest_fault_in_process_retry",
+        ])
+        .env(ROTATION_CHILD_STORE_ENV, dir.store())
+        .env(ROTATION_CHILD_JOURNAL_ENV, dir.journal())
+        .status()
+        .expect("the child spawns");
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "the child's interrupted rotation and in-process retry completed with the reuse asserted"
+    );
+
+    // THE TWIN: the same campaign (the same founding and
+    // content-derived identities), rotated CLEANLY once — the
+    // intended chain state.
+    let twin = TestDir::new("manifest-retry-convergence-twin");
+    let near = near_region_4();
+    let far = far_from_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let journal = T1Journal::open(twin.journal()).unwrap();
+    let mut crossing =
+        SessionCrossing::open(&twin.store(), journal, "child-manifest-retry").unwrap();
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    let mut journaled = Vec::new();
+    durable_boundary_receipts(
+        &mut crossing,
+        &mut spine,
+        &mut director,
+        &far,
+        &mut journaled,
+    );
+    match crossing.commit_canonical() {
+        Ok(engine_persist::CommitOutcome::Confirmed(_)) => {}
+        Ok(other) => panic!("the twin's captures confirm, got {other:?}"),
+        Err(error) => panic!("the twin's captures confirm, got {error:?}"),
+    }
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    let twin_rotation = crossing
+        .rotate_journal()
+        .expect("the twin's rotation completes");
+    let twin_ledger = twin_rotation
+        .confirmed_ledger
+        .expect("the twin's rotation authored its confirmed ledger");
+    drop(crossing);
+    drop(spine);
+    drop(director);
+
+    // THE CONVERGENCE: identical object sets, the same head,
+    // byte-identical head records — the interrupted-and-retried
+    // session and the clean twin published the same bytes.
+    let objects = |store: &Path| -> std::collections::BTreeSet<String> {
+        std::fs::read_dir(store.join("objects"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        objects(&dir.store()),
+        objects(&twin.store()),
+        "the in-process retry converges on the twin's storage state"
+    );
+    {
+        let mut medium = LocalFileMedium::open(dir.store()).unwrap();
+        let mut twin_medium = LocalFileMedium::open(twin.store()).unwrap();
+        assert_eq!(
+            medium.validate().unwrap().records,
+            twin_medium.validate().unwrap().records,
+            "the same record count (one ledger revision each)"
+        );
+        let head = medium.head().unwrap().unwrap();
+        let twin_head = twin_medium.head().unwrap().unwrap();
+        assert_eq!(head, twin_head);
+        assert_eq!(
+            medium.read_record(&head).unwrap().canonical_bytes(),
+            twin_medium
+                .read_record(&twin_head)
+                .unwrap()
+                .canonical_bytes(),
+            "the ledger revision is byte-identical to the twin's"
+        );
+        assert_eq!(head, twin_ledger.revision);
+    }
 }
 
 /// The R5 child (the post-flip pointer-durability failure): the

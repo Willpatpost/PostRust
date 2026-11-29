@@ -944,6 +944,11 @@ fn the_multi_checkpoint_example_the_mandatory_retirement_chain() {
 /// armed seam inside the real Phase B.
 const RECLAIM_CHILD_STORE_ENV: &str = "S7_PP_B3_RECLAIM_CHILD_STORE";
 const RECLAIM_CHILD_JOURNAL_ENV: &str = "S7_PP_B3_RECLAIM_CHILD_JOURNAL";
+// (P5) The sqlite death child's database path (the both-providers
+// convergence twin's spawn channel; the gated twin is its only
+// consumer).
+#[cfg(feature = "crash-test-seams")]
+const RECLAIM_CHILD_DB_ENV: &str = "S7_PP_B3_RECLAIM_CHILD_DB";
 /// (OC-C3 CP-2, Windows; CP2-R1) The platform-policy guard for the
 /// LocalFileMedium-backed reclamation tests: the LocalFileMedium
 /// tier is platform-determined (Windows = ProcessCrashOnly per
@@ -1789,6 +1794,67 @@ fn rotated_two_checkpoint_campaign_at(
     (spine, director, crossing, s1, rotation.new_path)
 }
 
+/// (P5) The SQLite twin of the rotated campaign core (the
+/// both-providers convergence witnesses' fixture): the same
+/// two-checkpoint campaign + the pre-rotation far boundary + the
+/// rotation, over `StoreLocation::Database`. Returns the rotation's
+/// confirmed-ledger publication alongside (the convergence
+/// assertions pin it by name). (RMD-03) The helper rides the
+/// crash-test-seams feature — the gated sqlite death twin is its
+/// only consumer.
+#[cfg(feature = "crash-test-seams")]
+fn rotated_two_checkpoint_campaign_sqlite_at(
+    db: &Path,
+    journal_path: &Path,
+    campaign: &str,
+) -> (
+    Spine<NpcWorld>,
+    RegionDirector,
+    SessionCrossing,
+    Hash,
+    PathBuf,
+    Option<engine_persist::rotation::ConfirmedLedgerPublication>,
+) {
+    let far = far_from_region_4();
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let journal = T1Journal::open(journal_path).unwrap();
+    let mut crossing = SessionCrossing::open_at(
+        &StoreLocation::Database(db.to_path_buf()),
+        journal,
+        campaign,
+    )
+    .unwrap();
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+    let engine_persist::CommitOutcome::Confirmed(_) = crossing.commit_canonical().unwrap() else {
+        panic!("the captures confirm")
+    };
+    durable_boundary(&mut crossing, &mut spine, &mut director, &near);
+    run_ticks_near(&mut spine, &mut director, &near, 100);
+    let report1 = crossing
+        .publish_checkpoint(&mut spine, &mut director, 10)
+        .expect("the first checkpoint publishes");
+    let s1 = report1.range[report1.range.len() - 1];
+    run_ticks_near(&mut spine, &mut director, &near, 20);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    run_ticks_near(&mut spine, &mut director, &near, 20);
+    crossing
+        .publish_checkpoint(&mut spine, &mut director, 10)
+        .expect("the second checkpoint publishes");
+    durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+    let rotation = crossing.rotate_journal().expect("the rotation completes");
+    let publication = rotation.confirmed_ledger;
+    (
+        spine,
+        director,
+        crossing,
+        s1,
+        rotation.new_path,
+        publication,
+    )
+}
+
 /// The R1 child (the window-A real death): the campaign, then the
 /// armed last-unit seam — the process dies AFTER the LAST indexed
 /// record's deletion and BEFORE its referenced objects, the exact
@@ -2094,11 +2160,16 @@ fn a_real_death_before_the_journal_retirement_resumes_and_completes() {
         let mut medium = LocalFileMedium::open(dir.store()).unwrap();
         let summary = medium.validate().unwrap();
         assert_eq!(summary.reclaimed_records, 3);
-        // (OC-C3 CP-2) The count accounts explicitly for the
+        // (OC-C3 CP-2; P5) The count accounts explicitly for the
         // executed retirement's durable begin revision (the
         // crossing's fresh admission — one additional canonical
-        // revision between the audit and the marker).
-        assert_eq!(summary.records, 9);
+        // revision between the audit and the marker) AND the
+        // rotation's confirmed-ledger publication (the P5 head
+        // advance: the rotated campaign's ledger revision — one
+        // more canonical record between the campaign records and
+        // the audit; the CA-17 stage-2 design's "hash-chained into
+        // the chain itself").
+        assert_eq!(summary.records, 10);
     }
     let root_lock = {
         let name = dir
@@ -2165,6 +2236,289 @@ fn a_real_death_before_the_journal_retirement_resumes_and_completes() {
     let detail = match crossing.reclaim_checkpoint(&dir.journal(), 1) {
         Err(TransitionError::InstallIncompatible { detail, .. }) => detail,
         Err(other) => panic!("the converged re-run refuses, got {other:?}"),
+        Ok(_) => panic!("a completed reclamation never repeats"),
+    };
+    assert_eq!(detail, "reclaim/nothing-eligible");
+}
+
+/// (P5 / PERSIST-05) The interrupted-rotation child: the campaign,
+/// then the armed ownership-record fault — the rotation refuses
+/// AFTER the ledger authorship and BEFORE the pointer flip (the
+/// deterministic death-window simulation), and the child exits
+/// cleanly. The fault static is PROCESS-LOCAL, so the arming lives
+/// in a spawned child exactly like the crash-seam children — an
+/// in-process arming would race the parallel battery's reclamation
+/// reads of the same ownership record (the flake this test's first
+/// draft introduced).
+#[test]
+fn pp_b3_reclaim_child_interrupted_rotation() {
+    let Ok(store) = std::env::var(RECLAIM_CHILD_STORE_ENV) else {
+        return;
+    };
+    let journal = std::env::var(RECLAIM_CHILD_JOURNAL_ENV).unwrap();
+    let (spine, director, mut crossing, _s1, _mk1) =
+        two_checkpoint_campaign_at(Path::new(&store), Path::new(&journal), "rotation-retry");
+    drop(spine);
+    drop(director);
+    engine_persist::GENERATIONS_IO_FAULT.store(true, Ordering::SeqCst);
+    let refused = crossing.rotate_journal();
+    engine_persist::GENERATIONS_IO_FAULT.store(false, Ordering::SeqCst);
+    assert!(refused.is_err(), "the interrupted rotation refuses cleanly");
+}
+
+/// (P5 / PERSIST-05) THE ROTATION-RETRY CONVERGENCE — the named
+/// blocker's first-class local witness: the interrupted-authorship
+/// window (the rotation's confirmed-ledger publication appended
+/// BEFORE the pointer flip; a failure between them leaves the
+/// ledger INSTALLED and the authority UNMOVED), then the retried
+/// rotation over the SAME logical cut (nothing new confirmed). The
+/// retry must REUSE the installed publication (idempotent by cut,
+/// write-once) and converge onto the cleanly-rotated twin's exact
+/// chain state: the same ledger revision, the same head, and
+/// byte-identical records — the invariant the reverted t13/t14
+/// implementation broke when its wall-clock tick made the two
+/// publications diverge.
+#[test]
+fn a_rotation_retry_after_an_interrupted_authorship_converges_onto_the_clean_twin() {
+    let dir = TestDir::new("rotation-retry");
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "pp_b3_reclaim_child_interrupted_rotation"])
+        .env(RECLAIM_CHILD_STORE_ENV, dir.store())
+        .env(RECLAIM_CHILD_JOURNAL_ENV, dir.journal())
+        .status()
+        .expect("the child spawns");
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "the child performed the interrupted rotation and exited cleanly"
+    );
+
+    // THE INTERRUPTED STATE: the pointer never moved (the legacy
+    // journal remains the active authority) and the INERT ledger is
+    // installed on the chain (the authorship precedes the flip).
+    assert_eq!(
+        active_journal_path(&dir.journal()).unwrap(),
+        dir.journal(),
+        "the interrupted rotation flipped nothing"
+    );
+    let records_after_interrupt = {
+        let mut medium = LocalFileMedium::open(dir.store()).unwrap();
+        medium.validate().unwrap().records
+    };
+    // THE TWIN: the same campaign (the same founding, the same
+    // content-derived identities), rotated CLEANLY — the intended
+    // chain state.
+    let twin = TestDir::new("rotation-retry-twin");
+    let (spine, director, mut twin_crossing, _t_s1, _t_mk1) =
+        two_checkpoint_campaign(&twin, "rotation-retry");
+    drop(spine);
+    drop(director);
+    let twin_rotation = twin_crossing
+        .rotate_journal()
+        .expect("the twin's rotation completes");
+    let twin_ledger = twin_rotation
+        .confirmed_ledger
+        .expect("the twin's rotation authored its confirmed ledger");
+    drop(twin_crossing);
+
+    // THE RETRY: the recovery re-opens the campaign (the open walk
+    // bounds at the installed inert ledger), and the SAME rotation
+    // call again — observing the same logical cut — reuses the
+    // installed publication.
+    let (_spine, _director, mut retry) =
+        SessionCrossing::recover(&dir.store(), &dir.journal(), "rotation-retry")
+            .expect("the recovery opens over the un-flipped authority");
+    let retried = retry
+        .rotate_journal()
+        .expect("the retried rotation completes");
+    let reused = retried
+        .confirmed_ledger
+        .expect("the retry's report names the cold boundary it reused");
+    // THE WRITE-ONCE REUSE: the retry returned the twin's own
+    // publication identity — the same revision, the same directory,
+    // never a second chained directory.
+    assert_eq!(
+        reused.revision, twin_ledger.revision,
+        "the retry reused the installed publication (the same logical cut)"
+    );
+    assert_eq!(reused.directory, twin_ledger.directory);
+    assert_eq!(reused.cumulative, twin_ledger.cumulative);
+    // Exactly ONE ledger record was appended across BOTH attempts
+    // (the interrupted one and the retry).
+    let records_after_retry = {
+        let mut medium = LocalFileMedium::open(dir.store()).unwrap();
+        medium.validate().unwrap().records
+    };
+    let twin_records = {
+        let mut medium = LocalFileMedium::open(twin.store()).unwrap();
+        medium.validate().unwrap().records
+    };
+    assert_eq!(records_after_retry, twin_records);
+    assert_eq!(records_after_retry, records_after_interrupt);
+
+    // THE CONVERGENCE onto the twin: identical object sets, the same
+    // head, and byte-identical head records (the publication is a
+    // pure function of the cut — the death-retry twin and the clean
+    // twin publish the same bytes).
+    {
+        // (The ungated local collector — the suite's own
+        // `object_names` rides the crash-test-seams feature; this
+        // test runs in every configuration.)
+        let objects = |store: &Path| -> std::collections::BTreeSet<String> {
+            std::fs::read_dir(store.join("objects"))
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            objects(&dir.store()),
+            objects(&twin.store()),
+            "the retried rotation converges on the twin's storage state"
+        );
+    }
+    {
+        let mut medium = LocalFileMedium::open(dir.store()).unwrap();
+        let mut twin_medium = LocalFileMedium::open(twin.store()).unwrap();
+        let head = medium.head().unwrap().unwrap();
+        let twin_head = twin_medium.head().unwrap().unwrap();
+        assert_eq!(head, twin_head);
+        assert_eq!(
+            medium.read_record(&head).unwrap().canonical_bytes(),
+            twin_medium
+                .read_record(&twin_head)
+                .unwrap()
+                .canonical_bytes(),
+            "the ledger revision is byte-identical to the twin's"
+        );
+        assert_eq!(head, twin_ledger.revision);
+    }
+}
+
+/// The sqlite child (the P5 both-providers death twin): the ROTATED
+/// campaign over StoreLocation::Database, then the armed
+/// after-medium seam — the process dies AFTER the transactional
+/// medium deletes complete and BEFORE the audited stale journal
+/// generations retire (the same window-B shape as the local child;
+/// SQLite's Phase B is one transaction, so the interrupted state is
+/// all-or-nothing by construction).
+#[cfg(feature = "crash-test-seams")]
+#[test]
+fn pp_b3_reclaim_child_before_journals_sqlite() {
+    let Ok(db) = std::env::var(RECLAIM_CHILD_DB_ENV) else {
+        return;
+    };
+    let journal = std::env::var(RECLAIM_CHILD_JOURNAL_ENV).unwrap();
+    let (spine, director, mut crossing, _s1, _active, _publication) =
+        rotated_two_checkpoint_campaign_sqlite_at(Path::new(&db), Path::new(&journal), "child-db");
+    drop(spine);
+    drop(director);
+    ARM_RECLAIM_AFTER_MEDIUM.store(true, Ordering::SeqCst);
+    crossing
+        .reclaim_checkpoint(Path::new(&journal), 1)
+        .expect("the child reaches the armed seam");
+    panic!("the armed seam must terminate the child before this point");
+}
+
+/// (P5 / PERSIST-05) THE BOTH-PROVIDERS DEATH-RETRY CONVERGENCE —
+/// the invariant as a FIRST-CLASS test over the SQLite provider:
+/// the same window-B real death (after the transactional medium
+/// deletes, before the journal retirement) over a ROTATED sqlite
+/// campaign, resumed by the same retry, must converge onto the
+/// cleanly-reclaimed sqlite twin's exact chain state — identical
+/// record counts, the same head, and a byte-identical audit head
+/// (which implies the identical ledger publication underneath: the
+/// audit's parent chain runs through it).
+#[cfg(feature = "crash-test-seams")]
+#[test]
+fn a_sqlite_death_before_the_journal_retirement_converges_onto_the_clean_twin() {
+    let dir = TestDir::new("death-before-journals-db");
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "pp_b3_reclaim_child_before_journals_sqlite"])
+        .env(RECLAIM_CHILD_DB_ENV, dir.db())
+        .env(RECLAIM_CHILD_JOURNAL_ENV, dir.journal())
+        .status()
+        .expect("the child spawns");
+    assert_eq!(
+        status.code(),
+        Some(12),
+        "the child died after the transactional deletes, before the journal retirement"
+    );
+
+    // THE TWIN: the same rotated sqlite campaign, reclaimed cleanly.
+    let twin = TestDir::new("death-before-journals-db-twin");
+    let (spine, director, mut twin_crossing, _s1, _active, twin_publication) =
+        rotated_two_checkpoint_campaign_sqlite_at(&twin.db(), &twin.journal(), "child-db");
+    drop(spine);
+    drop(director);
+    let twin_ledger = twin_publication.expect("the sqlite rotation authored its confirmed ledger");
+    let twin_reclaim = twin_crossing
+        .reclaim_checkpoint(&twin.journal(), 1)
+        .expect("the twin's reclamation completes");
+    assert_eq!(twin_reclaim.eligible_records, 3);
+    drop(twin_crossing);
+
+    // THE RESUME: the recovery plus the same retry — the journal
+    // side of the manifest completes (the medium side already
+    // satisfied by the transaction).
+    let (_spine, _director, mut crossing) = SessionCrossing::recover_at(
+        &StoreLocation::Database(dir.db()),
+        &dir.journal(),
+        "child-db",
+    )
+    .expect("the post-crash recovery follows the pointer to the active journal");
+    let reclamation = crossing
+        .reclaim_checkpoint(&dir.journal(), 1)
+        .expect("the re-run resumes from the whole-manifest completion check");
+    assert_eq!(reclamation.eligible_records, 3);
+    assert_eq!(
+        reclamation.removed_objects, 0,
+        "the transactional medium side was already complete"
+    );
+
+    // THE CONVERGENCE onto the twin: identical record counts, the
+    // same head, and byte-identical audit heads.
+    {
+        let mut medium = SqliteMedium::open(dir.db()).unwrap();
+        let mut twin_medium = SqliteMedium::open(twin.db()).unwrap();
+        assert_eq!(
+            medium.validate().unwrap().records,
+            twin_medium.validate().unwrap().records,
+            "the resumed sqlite retry converges on the twin's record count"
+        );
+        let head = medium.head().unwrap().unwrap();
+        let twin_head = twin_medium.head().unwrap().unwrap();
+        assert_eq!(head, twin_head);
+        assert_eq!(
+            medium.read_record(&head).unwrap().canonical_bytes(),
+            twin_medium
+                .read_record(&twin_head)
+                .unwrap()
+                .canonical_bytes(),
+            "the sqlite audit revision is byte-identical to the twin's"
+        );
+        // The ledger publication underneath: the twin's own rotation
+        // report names the revision the death store must share (the
+        // audit's parent chain runs through it — the byte-identity
+        // above already implies it; this pins it by name).
+        let record = medium.read_record(&twin_ledger.revision).unwrap();
+        assert_eq!(
+            record.canonical_bytes(),
+            twin_medium
+                .read_record(&twin_ledger.revision)
+                .unwrap()
+                .canonical_bytes(),
+            "the sqlite ledger revision is byte-identical on both stores"
+        );
+    }
+
+    // THE CONVERGED IDEMPOTENCE: the subsequent call refuses.
+    let detail = match crossing.reclaim_checkpoint(&dir.journal(), 1) {
+        Err(TransitionError::InstallIncompatible { detail, .. }) => detail,
+        Err(other) => panic!("the converged sqlite re-run refuses, got {other:?}"),
         Ok(_) => panic!("a completed reclamation never repeats"),
     };
     assert_eq!(detail, "reclaim/nothing-eligible");
