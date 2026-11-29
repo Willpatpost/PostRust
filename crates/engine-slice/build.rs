@@ -1,36 +1,46 @@
 //! Build-time provenance for the S6-C3 soak runner: the exact git
 //! commit and clean/dirty status the binary was BUILT FROM (best
 //! effort — `unknown` when git is unavailable, e.g. an exported
-//! source tree). This is the "built-from" record the soak summary and
-//! evidence manifest carry; the hardware runbooks verify the RUNTIME
-//! checkout independently (`git rev-parse HEAD` + `git status
-//! --porcelain` before the run), because a cached build can outlive a
-//! checkout change.
+//! source tree). This is the "built-from" record the soak summary
+//! and evidence manifest carry; the hardware runbooks verify the
+//! RUNTIME checkout independently (`git rev-parse HEAD` + `git
+//! status --porcelain` before the run), because a cached build can
+//! outlive a checkout change.
+//!
+//! The stamping logic lives in `build_provenance.rs` (E5) so
+//! `tests/build_provenance.rs` exercises it over real temporary
+//! repositories; this file only wires the real environment, git
+//! binary, and cargo directive output.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn git_output(args: &[&str]) -> Option<String> {
-    let output = Command::new("git").args(args).output().ok()?;
+mod build_provenance;
+
+/// The real git runner (the resolver's contract: `Some` on a
+/// successful invocation — EMPTY output included — `None` when git
+/// is missing or the invocation fails).
+fn real_git(args: &[&str], cwd: &Path) -> Option<String> {
+    let output = Command::new("git").args(args).current_dir(cwd).output().ok()?;
     if !output.status.success() {
         return None;
     }
     String::from_utf8(output.stdout)
         .ok()
         .map(|text| text.trim().to_string())
-        .filter(|text| !text.is_empty())
 }
 
 fn main() {
-    let commit = git_output(&["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".into());
-    let dirty = git_output(&["status", "--porcelain"]).is_some_and(|status| !status.is_empty());
-    println!("cargo:rustc-env=S7_GIT_COMMIT={commit}");
-    println!("cargo:rustc-env=S7_GIT_DIRTY={dirty}");
-    // Re-run when the checkout moves so the recorded commit stays
-    // honest (the path is the workspace repository's, above this
-    // crate; when it does not exist — an export — the captured values
-    // simply stay as they were).
-    if Path::new("../../../.git/HEAD").exists() {
-        println!("cargo:rerun-if-changed=../../../.git/HEAD");
+    let crate_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let provenance = build_provenance::resolve(
+        &crate_root,
+        &|name| std::env::var(name).ok(),
+        &real_git,
+    );
+    for directive in build_provenance::cargo_directives(&provenance) {
+        println!("{directive}");
+    }
+    for (name, value) in build_provenance::rustc_env_exports(&provenance) {
+        println!("cargo:rustc-env={name}={value}");
     }
 }
