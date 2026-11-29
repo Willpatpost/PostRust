@@ -110,21 +110,19 @@ fn view_keys(views: &[ObligationView<'_>]) -> Vec<(u64, u64, Field, ObligationLo
 
 /// The mixed-population fixture — the audit's crossing scenario in
 /// miniature: the target class owns queued members in BOTH lanes and
-/// one BLOCKED member (an unmet cross-class dependency — the
-/// crossing's mixed queued/blocked plan shape), beside unrelated
-/// classes' queued work, one already-held target member, and one
-/// already-executed target member. Every due is far-future unless
-/// the test drives time, so nothing executes between the fixture
-/// steps.
+/// one BLOCKED member (parked at its own due on an unmet cross-class
+/// dependency — the crossing's mixed queued/blocked plan shape),
+/// beside unrelated classes' queued work. Nothing executes inside
+/// the fixture (the dependent parks instead; every other due is
+/// far-future), so the statistics stand at zero executions.
 fn mixed_fixture() -> Spine<RecordingWorld> {
     let mut spine = Spine::with_reservation(RecordingWorld::new(), 100, 50);
     // An unexecuted prerequisite for the blocked target member.
     let gate = spine
         .schedule(spec(EventClass(2), Field::Near, 9_000, 900))
         .expect("fixture scheduling is valid");
-    // The target class: queued near, queued far, and one blocked on
-    // the gate (born blocked — the dependency is scheduled but
-    // unexecuted).
+    // The target class: queued near, queued far, and one dependent
+    // that parks blocked on the gate when it comes due.
     for i in 0..6u64 {
         spine
             .schedule(spec(TARGET, Field::Near, 5_000 + i * 3, 100 + i))
@@ -136,7 +134,7 @@ fn mixed_fixture() -> Spine<RecordingWorld> {
             .expect("fixture scheduling is valid");
     }
     spine
-        .schedule(spec(TARGET, Field::Near, 5_100, 300).with_dependencies(vec![gate]))
+        .schedule(spec(TARGET, Field::Near, 2, 300).with_dependencies(vec![gate]))
         .expect("fixture scheduling is valid");
     // Unrelated queued work in both lanes.
     for i in 0..10u64 {
@@ -154,6 +152,11 @@ fn mixed_fixture() -> Spine<RecordingWorld> {
             ))
             .expect("fixture scheduling is valid");
     }
+    // Park the dependent: it comes due at tick 2 with its
+    // prerequisite (due 9_000) unexecuted — the run's own park path
+    // blocks it, exactly the cross-region shape the crossing
+    // suspends from the blocked set.
+    spine.run_ticks(3);
     spine
 }
 
@@ -214,39 +217,37 @@ fn class_query_matches_the_generic_enumeration_exactly() {
     for (label, spine) in shapes {
         // The COLD spine first: the scan fallback must agree with
         // the generic form byte-for-byte before anything warms.
-        let generic_cold = spine.collect_matching(|view| view.class == TARGET);
-        let indexed_cold = spine.collect_class(TARGET);
+        // (The key tuples are copied out — owned — before the spine
+        // moves into its warmed continuation below.)
+        let generic_cold_keys = view_keys(&spine.collect_matching(|view| view.class == TARGET));
+        let indexed_cold_keys = view_keys(&spine.collect_class(TARGET));
         assert_eq!(
-            view_keys(&indexed_cold),
-            view_keys(&generic_cold),
+            indexed_cold_keys, generic_cold_keys,
             "{label}: the cold (unwarmed) class query matches the generic enumeration"
         );
         // Then the WARM spine: the membership-driven form must agree
         // with the generic form on the SAME state.
         let mut warmed = spine;
         warmed.warm_class_index();
-        let generic_warm = warmed.collect_matching(|view| view.class == TARGET);
-        let indexed_warm = warmed.collect_class(TARGET);
+        let generic_warm_keys = view_keys(&warmed.collect_matching(|view| view.class == TARGET));
+        let indexed_warm_keys = view_keys(&warmed.collect_class(TARGET));
         assert_eq!(
-            view_keys(&indexed_warm),
-            view_keys(&generic_warm),
+            indexed_warm_keys, generic_warm_keys,
             "{label}: the warmed class query matches the generic enumeration"
         );
         // And the warm and cold answers agree with each other.
         assert_eq!(
-            view_keys(&indexed_warm),
-            view_keys(&indexed_cold),
+            indexed_warm_keys, indexed_cold_keys,
             "{label}: warming changes no collected obligation"
         );
         // The save→restore boundary: a restored spine resumes cold
         // (the index is wire-invisible), and its query still agrees.
         let bytes = warmed.save_bytes();
-        let mut restored: Spine<RecordingWorld> =
-            Spine::restore(&bytes, Diagnostics::new(Level::Off))
-                .expect("the fixture spine restores");
+        let restored: Spine<RecordingWorld> = Spine::restore(&bytes, Diagnostics::new(Level::Off))
+            .expect("the fixture spine restores");
         assert_eq!(
             view_keys(&restored.collect_class(TARGET)),
-            view_keys(&indexed_warm),
+            indexed_warm_keys,
             "{label}: the restored spine's class query matches the live spine's"
         );
     }

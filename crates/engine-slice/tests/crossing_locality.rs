@@ -111,7 +111,7 @@ const FOREIGN: u64 = 0x5EED_0000;
 /// crossing's mixed queued/blocked plan shape — the plan must carry
 /// and suspend all of them id-exactly). Every due is far-future, so
 /// nothing executes within these scenarios.
-fn inject_mixed_region_work(spine: &mut Spine<NpcWorld>) -> EventId {
+fn inject_mixed_region_work(spine: &mut Spine<NpcWorld>) {
     let gate = spine
         .schedule(
             EventSpec::new(
@@ -152,20 +152,22 @@ fn inject_mixed_region_work(spine: &mut Spine<NpcWorld>) -> EventId {
             )
             .expect("the queued far obligation schedules");
     }
-    let blocked = spine
+    spine
         .schedule(
             EventSpec::new(
                 EventClass(4),
-                Schedule::AtLogicalTime {
-                    due: Tick(1_000_000),
-                },
+                Schedule::AtLogicalTime { due: Tick(140) },
                 FOREIGN | 0xC0,
             )
             .in_field(Field::Near)
             .with_dependencies(vec![gate]),
         )
         .expect("the blocked obligation schedules");
-    blocked
+    // Park the dependent: it is already overdue against the
+    // scenario's clock, so a few ticks pop it and park it on the
+    // unexecuted gate — the run's own park path, the crossing's
+    // mixed queued/blocked plan shape made real.
+    spine.run_ticks(3);
 }
 
 /// One far-future region-5 arrival — the post-plan work the gap
@@ -185,9 +187,8 @@ fn schedule_post_plan_arrival(spine: &mut Spine<NpcWorld>) -> EventId {
         .expect("the arrival schedules")
 }
 
-/// The foreign-payload region-4 obligations currently pending (the
-/// injected mixed work — identified by the payload tag, never by an
-/// npc interpretation).
+/// The foreign-payload region-4 obligations currently pending ONLY
+/// (queued or blocked — the refusal test's survivors).
 fn injected_pending(spine: &Spine<NpcWorld>) -> Vec<EventId> {
     spine
         .collect_matching(|view| (view.payload >> 16) == (FOREIGN >> 16))
@@ -195,6 +196,28 @@ fn injected_pending(spine: &Spine<NpcWorld>) -> Vec<EventId> {
         .filter(|view| view.class == EventClass(4))
         .map(|view| view.id)
         .collect()
+}
+
+/// The foreign-payload region-4 obligations currently pending OR
+/// held (the injected mixed work — identified by the payload tag,
+/// never by an npc interpretation; after a deactivation boundary
+/// they are held, before it they are queued or blocked).
+fn injected_ids(spine: &Spine<NpcWorld>) -> Vec<EventId> {
+    let mut ids: Vec<EventId> = spine
+        .collect_matching(|view| (view.payload >> 16) == (FOREIGN >> 16))
+        .iter()
+        .filter(|view| view.class == EventClass(4))
+        .map(|view| view.id)
+        .collect();
+    ids.extend(
+        spine
+            .held_view()
+            .iter()
+            .filter(|view| view.class == EventClass(4) && (view.payload >> 16) == (FOREIGN >> 16))
+            .map(|view| view.id),
+    );
+    ids.sort_unstable_by_key(|id| id.seq);
+    ids
 }
 
 #[test]
@@ -306,7 +329,7 @@ fn durable_deactivation_with_mixed_work_matches_the_legacy_state() {
     );
     // The injected obligations — queued AND blocked at plan time —
     // are held id-exactly on both sides.
-    let expected = injected_pending(&legacy_spine);
+    let expected = injected_ids(&legacy_spine);
     assert_eq!(expected.len(), 6, "three near, two far, one blocked");
     let legacy_held: Vec<EventId> = legacy_spine
         .held_view()
@@ -346,21 +369,60 @@ fn post_plan_arrivals_survive_the_staged_install() {
     let journal = T1Journal::open(dir.journal()).unwrap();
     let mut crossing =
         SessionCrossing::open(&dir.store(), journal, "post-plan-arrival-campaign").unwrap();
+    // The same full far boundary the legacy twin drove, with the
+    // post-plan arrival scheduled inside region 4's gap — between
+    // that deactivation's preparation and its install (a later
+    // region's boundary then holds it, exactly as the legacy twin's
+    // apply does for the same arrival scheduled before its own
+    // boundary run).
     let now = spine.clock();
     let mut arrival = None;
-    crossing
-        .debug_deactivate_around_install(&mut spine, &mut director, 4, now, |spine, _| {
-            // Between durability and installation: the post-plan
-            // arrival (never part of the prepared plan).
-            arrival = Some(schedule_post_plan_arrival(spine));
-        })
-        .expect("the deactivation commits with the arrival beside it");
+    for region in 0..REGION_COUNT {
+        let current = director.levels()[region];
+        let next = director.target_level(region, &[far]);
+        if next == current {
+            continue;
+        }
+        if next == LodLevel::Dormant {
+            if region == 4 {
+                crossing
+                    .debug_deactivate_around_install(
+                        &mut spine,
+                        &mut director,
+                        4,
+                        now,
+                        |spine, _| {
+                            // Between durability and installation: the
+                            // post-plan arrival (never part of the
+                            // prepared plan).
+                            arrival = Some(schedule_post_plan_arrival(spine));
+                        },
+                    )
+                    .expect("the deactivation commits with the arrival beside it");
+            } else {
+                crossing
+                    .deactivate(&mut spine, &mut director, region, now)
+                    .expect("the deactivation commits");
+            }
+        } else if current == LodLevel::Dormant {
+            crossing
+                .activate(&mut spine, &mut director, region, next, now)
+                .expect("the activation installs");
+        } else {
+            director.transition_region(&mut spine, region, next, now);
+        }
+    }
     let arrival = arrival.expect("the gap scheduled the arrival");
     assert_eq!(arrival, legacy_arrival, "the twins scheduled the same id");
     assert_eq!(
-        spine.collect_matching(|view| view.id == arrival).len(),
+        spine.collect_matching(|view| view.id == arrival).len()
+            + spine
+                .held_view()
+                .iter()
+                .filter(|view| view.id == arrival)
+                .count(),
         1,
-        "the arrival is still queued after the install"
+        "the arrival survived the install (held by the later region-5 boundary)"
     );
     assert_eq!(
         stage4_state_fingerprint(&spine, &director),
