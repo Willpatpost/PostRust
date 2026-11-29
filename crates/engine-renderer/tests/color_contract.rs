@@ -1,0 +1,490 @@
+//! The G5 color-and-sampling contract witnesses (review-audit R2, lane
+//! `ee/review-g5` @ base `f34bfaa`; the decisions live in
+//! `docs/engineering-excellence/DECISION-G5-color-and-sampling.md`).
+//!
+//! THE WITNESS DISCIPLINE (per the campaign rule: red first, committed
+//! before the fix):
+//!
+//! - The five WIRING witnesses (`the_post_shader_applies...`,
+//!   `the_surface_pick_routes...`, `the_scene_upload_consumes...`,
+//!   `texture_uploads_admit...`, `the_sampler_pool_serves...`) are
+//!   source-verified constraints in the audit's own currency ("Source-
+//!   verified constraints, no measured quality or throughput result in
+//!   this pass"): they read the real shader/source files and assert the
+//!   DESIRED contract's presence. They compile and run RED at the
+//!   literal base `f34bfaa` — post.wgsl:90 writes tone-mapped values
+//!   directly, context.rs:1629 takes the first available format,
+//!   corner.rs:196/221/253 uploads UNORM + nearest with no planner,
+//!   and textures.rs:171/315/515 creates one mip level with a
+//!   nearest-only sampler — exactly the audit's four defects.
+//! - `srgb_color_assets_upload_in_the_srgb_view_format` holds the
+//!   pre-fix answer (`vulkan_format` returns UNORM for both semantics —
+//!   today's behavior) so it is red at this commit and turns green when
+//!   the fix applies the per-texture semantics decode.
+//! - The remaining tests are the contract's REFERENCE pins (the sRGB
+//!   transfer math, the display-transfer accounting, the swatch table
+//!   on both presentation paths, the surface ladder, the sampler-policy
+//!   table, the linear-light mip downsampling, the residency estimate,
+//!   and the overlay blend reference) — green here, pinning the
+//!   reference calculations the audit asks to be recorded.
+
+use engine_renderer::textures::{
+    AssetSamplerPolicy, ColorSemantics, DisplayTransfer, MipLevel, TextureRole, vk,
+};
+
+fn source(relative: &str) -> String {
+    let path = format!("{}/{}", env!("CARGO_MANIFEST_DIR"), relative);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {path}: {error}"))
+}
+
+// ═══════════════════ the RED witnesses (wiring) ═══════════════════
+
+/// WITNESS (missing display transfer, the UNORM path — audit
+/// post.wgsl:90): the post shader must ENCODE its tonemapped
+/// display-referred linear values before the store — the one transfer
+/// a plain UNORM attachment under SRGB_NONLINEAR presentation requires.
+/// Red at base: the shader writes tone-mapped values directly.
+#[test]
+fn the_post_shader_applies_the_presentation_encode() {
+    let shader = source("shaders/post.wgsl");
+    assert!(
+        shader.contains("fn presentation_encode"),
+        "post.wgsl defines the presentation transfer"
+    );
+    assert!(
+        shader.contains("presentation_encode(tonemap("),
+        "the final store routes the tonemapped channels through the transfer"
+    );
+}
+
+/// WITNESS (first-available surface pick — audit context.rs:1629): the
+/// surface decision must route through the contract ladder
+/// (`surface_format_decision`), which prefers the supported UNORM pairs
+/// and refuses unsupported ones fail-visibly. Red at base: the pick is
+/// a find-then-first with no decision function.
+#[test]
+fn the_surface_pick_routes_through_the_contract_ladder() {
+    let context = source("src/vulkan/context.rs");
+    assert!(
+        context.contains("surface_format_decision("),
+        "pick_surface_format routes through the contract ladder"
+    );
+}
+
+/// WITNESS (no per-texture semantics at the upload — audit
+/// corner.rs:196/221/253): the scene attach must consume the planner
+/// (`plan_texture_upload` + `TextureRole`) so the semantics, format and
+/// sampler policy are decided per texture before authoring. Red at
+/// base: the attach hardcodes R8G8B8A8_UNORM and the nearest sampler.
+#[test]
+fn the_scene_upload_consumes_the_planner() {
+    let corner = source("src/vulkan/passes/corner.rs");
+    assert!(
+        corner.contains("plan_texture_upload("),
+        "the scene attach plans its uploads through the role table"
+    );
+}
+
+/// WITNESS (one-mip upload surface — audit textures.rs:171/315): the
+/// upload surface must admit a planned mip CHAIN — one image with N
+/// levels and per-level copies (`upload_mip_chain`). Red at base: both
+/// upload implementations create exactly one mip level.
+#[test]
+fn texture_uploads_admit_planned_mip_chains() {
+    let textures = source("src/textures.rs");
+    assert!(
+        textures.contains("fn upload_mip_chain"),
+        "the upload surface admits a full offline mip chain"
+    );
+    assert!(
+        textures.contains(".mip_level("),
+        "the chain's copies address each level"
+    );
+}
+
+/// WITNESS (nearest-only sampler policy — audit textures.rs:515): the
+/// sampler pool must serve the asset policy — the trilinear sampler
+/// (`MIPMAP_LINEAR`) exists for world materials, nearest kept for the
+/// glyph atlas and pixel art. Red at base: the pool creates one
+/// nearest sampler and nothing else.
+#[test]
+fn the_sampler_pool_serves_the_asset_policy() {
+    let textures = source("src/textures.rs");
+    assert!(
+        textures.contains("ensure_for"),
+        "the pool serves the planned policy"
+    );
+    assert!(
+        textures.contains("SamplerMipmapMode::LINEAR"),
+        "the trilinear sampler's mip filtering exists"
+    );
+}
+
+// ═══════════════ the RED witness (semantics decode) ═══════════════
+
+/// WITNESS (no per-texture semantics decode — audit albedo_sample.wgsl
+/// reads authored values directly): sRGB color assets must upload in
+/// the `_SRGB` view format so the hardware decodes exactly once at
+/// sample time; linear data keeps plain UNORM. Red at this commit (the
+/// mapping holds today's UNORM-for-everything answer); green when the
+/// contract is applied.
+#[test]
+fn srgb_color_assets_upload_in_the_srgb_view_format() {
+    assert_eq!(
+        ColorSemantics::Srgb.vulkan_format(),
+        vk::Format::R8G8B8A8_SRGB,
+        "authored sRGB color decodes through the view format"
+    );
+    assert_eq!(
+        ColorSemantics::LinearData.vulkan_format(),
+        vk::Format::R8G8B8A8_UNORM,
+        "linear data passes through unchanged"
+    );
+}
+
+// ═══════════════════ the reference pins ═══════════════════
+
+/// The sRGB transfer REFERENCE (the calculation D-G5-3 records): the
+/// Khronos piecewise decode and its exact inverse — the implicit
+/// conversion VkColorSpaceKHR::SRGB_NONLINEAR assigns to the
+/// application, mirrored by post.wgsl's `presentation_encode`.
+#[test]
+fn the_srgb_transfer_reference_matches_the_khronos_piecewise() {
+    use engine_renderer::textures::{srgb_decode_unit, srgb_encode_unit};
+    // Fixed points and the linear segment (bit-equal arithmetic).
+    assert_eq!(srgb_decode_unit(0.0), 0.0);
+    assert_eq!(srgb_decode_unit(1.0), 1.0);
+    assert_eq!(srgb_decode_unit(0.03), 0.03 / 12.92, "the linear segment");
+    assert_eq!(srgb_encode_unit(0.0), 0.0);
+    // The curve's f32 form lands one ulp under 1.0 at the top anchor
+    // (1.055·1 − 0.055 in f32) — documented; the quantized byte is
+    // exactly 255 either way.
+    assert!((srgb_encode_unit(1.0) - 1.0).abs() < 1e-6);
+    assert_eq!(srgb_encode_unit(0.002), 12.92 * 0.002, "the linear segment");
+    // The curve segment's published anchors (hand-derived, ±5e-4).
+    for (encoded, linear) in [
+        (0.5, 0.214_041),
+        (128.0 / 255.0, 0.215_863),
+        (188.0 / 255.0, 0.502_935),
+    ] {
+        assert!(
+            (srgb_decode_unit(encoded) - linear).abs() < 5e-4,
+            "decode({encoded}) ≈ {linear}"
+        );
+    }
+    assert!((srgb_encode_unit(0.5) - 0.735_357).abs() < 5e-4);
+    assert!((srgb_encode_unit(0.18) - 0.461_387).abs() < 5e-4);
+    // The pair is inverse up to float rounding on the unit domain.
+    for value in [0.02f32, 0.18, 0.5, 0.9] {
+        let roundtrip = srgb_encode_unit(srgb_decode_unit(value));
+        assert!(
+            (roundtrip - value).abs() < 1e-4,
+            "encode(decode({value})) ≈ {value} (got {roundtrip})"
+        );
+    }
+}
+
+/// The display-transfer ACCOUNTING: precisely one transfer per
+/// supported (format, color space) pair, `None` (a typed refusal at
+/// surface pick) for everything else.
+#[test]
+fn display_transfer_accounting_covers_both_presentation_paths() {
+    use engine_renderer::textures::display_transfer_for;
+    let srgb = vk::ColorSpaceKHR::SRGB_NONLINEAR;
+    assert_eq!(
+        display_transfer_for(vk::Format::B8G8R8A8_UNORM, srgb),
+        Some(DisplayTransfer::ShaderSrgbEncode),
+        "the preferred pair: the post shader encodes"
+    );
+    assert_eq!(
+        display_transfer_for(vk::Format::R8G8B8A8_UNORM, srgb),
+        Some(DisplayTransfer::ShaderSrgbEncode)
+    );
+    assert_eq!(
+        display_transfer_for(vk::Format::B8G8R8A8_SRGB, srgb),
+        Some(DisplayTransfer::HardwareSrgbWrite),
+        "an _SRGB attachment: the hardware encodes on write"
+    );
+    assert_eq!(
+        display_transfer_for(vk::Format::R8G8B8A8_SRGB, srgb),
+        Some(DisplayTransfer::HardwareSrgbWrite)
+    );
+    // Unsupported pairs are refused, never guessed.
+    assert_eq!(
+        display_transfer_for(
+            vk::Format::B8G8R8A8_UNORM,
+            vk::ColorSpaceKHR::PASS_THROUGH_EXT
+        ),
+        None,
+        "non-sRGB-nonlinear color spaces need their own transfer definitions"
+    );
+    assert_eq!(
+        display_transfer_for(vk::Format::R5G6B5_UNORM_PACK16, srgb),
+        None,
+        "formats outside the presentation contract are refused"
+    );
+}
+
+/// The SWATCH table (the audit's known color swatches, verified on BOTH
+/// presentation paths — CPU-side): the same display-referred linear
+/// value presents the SAME byte on the plain-UNORM path (shader
+/// transfer) and the _SRGB attachment path (hardware transfer), and —
+/// for mid-tones — DIFFERS from today's untransferred store, recording
+/// D-G5-3's intended visual delta (mid-tones brighten per the OETF).
+#[test]
+fn known_swatches_present_identically_on_both_presentation_paths() {
+    use engine_renderer::textures::{presented_byte_srgb_attachment, presented_byte_unorm};
+    // (display-referred linear, presented byte) — the OETF table.
+    for (linear, byte) in [
+        (0.0f32, 0u8),
+        (1.0, 255),
+        (0.5, 188),
+        (0.18, 118),
+        (0.215_863, 128),
+        (0.003, 10),
+    ] {
+        assert_eq!(
+            presented_byte_unorm(linear),
+            byte,
+            "the UNORM path presents linear {linear} as {byte}"
+        );
+        assert_eq!(
+            presented_byte_srgb_attachment(linear),
+            byte,
+            "the sRGB attachment path presents the SAME byte (one transfer either way)"
+        );
+    }
+    // The intended delta, recorded: the defective untransferred store
+    // quantized linear values directly (0.5 → 128, 0.18 → 46); the
+    // transfer moves every mid-tone up the OETF.
+    for (linear, old_byte) in [(0.5f32, 128u8), (0.18, 46)] {
+        assert_ne!(
+            presented_byte_unorm(linear),
+            old_byte,
+            "D-G5-3: linear {linear} no longer presents as the raw quantized {old_byte}"
+        );
+    }
+}
+
+/// The surface ladder: the supported UNORM pairs in preference order
+/// (list position never overrides the ladder), and fail-visible
+/// refusals for sRGB-attachment-only, exotic-color-space-only and empty
+/// offerings (replacing "take the first available format").
+#[test]
+fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs() {
+    use engine_renderer::textures::surface_format_decision;
+    let srgb = vk::ColorSpaceKHR::SRGB_NONLINEAR;
+    let pass_through = vk::ColorSpaceKHR::PASS_THROUGH_EXT;
+    // The classic pair wins wherever it sits in the list.
+    let offered = [
+        (vk::Format::B8G8R8A8_SRGB, srgb),
+        (vk::Format::B8G8R8A8_UNORM, srgb),
+    ];
+    let (format, space, transfer) =
+        surface_format_decision(&offered).expect("the supported pair is present");
+    assert_eq!((format, space), (vk::Format::B8G8R8A8_UNORM, srgb));
+    assert_eq!(transfer, DisplayTransfer::ShaderSrgbEncode);
+    // The ladder's order beats the list's order.
+    let offered = [
+        (vk::Format::A8B8G8R8_UNORM_PACK32, srgb),
+        (vk::Format::R8G8B8A8_UNORM, srgb),
+    ];
+    let (format, _, _) = surface_format_decision(&offered).expect("two supported pairs");
+    assert_eq!(format, vk::Format::R8G8B8A8_UNORM, "the ladder's order");
+    // The third supported pair stands alone.
+    let offered = [(vk::Format::A8B8G8R8_UNORM_PACK32, srgb)];
+    let (format, _, _) = surface_format_decision(&offered).expect("the third supported pair");
+    assert_eq!(format, vk::Format::A8B8G8R8_UNORM_PACK32);
+    // An sRGB-attachment-only surface is REFUSED (its transfer needs
+    // the no-encode post generation — see D-G5-3), never silently
+    // double-encoded or first-available-guessed.
+    let offered = [(vk::Format::B8G8R8A8_SRGB, srgb)];
+    let error = surface_format_decision(&offered).expect_err("sRGB-attachment-only refuses");
+    let text = format!("{error:?}");
+    assert!(text.contains("no supported surface pair"), "{text}");
+    // An exotic color space is refused the same way.
+    let offered = [(vk::Format::B8G8R8A8_UNORM, pass_through)];
+    assert!(surface_format_decision(&offered).is_err());
+    // Empty is the existing refusal shape.
+    let error = surface_format_decision(&[]).expect_err("empty refuses");
+    let text = format!("{error:?}");
+    assert!(text.contains("surface has no formats"), "{text}");
+}
+
+/// The sampler-policy table (the audit's asset policy): world materials
+/// plan trilinear over a full offline chain; pixel art and the glyph
+/// atlas keep nearest at a single level; the procedural scene set is
+/// D-G5-1's grandfather (linear data, nearest, single level — today's
+/// exact device behavior, every pin preserved).
+#[test]
+fn world_materials_plan_trilinear_offline_mip_chains() {
+    use engine_renderer::textures::plan_texture_upload;
+    let world = plan_texture_upload(TextureRole::WorldMaterial, (256, 256));
+    assert_eq!(world.semantics, ColorSemantics::Srgb);
+    assert_eq!(world.filtering, AssetSamplerPolicy::Trilinear);
+    assert_eq!(world.mip_levels, 9, "256² carries the full chain");
+    let rectangular = plan_texture_upload(TextureRole::WorldMaterial, (300, 256));
+    assert_eq!(rectangular.mip_levels, 9, "1 + floor(log2(max axis))");
+    let pixel_art = plan_texture_upload(TextureRole::PixelArt, (256, 256));
+    assert_eq!(pixel_art.semantics, ColorSemantics::Srgb);
+    assert_eq!(pixel_art.filtering, AssetSamplerPolicy::Nearest);
+    assert_eq!(pixel_art.mip_levels, 1, "pixel art stays at native scale");
+    let atlas = plan_texture_upload(TextureRole::GlyphAtlas, (512, 512));
+    assert_eq!(atlas.filtering, AssetSamplerPolicy::Nearest);
+    assert_eq!(
+        atlas.mip_levels, 1,
+        "the glyph atlas keeps its nearest single level"
+    );
+    let procedural = plan_texture_upload(TextureRole::ProceduralSceneAlbedo, (256, 256));
+    assert_eq!(procedural.semantics, ColorSemantics::LinearData);
+    assert_eq!(procedural.filtering, AssetSamplerPolicy::Nearest);
+    assert_eq!(
+        procedural.mip_levels, 1,
+        "D-G5-1: the grandfathered single level"
+    );
+    assert_eq!(
+        procedural.format,
+        vk::Format::R8G8B8A8_UNORM,
+        "D-G5-1: exactly today's upload format"
+    );
+}
+
+/// The audit's sRGB checker, downsampled in LINEAR light: the 2×2
+/// 255/0 checker's level-1 texel is the linear average 0.5 re-encoded
+/// (byte 188), not the encoded-space average (128). Linear data boxes
+/// directly (128). Alpha is not a color — it averages linearly and
+/// never rides the curve.
+#[test]
+fn srgb_checkers_downsample_in_linear_light() {
+    use engine_renderer::textures::generate_mip_chain;
+    let texel = |shade: u8| [shade, shade, shade, 255u8];
+    // A 2×2 checker: two white texels, two black.
+    let base: Vec<u8> = [texel(255), texel(0), texel(255), texel(0)].concat();
+    let extent = vk::Extent2D {
+        width: 2,
+        height: 2,
+    };
+    let srgb_chain = generate_mip_chain(ColorSemantics::Srgb, extent, &base);
+    assert_eq!(srgb_chain.len(), 2, "2×2 carries one derived level");
+    let level1 = &srgb_chain[1];
+    assert_eq!((level1.extent.width, level1.extent.height), (1, 1));
+    assert_eq!(
+        &level1.texels,
+        &[188, 188, 188, 255],
+        "LINEAR-light average 0.5 re-encoded is byte 188 (not 128)"
+    );
+    // The same checker as LINEAR data boxes directly.
+    let linear_chain = generate_mip_chain(ColorSemantics::LinearData, extent, &base);
+    assert_eq!(
+        &linear_chain[1].texels,
+        &[128, 128, 128, 255],
+        "linear data averages in place (127.5 rounds to 128)"
+    );
+    // A uniform field is a quantization fixed point through the chain.
+    let uniform: Vec<u8> = [[128u8, 128, 128, 255]; 4].concat();
+    let chain = generate_mip_chain(ColorSemantics::Srgb, extent, &uniform);
+    assert_eq!(&chain[1].texels, &[128, 128, 128, 255]);
+    // The real procedural texture chains with its base preserved
+    // verbatim (D-G5-1's byte stability, through the generator).
+    let procedural = engine_renderer::proc_texture::procedural_texture(0);
+    let chain = generate_mip_chain(
+        ColorSemantics::LinearData,
+        vk::Extent2D {
+            width: 256,
+            height: 256,
+        },
+        &procedural,
+    );
+    assert_eq!(chain.len(), 9);
+    assert_eq!(chain[0].texels, procedural, "the base level rides verbatim");
+    assert_eq!(
+        (chain[8].extent.width, chain[8].extent.height),
+        (1, 1),
+        "the floor-halving ladder ends at 1×1"
+    );
+}
+
+/// The residency-budget estimate (D-G5-4): a 256² RGBA8 chain costs
+/// 349,524 B (base 262,144 B + 87,380 B overhead = 33.33% — the
+/// audit's "about one third"); documented, no RSS required.
+#[test]
+fn mip_chains_cost_the_documented_third_of_base_storage() {
+    use engine_renderer::textures::{
+        generate_mip_chain, mip_chain_overhead_ratio, mip_chain_storage_bytes,
+    };
+    let base = vec![96u8; 256 * 256 * 4];
+    let chain = generate_mip_chain(
+        ColorSemantics::LinearData,
+        vk::Extent2D {
+            width: 256,
+            height: 256,
+        },
+        &base,
+    );
+    assert_eq!(mip_chain_storage_bytes(&chain), 349_524);
+    let ratio = mip_chain_overhead_ratio(&chain);
+    assert!(
+        (ratio - 1.0 / 3.0).abs() < 1e-4,
+        "the overhead is the documented ~1/3 of base: {ratio}"
+    );
+    // Level extents follow Vulkan's floor rule (level k = base >> k).
+    let extents: Vec<(u32, u32)> = chain
+        .iter()
+        .map(|level: &MipLevel| (level.extent.width, level.extent.height))
+        .collect();
+    assert_eq!(
+        extents,
+        [
+            (256, 256),
+            (128, 128),
+            (64, 64),
+            (32, 32),
+            (16, 16),
+            (8, 8),
+            (4, 4),
+            (2, 2),
+            (1, 1)
+        ]
+    );
+}
+
+/// The overlay blend REFERENCE (the audit's "overlay blending checked
+/// against a reference computation"): the exact equation the overlay
+/// pipeline state (SRC_ALPHA / ONE_MINUS_SRC_ALPHA on RGB, ONE / ZERO
+/// on alpha) and overlay_atlas.wgsl's `fs_main` (source alpha =
+/// `lum · tint.a`) implement — HUD tints are display-referred and
+/// blend AFTER the display transfer (D-G5-2).
+#[test]
+fn overlay_blending_matches_the_pipeline_reference() {
+    use engine_renderer::textures::overlay_source_over;
+    // A hand-computed glyph: full coverage over a mid background.
+    let dst = [0.2, 0.2, 0.2, 1.0];
+    let tint = [0.72, 1.0, 0.78, 0.85];
+    let blended = overlay_source_over(dst, tint, 1.0);
+    let src_a = 0.85f32;
+    let expected = [
+        0.72 * src_a + 0.2 * (1.0 - src_a),
+        1.0 * src_a + 0.2 * (1.0 - src_a),
+        0.78 * src_a + 0.2 * (1.0 - src_a),
+        src_a,
+    ];
+    for channel in 0..4 {
+        assert!(
+            (blended[channel] - expected[channel]).abs() < 1e-6,
+            "channel {channel}: {} vs {}",
+            blended[channel],
+            expected[channel]
+        );
+    }
+    // Partial coverage scales the source alpha first (lum · tint.a).
+    let blended = overlay_source_over(dst, tint, 0.5);
+    let src_a = 0.5f32 * 0.85;
+    assert!((blended[3] - src_a).abs() < 1e-6, "alpha is lum·tint.a");
+    assert!(
+        (blended[0] - (0.72 * src_a + 0.2 * (1.0 - src_a))).abs() < 1e-6,
+        "rgb weights the scaled source alpha"
+    );
+    // A solid rectangle (coverage 1, opaque tint) fully replaces.
+    let blended = overlay_source_over(dst, [0.1, 0.2, 0.3, 1.0], 1.0);
+    assert_eq!(blended, [0.1, 0.2, 0.3, 1.0]);
+}

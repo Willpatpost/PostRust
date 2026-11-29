@@ -1617,6 +1617,17 @@ fn pick_physical_device(
 /// classic 24-bit surface). Called once before pipelines, which bake the
 /// format into the render pass; recreation re-picks and rebuilds if it
 /// changed (rare).
+///
+/// G5 (audit R2): the pick routes through the CONTRACT LADDER
+/// (`textures::surface_format_decision`) — the supported (format,
+/// color space) pairs are explicit, each carrying exactly one display
+/// transfer (`textures::display_transfer_for`; the plain-UNORM pair's
+/// transfer is post.wgsl's `presentation_encode`), and an offering
+/// with no supported pair REFUSES fail-visibly (naming what was
+/// offered and the follow-up arms) instead of taking the first
+/// available format. On the classic window surface the pick is
+/// UNCHANGED: B8G8R8A8_UNORM + SRGB_NONLINEAR, wherever it sits in
+/// the list.
 pub(crate) fn pick_surface_format(
     ctx: &VulkanContext,
 ) -> Result<(vk::Format, vk::ColorSpaceKHR), RendererError> {
@@ -1625,15 +1636,12 @@ pub(crate) fn pick_surface_format(
             .get_physical_device_surface_formats(ctx.physical_device, ctx.surface)
     }
     .map_err(|error| RendererError::vk(error, "surface formats"))?;
-    formats
+    let offered: Vec<(vk::Format, vk::ColorSpaceKHR)> = formats
         .iter()
-        .find(|f| {
-            f.format == vk::Format::B8G8R8A8_UNORM
-                && f.color_space == vk::ColorSpaceKHR::SRGB_NONLINEAR
-        })
-        .or_else(|| formats.first())
-        .map(|f| (f.format, f.color_space))
-        .ok_or_else(|| RendererError::NoDevice("surface has no formats".into()))
+        .map(|format| (format.format, format.color_space))
+        .collect();
+    let (format, color_space, _transfer) = super::textures::surface_format_decision(&offered)?;
+    Ok((format, color_space))
 }
 
 /// Depth format aspect flags for a given Vulkan format.
