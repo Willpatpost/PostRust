@@ -73,6 +73,44 @@
 
 use std::sync::OnceLock;
 
+/// R8's AUDIT SEAM (project-review campaign): the process-wide count
+/// of inverse-bind data constructions — every
+/// [`SkinBind::from_skeleton`] and every admitted
+/// [`crate::asset::SkeletonAsset`] (computed OR imported binds)
+/// increments it. The finding's acceptance work measures this over
+/// the actual crowd loop (the pre-fix corner step reconstructed the
+/// bind once per evaluation batch; the retained rig constructs it
+/// once per process). `Relaxed` — a diagnostic counter, never read
+/// by a production path, never part of the determinism contract.
+static BIND_CONSTRUCTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// R8's AUDIT SEAM, the per-character-work half: the process-wide
+/// count of pose→skin-matrix evaluations (each
+/// [`skin_matrices_bound`] and each admitted-asset skin pass — one
+/// per posed character per tick in the crowd loop). Same discipline
+/// as [`BIND_CONSTRUCTIONS`] — `Relaxed`, diagnostic-only.
+static SKIN_EVALUATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// R8's audit seam: how many times inverse-bind data has been
+/// constructed in this process (see the private `BIND_CONSTRUCTIONS`).
+pub fn bind_construction_count() -> u64 {
+    BIND_CONSTRUCTIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// R8's audit seam: how many pose→skin-matrix evaluations this
+/// process has run (see the private `SKIN_EVALUATIONS`) — the per-character
+/// work metric over the crowd loop.
+pub fn skin_matrix_evaluation_count() -> u64 {
+    SKIN_EVALUATIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The admitted skeletal-asset module (R8): the owned, admitted
+/// representation — per-skeleton joint counts, topology and
+/// timeline admission at creation, retained bind data (computed or
+/// imported), the transient asset arena, and the process-retained
+/// admitted humanoid rig the live corner path borrows.
+pub mod asset;
+
 /// The fixed half-turn constant (the nearest f32 to π/2 — a fixed
 /// bit pattern, identical on every platform).
 const FRAC_PI_2: f32 = core::f32::consts::FRAC_PI_2;
@@ -384,11 +422,11 @@ fn compose_transform_matrix(rotation: [f32; 9], translation: [f32; 3]) -> [[f32;
 /// then rotate (the fixed Euler order R = R_yaw · R_pitch · R_roll).
 /// Takes the whole skeleton (the parent's pivot feeds the bind-local
 /// offset) — one pure walk per call, no per-joint reconstruction.
-fn compose_local_matrix(
-    skeleton: &[Joint; HUMANOID_JOINTS],
-    joint: &Joint,
-    pose: &JointPose,
-) -> [[f32; 4]; 4] {
+/// R8: the skeleton parameter is a SLICE (the admitted-asset path
+/// composes per-skeleton joint counts through this ONE
+/// implementation — the fixed-11 compatibility surface passes its
+/// array by the usual coercion).
+fn compose_local_matrix(skeleton: &[Joint], joint: &Joint, pose: &JointPose) -> [[f32; 4]; 4] {
     // Compute the local pivot (relative to parent for non-root, absolute for root).
     let bind_local_pivot = if let Some(parent_idx) = joint.parent {
         let parent = &skeleton[parent_idx];
@@ -426,6 +464,18 @@ fn compose_local_matrix(
 /// The joint hierarchy's matrix composition: parents always have lower
 /// indices (asserted in tests), so we can compose in joint index order.
 /// Returns one 4x4 matrix per joint (COLUMN-MAJOR [[f32;4];4]).
+///
+/// R8 (project-review): the parent-before-child order is this
+/// function's DOCUMENTED invariant (the skeleton-structure test pins
+/// it for the fixture) and it is now ENFORCED at runtime — a parent
+/// index at or after its child (which, in a finite parent graph, is
+/// also every cycle and every out-of-bounds parent) is REFUSED with
+/// a loud panic instead of silently composing through this
+/// function's zero-initialized output in forward order (the audit's
+/// all-zero-world-matrix witness). Imported hierarchies that do not
+/// carry the order should be admitted through
+/// [`crate::asset::SkeletonAsset::import_sorted`], which sorts and
+/// remaps a valid acyclic topology at import.
 pub fn compose_joint_matrices(
     skeleton: &[Joint; HUMANOID_JOINTS],
     pose: &[JointPose; HUMANOID_JOINTS],
@@ -433,6 +483,18 @@ pub fn compose_joint_matrices(
     let mut result = [[[0.0; 4]; 4]; HUMANOID_JOINTS];
 
     for (idx, joint) in skeleton.iter().enumerate() {
+        // R8: admit the topology BEFORE any indexing — the forward-
+        // order walk must never read an unwritten slot (which is
+        // what a parent at or after the child forces it to do).
+        if let Some(parent_idx) = joint.parent {
+            assert!(
+                parent_idx < idx,
+                "joint {idx}: parent {parent_idx} does not precede it — the \
+                 documented parent-before-child invariant (R8): malformed \
+                 topology must be refused (see asset::SkeletonAsset), never \
+                 silently composed through zero-initialized worlds"
+            );
+        }
         let local_matrix = compose_local_matrix(skeleton, joint, &pose[idx]);
 
         if let Some(parent_idx) = joint.parent {
@@ -485,6 +547,7 @@ impl SkinBind {
     /// the same fixed operation order, so the rest-identity bit-exactness
     /// contract carries over unchanged.
     pub fn from_skeleton(skeleton: &[Joint; HUMANOID_JOINTS]) -> Self {
+        BIND_CONSTRUCTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let rest_pose = [JointPose {
             delta_pos: [0.0; 3],
             delta_turns: [0; 3],
@@ -510,6 +573,14 @@ impl SkinBind {
         }
         SkinBind { inv_bind }
     }
+
+    /// The retained inverse-bind matrices (R8: the read path for
+    /// "admit once and retain" — pointer-comparing this slice across
+    /// evaluation batches proves the bind data is shared, not
+    /// reconstructed).
+    pub fn inverse_binds(&self) -> &[[[f32; 4]; 4]; HUMANOID_JOINTS] {
+        &self.inv_bind
+    }
 }
 
 /// Computes the skin matrices from precomputed bind data: `M_j = J_j ·
@@ -519,6 +590,7 @@ pub fn skin_matrices_bound(
     joint_worlds: &[[[f32; 4]; 4]; HUMANOID_JOINTS],
     bind: &SkinBind,
 ) -> [[[f32; 4]; 4]; HUMANOID_JOINTS] {
+    SKIN_EVALUATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut result = [[[0.0; 4]; 4]; HUMANOID_JOINTS];
     for idx in 0..HUMANOID_JOINTS {
         // M_j = J_j · inv_bind
@@ -556,13 +628,13 @@ pub struct SkinnedVertex {
     pub weights: [f32; 4], // Up to 4 weights (sum to 1.0)
 }
 
-/// Skins one vertex using the skinning equation.
-/// `skinned_pos = Σ w_i · (M_i · [pos; 1])`
-/// `skinned_normal = normalize(Σ w_i · (N_i · normal))` where N_i is the upper 3x3.
-pub fn skin_vertex(
-    vertex: &SkinnedVertex,
-    mats: &[[[f32; 4]; 4]; HUMANOID_JOINTS],
-) -> ([f32; 3], [f32; 3]) {
+/// The skinning core over a bind-matrix SLICE (R8: ONE
+/// implementation — the fixed-11 [`skin_vertex`] passes its array by
+/// coercion, and the admitted-asset path's bounded palette passes
+/// its slice after enforcing the palette bound). The fixed term
+/// order is the pinned part: per-term full mat4·vec4 transforms,
+/// weight scaling, left-to-right sums, normalize last.
+fn skin_vertex_core(vertex: &SkinnedVertex, mats: &[[[f32; 4]; 4]]) -> ([f32; 3], [f32; 3]) {
     let mut skinned_pos = [0.0; 3];
     let mut skinned_normal = [0.0; 3];
 
@@ -633,6 +705,19 @@ pub fn skin_vertex(
     }
 
     (skinned_pos, skinned_normal)
+}
+
+/// Skins one vertex using the skinning equation.
+/// `skinned_pos = Σ w_i · (M_i · [pos; 1])`
+/// `skinned_normal = normalize(Σ w_i · (N_i · normal))` where N_i is the upper 3x3.
+/// Delegates to the shared slice-based core (R8: ONE skinning
+/// implementation, shared with the admitted-asset path's bounded
+/// palette).
+pub fn skin_vertex(
+    vertex: &SkinnedVertex,
+    mats: &[[[f32; 4]; 4]; HUMANOID_JOINTS],
+) -> ([f32; 3], [f32; 3]) {
+    skin_vertex_core(vertex, mats)
 }
 
 /// Computes the world-space AABB of a mesh box under the skin matrices.
@@ -720,17 +805,72 @@ pub fn rest_pose_block() -> [[[f32; 4]; 4]; HUMANOID_JOINTS] {
     })
 }
 
+/// The pinned per-joint pose interpolation (R8: ONE implementation
+/// shared by the compatibility sampler [`sample_pose`] and the
+/// admitted-asset sampler `ClipAsset::sample_into` — the fixed
+/// operation order every digest pin rides on). `delta_pos`:
+/// component-wise lerp. `delta_turns`: SIGNED lerp as f32 (crossing
+/// zero the short way — the JointPose docs' zero-crossing
+/// contract), rounded to the nearest integer turn with ties away
+/// from zero (f32::round's documented semantics), clamped to i16.
+fn interpolate_joint_pose(p0: &JointPose, p1: &JointPose, alpha: f32) -> JointPose {
+    let mut out = JointPose {
+        delta_pos: [
+            p0.delta_pos[0] + (p1.delta_pos[0] - p0.delta_pos[0]) * alpha,
+            p0.delta_pos[1] + (p1.delta_pos[1] - p0.delta_pos[1]) * alpha,
+            p0.delta_pos[2] + (p1.delta_pos[2] - p0.delta_pos[2]) * alpha,
+        ],
+        delta_turns: [0; 3],
+    };
+    for k in 0..3 {
+        let v0: f32 = p0.delta_turns[k].into();
+        let v1: f32 = p1.delta_turns[k].into();
+        let lerped = v0 + (v1 - v0) * alpha;
+        let rounded = lerped.round();
+        out.delta_turns[k] = if rounded > 32767.0 {
+            32767
+        } else if rounded < -32768.0 {
+            -32768
+        } else {
+            rounded as i16
+        };
+    }
+    out
+}
+
+/// The rest pose (the all-zero [`JointPose`]) — the deterministic
+/// answer for empty clips and the sampler's totality guard below.
+fn zero_pose<const N: usize>() -> [JointPose; N] {
+    [JointPose {
+        delta_pos: [0.0; 3],
+        delta_turns: [0; 3],
+    }; N]
+}
+
 /// Samples a pose from a clip at time t (modulo duration).
+///
+/// R8 (project-review): TOTAL — a non-positive or non-finite
+/// duration, or a non-finite sample time, returns the rest pose
+/// instead of seeding NaN through every interpolation (the audit's
+/// zero-duration witness: 11 of 11 joints nonfinite when the
+/// duration was used before the timeline was checked). Admitted
+/// clips (see `crate::asset::ClipAsset`) refuse those durations at
+/// creation; this guard keeps the compatibility surface total for
+/// every `f32` a caller can pass. Valid clips are unaffected: the
+/// guard cannot fire for a positive finite duration and finite t.
 pub fn sample_pose(clip: &Clip, t: f32) -> [JointPose; HUMANOID_JOINTS] {
+    // Admit the duration (and the sample time) BEFORE the timeline
+    // arithmetic — the R8 ordering repair.
+    if !clip.duration.is_finite() || clip.duration <= 0.0 || !t.is_finite() {
+        return zero_pose();
+    }
+
     // Reduce t modulo duration.
     let t = t.rem_euclid(clip.duration);
 
     if clip.keyframes.is_empty() {
         // Empty clip: return zero pose.
-        return [JointPose {
-            delta_pos: [0.0; 3],
-            delta_turns: [0; 3],
-        }; HUMANOID_JOINTS];
+        return zero_pose();
     }
 
     // Find the bracketing keyframe pair.
@@ -775,40 +915,10 @@ pub fn sample_pose(clip: &Clip, t: f32) -> [JointPose; HUMANOID_JOINTS] {
         (t - t0) / (t1 - t0)
     };
 
-    // Interpolate each joint's pose.
-    let mut result = [JointPose {
-        delta_pos: [0.0; 3],
-        delta_turns: [0; 3],
-    }; HUMANOID_JOINTS];
-
+    // Interpolate each joint's pose (the shared pinned core).
+    let mut result = zero_pose();
     for (j, result_j) in result.iter_mut().enumerate() {
-        let p0 = &kf0.pose[j];
-        let p1 = &kf1.pose[j];
-
-        // delta_pos: component-wise lerp.
-        result_j.delta_pos = [
-            p0.delta_pos[0] + (p1.delta_pos[0] - p0.delta_pos[0]) * alpha,
-            p0.delta_pos[1] + (p1.delta_pos[1] - p0.delta_pos[1]) * alpha,
-            p0.delta_pos[2] + (p1.delta_pos[2] - p0.delta_pos[2]) * alpha,
-        ];
-
-        // delta_turns: SIGNED lerp as f32 (crossing zero the short way
-        // — the JointPose docs' zero-crossing contract), then round to
-        // the nearest integer turn with ties away from zero (f32::
-        // round's documented semantics), clamped to the i16 range.
-        for k in 0..3 {
-            let v0: f32 = p0.delta_turns[k].into();
-            let v1: f32 = p1.delta_turns[k].into();
-            let lerped = v0 + (v1 - v0) * alpha;
-            let rounded = lerped.round();
-            result_j.delta_turns[k] = if rounded > 32767.0 {
-                32767
-            } else if rounded < -32768.0 {
-                -32768
-            } else {
-                rounded as i16
-            };
-        }
+        *result_j = interpolate_joint_pose(&kf0.pose[j], &kf1.pose[j], alpha);
     }
 
     result
@@ -2159,51 +2269,25 @@ mod tests {
 
     // ------------------------------------------------- R8 red witnesses
     // (project-review campaign, finding R8 — the audit's two EXECUTED
-    // witnesses, committed BEFORE the fix as the campaign's red
-    // discipline demands: each witness has a REPRODUCTION test that
-    // pins the defect's measured shape AT THIS TREE (green — the
-    // defect is real) and a DESIRED-CONTRACT test that fails here
-    // and lands green with the fix. The reproductions are REMOVED by
-    // the implementing commit — their scenarios become refusals —
-    // with the measured before-states quoted in the report.)
+    // witnesses, committed red before the fix: each had a
+    // REPRODUCTION test pinning the defect's measured shape at the
+    // base tree (the parent-1 joint-0 ALL-ZERO world matrix with the
+    // whole 11-joint tree collapsed; the zero-duration clip's 11/11
+    // nonfinite translations — measured `joint 0 axis 0: NaN`) and
+    // this DESIRED-CONTRACT pair, which was red at base and lands
+    // green with the fix. The reproductions were REMOVED by the
+    // implementing commit — their scenarios are now a loud refusal
+    // and a total finite sampler, so the defective outputs can no
+    // longer be produced; the base measurements are quoted in the
+    // campaign report and the implementing commit's message.)
 
-    /// R8 WITNESS A — THE REPRODUCTION (green at this tree): the
-    /// audit's exact caller — joint 0 reparented to parent 1.
-    /// [`compose_joint_matrices`] reads its zero-initialized output
-    /// in forward joint order, so joint 0 composes through joint
-    /// 1's still-all-zero world matrix: joint 0's world matrix is
-    /// ALL ZERO, and every joint chained to the poisoned root
-    /// collapses with it (the whole humanoid tree — measured: all
-    /// 11 joints all-zero). The desired contract beside this test
-    /// (refusal of the documented parent-before-child invariant)
-    /// is RED until the fix.
-    #[test]
-    fn r8_witness_parent_one_joint_zero_world_matrix() {
-        let mut skeleton = humanoid_skeleton();
-        skeleton[0].parent = Some(1); // the audit caller's exact change.
-        let worlds = compose_joint_matrices(&skeleton, &rest_pose());
-        let zero = [[0.0f32; 4]; 4];
-        assert_eq!(
-            worlds[0], zero,
-            "joint 0's world matrix is all-zero — the audit's measured witness A"
-        );
-        // The collapse propagates: every joint's chain reaches the
-        // poisoned root through forward-order reads of unwritten
-        // slots (the audit's :391/:433 trace).
-        for (idx, world) in worlds.iter().enumerate() {
-            assert_eq!(
-                *world, zero,
-                "joint {idx}: the malformed topology collapses the whole tree"
-            );
-        }
-    }
-
-    /// R8 WITNESS A — THE DESIRED CONTRACT (RED at this tree): the
-    /// composer must REFUSE the documented parent-before-child
-    /// invariant violation (a parent index at or after the child,
-    /// which is also every cycle and every out-of-bounds parent in
-    /// a finite parent graph) instead of silently composing zeros.
-    /// Green when the composer enforces its invariant loudly.
+    /// R8 WITNESS A — THE CONTRACT (was red at base: the composer
+    /// silently returned all-zero worlds): the composer REFUSES the
+    /// documented parent-before-child invariant violation — a parent
+    /// index at or after the child, which in a finite parent graph
+    /// is also every cycle and every out-of-bounds parent — instead
+    /// of composing through its zero-initialized output in forward
+    /// order.
     #[test]
     #[should_panic(expected = "does not precede it")]
     fn r8_compose_must_refuse_a_parent_after_child() {
@@ -2212,39 +2296,33 @@ mod tests {
         let _ = compose_joint_matrices(&skeleton, &rest_pose());
     }
 
-    /// R8 WITNESS B — THE REPRODUCTION (green at this tree): the
-    /// audit's zero-duration clip over the shipped keyframes.
-    /// [`sample_pose`] reduces t modulo the duration BEFORE any
-    /// timeline check — `0.0.rem_euclid(0.0)` is NaN, and the NaN
-    /// seeds every interpolation: MEASURED at this tree, 11 of 11
-    /// joints interpolate nonfinite translations. The desired
-    /// contract beside this test (a total, finite sampler) is RED
-    /// until the fix.
+    /// R8 WITNESS A's cycle corollary: the minimal 2-cycle (0→1→0)
+    /// is refused by the SAME check (the cycle's minimal-index joint
+    /// necessarily references a higher index) — cycles cannot reach
+    /// the composition walk.
     #[test]
-    fn r8_witness_zero_duration_clip_nonfinite_translations() {
-        let walk = walk_clip();
-        let clip = Clip {
-            duration: 0.0,
-            keyframes: walk.keyframes,
-        };
-        let pose = sample_pose(&clip, 0.0);
-        let mut nonfinite_joints = 0;
-        for joint_pose in &pose {
-            if joint_pose.delta_pos.iter().any(|&d| !d.is_finite()) {
-                nonfinite_joints += 1;
-            }
-        }
-        assert_eq!(
-            nonfinite_joints, HUMANOID_JOINTS,
-            "11 of 11 joints interpolate nonfinite translations — the audit's measured witness B"
-        );
+    #[should_panic(expected = "does not precede it")]
+    fn r8_compose_must_refuse_a_cycle() {
+        let mut skeleton = humanoid_skeleton();
+        skeleton[0].parent = Some(1);
+        skeleton[1].parent = Some(0);
+        let _ = compose_joint_matrices(&skeleton, &rest_pose());
     }
 
-    /// R8 WITNESS B — THE DESIRED CONTRACT (RED at this tree): the
-    /// sampler stays TOTAL — every joint's translation is finite
-    /// for the zero-duration clip (the rest pose, the empty-clip
-    /// branch's own precedent). Green when the duration is admitted
-    /// ahead of the timeline arithmetic.
+    /// R8 WITNESS A's bounds corollary: an out-of-bounds parent is
+    /// refused with the invariant message, not an indexing panic.
+    #[test]
+    #[should_panic(expected = "does not precede it")]
+    fn r8_compose_must_refuse_an_out_of_bounds_parent() {
+        let mut skeleton = humanoid_skeleton();
+        skeleton[10].parent = Some(11); // one past the array.
+        let _ = compose_joint_matrices(&skeleton, &rest_pose());
+    }
+
+    /// R8 WITNESS B — THE CONTRACT (was red at base: 11 of 11 joints
+    /// nonfinite): the sampler stays TOTAL — every joint's
+    /// translation is finite for the zero-duration clip (the rest
+    /// pose, the empty-clip branch's own precedent).
     #[test]
     fn r8_sample_pose_must_stay_total_at_zero_duration() {
         let walk = walk_clip();
@@ -2258,10 +2336,64 @@ mod tests {
                 assert!(
                     joint_pose.delta_pos[axis].is_finite(),
                     "joint {joint} axis {axis}: {} — the zero-duration hazard \
-                     (11 of 11 joints nonfinite at this tree)",
+                     (11 of 11 joints nonfinite at the base tree)",
                     joint_pose.delta_pos[axis]
                 );
             }
+        }
+        // The guard's deterministic answer is the rest pose.
+        assert_eq!(pose, rest_pose(), "the total seam returns rest");
+    }
+
+    /// R8 WITNESS B's corollaries: the totality guard covers the
+    /// non-finite duration and the non-finite sample time with the
+    /// same deterministic rest answer, and never fires for a valid
+    /// clip (the seam's no-behavior-change proof: the walk clip's
+    /// samples are unchanged).
+    #[test]
+    fn r8_sample_pose_totality_guard_corollaries() {
+        let walk = walk_clip();
+        let clip = Clip {
+            duration: f32::NAN,
+            keyframes: walk.keyframes,
+        };
+        assert_eq!(sample_pose(&clip, 0.5), rest_pose(), "NaN duration → rest");
+        let clip = Clip {
+            duration: -1.0,
+            keyframes: walk.keyframes,
+        };
+        assert_eq!(
+            sample_pose(&clip, 0.5),
+            rest_pose(),
+            "negative duration → rest"
+        );
+        let clip = Clip {
+            duration: f32::INFINITY,
+            keyframes: walk.keyframes,
+        };
+        assert_eq!(
+            sample_pose(&clip, 0.5),
+            rest_pose(),
+            "infinite duration → rest"
+        );
+        assert_eq!(
+            sample_pose(&walk, f32::NAN),
+            rest_pose(),
+            "non-finite t → rest"
+        );
+        assert_eq!(
+            sample_pose(&walk, f32::INFINITY),
+            rest_pose(),
+            "infinite t → rest"
+        );
+        // Valid-clip behavior is untouched: the exact-keyframe and
+        // seam-continuity pins above still hold, and a mid-cycle
+        // sample still interpolates (spot check against keyframe 0
+        // at t = 0 and a strictly-between sample being finite).
+        assert_eq!(sample_pose(&walk, 0.0), walk.keyframes[0].pose);
+        let mid = sample_pose(&walk, 0.5);
+        for joint_pose in &mid {
+            assert!(joint_pose.delta_pos.iter().all(|d| d.is_finite()));
         }
     }
 }
