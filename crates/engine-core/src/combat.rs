@@ -2856,6 +2856,112 @@ mod tests {
         }
     }
 
+    /// SIM-08's demanded contract, part 2 (the combatant twin) — the
+    /// SECOND-LEVEL STRUCTURE: a VALID hitbox beyond the BASE cap
+    /// but within the COARSE cap is resident in the index's coarse
+    /// grid (bounded: at most [`GRID_OVERSIZED_CELL_LIMIT`] coarse
+    /// entries), NOT on the residual list; a hitbox beyond even the
+    /// coarse cap is ONE residual entry, universally consulted; the
+    /// cross-level resident bound holds (a combatant is resident at
+    /// exactly ONE level).
+    #[test]
+    fn combat_index_oversized_second_level_structure() {
+        let world = CollisionWorld::new(0.0);
+        // The control roster at the gate (human-scale bodies).
+        let mut targets: Vec<Combatant> = (0..COMBAT_INDEX_GATE)
+            .map(|i| {
+                let x = (i % 16) as f32 * 4.0;
+                let z = (i / 16) as f32 * 4.0;
+                Combatant {
+                    id: i as u32 + 1,
+                    hit_box: StaticCollider {
+                        min: [x - 0.3, 0.0, z - 0.3],
+                        max: [x + 0.3, 1.8, z + 0.3],
+                    },
+                }
+            })
+            .collect();
+        // (a) The audit's 400×2×0.5 m hitbox, remote: base coverage
+        // 402 cells (over the cap), coarse coverage 26 (within the
+        // coarse cap) → COARSE-RESIDENT.
+        targets.push(Combatant {
+            id: 100_000,
+            hit_box: StaticCollider {
+                min: [-200.0, 0.0, 2_048.0],
+                max: [200.0, 2.0, 2_048.5],
+            },
+        });
+        let index = CombatIndex::build(&targets);
+        assert!(matches!(index.phase, CombatPhase::Grid(_)));
+        let CombatPhase::Grid(grid) = &index.phase else {
+            unreachable!("checked above");
+        };
+        assert!(
+            grid.oversized.is_empty(),
+            "the mid-size oversized hitbox is NOT residual — it is \
+             coarse-resident"
+        );
+        let slab_entries: usize = grid.coarse.values().map(Vec::len).sum();
+        assert_eq!(
+            slab_entries, 26,
+            "the 400 m hitbox covers exactly 26 coarse cells"
+        );
+        // (b) The whole-domain hitbox: the coarse coverage product
+        // overflows → ONE residual entry.
+        targets.push(Combatant {
+            id: 100_001,
+            hit_box: StaticCollider {
+                min: [-4_000_000.0; 3],
+                max: [4_000_000.0; 3],
+            },
+        });
+        let residual_index = CombatIndex::build(&targets);
+        assert!(matches!(residual_index.phase, CombatPhase::Grid(_)));
+        let CombatPhase::Grid(residual_grid) = &residual_index.phase else {
+            unreachable!("checked above");
+        };
+        assert_eq!(
+            residual_grid.oversized,
+            vec![COMBAT_INDEX_GATE as u32 + 1],
+            "only the whole-domain hitbox is residual (ONE entry, its \
+             slice position)"
+        );
+        assert_eq!(
+            residual_grid.coarse.values().map(Vec::len).sum::<usize>(),
+            slab_entries,
+            "the whole-domain hitbox contributed ZERO coarse entries"
+        );
+        // (c) The cross-level resident bound.
+        let cell_entries: usize = residual_grid.cells.values().map(Vec::len).sum();
+        let total = targets.len();
+        assert!(
+            cell_entries + slab_entries + residual_grid.oversized.len()
+                <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
+            "the cross-level resident bound: {cell_entries} cell + \
+             {slab_entries} coarse + {} residual over {total} combatants",
+            residual_grid.oversized.len()
+        );
+        // (d) The residual hitbox is still hit-able everywhere (the
+        // universally-consulted tail) — bit-identical to the linear
+        // resolver.
+        let far = AttackRequest {
+            attacker: 0,
+            origin: [1_000_000.0, 1.6, 1_000_000.0],
+            direction: [0.0, 0.0, -1.0],
+            profile: AttackProfile {
+                range: 30.0,
+                occlusion_margin: 0.0,
+            },
+        };
+        assert!(
+            same_resolution(
+                residual_index.resolve_attack(&world, &far),
+                resolve_attack(&world, &far, &targets)
+            ),
+            "the residual-present resolve is bit-identical"
+        );
+    }
+
     /// SIM-08's measurement matrix, the combatant twin: local rosters
     /// at the composition scale (2,048 bodies) with K remote
     /// oversized hitboxes; resolve medians over the short-trace mix

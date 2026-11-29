@@ -4928,6 +4928,246 @@ mod tests {
         }
     }
 
+    /// SIM-08's demanded contract, part 2 — the SECOND-LEVEL
+    /// STRUCTURE: a collider beyond the BASE cap but within the
+    /// COARSE cap is resident in the coarse grid's cells (bounded:
+    /// at most [`GRID_OVERSIZED_CELL_LIMIT`] coarse entries), NOT on
+    /// the residual list; a collider beyond even the coarse cap (the
+    /// whole-domain class) is ONE residual entry, universally
+    /// consulted; and the CROSS-LEVEL RESIDENT BOUND holds — total
+    /// entries across `cells` + `coarse` + the residual list are at
+    /// most (cap + 1) × collider count, because every collider is
+    /// resident at exactly ONE level. The coarse map is a hash grid
+    /// (occupied cells only — the galaxy rule, both levels).
+    #[test]
+    fn broad_phase_oversized_second_level_structure() {
+        // The control street at the gate.
+        let mut world = CollisionWorld::new(0.0);
+        for i in 0..GRID_COLLIDER_GATE {
+            world = world.with_box(
+                [(i % 16) as f32 * 3.0, 0.0, (i / 16) as f32 * 3.0],
+                1.0,
+                2.0,
+            );
+        }
+        // (a) The audit's 400×2×0.5 m slab, remote: base coverage
+        // 402 cells (over the cap) but coarse coverage
+        // 26×1×1 = 26 (within the coarse cap) → COARSE-RESIDENT,
+        // never on the residual list.
+        world = world.with_collider(StaticCollider {
+            min: [-200.0, 0.0, 2_048.0],
+            max: [200.0, 2.0, 2_048.5],
+        });
+        let BroadPhase::Grid(grid) = &world.grid else {
+            panic!("the mixed world keeps the grid active");
+        };
+        assert!(
+            grid.oversized.is_empty(),
+            "the mid-size slab is NOT residual — it is coarse-resident"
+        );
+        let slab_entries: usize = grid.coarse.values().map(Vec::len).sum();
+        assert_eq!(
+            slab_entries, 26,
+            "the 400 m slab covers exactly 26 coarse cells (x cells \
+             −13..=12 at the 16 m coarse cell, y and z single)"
+        );
+        // (b) The whole-domain slab: the coarse coverage product
+        // itself overflows → ONE residual entry, universally
+        // consulted (the capped residual class).
+        world = world.with_collider(StaticCollider {
+            min: [-4_000_000.0; 3],
+            max: [4_000_000.0; 3],
+        });
+        let BroadPhase::Grid(grid) = &world.grid else {
+            panic!("the residual world keeps the grid active");
+        };
+        assert_eq!(
+            grid.oversized,
+            vec![(false, GRID_COLLIDER_GATE as u32 + 1)],
+            "only the whole-domain collider is residual (ONE entry, its \
+             insertion index)"
+        );
+        let residual_entries: usize = grid.coarse.values().map(Vec::len).sum();
+        assert_eq!(
+            residual_entries, slab_entries,
+            "the whole-domain collider contributed ZERO coarse entries"
+        );
+        // (c) The cross-level resident bound: a collider is resident
+        // at exactly ONE level, so the total is still bounded by
+        // (cap + 1) × collider count.
+        let cell_entries: usize = grid.cells.values().map(Vec::len).sum();
+        let total = world.colliders().len() + world.rotated().len();
+        assert!(
+            cell_entries + residual_entries + grid.oversized.len()
+                <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
+            "the cross-level resident bound: {cell_entries} cell + \
+             {residual_entries} coarse + {} residual over {total} \
+             colliders",
+            grid.oversized.len()
+        );
+        // (d) The coarse map is a lookup-only hash grid: occupied
+        // cells only (26 entries in ≤ 26 keys — the slab's own
+        // footprint, no dense world-space allocation).
+        assert!(grid.coarse.len() <= slab_entries);
+        assert!(!grid.coarse.is_empty());
+    }
+
+    /// SIM-08's demanded contract, part 3 — CANONICAL ORDER through
+    /// the coarse level (the determinism bar, at the audit's scale):
+    /// with MANY oversized colliders present (K=64), the candidate
+    /// sequence the narrow phases see is the linear walk's own
+    /// (list, index) insertion order — restored by the same re-sort
+    /// over coarse-gathered, base-gathered, and residual entries
+    /// alike — so every result and every mathematical tie is
+    /// bit-identical to the linear oracle. The DISCRIMINATING ORDER
+    /// TIE at K=64 (the landed K=2 battery's shape, extended): a
+    /// coarse-resident slab (insertion index 0) and a local box
+    /// (index 1) offer bit-equal depenetration magnitudes on
+    /// DIFFERENT axes (+Y vs +X) — the first-in-insertion-order
+    /// candidate must win on BOTH paths; an implementation that
+    /// consulted the coarse level in walk order (or skipped the
+    /// re-sort for coarse-gathered entries) would flip the tie and
+    /// fail. Plus the pseudo-random differential battery over the
+    /// mixed world (street placements, interior spawns, sweeps,
+    /// short and long segments).
+    #[test]
+    fn broad_phase_oversized_canonical_order_through_coarse_level() {
+        let config = PlayerConfig::default();
+        // The LOCAL oversized slab (axis-aligned index 0): y ∈ [0, 2],
+        // x ±200 m, z ∈ [0, 0.5] — 26×1×1 coarse cells, straddling
+        // the probe street.
+        let slab = StaticCollider {
+            min: [-200.0, 0.0, 0.0],
+            max: [200.0, 2.0, 0.5],
+        };
+        // The local tie box (index 1): its +X push is the SAME
+        // expression as the slab's +Y push (col.max + SKIN −
+        // player_min, both 2.0 + SKIN − 1.0) — bit-equal magnitudes,
+        // different directions (the landed K=2 discriminator).
+        let tie_box = StaticCollider {
+            min: [-1.0, 0.0, -2.0],
+            max: [2.0, 2.0, 2.0],
+        };
+        let mut world = CollisionWorld::new(0.0)
+            .with_collider(slab)
+            .with_collider(tie_box);
+        // Sixty-three MORE oversized slabs, remote (2,048 m off, the
+        // audit's row) — every one coarse-resident, none residual,
+        // none a local candidate.
+        for k in 0..63 {
+            let z = 2_048.0 + k as f32 * 8.0;
+            world = world.with_collider(StaticCollider {
+                min: [-200.0, 0.0, z],
+                max: [200.0, 2.0, z + 0.5],
+            });
+        }
+        // Local street boxes around the probe (mixed candidate
+        // sources: base cells AND the coarse level in one query).
+        for i in 0..8 {
+            world = world.with_box(
+                [
+                    (i % 4) as f32 * 2.0 - 3.0,
+                    0.0,
+                    4.0 + (i / 4) as f32 * 2.0,
+                ],
+                0.5,
+                1.0,
+            );
+        }
+        // Padding to the gate (distant, never interacting).
+        for i in 0..GRID_COLLIDER_GATE - 73 {
+            world = world.with_box([400.0 + i as f32 * 4.0, 0.0, 400.0], 0.5, 0.5);
+        }
+        let BroadPhase::Grid(grid) = &world.grid else {
+            panic!("the K=64 mixed world keeps the grid active");
+        };
+        // STRUCTURAL: every slab here is within the coarse cap —
+        // the local slab (index 0) IS coarse-resident, the residual
+        // list is EMPTY.
+        assert!(
+            grid.coarse.values().any(|cell| cell.contains(&(false, 0))),
+            "the local slab's entry is resident in the coarse grid"
+        );
+        assert_eq!(
+            grid.oversized.len(),
+            0,
+            "no slab here is residual (all within the coarse cap)"
+        );
+        let mut linear = world.clone();
+        force_broad_phase(&mut linear, false);
+
+        // THE ORDER TIE (the landed arithmetic, at K=64): the player
+        // straddles both the slab and the box at [1.35, 1.0, 0.0]
+        // (player_min.x == player_min.y == 1.0 exactly); the slab's
+        // +Y push and the box's +X push are bit-equal; the slab was
+        // inserted FIRST, so its push must win on both paths.
+        let (min, max) = player_box([1.35, 1.0, 0.0], &config);
+        let grid_push = world
+            .depenetration(min, max)
+            .expect("the straddle resolves");
+        let linear_push = linear
+            .depenetration(min, max)
+            .expect("the straddle resolves");
+        assert!(
+            same_option_vec3(Some(grid_push), Some(linear_push)),
+            "the K=64 oversized-present depenetration is bit-identical"
+        );
+        assert!(
+            linear_push[1] > 0.0 && linear_push[0] == 0.0 && linear_push[2] == 0.0,
+            "the FIRST-in-insertion-order slab wins the magnitude tie \
+             (its +Y push) through the coarse level: {linear_push:?}"
+        );
+
+        // The sweep clamp and the segment through the local slab,
+        // plus the pseudo-random differential battery (the landed
+        // K=2 battery's shape at K=64).
+        let (above_min, above_max) = player_box([1.35, 5.0, 0.0], &config);
+        assert!(same_sweep(
+            world.sweep_axis(above_min, above_max, 1, -4.0),
+            linear.sweep_axis(above_min, above_max, 1, -4.0)
+        ));
+        let segment = world.segment_hit([1.35, 5.0, 0.0], [1.35, -5.0, 0.0], 0.0);
+        assert!(same_option_f32(
+            segment,
+            linear.segment_hit([1.35, 5.0, 0.0], [1.35, -5.0, 0.0], 0.0)
+        ));
+        let t = segment.expect("the segment crosses the local slab");
+        assert!((t - 0.3).abs() < 1e-6, "enters at the y = 2 top: {t}");
+        let mut rng = FixtureRng(0x0E08_0006);
+        for query in 0..24 {
+            let base = fixture_base(&mut rng, query);
+            let (q_min, q_max) = player_box(base, &config);
+            assert_eq!(
+                world.box_overlaps(q_min, q_max),
+                linear.box_overlaps(q_min, q_max),
+                "q{query}"
+            );
+            assert!(same_option_vec3(
+                world.depenetration(q_min, q_max),
+                linear.depenetration(q_min, q_max)
+            ));
+            for axis in 0..3 {
+                assert!(
+                    same_sweep(
+                        world.sweep_axis(q_min, q_max, axis, 1.1),
+                        linear.sweep_axis(q_min, q_max, axis, 1.1)
+                    ),
+                    "q{query} a{axis}"
+                );
+            }
+            let to = [base[0] + 20.0, base[1] + 0.4, base[2] - 15.0];
+            assert!(same_option_f32(
+                world.segment_hit(base, to, 0.1),
+                linear.segment_hit(base, to, 0.1)
+            ));
+            let far_to = [base[0] + 120.0, base[1] + 0.5, base[2] - 120.0];
+            assert!(same_option_f32(
+                world.segment_hit(base, far_to, CAMERA_MARGIN),
+                linear.segment_hit(base, far_to, CAMERA_MARGIN)
+            ));
+        }
+    }
+
     /// SIM-08's measurement matrix (the audit's isolated workload,
     /// mirrored locally): the 512-box street plus K remote oversized
     /// slabs; short two-meter segment queries through one street
