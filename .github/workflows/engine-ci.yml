@@ -977,7 +977,21 @@ jobs:
           # class extends beyond the two shards the original repair
           # covered. The echo, the assertions and the failure
           # messages now derive from these two variables.
-          expected=239
+          # G3 (project-review campaign, 2026-11-29): the R5+R9
+          # admission battery — MEASURED on the merged tree 937a571
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 239 -> 256 passed (+17 lib tests: scene_description
+          # 4, lit_scene 2, shadows 8, submission 3 — the empty-table
+          # refusal, the checked narrowing boundary, the exact
+          # specular oracle vs independent math, the cascade
+          # validation/padding/refusal battery), result lines 3
+          # unchanged (population_identity 4 + doctests 0 stable),
+          # ignored 0. Windows = the same +17 platform-uniform —
+          # inference, to be confirmed by this candidate's CI run; a
+          # mismatch is corrected from actuals, never by weakening a
+          # test.
+          expected=256
           expected_results=3
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
