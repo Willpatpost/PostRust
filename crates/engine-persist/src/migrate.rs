@@ -41,7 +41,12 @@
 //! beside the new database, and the standard recovery composes the
 //! migrated chain with it exactly as before.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
+// `File`'s only use (the read-only directory fsync arm of
+// `sync_directory_entry` below) is `#[cfg(unix)]`, so the import is
+// Windows-dead under `-D warnings` (the CA-20 arm split) — gate it.
+#[cfg(unix)]
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 

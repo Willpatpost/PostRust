@@ -57,14 +57,29 @@ const ENTRY_MAIN: &CStr = c"main";
 /// the typed loss).
 pub(crate) struct GrowthWindow<'a> {
     fences: &'a [vk::Fence],
-    drained: Vec<bool>,
+    /// A STACK ARRAY over the frame state's fixed slot count, never
+    /// a heap `Vec`: this constructor runs EVERY FRAME on the render
+    /// path (R10's own "growth off the critical path" bar), and the
+    /// per-frame `vec![false; n]` was the one host allocation the
+    /// instanced battery's warmed-allocation pin caught on the first
+    /// automated lavapipe run of this branch (CI run 46289941811,
+    /// the ubuntu job — `GrowthWindow::new` in the counted
+    /// backtrace; the rig batteries had not run since R10 landed).
+    drained: [bool; FRAMES_IN_FLIGHT as usize],
 }
 
 impl GrowthWindow<'_> {
     pub(crate) fn new(fences: &[vk::Fence]) -> GrowthWindow<'_> {
+        // The mask covers exactly the frame state's slot array; a
+        // longer slice is a construction error, a shorter one simply
+        // leaves the tail mask entries unused.
+        assert!(
+            fences.len() <= FRAMES_IN_FLIGHT as usize,
+            "the growth window's drained mask covers exactly the frame slots"
+        );
         GrowthWindow {
             fences,
-            drained: vec![false; fences.len()],
+            drained: [false; FRAMES_IN_FLIGHT as usize],
         }
     }
 
