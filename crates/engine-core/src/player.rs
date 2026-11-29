@@ -27,6 +27,17 @@
 //! (speeds, key bindings, world content, presentation) stays in the
 //! application layer, which supplies [`PlayerConfig`] values.
 //!
+//! E9 (project-review) — the presentation interpolation contract:
+//! the driver keeps the previous and current completed-tick poses
+//! and exposes the accumulator's fractional remainder, so
+//! presentation callers read [`PlayerDriver::presentation_state`] —
+//! a PURE read over (previous, current, alpha) — instead of the last
+//! completed tick directly. The authoritative surfaces (state,
+//! traces, fingerprints, replay, interaction-ray inputs) are
+//! untouched: rendering cadence cannot perturb the simulation. See
+//! the E9 banner above [`interp_angle_shortest_arc`] for the full
+//! contract.
+//!
 //! Collision model (prototype scope, documented): axis-aligned boxes
 //! against a ground plane and optional world bounds; per-axis swept
 //! resolution in a fixed Y→X→Z order with a [`SKIN`] contact margin, so
@@ -1611,6 +1622,103 @@ pub fn constrain_camera_pose(
     pose
 }
 
+// E9 — the presentation interpolation contract. The movement tick
+// is fixed (60 Hz in the demos); displays present faster (144/240
+// Hz). Reading only the last completed tick's state quantizes the
+// rendered pose to the tick — on a 240 Hz display four consecutive
+// frames reuse the same moving camera position (the audit's
+// seven-distinct-in-24 native probe). The contract below keeps the
+// AUTHORITATIVE simulation exactly as it is (state, traces,
+// fingerprints, saves, replay, and interaction rays stay functions
+// of the fixed tick alone) and adds a PURE PRESENTATION-SIDE read
+// over (previous, current, alpha): the driver retains the previous
+// completed tick's post-step state beside the current one and
+// exposes the accumulator's fractional remainder as the
+// interpolation fraction. Translation interpolates linearly;
+// rotation takes the SHORTEST ARC. Local first-person look makes
+// its own latency choice (see [`PlayerDriver::presentation_state`]
+// and DECISION-E9-look); the third-person follow camera
+// interpolates. Discontinuities never interpolate — a camera-mode
+// change snaps the read, and teleports/resets/restores snap BOTH
+// poses ([`PlayerDriver::snap_presentation`]; the constructor
+// starts snapped, so a driver-rebuilding reset inherits it).
+//
+// The one documented presentation cost: interpolating between the
+// last two tick poses renders the instant up to one movement tick
+// behind the accumulator's current time — the standard
+// no-extrapolation trade (the audit's own observation that ordinary
+// interpolation adds up to a tick of presentation delay; the
+// first-person look channel is exempted by its pending-look
+// choice). At an EXACT tick boundary (accumulator zero — every
+// 60 Hz-render/60 Hz-tick frame, and every headless
+// tick-then-render read) the presented pose is the CURRENT state,
+// so the 1:1 cadence and every tick-then-render caller keep
+// today's zero-lag behavior verbatim.
+
+/// Interpolates one angle along the SHORTEST ARC from `from` toward
+/// `to` at fraction `alpha`: the rotation delta is first mapped into
+/// (−π, π] (a positive exact-π tie keeps the positive direction),
+/// so a wrapped pair like 350°→10° rotates forward through 0° where
+/// the naive lerp would walk backwards through 180°. A delta already
+/// inside (−π, π] — the player's accumulating (never-wrapped) yaw
+/// between adjacent ticks, always — is BITWISE the naive lerp
+/// (`fmod` is exact there). Non-finite inputs propagate (the sim's
+/// refusal contracts keep authoritative states finite; callers that
+/// interpolate raw input sanitize it themselves).
+pub fn interp_angle_shortest_arc(from: f32, to: f32, alpha: f32) -> f32 {
+    let mut delta = (to - from) % std::f32::consts::TAU;
+    if delta > std::f32::consts::PI {
+        delta -= std::f32::consts::TAU;
+    } else if delta < -std::f32::consts::PI {
+        delta += std::f32::consts::TAU;
+    }
+    from + delta * alpha
+}
+
+/// The PRESENTATION-side interpolated player state (E9): a pure
+/// read over the previous and current tick poses and the
+/// interpolation fraction — NEVER an authoritative state, never an
+/// input to [`step_player`], and never part of traces, fingerprints,
+/// or saves. Translation lerps; yaw and pitch take the
+/// [`interp_angle_shortest_arc`]; the non-presented fields
+/// (velocity, ground contact, camera mode) come from `current`.
+///
+/// Snap rules (no interpolation across discontinuities): a
+/// CAMERA-MODE mismatch between the two poses returns `current`
+/// verbatim — the pose derivation switches with the mode, so a
+/// mode change made through [`PlayerState::toggle_camera_mode`]
+/// (which the driver cannot see) still presents the tick's true
+/// pose. Endpoint alphas are VERBATIM: `alpha <= 0` (and any
+/// non-finite alpha — a caller bug must never produce a NaN pose)
+/// returns `previous`; `alpha >= 1` returns `current`.
+pub fn interpolate_player_state(
+    previous: &PlayerState,
+    current: &PlayerState,
+    alpha: f32,
+) -> PlayerState {
+    if previous.camera_mode != current.camera_mode {
+        return *current;
+    }
+    if !alpha.is_finite() || alpha <= 0.0 {
+        return *previous;
+    }
+    if alpha >= 1.0 {
+        return *current;
+    }
+    PlayerState {
+        position: [
+            previous.position[0] + (current.position[0] - previous.position[0]) * alpha,
+            previous.position[1] + (current.position[1] - previous.position[1]) * alpha,
+            previous.position[2] + (current.position[2] - previous.position[2]) * alpha,
+        ],
+        yaw: interp_angle_shortest_arc(previous.yaw, current.yaw, alpha),
+        pitch: interp_angle_shortest_arc(previous.pitch, current.pitch, alpha),
+        velocity: current.velocity,
+        on_ground: current.on_ground,
+        camera_mode: current.camera_mode,
+    }
+}
+
 /// Observable per-step outcome — the fail-visible surface for input
 /// sanitization (F5): non-finite look deltas are zeroed AND counted;
 /// invalid `dt`/config inputs and non-finite states are refused AND
@@ -1953,6 +2061,12 @@ pub struct DriveStep {
 /// logical tick index, so trace history is cadence-independent.
 pub struct PlayerDriver {
     state: PlayerState,
+    /// E9: the PREVIOUS completed tick's post-step state — the
+    /// presentation interpolation's left endpoint. Updated at the
+    /// top of every executed tick (so it is the state the CURRENT
+    /// pose was stepped FROM); never read by the simulation, the
+    /// trace, or any fingerprint — presentation only.
+    previous_state: PlayerState,
     config: PlayerConfig,
     world: CollisionWorld,
     dt: f32,
@@ -2000,6 +2114,11 @@ impl PlayerDriver {
         let rate = tick_hz.clamp(MIN_TICK_HZ, MAX_TICK_HZ);
         PlayerDriver {
             state,
+            // E9: the presentation starts SNAPPED (previous == current)
+            // — a fresh construction is a restore, never a glide from
+            // some pre-construction pose. A reset that rebuilds the
+            // driver (the encounter's full-round reset) inherits this.
+            previous_state: state,
             config,
             world,
             dt: 1.0 / (rate as f32),
@@ -2019,6 +2138,16 @@ impl PlayerDriver {
 
     pub fn state(&self) -> &PlayerState {
         &self.state
+    }
+
+    /// E9: the PREVIOUS completed tick's post-step state — the
+    /// presentation interpolation's left endpoint. Equal to
+    /// [`Self::state`] at construction (a restore starts snapped),
+    /// after [`Self::snap_presentation`], and whenever no tick has
+    /// executed since. Presentation-only: no simulation surface
+    /// reads it.
+    pub fn previous_state(&self) -> &PlayerState {
+        &self.previous_state
     }
 
     pub fn state_mut(&mut self) -> &mut PlayerState {
@@ -2171,6 +2300,10 @@ impl PlayerDriver {
     }
 
     fn tick(&mut self, intent: MoveIntent) {
+        // E9: the presentation's left endpoint is the pose this tick
+        // steps FROM — snapshotted before the mutation, so both
+        // render transforms always belong to completed ticks.
+        self.previous_state = self.state;
         let outcome = step_player(&mut self.state, &self.config, &self.world, &intent, self.dt);
         self.executed_ticks += 1;
         if outcome.refused_invalid_inputs || outcome.refused_nonfinite_state {
@@ -2208,6 +2341,87 @@ impl PlayerDriver {
     /// bounded, never hidden as movement work.
     pub fn refused_steps(&self) -> u64 {
         self.refused_steps
+    }
+
+    /// E9: the fixed-step accumulator's FRACTIONAL REMAINDER as an
+    /// interpolation fraction in [0, 1) — how far into the NEXT due
+    /// tick the presented instant sits. Raw and honest: computed
+    /// from the same `accumulator_ns`/`period_ns` the tick accounting
+    /// uses, and reported even while ticks are outstanding (callers
+    /// own that policy via [`Self::render_alpha`]). Zero exactly on
+    /// completed-tick boundaries (including a fresh driver).
+    pub fn interpolation_fraction(&self) -> f32 {
+        (self.accumulator_ns % self.period_ns) as f32 / self.period_ns as f32
+    }
+
+    /// E9: the render interpolation alpha — the presentation policy
+    /// over [`Self::interpolation_fraction`]. TWO pin rules: while
+    /// ticks are OUTSTANDING (the bounded catch-up clamp left due
+    /// ticks unexecuted) the alpha is 1.0 — the presentation falls
+    /// back to the current authoritative pose and NEVER extrapolates
+    /// ahead of the simulation; and at an EXACT tick boundary
+    /// (remainder zero) the alpha is likewise 1.0 — the presented
+    /// instant coincides with the just-completed tick, so the pose
+    /// IS the current state (every 60 Hz-render/60 Hz-tick frame and
+    /// every headless tick-then-render read keeps today's zero-lag
+    /// behavior verbatim). Otherwise it is the fractional remainder.
+    pub fn render_alpha(&self) -> f32 {
+        if self.outstanding_ticks() > 0 || self.accumulator_ns.is_multiple_of(self.period_ns) {
+            1.0
+        } else {
+            self.interpolation_fraction()
+        }
+    }
+
+    /// E9: the PRESENTED player state — the per-frame presentation
+    /// read (the audit's "camera follow / remote actor" surface). A
+    /// pure read: [`interpolate_player_state`] over (previous,
+    /// current, [`Self::render_alpha`]), never an input to
+    /// [`step_player`], never recorded, never fingerprinted.
+    ///
+    /// DECISION-E9-look (the local first-person latency choice,
+    /// OWNER-RATIFICATION REQUESTED — see
+    /// `DECISION-E9-interpolated-presentation.md`): in FIRST PERSON
+    /// the presented orientation is the FRESHEST authoritative
+    /// orientation plus the unconsumed [`Self::advance`]-buffered
+    /// pending look, pitch-clamped exactly as the tick clamps it —
+    /// the view responds the same frame the mouse moves (zero
+    /// presentation-added latency on the perceptually dominant
+    /// channel), and when the tick consumes the pending look the
+    /// presented orientation carries across the boundary bit-exactly
+    /// (no double-apply, no snap). In THIRD PERSON the follow camera
+    /// takes the plain interpolation (smooth follow, at most one
+    /// tick of presentation lag — the accepted camera-follow trade;
+    /// pending look is NOT applied ahead of the tick there).
+    /// Non-finite pending-look components are zeroed for the
+    /// presentation read only — the tick's own sanitation (F5) and
+    /// its counters are untouched, and a focus-loss
+    /// [`Self::clear_pending_input`] discards the presentation lead
+    /// alongside the sim's own discard (no presented frame shows it:
+    /// focus-lost frames do not present).
+    pub fn presentation_state(&self) -> PlayerState {
+        let mut presented =
+            interpolate_player_state(&self.previous_state, &self.state, self.render_alpha());
+        if presented.camera_mode == CameraMode::FirstPerson {
+            presented.yaw = self.state.yaw + finite_or_zero(self.pending_look.0);
+            presented.pitch = (self.state.pitch + finite_or_zero(self.pending_look.1))
+                .clamp(-self.config.pitch_limit, self.config.pitch_limit);
+        }
+        presented
+    }
+
+    /// E9: pins the presentation's PREVIOUS pose to the current
+    /// state — the snap rule for discontinuities the driver cannot
+    /// see: a teleport or gameplay reset written through
+    /// [`Self::state_mut`], a save-restore, anything that moves the
+    /// player without a tick. Call it AT the discontinuity; the next
+    /// presented frame shows the new pose verbatim instead of
+    /// gliding across it. Camera-mode changes need no call —
+    /// [`interpolate_player_state`] snaps the read on a mode
+    /// mismatch — and a driver REBUILD (a full reset that constructs
+    /// a fresh driver) starts snapped by construction.
+    pub fn snap_presentation(&mut self) {
+        self.previous_state = self.state;
     }
 
     /// FNV-1a over the recorded trace (bit patterns, domain

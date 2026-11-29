@@ -15,8 +15,12 @@
 //!   movement advances on the fixed-step `PlayerDriver` over the FULL
 //!   raw frame interval — the SimDriver no-discard discipline — never
 //!   on the render-paced `camera_dt`; camera poses are DERIVED from
-//!   player state, first- and third-person from the same state, and
-//!   toggling never teleports or resets the player).
+//!   the player's PRESENTED state (E9: the interpolated read over the
+//!   previous and current tick poses at the accumulator's fractional
+//!   remainder — distinct per displayed frame at any display rate,
+//!   snapped on camera-mode changes), first- and third-person from
+//!   the same read, and toggling never teleports or resets the
+//!   player).
 //! * `--player-headless` — the deterministic headless path (the
 //!   `--sim` pattern): scripted per-tick intents, a printed summary,
 //!   and the trace fingerprint. Cross-platform bitwise reproducibility
@@ -124,6 +128,24 @@ pub fn demo_collision_world() -> CollisionWorld {
     world = world.with_box([0.6, 0.3, 0.8], 1.4, 1.4);
     world = world.with_box([-0.5, 2.2, -0.6], 0.8, 0.8);
     world.with_bounds([-20.0, 0.0, -20.0], [20.0, 50.0, 20.0])
+}
+
+/// The demo's presented player state — E9's presentation seam: the
+/// per-frame read the interactive camera AND the third-person body
+/// proxy derive from, extracted as a named function so the
+/// presentation contract (a DISTINCT camera pose per displayed frame
+/// at display rates above the 60 Hz movement tick) is testable
+/// without a window or renderer.
+///
+/// The E9 implementation: the driver's interpolated presentation
+/// read over (previous, current, accumulator fraction) — translation
+/// and shortest-arc rotation between the last two completed ticks,
+/// the fractional remainder of the fixed-step accumulator, and the
+/// first-person pending-look latency choice
+/// (DECISION-E9-look). The authoritative simulation — state, traces,
+/// fingerprints, replay, interaction rays — never sees this value.
+pub fn presented_player_state(driver: &PlayerDriver) -> PlayerState {
+    driver.presentation_state()
 }
 
 // E10: the shell-snapshot input mapping is the interactive
@@ -413,6 +435,12 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         let mapped = map_intent(&snapshot, sprint_held);
         if mapped.toggle_camera {
             driver.state_mut().toggle_camera_mode();
+            // E9's snap rule: a camera-mode change is a presentation
+            // discontinuity — pin BOTH poses so the very next frame
+            // presents the new derivation verbatim (the pure read
+            // would snap the mode mismatch anyway; this keeps the
+            // previous pose clean for the next window too).
+            driver.snap_presentation();
         }
         driver.advance(split.sim_advance, mapped.intent);
 
@@ -424,10 +452,11 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
             continue;
         }
 
-        // The camera pose derives from player state — first- and
-        // third-person from the same state; toggling changes only
-        // this derivation.
-        let pose = camera_pose(driver.state(), driver.config());
+        // E9: the camera pose derives from the PRESENTED player
+        // state (the demo's presentation seam — first- and
+        // third-person from the same read; toggling changes only the
+        // derivation).
+        let pose = camera_pose(&presented_player_state(&driver), driver.config());
         let (width, height) = renderer.stats().extent;
         let aspect = if height == 0 {
             16.0 / 9.0
@@ -439,16 +468,18 @@ pub fn run_player_demo(options: PlayerOptions) -> Result<(), String> {
         let view_proj = math::mul(&projection, &view);
 
         // The player body is drawn in third person only (a dynamic
-        // proxy box through the scene pipeline's non-indexed path).
+        // proxy box through the scene pipeline's non-indexed path) —
+        // from the SAME presented read as the camera (E9), so the
+        // body and the view interpolate together.
         player_proxy.clear();
         if driver.state().camera_mode == CameraMode::ThirdPerson {
-            let state = driver.state();
+            let presented = presented_player_state(&driver);
             push_box(
                 &mut player_proxy,
                 [
-                    state.position[0] - driver.config().radius,
-                    state.position[1],
-                    state.position[2] - driver.config().radius,
+                    presented.position[0] - driver.config().radius,
+                    presented.position[1],
+                    presented.position[2] - driver.config().radius,
                 ],
                 driver.config().radius * 2.0,
                 driver.config().height,
