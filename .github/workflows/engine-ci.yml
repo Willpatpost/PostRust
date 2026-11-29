@@ -827,8 +827,21 @@ jobs:
           # line), ignored 2 unchanged. Windows 1681 = 1674 + the
           # same +7 platform-uniform — inference, to be confirmed by
           # this candidate's CI run.
-          expected=1734
-          if [ "$(uname -s)" != "Linux" ]; then expected=1681; fi
+          # AUDIT-5 corrective (project-review campaign, 2026-11-29):
+          # G3's +17 engine-renderer lib tests ALSO run in this shard
+          # (the main command is --workspace --exclude engine-slice,
+          # which INCLUDES engine-renderer — the renderer's tests move
+          # BOTH this shard and renderer-release; G2's own comment
+          # records the precedent). f207baf moved only renderer-release
+          # — the shard-enumeration miss (AUDIT-4's "check every
+          # literal" applied without per-crate shard enumeration).
+          # MEASURED on the merged tree f207baf (this step's own awk,
+          # exit 0, zero failures, the raw log archived): 1734 -> 1751
+          # Linux; non-Linux 1681 -> 1698 (the same +17
+          # platform-uniform, inference pending CI). ignored 2 and
+          # result lines 40 unchanged.
+          expected=1751
+          if [ "$(uname -s)" != "Linux" ]; then expected=1698; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
