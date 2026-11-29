@@ -362,6 +362,65 @@ impl Default for RegionConfig {
     }
 }
 
+/// The offending coordinate of a non-finite region center (SIM-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CenterAxis {
+    /// The center's X coordinate.
+    X,
+    /// The center's Y coordinate.
+    Y,
+}
+
+/// Rejection reasons for an invalid [`RegionConfig`] at the
+/// [`RegionDirector::new`] boundary (SIM-06, project review simulation
+/// audit). The construction path previously validated the LOD
+/// sub-configuration but retained region centers unchanged — a NaN or
+/// infinite center constructed a director whose saved bytes (the raw
+/// bit patterns) its own restore then refused with
+/// `Integrity("region-director-save/finite-f64")`, the
+/// construct-save-restore divergence. The same boundary now refuses it
+/// at construction, identifying the bad region and coordinate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegionConfigError {
+    /// The LOD thresholds, hysteresis bands, or lookahead are invalid
+    /// (the pre-existing [`LodConfig::validated`] gate).
+    Lod(LodConfigError),
+    /// A region center is not a finite coordinate: `region` indexes
+    /// [`RegionConfig::centers`], `axis` names the offending
+    /// coordinate.
+    Center { region: usize, axis: CenterAxis },
+}
+
+impl RegionConfig {
+    /// Validates the whole configuration — the single boundary both
+    /// live construction and restore validate through (SIM-06): every
+    /// region center must be finite on both axes (the decision path
+    /// computes distances to centers, and the save path writes each
+    /// center's raw bit pattern while restore requires finite
+    /// coordinates — a non-finite center is a director that cannot
+    /// round-trip through its own bytes), and the LOD
+    /// sub-configuration must pass its own [`LodConfig::validated`]
+    /// gate.
+    pub fn validated(self) -> Result<Self, RegionConfigError> {
+        for (region, &(x, y)) in self.centers.iter().enumerate() {
+            if !x.is_finite() {
+                return Err(RegionConfigError::Center {
+                    region,
+                    axis: CenterAxis::X,
+                });
+            }
+            if !y.is_finite() {
+                return Err(RegionConfigError::Center {
+                    region,
+                    axis: CenterAxis::Y,
+                });
+            }
+        }
+        self.lod.validated().map_err(RegionConfigError::Lod)?;
+        Ok(self)
+    }
+}
+
 /// Capture key for one NPC's consequences in one deactivation episode:
 /// region (bits 54+) | episode (bits 10+) | npc. Episodes increment per
 /// deactivation, so every episode's captures are keyed fresh; the
@@ -712,8 +771,14 @@ pub struct RegionDirector {
 }
 
 impl RegionDirector {
-    pub fn new(config: RegionConfig) -> Result<Self, LodConfigError> {
-        let controller = LodController::new(config.lod)?;
+    pub fn new(config: RegionConfig) -> Result<Self, RegionConfigError> {
+        // SIM-06: the whole configuration validates at the one
+        // boundary live construction and restore share — a non-finite
+        // center is refused HERE, with the region and coordinate
+        // identified, never a director whose saved bytes its own
+        // restore would reject.
+        let config = config.validated()?;
+        let controller = LodController::new(config.lod).map_err(RegionConfigError::Lod)?;
         Ok(RegionDirector {
             config,
             controller,
@@ -1397,8 +1462,14 @@ impl RegionDirector {
         }
         let mut centers = [(0.0, 0.0); REGION_COUNT];
         for center in &mut centers {
-            let x = read_finite_f64(dec)?;
-            let y = read_finite_f64(dec)?;
+            // SIM-06: the centers ride the SAME RegionConfig boundary
+            // as live construction — the raw bit patterns the save
+            // wrote, validated (with the region and coordinate
+            // identified) by [`RegionDirector::new`] below, instead of
+            // an anonymous finite-f64 gate whose error cannot name the
+            // offender.
+            let x = f64::from_bits(dec.read_u64()?);
+            let y = f64::from_bits(dec.read_u64()?);
             *center = (x, y);
         }
         let lod = LodConfig {
@@ -1574,8 +1645,12 @@ impl RegionDirector {
                 }
             }
         }
-        let mut director = RegionDirector::new(config)
-            .map_err(|_| SaveError::Integrity("region-director-save/lod-config"))?;
+        let mut director = RegionDirector::new(config).map_err(|error| match error {
+            RegionConfigError::Lod(_) => SaveError::Integrity("region-director-save/lod-config"),
+            RegionConfigError::Center { region, axis } => {
+                SaveError::Integrity(center_finite_tag(region, axis))
+            }
+        })?;
         director.states = states;
         director.ledger = CaptureLedger {
             pending,
@@ -1612,6 +1687,33 @@ fn read_finite_f64(dec: &mut Decoder) -> Result<f64, SaveError> {
         return Err(SaveError::Integrity("region-director-save/finite-f64"));
     }
     Ok(value)
+}
+
+/// The restore-side mirror of [`RegionConfigError::Center`] (SIM-06):
+/// the wire codec's static integrity names, identifying the region and
+/// coordinate a non-finite center bit pattern offended.
+/// [`SaveError::Integrity`] carries a static string, so the
+/// region × axis grid is spelled out.
+fn center_finite_tag(region: usize, axis: CenterAxis) -> &'static str {
+    const TAGS: [&str; 2 * REGION_COUNT] = [
+        "region-director-save/center-finite/0/x",
+        "region-director-save/center-finite/0/y",
+        "region-director-save/center-finite/1/x",
+        "region-director-save/center-finite/1/y",
+        "region-director-save/center-finite/2/x",
+        "region-director-save/center-finite/2/y",
+        "region-director-save/center-finite/3/x",
+        "region-director-save/center-finite/3/y",
+        "region-director-save/center-finite/4/x",
+        "region-director-save/center-finite/4/y",
+        "region-director-save/center-finite/5/x",
+        "region-director-save/center-finite/5/y",
+        "region-director-save/center-finite/6/x",
+        "region-director-save/center-finite/6/y",
+        "region-director-save/center-finite/7/x",
+        "region-director-save/center-finite/7/y",
+    ];
+    TAGS[region * 2 + usize::from(axis == CenterAxis::Y)]
 }
 
 /// Reads a boolean flag (fail-closed on unknown discriminants).
