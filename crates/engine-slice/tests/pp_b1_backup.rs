@@ -962,6 +962,75 @@ fn manifest_v3_contract_fields_portability_and_bounds() {
 }
 
 #[test]
+fn a_bound_sqlite_campaign_backs_up_verifies_and_restores_in_place() {
+    // PERSIST-02's public-API witness (the audit's reproduction
+    // shape): `open_bound_bootstrap` on a fresh SQLite store, a valid
+    // session snapshot published, the crossing dropped, then
+    // `backup_campaign`. The unfixed tool refused `Incoherent` — the
+    // legacy header dispatched at a bound journal (expected
+    // `sektor7/engine-persist/journal/1`, observed
+    // `sektor7/engine-persist/journal-bound/1`) — and a
+    // header-dispatch fix alone would still fail the mandatory
+    // scratch verification (the ordinary bound recovery refuses a
+    // different path). The fixed contract proven here: the capture
+    // DETECTS the canonical binding in the captured database, scans
+    // the journal through the identity-checked bound scanner, binds
+    // the set's provenance in a version-4 manifest, and proves it
+    // restorable through the ISOLATED resolver before `Ok`.
+    let near = near_region_4();
+    let far = far_from_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("bound-unrotated");
+    let mut crossing = SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.db()),
+        &dir.journal(),
+        "bound-unrotated-campaign",
+    )
+    .expect("the bound bootstrap opens the fresh SQLite campaign");
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    durable_boundary(&mut crossing, &mut spine, &mut director, &far);
+    durable_boundary(&mut crossing, &mut spine, &mut director, &near);
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    let CommitOutcome::Confirmed(_) = crossing.commit_canonical().unwrap() else {
+        panic!("the bound campaign confirms before the close");
+    };
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    let summary_before = SqliteMedium::open_read_only(dir.db())
+        .unwrap()
+        .validate()
+        .unwrap();
+    // THE BACKUP — the bound capture, binding, and isolated
+    // verification (the set is usable only after the real recovery
+    // over the scratch pair succeeds).
+    let report = backup_campaign(&dir.db(), &dir.journal(), &dir.output())
+        .expect("the bound SQLite campaign captures, binds, and verifies");
+    assert_eq!(
+        report.summary, summary_before,
+        "the captured chain is the source's"
+    );
+    assert_eq!(report.summary.campaign_id, "bound-unrotated-campaign");
+    assert!(
+        dir.output().join("MANIFEST").is_file(),
+        "the manifest exists (written last)"
+    );
+    // The re-verification is idempotent — the set stands.
+    let again = verify_backup(&dir.output()).expect("the completed bound set re-verifies");
+    assert_eq!(again, summary_before);
+    // The source campaign is intact and still recoverable in place
+    // through the ordinary machinery (the binding's own root — the
+    // ordinary guard is untouched).
+    let (_spine, _director, _crossing) = SessionCrossing::recover_at(
+        &StoreLocation::Database(dir.db()),
+        &dir.journal(),
+        "bound-unrotated-campaign",
+    )
+    .expect("the bound source campaign still recovers at its bound root");
+}
+
+#[test]
 fn concurrent_verifications_of_one_set_all_succeed() {
     // The scratch-collision regression (the recurring macOS CI
     // flake): multiple verifications of the SAME backup set run in
