@@ -299,7 +299,7 @@ impl ColorSemantics {
     /// linear data.
     pub fn vulkan_format(self) -> vk::Format {
         match self {
-            ColorSemantics::Srgb => vk::Format::R8G8B8A8_UNORM,
+            ColorSemantics::Srgb => vk::Format::R8G8B8A8_SRGB,
             ColorSemantics::LinearData => vk::Format::R8G8B8A8_UNORM,
         }
     }
@@ -444,6 +444,18 @@ pub fn mip_chain_overhead_ratio(chain: &[MipLevel]) -> f64 {
     (mip_chain_storage_bytes(chain) as f64 - base) / base
 }
 
+/// The texture upload domain's texel sizes: R8 and RGBA8 in both the
+/// plain-UNORM and the sRGB form (G5: the `_SRGB` view is the
+/// per-texture semantics' decode carrier — same 4 bytes per texel, the
+/// hardware applies the conversion at the sampling boundary).
+fn texel_bytes(format: vk::Format) -> Result<u64, RendererError> {
+    match format {
+        vk::Format::R8_UNORM => Ok(1),
+        vk::Format::R8G8B8A8_UNORM | vk::Format::R8G8B8A8_SRGB => Ok(4),
+        _ => Err(RendererError::Vulkan("unsupported texture format".into())),
+    }
+}
+
 #[derive(Default)]
 pub struct Texture {
     pub image: vk::Image,
@@ -536,17 +548,15 @@ impl Texture {
     /// The shared validation prefix (the retained path's own, verbatim
     /// in behavior): the format's texel size, the tight-packing check,
     /// and the device's format/usage support at the requested extent.
+    /// Since G5 the format domain includes `R8G8B8A8_SRGB` (authored
+    /// sRGB color — the per-texture semantics' decode carrier).
     fn validate_upload(
         ctx: &VulkanContext,
         format: vk::Format,
         extent: vk::Extent2D,
         texels: &[u8],
     ) -> Result<(), RendererError> {
-        let bytes_per_pixel = match format {
-            vk::Format::R8_UNORM => 1,
-            vk::Format::R8G8B8A8_UNORM => 4,
-            _ => return Err(RendererError::Vulkan("unsupported texture format".into())),
-        };
+        let bytes_per_pixel = texel_bytes(format)?;
         let pixels = u64::from(extent.width) * u64::from(extent.height);
         if texels.is_empty() || pixels.checked_mul(bytes_per_pixel) != Some(texels.len() as u64) {
             return Err(RendererError::Vulkan(
@@ -695,35 +705,10 @@ impl Texture {
         extent: vk::Extent2D,
         texels: &[u8],
     ) -> Result<Self, RendererError> {
-        let bytes_per_pixel = match format {
-            vk::Format::R8_UNORM => 1,
-            vk::Format::R8G8B8A8_UNORM => 4,
-            _ => return Err(RendererError::Vulkan("unsupported texture format".into())),
-        };
-        let pixels = u64::from(extent.width) * u64::from(extent.height);
-        if texels.is_empty() || pixels.checked_mul(bytes_per_pixel) != Some(texels.len() as u64) {
-            return Err(RendererError::Vulkan(
-                "expected tightly packed, nonempty texture".into(),
-            ));
-        }
+        // The shared validation prefix, verbatim (the format domain
+        // includes the sRGB view since G5 — see [`texel_bytes`]).
+        Self::validate_upload(ctx, format, extent, texels)?;
         let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
-        // SAFETY: the physical device is live; query the exact tiling and usage.
-        let limits = unsafe {
-            ctx.instance.get_physical_device_image_format_properties(
-                ctx.physical_device,
-                format,
-                vk::ImageType::TYPE_2D,
-                vk::ImageTiling::OPTIMAL,
-                usage,
-                vk::ImageCreateFlags::empty(),
-            )
-        }
-        .map_err(|e| RendererError::vk(e, "texture image format/usage"))?;
-        if extent.width > limits.max_extent.width || extent.height > limits.max_extent.height {
-            return Err(RendererError::Vulkan(
-                "texture exceeds device format extent".into(),
-            ));
-        }
         let mut texture = Self {
             format,
             extent,
@@ -921,6 +906,311 @@ impl Texture {
         Ok(texture)
     }
 
+    /// The OFFLINE-AUTHORED asset upload (G5, audit R2): a full mip
+    /// chain into ONE image — `chain.len()` levels (level 0 is the
+    /// base), one barrier pair spanning the whole chain, and ONE
+    /// `cmd_copy_buffer_to_image` with one region per level (each at
+    /// its own staging offset and `mip_level`). This is the
+    /// pre-R3 per-object shape — its own staging buffer, submit and
+    /// inline wait — because the pooled batch's replay log records
+    /// single-level copies only (a `StagingRecord` mip extension is
+    /// the flagged follow-up for the G4 texture-role integration;
+    /// today nothing calls this form, so every pooled device's
+    /// behavior and census are unchanged). The chain's extents must
+    /// follow Vulkan's floor rule — level k is `max(1, base >> k)` —
+    /// with tightly packed per-level texels; a malformed chain is a
+    /// typed refusal, never a runtime shape guess.
+    pub(crate) fn upload_mip_chain(
+        ctx: &VulkanContext,
+        format: vk::Format,
+        chain: &[MipLevel],
+    ) -> Result<Self, RendererError> {
+        let bytes_per_pixel = texel_bytes(format)?;
+        let Some(base) = chain.first() else {
+            return Err(RendererError::Vulkan(
+                "expected a nonempty mip chain".into(),
+            ));
+        };
+        // The floor-rule extents and per-level tight packing, checked
+        // once up front (the generator produces exactly this shape).
+        let mut packed = Vec::with_capacity(chain.len());
+        let mut offset: u64 = 0;
+        for (level, mip) in chain.iter().enumerate() {
+            let expected = vk::Extent2D {
+                width: (base.extent.width >> level).max(1),
+                height: (base.extent.height >> level).max(1),
+            };
+            let texels = mip.texels.len() as u64;
+            if mip.extent.width != expected.width
+                || mip.extent.height != expected.height
+                || texels
+                    != u64::from(mip.extent.width) * u64::from(mip.extent.height) * bytes_per_pixel
+            {
+                return Err(RendererError::Vulkan(
+                    "mip chain level breaks the floor-halving/tight-packing contract".into(),
+                ));
+            }
+            packed.push(offset);
+            // BufferImageCopy offsets must be 4-byte aligned; RGBA8
+            // levels already are, R8 tails round up (the padding is
+            // never read as texels).
+            offset = (offset + texels).next_multiple_of(4);
+        }
+        let total = offset;
+        // The device support check, at the base extent, for the chain's
+        // format (the same query [`Self::validate_upload`] makes).
+        let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
+        // SAFETY: the physical device is live; query the exact tiling and usage.
+        let limits = unsafe {
+            ctx.instance.get_physical_device_image_format_properties(
+                ctx.physical_device,
+                format,
+                vk::ImageType::TYPE_2D,
+                vk::ImageTiling::OPTIMAL,
+                usage,
+                vk::ImageCreateFlags::empty(),
+            )
+        }
+        .map_err(|e| RendererError::vk(e, "texture image format/usage"))?;
+        if base.extent.width > limits.max_extent.width
+            || base.extent.height > limits.max_extent.height
+        {
+            return Err(RendererError::Vulkan(
+                "texture exceeds device format extent".into(),
+            ));
+        }
+        let mut texture = Self {
+            format,
+            extent: base.extent,
+            ..Default::default()
+        };
+        let mut staging = vk::Buffer::null();
+        let size = total;
+        let image_extent = vk::Extent3D {
+            width: base.extent.width,
+            height: base.extent.height,
+            depth: 1,
+        };
+        let range = vk::ImageSubresourceRange::default()
+            .aspect_mask(vk::ImageAspectFlags::COLOR)
+            .level_count(chain.len() as u32)
+            .layer_count(1);
+        // SAFETY: handles are owned immediately, released on every exit below.
+        // The temporary buffer outlives the copy fence; only the image/view and
+        // their single backing allocation survive initialization.
+        let result = (|| unsafe {
+            let info = vk::ImageCreateInfo::default()
+                .image_type(vk::ImageType::TYPE_2D)
+                .format(format)
+                .extent(image_extent)
+                .mip_levels(chain.len() as u32)
+                .array_layers(1)
+                .samples(vk::SampleCountFlags::TYPE_1)
+                .tiling(vk::ImageTiling::OPTIMAL)
+                .usage(usage)
+                .sharing_mode(vk::SharingMode::EXCLUSIVE);
+            texture.image = ctx
+                .device
+                .create_image(&info, None)
+                .map_err(|e| RendererError::vk(e, "create texture image"))?;
+            let buffer_info = vk::BufferCreateInfo::default()
+                .size(size)
+                .usage(vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::TRANSFER_DST)
+                .sharing_mode(vk::SharingMode::EXCLUSIVE);
+            staging = ctx
+                .device
+                .create_buffer(&buffer_info, None)
+                .map_err(|e| RendererError::vk(e, "create texture staging buffer"))?;
+            let image_req = ctx.device.get_image_memory_requirements(texture.image);
+            let stage_req = ctx.device.get_buffer_memory_requirements(staging);
+            let granularity = ctx
+                .instance
+                .get_physical_device_properties(ctx.physical_device)
+                .limits
+                .buffer_image_granularity;
+            let overflow = || RendererError::Vulkan("texture allocation size overflow".into());
+            let stage_offset = image_req
+                .size
+                .checked_next_multiple_of(stage_req.alignment.max(granularity))
+                .ok_or_else(overflow)?;
+            texture.allocation_bytes = stage_offset
+                .checked_add(stage_req.size)
+                .ok_or_else(overflow)?;
+            let compatible = image_req.memory_type_bits & stage_req.memory_type_bits;
+            let local = vk::MemoryPropertyFlags::DEVICE_LOCAL;
+            let mapped_type = find_memory_type(
+                ctx,
+                compatible,
+                local
+                    | vk::MemoryPropertyFlags::HOST_VISIBLE
+                    | vk::MemoryPropertyFlags::HOST_COHERENT,
+            );
+            let memory_type = mapped_type
+                .or_else(|| find_memory_type(ctx, compatible, local))
+                .ok_or_else(|| {
+                    RendererError::NoDevice("no compatible DEVICE_LOCAL texture memory".into())
+                })?;
+            let alloc = vk::MemoryAllocateInfo::default()
+                .memory_type_index(memory_type)
+                .allocation_size(texture.allocation_bytes);
+            texture.memory = ctx
+                .allocate_memory(&alloc)
+                .map_err(|e| RendererError::vk(e, "allocate texture image and staging memory"))?;
+            ctx.texture_allocations
+                .set(ctx.texture_allocations.get() + 1);
+            // P5 R0 (§9.4): the retained combined allocation's permanent
+            // staging tail, recorded for the census row (the same
+            // attribution the single-level retained path reports).
+            ctx.record_texture_staging_tail(
+                texture.allocation_bytes.saturating_sub(image_req.size),
+            );
+            ctx.device
+                .bind_image_memory(texture.image, texture.memory, 0)
+                .map_err(|e| RendererError::vk(e, "bind texture image"))?;
+            ctx.device
+                .bind_buffer_memory(staging, texture.memory, stage_offset)
+                .map_err(|e| RendererError::vk(e, "bind texture staging buffer"))?;
+            if mapped_type.is_some() {
+                let dst = ctx
+                    .device
+                    .map_memory(
+                        texture.memory,
+                        stage_offset,
+                        size,
+                        vk::MemoryMapFlags::empty(),
+                    )
+                    .map_err(|e| RendererError::vk(e, "map texture staging buffer"))?;
+                // The whole chain, level by level at the planned offsets
+                // (the 4-alignment padding between R8 levels is left as
+                // the buffer's zero-initialized bytes — never read).
+                for (mip, buffer_offset) in chain.iter().zip(&packed) {
+                    std::ptr::copy_nonoverlapping(
+                        mip.texels.as_ptr(),
+                        dst.byte_add(*buffer_offset as usize).cast(),
+                        mip.texels.len(),
+                    );
+                }
+                ctx.device.unmap_memory(texture.memory);
+            }
+            with_upload_commands(ctx, |cmd| {
+                if mapped_type.is_none() {
+                    // On devices with unmappable VRAM, UpdateBuffer stages
+                    // host bytes in command storage (word-aligned, 64 KiB
+                    // per update — the single-level path's own fallback,
+                    // applied over the whole packed chain).
+                    for (mip, buffer_offset) in chain.iter().zip(&packed) {
+                        let mut remaining = mip.texels.len();
+                        let mut copied = 0usize;
+                        while remaining > 0 {
+                            let chunk = remaining.min(65536) / 4 * 4;
+                            if chunk == 0 {
+                                let mut last = [0; 4];
+                                last[..remaining].copy_from_slice(&mip.texels[copied..]);
+                                ctx.device.cmd_update_buffer(
+                                    cmd,
+                                    staging,
+                                    buffer_offset + copied as u64,
+                                    &last,
+                                );
+                                break;
+                            }
+                            ctx.device.cmd_update_buffer(
+                                cmd,
+                                staging,
+                                buffer_offset + copied as u64,
+                                &mip.texels[copied..copied + chunk],
+                            );
+                            copied += chunk;
+                            remaining -= chunk;
+                        }
+                    }
+                }
+                let barrier = vk::ImageMemoryBarrier::default()
+                    .image(texture.image)
+                    .subresource_range(range)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                // Queue submission makes coherent host writes visible. The
+                // transfer dependency covers the UpdateBuffer path as well.
+                let staging_ready = vk::MemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+                ctx.device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[staging_ready],
+                    &[],
+                    &[barrier
+                        .old_layout(vk::ImageLayout::UNDEFINED)
+                        .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                        .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)],
+                );
+                // ONE copy with one region per level: each level's staging
+                // offset, extent, and mip level — the chain's whole content
+                // in a single command.
+                let regions: Vec<vk::BufferImageCopy> = chain
+                    .iter()
+                    .zip(&packed)
+                    .enumerate()
+                    .map(|(level, (mip, buffer_offset))| {
+                        vk::BufferImageCopy::default()
+                            .buffer_offset(*buffer_offset)
+                            .image_extent(vk::Extent3D {
+                                width: mip.extent.width,
+                                height: mip.extent.height,
+                                depth: 1,
+                            })
+                            .image_subresource(
+                                vk::ImageSubresourceLayers::default()
+                                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                    .mip_level(level as u32)
+                                    .layer_count(1),
+                            )
+                    })
+                    .collect();
+                ctx.device.cmd_copy_buffer_to_image(
+                    cmd,
+                    staging,
+                    texture.image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &regions,
+                );
+                ctx.device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::FRAGMENT_SHADER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[barrier
+                        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                        .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                        .dst_access_mask(vk::AccessFlags::SHADER_READ)],
+                );
+            })?;
+            let view_info = vk::ImageViewCreateInfo::default()
+                .image(texture.image)
+                .view_type(vk::ImageViewType::TYPE_2D)
+                .format(format)
+                .subresource_range(range);
+            texture.view = ctx
+                .device
+                .create_image_view(&view_info, None)
+                .map_err(|e| RendererError::vk(e, "create texture view"))?;
+            Ok(())
+        })();
+        // SAFETY: upload is complete, failed before submission, or device lost.
+        unsafe { ctx.device.destroy_buffer(staging, None) };
+        if let Err(e) = result {
+            texture.destroy(ctx);
+            return Err(e);
+        }
+        Ok(texture)
+    }
+
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
         // SAFETY: idle or partial init. Vulkan accepts null handles in these
         // destructors. Reset ownership before releasing the backing memory.
@@ -933,11 +1223,19 @@ impl Texture {
     }
 }
 
-/// One immutable nearest sampler. A solid white border lets solid rectangles
-/// use the same shader, VBO and draw order as glyphs.
+/// The scene's sampler pool (G5: the ASSET SAMPLER POLICY's serving
+/// surface). One immutable NEAREST sampler is created with the pool
+/// (a solid white border lets solid rectangles use the same shader,
+/// VBO and draw order as glyphs); the TRILINEAR sampler for world
+/// materials is created LAZILY at the first
+/// [`AssetSamplerPolicy::Trilinear`] request, so a scene whose every
+/// role samples nearest — today's procedural set — creates exactly the
+/// one sampler it always did and the census is unchanged.
 #[derive(Default)]
 pub struct SamplerPool {
     nearest: vk::Sampler,
+    trilinear: vk::Sampler,
+    address: vk::SamplerAddressMode,
 }
 impl SamplerPool {
     pub(crate) fn new(ctx: &VulkanContext) -> Result<Self, RendererError> {
@@ -959,7 +1257,44 @@ impl SamplerPool {
         let nearest = unsafe { ctx.device.create_sampler(&info, None) }
             .map_err(|e| RendererError::vk(e, "create texture sampler"))?;
         ctx.sampler_creations.set(ctx.sampler_creations.get() + 1);
-        Ok(Self { nearest })
+        Ok(Self {
+            nearest,
+            trilinear: vk::Sampler::null(),
+            address,
+        })
+    }
+    /// Serves the planned policy's sampler (the contract's sampler
+    /// table): the nearest sampler for [`AssetSamplerPolicy::Nearest`]
+    /// (the glyph atlas, pixel art, and the procedural set), the
+    /// trilinear sampler — `LINEAR`/`LINEAR`/`MIPMAP_LINEAR` over the
+    /// offline chain, the pool's own address mode — for world
+    /// materials, created on first request.
+    pub(crate) fn ensure_for(
+        &mut self,
+        ctx: &VulkanContext,
+        policy: AssetSamplerPolicy,
+    ) -> Result<vk::Sampler, RendererError> {
+        match policy {
+            AssetSamplerPolicy::Nearest => Ok(self.nearest),
+            AssetSamplerPolicy::Trilinear => {
+                if self.trilinear == vk::Sampler::null() {
+                    let info = vk::SamplerCreateInfo::default()
+                        .mag_filter(vk::Filter::LINEAR)
+                        .min_filter(vk::Filter::LINEAR)
+                        .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
+                        .address_mode_u(self.address)
+                        .address_mode_v(self.address)
+                        .address_mode_w(self.address)
+                        .border_color(vk::BorderColor::FLOAT_OPAQUE_WHITE);
+                    // SAFETY: one live device owns this sampler until
+                    // descriptor teardown (destroyed with the pool).
+                    self.trilinear = unsafe { ctx.device.create_sampler(&info, None) }
+                        .map_err(|e| RendererError::vk(e, "create texture sampler"))?;
+                    ctx.sampler_creations.set(ctx.sampler_creations.get() + 1);
+                }
+                Ok(self.trilinear)
+            }
+        }
     }
     pub(crate) fn nearest(&self) -> vk::Sampler {
         self.nearest
@@ -968,7 +1303,9 @@ impl SamplerPool {
         // SAFETY: no descriptors are in flight, null is a valid no-op.
         unsafe {
             ctx.device
-                .destroy_sampler(std::mem::take(&mut self.nearest), None)
+                .destroy_sampler(std::mem::take(&mut self.nearest), None);
+            ctx.device
+                .destroy_sampler(std::mem::take(&mut self.trilinear), None);
         };
     }
 }

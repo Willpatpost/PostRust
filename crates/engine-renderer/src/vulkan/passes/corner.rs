@@ -8,6 +8,7 @@
 //! far only — attached scene); the CONTENT is caller data now.
 use super::descriptors::create_sets_sized;
 use super::staging::{FlushDisposition, FlushMode, UploadTicket};
+use super::textures::{TextureRole, plan_texture_upload};
 use super::{
     RendererError, SamplerPool, Texture, VulkanContext, create_device_local_buffer_staged,
     create_device_local_buffer_with_data, create_mapped_buffer, shader_layout_pins,
@@ -191,28 +192,64 @@ impl CornerResources {
         // description's `albedo_extent`, single-sourced from the
         // generator's constants through `TextureExtent`).
         let extent = description.albedo_extent();
+        // G5 (audit R2, D-G5-1): the color/sampling contract's plan for
+        // the ATTACHED set — semantics, format, mip depth and sampler
+        // policy decided per texture BEFORE the upload. The
+        // description carries no per-texture roles yet (G4's scene
+        // work is the carrier), so the whole set enters through the
+        // grandfathered procedural role: LINEAR data, UNORM format,
+        // single level, nearest — exactly the pre-G5 device behavior,
+        // every capture/digest pin preserved. A role-bearing
+        // description (G4) swaps this constant for per-texture data
+        // and gains the sRGB decode and offline chains through the
+        // same planner.
+        let upload_plan = plan_texture_upload(
+            TextureRole::ProceduralSceneAlbedo,
+            (extent.width, extent.height),
+        );
         for bytes in &description.textures.textures {
-            let texture = match &mut staging_batch {
-                Some(batch) => Texture::upload_in(
-                    batch,
-                    ctx,
-                    vk::Format::R8G8B8A8_UNORM,
+            // G5: the plan's DEPTH selects the upload form — a
+            // single-level plan (the grandfathered procedural role,
+            // pixel art, the glyph atlas) rides the existing pooled
+            // single-level path byte-identically; a chain-bearing plan
+            // (a world-material role, once descriptions carry roles)
+            // generates its OFFLINE chain under the plan's semantics
+            // and uploads it through the mip-chain form. The staged
+            // batch stays open either way (the chain form's own submit
+            // is independent of it — see upload_mip_chain's doc).
+            let texture = if upload_plan.mip_levels > 1 {
+                let chain = super::textures::generate_mip_chain(
+                    upload_plan.semantics,
                     vk::Extent2D {
                         width: extent.width,
                         height: extent.height,
                     },
                     bytes,
-                ),
-                None => Texture::upload(
-                    ctx,
-                    vk::Format::R8G8B8A8_UNORM,
-                    vk::Extent2D {
-                        width: extent.width,
-                        height: extent.height,
-                    },
-                    bytes,
-                ),
-            }?;
+                );
+                Texture::upload_mip_chain(ctx, upload_plan.format, &chain)?
+            } else {
+                match &mut staging_batch {
+                    Some(batch) => Texture::upload_in(
+                        batch,
+                        ctx,
+                        upload_plan.format,
+                        vk::Extent2D {
+                            width: extent.width,
+                            height: extent.height,
+                        },
+                        bytes,
+                    ),
+                    None => Texture::upload(
+                        ctx,
+                        upload_plan.format,
+                        vk::Extent2D {
+                            width: extent.width,
+                            height: extent.height,
+                        },
+                        bytes,
+                    ),
+                }?
+            };
             self.textures.push(texture);
             // CA-01 fault knob: the just-pushed texture exists (the
             // ordinal selects which of the table's textures).
@@ -221,6 +258,12 @@ impl CornerResources {
         self.sampler = SamplerPool::with_address_mode(ctx, vk::SamplerAddressMode::REPEAT)?;
         // CA-01 fault knob: the sampler pool exists.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneSampler)?;
+        // G5: the planned policy's sampler for binding 0 — the
+        // grandfathered role serves the nearest REPEAT sampler exactly
+        // as before; a trilinear world-material role creates its
+        // sampler here, lazily (the census counts it only when a role
+        // needs it).
+        let scene_sampler = self.sampler.ensure_for(ctx, upload_plan.filtering)?;
 
         // SAFETY: query the same live device that owns the mapped UBO.
         let limits = unsafe {
@@ -250,7 +293,7 @@ impl CornerResources {
                 .descriptor_count(1)
                 .stage_flags(stages)
         };
-        let samplers = [self.sampler.nearest()];
+        let samplers = [scene_sampler];
         let bindings = [
             binding(0, combined, frag).immutable_samplers(&samplers),
             binding(2, dynamic, frag | vk::ShaderStageFlags::VERTEX),
@@ -434,7 +477,11 @@ impl CornerResources {
         self.textures[self.materials[material].texture as usize].view
     }
     /// The nearest-addressing sampler (binding 0's immutable
-    /// sampler — the scene sets' own choice).
+    /// sampler — the scene sets' own choice). G5: the attached set's
+    /// policy sampler — the grandfathered procedural role's NEAREST
+    /// (the proxy companions match the scene set's sampling exactly; a
+    /// role-bearing description routes this through the policy when
+    /// G4 lands its per-texture roles).
     pub(crate) fn nearest_sampler(&self) -> vk::Sampler {
         self.sampler.nearest()
     }
@@ -534,6 +581,10 @@ impl CornerResources {
 
     /// The scene's REPEAT-addressed sampler (the shadowed sets'
     /// immutable sampler — identical sampling to the unshadowed path).
+    /// G5: this is the NEAREST sampler of the attached set's policy —
+    /// the grandfathered procedural role's own (today, and until G4's
+    /// role-bearing descriptions, every scene set samples nearest, so
+    /// the shadowed and reflection sets match the scene set exactly).
     pub(crate) fn repeat_sampler(&self) -> vk::Sampler {
         self.sampler.nearest()
     }
