@@ -13,7 +13,9 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 - Platform: Linux x64 (ODU cloud workspace), Rust 1.99.1 per `rust-toolchain.toml`, `--locked --offline`.
 - Main shard (`cargo test --workspace --exclude engine-slice --features engine-persist/composite-test-fixture`):
   pins 1709 passed / 2 ignored / 38 result lines (Linux). Local baseline run at `62e4f69`:
-  [BASELINE-PENDING — filled on completion].
+  **MEASURED 1709 passed / 2 ignored / 38 result lines, exit 0, zero failures** (raw log
+  `/tmp/opencode/tests-main-baseline-62e4f69.log`; matches the CI pins — the starting tree is
+  count-gate clean on this host).
 - Heavy shard and persist battery: confirmed by the exact-head CI run on the integration
   branch (heavy 720 / 66 ignored / 72 result lines; persist exclusion 132 local-only).
 - GPU/validation layers: none on this host (software-Vulkan presence unverified). Device
