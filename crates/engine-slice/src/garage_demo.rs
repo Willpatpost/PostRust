@@ -118,7 +118,13 @@ pub fn run(
         if input.quit_requested || input.keys_pressed.contains(&Keycode::Escape) {
             break;
         }
-        if input.minimized {
+        // The suspension follows the window's PERSISTENT minimized
+        // state (E2, the X3 carry): the state, not the per-poll edge —
+        // one minimize then empty polls stays suspended until a
+        // restore, never re-presenting to a minimized window. The
+        // route's deterministic pose clock still advances only on
+        // presented frames, exactly as before.
+        if input.window_minimized {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }

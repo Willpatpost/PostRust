@@ -1822,7 +1822,11 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
             event_cursor = 0;
             defeat_started_at = None;
         }
-        let split = timing.begin_frame(frame_start, !snapshot.minimized);
+        // `rendering` follows the window's PERSISTENT minimized state
+        // (E2, the X3 carry): the state, not the per-poll edge — one
+        // minimize then empty polls stays suspended until a restore;
+        // the encounter keeps its tick obligation either way.
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
 
         let mapped = map_combat_input(&snapshot, sprint_held);
         if mapped.toggle_camera {
@@ -1846,7 +1850,7 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
             event_cursor += 1;
         }
 
-        if snapshot.minimized {
+        if snapshot.window_minimized {
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
