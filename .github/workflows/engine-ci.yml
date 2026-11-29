@@ -2235,8 +2235,21 @@ jobs:
           # gates) — inference, to be confirmed by this candidate's
           # CI run; a mismatch is corrected from actuals, never by
           # weakening a test.
-          expected=748
-          if [ "$(uname -s)" != "Linux" ]; then expected=748; fi
+          # P3 (project-review campaign, 2026-11-29): the PERSIST-02
+          # bound-backup battery — MEASURED on the merged tree 8906331
+          # (Linux, --locked --offline, this step's own awk, exit 0,
+          # zero failures, the raw log archived in the campaign logs
+          # dir): 748 -> 752 passed (+4: the four new pp_b1_backup
+          # acceptance tests — the unrotated bound witness, the
+          # rotated selected-generation capture, the foreign-root
+          # rejection, the clean twin), ignored 66 and result lines 76
+          # unchanged (the binary pre-existed at 11 tests). Windows
+          # 752 = the same +4 platform-uniform tests (pure SQLite +
+          # file I/O through the pre-existing CA-20 arms) — inference,
+          # to be confirmed by this candidate's CI run; a mismatch is
+          # corrected from actuals, never by weakening a test.
+          expected=752
+          if [ "$(uname -s)" != "Linux" ]; then expected=752; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4

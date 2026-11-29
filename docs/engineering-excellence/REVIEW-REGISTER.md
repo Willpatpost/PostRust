@@ -27,7 +27,7 @@ Orchestrator: the ODU integration session (glm-5.3-w4a8, main checkout `~/PostRu
 | Finding | Package | Owner / worktree | Status | Evidence / next unverified check |
 |---|---|---|---|---|
 | PERSIST-01 | P1 | lane-review-p1, `ee/review-p1` | LANDED (VERIFIED + AUDIT-1 ACCEPT) | Lane `ef238bf` → merged `0e816b1`; teeth-checked by orchestrator; heavy pin 725/66/75 measured; AUDIT-1: conformance + acceptance + pins MATCH (report in campaign logs); remaining: owner's Windows MediumSource re-run + exact-head CI |
-| PERSIST-02 | P3 | unassigned | OPEN | Audit witness (bound SQLite `Incoherent`); next: failing bound-backup capture |
+| PERSIST-02 | P3 | lane-review-p3, `ee/review-p3` | LANDED (VERIFIED) | Lane `d4d02b5`/`73b795b`/`bf53c7e` → merged `8906331`; teeth-checked (scanner dispatch neutralized → the audit's Incoherent domain-tag refusal red; both isolated-provenance gates neutralized → the foreign-provenance panic red); pp_b1_backup 15/15, pp_b3_rotation unregressed, lib 179/179; heavy pin 752/66/76 MEASURED; report `reports/review-p3-bf53c7e.md`; Windows public-API re-run = owner-rig |
 | PERSIST-03 | P4 | unassigned | OPEN | Derived residency arithmetic; next: publication workload baseline |
 | PERSIST-04 | P2 | lane-review-p2, `ee/review-p2` | LANDED (VERIFIED) | Lane `d972b79` → merged `a7657e5`; teeth-checked (provenance gate neutralized → 2 wrong-campaign tests red); absent target leaves FS byte-identical; report `reports/review-p2-520bf05.md` |
 | PERSIST-05 | P5 | unassigned | OPEN | T13/T14 revert `74328f0` convergence blocker; next: reproduce death-retry vs clean-twin divergence first |
