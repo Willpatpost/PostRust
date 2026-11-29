@@ -3,12 +3,17 @@
 //! simulation (NpcWorld, RegionDirector, the Spine) to the Batch 1–3
 //! persistence machinery. This module carries the protocol's
 //! preparatory half: the [`DeactivationPlan`] object — built from
-//! READ-ONLY sources only (the `Spine::collect_matching` preparation
-//! query plus the shared checkpoint gathering), carried whole inside
+//! READ-ONLY sources only (the `Spine::collect_class` preparation
+//! query — the class-keyed form of `Spine::collect_matching`'s
+//! output, served from the warmed class membership since SIM-04 —
+//! plus the shared checkpoint gathering), carried whole inside
 //! the journal transaction's plan blob (KB-class), and installed
-//! id-exactly at phase 5 via `Spine::suspend_ids`. The pipeline-free
-//! Stage 4 path never constructs plans, so its behavior and every
-//! frozen fingerprint are mechanically untouched.
+//! id-exactly at phase 5 via `Spine::suspend_ids_staged` (the staged
+//! exact-ID form — every id and its membership validated BEFORE any
+//! move, the move itself through keyed lookups; the generic
+//! `Spine::suspend_ids` remains available and output-identical).
+//! The pipeline-free Stage 4 path never constructs plans, so its
+//! behavior and every frozen fingerprint are mechanically untouched.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -81,9 +86,11 @@ pub struct DeactivationPlan {
     /// The deactivation tick (the dormant span's label start).
     pub tick: Tick,
     /// The collected obligations in the spine's canonical `(due, seq)`
-    /// order — exactly what [`Spine::collect_matching`] with the
-    /// region's class predicate returned at preparation; phase 5
-    /// suspends exactly these ids.
+    /// order — exactly what the spine's class-keyed preparation query
+    /// ([`Spine::collect_class`], the class form of
+    /// [`Spine::collect_matching`]'s output) returned for the
+    /// region's class at preparation; phase 5 suspends exactly these
+    /// ids.
     pub obligations: Vec<PlanObligation>,
     /// The checkpoint entries (ascending `EventId` order — the legacy
     /// checkpoint's form; the shared gathering produces identical
@@ -109,9 +116,11 @@ impl DeactivationPlan {
     pub const DOMAIN: &'static str = "engine-slice/deactivation-plan/2";
 
     /// Builds the plan from read-only sources (phases 1–2): the
-    /// collected obligations — the caller passes
-    /// [`Spine::collect_matching`]'s output for the region's class
-    /// predicate — plus the world's current state and the director's
+    /// collected obligations — the caller passes the preparation
+    /// query's output for the region's class
+    /// ([`Spine::collect_class`]'s, byte-identical to
+    /// [`Spine::collect_matching`]'s for the same predicate since
+    /// SIM-04) — plus the world's current state and the director's
     /// next episode. NO mutation: no suspension, no checkpoint write,
     /// no ledger capture, no scratch clear, no LOD change.
     pub fn prepare(
@@ -147,7 +156,9 @@ impl DeactivationPlan {
     }
 
     /// The ids phase 5 suspends — the plan's obligations, id-exactly
-    /// (the `Spine::suspend_ids` input).
+    /// (the `Spine::suspend_ids_staged` input since SIM-04; the
+    /// generic `Spine::suspend_ids` accepts the same list with
+    /// output-identical results).
     pub fn ids(&self) -> Vec<EventId> {
         self.obligations
             .iter()
@@ -1718,10 +1729,21 @@ impl<S: MediumSource> SessionCrossing<S> {
                 detail: "deactivate-of-dormant",
             });
         }
-        // Phase 2 — determine (read-only).
+        // Phase 2 — determine (read-only). SIM-04: the crossing
+        // warms the lazily maintained class index ONCE at this
+        // explicit preparation boundary — the session's first
+        // crossing pays the one-time adoption (wire-invisible,
+        // idempotent), and every class-keyed phase after it (the
+        // plan's preparation enumeration here, the install's
+        // membership validation, the staged exact-ID suspension)
+        // runs through the warmed membership and the keyed lanes,
+        // touching only the region's own obligations — never the
+        // unrelated queues the audit's repeated enumerations and
+        // sort-and-rebuild suspensions traversed.
+        spine.warm_class_index();
         let class = EventClass::new(region as u16);
         let episode = director.states()[region].episode + 1;
-        let collected = spine.collect_matching(|view| view.class == class);
+        let collected = spine.collect_class(class);
         let plan = DeactivationPlan::prepare(region, from, episode, now, spine.world(), &collected);
         // Phase 2.5 — THE C1 COVERING PREREQUISITE (the
         // recovery-coverage checkpoint): a NONEMPTY consequential
@@ -4143,13 +4165,16 @@ fn install_deactivation(
         });
     }
     let class = EventClass::new(region as u16);
-    let present: HashSet<u64> = spine
-        .collect_matching(|view| view.class == class)
-        .iter()
-        .map(|view| view.id.seq)
-        .collect();
-    for id in plan.ids() {
-        if !present.contains(&id.seq) {
+    // SIM-04: the staged plan's presence validation probes the
+    // warmed class membership by each obligation's canonical
+    // `(due, seq)` key — ONE keyed lookup per home (the near/far
+    // membership sets, the blocked map's due check) — never the
+    // repeated class enumeration the audit names. A miss is the
+    // SAME obligation-moved refusal over the SAME semantics: an
+    // obligation that left the pending membership between
+    // preparation and install (executed, held, or re-homed).
+    for obligation in &plan.obligations {
+        if !spine.class_membership_pending(class, obligation.due, obligation.id) {
             return Err(TransitionError::InstallIncompatible {
                 region,
                 detail: "obligation-moved",
@@ -4174,9 +4199,27 @@ fn install_deactivation(
         }
     }
     // INSTALL — non-fallible by construction (every value
-    // pre-validated; the suspension count is the defensive halt).
+    // pre-validated; the staged suspension's refusal is the
+    // defensive halt). SIM-04: the exact-ID suspension runs through
+    // the staged keyed form — every requested id and its pending
+    // membership validated BEFORE any move (the capture-refusal
+    // discipline: a refusal moves NOTHING, where the generic form's
+    // short count fired only after a partial move), then one
+    // O(log N) keyed extraction per queued id and one keyed map
+    // removal per blocked id — the sort-and-rebuild of the whole
+    // lanes is gone, and the same halt vocabulary stands.
     let ids = plan.ids();
-    let suspended = spine.suspend_ids(&ids);
+    let suspended = spine.suspend_ids_staged(&ids).map_err(|_refused| {
+        TransitionError::InstallIncompatible {
+            region,
+            detail: "short-suspension",
+        }
+    })?;
+    // The staged form returns exactly the request's count on
+    // success (validation proved every id pending and unique), so
+    // this equality can no longer fire — kept as the defensive halt
+    // it always was (the staged refusal above is the FIRST line of
+    // defense; this is the second, total in every profile).
     if suspended != ids.len() as u32 {
         return Err(TransitionError::InstallIncompatible {
             region,

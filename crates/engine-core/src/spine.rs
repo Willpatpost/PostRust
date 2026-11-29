@@ -1680,6 +1680,24 @@ impl IndexedLaneHeap {
         Some(item)
     }
 
+    /// The read-only keyed accessor (SIM-04): the positions map
+    /// resolves the seq to its buffer slot in O(1) — the class
+    /// query's canonical gathering reads each member's entry without
+    /// visiting any unrelated lane entry. The membership/entry
+    /// agreement is the caller's assertion (the same
+    /// fail-visible invariant the keyed extraction asserts).
+    fn entry_by_seq(&self, seq: u64) -> Option<&Reverse<Pending>> {
+        let slot =
+            usize::try_from(*self.positions.get(&seq)?).expect("the positions map holds slots");
+        let entry = self.buffer.get(slot)?;
+        assert!(
+            entry.0.seq == seq,
+            "the positions map resolves a live member of this lane (seq {seq}) — the \
+             maintained-index invariant"
+        );
+        Some(entry)
+    }
+
     /// Sifts the entry at `slot` up to its heap place, maintaining
     /// `positions` at every swap.
     fn sift_up(&mut self, start: usize) {
@@ -1909,6 +1927,58 @@ impl LaneQueue {
         match self {
             LaneQueue::Plain(heap) => *heap = BinaryHeap::from(items),
             LaneQueue::Keyed(keyed) => keyed.rebuild_from_buffer(items),
+        }
+    }
+
+    /// Read-only keyed membership (SIM-04): whether the lane holds
+    /// the seq. The Keyed arm is one O(1) positions probe — FLAT in
+    /// the lane population; the Plain arm is the linear scan
+    /// (`heap.iter()`), unreachable from every indexed caller (the
+    /// adoption invariant: an index-bearing spine's lanes are
+    /// `Keyed`) but kept TOTAL per the enum's never-unreachable-
+    /// panic discipline — the answer is correct on both arms.
+    fn contains_seq(&self, seq: u64) -> bool {
+        match self {
+            LaneQueue::Plain(heap) => heap.iter().any(|Reverse(pending)| pending.seq == seq),
+            LaneQueue::Keyed(keyed) => keyed.positions.contains_key(&seq),
+        }
+    }
+
+    /// Read-only keyed accessor (SIM-04): the entry the seq names, or
+    /// `None` when the lane does not hold it. The same two-arm shape
+    /// as [`Self::contains_seq`] (the Plain arm's linear find is the
+    /// total fallback, unreachable post-adoption).
+    fn entry_by_seq(&self, seq: u64) -> Option<&Reverse<Pending>> {
+        match self {
+            LaneQueue::Plain(heap) => heap.iter().find(|Reverse(pending)| pending.seq == seq),
+            LaneQueue::Keyed(keyed) => keyed.entry_by_seq(seq),
+        }
+    }
+
+    /// The keyed extraction's dispatch (SIM-04): removes and returns
+    /// the entry the seq names. The Keyed arm is the O(log N) named
+    /// removal (sift in place — no unrelated entry is visited); the
+    /// Plain arm is the total fallback's drain/retain/re-heapify
+    /// (O(N), unreachable from every indexed caller — the staged
+    /// exact-ID suspension materializes first, and materialization
+    /// adopts `Keyed`).
+    fn remove_member_by_seq(&mut self, seq: u64) -> Option<Reverse<Pending>> {
+        match self {
+            LaneQueue::Plain(heap) => {
+                let mut items = std::mem::take(heap).into_vec();
+                let Some(position) = items.iter().position(|Reverse(pending)| pending.seq == seq)
+                else {
+                    // Not here: restore the drained buffer unchanged
+                    // (the multiset is the lane's whole observable).
+                    *heap = BinaryHeap::from(items);
+                    return None;
+                };
+                let removed = items.swap_remove(position);
+                note_keyed_rebuild_pass();
+                *heap = BinaryHeap::from(items);
+                Some(removed)
+            }
+            LaneQueue::Keyed(keyed) => keyed.remove_by_seq(seq),
         }
     }
 }
@@ -3341,6 +3411,146 @@ impl<W: World> Spine<W> {
         self.suspend_matching(|view| targets.contains(&view.id.seq))
     }
 
+    /// The STAGED exact-ID suspension (SIM-04 — the durable
+    /// crossing's install step): validates EVERY requested id and
+    /// its pending membership BEFORE moving any of them, then
+    /// suspends exactly the requested ids through keyed lookups —
+    /// the same identity-preserving mechanics, the same held-set
+    /// destination, and the same statistics as
+    /// [`Self::suspend_ids`]'s generic form (the equivalence is
+    /// pinned by the `spine_staged_class_operations` battery across
+    /// mixed queued/blocked work, post-plan arrivals, and the
+    /// resume leg), with the cost bound the audit names: the move
+    /// work is the AFFECTED ids' own — one O(1) positions probe and
+    /// one O(log N) keyed extraction per queued id, one keyed map
+    /// removal per blocked id — never the lanes' sort-and-rebuild
+    /// over the UNRELATED population (`suspend_from_queue`'s
+    /// canonical-sort + whole-lane re-heapify is the stateful
+    /// predicate's IA-02 contract, which this path does not run —
+    /// no public predicate observes the visitation here).
+    ///
+    /// **The capture-refusal discipline** (fail-visible, nothing
+    /// half-moved): `Err` carries the FIRST requested id that
+    /// failed validation — an id that is not CURRENTLY queued or
+    /// blocked (already executed, already held, or never allocated),
+    /// or an id requested more than once — and a refusal has moved
+    /// NOTHING: the held set, both lanes, the blocked set, the
+    /// derived counts, the statistics, and the canonical bytes all
+    /// stand exactly where they stood (the caller's staged-commit
+    /// discipline then decides the halt; the generic form's short
+    /// count fired only AFTER a partial move — this form refuses
+    /// BEFORE any). The validated move is non-fallible by
+    /// construction: every id was just proven pending on THIS spine
+    /// with no mutation between (single-threaded, one call), so the
+    /// keyed lookups resolve.
+    ///
+    /// The per-id processing order is the input order (the plan's
+    /// canonical `(due, seq)`); every destination structure is keyed
+    /// (`held`, `held_index`, the membership sets, the registrations),
+    /// so the order is layout-only — invisible to every observable
+    /// (the same rebuild-invisibility argument as the indexed
+    /// class forms).
+    pub fn suspend_ids_staged(&mut self, ids: &[EventId]) -> Result<u32, EventId> {
+        self.materialize_class_index();
+        // VALIDATE ALL FIRST — keyed probes only, no lane traversal:
+        // the seen-set is the duplicate guard (each id moves exactly
+        // once — the generic form's BTreeSet dedup semantics, made a
+        // REFUSAL here so a malformed plan can never half-install).
+        let mut seen: BTreeSet<u64> = BTreeSet::new();
+        for id in ids {
+            if !seen.insert(id.seq)
+                || !(self.near_queue.contains_seq(id.seq)
+                    || self.far_queue.contains_seq(id.seq)
+                    || self.blocked.contains_key(&id.seq))
+            {
+                return Err(*id);
+            }
+        }
+        // MOVE — nothing can refuse anymore: each id is pending on
+        // this spine and unique within the request.
+        let unfinished = &self.unfinished;
+        let next_seq = self.next_seq;
+        let mut suspended = 0u32;
+        for id in ids {
+            if let Some(Reverse(pending)) = self.near_queue.remove_member_by_seq(id.seq) {
+                note_indexed_entry_touched();
+                self.held_index.insert((pending.due, pending.seq));
+                if let Some(index) = self.class_index.as_mut() {
+                    // The pending's own field names its lane (the
+                    // queued-field==lane invariant) — the membership
+                    // leaves the right set wherever it was queued.
+                    class_drop_queued(
+                        index,
+                        pending.event.class,
+                        pending.event.field,
+                        pending.due,
+                        pending.seq,
+                    );
+                    class_track_held(index, pending.event.class, pending.seq);
+                }
+                self.held.insert(pending.seq, pending);
+                suspended += 1;
+                continue;
+            }
+            if let Some(Reverse(pending)) = self.far_queue.remove_member_by_seq(id.seq) {
+                note_indexed_entry_touched();
+                self.held_index.insert((pending.due, pending.seq));
+                if let Some(index) = self.class_index.as_mut() {
+                    class_drop_queued(
+                        index,
+                        pending.event.class,
+                        pending.event.field,
+                        pending.due,
+                        pending.seq,
+                    );
+                    class_track_held(index, pending.event.class, pending.seq);
+                }
+                self.held.insert(pending.seq, pending);
+                suspended += 1;
+                continue;
+            }
+            if let Some(event) = self.blocked.remove(&id.seq) {
+                note_indexed_entry_touched();
+                // Leave the dependency-release path hold-unaware:
+                // drop this event's registrations on its unexecuted
+                // deps — EXACTLY the generic blocked arm's cleanup,
+                // so the resume leg re-parks identically.
+                for dep in &event.depends_on {
+                    if !is_executed_seq_with(unfinished, next_seq, dep.seq)
+                        && let Some(waiters) = self.waiting_on.get_mut(&dep.seq)
+                    {
+                        waiters.retain(|&waiter| waiter != id.seq);
+                        if waiters.is_empty() {
+                            self.waiting_on.remove(&dep.seq);
+                        }
+                    }
+                }
+                if let Some(index) = self.class_index.as_mut() {
+                    class_drop_blocked(index, event.class, id.seq);
+                    class_track_held(index, event.class, id.seq);
+                }
+                let pending = Pending::new(event);
+                self.held_index.insert((pending.due, pending.seq));
+                self.held.insert(pending.seq, pending);
+                suspended += 1;
+                continue;
+            }
+            // Unreachable by construction: validation just proved
+            // this id pending, and nothing has mutated since — the
+            // loud form of the maintained-invariant discipline.
+            unreachable!("the staged validation proved #{id} pending — the keyed lookups resolve");
+        }
+        // The derived remaining-dependency counts follow the blocked
+        // map's lifecycle exactly (the generic form's own closing
+        // retain — the suspended blocked entries' counts leave with
+        // them; every survivor's count is untouched).
+        let blocked = &self.blocked;
+        self.remaining_deps
+            .retain(|&seq, _| blocked.contains_key(&seq));
+        self.suspension.suspended_total += u64::from(suspended);
+        Ok(suspended)
+    }
+
     /// The recovery's id-exact held reconstruction (the v1.8 §5.5.1
     /// case 6 load path, never a live-mutation scheduling API):
     /// REMOVE every queued, blocked, AND held obligation matching
@@ -3965,6 +4175,26 @@ impl<W: World> Spine<W> {
         self.class_index = Some(index);
     }
 
+    /// The EXPLICIT PREPARATION BOUNDARY (SIM-04): warms the lazily
+    /// maintained class index — and with it the keyed lane
+    /// representation — ahead of a caller's class-keyed phases, so
+    /// the READ-ONLY forms ([`Self::collect_class`],
+    /// [`Self::class_membership_pending`]) serve from the warmed
+    /// membership instead of their cold scan fallbacks, and the
+    /// mutating staged form ([`Self::suspend_ids_staged`]) never
+    /// pays the adoption inside its measured window. Idempotent
+    /// (a warm spine is a no-op), wire-invisible (the index and the
+    /// lane representation never reach the save — a restored spine
+    /// resumes cold and re-warms on demand), and O(population) ONCE
+    /// — the session's first crossing pays it at this boundary,
+    /// never per phase. The ordinary director path needs no such
+    /// boundary (its first class-keyed call materializes in place);
+    /// the six-phase crossing does, because its preparation query is
+    /// read-only and could not materialize itself.
+    pub fn warm_class_index(&mut self) {
+        self.materialize_class_index();
+    }
+
     /// Suspends every queued and blocked obligation of `class` into
     /// the held set — the INDEXED form of
     /// [`Self::suspend_matching`] with the predicate
@@ -4332,6 +4562,129 @@ impl<W: World> Spine<W> {
             .into_iter()
             .filter(|view| view.class == class)
             .collect()
+    }
+
+    /// The READ-ONLY class query (SIM-04 — the durable crossing's
+    /// phase-2 preparation enumeration): every QUEUED and BLOCKED
+    /// obligation of `class`, in the spine's canonical `(due, seq)`
+    /// order — EXACTLY [`Self::collect_matching`]'s output for the
+    /// predicate `|view| view.class == class` (pinned by the
+    /// equivalence battery across mixed queued/blocked shapes and
+    /// the save/restore boundary), because the plan blob's
+    /// obligation order is a frozen canonical form.
+    ///
+    /// COST (the audit's bound): on a warmed spine the answer comes
+    /// from the class's OWN membership — the near and far member
+    /// sets iterate their canonical `(due, seq)` order and resolve
+    /// each entry through the keyed lane's O(1) positions probe, the
+    /// blocked member seqs resolve through the blocked map's keyed
+    /// lookup — so the query touches ONLY the class's own members,
+    /// never the unrelated population (`collect_matching` scans both
+    /// lanes' every entry and every blocked event). A cold spine
+    /// runs the scan form ONCE — identical output (the
+    /// `held_class_view` fallback precedent); the crossing warms at
+    /// its explicit preparation boundary first, so its phases never
+    /// pay the fallback.
+    pub fn collect_class(&self, class: EventClass) -> Vec<ObligationView<'_>> {
+        let Some(index) = self.class_index.as_ref() else {
+            // Cold: the scan form once — identical output (the
+            // `held_class_view` fallback precedent); the crossing
+            // warms at its preparation boundary first.
+            return self.collect_matching(|view| view.class == class);
+        };
+        // Warm and EMPTY: the class owns no pending member anywhere
+        // — the empty answer at ONE keyed lookup, never a scan (the
+        // dormant-region common case, `suspend_class`'s early-exit
+        // discipline).
+        let Some(membership) = index.get(&class) else {
+            return Vec::new();
+        };
+        // The adoption invariant (a spine with a materialized index
+        // holds Keyed lanes) makes the Plain arms below unreachable;
+        // the total fallback keeps the enum's never-panic discipline
+        // with identical output if it ever ran.
+        if !matches!(self.near_queue, LaneQueue::Keyed(_))
+            || !matches!(self.far_queue, LaneQueue::Keyed(_))
+        {
+            return self.collect_matching(|view| view.class == class);
+        }
+        let mut collected = Vec::new();
+        for &(due, seq) in &membership.near {
+            note_indexed_entry_touched();
+            let Reverse(pending) = self
+                .near_queue
+                .entry_by_seq(seq)
+                .expect("the maintained membership names a queued member of this lane");
+            assert_eq!(
+                (pending.due, pending.seq),
+                (due, seq),
+                "the membership key and the lane entry agree (the index is exact)"
+            );
+            collected.push(pending.view(ObligationLocation::Queued));
+        }
+        for &(due, seq) in &membership.far {
+            note_indexed_entry_touched();
+            let Reverse(pending) = self
+                .far_queue
+                .entry_by_seq(seq)
+                .expect("the maintained membership names a queued member of this lane");
+            assert_eq!(
+                (pending.due, pending.seq),
+                (due, seq),
+                "the membership key and the lane entry agree (the index is exact)"
+            );
+            collected.push(pending.view(ObligationLocation::Queued));
+        }
+        for &seq in &membership.blocked {
+            note_indexed_entry_touched();
+            let event = self
+                .blocked
+                .get(&seq)
+                .expect("the maintained membership names a blocked member");
+            collected.push(event_view(event, ObligationLocation::Blocked));
+        }
+        // The same canonical exit `collect_matching` performs: the
+        // global `(due, seq)` order across all three sources (the
+        // per-set orders are already canonical; the merge is the
+        // output's frozen form).
+        collected.sort_by_key(|view| (view.due, view.id.seq));
+        collected
+    }
+
+    /// The staged plan's PRESENCE VALIDATION as one keyed probe
+    /// (SIM-04 — the crossing's install re-check): whether the
+    /// canonical `(due, seq)` key names a CURRENTLY QUEUED-OR-BLOCKED
+    /// member of `class` — the exact membership the generic form's
+    /// repeated enumeration built its `present` set from, answered
+    /// from the warmed membership sets without enumerating anything
+    /// (the near/far sets probe the `(due, seq)` key directly; a
+    /// blocked member resolves its due through the blocked map's
+    /// keyed lookup, its schedule being immutable while pending).
+    /// A held, executed, absent, foreign-class, or wrong-due key
+    /// probes false — the obligation-moved refusal's exact trigger.
+    /// A cold spine answers through the scan form once (identical
+    /// semantics); the crossing warms first.
+    pub fn class_membership_pending(&self, class: EventClass, due: Tick, id: EventId) -> bool {
+        let seq = id.seq;
+        let Some(index) = self.class_index.as_ref() else {
+            // Cold: the scan form once — identical semantics.
+            return self
+                .collect_matching(|view| view.class == class)
+                .iter()
+                .any(|view| view.id.seq == seq && view.due == due);
+        };
+        // Warm: ONE keyed lookup per home (an absent class owns no
+        // pending member — false, never a scan).
+        let Some(membership) = index.get(&class) else {
+            return false;
+        };
+        membership.near.contains(&(due, seq))
+            || membership.far.contains(&(due, seq))
+            || (membership.blocked.contains(&seq)
+                && self
+                    .blocked
+                    .get(&seq)
+                    .is_some_and(|event| event.schedule.due() == due))
     }
 
     // -------------------------------------------------------------- ticking
@@ -14178,6 +14531,238 @@ mod tests {
                  across 1k → 100k)"
             );
         }
+    }
+
+    /// The SIM-04 slope sizes (the audit's own range — the durable
+    /// crossing's cost bound was stated 1,000 → 100,000 unrelated
+    /// events with the affected count fixed; the 5k/20k midpoints
+    /// carry the flatness discrimination the same way T09's do).
+    const SIM04_SLOPE_SIZES: [usize; 4] = [1_000, 5_000, 20_000, 100_000];
+
+    /// The fixed affected work at every size (T09_OWN's precedent —
+    /// the audit's battery fixes the affected count while the
+    /// unrelated population grows).
+    const SIM04_OWN: usize = 40;
+
+    /// Builds the SIM-04 crossing fixture: the target class owns
+    /// EXACTLY `own` pending obligations — queued members in both
+    /// lanes plus ONE PARKED-BLOCKED member (the crossing's mixed
+    /// queued/blocked plan shape; the blocked member parks on an
+    /// unexecuted far-future gate through the run's own park path) —
+    /// while the unrelated population grows with `total`, all of it
+    /// queued. The index is warmed through the crossing's OWN
+    /// boundary call (`warm_class_index` — SIM-04's explicit
+    /// preparation boundary), so no measured window contains the
+    /// one-time adoption build.
+    fn build_sim04_crossing_fixture(total: usize, own: usize) -> Spine<SaveableNoopWorld> {
+        let mut spine = Spine::new(SaveableNoopWorld, 100_000);
+        // The blocked member's unexecuted prerequisite.
+        let gate = spine
+            .schedule(spec(9, Field::Far, 9_000_000, 50_000))
+            .expect("fixture scheduling is valid");
+        // The affected queued work: both lanes, far-future dues.
+        for i in 0..own - 1 {
+            spine
+                .schedule(spec(
+                    TARGET_CLASS.0,
+                    if i.is_multiple_of(2) {
+                        Field::Near
+                    } else {
+                        Field::Far
+                    },
+                    500 + u64::try_from(i).expect("due fits u64") * 3,
+                    i as u64,
+                ))
+                .expect("fixture scheduling is valid");
+        }
+        // The affected blocked member: due at tick 2, parked on the
+        // gate when it comes due (three ticks park it; nothing else
+        // is due that early).
+        spine
+            .schedule(spec(TARGET_CLASS.0, Field::Near, 2, 60_000).with_dependencies(vec![gate]))
+            .expect("fixture scheduling is valid");
+        // The unrelated queued population.
+        for i in 0..total - own - 1 {
+            spine
+                .schedule(spec(
+                    u16::try_from(i % 6).expect("class fits u16"),
+                    if i.is_multiple_of(2) {
+                        Field::Near
+                    } else {
+                        Field::Far
+                    },
+                    500 + u64::try_from(i % 97).expect("due fits u64") * 3,
+                    100_000 + u64::try_from(i).expect("payload fits u64"),
+                ))
+                .expect("fixture scheduling is valid");
+        }
+        spine.run_ticks(3);
+        assert_eq!(spine.blocked_count(), 1, "the affected dependent is parked");
+        assert_eq!(spine.stats().executed, 0, "nothing executed");
+        // The crossing's preparation boundary (SIM-04): the warm
+        // adopts the keyed lanes and materializes the membership
+        // BEFORE any measured window.
+        spine.warm_class_index();
+        assert_lane_representations(&spine, true, "the SIM-04 fixture warmed");
+        spine
+    }
+
+    /// THE SIM-04 CENSUS (the durable crossing's operation sequence,
+    /// made executable — the audit's three enumerations, the
+    /// post-fix form): the crossing's class-keyed phases over the
+    /// warmed spine — the preparation query (`collect_class`), the
+    /// plan's presence validation (`class_membership_pending`), and
+    /// the staged exact-ID suspension (`suspend_ids_staged`) — touch
+    /// EXACTLY the affected ids' own entries, FLAT in the unrelated
+    /// population, and rebuild no lane. The GENERIC forms the
+    /// crossing used at the audit's base run BESIDE as the recorded
+    /// baseline (never hidden): `suspend_ids`'s sort-and-rebuild
+    /// visits EVERY entry of both lanes — the deterministic counter's
+    /// exact integer, asserted so the generic path stays honest —
+    /// and the two `collect_matching` enumerations' O(population)
+    /// scans are the fixture's arithmetic beside them. The two forms
+    /// leave the IDENTICAL canonical state (the save bytes close the
+    /// loop). The deterministic counters carry the bound; the
+    /// wall-clock confirmation is the report's numbers, never a gate
+    /// threshold (the house rule).
+    #[test]
+    fn sim04_crossing_sequence_census_the_staged_path_touches_exactly_its_ids() {
+        let mut first_moves = 0u64;
+        let mut last_moves = 0u64;
+        for &total in SIM04_SLOPE_SIZES.iter() {
+            // The indexed sequence — the crossing's own phases, in
+            // the crossing's own order.
+            let mut indexed = build_sim04_crossing_fixture(total, SIM04_OWN);
+            let queued_population = (indexed.near_queue.len() + indexed.far_queue.len()) as u64;
+            // Phase 2 — the preparation query.
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            let collected = indexed.collect_class(TARGET_CLASS);
+            let query_touched = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            assert_eq!(
+                collected.len(),
+                SIM04_OWN,
+                "(population {total}): the query collects the whole affected membership"
+            );
+            assert_eq!(
+                query_touched, SIM04_OWN as u64,
+                "(population {total}): the read-only class query touches EXACTLY the \
+                 affected members — flat in the unrelated population ({queued_population} \
+                 queued beside them)"
+            );
+            assert!(
+                collected
+                    .iter()
+                    .any(|view| view.location == ObligationLocation::Blocked),
+                "(population {total}): the mixed work's blocked member is in the plan"
+            );
+            // The install's presence validation — keyed probes, no
+            // traversal (the counter's zero is the point: the audit's
+            // SECOND enumeration is gone).
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            for view in &collected {
+                assert!(
+                    indexed.class_membership_pending(TARGET_CLASS, view.due, view.id),
+                    "(population {total}): every plan id probes pending"
+                );
+            }
+            let probe_touched = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            assert_eq!(
+                probe_touched, 0,
+                "(population {total}): the membership validation traverses nothing"
+            );
+            // Phase 5 — the staged exact-ID suspension.
+            let ids: Vec<EventId> = collected.iter().map(|view| view.id).collect();
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            T09_KEYED_ELEMENT_MOVES.with(|counter| counter.set(0));
+            T09_KEYED_REBUILD_PASSES.with(|counter| counter.set(0));
+            let moved = indexed
+                .suspend_ids_staged(&ids)
+                .expect("every plan id is pending");
+            let suspend_touched = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            let moves = T09_KEYED_ELEMENT_MOVES.with(|counter| counter.get());
+            let rebuilds = T09_KEYED_REBUILD_PASSES.with(|counter| counter.get());
+            assert_eq!(
+                moved, SIM04_OWN as u32,
+                "(population {total}): the whole plan moves"
+            );
+            assert_eq!(
+                suspend_touched, SIM04_OWN as u64,
+                "(population {total}): the staged suspension touches EXACTLY the moved ids \
+                 — the audit's sort-and-rebuild of {queued_population} unrelated queued \
+                 entries is gone"
+            );
+            assert_eq!(
+                rebuilds, 0,
+                "(population {total}): the staged suspension rebuilds no lane"
+            );
+            let depth = u64::from(64 - (total as u64).leading_zeros().max(1));
+            assert!(
+                moves <= SIM04_OWN as u64 * (2 * depth + 2),
+                "(population {total}): the extraction's sift work is bounded by the lane \
+                 DEPTH ({moves} element moves over {SIM04_OWN} ids at depth ≤ {depth})"
+            );
+            // The generic BASELINE beside — the audit's third
+            // enumeration, on an identical twin: `suspend_ids`'s
+            // sort-and-rebuild visits EVERY entry of both lanes (its
+            // canonical-visitation contract, IA-02 — unchanged by
+            // design, and now measured as the recorded baseline).
+            let mut generic = build_sim04_crossing_fixture(total, SIM04_OWN);
+            let generic_ids: Vec<EventId> = generic
+                .collect_matching(|view| view.class == TARGET_CLASS)
+                .iter()
+                .map(|view| view.id)
+                .collect();
+            assert_eq!(generic_ids.len(), SIM04_OWN);
+            // The queued population BEFORE the suspension — the
+            // extract_if passes visit the lanes as they stand when
+            // the pass begins (the 40 moved ids leave DURING it).
+            let generic_queued = (generic.near_queue.len() + generic.far_queue.len()) as u64;
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            let generic_moved = generic.suspend_ids(&generic_ids);
+            let baseline_touched = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            assert_eq!(generic_moved, SIM04_OWN as u32);
+            assert_eq!(
+                baseline_touched, generic_queued,
+                "(population {total}): the generic form visits every queued entry (the \
+                 recorded baseline: {generic_queued} visits for {SIM04_OWN} moved ids)"
+            );
+            // The two enumerations the baseline twin also paid (the
+            // audit's first two): each `collect_matching` scans both
+            // lanes and the whole blocked map — the fixture's
+            // arithmetic, stated beside the counters.
+            println!(
+                "sim04 census (population {total:6}, affected {SIM04_OWN}): indexed \
+                 sequence touches {query_touched}+{probe_touched}+{suspend_touched} \
+                 (exactly m at every phase, 0 rebuild passes) vs the generic baseline's \
+                 2 enumerations over {generic_queued} queued + 1 blocked entries plus \
+                 {baseline_touched} sort-and-rebuild visits; sift moves {moves} \
+                 (depth ≤ {depth})"
+            );
+            // The exact-equivalence close: the two sequences leave
+            // the identical canonical state.
+            assert_eq!(
+                indexed.save_bytes(),
+                generic.save_bytes(),
+                "(population {total}): the indexed sequence's state is byte-identical"
+            );
+            assert_eq!(indexed.held_count(), generic.held_count());
+            if total == SIM04_SLOPE_SIZES[0] {
+                first_moves = moves;
+            }
+            if total == SIM04_SLOPE_SIZES[3] {
+                last_moves = moves;
+            }
+        }
+        // The flat form, on the DETERMINISTIC counter (exact
+        // integers, never timings): the affected-fixed sift work
+        // grows at most with the lane DEPTH across the 100×
+        // population range, never with the population.
+        assert!(
+            last_moves <= 2 * first_moves.max(1),
+            "the staged sequence's sift work grows with the lane DEPTH, not the \
+             population (measured {first_moves} → {last_moves} element moves across \
+             1k → 100k)"
+        );
     }
 
     /// THE T09 STAGE-2 SLOPE BATTERY (the audit's exact test, the
