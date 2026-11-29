@@ -164,6 +164,16 @@ pub struct SceneFrame<'a> {
 /// The shadow pass's declaration: the compare-time bias parameters
 /// (caller policy, shared verbatim by the shader and the CPU oracle)
 /// and the scene bounds the single cascade covers.
+///
+/// R9 — THE BOUNDS' ADMISSION AT THE SUBMISSION: the bounds are the
+/// caller's per-frame declaration (a caller may move them frame to
+/// frame; the attached scene's own value is what the live callers
+/// echo). They are validated when the cascade is built — the
+/// PREFLIGHT ahead of the population admission — and the cascade
+/// construction pads flat dimensions (a horizontal plane lit
+/// straight down) and refuses nonfinite light vectors, inverted
+/// bounds, and unrepresentable projections fail-visibly, so no
+/// shadowed frame records a nonfinite matrix.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShadowFrame {
     pub bias: ShadowBias,
@@ -466,12 +476,17 @@ fn verify_population_reuse(
 /// test, so the proof survives the entry's S6 deletion).
 ///
 /// Validation order — the populated entries' own sequence with the
-/// R1/CA-10 and R6 corrections: material indices vs the ATTACHED
-/// scene's table (the S2 parameter — the corner routes' former
-/// `lit_scene::materials().len()` read, now the handle's count),
-/// then BOTH packed halves' capacity preflights (R6: the cheap
-/// count checks, ahead of the digests), then the pose-index
-/// admission check, then the instance repack, then the pose repack.
+/// R1/CA-10 and R6 corrections, and R9's shadow preflight ahead of
+/// all of it: the shadow cascade over the frame's declared bounds
+/// (validated, f64-repaired where the f32 arithmetic would
+/// overflow, flat dimensions padded, unrepresentable output
+/// refused — BEFORE anything commits), then material indices vs
+/// the ATTACHED scene's table (the S2 parameter — the corner
+/// routes' former `lit_scene::materials().len()` read, now the
+/// handle's count), then BOTH packed halves' capacity preflights
+/// (R6: the cheap count checks, ahead of the digests), then the
+/// pose-index admission check, then the instance repack, then the
+/// pose repack.
 /// Every refusal is a typed error that leaves both repack buffers,
 /// the generation/identity records, and all frame state untouched
 /// (an atomic repack, never a partial buffer — and, since R1, never
@@ -549,6 +564,35 @@ pub(crate) fn adapt_frame<'a, 'x>(
     let light = scene.light;
     let eye = camera.eye;
     let view_proj = camera.view_proj;
+    // R9 — THE SHADOW CASCADE PREFLIGHT: the shadow frame's bounds
+    // and the light vector are validated and the cascade BUILT
+    // here, ahead of the population admission's commit phase (the
+    // R6 transactional discipline, extended to the shadow domain:
+    // a refusal commits nothing). Before R9 the cascade was
+    // constructed at the frame inputs' tail — AFTER the population
+    // repacks had committed their bytes — and UNGUARDED: a
+    // degenerate override (equal finite endpoints under a vertical
+    // light, a legitimate planar or point scene) produced a matrix
+    // with 12 nonfinite coefficients that flowed straight into the
+    // recorded `ShadowFrameParams`. The bounds stay the caller's
+    // per-frame declaration (a caller may move them frame to
+    // frame); `shadows::try_cascade_for` itself is the total
+    // constructor — it validates the light vector and the bounds'
+    // finiteness and ordering, computes in f64 where the f32
+    // arithmetic would overflow, pads flat dimensions by a
+    // scale-appropriate margin (preserving legitimate planar
+    // geometry), and refuses unrepresentable output fail-visibly.
+    let shadow_cascade = match scene.shadows {
+        Some(shadows) => Some((
+            shadows.bias,
+            crate::shadows::try_cascade_for(
+                light.dir_toward_light,
+                shadows.bounds.min,
+                shadows.bounds.max,
+            )?,
+        )),
+        None => None,
+    };
     // The population: the populated entries' own validation +
     // repack sequence, verbatim, with the repacks generation-gated
     // (P5 §3.3) and the identity records checked beside the
@@ -832,15 +876,12 @@ pub(crate) fn adapt_frame<'a, 'x>(
         None => None,
     };
     // The shadowed lit params (`render_corner_shadowed`'s own
-    // construction, verbatim): the single cascade over the bounds the
-    // submission declares, and the extended FrameParams block the
+    // construction, verbatim): the preflighted cascade over the
+    // bounds the submission declares (R9: built and validated
+    // BEFORE the population admission committed — see the preflight
+    // block above), and the extended FrameParams block the
     // shadowed shader reads.
-    let shadowed = scene.shadows.map(|shadows| {
-        let cascade = crate::shadows::cascade_for(
-            light.dir_toward_light,
-            shadows.bounds.min,
-            shadows.bounds.max,
-        );
+    let shadowed = shadow_cascade.map(|(bias, cascade)| {
         let [r, g, b] = light.ambient;
         vulkan::shadow_draw::ShadowFrameParams {
             view_proj,
@@ -860,8 +901,8 @@ pub(crate) fn adapt_frame<'a, 'x>(
             light_view_proj: cascade.matrix,
             shadow_control: [
                 crate::shadows::SHADOW_MAP_EXTENT as f32,
-                shadows.bias.constant,
-                shadows.bias.slope_scale,
+                bias.constant,
+                bias.slope_scale,
                 0.0,
             ],
         }
@@ -2520,5 +2561,337 @@ mod tests {
         // The same sequence under distinct caller generations: the
         // transaction property does not lean on the collision.
         sequence((4, 2), (9, 7));
+    }
+
+    /// THE R9 WITNESS at the submission boundary (rendering audit
+    /// §R9 — verified RED at this lane's base `a9b66bd` as one
+    /// refusal test over the point-scene override): the shadow
+    /// frame's bounds are caller-supplied EVERY shadowed frame and
+    /// flowed to `shadows::cascade_for` UNGUARDED — a point-sized
+    /// override under the day preset produced a matrix with 12
+    /// nonfinite coefficients that `adapt_frame` RECORDED into
+    /// `ShadowFrameParams` and returned Ok, with the population
+    /// admission already committed. Post-fix the semantics split by
+    /// representability, and this test pins the REFUSAL half: an
+    /// override whose cascade is not representable in f32 (the
+    /// flat extreme dimension's padded scale times its 3.4e38
+    /// center overflows the translation) refuses the frame in the
+    /// PREFLIGHT — ahead of the population admission's commit phase
+    /// (the R6 transactional discipline extended to the shadow
+    /// domain) — committing nothing.
+    #[test]
+    fn unrepresentable_shadow_bounds_refuse_the_frame_before_any_commit() {
+        use crate::animation::rest_pose_block;
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let matrix = [
+            [0.9, 0.0, 0.0, 0.0],
+            [0.0, 0.9, 0.0, 0.0],
+            [0.0, 0.0, 0.9, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let light = crate::lit_scene::day_preset();
+        let instances = [ProxyInstance {
+            transform: InstanceTransform {
+                pos: [1.0, 0.02, -2.0],
+                turn: 1000,
+                scale: 1.0,
+            },
+            tint: [0.9, 0.9, 0.9],
+            alpha: 1.0,
+            pose_index: 0,
+        }];
+        let poses = [rest_pose_block()];
+        let unrepresentable = FrameSubmission {
+            camera: FrameCamera {
+                view_proj: matrix,
+                eye: [4.0, 1.7, 12.0],
+            },
+            output: OutputTarget {
+                window_size: (1280, 720),
+            },
+            layers: DynamicLayers::default(),
+            scene: Some(SceneFrame {
+                light,
+                shadows: Some(ShadowFrame {
+                    bias: crate::shadows::ShadowBias {
+                        constant: 0.001,
+                        slope_scale: 0.005,
+                    },
+                    // The unrepresentable override: a flat extreme
+                    // dimension — the padded scale times the center
+                    // overflows f32.
+                    bounds: SceneBounds {
+                        min: [3.4e38, -1.0, -1.0],
+                        max: [3.4e38, 1.0, 1.0],
+                    },
+                }),
+                population: Some(crate::renderer::ProxyPopulation {
+                    npc: &instances,
+                    npc_poses: &poses,
+                    npc_material: 0,
+                    vehicle: &[],
+                    vehicle_material: 0,
+                    rain: &[],
+                    rain_material: 0,
+                    instance_generation: 1,
+                    pose_generation: 1,
+                }),
+                sky: None,
+                post: false,
+                wet: None,
+            }),
+        };
+        let policy = SubmissionPolicy {
+            proxy_draw_mode: ProxyDrawMode::default(),
+            ripple_debug: RippleDebugMode::default(),
+            instance_capacity: crate::proxy_instances::MAX_INSTANCES,
+            pose_capacity: crate::animation::MAX_POSE_BLOCKS,
+        };
+        let mut instance_bytes = Vec::new();
+        let mut pose_bytes = Vec::new();
+        let mut generations = PopulationGenerations::default();
+        let error = adapt_frame(
+            policy,
+            &unrepresentable,
+            3,
+            &[],
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect_err("the unrepresentable shadow override must refuse the frame");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("not representable"),
+            "the refusal names the representability domain: {text}"
+        );
+        // The R6 transaction property extended to the shadow
+        // preflight: the refusal commits NOTHING — no repacked
+        // byte, no generation record (the same assertions the pose
+        // capacity witness makes).
+        assert!(
+            instance_bytes.is_empty() && pose_bytes.is_empty(),
+            "no packed byte is committed by a refused frame"
+        );
+        assert_eq!(
+            generations,
+            PopulationGenerations::default(),
+            "no generation record is committed by a refused frame"
+        );
+    }
+
+    /// THE R9 WITNESS's representable half (verified RED at the
+    /// base — the same frame returned Ok with a NONFINITE recorded
+    /// matrix): a degenerate-but-representable override — a
+    /// point-sized cascade domain, and a horizontal plane under the
+    /// day preset — now RECORDS a finite matrix. The prescription's
+    /// padding arm: legitimate planar geometry stays renderable,
+    /// never divided by zero.
+    #[test]
+    fn degenerate_shadow_overrides_record_finite_matrices() {
+        use crate::animation::rest_pose_block;
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let matrix = [
+            [0.9, 0.0, 0.0, 0.0],
+            [0.0, 0.9, 0.0, 0.0],
+            [0.0, 0.0, 0.9, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let light = crate::lit_scene::day_preset();
+        let instances = [ProxyInstance {
+            transform: InstanceTransform {
+                pos: [1.0, 0.02, -2.0],
+                turn: 1000,
+                scale: 1.0,
+            },
+            tint: [0.9, 0.9, 0.9],
+            alpha: 1.0,
+            pose_index: 0,
+        }];
+        let poses = [rest_pose_block()];
+        let policy = SubmissionPolicy {
+            proxy_draw_mode: ProxyDrawMode::default(),
+            ripple_debug: RippleDebugMode::default(),
+            instance_capacity: crate::proxy_instances::MAX_INSTANCES,
+            pose_capacity: crate::animation::MAX_POSE_BLOCKS,
+        };
+        for bounds in [
+            // The point-sized cascade domain (equal endpoints).
+            SceneBounds {
+                min: [5.0, 5.0, 5.0],
+                max: [5.0, 5.0, 5.0],
+            },
+            // A horizontal plane (zero extent along the day preset's
+            // tilted light is not zero, but along y the quad is flat
+            // — the audit's planar shape through the submission).
+            SceneBounds {
+                min: [0.0, 0.0, 0.0],
+                max: [10.0, 0.0, 10.0],
+            },
+        ] {
+            let submission = FrameSubmission {
+                camera: FrameCamera {
+                    view_proj: matrix,
+                    eye: [4.0, 1.7, 12.0],
+                },
+                output: OutputTarget {
+                    window_size: (1280, 720),
+                },
+                layers: DynamicLayers::default(),
+                scene: Some(SceneFrame {
+                    light,
+                    shadows: Some(ShadowFrame {
+                        bias: crate::shadows::ShadowBias {
+                            constant: 0.001,
+                            slope_scale: 0.005,
+                        },
+                        bounds,
+                    }),
+                    population: Some(crate::renderer::ProxyPopulation {
+                        npc: &instances,
+                        npc_poses: &poses,
+                        npc_material: 0,
+                        vehicle: &[],
+                        vehicle_material: 0,
+                        rain: &[],
+                        rain_material: 0,
+                        instance_generation: 1,
+                        pose_generation: 1,
+                    }),
+                    sky: None,
+                    post: false,
+                    wet: None,
+                }),
+            };
+            let mut instance_bytes = Vec::new();
+            let mut pose_bytes = Vec::new();
+            let mut generations = PopulationGenerations::default();
+            let inputs = adapt_frame(
+                policy,
+                &submission,
+                3,
+                &[],
+                &mut instance_bytes,
+                &mut pose_bytes,
+                &mut generations,
+            )
+            .unwrap_or_else(|error| panic!("the degenerate override {bounds:?} pads: {error:?}"));
+            let shadowed = inputs
+                .shadowed
+                .as_ref()
+                .expect("the shadowed frame records its params");
+            for column in &shadowed.light_view_proj {
+                for entry in column {
+                    assert!(
+                        entry.is_finite(),
+                        "the recorded cascade matrix is finite for {bounds:?}: {entry}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// R9's WIRING PIN — the preflight records EXACTLY the
+    /// constructor's cascade: a shadowed frame over the corner's
+    /// own bounds under the day preset carries, bit for bit, the
+    /// matrix `shadows::cascade_for` returns for the same inputs
+    /// (the preflight hoist must not change a byte the shadowed
+    /// uniform records on valid scenes).
+    #[test]
+    fn a_valid_shadowed_submission_records_the_constructors_matrix() {
+        use crate::animation::rest_pose_block;
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let matrix = [
+            [0.9, 0.0, 0.0, 0.0],
+            [0.0, 0.9, 0.0, 0.0],
+            [0.0, 0.0, 0.9, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let light = crate::lit_scene::day_preset();
+        let (min, max) = crate::shadows::scene_bounds(crate::lit_scene::intersection_boxes());
+        let instances = [ProxyInstance {
+            transform: InstanceTransform {
+                pos: [1.0, 0.02, -2.0],
+                turn: 1000,
+                scale: 1.0,
+            },
+            tint: [0.9, 0.9, 0.9],
+            alpha: 1.0,
+            pose_index: 0,
+        }];
+        let poses = [rest_pose_block()];
+        let submission = FrameSubmission {
+            camera: FrameCamera {
+                view_proj: matrix,
+                eye: [4.0, 1.7, 12.0],
+            },
+            output: OutputTarget {
+                window_size: (1280, 720),
+            },
+            layers: DynamicLayers::default(),
+            scene: Some(SceneFrame {
+                light,
+                shadows: Some(ShadowFrame {
+                    bias: crate::shadows::ShadowBias {
+                        constant: 0.001,
+                        slope_scale: 0.005,
+                    },
+                    bounds: SceneBounds { min, max },
+                }),
+                population: Some(crate::renderer::ProxyPopulation {
+                    npc: &instances,
+                    npc_poses: &poses,
+                    npc_material: 0,
+                    vehicle: &[],
+                    vehicle_material: 0,
+                    rain: &[],
+                    rain_material: 0,
+                    instance_generation: 1,
+                    pose_generation: 1,
+                }),
+                sky: None,
+                post: false,
+                wet: None,
+            }),
+        };
+        let policy = SubmissionPolicy {
+            proxy_draw_mode: ProxyDrawMode::default(),
+            ripple_debug: RippleDebugMode::default(),
+            instance_capacity: crate::proxy_instances::MAX_INSTANCES,
+            pose_capacity: crate::animation::MAX_POSE_BLOCKS,
+        };
+        let mut instance_bytes = Vec::new();
+        let mut pose_bytes = Vec::new();
+        let mut generations = PopulationGenerations::default();
+        let inputs = adapt_frame(
+            policy,
+            &submission,
+            3,
+            &[],
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("the corner-shaped shadowed submission validates");
+        let cascade = crate::shadows::try_cascade_for(light.dir_toward_light, min, max)
+            .expect("the corner scene's day-preset cascade is valid");
+        let shadowed = inputs
+            .shadowed
+            .as_ref()
+            .expect("the shadowed frame records its params");
+        for (recorded, built) in shadowed
+            .light_view_proj
+            .iter()
+            .flatten()
+            .zip(cascade.matrix.iter().flatten())
+        {
+            assert_eq!(
+                recorded.to_bits(),
+                built.to_bits(),
+                "the recorded matrix is the constructor's, bit for bit"
+            );
+        }
     }
 }
