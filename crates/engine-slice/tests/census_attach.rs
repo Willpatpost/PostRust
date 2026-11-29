@@ -150,10 +150,12 @@ fn attach_upload_census() {
              794,624-B tail total E-12 measured)"
         );
         assert_eq!(
-            attached.staging_pool_growth_events, 2,
-            "the attach batch grew the pool twice: once when the first texture \
-             exceeded the 64-KiB floor plus the mesh, once when the third \
-             exceeded the intermediate quantum (the mesh itself fits the floor)"
+            attached.staging_pool_growth_events, 1,
+            "the attach batch grew the pool ONCE: the whole scene-count demand \
+             (mesh + 3 textures, alignment-rounded) reserves the backing up \
+             front (R10's reserve — the same 1 MiB quantum the per-item \
+             growth reached in two events; the staged layout and copies are \
+             unchanged)"
         );
         assert_eq!(
             attached.staging_pool_bytes, 1_048_576,

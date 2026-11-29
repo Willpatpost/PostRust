@@ -946,8 +946,27 @@ jobs:
           # platform-uniform (pure arithmetic witnesses, no cfg
           # gates) — inference, to be confirmed by this candidate's
           # CI run.
-          expected=1840
-          if [ "$(uname -s)" != "Linux" ]; then expected=1787; fi
+          # G8 (project-review campaign, 2026-11-29): the R10
+          # resource-growth batteries — MEASURED on the final
+          # combined tree 11366d1 (Linux, --locked --offline, this
+          # step's own awk, exit 0, zero failures, raw log archived
+          # in the campaign logs dir): the engine-renderer lib's
+          # +10 (resource_growth model tests) and the NEW
+          # resource_growth_witness binary (11 tests, +1 result
+          # line). The per-binary log diff vs the s6-tree main log
+          # proves the shard moved ONLY those two surfaces (with
+          # S7's movement below in the same tree).
+          # S7 (project-review campaign, 2026-11-29): the E9
+          # interpolation battery — MEASURED on the same final tree
+          # 11366d1: the NEW engine-core integration binary
+          # player_interpolation (12 tests, +1 result line; the
+          # engine-core lib line UNCHANGED at 456/0/1). Together:
+          # 1840 -> 1873 passed, 44 -> 46 result lines, ignored 2
+          # unchanged. Windows/non-Linux 1820 = the same +33
+          # platform-uniform (pure CPU witnesses, no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run.
+          expected=1873
+          if [ "$(uname -s)" != "Linux" ]; then expected=1820; fi
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery joins the shard — MEASURED on the merged tree 7d88941
           # (Linux, --locked --offline, this step's own awk, exit 0):
@@ -989,7 +1008,13 @@ jobs:
           # (in-module engine-core lib tests only, no new binaries);
           # MEASURED at 64f35c3 — ALL literals checked against the
           # awk actuals: passed 1840, ignored 2, results 44.
-          expected_results=44
+          # G8+S7 (project-review campaign, 2026-11-29): 44 -> 46
+          # main result lines (the NEW resource_growth_witness and
+          # player_interpolation binaries' lines); MEASURED at the
+          # final combined tree 11366d1 — ALL literals checked
+          # against the awk actuals: passed 1873, ignored 2,
+          # results 46.
+          expected_results=46
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-main.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-main.log)
           results=$(grep -c 'test result:' tests-main.log || true)
@@ -1170,8 +1195,23 @@ jobs:
           # platform-uniform (pure arithmetic — no cfg gates, no GPU;
           # the pose carve is CPU-modeled) — inference, to be
           # confirmed by this candidate's CI run.
-          expected=307
-          expected_results=6
+          # G8 (project-review campaign, 2026-11-29): the R10
+          # resource-growth batteries — MEASURED on the final
+          # combined tree 11366d1 (Linux, --locked --offline, this
+          # step's own awk, exit 0, zero failures, the raw log
+          # archived in the campaign logs dir): 307 -> 328 passed
+          # and 6 -> 7 result lines (the engine-renderer lib's
+          # 264 -> 274 — the resource_growth model's +10 — plus the
+          # NEW resource_growth_witness binary: 11 tests, 0 ignored;
+          # the per-binary log diff proves the shard moved ONLY
+          # those two surfaces; S7 landed no engine-renderer file —
+          # structurally unchanged by it). Windows = the same +21
+          # platform-uniform (pure CPU witnesses — no cfg gates, no
+          # GPU; the GrowthWindow/retirement contracts are
+          # source-verified + model-pinned) — inference, to be
+          # confirmed by this candidate's CI run.
+          expected=328
+          expected_results=7
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
           # --locked --offline, this step's own awk, exit 0):
@@ -2782,8 +2822,22 @@ jobs:
           # this shard moved ONLY census_repack. Windows/non-Linux
           # 844 = the same +2 platform-uniform — inference, to be
           # confirmed by this candidate's CI run.
-          expected=844
-          if [ "$(uname -s)" != "Linux" ]; then expected=844; fi
+          # S7 (project-review campaign, 2026-11-29): the E9
+          # presentation batteries — MEASURED on the final combined
+          # tree 11366d1 (Linux, --locked --offline, this step's own
+          # awk, exit 0, zero failures, the raw log archived in the
+          # campaign logs dir): 844 -> 848 passed and 87 -> 88 result
+          # lines (the NEW player_presentation binary: 3 tests, 0
+          # ignored — the 240/144 Hz distinctness probes + the
+          # spacing pin; the engine-slice lib 189 -> 190, the
+          # encounter seam's camera-interpolates-while-the-ray-stays-
+          # tick-tied witness; the per-binary log diff vs the
+          # g7-tree heavy log proves the shard moved ONLY those two
+          # surfaces). Windows/non-Linux 848 = the same +4
+          # platform-uniform (pure CPU probes, no cfg gates) —
+          # inference, to be confirmed by this candidate's CI run.
+          expected=848
+          if [ "$(uname -s)" != "Linux" ]; then expected=848; fi
           # S2 (project-review campaign, 2026-11-29): the SIM-02/06/05
           # battery — MEASURED on the merged tree 1e9df3f (Linux,
           # --locked --offline, this step's own awk, exit 0, the stage4
@@ -2862,7 +2916,12 @@ jobs:
           # headless_surface binaries' lines; MEASURED at e388f40 —
           # ALL literals checked against the awk actuals per the
           # AUDIT-4 lesson: passed 833, ignored 66, results 87).
-          expected_results=87
+          # S7 (project-review campaign, 2026-11-29): 87 -> 88 heavy
+          # result lines (the NEW player_presentation binary's line;
+          # MEASURED at the final combined tree 11366d1 — ALL
+          # literals checked against the awk actuals: passed 848,
+          # ignored 67, results 88).
+          expected_results=88
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy.log)
           results=$(grep -c 'test result:' tests-heavy.log || true)
