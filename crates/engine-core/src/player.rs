@@ -117,8 +117,14 @@
 //! linear path (the oversized-equivalence battery pins the order tie
 //! at K=2; the coarse-level batteries pin it at the audit's K=64
 //! scale, with the K-slope measurement matrix recording the
-//! fan-out's removal).
+//! fan-out's removal). The candidate gather runs into the grid's
+//! REUSABLE scratch buffer (F-1, the `CensusIndexScratch`
+//! caller-owned-reusable-buffer discipline applied to this funnel):
+//! cleared and refilled in place per query, capacity retained — once
+//! warm, a broad-phase query allocates NOTHING (the re-sort + dedup
+//! stay verbatim: the canonical order IS the determinism pin).
 
+use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
 use std::time::Duration;
@@ -548,6 +554,25 @@ struct StaticGrid {
     /// every collider within the coarse cap (the audit's 400 m slabs
     /// cover 26 coarse cells — coarse-resident, not residual).
     oversized: Vec<(bool, u32)>,
+    /// The REUSABLE candidate scratch (F-1, the bc5 optimality
+    /// finding — the engine's own CensusIndexScratch /
+    /// `scratch_follow_ups` caller-owned-reusable-buffer discipline,
+    /// applied to its hottest funnel): every query's candidate
+    /// gather CLEARS AND REFILLS this one buffer in place, capacity
+    /// retained across queries — once warm, a query allocates
+    /// NOTHING (the GrowthWindow per-query-`Vec` class eliminated
+    /// from the movement tick's broad phase). Interior mutability
+    /// (`RefCell`) because every funnel is `&self` (the public query
+    /// contract is frozen; the allocation census measures exactly
+    /// these signatures): the guard is borrowed for exactly the
+    /// candidate walk of one query, and no narrow phase ever
+    /// re-enters a world query, so the borrow is exclusive by
+    /// construction. No `CollisionWorld` crosses a thread anywhere
+    /// in the workspace (grep-verified; the persist worker and
+    /// soak-writer threads carry engine-persist payloads only), so
+    /// single-threaded access is the only access — the `RefCell` is
+    /// a compile-time `!Sync` declaration of exactly that contract.
+    scratch: RefCell<Vec<(bool, u32)>>,
 }
 
 /// The cell index of one coordinate: floor(coord /
@@ -824,12 +849,22 @@ impl StaticGrid {
     /// holds with oversized colliders present, ties included (the
     /// oversized-equivalence battery pins the order tie explicitly,
     /// and the coarse-level battery extends it to the audit's scale).
+    /// The gather runs into the grid's REUSABLE scratch (F-1, the
+    /// `CensusIndexScratch` discipline): cleared and refilled in
+    /// place, capacity retained — once warm, a query allocates
+    /// nothing — and returned as a borrow guard the caller walks
+    /// while it holds (one query at a time; no narrow phase
+    /// re-enters). The buffer CONTENT is byte-for-byte the sequence
+    /// the per-query `Vec` produced: the same walks, the same
+    /// single re-sort, the same dedup — the determinism pin is the
+    /// ORDER, and the order is untouched.
     fn candidates(
         &self,
         spans: [(i32, i32); 3],
         coarse_spans: [(i32, i32); 3],
-    ) -> Vec<(bool, u32)> {
-        let mut entries: Vec<(bool, u32)> = Vec::new();
+    ) -> RefMut<'_, Vec<(bool, u32)>> {
+        let mut entries = self.scratch.borrow_mut();
+        entries.clear();
         for cx in spans[0].0..=spans[0].1 {
             for cy in spans[1].0..=spans[1].1 {
                 for cz in spans[2].0..=spans[2].1 {
@@ -963,11 +998,16 @@ impl CollisionWorld {
     /// out-of-domain extents, and when the [`GRID_CELL_WASTE_FACTOR`]
     /// crossover guard fires (the cell walk would outcost the linear
     /// narrow phases) — the exact linear path in every `None` case.
+    /// The `Some` arm is the grid's REUSABLE candidate scratch
+    /// (F-1): cleared, refilled, re-sorted, deduped in place and
+    /// returned as a borrow guard — byte-for-byte the sequence the
+    /// per-query `Vec` produced (the same walks, the same re-sort,
+    /// the same dedup), allocated at most while warming.
     fn grid_candidates(
         &self,
         extent_min: [f32; 3],
         extent_max: [f32; 3],
-    ) -> Option<Vec<(bool, u32)>> {
+    ) -> Option<RefMut<'_, Vec<(bool, u32)>>> {
         let BroadPhase::Grid(grid) = &self.grid else {
             return None;
         };
@@ -1014,7 +1054,7 @@ impl CollisionWorld {
         player_max: [f32; 3],
         axis: usize,
         delta: f32,
-    ) -> Option<Vec<(bool, u32)>> {
+    ) -> Option<RefMut<'_, Vec<(bool, u32)>>> {
         if !delta.is_finite() {
             return None;
         }
@@ -1046,7 +1086,7 @@ impl CollisionWorld {
         from: [f32; 3],
         to: [f32; 3],
         margin: f32,
-    ) -> Option<Vec<(bool, u32)>> {
+    ) -> Option<RefMut<'_, Vec<(bool, u32)>>> {
         if !(margin.is_finite() && margin >= 0.0) {
             return None;
         }
@@ -1096,7 +1136,7 @@ impl CollisionWorld {
     /// order — bit-identical results; see the module docs).
     pub fn box_overlaps(&self, min: [f32; 3], max: [f32; 3]) -> bool {
         if let Some(candidates) = self.grid_candidates(min, max) {
-            for (rotated, index) in candidates {
+            for &(rotated, index) in &*candidates {
                 let overlaps = if rotated {
                     self.rotated[index as usize].overlaps_box(min, max)
                 } else {
@@ -1136,7 +1176,7 @@ impl CollisionWorld {
     pub fn segment_hit(&self, from: [f32; 3], to: [f32; 3], margin: f32) -> Option<f32> {
         let mut best: Option<f32> = None;
         if let Some(candidates) = self.grid_candidates_for_segment(from, to, margin) {
-            for (rotated, index) in candidates {
+            for &(rotated, index) in &*candidates {
                 let hit = if rotated {
                     segment_rotated_hit(from, to, &self.rotated[index as usize], margin)
                         .map(|(t, _)| t)
@@ -1201,7 +1241,7 @@ impl CollisionWorld {
         if let Some(candidates) =
             self.grid_candidates_for_sweep(player_min, player_max, axis, delta)
         {
-            for (rotated, index) in candidates {
+            for &(rotated, index) in &*candidates {
                 let face = if rotated {
                     self.rotated[index as usize].sweep_axis_box(player_min, player_max, axis, delta)
                 } else {
@@ -1248,7 +1288,7 @@ impl CollisionWorld {
     pub fn depenetration(&self, player_min: [f32; 3], player_max: [f32; 3]) -> Option<[f32; 3]> {
         let mut best: Option<([f32; 3], f32)> = None;
         if let Some(candidates) = self.grid_candidates(player_min, player_max) {
-            for (rotated, index) in candidates {
+            for &(rotated, index) in &*candidates {
                 let candidate = if rotated {
                     self.rotated[index as usize].push_out_box(player_min, player_max, self.ground_y)
                 } else {
@@ -5325,6 +5365,11 @@ mod tests {
             "the street-local candidate count is independent of the remote \
              oversized population (the K-slope the audit measured ~45×)"
         );
+        // The scratch borrow guards end here (F-1: the reusable
+        // scratch serves one query at a time — the determinism bar
+        // below re-queries both worlds).
+        drop(remote);
+        drop(local);
 
         // THE DETERMINISM BAR (at scale, K=256): the same world
         // through the grid path vs the forced-linear twin — every
