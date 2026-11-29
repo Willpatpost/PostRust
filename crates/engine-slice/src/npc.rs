@@ -458,6 +458,12 @@ impl NpcWorld {
     /// boundary (`from_due + missed × period`), so a later
     /// reconstruction resumes from there and this span is never
     /// re-represented. Returns the synthesized count.
+    ///
+    /// SIM-02: the displacement is clamped in the wide unsigned type
+    /// to the largest distance that can affect an on-grid coordinate
+    /// BEFORE the signed conversion — constant-time synthesis at any
+    /// dormancy length, with short-span behavior preserved exactly
+    /// (the clamp is invisible under the final coordinate clamp).
     pub fn synthesize_routine_span(
         &mut self,
         npc: usize,
@@ -473,7 +479,17 @@ impl NpcWorld {
         // in a seeded direction — bounded by `missed`, so reachability
         // holds by construction.
         let direction = mix64(self.config.seed ^ ((npc as u64) << 32) ^ cursor ^ 0x5151) % 4;
-        let travel = (missed / 2) as i16;
+        // SIM-02 (project review, simulation audit): clamp travel in
+        // the WIDE unsigned type to the largest displacement that can
+        // affect an on-grid coordinate — `REGION_GRID − 1` cells;
+        // beyond it the final coordinate clamp saturates identically —
+        // and only then convert to the signed type, applying the
+        // direction once. The raw `missed / 2` u64→i16 conversion
+        // wrapped at the 65,536-miss boundary (−32,768: a checked-build
+        // panic in the displacement arithmetic, an unchecked reversal
+        // to the opposite edge) and truncated to zero at 131,072
+        // (eliminating the displacement entirely).
+        let travel = (missed / 2).min(u64::from(REGION_GRID) - 1) as i16;
         let (x, y) = self.positions[npc];
         let (dx, dy) = match direction {
             0 => (travel, 0),
