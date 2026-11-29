@@ -4794,6 +4794,394 @@ mod tests {
         }
     }
 
+    /// SIM-08's demanded contract, part 1 — LOCALITY over the
+    /// oversized population: a collider beyond the base cap but
+    /// within the coarse level's cap must be stored in the SECOND,
+    /// coarser grid, and a local query's candidate set must contain
+    /// only the oversized colliders whose coarse cells the query's
+    /// own conservative extent overlaps — NOT the entire oversized
+    /// population. The audit's measured pathology (Windows x64,
+    /// optimized, isolated workload): the 512-box street plus K
+    /// remote 400×2×0.5 m slabs starting 2,048 m off, local
+    /// segment-query median 65 ns at K=0 → 2,941 ns at K=1,024
+    /// (~45×), because the flat oversized list is appended to EVERY
+    /// candidate set. The witness: the same street with K=256 remote
+    /// slabs must produce, for a street-local extent, a candidate
+    /// set with NO remote slab entry and a count independent of K —
+    /// while every query RESULT stays bit-identical to the linear
+    /// oracle (the determinism bar; the canonical-order battery
+    /// below extends the differential to the tie level at scale).
+    #[test]
+    fn broad_phase_oversized_fanout_is_coarse_localized() {
+        let config = PlayerConfig::default();
+        // The audit's street shape: 512 half-meter-footprint,
+        // one-meter-high boxes in a 32×16 layout, four meters apart
+        // (x ∈ [0, 124], z ∈ [0, 60]).
+        let street = |remote_slabs: usize| {
+            let mut world = CollisionWorld::new(0.0);
+            for row in 0..16 {
+                for col in 0..32 {
+                    world = world.with_box(
+                        [col as f32 * 4.0, 0.0, row as f32 * 4.0],
+                        0.5,
+                        1.0,
+                    );
+                }
+            }
+            // The audit's oversized row: 400×2×0.5 m slabs starting
+            // 2,048 m off the street, spaced eight meters apart —
+            // base coverage 201×2×1 = 402 cells (over the 64 cap),
+            // coarse coverage 26×1×1 = 26 (within the coarse cap).
+            for k in 0..remote_slabs {
+                let z = 2_048.0 + k as f32 * 8.0;
+                world = world.with_collider(StaticCollider {
+                    min: [-200.0, 0.0, z],
+                    max: [200.0, 2.0, z + 0.5],
+                });
+            }
+            world
+        };
+        let with_slabs = street(256);
+        assert!(
+            matches!(with_slabs.grid, BroadPhase::Grid(_)),
+            "the mixed street keeps the grid active (the slabs are finite, \
+             in-domain, merely oversized)"
+        );
+        let without_slabs = street(0);
+        assert!(matches!(without_slabs.grid, BroadPhase::Grid(_)));
+        // A street-local query extent: the mover-box slice between
+        // rows 4 (z = 16) and 5 (z = 20), inside the street gap.
+        let (q_min, q_max) = player_box([2.0, 0.5, 18.0], &config);
+        let remote = with_slabs
+            .grid_candidates(q_min, q_max)
+            .expect("the grid serves the street-local extent");
+        let local = without_slabs
+            .grid_candidates(q_min, q_max)
+            .expect("the grid serves the street-local extent");
+        let slab_base = with_slabs.colliders().len() - 256;
+        for k in 0..256 {
+            let entry = (false, (slab_base + k) as u32);
+            assert!(
+                !remote.contains(&entry),
+                "the remote slab {k} is NOT a candidate for a street-local \
+                 query (SIM-08: the coarse level localizes the oversized \
+                 population; the flat-list fan-out the audit measured is \
+                 gone)"
+            );
+        }
+        assert_eq!(
+            remote.len(),
+            local.len(),
+            "the street-local candidate count is independent of the remote \
+             oversized population (the K-slope the audit measured ~45×)"
+        );
+
+        // THE DETERMINISM BAR (at scale, K=256): the same world
+        // through the grid path vs the forced-linear twin — every
+        // query arm bit-identical, ties included.
+        let mut linear256 = with_slabs.clone();
+        force_broad_phase(&mut linear256, false);
+        let mut linear0 = without_slabs.clone();
+        force_broad_phase(&mut linear0, false);
+        let mut rng = FixtureRng(0x0E08_0001);
+        for query in 0..16 {
+            let x = rng.range(1.0, 123.0);
+            let z = 16.0 + rng.range(1.0, 3.0);
+            let base = [x, 0.5, z];
+            let (min, max) = player_box(base, &config);
+            assert_eq!(
+                with_slabs.box_overlaps(min, max),
+                linear256.box_overlaps(min, max),
+                "q{query}"
+            );
+            assert!(same_option_vec3(
+                with_slabs.depenetration(min, max),
+                linear256.depenetration(min, max)
+            ));
+            for axis in 0..3 {
+                assert!(
+                    same_sweep(
+                        with_slabs.sweep_axis(min, max, axis, 0.7),
+                        linear256.sweep_axis(min, max, axis, 0.7)
+                    ),
+                    "q{query} a{axis}"
+                );
+            }
+            let to = [x + 2.0, 0.5, z];
+            assert!(same_option_f32(
+                with_slabs.segment_hit(base, to, 0.0),
+                linear256.segment_hit(base, to, 0.0)
+            ));
+            // The K=0 twin: the remote slabs never changed a street
+            // result (the audit's own observation — every query hit
+            // the same local box as its K=0 counterpart).
+            assert!(same_option_f32(
+                without_slabs.segment_hit(base, to, 0.0),
+                linear0.segment_hit(base, to, 0.0)
+            ));
+            assert_eq!(
+                without_slabs.segment_hit(base, to, 0.0),
+                linear256.segment_hit(base, to, 0.0),
+                "q{query}: the remote slabs are invisible to the street \
+                 probe on BOTH paths"
+            );
+        }
+    }
+
+    /// SIM-08's measurement matrix (the audit's isolated workload,
+    /// mirrored locally): the 512-box street plus K remote oversized
+    /// slabs; short two-meter segment queries through one street
+    /// row, cycling 32 X positions; median ns per query over five
+    /// batches after one warm-up batch (the audit's statistics),
+    /// grid arm vs the forced-linear twin. The adjacent shapes the
+    /// audit names for comparison: LONG DIAGONAL walls (the
+    /// fat-world-AABB class — 100 m walls land within the coarse
+    /// cap, 200 m walls beyond it, the capped residual tail), DENSE
+    /// overlap (all slabs stacked ON the street — genuine local
+    /// density no broad phase may elide), and the complete
+    /// MOVEMENT-tick battery at matched results (movers sweeping
+    /// every axis plus depenetration per tick, grid vs linear,
+    /// bit-compared). Printed, not gated: generous sanity bounds
+    /// only (the F-06 no-thresholds-before-variance rule). CAVEAT,
+    /// stated honestly: the lib battery runs the UNOPTIMIZED test
+    /// profile — the K-slope and the ratios are the evidence here;
+    /// the release-profile medians are recorded in the lane report
+    /// (the audit's own profile). Every probe is bit-compared
+    /// against the linear path inline (matched results).
+    #[test]
+    fn broad_phase_oversized_k_slope_evidence() {
+        let config = PlayerConfig::default();
+        // The audit's batch shape: five measured batches after one
+        // warm-up batch, median of the five. The debug battery
+        // shrinks the batch (the battery-runtime budget); the release
+        // run carries the audit's own 20,000 queries per batch.
+        #[cfg(debug_assertions)]
+        const BATCH: usize = 500;
+        #[cfg(not(debug_assertions))]
+        const BATCH: usize = 20_000;
+        const BATCHES: usize = 5;
+
+        // Median ns/query over warm-up + BATCHES measured batches.
+        fn median_ns(batch: usize, mut run: impl FnMut()) -> f64 {
+            let mut samples = Vec::with_capacity(BATCHES);
+            for b in 0..=BATCHES {
+                let start = std::time::Instant::now();
+                for _ in 0..batch {
+                    run();
+                }
+                let ns = start.elapsed().as_secs_f64() / batch as f64 * 1e9;
+                if b > 0 {
+                    samples.push(ns);
+                }
+            }
+            samples.sort_by(|a, b| a.partial_cmp(b).expect("finite ns"));
+            samples[samples.len() / 2]
+        }
+
+        // The audit's street (see the localization witness).
+        let street = |remote_slabs: usize| {
+            let mut world = CollisionWorld::new(0.0);
+            for row in 0..16 {
+                for col in 0..32 {
+                    world = world.with_box(
+                        [col as f32 * 4.0, 0.0, row as f32 * 4.0],
+                        0.5,
+                        1.0,
+                    );
+                }
+            }
+            for k in 0..remote_slabs {
+                let z = 2_048.0 + k as f32 * 8.0;
+                world = world.with_collider(StaticCollider {
+                    min: [-200.0, 0.0, z],
+                    max: [200.0, 2.0, z + 0.5],
+                });
+            }
+            world
+        };
+        // One probe: a 2 m segment through the street row at z = 32,
+        // crossing the box ahead (every probe hits the same local
+        // box as its K=0 counterpart — the audit's observation).
+        let probe = |world: &CollisionWorld, x_index: usize| -> Option<f32> {
+            let start_x = x_index as f32 * 4.0 + 3.0;
+            let from = std::hint::black_box([start_x, 0.5, 32.0]);
+            let to = std::hint::black_box([start_x + 2.0, 0.5, 32.0]);
+            std::hint::black_box(world).segment_hit(from, to, 0.0)
+        };
+
+        // THE K-ROW (the audit's table): grid arm and linear arm at
+        // K ∈ {0, 16, 64, 256, 1024}, matched results inline. One
+        // probe per batch iteration (cycling the 32 X positions), so
+        // a batch is exactly BATCH queries — the audit's shape.
+        let mut probe_x = 0usize;
+        for k in [0usize, 16, 64, 256, 1024] {
+            let world = street(k);
+            assert!(matches!(world.grid, BroadPhase::Grid(_)));
+            let mut linear = world.clone();
+            force_broad_phase(&mut linear, false);
+            for x in 0..32 {
+                assert!(
+                    same_option_f32(probe(&world, x), probe(&linear, x)),
+                    "K={k} x={x}: matched results"
+                );
+            }
+            let grid_ns = median_ns(BATCH, || {
+                probe(&world, probe_x);
+                probe_x = (probe_x + 1) % 32;
+            });
+            let linear_ns = median_ns(BATCH, || {
+                probe(&linear, probe_x);
+                probe_x = (probe_x + 1) % 32;
+            });
+            println!(
+                "[oversized-k-slope] K {k:5} · street segment median \
+                 grid {grid_ns:9.1} ns vs linear {linear_ns:9.1} ns"
+            );
+        }
+
+        // LONG DIAGONAL WALLS (the audit's comparison): rotated 45°
+        // walls 2,048 m off. A 100 m wall's world AABB is ~71 m per
+        // horizontal axis — ~2.6k base cells (over the cap), ~36
+        // coarse cells (within the coarse cap: coarse-localized). A
+        // 200 m wall's AABB is ~142 m — ~100 coarse cells (BEYOND
+        // the coarse cap: the capped residual tail, universally
+        // consulted by design).
+        for (length, class) in [(100.0, "coarse"), (200.0, "residual")] {
+            for walls in [16usize, 64] {
+                let mut world = street(0);
+                for k in 0..walls {
+                    world = world.with_rotated_collider(RotatedCollider::from_base_yaw(
+                        [0.0, 1.5, 2_048.0 + k as f32 * 8.0],
+                        length,
+                        0.6,
+                        3.0,
+                        std::f32::consts::FRAC_PI_4,
+                    ));
+                }
+                assert!(matches!(world.grid, BroadPhase::Grid(_)));
+                let mut linear = world.clone();
+                force_broad_phase(&mut linear, false);
+                for x in 0..32 {
+                    assert!(
+                        same_option_f32(probe(&world, x), probe(&linear, x)),
+                        "wall {length} m × {walls}: matched results"
+                    );
+                }
+                let grid_ns = median_ns(BATCH, || {
+                    probe(&world, probe_x);
+                    probe_x = (probe_x + 1) % 32;
+                });
+                println!(
+                    "[oversized-diagonal-walls] {length:5.1} m ({class}) × \
+                     {walls:3} · street segment median grid {grid_ns:9.1} ns"
+                );
+            }
+        }
+
+        // DENSE OVERLAP (the audit's comparison): all 256 slabs
+        // stacked ON the street row — every local probe GENUINELY
+        // hits them all, and the linear path evaluates them all too.
+        // The coarse level does not (and must not) elide genuine
+        // local density; this row records that honestly.
+        let mut dense = street(0);
+        for k in 0..256 {
+            let z = 31.0 + k as f32 * 0.01;
+            dense = dense.with_collider(StaticCollider {
+                min: [-200.0, 0.0, z],
+                max: [200.0, 2.0, z + 0.5],
+            });
+        }
+        assert!(matches!(dense.grid, BroadPhase::Grid(_)));
+        let mut dense_linear = dense.clone();
+        force_broad_phase(&mut dense_linear, false);
+        for x in 0..32 {
+            assert!(
+                same_option_f32(probe(&dense, x), probe(&dense_linear, x)),
+                "dense x={x}: matched results"
+            );
+        }
+        let dense_grid_ns = median_ns(BATCH, || {
+            probe(&dense, probe_x);
+            probe_x = (probe_x + 1) % 32;
+        });
+        let dense_linear_ns = median_ns(BATCH, || {
+            probe(&dense_linear, probe_x);
+            probe_x = (probe_x + 1) % 32;
+        });
+        println!(
+            "[oversized-dense] 256 slabs ON the street · segment median \
+             grid {dense_grid_ns:9.1} ns vs linear {dense_linear_ns:9.1} ns"
+        );
+
+        // THE MOVEMENT-TICK BATTERY (the audit's "measure complete
+        // movement ticks at matched results"): 64 movers, 50 ticks,
+        // three axis sweeps plus a depenetration per mover per tick
+        // against street(1024) — grid arm vs the forced-linear twin,
+        // every tick's positions bit-compared, ns per mover-tick
+        // printed for both arms.
+        let world = street(1024);
+        let mut linear = world.clone();
+        force_broad_phase(&mut linear, false);
+        let simulate = |world: &CollisionWorld| -> (Vec<[f32; 3]>, f64) {
+            let mut rng = FixtureRng(0x0E08_0002);
+            let mut movers: Vec<[f32; 3]> = (0..64)
+                .map(|i| [rng.range(1.0, 123.0), 3.0, 30.0 + (i % 4) as f32 * 4.0])
+                .collect();
+            let mut trace = Vec::with_capacity(50 * 64);
+            let mut vy = 0.0f32;
+            let start = std::time::Instant::now();
+            for tick in 0..50 {
+                for m in 0..movers.len() {
+                    let (min, max) = player_box(movers[m], &config);
+                    let dx = ((m + tick) % 7) as f32 * 0.05 - 0.15;
+                    let dz = ((m + tick) % 5) as f32 * 0.06 - 0.12;
+                    let (allowed_x, _) = world.sweep_axis(min, max, 0, dx);
+                    movers[m][0] += allowed_x;
+                    let (min, max) = player_box(movers[m], &config);
+                    let (allowed_z, _) = world.sweep_axis(min, max, 2, dz);
+                    movers[m][2] += allowed_z;
+                    vy = (vy - 0.166).max(-4.0);
+                    let (min, max) = player_box(movers[m], &config);
+                    let (allowed_y, hit_ground) = world.sweep_axis(min, max, 1, vy);
+                    movers[m][1] += allowed_y;
+                    if hit_ground {
+                        vy = 0.0;
+                    }
+                    let (min, max) = player_box(movers[m], &config);
+                    if let Some(push) = world.depenetration(min, max) {
+                        movers[m][0] += push[0];
+                        movers[m][1] += push[1];
+                        movers[m][2] += push[2];
+                    }
+                }
+                if tick % 10 == 9 {
+                    trace.extend_from_slice(&movers);
+                }
+            }
+            let per_mover_tick_ns =
+                start.elapsed().as_secs_f64() / (64.0 * 50.0) * 1e9;
+            (trace, per_mover_tick_ns)
+        };
+        let (grid_trace, grid_move_ns) = simulate(&world);
+        let (linear_trace, linear_move_ns) = simulate(&linear);
+        assert_eq!(
+            grid_trace.len(),
+            linear_trace.len(),
+            "the movement traces carry the same sample count"
+        );
+        for (i, (g, l)) in grid_trace.iter().zip(linear_trace.iter()).enumerate() {
+            assert!(
+                same_option_vec3(Some(*g), Some(*l)),
+                "movement trace sample {i} diverged: {g:?} vs {l:?}"
+            );
+        }
+        println!(
+            "[oversized-movement] 64 movers × 50 ticks vs street(1024) · \
+             per mover-tick grid {grid_move_ns:9.1} ns vs linear \
+             {linear_move_ns:9.1} ns (matched results, bit-compared)"
+        );
+    }
+
     /// The L5 scaling evidence — the design's §9.4 measurement shape,
     /// observational: city-block populations at multiple collider
     /// counts, each query arm through the grid path vs the

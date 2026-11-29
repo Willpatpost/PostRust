@@ -2734,6 +2734,285 @@ mod tests {
         ));
     }
 
+    /// SIM-08's demanded contract, part 1 (the combatant twin):
+    /// LOCALITY over the oversized hitbox population — a VALID
+    /// hitbox beyond the base cap but within the coarse level's cap
+    /// must be stored in the index's SECOND, coarser grid, and a
+    /// local trace's candidate set must contain only the oversized
+    /// hitboxes whose coarse cells the trace's own conservative
+    /// extent overlaps — NOT the entire oversized population (the
+    /// StaticGrid pathology's exact twin: the flat oversized list is
+    /// appended to every query). The witness: a gate-crossing local
+    /// roster plus K=256 remote 400×2×0.5 m hitboxes must produce,
+    /// for a street-local trace, a candidate set with NO remote
+    /// position and a count independent of K — while every resolve
+    /// stays bit-identical to the linear resolver (the determinism
+    /// bar, at scale).
+    #[test]
+    fn combat_index_oversized_fanout_is_coarse_localized() {
+        let world = CollisionWorld::new(0.0);
+        // The local roster at the gate: human-scale bodies on a 4 m
+        // lattice (the street), plus the audit's remote oversized row
+        // (400×2×0.5 m hitboxes 2,048 m off, eight meters apart —
+        // base coverage 402 cells, coarse coverage 26).
+        let roster = |remote: usize| {
+            let mut targets: Vec<Combatant> = (0..COMBAT_INDEX_GATE)
+                .map(|i| {
+                    let x = (i % 16) as f32 * 4.0;
+                    let z = (i / 16) as f32 * 4.0;
+                    Combatant {
+                        id: i as u32 + 1,
+                        hit_box: StaticCollider {
+                            min: [x - 0.3, 0.0, z - 0.3],
+                            max: [x + 0.3, 1.8, z + 0.3],
+                        },
+                    }
+                })
+                .collect();
+            for k in 0..remote {
+                let z = 2_048.0 + k as f32 * 8.0;
+                targets.push(Combatant {
+                    id: 100_000 + k as u32,
+                    hit_box: StaticCollider {
+                        min: [-200.0, 0.0, z],
+                        max: [200.0, 2.0, z + 0.5],
+                    },
+                });
+            }
+            targets
+        };
+        let with_remote = roster(256);
+        let index = CombatIndex::build(&with_remote);
+        assert!(
+            matches!(index.phase, CombatPhase::Grid(_)),
+            "the mixed roster keeps the index active (the remote hitboxes \
+             are finite, in-domain, merely oversized)"
+        );
+        let without_remote = roster(0);
+        let empty_index = CombatIndex::build(&without_remote);
+        assert!(matches!(empty_index.phase, CombatPhase::Grid(_)));
+
+        // A street-local trace: 2 m along the row between z = 32 and
+        // z = 36 (the same street shape the static witness uses).
+        let from = [1.0, 1.0, 34.0];
+        let to = [3.0, 1.0, 34.0];
+        let remote_candidates = index
+            .candidates(from, to)
+            .expect("the index serves the street-local trace");
+        let local_candidates = empty_index
+            .candidates(from, to)
+            .expect("the index serves the street-local trace");
+        for k in 0..256 {
+            let position = (COMBAT_INDEX_GATE + k) as u32;
+            assert!(
+                !remote_candidates.contains(&position),
+                "the remote oversized hitbox {k} is NOT a candidate for a \
+                 street-local trace (SIM-08: the coarse level localizes \
+                 the oversized population)"
+            );
+        }
+        assert_eq!(
+            remote_candidates.len(),
+            local_candidates.len(),
+            "the street-local candidate count is independent of the remote \
+             oversized population"
+        );
+
+        // THE DETERMINISM BAR (at scale, K=256): the same roster
+        // through the index vs the linear resolver — bit-identical.
+        let request = |origin: [f32; 3]| AttackRequest {
+            attacker: 0,
+            origin,
+            direction: [1.0, 0.0, 0.0],
+            profile: AttackProfile {
+                range: 2.0,
+                occlusion_margin: 0.0,
+            },
+        };
+        let mut rng = FixtureRng(0x0E08_0003);
+        for probe in 0..16 {
+            let origin = [
+                rng.range(1.0, 60.0),
+                1.0,
+                32.0 + rng.range(1.0, 3.0),
+            ];
+            let req = request(origin);
+            assert!(
+                same_resolution(
+                    index.resolve_attack(&world, &req),
+                    resolve_attack(&world, &req, &with_remote)
+                ),
+                "probe {probe}: the mixed-roster resolve is bit-identical"
+            );
+            // The remote hitboxes never changed a street result.
+            let empty_req = request(origin);
+            let via_index = index.resolve_attack(&world, &req);
+            let via_empty = empty_index.resolve_attack(&world, &empty_req);
+            assert!(
+                same_resolution(via_index, via_empty),
+                "probe {probe}: the remote hitboxes are invisible to the \
+                 street trace on BOTH paths ({via_index:?} vs {via_empty:?})"
+            );
+        }
+    }
+
+    /// SIM-08's measurement matrix, the combatant twin: local rosters
+    /// at the composition scale (2,048 bodies) with K remote
+    /// oversized hitboxes; resolve medians over the short-trace mix
+    /// (the audit's 2 m street probes), the MOVING-ROSTER REBUILD
+    /// row (build cost vs K over 32 jittered revisions — the
+    /// encounter's `encounter_targets` cadence shape), every probe
+    /// bit-compared against the linear resolver (matched results).
+    /// Printed, not gated: generous sanity bounds only (the F-06
+    /// rule). CAVEAT: the lib battery runs the UNOPTIMIZED test
+    /// profile — ratios are the evidence; release-profile medians
+    /// are recorded in the lane report.
+    #[test]
+    fn combat_index_oversized_k_slope_evidence() {
+        let world = CollisionWorld::new(0.0);
+        #[cfg(debug_assertions)]
+        const BATCH: usize = 500;
+        #[cfg(not(debug_assertions))]
+        const BATCH: usize = 20_000;
+        const BATCHES: usize = 5;
+
+        fn median_ns(batch: usize, mut run: impl FnMut()) -> f64 {
+            let mut samples = Vec::with_capacity(BATCHES);
+            for b in 0..=BATCHES {
+                let start = std::time::Instant::now();
+                for _ in 0..batch {
+                    run();
+                }
+                let ns = start.elapsed().as_secs_f64() / batch as f64 * 1e9;
+                if b > 0 {
+                    samples.push(ns);
+                }
+            }
+            samples.sort_by(|a, b| a.partial_cmp(b).expect("finite ns"));
+            samples[samples.len() / 2]
+        }
+
+        // The composition-scale local roster (2,048 bodies on the 4 m
+        // street lattice) plus the audit's remote oversized row.
+        let roster = |remote: usize, jitter: u64| {
+            let mut rng = FixtureRng(0x0E08_0004 ^ jitter);
+            let mut targets: Vec<Combatant> = (0..2048)
+                .map(|i| {
+                    let x = (i % 64) as f32 * 4.0 + rng.range(-0.2, 0.2);
+                    let z = (i / 64) as f32 * 4.0 + rng.range(-0.2, 0.2);
+                    Combatant {
+                        id: i as u32 + 1,
+                        hit_box: StaticCollider {
+                            min: [x - 0.3, 0.0, z - 0.3],
+                            max: [x + 0.3, 1.8, z + 0.3],
+                        },
+                    }
+                })
+                .collect();
+            for k in 0..remote {
+                let z = 2_048.0 + k as f32 * 8.0;
+                targets.push(Combatant {
+                    id: 100_000 + k as u32,
+                    hit_box: StaticCollider {
+                        min: [-200.0, 0.0, z],
+                        max: [200.0, 2.0, z + 0.5],
+                    },
+                });
+            }
+            targets
+        };
+        let request = |origin: [f32; 3]| AttackRequest {
+            attacker: 0,
+            origin,
+            direction: [1.0, 0.0, 0.0],
+            profile: AttackProfile {
+                range: 2.0,
+                occlusion_margin: 0.0,
+            },
+        };
+        let probe_origins: Vec<[f32; 3]> = (0..32)
+            .map(|x| [x as f32 * 4.0 + 3.0, 1.0, 34.0])
+            .collect();
+
+        // THE K-ROW: resolve medians, grid vs linear, matched
+        // results inline. One resolve per batch iteration (cycling
+        // the 32 street origins), so a batch is exactly BATCH
+        // resolves — the audit's batch shape.
+        let mut probe_i = 0usize;
+        for k in [0usize, 64, 256, 1024] {
+            let targets = roster(k, 0);
+            let index = CombatIndex::build(&targets);
+            assert!(matches!(index.phase, CombatPhase::Grid(_)));
+            let resolve_one = |origin: [f32; 3]| {
+                let req = std::hint::black_box(request(origin));
+                index.resolve_attack(std::hint::black_box(&world), &req)
+            };
+            for origin in &probe_origins {
+                let req = request(*origin);
+                assert!(
+                    same_resolution(
+                        resolve_one(*origin),
+                        resolve_attack(&world, &req, &targets)
+                    ),
+                    "K={k} origin {origin:?}: matched results"
+                );
+            }
+            let grid_ns = median_ns(BATCH, || {
+                resolve_one(probe_origins[probe_i]);
+                probe_i = (probe_i + 1) % probe_origins.len();
+            });
+            let linear_ns = median_ns(BATCH, || {
+                let req = request(probe_origins[probe_i]);
+                resolve_attack(&world, &req, &targets);
+                probe_i = (probe_i + 1) % probe_origins.len();
+            });
+            println!(
+                "[combat-oversized-k-slope] K {k:5} · street resolve median \
+                 grid {grid_ns:9.1} ns vs linear {linear_ns:9.1} ns"
+            );
+        }
+
+        // THE MOVING-ROSTER REBUILD ROW: 32 revisions with jittered
+        // positions (the roster-mutation cadence — the index is
+        // rebuilt per revision), 32 resolves per revision, at
+        // K ∈ {0, 1024}.
+        for k in [0usize, 1024] {
+            let mut rng = FixtureRng(0x0E08_0005);
+            let revisions = 32;
+            let resolves_per_revision = 32;
+            let start = std::time::Instant::now();
+            for revision in 0..revisions {
+                let targets = roster(k, rng.next_u32() as u64);
+                let index = CombatIndex::build(&targets);
+                for p in 0..resolves_per_revision {
+                    let origin = [
+                        (p % 32) as f32 * 4.0 + 3.0,
+                        1.0,
+                        32.0 + (p / 32) as f32 * 4.0,
+                    ];
+                    let req = request(origin);
+                    let grid_hit = index.resolve_attack(&world, &req);
+                    assert!(
+                        same_resolution(
+                            grid_hit,
+                            resolve_attack(&world, &req, &targets)
+                        ),
+                        "rebuild K={k} revision {revision} probe {p}: \
+                         matched results"
+                    );
+                }
+            }
+            let per_revision_ns = start.elapsed().as_secs_f64()
+                / revisions as f64
+                * 1e9;
+            println!(
+                "[combat-oversized-rebuild] K {k:5} · {revisions} revisions \
+                 × build+{resolves_per_revision} resolves · {per_revision_ns:11.1} \
+                 ns per revision"
+            );
+        }
+    }
+
     /// The B06 scaling evidence — the design's §9.2 measurement
     /// shape, observational: battle populations at multiple sizes,
     /// each probe through the grid path vs the linear primitive,
