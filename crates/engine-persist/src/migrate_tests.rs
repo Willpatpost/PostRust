@@ -19,9 +19,13 @@ use std::path::{Path, PathBuf};
 
 use engine_core::Encoder;
 
+use crate::checkpoint::{CheckpointMetadata, ReclaimedIndexEntry, SkipEntry};
 use crate::local::{HEAD_DOMAIN, HEAD_VERSION, LocalFileMedium, OBJECTS_DIR};
-use crate::medium::{AppendOutcome, CanonicalMedium, MediumError, StoredObject};
+use crate::medium::{AppendOutcome, CanonicalMedium, MediumError, StoredObject, SyncTier};
 use crate::migrate::{self, MigrationError};
+use crate::reclaim::{
+    ReclaimDirective, ReclaimUnit, ReclamationLedger, publish_reclamation_ledger,
+};
 use crate::record::{AuthorityMode, RevisionRecord};
 use crate::sqlite::SqliteMedium;
 
@@ -889,4 +893,142 @@ fn snapshot_tree(root: &Path) -> Vec<String> {
     }
     listing.sort();
     listing
+}
+
+// ------------------------------------------- (PERSIST-06) the bounded
+// copy residency and the compaction-gap limitation.
+
+/// Builds a REAL compacted source (the exclusion-tests checkpoint
+/// fixture precedent): F(0) → P1(1) → P2(2) → SK(3) → MK(4) →
+/// audit(6), the reclamation retiring {P2, SK} under the checkpoint's
+/// skip table. Returns `None` on a tier that refuses the destructive
+/// reclamation grade (the begin-bound migration's platform boundary
+/// — Windows `ProcessCrashOnly`): the witness is POSIX-only.
+fn compacted_source(root: &Path) -> Option<()> {
+    let mut medium = LocalFileMedium::open(root).unwrap();
+    let mut chain: Vec<crate::hash::Hash> = Vec::new();
+    let mut epochs: Vec<u64> = Vec::new();
+    let founding = RevisionRecord::founding(AuthorityMode::Standalone, "p6-gap-campaign", 0)
+        .with_idempotency_key(b"p6-gap-founding".to_vec())
+        .with_content_refs(vec![object(100).hash()]);
+    append_accepted(&mut medium, &founding, &[object(100)], None);
+    chain.push(founding.id());
+    epochs.push(0);
+    for tick in 1..=3u64 {
+        let record = RevisionRecord::regular(*chain.last().unwrap(), tick - 1, tick)
+            .with_idempotency_key(format!("p6-gap-{tick}").into_bytes())
+            .with_content_refs(vec![object(100 + tick).hash()]);
+        append_accepted(
+            &mut medium,
+            &record,
+            &[object(100 + tick)],
+            Some(*chain.last().unwrap()),
+        );
+        chain.push(record.id());
+        epochs.push(tick);
+    }
+    let [_, p1, p2, sk] = [chain[0], chain[1], chain[2], chain[3]];
+    let seed = crate::checkpoint::compute_digest_seed(&founding.id());
+    let p2_bytes = medium.read_record(&p2).unwrap().canonical_bytes();
+    let range_digest = crate::checkpoint::chain_range_digest(&seed, &[p2_bytes]);
+    let metadata = CheckpointMetadata::new(
+        sk,
+        p2,
+        vec![SkipEntry::new(crate::hash::Hash::ZERO, p1)],
+        vec![
+            ReclaimedIndexEntry::new(None, p2, epochs[2]),
+            ReclaimedIndexEntry::new(None, sk, epochs[3]),
+        ],
+        range_digest,
+        seed,
+    );
+    let meta_object = StoredObject::new(metadata.canonical_bytes()).unwrap();
+    let mk_record = RevisionRecord::regular(sk, epochs[3], 5)
+        .with_idempotency_key(b"p6-gap-mk".to_vec())
+        .with_content_refs(vec![meta_object.hash()]);
+    append_accepted(&mut medium, &mk_record, &[meta_object], Some(sk));
+    let p2_refs = medium.read_record(&p2).unwrap().content_refs.clone();
+    let sk_refs = medium.read_record(&sk).unwrap().content_refs.clone();
+    let ledger = ReclamationLedger {
+        mk: mk_record.id(),
+        sk,
+        range_digest: metadata.range_digest,
+        seed: metadata.seed,
+        records: 2,
+        reclaimed_keys: 0,
+        journal_files: Vec::new(),
+        units: vec![
+            ReclaimUnit {
+                record: sk,
+                objects: sk_refs,
+            },
+            ReclaimUnit {
+                record: p2,
+                objects: p2_refs,
+            },
+        ],
+    };
+    let (audit_record, outcome) = publish_reclamation_ledger(&mut medium, &ledger, 6).unwrap();
+    assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+    // (OC-C3 CP-2) The begin-bound migration: the destructive grade
+    // requires the full POSIX sequence; an insufficient tier refuses
+    // before any deletion (this witness is skipped there).
+    if medium.durability_tier() != SyncTier::FullPosixSequence {
+        return None;
+    }
+    use crate::reclaim::BeginPublicationOutcome;
+    let outcome = medium
+        .begin_reclamation(&audit_record, &ledger.mk, 210)
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        BeginPublicationOutcome::Accepted { .. }
+            | BeginPublicationOutcome::DuplicateVerified { .. }
+    ));
+    let directive = ReclaimDirective {
+        audit_record,
+        units: ledger.units.clone(),
+    };
+    medium.reclaim(&directive).unwrap();
+    // The compacted source is a HEALTHY store: the gap-aware
+    // validation walk crosses the checkpoint's skip table.
+    medium.validate().unwrap();
+    drop(medium);
+    Some(())
+}
+
+/// A compacted source's checkpoint gap is reported typed BEFORE a
+/// partially migrated target is created (PERSIST-06's honest
+/// limitation: the migration follows parent links and does not
+/// interpret skip tables).
+#[test]
+fn compacted_source_gap_refused_before_target_creation() {
+    let dir = TestDir::new("p6-gap");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let journal = dir.0.join("journal.t1");
+    if compacted_source(&legacy_root).is_none() {
+        return; // the destructive reclamation grade is unavailable here
+    }
+    // The reclamation retired P2 and SK: the naive parent traversal
+    // from the head reaches MK's parent SK and finds it absent.
+    let refusal = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap_err();
+    assert!(
+        matches!(refusal, MigrationError::CompactedSource { .. }),
+        "the checkpoint gap refuses typed: {refusal:?}"
+    );
+    // BEFORE the target: no database was created, the source is
+    // unsealed, and the store itself remains healthy.
+    assert!(
+        !target_db.exists(),
+        "no partially migrated target was created"
+    );
+    assert!(!legacy_root.join("MIGRATED").is_file());
+    let mut source = LocalFileMedium::open(&legacy_root).unwrap();
+    source.validate().unwrap();
+    // The refusal is idempotent: a re-run refuses identically.
+    drop(source);
+    let again = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap_err();
+    assert!(matches!(again, MigrationError::CompactedSource { .. }));
+    assert!(!target_db.exists());
 }

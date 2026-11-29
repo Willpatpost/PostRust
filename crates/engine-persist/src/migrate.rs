@@ -77,6 +77,14 @@ pub enum MigrationError {
     /// The `MIGRATED` tombstone is present but unparseable — the
     /// seal's evidence is corrupt; nothing is guessed.
     TombstoneCorrupt { detail: String },
+    /// The source chain carries a checkpoint gap (a compacted
+    /// source: a record the migration's parent-following traversal
+    /// needs is absent, reclaimed under a skip table the migration
+    /// does not interpret). The limitation is reported BEFORE a
+    /// partially migrated target is created; reclamation-aware
+    /// migration is explicitly unsupported (PERSIST-06's honest
+    /// boundary).
+    CompactedSource { detail: String },
     /// A medium-level failure, carried through.
     Medium(MediumError),
     /// Filesystem I/O during the migration's own file operations.
@@ -101,6 +109,13 @@ impl std::fmt::Display for MigrationError {
             }
             MigrationError::TombstoneCorrupt { detail } => {
                 write!(f, "the MIGRATED tombstone is corrupt: {detail}")
+            }
+            MigrationError::CompactedSource { detail } => {
+                write!(
+                    f,
+                    "the source chain has a compaction gap the migration cannot \
+                     cross: {detail}"
+                )
             }
             MigrationError::Medium(error) => write!(f, "medium failure: {error}"),
             MigrationError::Io { op, path, source } => {
@@ -272,6 +287,28 @@ fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
     Ok(())
 }
 
+/// Reads a chain record for the migration's parent-following
+/// traversal, classifying the compaction gap (PERSIST-06): a record
+/// absent from a store whose validation walk succeeded was reclaimed
+/// under a checkpoint's skip table — the migration does not
+/// interpret skip tables, so the limitation is reported typed
+/// instead of surfacing as a bare missing-object medium error.
+fn read_chain_record(
+    legacy: &mut LocalFileMedium,
+    id: &Hash,
+) -> Result<RevisionRecord, MigrationError> {
+    legacy.read_record(id).map_err(|error| match error {
+        MediumError::MissingObject { hash } => MigrationError::CompactedSource {
+            detail: format!(
+                "the revision {hash} is absent although the source validated — a \
+                 compacted source's checkpoint gaps are outside the migration's \
+                 support; the copy refused"
+            ),
+        },
+        other => MigrationError::Medium(other),
+    })
+}
+
 /// §6.1's copy: validates the legacy source cold (every record, every
 /// referenced object), appends only the records the target still
 /// lacks — oldest first, each with its own parent as the expected
@@ -283,16 +320,25 @@ fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
 /// be a migration-mode instance** (`SqliteMedium::open_migration_target`):
 /// the pending-target lifecycle is enforced at the open gates and
 /// the activation, never inside the copy itself.
+///
+/// **Bounded object residency (PERSIST-06):** the backward traversal
+/// collects ONLY the fixed-width revision identities (32 bytes per
+/// uncopied record); the objects are loaded in the forward loop one
+/// revision at a time and dropped before the next — peak residency
+/// is one revision's payload plus the identity list, not the full
+/// uncopied suffix. Each record is read twice (traversal, then copy)
+/// — records are small wire-bounded objects, and the offline tool
+/// trades the second read for the bounded memory. The expected-
+/// parent discipline and the final parity check are unchanged.
 pub fn copy_legacy_chain(
     legacy: &mut LocalFileMedium,
     target: &mut SqliteMedium,
 ) -> Result<CopiedChain, MigrationError> {
     let source_summary = legacy.validate().map_err(MigrationError::Medium)?;
     let db_head = target.head().map_err(MigrationError::Medium)?;
-    // The suffix to append: the legacy records strictly newer than
-    // the target's current head, collected newest-first then applied
-    // oldest-first.
-    let mut suffix: Vec<(RevisionRecord, Vec<StoredObject>)> = Vec::new();
+    // The uncopied suffix's IDENTITIES, collected newest-first on
+    // the backward parent traversal — no objects are held here.
+    let mut suffix: Vec<Hash> = Vec::new();
     let mut cursor = Some(source_summary.head);
     while cursor != db_head {
         let id = match cursor {
@@ -310,7 +356,15 @@ pub fn copy_legacy_chain(
                 });
             }
         };
-        let record = legacy.read_record(&id).map_err(MigrationError::Medium)?;
+        let record = read_chain_record(legacy, &id)?;
+        cursor = record.parent;
+        suffix.push(id);
+    }
+    // The forward application, oldest-first, holding ONE revision's
+    // record and objects at a time.
+    let mut appended = 0u64;
+    for id in suffix.iter().rev() {
+        let record = read_chain_record(legacy, id)?;
         let objects = record
             .content_refs
             .iter()
@@ -319,14 +373,8 @@ pub fn copy_legacy_chain(
                 StoredObject::new(bytes).map_err(MigrationError::Medium)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        cursor = record.parent;
-        suffix.push((record, objects));
-    }
-    suffix.reverse();
-    let mut appended = 0u64;
-    for (record, objects) in &suffix {
         let outcome = target
-            .append(record, objects, record.parent)
+            .append(&record, &objects, record.parent)
             .map_err(MigrationError::Medium)?;
         match outcome {
             AppendOutcome::Accepted { .. } => appended += 1,
@@ -357,6 +405,8 @@ pub fn copy_legacy_chain(
                 });
             }
         }
+        // `record` and `objects` drop here: the next revision's
+        // payload replaces this one's residency.
     }
     let target_summary = target.validate().map_err(MigrationError::Medium)?;
     if target_summary != source_summary {
@@ -719,6 +769,21 @@ pub fn migrate_local_to_sqlite(
     // migration can never be mistaken for a standalone campaign —
     // the normal opens refuse a pending target until the activation.
     let mut legacy = LocalFileMedium::open(legacy_root).map_err(MigrationError::Medium)?;
+    // The compaction-gap limitation reported BEFORE a partially
+    // migrated target exists (PERSIST-06): for a fresh target (no
+    // database file yet) the parent-following identity walk runs to
+    // the founding here — a compacted source's checkpoint gap
+    // refuses typed before `open_migration_target` creates anything.
+    // A resuming run (the database already pending) reuses the same
+    // classification inside the copy, after the target's own head.
+    if !target_db.exists() {
+        let summary = legacy.validate().map_err(MigrationError::Medium)?;
+        let mut cursor = Some(summary.head);
+        while let Some(id) = cursor {
+            let record = read_chain_record(&mut legacy, &id)?;
+            cursor = record.parent;
+        }
+    }
     let mut target =
         SqliteMedium::open_migration_target(target_db).map_err(MigrationError::Medium)?;
     let copied = copy_legacy_chain(&mut legacy, &mut target)?;
