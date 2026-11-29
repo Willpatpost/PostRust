@@ -68,7 +68,7 @@ main checkout `C:\Users\Willp\Code\GitHub\PostRust` on
 | orchestrator-review | integration coordinator, project-review campaign (ODU cloud workspace) / glm-5.3-w4a8 | 62e4f69 | main checkout `~/PostRust` on `refactor/engineering-excellence` + worktrees | all (P/S/G/X packages) | ACTIVE (2026-11-29) — the owner-accepted clean-slate handover; register `REVIEW-REGISTER.md`; first dispatch P1/S1/G2 |
 | lane-review-p1 | journal rotation authority (PERSIST-01) / general subagent | 1305126 | worktree review-p1, `ee/review-p1`, commit `ef238bf` | P1 | LANDED (source-level VERIFIED) — merged `0e816b1` with the orchestrator teeth check (the suspension neutralized → child exit 101, parent red) + gates re-run; heavy pin 725/66/75 MEASURED; owner-rig: the Windows MediumSource re-run |
 | lane-review-s1 | NPC clock tick-debt contract (SIM-01) / general subagent | 62e4f69 | worktree review-s1, `ee/review-s1` | S1 | RUNNING (dispatched 2026-11-29) |
-| lane-review-g2 | instance/pose transactional admission (R6) / general subagent | 62e4f69 | worktree review-g2, `ee/review-g2` | G2 | RUNNING (dispatched 2026-11-29) |
+| lane-review-g2 | instance/pose transactional admission (R6) / general subagent | 1305126 | worktree review-g2, `ee/review-g2`, commit `5a385c7` | G2 | LANDED (source-level VERIFIED) — merged `7d88941` with the orchestrator teeth check (preflight neutralized → both new tests red) + gates re-run; main 1712/2/38 + renderer-release 239/3 MEASURED; owner-rig: the validation-device end-to-end witness |
 
 
 Retired/completed agents stay listed with their final status and evidence link.
