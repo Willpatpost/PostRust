@@ -25,6 +25,12 @@
 //!   verified seal.
 //! * **The archive never takes the new database or the live
 //!   journal** — the mandatory layout check proves it first.
+//! * **A completed migration is identified, never assumed
+//!   (PERSIST-04).** The absent source's archive is a sealed
+//!   DIRECTORY, and the supplied target must carry the write-once
+//!   migration provenance binding that archive's sealed head — an
+//!   unrelated database or plain file in the name family is
+//!   refused, never reported as a completed transfer.
 //!
 //! The T1 journal is untouched (the ratified D-PP-2): it stays
 //! beside the new database, and the standard recovery composes the
@@ -449,23 +455,151 @@ fn archive_path(root: &Path, stamp: u128, disambiguator: u32) -> PathBuf {
     root.with_file_name(name)
 }
 
-/// Whether a prior archive of this source exists (the sibling name
-/// family) — the completed-migration detection.
-fn find_archive(legacy_root: &Path) -> Result<Option<PathBuf>, MigrationError> {
+/// One archived sibling of the absent source, decoded to its sealed
+/// head — the completed-migration evidence (PERSIST-04: an archive is
+/// a DIRECTORY carrying a valid bounded `MIGRATED` seal, never a
+/// name-family string match on an arbitrary directory entry).
+struct ArchiveSeal {
+    #[allow(dead_code)] // retained for diagnostics; the head is the evidence
+    path: PathBuf,
+    head: Hash,
+}
+
+/// The completed-migration detection (PERSIST-04's correction): the
+/// archive siblings of the absent source, each decoded through the
+/// same bounded tombstone decoder the resume uses. The name family
+/// (`<name>.migrated-*`) is this tool's own, so the classification is
+/// strict and fail-closed:
+///
+/// * a plain FILE in the family is not an archive — ignored (the
+///   operator's unrelated file is never interpreted, never touched);
+/// * a family directory WITHOUT the `MIGRATED` seal is not this
+///   tool's archive — ignored;
+/// * a family directory whose `MIGRATED` is present but undecodable
+///   fails closed (`TombstoneCorrupt` — the claimed seal's evidence
+///   is corrupt, nothing is guessed).
+fn find_archives(legacy_root: &Path) -> Result<Vec<ArchiveSeal>, MigrationError> {
     let prefix = match legacy_root.file_name() {
         Some(name) => format!("{}.migrated-", name.to_string_lossy()),
-        None => return Ok(None),
+        None => return Ok(Vec::new()),
     };
     let parent = legacy_root.parent().unwrap_or_else(|| Path::new("."));
     let entries =
         fs::read_dir(parent).map_err(|e| io_err("read the campaign directory", parent, e))?;
+    let mut archives = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| io_err("read the campaign directory", parent, e))?;
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
-            return Ok(Some(entry.path()));
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
         }
+        if !entry
+            .file_type()
+            .map_err(|e| io_err("read the campaign directory", parent, e))?
+            .is_dir()
+        {
+            continue;
+        }
+        let path = entry.path();
+        let seal = path.join(MIGRATED_MARKER);
+        if !seal.exists() {
+            continue;
+        }
+        let bytes = fs::read(&seal).map_err(|e| io_err("read MIGRATED", &seal, e))?;
+        let head = decode_tombstone(&bytes)?;
+        archives.push(ArchiveSeal { path, head });
     }
-    Ok(None)
+    Ok(archives)
+}
+
+/// §6.1's completed-migration resume, with PERSIST-04's identity
+/// check: the absent source's archived sibling is the evidence, and
+/// the supplied target must PROVE itself that migration's
+/// continuation through its write-once provenance row — the sealed
+/// head the activation bound. An unrelated database (a typo'd path,
+/// a foreign campaign founded at the supplied path) is refused,
+/// never reported as a completed transfer; an absent target is
+/// refused without creating one. Read-only throughout: this path
+/// changes nothing on the filesystem, in refusal or in success.
+fn completed_migration_report(
+    legacy_root: &Path,
+    target_db: &Path,
+) -> Result<MigrationReport, MigrationError> {
+    let archives = find_archives(legacy_root)?;
+    if archives.is_empty() {
+        return Err(MigrationError::Layout {
+            detail: format!(
+                "the legacy source {} is absent and no archive sibling exists \
+                 (a sealed {}.migrated-* directory); entries in the name family \
+                 that are not sealed directories are not migration archives",
+                legacy_root.display(),
+                legacy_root
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            ),
+        });
+    }
+    // The absent-target case: this path never creates a database —
+    // the filesystem is left exactly as it was (PERSIST-04).
+    if !target_db.is_file() {
+        return Err(MigrationError::Layout {
+            detail: format!(
+                "the legacy source {} is archived but the target database {} \
+                 is absent — nothing was created or changed",
+                legacy_root.display(),
+                target_db.display()
+            ),
+        });
+    }
+    // The read-only target open (PERSIST-04): no creation, no schema
+    // writes, no lifecycle transition — the provenance read is the
+    // identity check, and a pending (unactivated) target refuses the
+    // audit open with its typed lifecycle error.
+    let mut target = SqliteMedium::open_read_only(target_db).map_err(MigrationError::Medium)?;
+    let sealed_head = target
+        .migration_provenance()
+        .map_err(MigrationError::Medium)?
+        .ok_or_else(|| MigrationError::Diverged {
+            detail: format!(
+                "the target {} carries no migration provenance — it is not the \
+                 migrated continuation of the archived source {}",
+                target_db.display(),
+                legacy_root.display()
+            ),
+        })?;
+    // The sealed identity: the write-once provenance row binds the
+    // head the source was sealed at, and it survives any legitimate
+    // post-migration commits on the target (the target may be newer
+    // than the seal; the ROW is the binding). A target whose row
+    // matches no archived seal is a contradiction — an archive of a
+    // DIFFERENT source's migration — refused, never reconciled. When
+    // several archives share the family (a restored source migrated
+    // again under the same name), the provenance pins exactly which
+    // one this target continues; that match is unambiguous because
+    // two campaigns can never share a sealed head.
+    if !archives.iter().any(|archive| archive.head == sealed_head) {
+        let seals = archives
+            .iter()
+            .map(|archive| archive.head.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(MigrationError::Diverged {
+            detail: format!(
+                "the target's migration provenance binds the sealed head \
+                 {sealed_head}, which no archive sibling of {} seals \
+                 (the archived seals: {seals})",
+                legacy_root.display()
+            ),
+        });
+    }
+    let target_summary = target.validate().map_err(MigrationError::Medium)?;
+    Ok(MigrationReport {
+        source_summary: None,
+        target_summary,
+        copied: 0,
+        archived_to: None,
+        resumed: true,
+    })
 }
 
 /// §6.1's operator-controlled offline migration — the composed entry.
@@ -481,27 +615,12 @@ pub fn migrate_local_to_sqlite(
 ) -> Result<MigrationReport, MigrationError> {
     check_layout(legacy_root, target_db, journal_path)?;
 
-    // The completed-migration detection: the source absent with its
-    // archive present — validate the target and report; touch
+    // The completed-migration detection (PERSIST-04): the source
+    // absent with a SEALED archive sibling present — the target must
+    // prove the identity through its write-once provenance; touch
     // nothing.
     if !legacy_root.exists() {
-        if find_archive(legacy_root)?.is_some() {
-            let mut target = SqliteMedium::open(target_db).map_err(MigrationError::Medium)?;
-            let target_summary = target.validate().map_err(MigrationError::Medium)?;
-            return Ok(MigrationReport {
-                source_summary: None,
-                target_summary,
-                copied: 0,
-                archived_to: None,
-                resumed: true,
-            });
-        }
-        return Err(MigrationError::Layout {
-            detail: format!(
-                "the legacy source {} is absent and no archive sibling exists",
-                legacy_root.display()
-            ),
-        });
+        return completed_migration_report(legacy_root, target_db);
     }
 
     // The post-seal resume: the tombstone present (the cutover was

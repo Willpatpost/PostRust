@@ -650,3 +650,243 @@ fn older_binary_advances_sealed_source_refuses_resume() {
         Err(MediumError::MigrationPending { .. })
     ));
 }
+
+// ------------------------------------------- (PERSIST-04) the
+// completed-migration identity: the absent source's archive is a
+// sealed directory, and the supplied target must PROVE itself that
+// migration's continuation through its write-once provenance row —
+// a typo'd restore/migration command can never report a completed
+// transfer for the wrong campaign.
+
+/// A plain file squatting the archive's name family is not an
+/// archive: the audit's exact witness — a database founded as
+/// `unrelated-campaign`, a plain file named
+/// `store.migrated-placeholder`, and no source directory named
+/// `store` — the re-run must REFUSE, not report
+/// `resumed = true` with the unrelated campaign's summary.
+#[test]
+fn wrong_campaign_plain_file_archive_is_refused() {
+    let dir = TestDir::new("p4-plain-file");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let journal = dir.0.join("journal.t1");
+    // A database founded as an unrelated standalone campaign (the
+    // operator's foreign use of the supplied path).
+    let mut target = SqliteMedium::open(&target_db).unwrap();
+    let founding = founding_record("unrelated-campaign");
+    append_accepted(&mut target, &founding, &[object(0)], None);
+    drop(target);
+    // The plain file in the archive's name family + no source
+    // directory: the typo'd command looks like a completed
+    // migration to a name-prefix match, and must not.
+    std::fs::write(dir.0.join("store.migrated-placeholder"), b"junk").unwrap();
+    let refusal = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap_err();
+    assert!(
+        matches!(refusal, MigrationError::Layout { .. }),
+        "the absent source with no sealed archive refuses: {refusal:?}"
+    );
+    // Fail-closed: the unrelated campaign and the operator's file
+    // both stand untouched.
+    let mut target = SqliteMedium::open(&target_db).unwrap();
+    assert_eq!(
+        target.validate().unwrap().campaign_id,
+        "unrelated-campaign",
+        "the foreign target was never validated as a migration product"
+    );
+    assert!(dir.0.join("store.migrated-placeholder").is_file());
+    assert!(!legacy_root.exists());
+}
+
+/// A REAL archived source (a completed migration), but the command
+/// names a target that was never its continuation: the target
+/// carries no migration provenance — refused, both sides untouched.
+#[test]
+fn wrong_campaign_real_archive_foreign_target_is_refused() {
+    let dir = TestDir::new("p4-foreign-target");
+    let legacy_root = dir.0.join("store");
+    let real_db = dir.0.join("real.db");
+    let foreign_db = dir.0.join("foreign.db");
+    let journal = dir.0.join("journal.t1");
+    drop(legacy_store(&legacy_root, "real-campaign", 2));
+    let first = migrate::migrate_local_to_sqlite(&legacy_root, &real_db, &journal).unwrap();
+    let archive = first.archived_to.clone().unwrap();
+    assert!(!legacy_root.exists(), "the source is archived");
+    // The unrelated target: a standalone campaign at another path.
+    let mut foreign = SqliteMedium::open(&foreign_db).unwrap();
+    let founding = founding_record("unrelated-campaign");
+    append_accepted(&mut foreign, &founding, &[object(0)], None);
+    drop(foreign);
+    let refusal =
+        migrate::migrate_local_to_sqlite(&legacy_root, &foreign_db, &journal).unwrap_err();
+    assert!(
+        matches!(refusal, MigrationError::Diverged { .. }),
+        "the foreign target carries no provenance: {refusal:?}"
+    );
+    // Both sides untouched: the real archive intact with its seal,
+    // the foreign target still its own standalone campaign.
+    assert!(archive.is_dir());
+    assert!(archive.join("MIGRATED").is_file());
+    let mut foreign = SqliteMedium::open(&foreign_db).unwrap();
+    assert_eq!(
+        foreign.validate().unwrap().campaign_id,
+        "unrelated-campaign"
+    );
+    // The real pair still resumes cleanly (the refusal poisoned
+    // nothing).
+    let again = migrate::migrate_local_to_sqlite(&legacy_root, &real_db, &journal).unwrap();
+    assert!(again.resumed);
+}
+
+/// An activated migration target whose provenance binds a sealed
+/// head NO present archive seals — the contradiction (an archive of
+/// a different source's migration) — is refused.
+#[test]
+fn contradictory_archive_provenance_is_refused() {
+    let dir = TestDir::new("p4-contradiction");
+    let legacy_root = dir.0.join("store");
+    let db_a = dir.0.join("a.db");
+    let db_b = dir.0.join("b.db");
+    let journal = dir.0.join("journal.t1");
+    // Campaign A migrates (archive seals A's head).
+    drop(legacy_store(&legacy_root, "campaign-a", 2));
+    let first = migrate::migrate_local_to_sqlite(&legacy_root, &db_a, &journal).unwrap();
+    let archive_a = first.archived_to.clone().unwrap();
+    // A fresh campaign under the SAME source name migrates to a
+    // second target (a second archive, sealing B's head).
+    drop(legacy_store(&legacy_root, "campaign-b", 3));
+    migrate::migrate_local_to_sqlite(&legacy_root, &db_b, &journal).unwrap();
+    assert!(!legacy_root.exists());
+    // Only B's archive remains discoverable: A's archive is removed
+    // by the operator (an archive-management act outside the tool).
+    std::fs::remove_dir_all(&archive_a).unwrap();
+    // The re-run against A's target: its provenance binds A's sealed
+    // head, which no present archive seals — the contradiction is
+    // refused, never reconciled.
+    let refusal = migrate::migrate_local_to_sqlite(&legacy_root, &db_a, &journal).unwrap_err();
+    assert!(
+        matches!(refusal, MigrationError::Diverged { .. }),
+        "the provenance matches no archived seal: {refusal:?}"
+    );
+    // A's target still opens as its own activated campaign.
+    let mut target = SqliteMedium::open(&db_a).unwrap();
+    assert_eq!(target.validate().unwrap().campaign_id, "campaign-a");
+}
+
+/// Several archives may share the name family (a restored source
+/// migrated again under the same name): the write-once provenance
+/// pins exactly which one the supplied target continues — each
+/// real target resumes, and a provenance matching none is refused.
+#[test]
+fn repeated_name_migrations_resolve_by_provenance() {
+    let dir = TestDir::new("p4-ambiguous");
+    let legacy_root = dir.0.join("store");
+    let db_a = dir.0.join("a.db");
+    let db_b = dir.0.join("b.db");
+    let journal = dir.0.join("journal.t1");
+    drop(legacy_store(&legacy_root, "campaign-a", 2));
+    let expected_a = {
+        let mut legacy = LocalFileMedium::open(&legacy_root).unwrap();
+        legacy.validate().unwrap()
+    };
+    migrate::migrate_local_to_sqlite(&legacy_root, &db_a, &journal).unwrap();
+    drop(legacy_store(&legacy_root, "campaign-b", 3));
+    let expected_b = {
+        let mut legacy = LocalFileMedium::open(&legacy_root).unwrap();
+        legacy.validate().unwrap()
+    };
+    migrate::migrate_local_to_sqlite(&legacy_root, &db_b, &journal).unwrap();
+    assert!(!legacy_root.exists(), "both migrations archived");
+    // Both archives now sit in the family; each target's re-run
+    // resolves its own archive through the provenance and reports
+    // the true completed migration.
+    let again_a = migrate::migrate_local_to_sqlite(&legacy_root, &db_a, &journal).unwrap();
+    assert!(again_a.resumed);
+    assert_eq!(again_a.target_summary, expected_a);
+    let again_b = migrate::migrate_local_to_sqlite(&legacy_root, &db_b, &journal).unwrap();
+    assert!(again_b.resumed);
+    assert_eq!(again_b.target_summary, expected_b);
+}
+
+/// A legitimately advanced target — the campaign continued on the
+/// SQLite side after the migration — still resumes: the provenance
+/// row binds the SEALED head, not the current one.
+#[test]
+fn migrated_target_after_additional_commits_resumes() {
+    let dir = TestDir::new("p4-advanced");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let journal = dir.0.join("journal.t1");
+    drop(legacy_store(&legacy_root, "advanced-campaign", 2));
+    migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap();
+    // The campaign continues through the SQLite provider.
+    let mut target = SqliteMedium::open(&target_db).unwrap();
+    let sealed = target.validate().unwrap();
+    let record = regular_record(sealed.head, sealed.height, 7);
+    append_accepted(&mut target, &record, &[object(7)], Some(sealed.head));
+    let advanced = target.validate().unwrap();
+    assert!(advanced.records > sealed.records);
+    drop(target);
+    // THE RE-RUN: the target is newer than the seal, but the
+    // provenance still binds the sealed head — the completed
+    // migration is reported with the ADVANCED summary.
+    let again = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap();
+    assert!(again.resumed);
+    assert_eq!(again.copied, 0);
+    assert_eq!(again.archived_to, None);
+    assert_eq!(again.source_summary, None);
+    assert_eq!(
+        again.target_summary, advanced,
+        "the advanced target is reported, not the frozen seal"
+    );
+}
+
+/// The absent-target case: the archived source present, the target
+/// database gone — the refusal leaves the filesystem exactly as it
+/// was (no database created, no journal, the archive untouched).
+#[test]
+fn absent_target_with_archive_leaves_the_filesystem_unchanged() {
+    let dir = TestDir::new("p4-absent-target");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let journal = dir.0.join("journal.t1");
+    drop(legacy_store(&legacy_root, "absent-target-campaign", 2));
+    let first = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap();
+    let archive = first.archived_to.clone().unwrap();
+    // The operator loses the database (and its SQLite sidecars).
+    std::fs::remove_file(&target_db).unwrap();
+    let _ = std::fs::remove_file(dir.0.join("store.db-wal"));
+    let _ = std::fs::remove_file(dir.0.join("store.db-shm"));
+    let before = snapshot_tree(&dir.0);
+    let refusal = migrate::migrate_local_to_sqlite(&legacy_root, &target_db, &journal).unwrap_err();
+    assert!(
+        matches!(refusal, MigrationError::Layout { .. }),
+        "the absent target refuses: {refusal:?}"
+    );
+    assert_eq!(
+        snapshot_tree(&dir.0),
+        before,
+        "the refusal changed nothing on the filesystem"
+    );
+    assert!(archive.join("MIGRATED").is_file(), "the archive is intact");
+    assert!(!target_db.exists(), "no database was created");
+}
+
+/// The recursive relative-path listing of a directory tree (sorted)
+/// — the filesystem-unchanged oracle.
+fn snapshot_tree(root: &Path) -> Vec<String> {
+    let mut listing = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let relative = path.strip_prefix(root).unwrap().to_string_lossy();
+            listing.push(relative.into_owned());
+            if entry.file_type().unwrap().is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    listing.sort();
+    listing
+}
