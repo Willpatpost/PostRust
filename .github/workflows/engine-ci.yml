@@ -1301,120 +1301,6 @@ jobs:
           # exit 0; Linux the platform-uniform inference).
           [ "$passed" -eq "$expected" ] || { echo "RENDERER RELEASE COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$results" -eq "$expected_results" ] || { echo "RENDERER RELEASE RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
-      # (V2X-CP3-B-P1 F3, extended to B-R1a2) The FEATURE-DISABLED
-      # production-path regression: the B-P1 and B-R1a2 production
-      # tests are cfg(test)-only (never feature-gated), and this
-      # step runs them WITHOUT the composite-test-fixture flag on
-      # every platform — the proof that the production publishers
-      # and the classifier observation paths work in the normal
-      # build. The commands must fail if any production-path test
-      # fails or if a module is silently absent (the exact-name
-      # filter reports zero-run as an error).
-      - name: Feature-disabled production-path tests (B-P1, B-R1a2)
-        run: |
-          cargo test -p engine-persist --lib bp1_production_tests
-          cargo test -p engine-persist --lib r1a2_production_tests
-      # (D-EE-10 item 4, the owner APPROVED 2026-11-27/28) The
-      # LOCAL-ONLY configuration gate: engine-persist built
-      # --no-default-features excludes the SQLite provider entirely —
-      # rusqlite and its bundled C toolchain never resolve; the
-      # sqlite module, the §6.1 migration, and their public types
-      # are ABSENT from the crate (the documented no-default type
-      # surface). This step proves the authorization's clauses on
-      # every platform: the local-only battery is GREEN with the
-      # sqlite-gated tests excluded by the exact map (the exclusion
-      # COUNT pinned — 125 on Windows / 124 on Linux; the one
-      # platform-divergent exclusion is r1a2's
-      # the_sqlite_twin_carries_windows, cfg(windows), never
-      # executed on Linux), and the threading is compile-real
-      # through the integration tier: the engine-slice local-only
-      # CHECK (its own `sqlite` feature OFF — the store union
-      # reduced to the local medium, the backup module absent) and
-      # the FAIL-VISIBLE refusal test (the typed
-      # MediumError::SqliteNotBuilt naming the missing feature —
-      # NEVER a silent local downgrade; the store-selection seam
-      # refuses a StoreLocation::Database outright). The absolute
-      # default-configuration counts are NOT re-pinned here (the
-      # main Tests step's composite-test-fixture battery is a
-      # SUPERSET of this plain battery and governs them); this
-      # step's own invariant is the EXCLUSION MAP, measured as the
-      # same-step delta so a platform's absolute battery size can
-      # never mask a lost test. Windows MEASURED locally at this
-      # lane's tree (plain 745 / local-only 620, both exit 0, 11
-      # result lines each); Linux = the same 124 cross-platform
-      # exclusions (the platform-uniform inference — every excluded
-      # suite other than the named Windows twin carries no cfg
-      # gate — to be confirmed by this candidate's own run; a
-      # mismatch is corrected from actuals, never by weakening a
-      # test).
-      - name: Local-only battery (engine-persist --no-default-features — the D-EE-10 item 4 gate)
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo test -p engine-persist 2>&1 | tee tests-plain.log
-          plain=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-plain.log)
-          cargo test -p engine-persist --no-default-features 2>&1 | tee tests-nodefault.log
-          nodefault=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-nodefault.log)
-          results=$(grep -c 'test result:' tests-nodefault.log || true)
-          excluded=$((plain - nodefault))
-          # P2 batch (2026-11-29, review-p2 merged a7657e5): the
-          # migrate battery grew 14 -> 26 (PERSIST-04/06/07) and the
-          # new p2_migration_residency binary adds 2 Linux-only
-          # witness tests: plain 757 -> 771, local-only 625 unchanged,
-          # excluded 132 -> 146 Linux MEASURED at the merged tree;
-          # non-Linux 133 -> 145 = the same +12 platform-uniform lib
-          # exclusions (the residency binary is empty off Linux).
-          # P5 PERSIST-05 (project-review campaign, 2026-11-29): the
-          # exclusion map 146 -> 149 — MEASURED on the merged tree
-          # bca4c05 (plain 796 / local-only 647, both exit 0, the
-          # awk actuals; +3 sqlite-gated arms from the cold-path
-          # battery; the 12 local-only result lines unchanged).
-          # Windows/non-Linux 148 = the same +3 platform-uniform —
-          # inference, confirmed by this candidate's own
-          # push-triggered CI run.
-          expected_excluded=149
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=148; fi
-          echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
-          [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
-          [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
-          # The integration-tier threading: the local-only demo
-          # driver must COMPILE (its own sqlite feature OFF).
-          cargo check -p engine-slice --no-default-features
-          # The fail-visible refusal: the typed, loud NO.
-          cargo test -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature
-      # E10 (project-review, lane-review-x6): the HEADLESS composition
-      # gate — simulation, persistence, replay with the default-on
-      # `presentation` feature OFF and sqlite ON. Three clauses: the
-      # composition compiles; its Cargo graph carries NO graphics node
-      # (SDL, ash, Vulkan, naga, cmake-rs — the toolchain-omission
-      # bar: a consumer without the graphics toolchain builds and runs
-      # the batteries); and the headless surface contract holds (the
-      # feature witnesses + the headless_surface battery, whose cfg
-      # arms assert the sim/persist selftests run and every
-      # presentation mode refuses with the typed feature message) with
-      # the fingerprint outputs byte-identical to the default build.
-      # The full sim/persist batteries run headless at the lane level
-      # (the acceptance evidence); this step pins the boundary.
-      - name: Headless composition gate (E10 — presentation off, no graphics toolchain)
-        shell: bash
-        run: |
-          set -o pipefail
-          cargo check -p engine-slice --no-default-features --features sqlite
-          if cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite \
-            | grep -Eq 'sdl3| ash v|vulkan|naga v|wayland|cmake-rs|engine-renderer|engine-shell'; then
-            echo "HEADLESS GRAPH REGRESSION: a graphics node re-entered the headless composition"
-            cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite
-            exit 1
-          fi
-          cargo test -p engine-slice --no-default-features --features sqlite \
-            --lib --bins --test presentation_feature --test headless_surface
-          a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
-          b=$(cargo run -q -p engine-slice -- --fingerprint-selftest)
-          if [ "$a" != "$b" ]; then
-            echo "the headless build's fingerprint selftest diverged from the default build"
-            exit 1
-          fi
-          echo "E10 headless composition: compile + graph + surface + fingerprint parity green"
       - name: Fingerprint self-test double run
         shell: bash
         run: |
@@ -1868,6 +1754,168 @@ jobs:
           # campaign continues exactly — no input replay).
           cargo run -q -p engine-slice -- --demo-persist "$SOAK" --headless --ticks 30
           echo "S6-C3 integrated soak smoke: window + drain + close + evidence + recovery clean"
+
+  # (bc8, 2026-11-29 — the owner-directed CI critical-path split,
+  # option (a) of the measured diagnosis
+  # "[orchestrator-review-12] CI-TIME ROOT-CAUSE") The windows-latest
+  # matrix job is the measured critical path (1161 s) because it
+  # serialized, after its main-shard Tests step, three configuration
+  # batteries that are independent of the main shard and of each
+  # other: the feature-disabled production-path battery, the
+  # local-only engine-persist battery (the D-EE-10 item 4 gate), and
+  # the E10 headless composition gate. They execute here instead, as
+  # a parallel matrix job. The verification surface is IDENTICAL —
+  # same steps, same expected literals, same platforms, same pinned
+  # toolchain and cache scaffolding — parallelized, not reduced: the
+  # three step blocks below (with their comment blocks) are moved
+  # VERBATIM from the main matrix job, byte-identical (verified by
+  # name-anchored extraction + cmp before/after); the rust-cache
+  # comment block is likewise carried unchanged from that job (its
+  # references to the activation-isolation gate and the Build step
+  # name THE MAIN MATRIX JOB's steps — the cache-safety property it
+  # documents, only dependency crates cached / workspace crates
+  # always rebuilt from source, holds identically here).
+  config-batteries:
+    name: config-batteries (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      # (CI-C1, the owner's 2026-11-11 Agent C GO — the workflow-only
+      # build-cache checkpoint) Rust dependency/build cache, placed
+      # AFTER the pinned toolchain install because rust-cache derives
+      # its cache key from the active rustc/cargo pair. Pinned to the
+      # immutable v2.9.3 commit (annotated GPG-signed tag, published
+      # 2026-10-20; node24 runtime). The PostRust layout has the
+      # workspace at the repository root, so the default target
+      # directory applies (the Sektor7-era "engine -> target" mapping
+      # was dropped in the extraction). Every other input stays at its
+      # default: ONLY dependency crates are cached (cache-workspace-crates is
+      # false, so workspace crates — including the engine-persist
+      # rlib the activation-isolation gate below inspects — are
+      # rebuilt from source by the current run's Build step, never
+      # restored from a cache); caches save from green jobs only.
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # (V2X-CP3-B-P1 F3, extended to B-R1a2) The FEATURE-DISABLED
+      # production-path regression: the B-P1 and B-R1a2 production
+      # tests are cfg(test)-only (never feature-gated), and this
+      # step runs them WITHOUT the composite-test-fixture flag on
+      # every platform — the proof that the production publishers
+      # and the classifier observation paths work in the normal
+      # build. The commands must fail if any production-path test
+      # fails or if a module is silently absent (the exact-name
+      # filter reports zero-run as an error).
+      - name: Feature-disabled production-path tests (B-P1, B-R1a2)
+        run: |
+          cargo test -p engine-persist --lib bp1_production_tests
+          cargo test -p engine-persist --lib r1a2_production_tests
+      # (D-EE-10 item 4, the owner APPROVED 2026-11-27/28) The
+      # LOCAL-ONLY configuration gate: engine-persist built
+      # --no-default-features excludes the SQLite provider entirely —
+      # rusqlite and its bundled C toolchain never resolve; the
+      # sqlite module, the §6.1 migration, and their public types
+      # are ABSENT from the crate (the documented no-default type
+      # surface). This step proves the authorization's clauses on
+      # every platform: the local-only battery is GREEN with the
+      # sqlite-gated tests excluded by the exact map (the exclusion
+      # COUNT pinned — 125 on Windows / 124 on Linux; the one
+      # platform-divergent exclusion is r1a2's
+      # the_sqlite_twin_carries_windows, cfg(windows), never
+      # executed on Linux), and the threading is compile-real
+      # through the integration tier: the engine-slice local-only
+      # CHECK (its own `sqlite` feature OFF — the store union
+      # reduced to the local medium, the backup module absent) and
+      # the FAIL-VISIBLE refusal test (the typed
+      # MediumError::SqliteNotBuilt naming the missing feature —
+      # NEVER a silent local downgrade; the store-selection seam
+      # refuses a StoreLocation::Database outright). The absolute
+      # default-configuration counts are NOT re-pinned here (the
+      # main Tests step's composite-test-fixture battery is a
+      # SUPERSET of this plain battery and governs them); this
+      # step's own invariant is the EXCLUSION MAP, measured as the
+      # same-step delta so a platform's absolute battery size can
+      # never mask a lost test. Windows MEASURED locally at this
+      # lane's tree (plain 745 / local-only 620, both exit 0, 11
+      # result lines each); Linux = the same 124 cross-platform
+      # exclusions (the platform-uniform inference — every excluded
+      # suite other than the named Windows twin carries no cfg
+      # gate — to be confirmed by this candidate's own run; a
+      # mismatch is corrected from actuals, never by weakening a
+      # test).
+      - name: Local-only battery (engine-persist --no-default-features — the D-EE-10 item 4 gate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p engine-persist 2>&1 | tee tests-plain.log
+          plain=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-plain.log)
+          cargo test -p engine-persist --no-default-features 2>&1 | tee tests-nodefault.log
+          nodefault=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-nodefault.log)
+          results=$(grep -c 'test result:' tests-nodefault.log || true)
+          excluded=$((plain - nodefault))
+          # P2 batch (2026-11-29, review-p2 merged a7657e5): the
+          # migrate battery grew 14 -> 26 (PERSIST-04/06/07) and the
+          # new p2_migration_residency binary adds 2 Linux-only
+          # witness tests: plain 757 -> 771, local-only 625 unchanged,
+          # excluded 132 -> 146 Linux MEASURED at the merged tree;
+          # non-Linux 133 -> 145 = the same +12 platform-uniform lib
+          # exclusions (the residency binary is empty off Linux).
+          # P5 PERSIST-05 (project-review campaign, 2026-11-29): the
+          # exclusion map 146 -> 149 — MEASURED on the merged tree
+          # bca4c05 (plain 796 / local-only 647, both exit 0, the
+          # awk actuals; +3 sqlite-gated arms from the cold-path
+          # battery; the 12 local-only result lines unchanged).
+          # Windows/non-Linux 148 = the same +3 platform-uniform —
+          # inference, confirmed by this candidate's own
+          # push-triggered CI run.
+          expected_excluded=149
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=148; fi
+          echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
+          [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
+          [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
+          # The integration-tier threading: the local-only demo
+          # driver must COMPILE (its own sqlite feature OFF).
+          cargo check -p engine-slice --no-default-features
+          # The fail-visible refusal: the typed, loud NO.
+          cargo test -p engine-slice --no-default-features --lib store_selection_refuses_database_without_the_sqlite_feature
+      # E10 (project-review, lane-review-x6): the HEADLESS composition
+      # gate — simulation, persistence, replay with the default-on
+      # `presentation` feature OFF and sqlite ON. Three clauses: the
+      # composition compiles; its Cargo graph carries NO graphics node
+      # (SDL, ash, Vulkan, naga, cmake-rs — the toolchain-omission
+      # bar: a consumer without the graphics toolchain builds and runs
+      # the batteries); and the headless surface contract holds (the
+      # feature witnesses + the headless_surface battery, whose cfg
+      # arms assert the sim/persist selftests run and every
+      # presentation mode refuses with the typed feature message) with
+      # the fingerprint outputs byte-identical to the default build.
+      # The full sim/persist batteries run headless at the lane level
+      # (the acceptance evidence); this step pins the boundary.
+      - name: Headless composition gate (E10 — presentation off, no graphics toolchain)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p engine-slice --no-default-features --features sqlite
+          if cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite \
+            | grep -Eq 'sdl3| ash v|vulkan|naga v|wayland|cmake-rs|engine-renderer|engine-shell'; then
+            echo "HEADLESS GRAPH REGRESSION: a graphics node re-entered the headless composition"
+            cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite
+            exit 1
+          fi
+          cargo test -p engine-slice --no-default-features --features sqlite \
+            --lib --bins --test presentation_feature --test headless_surface
+          a=$(cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest)
+          b=$(cargo run -q -p engine-slice -- --fingerprint-selftest)
+          if [ "$a" != "$b" ]; then
+            echo "the headless build's fingerprint selftest diverged from the default build"
+            exit 1
+          fi
+          echo "E10 headless composition: compile + graph + surface + fingerprint parity green"
 
   # Mac 1 (macos-port authorization 2026-10-20, independent Mac 0 review
   # GO): additive macOS ARM64 job — CPU portability only (no GPU, no
