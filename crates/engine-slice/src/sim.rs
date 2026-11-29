@@ -4,8 +4,10 @@
 //! wall-clock timestamps never reach authoritative calculations. Render
 //! cadence stays fully independent of simulation cadence.
 
+use std::num::NonZeroU64;
 use std::time::Duration;
 
+use engine_core::spine::{ConsequenceFreedom, RetentionPolicy};
 use engine_core::{PresenceSample, Spine, Tick};
 
 use crate::npc::{NpcConfig, NpcWorld, install_initial_schedules};
@@ -32,6 +34,85 @@ pub const DEFAULT_BUDGET: u32 = 200;
 /// degenerates into a near-only lane split (corrective finding C).
 pub const DEFAULT_NEAR_RESERVE: u32 = 60;
 
+/// The execution-history requirement, chosen AT COMPOSITION (SIM-03,
+/// the project-review simulation audit): the audit measured the
+/// default NPC driver retaining every execution for the window's
+/// whole lifetime (14,923 records at 100 ticks, 45,717 at 300,
+/// 91,856 at 600 — 2.8 MiB of initialized ledger entries in one
+/// simulated minute, linear forever). The fix is this choice: a live
+/// world owned for a whole session arms the engine's EXISTING
+/// bounded retention cadence; a short reference run keeps full
+/// history (the digest-pinned `--sim` reports, the measurement
+/// harnesses, the determinism batteries — the default).
+///
+/// The arming is the A22-core/T07 Class-1 capability
+/// ([`ConsequenceFreedom::permanently_free`]): the composition's
+/// consumer inventory (see `tests/history_retention.rs`) holds that
+/// once the exit summary reads the compact-aware fingerprint
+/// domains, NOTHING in the `SimDriver` composition reads a verbatim
+/// execution record — the engine's own authority structures
+/// (`next_seq`, the `unfinished` complement, the
+/// `max_executed_due`/`processed_through` indexes) carry everything
+/// the gameplay and the overlay need, and the world's handlers fold
+/// their state themselves. A composition that DOES still read an
+/// execution record (a consequence lane, an evidence collector)
+/// must instead arm the per-consumer frontier
+/// (`Spine::arm_retention_frontier`) and acknowledge only completed
+/// work — never this class.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HistoryRequirement {
+    /// Full retention: every execution record for the driver's whole
+    /// lifetime — the DEFAULT (the no-silent-default rule: a spine
+    /// constructed without a policy never auto-compacts). Short
+    /// reference runs and any verbatim-record consumer use this.
+    #[default]
+    Full,
+    /// Bounded retention through the engine's existing policy: the
+    /// spine arms [`RetentionPolicy`] at construction, and the
+    /// tick-boundary cadence summarizes execution records past the
+    /// verbatim tail window into the authenticated SHA-256 prefix
+    /// summary (the `spine-history/2` representation; the
+    /// compact-aware fingerprint domains read it).
+    Bounded {
+        /// The guaranteed verbatim tail window, in records.
+        retain: NonZeroU64,
+        /// The per-invocation compaction chunk (the SHA-256 work
+        /// bound and the hysteresis band above `retain`).
+        chunk: NonZeroU64,
+    },
+}
+
+impl HistoryRequirement {
+    /// The live world's bounded policy, derived from the per-tick
+    /// execution budget (SIM-03): the verbatim tail window and the
+    /// compaction chunk are both `max(budget, 4,096)` — never below
+    /// the P2 design's chunk guidance (the ≤ 4,096 SHA-256 work
+    /// bound) and never below the budget (the resident bound's
+    /// configuration rule: `chunk` must at least match the sustained
+    /// per-tick execution count, which the budget bounds), so the
+    /// documented resident bound `retain + chunk` is
+    /// `2 × max(budget, 4,096)` records — 8,192 records ≈ 256 KiB at
+    /// the default 200 budget, against the unbounded ~5.5 M records
+    /// (≈ 176 MiB) an hour at 10 Hz would otherwise retain.
+    pub fn live_world(budget: u32) -> Self {
+        let window = u64::from(budget.max(1)).max(4_096);
+        HistoryRequirement::Bounded {
+            retain: NonZeroU64::new(window).expect("the window is positive by construction"),
+            chunk: NonZeroU64::new(window).expect("the window is positive by construction"),
+        }
+    }
+
+    /// The engine policy this requirement arms, when bounded.
+    pub fn policy(&self) -> Option<RetentionPolicy> {
+        match *self {
+            HistoryRequirement::Full => None,
+            HistoryRequirement::Bounded { retain, chunk } => {
+                Some(RetentionPolicy::new(retain, chunk))
+            }
+        }
+    }
+}
+
 /// Simulation driver configuration — policy values, all configurable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SimConfig {
@@ -47,6 +128,12 @@ pub struct SimConfig {
     /// and are reported as outstanding — never silently discarded
     /// (Stage 3 §1); they drain when capacity allows.
     pub max_catchup_per_frame: u32,
+    /// The execution-history requirement (SIM-03) — chosen by the
+    /// COMPOSITION, default [`HistoryRequirement::Full`] (the
+    /// no-silent-default rule and every pinned short-run digest).
+    /// The graphical live world sets
+    /// [`HistoryRequirement::live_world`] at construction.
+    pub history: HistoryRequirement,
 }
 
 impl Default for SimConfig {
@@ -56,6 +143,7 @@ impl Default for SimConfig {
             budget: DEFAULT_BUDGET,
             near_reserve: None,
             max_catchup_per_frame: 8,
+            history: HistoryRequirement::default(),
         }
     }
 }
@@ -368,6 +456,7 @@ impl SimDriver {
             config.effective_near_reserve(),
         );
         install_initial_schedules(&mut spine, &npc_config);
+        arm_history(&mut spine, config.history);
         SimDriver {
             spine,
             clock: FixedStepClock::new(config.tick_rate_hz, config.max_catchup_per_frame),
@@ -401,6 +490,11 @@ impl SimDriver {
         let mut director = RegionDirector::new(region_config)
             .map_err(|error| format!("region config: {error:?}"))?;
         director.apply(&mut spine, initial_presence);
+        // SIM-03: the composition's history requirement is armed
+        // BEFORE the first tick — the regions arm is a live world
+        // exactly like the plain one (the graphical session owns it
+        // for the window's whole lifetime).
+        arm_history(&mut spine, config.history);
         Ok(SimDriver {
             spine,
             clock: FixedStepClock::new(config.tick_rate_hz, config.max_catchup_per_frame),
@@ -686,6 +780,60 @@ impl SimDriver {
             .saturating_sub(1)
             .min(sorted.len() - 1);
         sorted[index]
+    }
+}
+
+/// Arms the spine's execution-ledger retention for the composition's
+/// chosen history requirement (SIM-03) — the shared construction
+/// step of both `SimDriver` constructors. The arming is the T07
+/// Class-1 capability: the composition constructing a
+/// [`HistoryRequirement::Bounded`] driver asserts, through its
+/// consumer inventory, that no verbatim execution record is read in
+/// that composition (the exit summary reads the compact-aware
+/// fingerprint domains; the per-frame overlay reads only the O(1)
+/// authority indexes). `Full` — the default — arms nothing, keeping
+/// the short reference runs' exact historical behavior (every
+/// pinned digest).
+fn arm_history(spine: &mut Spine<NpcWorld>, history: HistoryRequirement) {
+    if let Some(policy) = history.policy() {
+        spine.set_retention_policy(policy, ConsequenceFreedom::permanently_free());
+    }
+}
+
+/// The graphical exit summary's Stage 4 state comparison, made
+/// representation-aware (SIM-03): on a `Full` spine it is
+/// BYTE-IDENTICAL to [`crate::region::stage4_state_fingerprint_hex`]
+/// (the authoritative `engine-slice/stage4-state/1` domain, its
+/// value and pins unchanged); on a compacted spine it is the
+/// VERSIONED compacted equivalent (domain
+/// `engine-slice/stage4-state-compacted/1`) — the existing
+/// compacted-state fingerprint composed with the same held, spatial,
+/// and region pieces, through the existing [`Fingerprinter`]. No new
+/// hash and no change to any existing domain: a compacted spine
+/// simply cannot compare through the full-history lane domains (the
+/// fail-visible contract), so the summary follows the representation
+/// the live world's bounded policy produced. Two equivalent worlds —
+/// one bounded, one full-history — agree through the twin-continuation
+/// protocol: compacting the full-history control to the same cut
+/// yields the identical value (pinned by the history_retention
+/// battery's differential oracle).
+pub fn stage4_state_fingerprint_history_aware_hex(
+    spine: &Spine<NpcWorld>,
+    director: &RegionDirector,
+) -> String {
+    match spine.history_kind() {
+        engine_core::HistoryKind::Full => {
+            crate::region::stage4_state_fingerprint_hex(spine, director)
+        }
+        engine_core::HistoryKind::Compacted { .. } => {
+            let mut fp = engine_core::fingerprint::Fingerprinter::new();
+            fp.write_str("engine-slice/stage4-state-compacted/1");
+            fp.write_u64(spine.compacted_state_fingerprint());
+            fp.write_u64(spine.held_fingerprint());
+            spine.world().spatial_fingerprint(&mut fp);
+            director.region_fingerprint(&mut fp);
+            fp.finish_hex()
+        }
     }
 }
 

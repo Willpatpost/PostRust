@@ -188,6 +188,20 @@ pub(crate) struct LocomotionCrowd {
     step_accumulator: FixedTimestepAccumulator,
 }
 
+/// The corner composition's bounded execution-history policy (SIM-03,
+/// the project-review simulation audit): the spine's budget is 64 and
+/// its sustained rate is well under one execution per tick (40
+/// recurring schedule entries at 240–840 tick periods), so the
+/// verbatim tail window and the compaction chunk are both 256 —
+/// comfortably above the budget and the sustained rate, at this
+/// composition's scale — for a documented resident bound of 512
+/// records (≈ 16 KiB at 32 B/record) against the unbounded linear
+/// growth an hour at 60 Hz would otherwise retain (~30,000 records).
+pub(crate) fn corner_history_policy() -> engine_core::spine::RetentionPolicy {
+    let window = std::num::NonZeroU64::new(256).expect("256 is non-zero");
+    engine_core::spine::RetentionPolicy::new(window, window)
+}
+
 impl LocomotionCrowd {
     /// The plain (non-behavior) constructor. `pub(crate)` (P5 R0):
     /// the census harness builds crowds through the same
@@ -265,6 +279,18 @@ impl LocomotionCrowd {
         let world =
             crate::corner_behavior::CornerCrowdWorld::new_rolling(states.clone(), present.clone());
         let mut spine = engine_core::spine::Spine::with_reservation(world, 64, 32);
+        // SIM-03 (the project-review simulation audit): the corner
+        // spine is ALSO a live world owned for the whole session, and
+        // its consumer inventory is EMPTY — the rolling stream mode
+        // folded the behavior evidence into the world's own digest
+        // and counters, so nothing in this composition reads a
+        // verbatim execution record. The composition chooses the
+        // engine's existing bounded retention (the Class-1 arming)
+        // instead of retaining every wake for the window's lifetime.
+        spine.set_retention_policy(
+            corner_history_policy(),
+            engine_core::spine::ConsequenceFreedom::permanently_free(),
+        );
 
         // Arm EVERY schedule entry at its own first occurrence.
         let world = spine.world();
@@ -2150,5 +2176,108 @@ mod tests {
         }
         assert_eq!(slower_fires, 7, "3.79 cycles → 7 half-stride contacts");
         assert_eq!(faster_fires, 8, "4.17 cycles → 8 half-stride contacts");
+    }
+
+    /// SIM-03 (the project-review simulation audit): the corner
+    /// crowd's spine — a live world owned for the whole session —
+    /// arms the bounded history policy at construction, and its
+    /// gameplay is IDENTICAL to a full-history control: the rolling
+    /// stream mode folded the behavior evidence into the world's own
+    /// digest and counters, so nothing in this composition reads a
+    /// verbatim execution record. The control is the same
+    /// construction with the policy cleared (`clear_retention_policy`
+    /// — the full-history capture that stays available); both are
+    /// stepped through the crowd's own composed step.
+    #[test]
+    fn the_corner_crowds_history_is_bounded_with_identical_gameplay() {
+        // Enough composed ticks to cross the policy's threshold
+        // several times: ~0.14 wake executions/tick against the
+        // 512-record bound → 12,000 ticks ≈ 1,700 executions, ~4-5
+        // policy firings (100 simulated minutes at 60 Hz).
+        const TICKS: usize = 12_000;
+        let mut bounded = LocomotionCrowd::with_behavior();
+        let mut control = LocomotionCrowd::with_behavior();
+        control
+            .spine
+            .as_mut()
+            .expect("the behavior spine exists")
+            .clear_retention_policy();
+
+        let policy = corner_history_policy();
+        let bound = policy.resident_bound_records();
+        let mut peak_retained = 0u64;
+        for _ in 0..TICKS {
+            bounded.step(DEMO_CLOCK_DT_F32);
+            control.step(DEMO_CLOCK_DT_F32);
+            let spine = bounded.spine.as_ref().expect("the behavior spine exists");
+            peak_retained = peak_retained.max(spine.ledger_retained().len() as u64);
+        }
+
+        let (b, c) = (
+            bounded.spine.as_ref().expect("the behavior spine exists"),
+            control.spine.as_ref().expect("the behavior spine exists"),
+        );
+        // IDENTICAL gameplay: the locomotion states, the world's own
+        // fingerprint (routines + counters), the spine's stats, and
+        // the packed population halves the renderer consumes.
+        assert_eq!(b.world().states, c.world().states, "the same states");
+        let world_fp =
+            |spine: &engine_core::spine::Spine<crate::corner_behavior::CornerCrowdWorld>| {
+                let mut fp = engine_core::fingerprint::Fingerprinter::new();
+                engine_core::World::fingerprint(spine.world(), &mut fp);
+                fp.finish()
+            };
+        assert_eq!(world_fp(b), world_fp(c), "the same world fingerprint");
+        assert_eq!(
+            b.world().stream_digest,
+            c.world().stream_digest,
+            "the same rolling behavior digest"
+        );
+        assert_eq!(b.world().stream_entries, c.world().stream_entries);
+        assert_eq!(b.stats(), c.stats(), "the same total executions");
+        assert_eq!(b.clock(), c.clock());
+        // The packed halves the renderer consumes are identical.
+        assert_eq!(bounded.instances, control.instances);
+        assert_eq!(bounded.poses, control.poses);
+
+        // The bounded spine compacted within its resident bound, with
+        // the count identity; the control retained everything.
+        assert!(
+            peak_retained <= bound,
+            "the corner bound holds at every step (peak {peak_retained} ≤ {bound})"
+        );
+        assert!(
+            b.retention_stats().compactions >= 3,
+            "the cadence fired repeatedly ({} firings)",
+            b.retention_stats().compactions
+        );
+        println!(
+            "  corner crowd: executed {} · peak retained {} records ({} B) of bound {} · \
+             firings {} (summarized {}, max chunk {})",
+            b.stats().executed,
+            peak_retained,
+            peak_retained * std::mem::size_of::<engine_core::event::ExecutionRecord>() as u64,
+            bound,
+            b.retention_stats().compactions,
+            b.retention_stats().summarized_total,
+            b.retention_stats().max_chunk,
+        );
+        match b.history_kind() {
+            engine_core::HistoryKind::Compacted {
+                summarized_records,
+                retained_records,
+                ..
+            } => assert_eq!(
+                summarized_records + retained_records,
+                b.stats().executed,
+                "the count identity"
+            ),
+            engine_core::HistoryKind::Full => panic!("the corner crowd must compact"),
+        }
+        assert_eq!(
+            c.ledger_retained().len() as u64,
+            c.stats().executed,
+            "the full-history control retains every execution"
+        );
     }
 }
