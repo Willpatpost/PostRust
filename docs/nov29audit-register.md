@@ -105,7 +105,7 @@ makes any of them a new audit item.
 own sections, the same protocol; then the P4s; the IDEA-BOARD §3.2+ entries
 follow the engagement per the overnight directive's queue order.**
 
-## P3 WAVE (opened 2026-11-30 ~11:05Z, epoch-17 seat, board @ main 9cece6d)
+## P3 WAVE (opened 2026-11-30 ~10:53Z, epoch-17 seat, board @ main 9cece6d)
 
 The wave follows the audit's own implementation order (the ordering the P2
 phase followed): orders 2-3 first (the animation typed-refusal residual +
@@ -120,9 +120,9 @@ owner decision list, NOT landed unconfirmed.**
 
 | Lane | Findings | State |
 |---|---|---|
-| na6 | CORE-06 + CORE-04 + CORE-07 + RENDER-06 (orders 2/3, input-edge guards) | DISPATCHED ~11:05Z (`ee/na6-input-edge-guards` @ `9cece6d`, brief `na6-brief-staged.md`) |
-| na7 | PERSIST-03 + PERSIST-04 + PERSIST-05 (order 6, maintenance-walk I/O) | DISPATCHED ~11:05Z (`ee/na7-reclaim-composite-cost` @ `9cece6d`, brief `na7-brief-staged.md`) |
-| na8 | SLICE-02 + SLICE-03 + SLICE-04 (orders 3/6, anchor coverage + slice edges) | DISPATCHED ~11:05Z (`ee/na8-anchor-coverage-cost` @ `9cece6d`, brief `na8-brief-staged.md`) |
+| na6 | CORE-06 + CORE-04 + CORE-07 + RENDER-06 (orders 2/3, input-edge guards) | DISPATCHED ~10:53Z (`ee/na6-input-edge-guards` @ `9cece6d`, brief `na6-brief-staged.md`) |
+| na7 | PERSIST-03 + PERSIST-04 + PERSIST-05 (order 6, maintenance-walk I/O) | DISPATCHED ~10:53Z (`ee/na7-reclaim-composite-cost` @ `9cece6d`, brief `na7-brief-staged.md`) |
+| na8 | SLICE-02 + SLICE-03 + SLICE-04 (orders 3/6, anchor coverage + slice edges) | DISPATCHED ~10:53Z (`ee/na8-anchor-coverage-cost` @ `9cece6d`, brief `na8-brief-staged.md`) |
 
 Remaining P3s (wave 2+, severity order): PERSIST-06/07 (the rotation batch),
 PERSIST-08/09, SLICE-05/06, CORE-03/05, RENDER-03/04/05/07/08/09,
