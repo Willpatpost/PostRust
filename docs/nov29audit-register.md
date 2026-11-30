@@ -185,3 +185,27 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   (18,6880)→(19,7072) is a measured actual with the rationale in the pin file (the
   first-park root node; warm unchanged — the standing property holds). **P3
   scoreboard: 12 of 33.**
+
+### SLICE-05 — the event-log bound + the folded fingerprint length (OWNER-RATIFICATION, filed from the na10 lane report verbatim)
+
+> The audit's primary arm (cap + drop counter folded into the fingerprint) is
+> implemented at `f0b3d68` with one design decision the owner should ratify: the
+> counter folds INTO the fingerprinted length (`write_usize(events.len() +
+> dropped_events)` in `encounter_fingerprint_hex`), not as a separate digest field.
+> The fold is byte-identity-preserving whenever the cap never bites (all four
+> pinned D5 scenario digests UNMOVED at the fix — measured green at their original
+> literals, pinned permanently by the legacy-oracle battery); it is
+> information-complete (the digest stream writes exactly `events.len()` event pairs
+> after the length, so the drop count stays recoverable; a capped round can never
+> collide with the round that merely emitted the retained window). The alternative
+> arm (a separate `write_u64` field) was rejected: it moves every pinned digest
+> though no valid input drops. The capacity is 128 (`EVENT_LOG_CAPACITY`): the
+> measured corpus maximum of a complete scripted round is 61 events; 128 is the
+> next power of two — every deterministic scenario's full evidence survives with
+> ~2× headroom, and a future scenario that trips the cap moves the pinned digests
+> LOUDLY (the D5 pins are the cap's tripwire). 32 would truncate the wave
+> scenario's pinned evidence; ≥4096 would tailor a production bound to a test
+> fixture. The one corpus battery above the capacity (stalled-consumer, ~4,098
+> presentation-stress emissions) reads no event content and composes green. If the
+> owner prefers the separate-field digest shape (accepting the four-pin repin) or a
+> different capacity, the change is one write + four literals + the companion.
