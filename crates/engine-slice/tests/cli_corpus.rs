@@ -15,7 +15,11 @@
 //!   defaults on malformed values (`--fps banana`, `--soak abc`,
 //!   `--player-headless --script spin`, `--demo-persist … --ticks
 //!   abc`); unknown options were silently ignored outside
-//!   `--corner`/`--scene`; the resolved workload was not printed.
+//!   `--corner`/`--scene`; the resolved workload was not printed;
+//!   and (nov29audit SHELL-01, the E11 D-1 residual) the five soak
+//!   flags took the next token verbatim as a value —
+//!   `--evidence-dir --no-overlay` created a directory literally
+//!   named `--no-overlay` and reported `overlay=true`.
 //! * COMPATIBILITY (green before AND after): the valid historical
 //!   invocations CI pins — the selftest outputs, the `--sim` digest
 //!   report, the presence scenarios, help precedence, the
@@ -23,12 +27,25 @@
 //!   pre-existing strictness, and one bounded `--demo-persist
 //!   --headless` campaign run.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn run_binary(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args(args)
+        .output()
+        .expect("spawn the engine-slice binary")
+}
+
+/// SHELL-01 (nov29audit): the flag-shaped-value witnesses spawn
+/// with their OWN working directory, because the pre-fix parser's
+/// silent misconfiguration was observable exactly there — it
+/// created the evidence directory from a RELATIVE flag-shaped
+/// token (a directory literally named like the eaten flag).
+fn run_binary_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+        .args(args)
+        .current_dir(dir)
         .output()
         .expect("spawn the engine-slice binary")
 }
@@ -168,6 +185,47 @@ fn demo_persist_refuses_a_malformed_automation_tick_before_creating_a_store() {
         "the refusal must precede any store initialization ({campaign:?})"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn demo_persist_refuses_flag_shaped_soak_values_instead_of_eating_them() {
+    // SHELL-01 (nov29audit, the E11 D-1 residual): the five soak
+    // flags took the next token VERBATIM as a value. Both corpus
+    // witnesses below parsed clean at the pre-fix tree and exited
+    // 0: `--evidence-dir --no-overlay` created a directory
+    // literally named `--no-overlay` in the process's working
+    // directory while silently dropping the overlay-off request —
+    // the resolved line reported `overlay=true` — and
+    // `--evidence-dir --headless` ate the headless request the
+    // same way (in the soak shape it silently converted a
+    // requested headless run into the graphical one). The refusal
+    // must precede every store and evidence write: nonzero exit,
+    // the flag and the eaten token named, no directory created.
+    for eaten in ["--no-overlay", "--headless"] {
+        let root = fresh_dir("soak-flag-shaped");
+        let campaign = root.join("campaign");
+        let output = run_binary_in(&root, &[
+            "--demo-persist",
+            campaign.to_str().unwrap(),
+            "--headless",
+            "--scenario",
+            "stage6-v1-short",
+            "--evidence-dir",
+            eaten,
+        ]);
+        assert_refusal(&output, "--evidence-dir requires a value");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("(got flag {eaten})")),
+            "the refusal names the eaten token:\n{stderr}"
+        );
+        assert!(
+            !root.join(eaten).exists(),
+            "no directory named {eaten} may exist — the refusal precedes all \
+             filesystem work"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(feature = "presentation")]
