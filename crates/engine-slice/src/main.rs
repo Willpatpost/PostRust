@@ -726,7 +726,9 @@ fn parse_sim(args: &[String]) -> Result<SimArgs, String> {
 /// FIRST `--demo-persist` (the historical position semantics, now
 /// refused when missing or flag-shaped instead of silently creating
 /// a directory named like a flag); the options parse from the tokens
-/// after it; the namespaced integrated-soak flags are skipped here
+/// after it; the namespaced integrated-soak flags are skipped here —
+/// each skip a value-take through the shared
+/// [`soak_scenario::value_after`] refusal, never a blind consume —
 /// and parsed exactly once by the soak scenario's own strict parser
 /// over the full argv (it owns their semantics), then the relational
 /// rules run against the mode context — all before any campaign,
@@ -812,12 +814,25 @@ fn parse_demo_persist(argv: &[String], args: &[String]) -> Result<DemoPersistArg
                 options.present = parse_present(tokens.value("--present")?)?;
             }
             // The namespaced integrated-soak flags: skipped here and
-            // validated by the soak parser below.
+            // parsed exactly once by the soak scenario's own strict
+            // parser below (it owns their semantics). SHELL-01: the
+            // skip is a value-take too — the token after the flag
+            // goes through the ONE shared refusal
+            // (soak_scenario::value_after, the same take the soak
+            // parser's five arms use), so the skip can never
+            // silently eat a requested option (the pre-fix blind
+            // consume turned `--evidence-dir --no-overlay` into a
+            // directory named `--no-overlay` and dropped the
+            // overlay-off request).
             "--soak-wall-seconds"
             | "--stabilization-deadline-secs"
             | "--scenario"
             | "--scenario-seed"
             | "--evidence-dir" => {
+                // The cursor sits just past the flag; the shared
+                // value-take peeks the token after it, then the
+                // skip consumes it.
+                let _ = engine_slice::soak_scenario::value_after(token, args, tokens.index - 1)?;
                 let _ = tokens.next_token();
             }
             _ => return Err(format!("unrecognized demo-persist option {token}")),
@@ -2263,6 +2278,66 @@ mod tests {
         ] {
             assert!(parse(list).is_err(), "{list:?} must be refused");
         }
+        // SHELL-01 (nov29audit, the E11 D-1 residual): the five soak
+        // flags are value-takes exactly like the campaign directory
+        // above — the token after the flag must be a VALUE, never a
+        // flag-shaped option silently eaten. At the pre-fix tree the
+        // demo-persist skip arm consumed one token blind and the
+        // soak parser's own takes matched: `--evidence-dir
+        // --no-overlay` created a directory literally named
+        // `--no-overlay` while silently dropping the overlay-off
+        // request (the resolved line reported `overlay=true`), and
+        // `--evidence-dir --headless` in the soak shape parsed with
+        // headless=false — a requested headless run silently
+        // converted into the graphical soak.
+        for flag in [
+            "--soak-wall-seconds",
+            "--stabilization-deadline-secs",
+            "--scenario",
+            "--scenario-seed",
+            "--evidence-dir",
+        ] {
+            let shaped = refusal(&["--demo-persist", "d", flag, "--no-overlay"]);
+            assert!(
+                shaped.contains(&format!("{flag} requires a value")),
+                "{flag} must refuse a flag-shaped value: {shaped}"
+            );
+            let missing = refusal(&["--demo-persist", "d", flag]);
+            assert!(
+                missing.contains(&format!("{flag} requires a value")),
+                "{flag} must refuse a missing value: {missing}"
+            );
+        }
+        // The audit's two witness argvs in their exact defect
+        // shapes: the dropped overlay request (the headless replay)
+        // and the eaten headless request (the soak shape).
+        let dropped_overlay = refusal(&[
+            "--demo-persist",
+            "d",
+            "--headless",
+            "--scenario",
+            "stage6-v1-short",
+            "--evidence-dir",
+            "--no-overlay",
+        ]);
+        assert!(
+            dropped_overlay.contains("--evidence-dir requires a value (got flag --no-overlay)"),
+            "the refusal names the flag and the eaten option: {dropped_overlay}"
+        );
+        let converted_headless = refusal(&[
+            "--demo-persist",
+            "d",
+            "--soak-wall-seconds",
+            "40",
+            "--scenario",
+            "stage6-v1-short",
+            "--evidence-dir",
+            "--headless",
+        ]);
+        assert!(
+            converted_headless.contains("--evidence-dir requires a value (got flag --headless)"),
+            "the refusal names the flag and the eaten option: {converted_headless}"
+        );
         // The integrated graphical soak (the CI smoke shape) parses:
         // the soak flags are skipped here and resolved by the soak
         // scenario's own strict parser, with the evidence config
