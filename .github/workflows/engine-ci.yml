@@ -266,7 +266,7 @@ jobs:
           set -o pipefail
           cargo test -p engine-renderer --release 2>&1 | tee tests-renderer-release.log
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-renderer-release.log)
-          results=$(grep -c 'test result:' tests-renderer-release.log || true)
+          results=$(grep -o 'test result:' tests-renderer-release.log | wc -l)
           # Cycle 6-E scaffold: the renderer release battery
           # 52 -> 61 (the same +9 proxy unit tests).
           # Cycle 6-E implementation: 61 -> 65 (the same +4 repack/
@@ -1079,7 +1079,7 @@ jobs:
           plain=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-plain.log)
           cargo test -p engine-persist --no-default-features 2>&1 | tee tests-nodefault.log
           nodefault=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-nodefault.log)
-          results=$(grep -c 'test result:' tests-nodefault.log || true)
+          results=$(grep -o 'test result:' tests-nodefault.log | wc -l)
           excluded=$((plain - nodefault))
           # P2 batch (2026-11-29, review-p2 merged a7657e5): the
           # migrate battery grew 14 -> 26 (PERSIST-04/06/07) and the
@@ -2274,7 +2274,7 @@ jobs:
           fi
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-core.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-core.log)
-          results=$(grep -c 'test result:' tests-shard-core.log || true)
+          results=$(grep -o 'test result:' tests-shard-core.log | wc -l)
           echo "shard core: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "SHARD CORE COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "SHARD CORE IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -2431,7 +2431,7 @@ jobs:
           expected_results=14
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-persist.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-persist.log)
-          results=$(grep -c 'test result:' tests-shard-persist.log || true)
+          results=$(grep -o 'test result:' tests-shard-persist.log | wc -l)
           echo "shard persist: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "SHARD PERSIST COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "SHARD PERSIST IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -2534,7 +2534,7 @@ jobs:
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-renderer.log)
-          results=$(grep -c 'test result:' tests-shard-renderer.log || true)
+          results=$(grep -o 'test result:' tests-shard-renderer.log | wc -l)
           echo "shard renderer: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "SHARD RENDERER COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "SHARD RENDERER IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -4171,6 +4171,19 @@ jobs:
           # failures, seat-verified w/ teeth x3; g2/g3 unmoved at
           # 104/14/14 and 253/7/20); the heavy sum control moves
           # 901 -> 909 in step.
+          # (the #119 CI incident 2, 2026-11-30, run 46533783158)
+          # THE RESULT-LINE GATE HARDENED: the g1 log's 57 result
+          # lines include CHILD-PROCESS summaries (pp_b3_rotation's
+          # seven crash-window children + window_presentation's
+          # twin) — on that run two of them merged onto ONE
+          # physical line (a pipe-timing newline loss, the merged
+          # bytes preserved in the run log), so the LINE-counting
+          # grep read 56 while the awk's field-scan still summed
+          # every entry (passed 556 / ignored 47 both held). Every
+          # result-line gate now counts OCCURRENCES
+          # (grep -o | wc -l) — merge-robust like the awk; the
+          # selftest's parse_counts mirrors it and a merged-line
+          # case pins it (the old parse read 1, the new reads 2).
           # (nov29audit P4 wave, 2026-11-30, the na23 lane) +4
           # platform-uniform passed: engine-slice lib +2 (the
           # SHELL-10a acceptance-map pair pins) + the engine-slice
@@ -4184,7 +4197,7 @@ jobs:
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
-          results=$(grep -c 'test result:' tests-heavy-g1.log || true)
+          results=$(grep -o 'test result:' tests-heavy-g1.log | wc -l)
           echo "heavy shard g1: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "HEAVY SHARD G1 COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G1 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -4213,7 +4226,7 @@ jobs:
           expected_results=14
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g2.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g2.log)
-          results=$(grep -c 'test result:' tests-heavy-g2.log || true)
+          results=$(grep -o 'test result:' tests-heavy-g2.log | wc -l)
           echo "heavy shard g2: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "HEAVY SHARD G2 COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G2 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -4285,7 +4298,7 @@ jobs:
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g3.log)
-          results=$(grep -c 'test result:' tests-heavy-g3.log || true)
+          results=$(grep -o 'test result:' tests-heavy-g3.log | wc -l)
           echo "heavy shard g3: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "HEAVY SHARD G3 COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G3 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }

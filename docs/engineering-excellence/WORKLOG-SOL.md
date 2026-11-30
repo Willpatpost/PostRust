@@ -1173,3 +1173,24 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
    154 at the corrective tree (the workflow's own awk, exit 0, zero
    failures across the full 793-test parallel run). This is the s6race
    class CLOSED AT THE SOURCE, not rerun-and-watched.
+
+- **23:30Z** — **THE #119 CI INCIDENT 2, ROOT-CAUSED + THE GATE HARDENED (the
+   result-line count's merge fragility)**: the corrective re-run (46533783158)
+   failed 19/20 on a DIFFERENT shape — heavy-shard(g1, ubuntu) `HEAVY SHARD G1
+   RESULT-LINE MISMATCH: 56 != 57` with the passed/ignored gates GREEN (556/47
+   both held). ROOT CAUSE (the run log's line 689, byte evidence): the g1
+   log's 57 result summaries include CHILD-PROCESS lines
+   (pp_b3_rotation's seven crash-window children + window_presentation's
+   twin) — on that run two of them MERGED onto one physical line
+   (`...finished in 0.47stest result: ok.` — a pipe-timing newline loss),
+   so the LINE-counting `grep -c` read 56 while the awk's field-scan
+   still summed every entry. THE FIX: every result-line gate (the three
+   heavy groups, the three bc9 shards, renderer-release, and the
+   local-only battery's nodefault leg — 8 sites) now counts
+   OCCURRENCES (`grep -o 'test result:' | wc -l`) — merge-robust exactly
+   like the awk it feeds; the E4 macos accounting already used the awk
+   form. The selftest's `parse_counts` mirrors it and a NEW Case 5 pins
+   the incident's exact shape (a merged double-result line parses to
+   8/0/2; the old `grep -c` read 1 — reproduced RED before the fix,
+   GREEN after). No pin moves (occurrences == lines in the normal
+   case); selftest all cases green; docs gate green.

@@ -57,7 +57,12 @@ failed() { printf '  FAIL: %s\n' "$1"; failures=$((failures + 1)); }
 parse_counts() { # $1 = log path; sets P (passed) IG (ignored) R (result lines)
   P=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' "$1")
   IG=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' "$1")
-  R=$(grep -c 'test result:' "$1" || true)
+  # (the #119 CI incident 2, 2026-11-30) OCCURRENCE count, not
+  # line count: child-process result summaries can merge onto one
+  # physical line (a pipe-timing newline loss), and the awk's
+  # field-scan already sums every entry on a merged line — this
+  # now agrees with it.
+  R=$(grep -o 'test result:' "$1" | wc -l)
 }
 
 # The gate shape, verbatim from the workflow's assertion structure.
@@ -104,6 +109,20 @@ gate "$P" "$IG" "$R" 6 0 2 && failed "failed suite passed its count gate" || not
 parse_counts "$tmp/empty.log"
 if [ "$P" = 0 ] && [ "$IG" = 0 ] && [ "$R" = 0 ]; then note "empty log parses to 0/0/0 (grep || true does not abort)"; else failed "empty log parsed to $P/$IG/$R"; fi
 gate "$P" "$IG" "$R" 0 0 1 && failed "zero-result log passed a nonzero gate" || note "zero-result log fails a nonzero gate"
+
+# Case 5 (the #119 CI incident 2, run 46533783158): two result
+# summaries MERGED onto one physical line (a child process's
+# pipe-timing newline loss — the g1 log carried 57 summaries on 56
+# lines while the awk still summed both). The result count must
+# count OCCURRENCES like the awk's field-scan, not physical lines;
+# the old `grep -c` read 1 here (the incident's exact shape).
+cat > "$tmp/merged.log" <<'MEOF'
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.47stest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+MEOF
+parse_counts "$tmp/merged.log"
+if [ "$P" = 8 ] && [ "$R" = 2 ]; then note "a merged double-result line parses to 8/0/2 (occurrence count)"; else failed "merged line parsed to $P/$IG/$R (want 8/0/2 — the occurrence count)"; fi
+gate "$P" "$IG" "$R" 8 0 2 && note "the merged-line counts pass their gate" || failed "merged-line counts failed their gate"
 
 # Case 5: pipefail propagates a nonzero cargo exit through tee even
 # when the log content would satisfy the parser.
