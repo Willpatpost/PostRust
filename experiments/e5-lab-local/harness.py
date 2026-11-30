@@ -11,7 +11,8 @@
 # logic over a simulation — NOT a provider test and NOT engine implementation.
 #
 # Findings and limitations are recorded in
-# docs/E5-CANONICAL-MEDIUM-FEASIBILITY.md (§9).
+# docs/E5-CANONICAL-MEDIUM-FEASIBILITY.md (§9) — swept 2026-11-28,
+# recoverable at `ba46501`.
 
 import copy
 import hashlib

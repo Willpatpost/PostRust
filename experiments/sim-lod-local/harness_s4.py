@@ -4,6 +4,7 @@
 # Authorization (project lead, 2026-10-18): "You are authorized to implement
 # and run S4-lite: Narrative Gate Semantics Under Time Advancement." Scope:
 # the four event classifications of SIMULATION-ARCHITECTURE-RESEARCH §6
+# (swept 2026-11-28; recoverable at `ba46501`)
 # (authored story milestones requiring narrative gates; formal voting-
 # dependent story decisions awaiting governance authorization — the voting
 # system itself is NOT implemented or redesigned here; ordinary reversible

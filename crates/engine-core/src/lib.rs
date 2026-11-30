@@ -1,11 +1,13 @@
 //! Stage 0 reusable engine core for the Sektor7 original engine.
 //!
 //! Scope (`docs/TECH-ARCHITECTURE.md` §6, Stage 0 — lead authorization
-//! 2026-10-19): the canonical clock seed, the event spine carrying the three
+//! 2026-10-19; swept 2026-11-28, recoverable at `ba46501`): the canonical
+//! clock seed, the event spine carrying the three
 //! contract semantics the architecture review required, deterministic
 //! logical-state fingerprints, and basic diagnostics.
 //!
-//! Implemented contract semantics (`docs/TECH-ARCHITECTURE.md` §3.2, v0.2):
+//! Implemented contract semantics (`docs/TECH-ARCHITECTURE.md` §3.2, v0.2;
+//! swept 2026-11-28, recoverable at `ba46501`):
 //!
 //! * **Safe watermark** — [`Spine::processed_through`] is distinct from
 //!   [`Spine::max_executed_due`] and never claims completeness while earlier

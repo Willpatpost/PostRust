@@ -151,7 +151,8 @@
 //! row and its design record live here:
 //! `r07_bookkeeping_census_grows_linearly_at_fixed_live_obligations`
 //! and
-//! `docs/engineering-excellence/INVESTIGATION-R07-transaction-consolidation.md`.
+//! `docs/engineering-excellence/INVESTIGATION-R07-transaction-consolidation.md`
+//! (swept 2026-11-29, recoverable at `8760724`).
 
 use crate::checkpoint::{CHECKPOINT_METADATA_DOMAIN, CheckpointMetadata};
 use crate::consequence::ConsequenceId;
@@ -2320,7 +2321,8 @@ mod tests {
     /// the capture) and the ATTEMPT-scoped surface (pending — nothing
     /// retained on the clean path) stay at their fixed values at
     /// every scale. The design record:
-    /// `docs/engineering-excellence/INVESTIGATION-R07-transaction-consolidation.md`.
+    /// `docs/engineering-excellence/INVESTIGATION-R07-transaction-consolidation.md`
+    /// (swept 2026-11-29, recoverable at `8760724`).
     #[test]
     fn r07_bookkeeping_census_grows_linearly_at_fixed_live_obligations() {
         let mut rows: Vec<(u64, u64, u64, u64)> = Vec::new();

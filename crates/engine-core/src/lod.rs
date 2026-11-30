@@ -1,5 +1,6 @@
 //! Four-level simulation-LOD targeting — pure, reusable mechanism
-//! (Stage 4 authorization §4, `docs/TECH-ARCHITECTURE.md` §2.5): a
+//! (Stage 4 authorization §4, `docs/TECH-ARCHITECTURE.md` §2.5 —
+//! swept 2026-11-28, recoverable at `ba46501`): a
 //! presence-driven LOD state machine with per-boundary **hysteresis**
 //! (promotion and demotion cross different thresholds, so distance noise
 //! at a boundary cannot oscillate the level) and **velocity-aware

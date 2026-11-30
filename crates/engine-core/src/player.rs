@@ -177,7 +177,8 @@ pub const MAX_TOTAL_ADVANCE_NS: u128 = u64::MAX as u128;
 /// it the persistent uniform grid serves every query arm its
 /// candidates. 128 is the design's initial gate
 /// (docs/engineering-excellence/designs/P2-simulation-spatial.md
-/// §2.2), a measurement-pinned placeholder, not fashion: the E-8
+/// §2.2, swept 2026-11-29, recoverable at `8760724`), a
+/// measurement-pinned placeholder, not fashion: the E-8
 /// locomotion isolate shows collision queries are already ~½ the
 /// near lane's cost at 1000 movers against a tiny world, so the
 /// one-time static build amortizes over the per-tick per-mover query

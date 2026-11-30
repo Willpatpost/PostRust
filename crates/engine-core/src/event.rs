@@ -4,7 +4,8 @@ use std::fmt;
 
 use crate::clock::Tick;
 
-/// Near/far execution lane (Stage 3, `docs/TECH-ARCHITECTURE.md` §2.4).
+/// Near/far execution lane (Stage 3, `docs/TECH-ARCHITECTURE.md` §2.4;
+/// swept 2026-11-28, recoverable at `ba46501`).
 ///
 /// The near lane's reservation is a **guaranteed allocation, not a
 /// ceiling**: per tick, near-field events execute up to the reserved
@@ -25,7 +26,8 @@ pub enum Field {
 /// Within a class, `(due, seq)` defines **deterministic queue priority**:
 /// each dequeue selects the minimum key among currently queued, due events.
 /// This is not a guarantee of globally monotonic dequeue or execution order
-/// (`docs/TECH-ARCHITECTURE.md` §3.2, clarified 2026-10-19 per the lead).
+/// (`docs/TECH-ARCHITECTURE.md` §3.2, clarified 2026-10-19 per the lead;
+/// swept 2026-11-28, recoverable at `ba46501`).
 /// Causality-blocked events leave the active queue until their dependencies
 /// are satisfied and may subsequently reenter with their original priority;
 /// late arrivals may introduce earlier-due events after later-due events
@@ -65,7 +67,7 @@ impl fmt::Display for EventId {
 }
 
 /// How an event's due tick is defined (`docs/TECH-ARCHITECTURE.md` §3.2,
-/// review correction 3).
+/// review correction 3; swept 2026-11-28, recoverable at `ba46501`).
 ///
 /// The spine never silently coerces one semantics into the other; producers
 /// choose explicitly. Logical-time scheduling goes through

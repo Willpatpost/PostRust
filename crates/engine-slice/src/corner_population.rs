@@ -1,5 +1,6 @@
 //! The corner scene's deterministic population (the Cycle 6-E
-//! ladder's package 3 — `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2): the
+//! ladder's package 3 — `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2,
+//! swept 2026-11-28, recoverable at `ba46501`): the
 //! FULL 24-NPC + 2-vehicle placement table, drawn through the
 //! instanced proxy path (`--corner --populated`).
 //!

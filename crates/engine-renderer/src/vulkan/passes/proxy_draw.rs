@@ -1,5 +1,6 @@
 //! The instanced-proxy GPU resources (Cycle 6-E — see
-//! `docs/CYCLE6-6E-BRIEF.md`): the per-kind proxy mesh vertex
+//! `docs/CYCLE6-6E-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the per-kind proxy mesh vertex
 //! buffers (device-local, uploaded once) and the per-frame instance
 //! buffer (persistently mapped host-visible memory, one disjoint
 //! region per frame slot) — ONE draw call per populated proxy kind.

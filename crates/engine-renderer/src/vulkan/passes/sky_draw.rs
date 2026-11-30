@@ -1,5 +1,6 @@
 //! The sky-pass GPU resources (Era 1 package 3 — see
-//! `docs/CYCLE6-ERA1-BRIEF.md`): the fullscreen-triangle pipeline
+//! `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the fullscreen-triangle pipeline
 //! that draws `sky.rs`'s equation (`shaders/sky.wgsl`, the scaffold's
 //! term-for-term mirror) BEHIND the scene — first in the main render
 //! pass, with NO depth test and NO depth write, so the scene's own

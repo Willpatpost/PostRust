@@ -1,5 +1,6 @@
 //! The procedural sky deterministic core (the Era-1 "atmosphere"
-//! scaffold — see `docs/CYCLE6-ERA1-BRIEF.md`): the sky-gradient and
+//! scaffold — see `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28,
+//! recoverable at `ba46501`): the sky-gradient and
 //! sun-disc color function, the day/night sky palettes, and the
 //! light-parameter interpolation that drives the full cycle. Pure
 //! data and pure IEEE f32 arithmetic in fixed order — the shader

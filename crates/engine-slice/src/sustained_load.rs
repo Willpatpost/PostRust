@@ -3,7 +3,8 @@
 //! not only executed-work cost per tick, but the work that REMAINS
 //! UNFINISHED as workload and population grow, over the methodology's
 //! six workload classes and twelve dimensions
-//! (`docs/SUSTAINED-LOAD-METHODOLOGY.md`).
+//! (`docs/SUSTAINED-LOAD-METHODOLOGY.md`, swept 2026-11-28,
+//! recoverable at `ba46501`).
 //!
 //! Cycle-1-P2 matrix-amendment mechanisms (the SEAT C challenge):
 //! - **F1/F7:** this module owns a `SustainedWorld` — the entity-scale

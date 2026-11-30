@@ -6,7 +6,8 @@ use std::fmt;
 ///
 /// The spine's tick loop is the only component that advances campaign time;
 /// wall-clock/OS time never enters simulation logic
-/// (`docs/TECH-ARCHITECTURE.md` §3.2).
+/// (`docs/TECH-ARCHITECTURE.md` §3.2; swept 2026-11-28, recoverable at
+/// `ba46501`).
 ///
 /// Tick arithmetic saturates by design (independent audit 2026-10-19, item
 /// 5): due computation and clock advancement use `saturating_add`, so an

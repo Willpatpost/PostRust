@@ -1,7 +1,8 @@
 //! Stage 1 SDL3 application shell — windowing, input intents, application
 //! lifecycle, and audio (lead-authorized 2026-10-19; TECH-ARCHITECTURE
 //! §6 Stage 1; audio's inclusion is the Cycle 3 P2 supersession recorded
-//! at the exclusion list below).
+//! at the exclusion list below; TECH-ARCHITECTURE was swept 2026-11-28,
+//! recoverable at `ba46501`).
 //!
 //! Scope: a real SDL3 window with the OS event pump, a CPU-driven paced
 //! application loop, an input-intent state machine (WASD movement

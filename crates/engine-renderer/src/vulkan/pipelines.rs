@@ -1832,7 +1832,8 @@ impl PipelineState {
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::LitPipeline)?;
 
         // The Cycle 6-E instanced-proxy pipeline (see
-        // docs/CYCLE6-6E-BRIEF.md): the SAME render pass,
+        // docs/CYCLE6-6E-BRIEF.md, swept 2026-11-28, recoverable at
+        // `ba46501`): the SAME render pass,
         // descriptor layout, rasterizer (the proxy meshes wind
         // CCW about their outward normals — the lit convention),
         // and depth contract as the lit pipeline. The vertex

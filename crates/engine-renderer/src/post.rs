@@ -1,5 +1,6 @@
 //! The post-processing deterministic core (the Era-1 scaffold — see
-//! `docs/CYCLE6-ERA1-BRIEF.md`): the tonemap curve and the bloom
+//! `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the tonemap curve and the bloom
 //! kernel, both pure fixed-order arithmetic. The post pass renders
 //! the scene to an offscreen HDR-capable target, then the shader
 //! mirrors these equations over it before presentation (the

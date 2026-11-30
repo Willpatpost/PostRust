@@ -1,5 +1,6 @@
 //! The wet-ground planar-reflection GPU resources (Era-1 package 7
-//! — see `docs/CYCLE6-ERA1-BRIEF.md`): the mirrored-scene pass
+//! — see `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable
+//! at `ba46501`): the mirrored-scene pass
 //! into an offscreen R16G16B16A16_SFLOAT target, and the ground
 //! re-draw that samples it Schlick-blended over the already-lit
 //! ground.

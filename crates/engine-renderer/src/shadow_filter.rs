@@ -1,5 +1,6 @@
 //! The shadow-filter deterministic core (the Era-1 scaffold — see
-//! `docs/CYCLE6-ERA1-BRIEF.md`): the percentage-closer-filter (PCF)
+//! `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the percentage-closer-filter (PCF)
 //! tap table and the CPU-side filtered shadow factor. The 6-F gate
 //! validated the depth map itself to 2.68e-7 against the CPU
 //! raycaster; THIS core defines how both the shader and the oracle

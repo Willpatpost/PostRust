@@ -1,5 +1,6 @@
 //! The directional-shadow deterministic core (Cycle 6-F — see
-//! `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2 item 2): the light-space
+//! `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2 item 2 — swept 2026-11-28,
+//! recoverable at `ba46501`): the light-space
 //! orthographic projection, the single cascade's bounds, the
 //! slope-scaled depth-bias model, and the CPU raycaster oracle that
 //! pins the shadow map's depth values and the shadowed/unshadowed

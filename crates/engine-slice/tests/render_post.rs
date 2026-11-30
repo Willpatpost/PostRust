@@ -6,7 +6,8 @@
 //! feature-independent files.)
 #![cfg(feature = "presentation")]
 
-//! The Era-1 post gates (see docs/CYCLE6-ERA1-BRIEF.md, package 6):
+//! The Era-1 post gates (see docs/CYCLE6-ERA1-BRIEF.md, package 6 —
+//! swept 2026-11-28, recoverable at `ba46501`):
 //! the tonemap/bloom equations vs `post.rs` through the REAL render
 //! path — known-answer pixels at the sun-disc center (an HDR value
 //! above 1, blooming), the bloom falloff ring just outside the disc

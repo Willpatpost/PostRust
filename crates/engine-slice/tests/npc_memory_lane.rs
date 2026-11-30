@@ -997,7 +997,8 @@ fn a_late_classification_survives_the_reopen() {
     drop(recovered_book);
 }
 
-/// P1-B04 (the engineering-excellence corrective): a classification-sync
+/// P1-B04 (the engineering-excellence corrective; the brief was swept
+/// 2026-11-28, recoverable at `ba46501`): a classification-sync
 /// flush whose journal capture SUCCEEDED but whose apply failed is
 /// completed by the apply only, AND the sync bookkeeping established at
 /// the failure boundary (the journal holds the sync as fact) means the
@@ -1133,7 +1134,8 @@ fn a_journaled_classification_flush_completes_without_a_duplicate() {
     drop(reopened);
 }
 
-/// P1-B04 (the engineering-excellence corrective): a classification-sync
+/// P1-B04 (the engineering-excellence corrective; the brief was swept
+/// 2026-11-28, recoverable at `ba46501`): a classification-sync
 /// flush whose STAGE was definitely rejected (nothing durable) is
 /// re-staged by the retry under the SAME episode identity — the
 /// unit-marker span shape and a FRESH plan (the current sync) — never a

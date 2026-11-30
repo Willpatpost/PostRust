@@ -527,7 +527,8 @@ fn consider_combatant(
 /// it. 128 mirrors the static family's gate
 /// ([`GRID_COLLIDER_GATE`], the design's initial-gate number —
 /// docs/engineering-excellence/designs/P2-simulation-spatial.md
-/// §2.2), a measurement-pinned placeholder, not fashion. The
+/// §2.2, swept 2026-11-29, recoverable at `8760724`), a
+/// measurement-pinned placeholder, not fashion. The
 /// design's D-family census gate in the same section (population
 /// ≥ 512 AND ≥ 4 queries per tick) assumes a PER-TICK rebuild; this
 /// index is persistent per ROSTER (built once per
