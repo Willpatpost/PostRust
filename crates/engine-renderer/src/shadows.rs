@@ -1299,7 +1299,6 @@ pub fn is_shadowed_populated(
 
 /// The stride documentation re-export (the gate's pose-block sizing
 /// arithmetic): one NPC pose block is POSE_STRIDE bytes.
-#[allow(dead_code)]
 const _: () = assert!(POSE_STRIDE == HUMANOID_JOINTS * 64);
 
 /// One map texel's expected depth (the known-answer oracle): the

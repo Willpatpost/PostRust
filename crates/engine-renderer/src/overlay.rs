@@ -49,8 +49,11 @@ impl AtlasText {
         extent: (u32, u32),
         color: [f32; 4],
     ) {
+        // RENDER-19: the placement routes through the ONE shared
+        // definition (the legacy form's own) — never re-stated.
+        let (origin, scale) = full_line_placement();
         vertices.clear();
-        self.push_text_px(vertices, extent, [0.0, 4.0], SCALE, text, color);
+        self.push_text_px(vertices, extent, origin, scale, text, color);
     }
 
     pub fn push_text_px(
@@ -97,6 +100,15 @@ pub fn overlay_capacity_vertices() -> u32 {
     600_000
 }
 
+/// The full-line overlay text placement (RENDER-19: ONE definition —
+/// the atlas-backed builder above and the legacy builder below both
+/// route their placement through here, so the two forms can never
+/// place text differently): text begins at the top-left, one
+/// 4-pixel padding row down, at the standard glyph scale.
+fn full_line_placement() -> ([f32; 2], f32) {
+    ([0.0, 4.0], SCALE)
+}
+
 /// Builds overlay vertices for `text` (newlines advance rows) in NDC for
 /// the given swapchain extent. Glyph pixels come from font8x8's
 /// `BASIC_LEGACY` (bit 0 of each row byte is the leftmost pixel).
@@ -120,8 +132,11 @@ pub fn build_overlay_vertices_into(
     extent: (u32, u32),
     color: [f32; 4],
 ) {
+    // RENDER-19: the placement routes through the ONE shared
+    // definition (the atlas form's own) — never re-stated.
+    let (origin, scale) = full_line_placement();
     vertices.clear();
-    push_text_px(vertices, extent, [0.0, 4.0], SCALE, text, color);
+    push_text_px(vertices, extent, origin, scale, text, color);
 }
 
 /// Appends a solid RGBA rectangle, specified in pixels from the top left.
@@ -267,8 +282,9 @@ mod tests {
 
     #[test]
     fn known_glyph_produces_expected_quads() {
-        // 'A' in font8x8 basic: rows 0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66,
-        // 0x66, 0x00 → bit counts 2+4+4+4+6+4+4 = 28 set pixels.
+        // 'A' in the vendored font8x8 0.3.1 basic legacy set: rows
+        // 0x0C, 0x1E, 0x33, 0x33, 0x3F, 0x33, 0x33, 0x00 → bit counts
+        // 2+4+4+4+6+4+4 = 28 set pixels.
         let verts = build_overlay_vertices("A", (800, 600), [1.0; 4]);
         assert_eq!(verts.len(), 28 * 6, "six vertices per set pixel");
         // All positions inside NDC.
@@ -284,5 +300,78 @@ mod tests {
         assert_eq!(two_lines.len(), 2 * 28 * 6);
         let capped = build_overlay_vertices(&"A".repeat(10_000), (800, 600), [1.0; 4]);
         assert_eq!(capped.len(), MAX_GLYPHS * 28 * 6, "glyph cap enforced");
+    }
+
+    /// RENDER-19: the two full-line builders — the atlas-backed form
+    /// the renderer's overlay path uses and the legacy reference
+    /// form — place text through ONE shared placement, so identical
+    /// input must derive identical placement facts from both forms'
+    /// vertices: the first line's top edge, the newline row advance
+    /// (the shared scale), and each form's own origin-column pin
+    /// (the atlas emits glyph boxes from the origin; the legacy
+    /// emits the font's set pixels — 'A' in the vendored font8x8
+    /// 0.3.1 has its leftmost set pixel at bit 0 of row 2). The
+    /// geometry itself differs by design (one quad per glyph vs one
+    /// quad per set pixel); the PLACEMENT must not.
+    #[test]
+    fn the_full_line_builders_share_one_placement() {
+        let extent = (1280, 720);
+        let color = [1.0; 4];
+        let mut atlas = AtlasText::default();
+        let mut atlas_vertices = Vec::new();
+        atlas.build_overlay_vertices_into(&mut atlas_vertices, "A\nA", extent, color);
+        let mut legacy_vertices = Vec::new();
+        build_overlay_vertices_into(&mut legacy_vertices, "A\nA", extent, color);
+        assert!(!atlas_vertices.is_empty() && !legacy_vertices.is_empty());
+
+        let px = |x: f32| (x + 1.0) * extent.0 as f32 / 2.0;
+        let py = |y: f32| (1.0 - y) * extent.1 as f32 / 2.0;
+        let line_top = |verts: &[OverlayVertex], above: f32| {
+            verts
+                .iter()
+                .map(|v| py(v.pos[1]))
+                .filter(|&p| p > above)
+                .fold(f32::INFINITY, f32::min)
+        };
+        let min_x = |verts: &[OverlayVertex]| {
+            verts
+                .iter()
+                .map(|v| px(v.pos[0]))
+                .fold(f32::INFINITY, f32::min)
+        };
+
+        // The first line's top edge: identical through both forms, at
+        // the placement origin (one 4-px padding row down).
+        let first_atlas = line_top(&atlas_vertices, f32::NEG_INFINITY);
+        let first_legacy = line_top(&legacy_vertices, f32::NEG_INFINITY);
+        assert!(
+            (first_atlas - first_legacy).abs() < 1e-3,
+            "the first line's top edge must place identically through both forms"
+        );
+        assert!((first_atlas - 4.0).abs() < 1e-3);
+        // The newline row advance: identical through both forms — the
+        // 10-px line height at the shared scale. The second line's
+        // top edge sits past one glyph's height (16 px) but under the
+        // row advance (20 px), so the 18.5 threshold selects it in
+        // both forms.
+        let second_atlas = line_top(&atlas_vertices, first_atlas + 18.5);
+        let second_legacy = line_top(&legacy_vertices, first_legacy + 18.5);
+        assert!(
+            (second_atlas - second_legacy).abs() < 1e-3,
+            "the newline row advance must match through both forms"
+        );
+        assert!((second_atlas - first_atlas - 10.0 * SCALE).abs() < 1e-3);
+        // Each form's origin column: the atlas's first glyph box
+        // starts AT the origin; the legacy's leftmost set pixel of
+        // 'A' sits at bit 0 of row 2 (the font's own fact, measured
+        // against the vendored font8x8 0.3.1 — see the known-glyph
+        // test below) — both min-x values pin the ORIGIN column, so
+        // a placement drift in either form moves its own pin.
+        assert!((min_x(&atlas_vertices) - 0.0).abs() < 1e-3);
+        assert!(
+            (min_x(&legacy_vertices) - 0.0).abs() < 1e-3,
+            "the legacy leftmost set pixel: {}",
+            min_x(&legacy_vertices)
+        );
     }
 }
