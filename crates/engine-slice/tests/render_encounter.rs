@@ -544,6 +544,15 @@ fn resident_statics_ab_compare(app: &mut ShellApp) {
         true,
         &mut oracle,
     );
+    // The trailing markings — the legacy `prepare` appended them
+    // after the assembly (the CPU differential witness's own
+    // documented recipe: assemble_world_batch PLUS the markings =
+    // "the exact vertex list the base tree submitted per frame").
+    // The first A/B form omitted them (run 46379193174: 7,362
+    // differing bytes = the markings drawn by the resident route
+    // alone); with them the triangle sets match and the captures
+    // must agree in every byte.
+    oracle.extend_from_slice(frame.static_architecture().markings());
     let view_proj = *frame.world_matrix();
     for _ in 0..2 {
         let _ = app.frame();
