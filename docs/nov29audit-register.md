@@ -396,3 +396,18 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   by census; deletion flagged as a separate owner decision). Companion:
   core 705→708 / Darwin 642→645, aggregate 2005→2008 + the selftest Darwin
   mirror in step. Report reports/na19-c1618af.md.
+
+- **19:55Z** — **na18 LANDED (PR #115, 20/20, main `35a296a`)**: PERSIST-10..15,17
+  (PERSIST-16 scoped to its own incremental lane). Seat-verified: hunks read
+  (mem::take + intact-restore on every error path; the drain-on-success; the
+  two disclosed medium.rs deviations sound); the two adapted tests confirmed
+  NOT weakenings; teeth ×2 (PERSIST-11 Io masquerade, PERSIST-17 re-lock);
+  MEASURED persist 913/0/14 + local-only 820/667/12/153 at tip AND the
+  post-#114 merge; E10 composition + fingerprint parity green; five touched
+  heavy binaries 32/15/35/34/18; fingerprint pins byte-identical. Companion:
+  persist 906→913 / Darwin 903→910 / Windows 853→860, local-only excluded
+  151→153/150→152, aggregate 2008→2015 + selftest mirrors in step. FLAGS for
+  the owner: PERSIST-14's remaining classification copy (live-handle
+  semantics); PERSIST-12's totality third arm (disclosed rationale);
+  PERSIST-17's mechanical follow-up set (wrapper media, out-of-set cores,
+  read_record twin). Report reports/na18-a011b69.md.
