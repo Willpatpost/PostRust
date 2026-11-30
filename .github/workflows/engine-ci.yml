@@ -2246,7 +2246,20 @@ jobs:
           # leg moves 642 -> 645 the same +3 (pure f32/Vec tests, no
           # cfg gates); the shard sum control moves 2005 -> 2008 in
           # step.
-          expected=708
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +3
+          # platform-uniform passed on the Linux/Windows legs:
+          # engine-shell lib 38 -> 40 (the SHELL-07 SDL-free
+          # target_fps-zero refusal witness + the SHELL-09 CUES
+          # order pin) + tests/input_dispatch 17 -> 18 (the SHELL-08
+          # unpaced-exit witness) — MEASURED 711/2/25 at the merged
+          # tip e4e3389 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2: the SHELL-07 refusal
+          # neutralized -> the witness RED; the SHELL-12 HELP row
+          # re-split -> the corpus RED; restored clean); the Darwin
+          # leg is UNMOVED at 645 (bc10 excludes engine-shell there;
+          # no engine-core/engine-animation change); the shard sum
+          # control moves 2015 -> 2018 in step.
+          expected=711
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
@@ -4140,7 +4153,15 @@ jobs:
           # failures, seat-verified w/ teeth x3; g2/g3 unmoved at
           # 104/14/14 and 253/7/20); the heavy sum control moves
           # 901 -> 909 in step.
-          expected=552
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +4
+          # platform-uniform passed: engine-slice lib +2 (the
+          # SHELL-10a acceptance-map pair pins) + the engine-slice
+          # bin +2 (the SHELL-27 --frames accept/refuse pair in
+          # main.rs's test module) — MEASURED 556/47/57 at the
+          # merged tip e4e3389 (this step's awk incl. the --doc leg,
+          # exit 0, zero failures, seat-verified w/ teeth x2); the
+          # heavy sum control moves 909 -> 914 in step.
+          expected=556
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -4235,7 +4256,13 @@ jobs:
           # identity when the cap never bites; the legacy-oracle
           # battery pins it permanently); the heavy sum control
           # moves 899 -> 901 in step.
-          expected=253
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +1
+          # platform-uniform passed: the SHELL-10b resolved-present
+          # word witness (cli_corpus 23 -> 24) — MEASURED 254/7/20
+          # at the merged tip e4e3389 (this step's awk, exit 0,
+          # zero failures, seat-verified w/ teeth x2); the heavy sum
+          # control moves 909 -> 914 in step.
+          expected=254
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)
