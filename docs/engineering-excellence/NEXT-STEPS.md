@@ -81,10 +81,13 @@ localized revert with the pinned batteries as the safety net):
 
 **The pass is complete (2026-11-30): all seven decision docs OWNER-RATIFIED in the rig-session verdict pass** — G1 landed separately (`b9a0caa`, PR #77); E9/G5/G8/E10/E11/P5 in the batched ratification PR. The device legs each doc names remain open owner-rig work (§2 below); nothing above was closed on fake evidence.
 
-Also open (not a ratification marker, an owner question the register carries): the
-stale pre-handover `lane-t19-animation` RUNNING row in [AGENTS.md](AGENTS.md) —
-integrate the preserved lane work or retire it under the clean-slate plan; no action
-was ever taken without owner direction.
+Also open — RESOLVED (2026-11-30, the owner disposition): the stale pre-handover
+`lane-t19-animation` RUNNING row in [AGENTS.md](AGENTS.md) is now the truthful LANDED
+(E-S1) / RETIRED record — the extraction landed on the overnight line (`c9700eb`, in
+main's history), the consumer rewiring landed beside it, and only the shim deletion +
+B15 re-measure remain as owner-dispatched future work (the campaign-era A06 staged
+plan's E-S3/E-S4 with the T1/T2/T3 triggers). No action was ever taken without owner
+direction; the disposition was the owner's rig-session verdict.
 
 ## 5. Suggested next candidates
 
