@@ -204,15 +204,18 @@ fn demo_persist_refuses_flag_shaped_soak_values_instead_of_eating_them() {
     for eaten in ["--no-overlay", "--headless"] {
         let root = fresh_dir("soak-flag-shaped");
         let campaign = root.join("campaign");
-        let output = run_binary_in(&root, &[
-            "--demo-persist",
-            campaign.to_str().unwrap(),
-            "--headless",
-            "--scenario",
-            "stage6-v1-short",
-            "--evidence-dir",
-            eaten,
-        ]);
+        let output = run_binary_in(
+            &root,
+            &[
+                "--demo-persist",
+                campaign.to_str().unwrap(),
+                "--headless",
+                "--scenario",
+                "stage6-v1-short",
+                "--evidence-dir",
+                eaten,
+            ],
+        );
         assert_refusal(&output, "--evidence-dir requires a value");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(

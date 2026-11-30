@@ -1407,21 +1407,45 @@ pub struct SoakOptions {
     pub evidence_dir: Option<PathBuf>,
 }
 
+/// SHELL-01 (nov29audit; E11 D-1 "strictness unified everywhere"):
+/// the ONE shared value-take every value-taking flag goes through —
+/// the token after the flag must exist and must not itself be
+/// flag-shaped. The demo-persist skip arm and this parser's own five
+/// takes both route through here, so a flag-shaped token can never
+/// silently become a value: at the pre-fix tree `--evidence-dir
+/// --no-overlay` created a directory literally named `--no-overlay`
+/// while silently dropping the overlay-off request, and
+/// `--evidence-dir --headless` ate the headless request — in the
+/// soak shape, silently converting a requested headless run into
+/// the graphical one. The refusal is the campaign directory's own
+/// shape: the flag named, the eaten token named.
+pub fn value_after<'a>(
+    flag: &str,
+    args: &'a [String],
+    flag_index: usize,
+) -> Result<&'a str, String> {
+    let Some(value) = args.get(flag_index + 1) else {
+        return Err(format!("{flag} requires a value"));
+    };
+    if value.starts_with("--") {
+        return Err(format!("{flag} requires a value (got flag {value})"));
+    }
+    Ok(value)
+}
+
 impl SoakOptions {
     /// Scans the argument list for the S6-C3 flags. Per-flag value
-    /// validity is checked HERE (missing values, invalid numbers,
-    /// unknown scenario identifiers); the relational rules live in
-    /// [`SoakOptions::validate`] (they need the mode context only the
-    /// caller has).
+    /// validity is checked HERE (missing or flag-shaped values,
+    /// invalid numbers, unknown scenario identifiers); the relational
+    /// rules live in [`SoakOptions::validate`] (they need the mode
+    /// context only the caller has).
     pub fn parse(args: &[String]) -> Result<Self, String> {
         let mut options = SoakOptions::default();
         let mut index = 0;
         while index < args.len() {
             match args[index].as_str() {
                 "--soak-wall-seconds" => {
-                    let value = args.get(index + 1).ok_or(
-                        "--soak-wall-seconds requires a value (the measured wall-clock seconds)",
-                    )?;
+                    let value = value_after("--soak-wall-seconds", args, index)?;
                     let seconds: u64 = value.parse().map_err(|_| {
                         format!(
                             "--soak-wall-seconds needs a whole number of seconds (got \"{value}\")"
@@ -1437,9 +1461,7 @@ impl SoakOptions {
                     index += 2;
                 }
                 "--stabilization-deadline-secs" => {
-                    let value = args.get(index + 1).ok_or(
-                        "--stabilization-deadline-secs requires a value (the drain deadline seconds)",
-                    )?;
+                    let value = value_after("--stabilization-deadline-secs", args, index)?;
                     let seconds: u64 = value.parse().map_err(|_| {
                         format!(
                             "--stabilization-deadline-secs needs a whole number of seconds \
@@ -1456,25 +1478,19 @@ impl SoakOptions {
                     index += 2;
                 }
                 "--scenario" => {
-                    let value = args
-                        .get(index + 1)
-                        .ok_or("--scenario requires a value (the versioned scenario identifier)")?;
+                    let value = value_after("--scenario", args, index)?;
                     options.scenario = Some(SoakScenarioId::parse(value)?);
                     index += 2;
                 }
                 "--scenario-seed" => {
-                    let value = args
-                        .get(index + 1)
-                        .ok_or("--scenario-seed requires a value (the scenario seed)")?;
+                    let value = value_after("--scenario-seed", args, index)?;
                     options.scenario_seed = Some(value.parse().map_err(|_| {
                         format!("--scenario-seed needs a whole number (got \"{value}\")")
                     })?);
                     index += 2;
                 }
                 "--evidence-dir" => {
-                    let value = args
-                        .get(index + 1)
-                        .ok_or("--evidence-dir requires a value (the fresh evidence directory)")?;
+                    let value = value_after("--evidence-dir", args, index)?;
                     options.evidence_dir = Some(PathBuf::from(value));
                     index += 2;
                 }

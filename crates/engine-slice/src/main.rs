@@ -726,7 +726,9 @@ fn parse_sim(args: &[String]) -> Result<SimArgs, String> {
 /// FIRST `--demo-persist` (the historical position semantics, now
 /// refused when missing or flag-shaped instead of silently creating
 /// a directory named like a flag); the options parse from the tokens
-/// after it; the namespaced integrated-soak flags are skipped here
+/// after it; the namespaced integrated-soak flags are skipped here —
+/// each skip a value-take through the shared
+/// [`soak_scenario::value_after`] refusal, never a blind consume —
 /// and parsed exactly once by the soak scenario's own strict parser
 /// over the full argv (it owns their semantics), then the relational
 /// rules run against the mode context — all before any campaign,
@@ -812,12 +814,25 @@ fn parse_demo_persist(argv: &[String], args: &[String]) -> Result<DemoPersistArg
                 options.present = parse_present(tokens.value("--present")?)?;
             }
             // The namespaced integrated-soak flags: skipped here and
-            // validated by the soak parser below.
+            // parsed exactly once by the soak scenario's own strict
+            // parser below (it owns their semantics). SHELL-01: the
+            // skip is a value-take too — the token after the flag
+            // goes through the ONE shared refusal
+            // (soak_scenario::value_after, the same take the soak
+            // parser's five arms use), so the skip can never
+            // silently eat a requested option (the pre-fix blind
+            // consume turned `--evidence-dir --no-overlay` into a
+            // directory named `--no-overlay` and dropped the
+            // overlay-off request).
             "--soak-wall-seconds"
             | "--stabilization-deadline-secs"
             | "--scenario"
             | "--scenario-seed"
             | "--evidence-dir" => {
+                // The cursor sits just past the flag; the shared
+                // value-take peeks the token after it, then the
+                // skip consumes it.
+                let _ = engine_slice::soak_scenario::value_after(token, args, tokens.index - 1)?;
                 let _ = tokens.next_token();
             }
             _ => return Err(format!("unrecognized demo-persist option {token}")),
