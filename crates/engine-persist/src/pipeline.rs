@@ -1905,7 +1905,9 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                         (TransactionId, Hash, Vec<ClassifiedSpan>),
                     > = BTreeMap::new();
                     for content in &record.content_refs {
-                        let bytes = self.medium.read_object(content)?;
+                        // (nov29audit PERSIST-17) The walk-core
+                        // lock-free read: chain-published content.
+                        let bytes = self.medium.read_object_unlocked(content)?;
                         let batch =
                             ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
                         for entry in batch.entries {
@@ -2485,7 +2487,9 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// retention clone.
     fn confirm(&mut self, attempt: &PendingAttempt) -> Result<CommitOutcome, PipelineError> {
         self.walk_chain()?;
-        let bytes = self.medium.read_object(&attempt.batch_hash)?;
+        // (nov29audit PERSIST-17) The walk-core lock-free read: the
+        // just-published batch, chain-included by the walk above.
+        let bytes = self.medium.read_object_unlocked(&attempt.batch_hash)?;
         let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
         if batch.entries.len() != attempt.keys.len() {
             return Err(PipelineError::ConfirmationInvalid {
@@ -2826,7 +2830,10 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// hash-verified, and the existing semantic validation runs over
     /// them exactly as before.
     fn read_verified(&mut self, hash: &Hash) -> Result<Vec<u8>, PipelineError> {
-        Ok(self.medium.read_object(hash)?)
+        // (nov29audit PERSIST-17) The walk-core lock-free read: the
+        // batches and checkpoint metadata this walk consumes are
+        // chain-published objects.
+        Ok(self.medium.read_object_unlocked(hash)?)
     }
 
     /// (P3-L6) THE SETTLED-COVERAGE SHED: records the drained

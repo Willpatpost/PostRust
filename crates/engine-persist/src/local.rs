@@ -313,6 +313,14 @@ impl CanonicalMedium for LocalFileMedium {
         bytes
     }
 
+    /// (nov29audit PERSIST-17) The walk-core form: the same
+    /// hash-verified load with NO coordination lock (the safety
+    /// contract on the trait method — chain-rooted walk reads under
+    /// the single-writer discipline).
+    fn read_object_unlocked(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+        self.load_object(hash)
+    }
+
     fn validate(&mut self) -> Result<ChainSummary, MediumError> {
         self.lock()?;
         // Capture-then-unlock (the reviewed open() discipline): no
@@ -390,8 +398,34 @@ impl CanonicalMedium for LocalFileMedium {
         directive: &crate::reclaim::ReclaimDirective,
     ) -> Result<bool, MediumError> {
         // The Mandatory-only probe: the same authentication and
-        // partition (lock-free — the advisory read), the mandatory
-        // identities across their authenticated storage forms.
+        // partition, the mandatory identities across their
+        // authenticated storage forms.
+        //
+        // (nov29audit PERSIST-13) THE ADVISORY EXCEPTION, named
+        // honestly: this probe calls the `_locked` reclamation
+        // internals (`authenticate_audit_locked`,
+        // `survivor_set_locked`) WITHOUT holding HEAD.lock — the
+        // naming contract ("the caller holds the lock") is
+        // deliberately NOT upheld here, and this is why that is
+        // safe: the helpers are READ-ONLY over the store's
+        // immutable published state (their own module doc's point —
+        // they use the internal lock-free load primitives exactly so
+        // the trusted boundary never nests a public lock/unlock
+        // pair), so an unlocked call cannot observe torn state; the
+        // authoritative destructive boundary (`reclaim`) takes the
+        // exclusive lock and is the only writer of retirement
+        // state; and the probe's own semantics are ADVISORY and
+        // monotone under a concurrent authorized reclaim — every
+        // read is of insert-once, complete-before-publication bytes
+        // (the audit's four facts), and a mandatory identity the
+        // concurrent reclaim has not yet deleted still hash-verifies
+        // (pending), while one it has deleted is absent (not
+        // pending) — either answer is truthful for the moment it
+        // was taken, and the caller that needs the authoritative
+        // answer takes the coordinated `reclaim` path. Renaming the
+        // helpers would wrong their other caller (the authorized
+        // path, which DOES hold the lock); the doc is the audit's
+        // prescribed arm.
         let (ledger, _metadata, head) = self.authenticate_audit_locked(&directive.audit_record)?;
         if ledger.units != directive.units {
             return Err(MediumError::Chain {

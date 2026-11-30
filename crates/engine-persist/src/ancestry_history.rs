@@ -239,7 +239,7 @@ pub fn walk_authenticated_history_bounded(
             rule: "history/mk-metadata-binding",
         });
     }
-    let meta_bytes = medium.read_object(&mk_record.content_refs[0])?;
+    let meta_bytes = medium.read_object_unlocked(&mk_record.content_refs[0])?;
     let metadata =
         crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).map_err(MediumError::Format)?;
     crate::ancestry_witness::validate_index_shape(&metadata.index).map_err(MediumError::Format)?;
@@ -369,7 +369,7 @@ pub fn walk_authenticated_history_bounded(
                         rule: "history/member-not-in-witness",
                     });
                 };
-                let bytes = medium.read_object(&object)?;
+                let bytes = medium.read_object_unlocked(&object)?;
                 let shard = crate::ancestry_witness::AncestryWitnessShard::decode(&bytes)
                     .map_err(MediumError::Format)?;
                 shard_entries = shard.entries.into_iter();
@@ -442,7 +442,7 @@ pub fn walk_authenticated_history_bounded(
             let record = medium.read_record(&cursor)?;
             let first_domain = match record.content_refs.first() {
                 Some(object) => {
-                    let bytes = medium.read_object(object)?;
+                    let bytes = medium.read_object_unlocked(object)?;
                     crate::checkpoint::peek_object_domain(&bytes)
                         .map_err(MediumError::Format)?
                         .to_owned()
@@ -470,7 +470,7 @@ pub fn walk_authenticated_history_bounded(
                         rule: "history/boundary-metadata-binding",
                     });
                 }
-                let meta_bytes = medium.read_object(&record.content_refs[0])?;
+                let meta_bytes = medium.read_object_unlocked(&record.content_refs[0])?;
                 let boundary_metadata = crate::checkpoint::CheckpointMetadata::decode(&meta_bytes)
                     .map_err(MediumError::Format)?;
                 // (F2-B) THE LOCAL CHECKPOINT BINDING: the prior MK
@@ -944,7 +944,9 @@ mod a2_tests {
         // every anchor between. Read from the authenticated
         // metadata.
         let mk_record = medium.read_record(&campaign.mk).unwrap();
-        let meta_bytes = medium.read_object(&mk_record.content_refs[0]).unwrap();
+        let meta_bytes = medium
+            .read_object_unlocked(&mk_record.content_refs[0])
+            .unwrap();
         let metadata = crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).unwrap();
         let self_target = metadata.self_skip().unwrap().nearest_retained_ancestor;
         // The walk visits EVERY member below the SK — none omitted
@@ -1283,7 +1285,9 @@ mod a2_tests {
         // member — its absence is corruption, never a legitimate
         // gap).
         let mk_record = medium.read_record(&campaign.mk).unwrap();
-        let meta_bytes = medium.read_object(&mk_record.content_refs[0]).unwrap();
+        let meta_bytes = medium
+            .read_object_unlocked(&mk_record.content_refs[0])
+            .unwrap();
         let metadata = crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).unwrap();
         let self_target = metadata.self_skip().unwrap().nearest_retained_ancestor;
         std::fs::remove_file(medium.object_path_pub(&self_target)).unwrap();
@@ -1767,7 +1771,9 @@ mod a2f_tests {
         // The exact canonical order: the SK first, then the forty
         // members in the index's descending-epoch order.
         let mk_record = medium.read_record(&campaign.mk).unwrap();
-        let meta_bytes = medium.read_object(&mk_record.content_refs[0]).unwrap();
+        let meta_bytes = medium
+            .read_object_unlocked(&mk_record.content_refs[0])
+            .unwrap();
         let index = crate::checkpoint::CheckpointMetadata::decode(&meta_bytes)
             .unwrap()
             .index;

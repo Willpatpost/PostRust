@@ -537,7 +537,13 @@ pub fn copy_legacy_chain(
             .content_refs
             .iter()
             .map(|hash| {
-                let bytes = legacy.read_object(hash).map_err(MigrationError::Medium)?;
+                // (nov29audit PERSIST-17) The walk-core lock-free
+                // read: the chain's published content objects (the
+                // migration's traversal is chain-rooted from the
+                // validated source head).
+                let bytes = legacy
+                    .read_object_unlocked(hash)
+                    .map_err(MigrationError::Medium)?;
                 StoredObject::new(bytes).map_err(MigrationError::Medium)
             })
             .collect::<Result<Vec<_>, _>>()?;

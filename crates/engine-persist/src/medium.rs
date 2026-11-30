@@ -648,6 +648,32 @@ pub trait CanonicalMedium {
     /// Reads and hash-verifies a content object by identity.
     fn read_object(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError>;
 
+    /// (nov29audit PERSIST-17) The walk-core object read: the SAME
+    /// hash-verified bytes as [`CanonicalMedium::read_object`],
+    /// WITHOUT acquiring the store's coordination lock — the
+    /// per-object lock/unlock pair (two syscalls per object read on
+    /// every cold walk) is the cost the audit found. SAFE under the
+    /// single-writer discipline, four facts: objects are insert-once
+    /// and complete BEFORE the publication that references them (a
+    /// chain-rooted walk only reaches fully-written bytes); a
+    /// referenced object's bytes are never rewritten (a mismatch is
+    /// fail-closed or quarantine-then-rewrite-when-unreferenced, so
+    /// a walked object is stable); the HEAD pointer publishes
+    /// atomically (a walk's starting point is never torn); and
+    /// within a process the `&mut self` borrows serialize walks
+    /// against appends anyway. NOT for arbitrary caller-supplied
+    /// identities outside a chain-rooted walk (a concurrent
+    /// first-time publication of that exact identity is the
+    /// lock-holder's window — `read_object` remains the coordinated
+    /// form for those). The default delegates to `read_object`
+    /// (providers whose reads carry no per-object coordination keep
+    /// exactly their established behavior); a provider whose reads
+    /// take a per-object lock overrides this with its lock-free
+    /// form.
+    fn read_object_unlocked(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+        self.read_object(hash)
+    }
+
     /// Classifies a content object under COMPLETE hash verification:
     /// the full object bytes are read and hash-checked against the
     /// requested identity exactly as [`CanonicalMedium::read_object`]
