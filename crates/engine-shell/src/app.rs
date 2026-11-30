@@ -905,4 +905,32 @@ mod tests {
         assert_eq!(summary.frames, 0, "the loop must not enter");
         assert_eq!(summary.frame_stats.count, 0, "no frame was recorded");
     }
+
+    /// SHELL-07 (nov29audit): `ShellConfig::target_fps = 0` must
+    /// refuse construction typed — the library seam's silent
+    /// `.max(1)` clamp paced a zero target at 1 FPS, the exact shape
+    /// the CLI already refuses at parse (F-09: "`--fps 0` … used to
+    /// silently clamp to 1 FPS"). Every in-tree caller passes a
+    /// literal 60 or `fps.max(1)`; a future caller's 0 must fail
+    /// loudly here, not pace one frame per second. The refusal
+    /// happens BEFORE any SDL initialization, so this witness is
+    /// SDL-free (the lib battery's one-SDL-test-per-process
+    /// discipline holds).
+    #[test]
+    fn target_fps_zero_is_refused_instead_of_silently_pacing_one_fps() {
+        let refusal = match ShellApp::new(ShellConfig {
+            title: "shell07-fps-zero".to_string(),
+            width: 640,
+            height: 480,
+            target_fps: 0,
+            driver: DriverPreference::Dummy,
+        }) {
+            Ok(_) => panic!("target_fps = 0 must refuse construction (it would pace 1 FPS)"),
+            Err(message) => message,
+        };
+        assert!(
+            refusal.contains("target_fps") && refusal.contains("1 FPS"),
+            "the refusal must name the field and the silent clamp it prevents: {refusal}"
+        );
+    }
 }

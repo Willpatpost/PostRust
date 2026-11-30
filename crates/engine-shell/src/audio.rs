@@ -170,6 +170,31 @@ impl Cue {
     }
 }
 
+#[cfg(test)]
+mod cue_order_pin {
+    use super::CUES;
+
+    /// SHELL-09 (nov29audit): the CUES table's order and
+    /// `Cue::index` are hand-synced — the mixer addresses stream i
+    /// by cue index, so a cue whose `index` disagrees with its
+    /// table position routes to another cue's stream (a silent
+    /// sound-swap no battery would catch). This pin makes the sync
+    /// explicit: reordering CUES or editing `index` without the
+    /// other fails here.
+    #[test]
+    fn cue_index_pins_the_cues_table_order() {
+        for i in 0..CUES.len() {
+            assert_eq!(
+                CUES[i].index(),
+                i,
+                "{:?} sits at CUES[{i}] but answers index() = {}",
+                CUES[i],
+                CUES[i].index()
+            );
+        }
+    }
+}
+
 /// The observable audio state — the run summary prints this so an
 /// unavailable device is VISIBLE, not silent-by-accident.
 #[derive(Debug, Clone, PartialEq)]

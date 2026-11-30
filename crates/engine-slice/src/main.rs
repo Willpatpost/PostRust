@@ -2469,4 +2469,36 @@ mod tests {
             Ok(Command::FingerprintSelftest)
         ));
     }
+
+    /// SHELL-27 (nov29audit): `--window` accepts `--frames <n>` so a
+    /// real-driver run can bound itself (the interactive demo's own
+    /// auto-quit), while the `--dummy` smoke keeps its fixed
+    /// 180-frame bound and REFUSES an explicit count — two bounds on
+    /// one run is a contradiction to name, not an override to pick
+    /// silently.
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn window_accepts_a_frame_bound_for_real_driver_runs() {
+        assert!(matches!(
+            parse(&["--window", "--frames", "500"]),
+            Ok(Command::Window { dummy: false, .. })
+        ));
+    }
+
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn window_dummy_refuses_an_explicit_frame_bound() {
+        let message = refusal(&["--window", "--dummy", "--frames", "50"]);
+        assert!(
+            message.contains("--frames requires a real-driver run"),
+            "the dummy smoke must name the contradiction: {message}"
+        );
+        // The refusal is order-independent: the bound is rejected
+        // wherever it appears relative to --dummy.
+        let message = refusal(&["--window", "--frames", "50", "--dummy"]);
+        assert!(
+            message.contains("--frames requires a real-driver run"),
+            "the dummy smoke must name the contradiction: {message}"
+        );
+    }
 }
