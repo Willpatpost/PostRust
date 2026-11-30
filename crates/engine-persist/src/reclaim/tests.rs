@@ -1564,3 +1564,223 @@ fn closure_entries_are_all_collected() {
         );
     }
 }
+// APPEND TO: crates/engine-persist/src/reclaim/tests.rs (at end of file)
+// (PERSIST-04, nov29audit order 6) the survivor walk's read-cost witness
+
+/// The survivor-walk read-cost witness's counting medium — a
+/// test-only wrapper over the REAL local provider that counts
+/// revision-record reads and content-object reads (the finding's
+/// cost unit: the walk's three passes each re-read every content
+/// object at the audit's base). The K-vs-R wrapper precedent (the
+/// na5 lane's residency battery): no production seam exists or is
+/// added — the counter lives and dies with this battery.
+struct SurvivorCountingMedium {
+    inner: crate::local::LocalFileMedium,
+    record_reads: u64,
+    object_reads: u64,
+}
+
+impl SurvivorCountingMedium {
+    fn over(inner: crate::local::LocalFileMedium) -> Self {
+        SurvivorCountingMedium {
+            inner,
+            record_reads: 0,
+            object_reads: 0,
+        }
+    }
+}
+
+impl CanonicalMedium for SurvivorCountingMedium {
+    fn head(&mut self) -> Result<Option<Hash>, MediumError> {
+        self.inner.head()
+    }
+
+    fn append_admitted(
+        &mut self,
+        admitted: crate::medium::AdmittedAppend,
+        expected_parent: Option<Hash>,
+    ) -> Result<AppendOutcome, MediumError> {
+        self.inner.append_admitted(admitted, expected_parent)
+    }
+
+    fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+        self.record_reads += 1;
+        self.inner.read_record(id)
+    }
+
+    fn read_object(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+        self.object_reads += 1;
+        self.inner.read_object(hash)
+    }
+
+    fn validate(&mut self) -> Result<crate::medium::ChainSummary, MediumError> {
+        self.inner.validate()
+    }
+
+    fn reconcile_unknown(
+        &mut self,
+        candidate: &Hash,
+    ) -> Result<crate::medium::Reconciliation, MediumError> {
+        self.inner.reconcile_unknown(candidate)
+    }
+
+    fn durability_tier(&self) -> crate::medium::SyncTier {
+        self.inner.durability_tier()
+    }
+
+    fn reclaim(&mut self, directive: &ReclaimDirective) -> Result<ReclaimOutcome, MediumError> {
+        self.inner.reclaim(directive)
+    }
+
+    fn reclaim_pending(&mut self, directive: &ReclaimDirective) -> Result<bool, MediumError> {
+        self.inner.reclaim_pending(directive)
+    }
+
+    fn begin_reclamation(
+        &mut self,
+        audit: &Hash,
+        mk: &Hash,
+        tick: u64,
+    ) -> Result<BeginPublicationOutcome, MediumError> {
+        self.inner.begin_reclamation(audit, mk, tick)
+    }
+
+    fn verify_begin_authority(
+        &mut self,
+        audit: &Hash,
+        mk: &Hash,
+    ) -> Result<BeginAuthority, MediumError> {
+        self.inner.verify_begin_authority(audit, mk)
+    }
+
+    fn begin_reclamation_v2(
+        &mut self,
+        mk: &Hash,
+        tick: u64,
+    ) -> Result<BeginPublicationOutcome, MediumError> {
+        self.inner.begin_reclamation_v2(mk, tick)
+    }
+
+    fn verify_begin_authority_v2(&mut self, mk: &Hash) -> Result<BeginAuthority, MediumError> {
+        self.inner.verify_begin_authority_v2(mk)
+    }
+
+    fn observe_range_terminal_under_coordination(
+        &mut self,
+        expected: &crate::range_completion::RangeCompletionContext,
+        limits: &crate::range_installation::RangeInstallationLimits,
+    ) -> Result<crate::range_installation::CoordinatedObservation, MediumError> {
+        self.inner
+            .observe_range_terminal_under_coordination(expected, limits)
+    }
+}
+
+/// (PERSIST-04, nov29audit order 6) THE SURVIVOR-WALK READ-COST
+/// WITNESS — the maintenance walk's per-record read multiplier
+/// observable: a chain of K records referencing N content objects
+/// each walks with EXACTLY K×N content-object reads — ONE
+/// hash-verified read per object per RECORD (the read-once buffer
+/// the fix lands: the confirmed-ledger expansion, the survivor
+/// loop, and the skip-table probe share one loaded object), never
+/// the base's 2N+1 per non-excluded record (the audit's triple-read
+/// shape: the first reference 3×, every other 2× — 38 reads on this
+/// corpus). The corpus: the founding plus five regular records —
+/// one EXCLUDED (its ledger-expansion pass still reads its objects
+/// once each; the exclusion skips only the survivor loop and the
+/// skip probe) — each referencing three plain-domain content
+/// objects, the THIRD SHARED by every record (the per-record scope
+/// pin: the shared object is read once per referencing record,
+/// never once per walk). Authored RED at the pre-fix base (the
+/// 38-read shape) — the read-once buffer turns it green without
+/// moving a single survivor (the set-equality arm is true at the
+/// base too: the witness is red on the COST, never the answers).
+/// The record-read arm pins the walk's own shape (one current read
+/// per record plus one parent probe per non-founding hop —
+/// unchanged by the fix).
+#[test]
+fn the_survivor_walk_reads_each_content_object_once_per_record() {
+    let root = std::env::temp_dir().join(format!(
+        "p3l7-persist04-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    // The corpus objects: the legacy /1 save domain — no ledger
+    // directory, no snapshot manifest, no checkpoint metadata (the
+    // three passes reduce to their pure read shapes).
+    let object = |seed: u8, width: usize| {
+        StoredObject::new({
+            let mut enc = Encoder::new();
+            enc.write_str("sektor7/save/1");
+            enc.write_bytes(&vec![seed; width]);
+            enc.into_bytes()
+        })
+        .unwrap()
+    };
+    let shared = object(200, 48);
+    let mut medium = crate::local::LocalFileMedium::open(&root).unwrap();
+    let mut excluded_id = Hash::ZERO;
+    let mut expected: std::collections::BTreeSet<Hash> = std::collections::BTreeSet::new();
+    expected.insert(shared.hash());
+    let mut parent: Option<Hash> = None;
+    for step in 0..6u8 {
+        let own_a = object(step * 2, 32 + step as usize);
+        let own_b = object(step * 2 + 1, 33 + step as usize);
+        let a_id = own_a.hash();
+        let b_id = own_b.hash();
+        let refs = vec![a_id, b_id, shared.hash()];
+        let record = match parent {
+            None => crate::record::RevisionRecord::founding(
+                crate::record::AuthorityMode::Standalone,
+                "p3l7",
+                0,
+            )
+            .with_content_refs(refs),
+            Some(head) => {
+                let epoch = medium.read_record(&head).unwrap().epoch;
+                crate::record::RevisionRecord::regular(head, epoch, step as u64)
+                    .with_content_refs(refs)
+            }
+        };
+        medium
+            .append(&record, &[own_a, own_b, shared.clone()], parent)
+            .unwrap();
+        let id = record.id();
+        // Step 3 is the retiring record (the exclusion); every other
+        // record and its own two objects survive.
+        if step == 3 {
+            excluded_id = id;
+        } else {
+            expected.insert(id);
+            expected.insert(a_id);
+            expected.insert(b_id);
+        }
+        parent = Some(id);
+    }
+    let exclusion: std::collections::BTreeSet<Hash> = [excluded_id].into_iter().collect();
+    drop(medium);
+    let mut counting =
+        SurvivorCountingMedium::over(crate::local::LocalFileMedium::open(&root).unwrap());
+    let survivors = survivor_objects(&mut counting, &exclusion).unwrap();
+    // The oracle arm (true at the base too — the witness is red on
+    // the cost, never the answers): the exact survivor set — every
+    // kept record, every kept record's own objects, and the shared
+    // object — never the excluded record or its own objects.
+    assert_eq!(survivors, expected, "the survivor set is unmoved");
+    // The cost arm (RED at the base's 38 = 5×(2×3+1) + 3): exactly
+    // one read per (record, referenced object) — 6 records × 3.
+    assert_eq!(
+        counting.object_reads, 18,
+        "one hash-verified read per content object per record (the three passes share the buffer)"
+    );
+    // The walk-shape arm (unchanged by the fix): one current-record
+    // read per record plus one parent probe per non-founding hop.
+    assert_eq!(
+        counting.record_reads, 11,
+        "the walk's record reads are unmoved"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
