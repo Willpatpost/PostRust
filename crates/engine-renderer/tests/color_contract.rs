@@ -21,6 +21,13 @@
 //!   pre-fix answer (`vulkan_format` returns UNORM for both semantics —
 //!   today's behavior) so it is red at this commit and turns green when
 //!   the fix applies the per-texture semantics decode.
+//! - `a_malformed_base_refuses_typed_rather_than_panicking`
+//!   (nov29audit RENDER-02's chain half) is red at the pre-nov29audit
+//!   tree — the generator's assert_eq PANICKED on a base whose bytes
+//!   match their own 2-B/texel extent but not the RGBA8 plan a
+//!   chain-bearing role carries — and holds the fix's contract: the
+//!   malformed base refuses TYPED, never an assert-panic on the
+//!   public attach path.
 //! - The remaining tests are the contract's REFERENCE pins (the sRGB
 //!   transfer math, the display-transfer accounting, the swatch table
 //!   on both presentation paths, the surface ladder, the sampler-policy
@@ -364,7 +371,8 @@ fn srgb_checkers_downsample_in_linear_light() {
         width: 2,
         height: 2,
     };
-    let srgb_chain = generate_mip_chain(ColorSemantics::Srgb, extent, &base);
+    let srgb_chain = generate_mip_chain(ColorSemantics::Srgb, extent, &base)
+        .expect("the 2×2 checker is tightly packed RGBA8");
     assert_eq!(srgb_chain.len(), 2, "2×2 carries one derived level");
     let level1 = &srgb_chain[1];
     assert_eq!((level1.extent.width, level1.extent.height), (1, 1));
@@ -374,7 +382,8 @@ fn srgb_checkers_downsample_in_linear_light() {
         "LINEAR-light average 0.5 re-encoded is byte 188 (not 128)"
     );
     // The same checker as LINEAR data boxes directly.
-    let linear_chain = generate_mip_chain(ColorSemantics::LinearData, extent, &base);
+    let linear_chain = generate_mip_chain(ColorSemantics::LinearData, extent, &base)
+        .expect("the same checker, tightly packed");
     assert_eq!(
         &linear_chain[1].texels,
         &[128, 128, 128, 255],
@@ -382,7 +391,8 @@ fn srgb_checkers_downsample_in_linear_light() {
     );
     // A uniform field is a quantization fixed point through the chain.
     let uniform: Vec<u8> = [[128u8, 128, 128, 255]; 4].concat();
-    let chain = generate_mip_chain(ColorSemantics::Srgb, extent, &uniform);
+    let chain = generate_mip_chain(ColorSemantics::Srgb, extent, &uniform)
+        .expect("the uniform field is tightly packed");
     assert_eq!(&chain[1].texels, &[128, 128, 128, 255]);
     // The real procedural texture chains with its base preserved
     // verbatim (D-G5-1's byte stability, through the generator).
@@ -394,7 +404,8 @@ fn srgb_checkers_downsample_in_linear_light() {
             height: 256,
         },
         &procedural,
-    );
+    )
+    .expect("the procedural base is tightly packed RGBA8");
     assert_eq!(chain.len(), 9);
     assert_eq!(chain[0].texels, procedural, "the base level rides verbatim");
     assert_eq!(
@@ -420,7 +431,8 @@ fn mip_chains_cost_the_documented_third_of_base_storage() {
             height: 256,
         },
         &base,
-    );
+    )
+    .expect("the residency fixture's base is tightly packed RGBA8");
     assert_eq!(mip_chain_storage_bytes(&chain), 349_524);
     let ratio = mip_chain_overhead_ratio(&chain);
     assert!(
@@ -445,6 +457,41 @@ fn mip_chains_cost_the_documented_third_of_base_storage() {
             (2, 2),
             (1, 1)
         ]
+    );
+}
+
+/// RENDER-02 (nov29audit, the chain half): a malformed base
+/// refuses TYPED — no assert-panic on the public attach path (the
+/// crate's contract: refusals happen device-free, whole, before
+/// anything is built). The malformed shape is the admission gap's
+/// own: a 128×128 base authored 2 B/texel (32,768 bytes — bytes
+/// that match their OWN extent but not the RGBA8 plan a
+/// chain-bearing role carries). Red at the pre-fix tree: the call
+/// PANICKED on the generator's assert_eq — the panic
+/// `Renderer::attach_program` reached on a WorldMaterial role —
+/// so the witness runs the pure function directly under
+/// `catch_unwind` and holds the no-panic property permanently.
+#[test]
+fn a_malformed_base_refuses_typed_rather_than_panicking() {
+    use engine_renderer::textures::generate_mip_chain;
+    let base = vec![7_u8; 128 * 128 * 2];
+    let extent = vk::Extent2D {
+        width: 128,
+        height: 128,
+    };
+    let outcome =
+        std::panic::catch_unwind(|| generate_mip_chain(ColorSemantics::Srgb, extent, &base));
+    let refusal = outcome.expect(
+        "the malformed base must refuse typed, not panic — no \
+         assert-panic on a public path (RENDER-02)",
+    );
+    let error = refusal.expect_err("the 2-B/texel base refuses typed");
+    let engine_renderer::RendererError::Vulkan(text) = &error else {
+        panic!("the refusal is a Vulkan error: {error:?}");
+    };
+    assert!(
+        text.contains("is 32768 bytes") && text.contains("tightly packs 65536"),
+        "the refusal names both sides of the disagreement: {text}"
     );
 }
 

@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use engine_core::{Decoder, Encoder, SaveError};
+use engine_core::{Decoder, Encoder, REGION_COUNT, SaveError};
 
 use crate::journal::{
     CommittedTransaction, JournalError, RecordedCancellation, T1Journal, TailState, TransactionId,
@@ -501,6 +501,23 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
     let mut retired_canceled: Vec<TransactionId> = Vec::new();
     let mut retired_subsumed: Vec<TransactionId> = Vec::new();
     for transaction in journal.transactions() {
+        // (nov29audit PERSIST-01) THE use-site bound: the
+        // classification below indexes the authenticated boundary
+        // with the envelope identity's region — a raw u32 from the
+        // journal decode. The envelope's own `validate` gate already
+        // rejects out-of-layout regions at the decode surface (the
+        // class-once fix); this bound mirrors the same typed refusal
+        // AT the index, so the classification fails closed exactly
+        // like its neighbors (`CorruptCommitted`,
+        // `ConfirmedProvenanceMismatch`) even if a future path hands
+        // it an envelope the decode surface never saw.
+        for envelope in &transaction.envelopes {
+            if envelope.id.region as usize >= REGION_COUNT {
+                return Err(SessionRotationError::Journal(JournalError::Format(
+                    SaveError::Integrity("envelope/region-bound"),
+                )));
+            }
+        }
         let canceled = journal.is_canceled(transaction.id);
         let settled = transaction.envelopes.iter().all(|envelope| {
             pipeline.is_confirmed(envelope.id)

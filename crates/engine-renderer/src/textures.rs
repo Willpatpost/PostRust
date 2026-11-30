@@ -365,18 +365,27 @@ pub struct MipLevel {
 /// channel, taps in raster order — identical bytes on every platform.
 /// Level extents follow Vulkan's floor rule, so every box's 2×2 taps
 /// always sit inside the previous level (an odd tail texel is dropped,
-/// never replicated — power-of-two shapes are exact). Panics on a
-/// malformed base (a length that does not match the extent).
+/// never replicated — power-of-two shapes are exact). Refuses a
+/// malformed base TYPED — a length that does not match the extent
+/// (RENDER-02: no assert-panic on the public attach path; this is
+/// the defense-in-depth half behind the admission cross-check, which
+/// refuses a mismatched texel size device-free before anything is
+/// built).
 pub fn generate_mip_chain(
     semantics: ColorSemantics,
     extent: vk::Extent2D,
     base_texels: &[u8],
-) -> Vec<MipLevel> {
-    assert_eq!(
-        base_texels.len(),
-        (extent.width as usize) * (extent.height as usize) * 4,
-        "the base level must be tightly packed RGBA8 for {extent:?}"
-    );
+) -> Result<Vec<MipLevel>, RendererError> {
+    let tightly_packed = (extent.width as usize) * (extent.height as usize) * 4;
+    if base_texels.len() != tightly_packed {
+        return Err(RendererError::Vulkan(format!(
+            "a mip chain's base level is {} bytes but its extent {extent:?} \
+             tightly packs {} (RGBA8, 4 B/texel) — the base and the extent \
+             disagree on the texel size (author 4-byte RGBA8 texels)",
+            base_texels.len(),
+            tightly_packed
+        )));
+    }
     let mut chain = vec![MipLevel {
         extent,
         texels: base_texels.to_vec(),
@@ -421,7 +430,7 @@ pub fn generate_mip_chain(
             texels,
         });
     }
-    chain
+    Ok(chain)
 }
 
 /// The chain's exact device-local storage: the sum of every level's

@@ -344,6 +344,9 @@ impl CornerResources {
             for (index, (asset, plan)) in program.textures.iter().zip(&upload_plans).enumerate() {
                 if plan.mip_levels > 1 {
                     // The chain form rides its own submit (pool-free).
+                    // RENDER-02: the generator refuses a malformed
+                    // base typed — no assert-panic on this public
+                    // attach path.
                     let chain = super::textures::generate_mip_chain(
                         plan.semantics,
                         vk::Extent2D {
@@ -351,7 +354,7 @@ impl CornerResources {
                             height: asset.extent.height,
                         },
                         &asset.bytes,
-                    );
+                    )?;
                     staged[index] = Some(Texture::upload_mip_chain(ctx, plan.format, &chain)?);
                     continue;
                 }
@@ -629,11 +632,14 @@ impl CornerResources {
                     height: asset.extent.height,
                 };
                 let texture = if plan.mip_levels > 1 {
+                    // RENDER-02: the generator refuses a malformed
+                    // base typed — no assert-panic on this public
+                    // attach path.
                     let chain = super::textures::generate_mip_chain(
                         plan.semantics,
                         extent_2d,
                         &asset.bytes,
-                    );
+                    )?;
                     Texture::upload_mip_chain(ctx, plan.format, &chain)?
                 } else {
                     match &mut staging_batch {

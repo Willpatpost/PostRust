@@ -16,7 +16,11 @@
 //! - the SNAPSHOT path's contracts: renderer-owned immutable
 //!   populations submit with ZERO per-frame population work (no
 //!   validation, no digest, no repack — the work counters prove the
-//!   operation-count bound); mutations through the bounded update
+//!   operation-count bound); retention itself runs the borrowed
+//!   path's own pose-index admission predicate before anything
+//!   mints (nov29audit RENDER-01 — a population whose npc pose
+//!   index falls outside the supplied pose blocks refuses at
+//!   retain, with the borrowed path's typed refusal text); mutations through the bounded update
 //!   API validate the changed elements and the affected pose
 //!   references IMMEDIATELY (a pose removal refuses until every
 //!   moved reference is re-declared in the same batch), mint a
@@ -751,6 +755,49 @@ fn stable_snapshots_do_no_per_frame_population_work() {
     assert_eq!(snapshot.instance_bytes().len(), 24 * INSTANCE_STRIDE);
     assert_eq!(snapshot.pose_bytes().len(), 3 * 704);
     assert_eq!(snapshot.revision(), 1, "no mutation minted nothing new");
+}
+
+/// RENDER-01 (nov29audit): retention runs the pose-index admission
+/// predicate — the SAME shared scan the borrowed path's
+/// pre-admission carries (one implementation). A population whose
+/// npc pose index falls outside the supplied pose blocks refuses
+/// at retain, BEFORE anything mints, with the borrowed path's own
+/// typed refusal text. Red at the pre-fix tree: retain checked only
+/// the count capacities, this population retained, and — the
+/// snapshot frame validating NOTHING per frame (R7's own design) —
+/// the skinned shader indexed `poses[base + joint]` with
+/// `base = pose_index · 11`, reading past the slot's pose region
+/// every submitted frame (garbage skinning, no error anywhere).
+#[test]
+fn retain_refuses_a_pose_index_outside_the_pose_blocks() {
+    let npc = vec![instance(0.0, 1000, 9)];
+    let poses = [rest_pose_block(), walker_block(0.3)];
+    let population = proxy_population(&npc, &[], &[], &poses, 0, 0);
+    let mut rig = Rig::new(64, 8);
+    let error = rig
+        .store
+        .retain(&population, 64, 8)
+        .expect_err("an out-of-range npc pose index refuses at retain");
+    let engine_renderer::RendererError::Vulkan(text) = &error else {
+        panic!("the refusal is a Vulkan error: {error:?}");
+    };
+    assert_eq!(
+        text,
+        "a npc pose index falls outside the supplied pose blocks \
+          (2 blocks, highest index 9)",
+        "the SAME typed refusal the borrowed path carries"
+    );
+    // The whole-batch discipline (CA-10's shape): the refused
+    // retain established NOTHING — the next valid population mints
+    // the FIRST content revision, not the second.
+    let in_range = [instance(0.0, 1000, 1)];
+    let valid = proxy_population(&in_range, &[], &[], &poses, 0, 0);
+    let handle = rig
+        .store
+        .retain(&valid, 64, 8)
+        .expect("the in-range population retains");
+    let snapshot = rig.store.resolve(handle).unwrap();
+    assert_eq!(snapshot.revision(), 1, "the refusal minted no revision");
 }
 
 /// R7 — the sparse edit: ONE replaced instance repacks exactly its

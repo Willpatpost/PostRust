@@ -405,6 +405,18 @@ fn encounter_camera_weapons_cover_and_resize_reach_pixels() {
     assert_eq!((resized.width, resized.height), (800, 600));
     assert!(renderer.stats().swapchain_recreations > 0);
     assert!(count(&resized, near, cyan) > 10);
+    // §3.1: the RESIDENT static range survived the swapchain
+    // recreation (and every pipeline replacement this
+    // `replace_pipelines` renderer performs) WITHOUT re-uploading —
+    // the frame builder's upload counter reads exactly ONE attach
+    // for the renderer's whole lifetime, the statics' 13,104 bytes
+    // paid once at the first draw.
+    assert_eq!(
+        frame.statics_upload_count(),
+        1,
+        "the resident statics uploaded ONCE — never re-uploaded across \
+         the swapchain recreation"
+    );
     // GO §5 — the views at different yaw/pitch orientations: a yawed
     // and pitched third-person view must keep the attached weapon
     // visible and the legacy box absent (the attachment follows the
@@ -446,4 +458,132 @@ fn encounter_camera_weapons_cover_and_resize_reach_pixels() {
          pixels) — the live-path zeros are proven absence"
     );
     assert_eq!(renderer.stats().validation_errors, 0);
+    // §3.1's A/B phase rides THIS test (SDL's one-initializing-test-
+    // per-binary rule — the render_orientation precedent; the
+    // sdl3 wrapper's thread-local main-thread declaration makes a
+    // second SDL-initializing test in the same binary race-fail on
+    // the multi-threaded CI harness, run 46376751265).
+    resident_statics_ab_compare(&mut app);
+    assert_eq!(renderer.stats().validation_errors, 0);
+}
+
+/// §3.1's PIXEL-IDENTITY DEVICE GATE: the resident upload-once route
+/// renders BYTE-EQUAL to the byte-identical batch path — the same
+/// statics, the same camera, the same region pipeline, depth
+/// attachment, and push-constant; the ONLY difference is where the
+/// statics' vertices live (a device-local buffer uploaded once at
+/// attach vs the per-frame mapped world-layer copy the base
+/// performed). The base shape (the E8 lane's before): the whole
+/// static architecture interleaved into the per-frame world batch
+/// through `render_layers`; the §3.1 shape: the statics attached
+/// once through the scene contract's unlit kind, the world batch
+/// dynamic-only. The statics LEAD the resident draw while the
+/// legacy batch interleaved them — the triangle set is identical
+/// (every segment triangle-aligned; opaque, depth-tested with LESS
+/// and write, backface-culled; the only coplanar pairs are up-facing
+/// markings against culled down-facing box bottoms), so the captures
+/// must agree in every byte. The rig's fixed-camera compare (§1 row
+/// 16) is the owner's confirmation of the same bar on real hardware.
+///
+/// Runs as the FINAL PHASE of
+/// `encounter_camera_weapons_cover_and_resize_reach_pixels` (the
+/// caller's window/app — one SDL initialization per process thread,
+/// the binary's one-test rule).
+fn resident_statics_ab_compare(app: &mut ShellApp) {
+    if std::env::var("SDL_VIDEODRIVER").is_err() {
+        panic!(
+            "SDL_VIDEODRIVER is not set — run this gate under the offscreen driver \
+             with a software Vulkan ICD (see the test's doc comment)"
+        );
+    }
+    let render_config = RenderConfig {
+        validation: ValidationPreference::On,
+        replace_pipelines: true,
+        ..Default::default()
+    };
+    // ROUTE A — the §3.1 resident route: the frame attaches its
+    // statics once (upload-once) and submits the dynamic-only world
+    // batch.
+    let mut renderer = Renderer::new(app.window(), render_config).unwrap();
+    renderer.set_overlay_enabled(false);
+    let mut demo = EncounterDemo::new();
+    demo.driver.state_mut().position = [-5.5, 0., 1.5];
+    demo.tick(MoveIntent::default(), false);
+    let mut frame = EncounterFrame::default();
+    frame.prepare_base(&demo, app.window().size_in_pixels());
+    let capture_route = |app: &mut ShellApp,
+                         renderer: &mut Renderer,
+                         frame: &mut EncounterFrame,
+                         demo: &EncounterDemo|
+     -> engine_renderer::CapturedFrame {
+        let size = app.window().size_in_pixels();
+        frame.prepare_base(demo, size);
+        for _ in 0..2 {
+            let _ = app.frame();
+            frame.draw(renderer, None, size).unwrap();
+        }
+        renderer.request_frame_capture().unwrap();
+        frame.draw(renderer, None, size).unwrap();
+        renderer.take_frame_capture().unwrap().unwrap()
+    };
+    let resident = capture_route(app, &mut renderer, &mut frame, &demo);
+    assert_eq!(frame.statics_upload_count(), 1);
+    let size = app.window().size_in_pixels();
+    // ROUTE B — the byte-identical batch path: the legacy interleaved
+    // world batch (the unchanged oracle assembly) submitted through
+    // `render_layers` per frame on a FRESH renderer with NO statics
+    // attached — the base tree's own submission shape.
+    drop(renderer);
+    let mut batch_renderer = Renderer::new(app.window(), render_config).unwrap();
+    batch_renderer.set_overlay_enabled(false);
+    assert!(batch_renderer.region_statics().is_none());
+    let mut oracle = Vec::new();
+    engine_slice::encounter_frame::assemble_world_batch(
+        frame.static_architecture(),
+        &demo,
+        true,
+        &mut oracle,
+    );
+    // The trailing markings — the legacy `prepare` appended them
+    // after the assembly (the CPU differential witness's own
+    // documented recipe: assemble_world_batch PLUS the markings =
+    // "the exact vertex list the base tree submitted per frame").
+    // The first A/B form omitted them (run 46379193174: 7,362
+    // differing bytes = the markings drawn by the resident route
+    // alone); with them the triangle sets match and the captures
+    // must agree in every byte.
+    oracle.extend_from_slice(frame.static_architecture().markings());
+    let view_proj = *frame.world_matrix();
+    for _ in 0..2 {
+        let _ = app.frame();
+        batch_renderer
+            .render_frame(&view_proj, &oracle, None, size)
+            .unwrap();
+    }
+    batch_renderer.request_frame_capture().unwrap();
+    batch_renderer
+        .render_frame(&view_proj, &oracle, None, size)
+        .unwrap();
+    let batch = batch_renderer.take_frame_capture().unwrap().unwrap();
+    assert_eq!(
+        (resident.width, resident.height),
+        (batch.width, batch.height)
+    );
+    assert_eq!(resident.format, batch.format);
+    let differing = resident
+        .bytes
+        .iter()
+        .zip(&batch.bytes)
+        .filter(|(a, b)| a != b)
+        .count();
+    eprintln!(
+        "[resident-statics] A/B byte comparison: {differing} differing bytes of {}",
+        resident.bytes.len()
+    );
+    assert_eq!(
+        differing, 0,
+        "the resident upload-once route renders pixel-identical to the \
+         batch path (the §3.1 bar's device half)"
+    );
+    assert_eq!(batch_renderer.stats().validation_errors, 0);
 }

@@ -32,7 +32,9 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (877/68/91 after the PR-2 witness + the M2 viewport battery), and the three
+#      (894/68/91 after §3.1 + M2-C + the na1 durable-input bounds: g3 +3 + g1 lib +12 + g1 +2;
+#      the A/B device phase merged into the existing framebuffer
+#      test — the ignored count unchanged), and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
@@ -185,7 +187,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=1947
+aggregate_passed=1955
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -257,20 +259,21 @@ for lit in 'expected=626' 'expected_ignored=1' 'expected_results=18'; do
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 626/1/18 present (the measured core+animation battery)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
-# The persist shard's macOS leg: a three-way case (Linux 887 kept /
-# Darwin 886 / Windows 836 kept) — engine-persist's platform delta
+# The persist shard's macOS leg: a three-way case (Linux 890 kept /
+# Darwin 887 / Windows 837 kept) — engine-persist's platform delta
 # now has THREE values, and losing the Windows pin or the macOS pin
-# here fails.
+# here fails. (nov29audit na1, 2026-11-30: all three moved +1 — the
+# PERSIST-01 envelope witness is platform-uniform.)
 blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
-if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=886'; then
-  note "persist Darwin pin 886 present (889 minus the linux-gated trio)"
+if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=887'; then
+  note "persist Darwin pin 887 present (890 minus the linux-gated trio)"
 else
-  failed "persist Darwin pin 886 missing"
+  failed "persist Darwin pin 887 missing"
 fi
-if printf '%s\n' "$blk" | grep -qF '*) expected=836'; then
-  note "persist Windows pin 836 retained in the case statement"
+if printf '%s\n' "$blk" | grep -qF '*) expected=837'; then
+  note "persist Windows pin 837 retained in the case statement"
 else
-  failed "persist Windows pin 836 lost from the case statement"
+  failed "persist Windows pin 837 lost from the case statement"
 fi
 
 # The renderer shard's macOS leg: PLATFORM-UNIFORM — the step must
@@ -372,7 +375,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 877 ] && note "the three heavy-group passed pins sum to the current aggregate (877)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 877"
+[ "$heavy_sum_p" -eq 894 ] && note "the three heavy-group passed pins sum to the current aggregate (894)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 894"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
@@ -422,8 +425,8 @@ for g in g1 g2 g3; do
   dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   dsum=$((dsum + dp))
 done
-if [ "$dsum" -eq 877 ]; then
-  failed "a moved group pin still summed to 877 (the sum control cannot bite)"
+if [ "$dsum" -eq 894 ]; then
+  failed "a moved group pin still summed to 894 (the sum control cannot bite)"
 else
   note "a moved group pin breaks the sum control (doctored sum $dsum)"
 fi
