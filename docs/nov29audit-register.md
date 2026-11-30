@@ -374,3 +374,25 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   (both legs) / persist shard + the selftest aggregate. Board verified
   through `3f76940`: the post-#112 main run 46481716673 all 21 jobs green
   (both flake-watch legs clean, rerun-green held).
+
+- **19:22Z** — **na20 LANDED (PR #113, 20/20, main `34aa379`)**: RENDER-10..19,
+  all ten. Seat-verified: 10-file diff read; teeth ×2 (RENDER-13 latch +
+  RENDER-10 census neutralized → RED, restored); gates 0; MEASURED 394/0/9
+  debug + 394/9 release (lib 307→314, +7 witnesses). D-G8-2 boundary held
+  (adopt_drained per-carve + proof-carrying; the four expects propagate
+  typed). RENDER-14: 3 vestigial allows deleted, 2 keeps documented.
+  Companion: shard+release 387→394, aggregate 1998→2005. Owner-rig rows:
+  RENDER-10/11/12/13/16/18 device legs. Report
+  reports/na20-9e025d3.md.
+- **19:30Z** — **na19 LANDED (PR #114, 20/20, main `74467b2`)**: CORE-08..13,
+  all six. Seat-verified: teeth ×2 (CORE-09 cell_grid sort/dedup → both
+  canonical-order batteries RED; CORE-11 Pose refusal → RED at the old
+  panic); gates 0; MEASURED core 708/2/25 (anim lib 45→48, +3); byte-frozen
+  ripple batteries 22/7+1i/33 green. CORE-09: the shared private cell_grid
+  module (bit-identity at 3 levels). CORE-11: PoseLengthMismatch typed
+  refusals (fail-closed arm taken, resize arm refused as fail-open — priced
+  on the enum). CORE-12: posed_box_bounds → Option (debug_assert arm
+  refused: release panic). CORE-13: NpcStepOutcome rename (zero consumers
+  by census; deletion flagged as a separate owner decision). Companion:
+  core 705→708 / Darwin 642→645, aggregate 2005→2008 + the selftest Darwin
+  mirror in step. Report reports/na19-c1618af.md.
