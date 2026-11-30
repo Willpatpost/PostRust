@@ -254,6 +254,35 @@ fn point_at(origin: [f32; 3], unit: [f32; 3], distance: f32) -> [f32; 3] {
     std::array::from_fn(|i| origin[i] + unit[i] * distance)
 }
 
+/// CORE-01 (nov29audit): the saturation a huge-range trace's
+/// endpoint takes. The plain `origin + unit·range` overflows an
+/// axis to ±inf when a contract-valid range (finite, ≥ 0 — up to
+/// `f32::MAX`) meets a large same-sign origin component, and a ±inf
+/// direction component collapses every slab t to ±0 — inventing
+/// hits and occlusion at distance 0 (a box entirely behind the
+/// origin resolved `Some(0.0)`; a wall behind it "occluded" every
+/// target ahead). Each overflowed axis saturates toward its sign's
+/// [`f32::MAX`] instead: the trace becomes a near-infinite ray. The
+/// geometric contract is preserved — a saturated axis's segment
+/// covers every finite coordinate ahead of the origin (none exceeds
+/// `f32::MAX`), so hit/miss and the occlusion ordering stay exact,
+/// and the entry distance is the exact tiny
+/// `t·range = (bound − origin)/(f32::MAX − origin)·range`.
+/// Saturation, not a `Miss::Clear` refusal: a clear miss would
+/// discard legitimately excludable geometry ahead of the origin
+/// (owner-ratified with the audit). Finite axes pass through
+/// unchanged; the input is never NaN (finite origin, finite unit,
+/// finite range).
+fn saturate_trace_endpoint(point: [f32; 3]) -> [f32; 3] {
+    point.map(|v| {
+        if v.is_infinite() {
+            f32::MAX.copysign(v)
+        } else {
+            v
+        }
+    })
+}
+
 impl HitResolution {
     /// World-space end of a resolved ray. Contacts carry their actual entry
     /// point. A clear ray ends at the original request's range, using the same
@@ -292,7 +321,10 @@ fn box_valid(box_extent: &StaticCollider) -> bool {
 /// ray–AABB slab method) — no sampling, so no aliasing. `Some(0.0)`
 /// when the segment starts inside. A box with any non-finite
 /// coordinate or an inverted axis returns `None` (skipped — never an
-/// unpredictable comparison).
+/// unpredictable comparison). A ±inf direction component on an axis
+/// takes the `d == 0.0` branch's out-of-slab refusal — the origin
+/// must lie inside that axis's slab (CORE-01's twin: a segment
+/// stepping to ±inf never visits the rest of the slab).
 pub fn segment_box_hit(from: [f32; 3], to: [f32; 3], box_extent: StaticCollider) -> Option<f32> {
     if !box_valid(&box_extent) {
         return None;
@@ -307,6 +339,22 @@ pub fn segment_box_hit(from: [f32; 3], to: [f32; 3], box_extent: StaticCollider)
             if origin < box_extent.min[axis] || origin > box_extent.max[axis] {
                 return None;
             }
+        } else if d.is_infinite()
+            && (origin < box_extent.min[axis] || origin > box_extent.max[axis])
+        {
+            // CORE-01's primitive twin: a ±inf direction component
+            // (an overflowed `to`, or a finite pair whose subtraction
+            // overflowed) visits only the origin's coordinate on
+            // this axis — any t > 0 steps straight to ±inf — so an
+            // out-of-slab origin refuses exactly like the parallel
+            // branch above; at base the ±0 collapse passed the final
+            // gate and invented a hit at distance 0. An IN-slab
+            // origin keeps the exact arithmetic below (its crossings
+            // collapse to ±0 — the f32-exact t = 0-only visit, the
+            // starts-inside contract). NaN d is neither branch: it
+            // falls through and the arithmetic ignores the axis (the
+            // documented NaN-endpoint class).
+            return None;
         } else {
             let mut t1 = (box_extent.min[axis] - origin) / d;
             let mut t2 = (box_extent.max[axis] - origin) / d;
@@ -329,7 +377,10 @@ pub fn segment_box_hit(from: [f32; 3], to: [f32; 3], box_extent: StaticCollider)
 
 /// Resolves one attack: a pure, instant, geometric trace from
 /// `request.origin` along the normalized `request.direction`, for
-/// `request.profile.range` meters, occluded by the static collision
+/// `request.profile.range` meters (a range whose plain endpoint
+/// would overflow saturates each axis toward its sign's `f32::MAX`
+/// — a near-infinite ray, the geometric contract preserved; see
+/// [`saturate_trace_endpoint`]), occluded by the static collision
 /// world through [`CollisionWorld::segment_hit`] (the existing
 /// exact-slab query), intersected against the caller-supplied
 /// [`Combatant`] boxes. The selection: nearest hit distance wins,
@@ -385,7 +436,10 @@ fn resolve_attack_over(
             ProfileField::OcclusionMargin,
         ));
     }
-    let to = point_at(request.origin, look, request.profile.range);
+    // CORE-01: saturate the endpoint a huge range overflowed (see
+    // [`saturate_trace_endpoint`]) — the slab primitives below never
+    // see a ±inf direction from this path.
+    let to = saturate_trace_endpoint(point_at(request.origin, look, request.profile.range));
     // Occlusion first (the existing public exact-slab query): t in
     // [0, 1] of the segment maps to meters along the trace.
     let wall_t = world.segment_hit(request.origin, to, request.profile.occlusion_margin);
@@ -574,9 +628,13 @@ fn combat_cell_span(lo: f32, hi: f32) -> Option<(i32, i32)> {
 /// margin; only the wall occlusion query expands its colliders, and
 /// that is the static world's own business). `None` (fail-closed
 /// onto the exact linear path) when either endpoint is non-finite —
-/// checked BEFORE the per-axis min/max, which swallow NaN — or any
-/// span lies outside the cell domain, or the walked-cell count
-/// overflows (checked multiply).
+/// unreachable from the combat path (the saturated endpoint is
+/// finite, CORE-01), the check kept as the fail-closed guard for
+/// any future caller, BEFORE the per-axis min/max (which swallow
+/// NaN) — or any span lies outside the cell domain (where a
+/// huge-range trace's saturated near-`f32::MAX` endpoint lands —
+/// the exact linear path, correct since the saturation), or the
+/// walked-cell count overflows (checked multiply).
 fn combat_query_spans(from: [f32; 3], to: [f32; 3]) -> Option<([(i32, i32); 3], u64)> {
     let mut spans = [(0i32, 0i32); 3];
     let mut walked: u64 = 1;
@@ -930,8 +988,11 @@ enum CombatPhase {
 ///
 /// **Fail-closed domains:** a VALID hitbox outside the cell domain
 /// poisons the index for its roster ([`CombatPhase::Unusable`]); a
-/// non-finite query extent (e.g. a `to` that overflowed at huge
-/// range), an out-of-domain extent, or the
+/// non-finite query extent (unreachable from the combat path —
+/// `resolve_attack_over` saturates its endpoint, CORE-01), an
+/// out-of-domain extent (where a huge-range trace's saturated
+/// near-`f32::MAX` endpoint lands — the exact linear path, correct
+/// since the saturation), or the
 /// [`GRID_CELL_WASTE_FACTOR`] crossover guard each fall back to the
 /// exact linear path PER QUERY. Behavior never depends on the broad
 /// phase being available.
@@ -1618,6 +1679,74 @@ mod tests {
         ));
     }
 
+    /// CORE-01 WITNESS (nov29audit) — THE CONTRACT (was red at
+    /// base: `Some(0.0)`, a Hit at distance 0): a contract-valid
+    /// huge range (finite, ≥ 0) over a large same-sign origin
+    /// component overflows the plain endpoint `origin + unit·range`
+    /// to ±inf, and a ±inf direction component collapses every slab
+    /// t to ±0 — a target box entirely BEHIND the origin resolved as
+    /// a hit. The saturated endpoint (each overflowed axis toward
+    /// its sign's `f32::MAX`, a near-infinite ray) gives the
+    /// geometrically-correct answer: the behind-origin box is a
+    /// clear miss.
+    #[test]
+    fn huge_range_never_invents_a_hit_behind_the_origin() {
+        let world = CollisionWorld::new(0.0);
+        let targets = [box_at(1, [1e37, -1.0, -1.0], [2e37, 1.0, 1.0])];
+        let resolution = resolve_attack(
+            &world,
+            &request([1e38, 0.0, 0.0], [1.0, 0.0, 0.0], f32::MAX),
+            &targets,
+        );
+        assert_eq!(
+            resolution,
+            HitResolution::Miss {
+                kind: MissKind::Clear
+            },
+            "the target sits entirely behind the origin on the overflowing axis"
+        );
+    }
+
+    /// CORE-01 WITNESS's occlusion corollary (was red at base:
+    /// `Occluded { distance: 0 }` — the wall BEHIND the origin won
+    /// the distance-0 tie and occluded the target AHEAD of it): the
+    /// saturated endpoint keeps the ordering geometric — the
+    /// behind-origin wall is no occluder, and the ahead target is a
+    /// hit at the exact tiny-t·range (the near-infinite-ray
+    /// semantics: entry t = (bound − origin)/(f32::MAX − origin)).
+    #[test]
+    fn huge_range_keeps_the_occlusion_ordering_geometric() {
+        let world = CollisionWorld::new(0.0).with_collider(StaticCollider {
+            min: [1e37, -1.0, -1.0],
+            max: [2e37, 1.0, 1.0],
+        });
+        let targets = [box_at(1, [2e38, -1.0, -1.0], [2.1e38, 1.0, 1.0])];
+        match resolve_attack(
+            &world,
+            &request([1e38, 0.0, 0.0], [1.0, 0.0, 0.0], f32::MAX),
+            &targets,
+        ) {
+            HitResolution::Hit {
+                target,
+                distance,
+                point,
+            } => {
+                assert_eq!(target, 1, "the ahead target is hit, not occluded");
+                assert!(distance.is_finite(), "distance: {distance}");
+                assert!(
+                    distance > 1e38,
+                    "the entry distance is the tiny-t·range of a target ~1e38 \
+                     meters ahead, never 0: {distance}"
+                );
+                assert!(
+                    point.iter().all(|v| v.is_finite()),
+                    "the impact point stays finite: {point:?}"
+                );
+            }
+            other => panic!("expected the ahead hit, got {other:?}"),
+        }
+    }
+
     #[test]
     fn segment_box_hit_matches_the_world_query_on_identical_boxes() {
         // The parity claim (B2's evidence): the public single-box
@@ -1644,6 +1773,41 @@ mod tests {
                 "parity breaks on the segment {from:?} → {to:?}"
             );
         }
+    }
+
+    /// CORE-01's primitive twin (nov29audit): the public single-box
+    /// slab test refuses a ±inf direction component through the
+    /// `d == 0.0` branch's out-of-slab rule — a segment stepping to
+    /// ±inf on an axis visits only the origin's coordinate there,
+    /// never the rest of the slab. At base the ±0 collapse passed
+    /// the final gate and a box entirely BEHIND the origin returned
+    /// `Some(0.0)` — the invented hit the resolver's saturation now
+    /// prevents upstream, closed at the primitive for every direct
+    /// caller.
+    #[test]
+    fn segment_box_hit_refuses_an_out_of_slab_origin_at_an_infinite_step() {
+        let behind = StaticCollider {
+            min: [-5.0, -1.0, -1.0],
+            max: [-4.0, 1.0, 1.0],
+        };
+        assert_eq!(
+            segment_box_hit([1.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], behind),
+            None,
+            "the box sits behind the origin on the overflowing axis"
+        );
+        // The in-slab origin keeps the exact arithmetic — the
+        // starts-inside contract, unchanged from base (the ±inf
+        // crossings collapse to ±0 and the entry reports the
+        // origin).
+        let inside = StaticCollider {
+            min: [2.0, -1.0, -1.0],
+            max: [3.0, 1.0, 1.0],
+        };
+        assert_eq!(
+            segment_box_hit([2.5, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], inside),
+            Some(0.0),
+            "a segment starting inside the slab still reports the origin"
+        );
     }
 
     #[test]
