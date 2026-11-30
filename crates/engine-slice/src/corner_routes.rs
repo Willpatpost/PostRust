@@ -1,5 +1,6 @@
 //! The corner scene's locomotion population (Era 2 package A part 4 — the
-//! rendering bridge, `docs/ERA2-NPC-AI-DESIGN-PASS.md` §7): the route table
+//! rendering bridge, `docs/ERA2-NPC-AI-DESIGN-PASS.md` §7, swept 2026-11-28,
+//! recoverable at `ba46501`): the route table
 //! (policy data), the population constructor, and the swept-validity battery.
 //!
 //! # DETERMINISM CONTRACT

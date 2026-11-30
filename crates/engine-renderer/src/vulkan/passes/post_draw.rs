@@ -1,5 +1,6 @@
 //! The post-processing GPU resources (Era-1 package 6 — see
-//! `docs/CYCLE6-ERA1-BRIEF.md`): the HDR render-target chain —
+//! `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the HDR render-target chain —
 //! the scene pass into an offscreen R16G16B16A16_SFLOAT color
 //! target (plus its depth attachment), the bloom chain over that
 //! target (the bright-passed 1/4 box downsample, then the

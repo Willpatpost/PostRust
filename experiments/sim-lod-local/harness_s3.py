@@ -48,7 +48,8 @@
 # neither does anything here.
 #
 # Findings are recorded in results_s3.json and reflected in
-# docs/SIMULATION-ARCHITECTURE-RESEARCH.md (v0.5, §10).
+# docs/SIMULATION-ARCHITECTURE-RESEARCH.md (v0.5, §10) — swept
+# 2026-11-28, recoverable at `ba46501`.
 
 import gc
 import heapq

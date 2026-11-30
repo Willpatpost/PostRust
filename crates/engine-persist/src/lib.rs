@@ -2,7 +2,8 @@
 //! canonical medium (the accepted v1.8 architecture's §5.3 nine-step
 //! CAS protocol, §5.3.2 validation cost model, and §5.3.3 v1.4 orphan
 //! protocol; the implementation record is
-//! `docs/STAGE5-B2-STORAGE-RECORD.md`).
+//! `docs/STAGE5-B2-STORAGE-RECORD.md`, swept 2026-11-28, recoverable
+//! at `ba46501`).
 //!
 //! **Dependency direction (ratified):** `engine-core → engine-persist
 //! → application` — this crate uses the Batch 1 wire primitives and

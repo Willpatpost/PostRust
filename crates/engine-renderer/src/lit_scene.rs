@@ -1,5 +1,6 @@
 //! The lit-scene reference model (the Cycle 6-B foundation — see
-//! `docs/CYCLE6-6B-BRIEF.md`): the "One Corner of the City"
+//! `docs/CYCLE6-6B-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the "One Corner of the City"
 //! intersection geometry, the day/night lighting parameters, the
 //! fixed camera route, and the CPU reference implementation of the
 //! lighting equation the shader must reproduce.
@@ -21,7 +22,8 @@
 use std::sync::OnceLock;
 
 /// The intersection's world extent: a 40 m x 40 m corner (the
-/// CUSTOM-ENGINE-RESEARCH scene definition §"One Corner of the City").
+/// CUSTOM-ENGINE-RESEARCH scene definition §"One Corner of the City"
+/// — swept 2026-11-28, recoverable at `ba46501`).
 pub const SCENE_EXTENT: f32 = 40.0;
 /// The ground plane sits at y = 0; buildings rise from it.
 pub const GROUND_Y: f32 = 0.0;

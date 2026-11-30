@@ -5,7 +5,8 @@
 //! the execution ledger with its opt-in retention policy (A22-core), and
 //! the safe processed-through watermark.
 //!
-//! Stage 3 (`docs/TECH-ARCHITECTURE.md` §2.4, §6): near and far lanes with
+//! Stage 3 (`docs/TECH-ARCHITECTURE.md` §2.4, §6; swept 2026-11-28,
+//! recoverable at `ba46501`): near and far lanes with
 //! the three-phase budget policy — the near reservation is a **guaranteed
 //! allocation, not a ceiling**: (1) near-field events execute up to the
 //! reservation, (2) far-field events up to the nonreserved capacity, and
@@ -171,7 +172,7 @@ use crate::wire::{
 /// engine — game policy stays outside reusable engine mechanisms by
 /// *placement*, whatever form it takes (code, data, configuration, or a
 /// future scripting layer) (`docs/TECH-ARCHITECTURE.md` §1 P5, review
-/// correction 4).
+/// correction 4; swept 2026-11-28, recoverable at `ba46501`).
 pub trait World {
     /// Executes one event. Follow-ups are scheduled through `ctx`; the
     /// handler never reaches into the spine directly.
@@ -339,7 +340,8 @@ impl<'a> ExecCtx<'a> {
     /// Schedules an execution-relative follow-up: due = executed_tick +
     /// `delay`. Anchors to *actual* execution, not to the event's intended
     /// time — an overdue cause shifts its effects honestly instead of
-    /// stacking impossible deadlines (`docs/TECH-ARCHITECTURE.md` §3.2).
+    /// stacking impossible deadlines (`docs/TECH-ARCHITECTURE.md` §3.2;
+    /// swept 2026-11-28, recoverable at `ba46501`).
     /// Beyond the K admission bound
     /// ([`HousekeepingAdmission::max_follow_ups`]) the emission is
     /// cropped at emission — never silently (see [`Self::admit`]).
@@ -6566,7 +6568,8 @@ fn fingerprint_deps(fp: &mut Fingerprinter, event: &Event) {
 // ------------------------------------------------------------ save/load
 //
 // Stage 5 Batch 1 (`docs/STAGE5-PERSISTENCE-ARCHITECTURE-PROPOSAL.md`
-// §5.1/§5.2; the frozen layout lives in `docs/STAGE5-B1-WIRE-FORMAT.md`):
+// §5.1/§5.2; the frozen layout lives in `docs/STAGE5-B1-WIRE-FORMAT.md`
+// — both swept 2026-11-28, recoverable at `ba46501`):
 // the full-fidelity reference encoding of authoritative spine state,
 // fail-closed load-time integrity gates, and derived-state
 // reconstruction.

@@ -224,7 +224,8 @@ pub struct DemoOptions {
     #[doc(hidden)]
     pub abort_at_tick: Option<u64>,
     /// Test-only (the s6_soak late-window determinism seam — the
-    /// 2026-11-23 macOS flake's principled fix, CURRENT-STATUS §8):
+    /// 2026-11-23 macOS flake's principled fix, CURRENT-STATUS §8
+    /// — that doc swept 2026-11-28, recoverable at `ba46501`):
     /// park the I/O worker INSIDE the scripted publication's append
     /// at this scenario tick — the publication is admitted and its
     /// append job started (past the poison and cancellation

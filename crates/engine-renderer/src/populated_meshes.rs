@@ -1,5 +1,6 @@
 //! The stylized population meshes v2 (the Era-1 scaffold — see
-//! `docs/CYCLE6-ERA1-BRIEF.md`): the owner-ratified stylized-
+//! `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the owner-ratified stylized-
 //! coherent fidelity target — real silhouettes from deterministic
 //! geometry. The humanoid gains limbs (a ten-box figure at human
 //! proportions); the sedan gains a cabin and four cylinder wheels —
