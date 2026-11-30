@@ -17,9 +17,10 @@ The restore and backup production fixes already landed in `189c755` through [PR 
 - [x] **PR 1 release companion — bare filenames.** That fixture restores `bare.db` and
   `bare.t1` in a child with an isolated working directory and recovers through
   `SessionCrossing::recover_at`. Bound sets still restore only at their recorded logical root.
-- [ ] **PR 1 evidence gap.** Compare the two successful destination files to the two
-  backup payloads before recovery can write to them. Assert the typed `AlreadyExists`
-  second-claim refusal for aliases. Strengthen the existing fixture in place.
+- [x] **PR 1 direct acceptance evidence.** Commit `0ca0995` compares both successful
+  destination files to the backup payloads before recovery and checks each filesystem
+  alias's typed `AlreadyExists` second-claim refusal and cleanup. The existing fixture
+  retains the ordinary-recovery, existing-file, bare-filename, and missing-parent checks.
 - [x] **PR 2 — ordinary source paths.** `backup::backup_campaign` validates with
   `SqliteMedium::open_read_only`, then opens an existing database without schema creation
   for checkpoint and capture. The current fixture checks that a distinct missing source
@@ -60,10 +61,15 @@ The restore and backup production fixes already landed in `189c755` through [PR 
   reproduced `cli_corpus` 22/22 and `pp_b1_backup` 16/16. Raw logs live under
   `~/postrust-logs/sol-2026-11-30/`. The prior rig archive independently records the
   Windows release public-API backup battery at 16/16. It has zero ignored cases.
-- Start in `ee/editor-restore-destinations` from `79ffeb1`. This survey is the first
-  commit. Next, strengthen and rerun the PR 1 witness, run the lane gates and Windows
-  release backup battery, then push and open the code-bearing PR. The same existing test
-  binary and cases should preserve the heavy g1 and macOS counts. Confirm by measurement.
+- PR 1 on `ee/editor-restore-destinations` from `79ffeb1` is locally verified. Formatting,
+  `cargo clippy -p engine-slice --all-targets -- -D warnings`, and
+  `cargo check --workspace --all-targets` passed. The affected test binary was 16/16
+  before and after. The full Windows `cargo test -p engine-slice --features
+  crash-test-seams` measured 860 passed, 68 ignored, and 91 result lines with no failures,
+  matching the recorded base total. Windows release `pp_b1_backup` ran in one process,
+  serially with no `SDL_VIDEODRIVER` override, and passed 16/16. None of its cases are
+  ignored. No count-pin change. Logs are `pr1-*.log` in the log directory above. Push and
+  open the code-bearing PR, then verify all 20 required checks before merging.
 - PR 3 is in flight on `ee/editor-hub` from `79ffeb1`, worktree
   `C:\Users\Willp\AppData\Local\Temp\opencode\ee\editor-hub`. It uses the existing
   shell, text overlay, and crossing. The chosen path entry uses SDL text events and paste.
@@ -71,6 +77,12 @@ The restore and backup production fixes already landed in `189c755` through [PR 
   needs a path that does not exist yet. The branch remains scoped to New/Open and a
   session that holds one project until Close or Quit. Continue there with disposable
   projects, leaving the PR 2 safety gate open.
+- Reference content is in flight in `ee/editor-reference-assets` (linked worktree at
+  `C:\Users\Willp\AppData\Local\Temp\opencode\ee\editor-reference-assets`). It uses
+  an 8 × 8 m Y-up room, a camera at `[5, 4, 7]`, ID 1 with a bottom-center crate pivot,
+  and deterministic original sRGB tiles. The room and textures can be authored before
+  the renderer adopts the assets. Keep the dry M2 demonstration independent of the
+  rain/ripple comparison, with the existing 320 default and the rig's density control.
 - After M1, coordinate M2 with the A06 E-S3/E-S4 staged plan where it serves the roadmap,
   then the unlit scene contract and resident upload-once route needed by the room. Keep the
   occluded-vs-exposed capture harness on its own rig PR. The remaining idea-board items
