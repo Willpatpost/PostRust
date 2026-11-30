@@ -2,3 +2,12 @@
 *.pyc
 __pycache__/
 .DS_Store
+
+# The CI steps' own tee targets (engine-ci.yml tees these at the repo root
+# when the workflow's commands are run verbatim locally — the #102 lesson:
+# a seat's `git add -A` caught the untracked logs; ephemeral in CI, never
+# tracked): the shard/heavy/renderer-release/mac logs + the demo corner logs.
+tests-*.log
+macos-heavy.log
+macos-shell-lib.log
+corner*.log

@@ -1275,8 +1275,9 @@ pub(crate) mod whole_read_reference {
     /// The whole-read cold walk (the pre-streaming form, verbatim):
     /// every referenced object loaded and hash-verified whole, the
     /// composite chunks loaded whole AND verified through
-    /// `verify_chunk_dependency` (whose `bytes.to_vec()` copy is part
-    /// of the form this reference documents).
+    /// `verify_chunk_dependency` (whose front-end is copy-free since
+    /// the PERSIST-05 fix — the reference's ANSWERS are unchanged by
+    /// that swap; only the per-chunk full-object copy is gone).
     pub(crate) fn walk_chain_excluding_reference<R: ChainReads>(
         reads: &mut R,
         head: Hash,
