@@ -2257,16 +2257,15 @@ jobs:
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       # (CI-C1) Rust dependency/build cache, the identical pinned
-      # v2.9.3 configuration as the matrix job (engine -> target,
-      # dependency crates only, save on success), after the pinned
+      # v2.9.3 configuration as the matrix job (the repository-root
+      # workspace and its default target directory, dependency
+      # crates only, save on success), after the pinned
       # toolchain install so the key derives from the active
       # rustc/cargo pair. The per-test-process SDL strategy and every
       # gate below are untouched — the cache only removes dependency
       # recompilation, never test execution.
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "engine -> target"
       - name: Confirm ARM64 runner and Rust host
         shell: bash
         run: |
@@ -2619,8 +2618,6 @@ jobs:
         run: rustup toolchain install
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "engine -> target"
       # (CI-C2 §6) The workspace-membership guard: the sharding
       # partition is package-exact, so the package set itself is the
       # coverage contract. Exactly the six authorized members — a
