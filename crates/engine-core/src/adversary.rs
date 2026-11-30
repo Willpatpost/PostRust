@@ -714,7 +714,11 @@ impl AdversaryWorld {
                 } else if self.perceives(index) {
                     self.adversaries[index].los_lost = 0;
                     self.adversaries[index].perceived = Some(self.player_position);
-                    let target = self.adversaries[index].perceived.unwrap();
+                    // The just-assigned value, bound directly (CORE-10,
+                    // nov29audit: the needless `.unwrap()` on the
+                    // `Some` assignment two lines up was this file's
+                    // only src unwrap).
+                    let target = self.player_position;
                     self.move_toward(index, target, cadence);
                 } else {
                     self.adversaries[index].los_lost += 1;

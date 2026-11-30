@@ -975,3 +975,13 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   advertisement, RENDER-12 real query-pool failure, RENDER-13 real SURFACE_LOST
   cycle, RENDER-16 loader, RENDER-18 validation-On mask). Full report:
   ~/postrust-logs/review-campaign/reports/na20-9e025d3.md.
+
+- **19:20Z** — **PR #113 merged 20/20** (`34aa379`): na20 RENDER-10..19 landed
+  (all ten; teeth ×2 seat-verified; 394/0/9 both legs measured).
+- **19:22Z** — **na19 companion + freshness**: ee/na19-core-p4 merged through
+  post-#113 main (check 0 at the merged tip); core shard 705→708 / Darwin
+  642→645 (+3 engine-animation lib witnesses), selftest aggregate 2005→2008 +
+  the selftest's Darwin mirror in step — selftest green. Full lane record:
+  the 19:05Z-style seat verification (teeth ×2: CORE-09 canonical-order,
+  CORE-11 typed refusal; measured 708/2/25; byte-frozen ripple batteries
+  22/7+1i/33 green). Report: ~/postrust-logs/review-campaign/reports/na19-c1618af.md.
