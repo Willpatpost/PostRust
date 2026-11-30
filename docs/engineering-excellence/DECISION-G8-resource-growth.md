@@ -1,9 +1,22 @@
 # D-G8 — Resource growth, upload chunking, and scene retirement (review-audit R10 + G4's F-3, lane G8)
 
-Date: 2026-11-29 · Lane: `ee/review-g8` @ base `726a573` · Status: **OWNER-RATIFICATION
-PENDING** (recorded per the campaign rule: the lane proceeds on these decisions and never
-blocks on ratification; the owner may overrule any of them, in which case the named
-baseline movements become the override's responsibility).
+Date: 2026-11-29 · Lane: `ee/review-g8` @ base `726a573` · Status: **OWNER-RATIFIED
+2026-11-30** — all six sub-decisions accepted on the owner's rig-session review:
+D-G8-1 the 16 MiB chunk budget with the engagement rule (chunking ONLY past the 64 MiB
+pool cap; everything under keeps the single-batch path byte-identically) — ratified
+WITH THE REVISIT CLAUSE STANDING (rig p99/worst-frame evidence, never silently);
+D-G8-2 the one-retiring-generation pressure policy (the targeted classified drain,
+typed stuck-fence/pressure refusals, never `device_wait_idle`); D-G8-3 the pose tier's
+shared-window drain — RATIFIED AS A NAMED DEFERRAL (full pose versioning needs
+versioned descriptor sets, the parked IDEA-BOARD §3.6 follow-up; the audit's
+device-wide-idle complaint is fixed regardless); D-G8-4 the scene-swap family
+boundary — ratified WITH THE REVISIT CLAUSE STANDING (the dynamic-count rebuild
+removes blockers one family at a time); D-G8-5 the census consolidation (final
+capacity identical, the rig literal already re-pinned 2→1 in tree); D-G8-6 the
+whole-row tiling grain (block-row-ready). The R10 acceptance battery (IDEA-BOARD
+row 9) remains an open owner-rig device leg — the ratification closes the design
+choice, not the device evidence. The overrule clause stays available: the named
+baseline movements become the override's responsibility.
 
 The rendering audit (`audits/project-review-rendering.md` §R10) demands growth planning,
 versioned backings with retirement-after-last-fence, an explicit old+new memory bound,
