@@ -18,6 +18,8 @@ pub use scene::SceneObject;
 #[cfg(feature = "presentation")]
 mod hub;
 #[cfg(feature = "presentation")]
+mod viewport;
+#[cfg(feature = "presentation")]
 pub use hub::run_hub;
 
 /// One open project. The crossing holds the campaign's journal lock.
