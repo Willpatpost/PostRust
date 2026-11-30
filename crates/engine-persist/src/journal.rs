@@ -5514,25 +5514,41 @@ mod tests {
             }
         }
 
+        // SAFETY: every method forwards unchanged to
+        // `std::alloc::System` (which satisfies the global allocator
+        // contract); the counting charge/discharge path is
+        // `thread_local!` `Cell` arithmetic that allocates nothing,
+        // so no reentrancy hazard. The workspace denies `unsafe_code`
+        // — this test-support seam is the one `unsafe impl
+        // GlobalAlloc` a counting allocator IS, inside its scoped
+        // allow.
         unsafe impl GlobalAlloc for HashStreamAlloc {
+            // SAFETY: forwarded unchanged (see the impl header).
             unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
                 self.charge(layout.size());
+                // SAFETY: forwarded unchanged.
                 unsafe { System.alloc(layout) }
             }
 
+            // SAFETY: forwarded unchanged (see the impl header).
             unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
                 self.discharge(layout.size());
+                // SAFETY: forwarded unchanged.
                 unsafe { System.dealloc(ptr, layout) }
             }
 
+            // SAFETY: forwarded unchanged (see the impl header).
             unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
                 self.discharge(old_layout.size());
                 self.charge(new_size);
+                // SAFETY: forwarded unchanged.
                 unsafe { System.realloc(ptr, old_layout, new_size) }
             }
 
+            // SAFETY: forwarded unchanged (see the impl header).
             unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
                 self.charge(layout.size());
+                // SAFETY: forwarded unchanged.
                 unsafe { System.alloc_zeroed(layout) }
             }
         }

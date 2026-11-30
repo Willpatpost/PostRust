@@ -113,10 +113,13 @@ production ≈ 126k / test ≈ 205k lines; the bonus cleanup wave re-measures.
 | `PROJECT-REVIEW-IMPLEMENTATION-PLAN.md` | the campaign plan (27 packages, worker-brief template) |
 | `REVIEW-REGISTER.md` | the live per-finding register (38 findings) |
 | `AGENTS.md` | session/lane registry (orchestrator relay holders, lanes, audits) |
-| `DECISIONS.md` | program decisions D-EE-01..D-EE-12 |
+| `DECISIONS.md` | program decisions D-EE-01..D-EE-13 |
 | `DECISION-<PKG>-*.md` | current-campaign decision docs (owner-ratification vehicles) |
+| `NEXT-STEPS.md` | the owner's morning decision list (open items the campaigns leave at their owner-gated ceilings) |
+| `IDEA-BOARD.md` | the §-numbered future-work board (cited by README owner items; the F-1/F-2 optimization outcomes live in §3.12) |
 | `FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md` | **frozen** pre-handover records (the overnight log stays readable: the live audit cites its T13/T14 revert record) |
-| `audits/*` (pre-handover set) | **frozen** audit evidence: strict-audit-IV, core/persist/renderer/shell/slice, full-95408c9, INDEPENDENT-AUDIT-be910bf |
+| `audits/*` (pre-handover set) | **frozen** audit evidence: strict-audit-IV, core/persist/renderer/shell/slice, full-95408c9 |
+| `INDEPENDENT-AUDIT-be910bf.md` | **frozen** independent audit (at this directory's ROOT, not under `audits/` — the placement the row below formerly misstated) |
 | `designs/T10-oversized-lane.md` | kept: cited by the live audit's SIM-08 finding (removable when the audit becomes historical) |
 | `FUTURE-APP.md` | the engine-app product plan (owner-ratified direction, D-EE-13) |
 | `FUTURE-SCRIPTING-AND-DEPS.md` | the scripting ladder, dependency elimination, build-own physics (D-EE-13) |

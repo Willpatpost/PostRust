@@ -2,7 +2,8 @@
 name = "engine-shell"
 version.workspace = true
 edition.workspace = true
-description = "PostRust — SDL3 application shell: windowing, input intents, application lifecycle"
+rust-version.workspace = true
+description = "PostRust — SDL3 application shell: windowing, input intents, audio cue playback, application lifecycle"
 license.workspace = true
 
 [dependencies]

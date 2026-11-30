@@ -6,7 +6,13 @@
 #   1. Link check: every LOCAL Markdown link in the maintained entry
 #      documents resolves to a file in the tree (http(s)/mailto and
 #      same-page anchors are out of scope — the acceptance is that a
-#      fresh checkout can follow each active link).
+#      fresh checkout can follow each active link), and a `#Lnnn`
+#      line-anchor fragment is verified against the target file's
+#      line count (nov29audit DOCS-17: a deep anchor past the file's
+#      end fails instead of silently resolving; heading-name anchors
+#      and the parser's other blind spots — fenced code, link
+#      titles, reference-style definitions — remain out of scope,
+#      disclosed).
 #   2. Crate inventory: the root README's crate list covers EXACTLY
 #      the cargo-metadata workspace members — no omission (a crate
 #      silently missing from the contributor map) and no phantom (a
@@ -79,6 +85,31 @@ for doc in $ENTRY_DOCS; do
       *)  resolved="$dir/$path" ;;
     esac
     [ -e "$resolved" ] || failed "$doc:$lineno -> $target (no such path)"
+    # (nov29audit DOCS-17, 2026-11-30) Line-anchor verification: a
+    # `#Lnnn` (or `#Lnnn-Lnnn` range) fragment must not point past
+    # the target file's last line. Heading-name fragments and
+    # non-file targets stay out of scope.
+    frag=${target#*#}
+    if [ -n "$frag" ] && [ -f "$resolved" ]; then
+      case "$frag" in
+        L*)
+          end=${frag#*-}                        # a range's END line governs
+          case "$end" in
+            L*) line=${end#L} ;;
+            *)  line=${frag#L} ;;
+          esac
+          case "$line" in
+            *[!0-9]*|"") ;;                     # not the plain Lnnn form
+            *)
+              total=$(awk 'END {print NR}' "$resolved")
+              if [ "$line" -gt "$total" ]; then
+                failed "$doc:$lineno -> $target (anchor L$line exceeds the file's $total lines)"
+              fi
+              ;;
+          esac
+          ;;
+      esac
+    fi
   done < "$tmp/links.tsv"
   if [ "$failures" -eq "$before" ]; then
     note "$doc: local links resolve"

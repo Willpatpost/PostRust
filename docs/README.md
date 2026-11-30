@@ -9,7 +9,11 @@ start at its `README.md`. Everything else from the earlier development eras
 swept on 2026-11-28 at the owner's direction (lightweight priority); the git
 history preserves every byte.
 
-The maintained entry documents today: this index, the root `README.md`, and
-`PLAYER-INPUT.md` (the player-controls guide the demo driver's `--help`
-prints). The swept set keeps its final shape at commit `ba46501` — readable
-by SHA per the recoverable-by-SHA rule; the sweep itself is commit `9012f4a`.
+The maintained entry documents today (the docs gate's exact
+`ENTRY_DOCS` set, `scripts/ci-docs-gate.sh`): this index, the root
+`README.md`, `PLAYER-INPUT.md` (the player-controls guide the demo
+driver's `--help` prints), `engineering-excellence/README.md` (the
+control plane), `EDITOR-ROADMAP.md`, and `ENGINE-REVIEW-2026-11-29.md`.
+The swept set keeps its final shape at commit `ba46501` — readable
+by SHA per the recoverable-by-SHA rule; the sweep itself is commit
+`9012f4a`.

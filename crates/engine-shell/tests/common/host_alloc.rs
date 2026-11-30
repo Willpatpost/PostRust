@@ -58,22 +58,30 @@ struct HostAllocCounter;
 // SAFETY: every method passes its arguments unchanged to System. The counting
 // hook only updates thread-local cells and cannot re-enter the allocator.
 unsafe impl GlobalAlloc for HostAllocCounter {
+    // SAFETY: forwarded unchanged to System (see the impl header).
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
+        // SAFETY: forwarded unchanged.
         unsafe { System.alloc(layout) }
     }
 
+    // SAFETY: forwarded unchanged to System (see the impl header).
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
+        // SAFETY: forwarded unchanged.
         unsafe { System.alloc_zeroed(layout) }
     }
 
+    // SAFETY: forwarded unchanged to System (see the impl header).
     unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
         record(new_size);
+        // SAFETY: forwarded unchanged.
         unsafe { System.realloc(ptr, old_layout, new_size) }
     }
 
+    // SAFETY: forwarded unchanged to System (see the impl header).
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: forwarded unchanged.
         unsafe { System.dealloc(ptr, layout) }
     }
 }
