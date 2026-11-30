@@ -2515,6 +2515,157 @@ pub struct SceneHandle {
     pub material_count: u32,
 }
 
+// ═══════════════════ the §3.1 unlit-material kind ═══════════════════
+// (IDEA-BOARD §3.1 — the E8 resident upload-once route's contract
+// half: the unlit vertex-colored static range the R4/G4 contract
+// could not express before this lane. The admission lives HERE,
+// beside every other kind's; the device half — the upload-once
+// device-local buffer retained through swapchain/pipeline
+// replacement — is [`crate::Renderer::attach_region_statics`].)
+
+/// IDEA-BOARD §3.1: the scene contract's UNLIT-MATERIAL KIND — an
+/// immutable, per-vertex-colored static range drawn through the
+/// REGION pipeline (the unlit route the dynamic world layer rides:
+/// the same [`crate::scene::SceneVertex`] form, the same shader,
+/// depth attachment, and camera push-constant). Before this kind
+/// the contract admitted lit textured Blinn-Phong [`LitVertex`]
+/// meshes ONLY, so unlit vertex-colored content — the encounter's
+/// courtyard statics, the M2 reference room — was not expressible
+/// in the admitted form and rode the per-frame world-layer copy
+/// instead (the E8 lane's flag: 13,104 bytes per presented frame at
+/// the encounter's authored scale; the room's 144 statics, 3,456
+/// bytes, on the same route).
+///
+/// ADMISSION ([`Self::admit`]), the same capture-refusal discipline
+/// every other kind carries — device-free, WHOLE, a refusal builds
+/// nothing: the range non-empty (an empty range is the UNATTACHED
+/// case — author no attach, not an empty one; the [`IndexStream`]
+/// precedent), every vertex's position AND color FINITE (the R5
+/// domain: the region vertex shader does view-projection arithmetic
+/// on the position, and the color writes the framebuffer), the
+/// count inside the u32 draw domain (the checked narrowing the mesh
+/// path shares), and the count TRIANGLE-ALIGNED — a multiple of
+/// [`VERTICES_PER_TRIANGLE`], the whole-range form of CA-15: the
+/// retained range draws as ONE nonindexed triangle-list draw, so a
+/// ragged tail would assemble an incomplete trailing primitive.
+///
+/// The two landed consumers (the second-consumer rule — no
+/// speculative generality beyond them): the E8 encounter comparator
+/// (`engine_slice::encounter_demo::StaticArchitecture::region_statics`
+/// — the courtyard boxes, rotated cover, and floor markings as one
+/// range) and the M2 editor room
+/// (`engine_slice::app::viewport::room_statics` — the four
+/// layout-order boxes). Both attach through
+/// [`crate::Renderer::attach_region_statics`] and drop out of the
+/// per-frame batch entirely.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegionStatics {
+    /// The triangle-list vertices (three per primitive, the region
+    /// pipeline's 24-byte input — see [`crate::scene::SceneVertex`]),
+    /// in draw order.
+    pub vertices: Vec<crate::scene::SceneVertex>,
+}
+
+impl RegionStatics {
+    /// The authored vertices, in draw order.
+    pub fn vertices(&self) -> &[crate::scene::SceneVertex] {
+        &self.vertices
+    }
+
+    /// Admits the range WHOLE, device-free — the typed constructor
+    /// that performs every structural contract the resident route
+    /// relies on (see the type's doc), returning the retained
+    /// [`AdmittedRegionStatics`]. A refusal builds nothing.
+    pub fn admit(&self) -> Result<AdmittedRegionStatics, RendererError> {
+        if self.vertices.is_empty() {
+            return Err(RendererError::Vulkan(
+                "the region statics range is empty (an empty range is the \
+                 unattached case — author no attach, not an empty one)"
+                    .into(),
+            ));
+        }
+        for (index, vertex) in self.vertices.iter().enumerate() {
+            let finite = vertex
+                .pos
+                .iter()
+                .chain(vertex.col.iter())
+                .all(|value| value.is_finite());
+            if !finite {
+                return Err(RendererError::Vulkan(format!(
+                    "region statics vertex {index} carries a nonfinite \
+                     component (position {:?}, color {:?} — the region \
+                     shader's view-projection arithmetic and the framebuffer \
+                     write degenerate silently on nonfinite input)",
+                    vertex.pos, vertex.col
+                )));
+            }
+        }
+        // The checked narrowing the mesh path shares: the draw
+        // addresses vertices by u32.
+        let vertex_count = narrow_vertex_count(self.vertices.len())?;
+        // CA-15's whole-range form: the retained range draws as ONE
+        // nonindexed triangle-list draw, so the COUNT itself must sit
+        // on a primitive boundary — a ragged tail assembles an
+        // incomplete trailing primitive exactly the way a misaligned
+        // draw-table boundary does.
+        if !triangle_list_boundary(vertex_count) {
+            return Err(RendererError::Vulkan(format!(
+                "the region statics range carries {vertex_count} vertices — \
+                 not a multiple of {VERTICES_PER_TRIANGLE} (the range draws \
+                 as one triangle-list draw; a ragged tail would assemble an \
+                 incomplete trailing triangle)"
+            )));
+        }
+        Ok(AdmittedRegionStatics {
+            vertex_count,
+            vertices: self.vertices.clone(),
+        })
+    }
+}
+
+/// The ADMITTED unlit static range — the immutable, validated form
+/// [`crate::Renderer::attach_region_statics`] uploads once. Produced
+/// ONLY by [`RegionStatics::admit`]; every structural contract is
+/// checked at that boundary and nothing downstream re-derives it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdmittedRegionStatics {
+    vertices: Vec<crate::scene::SceneVertex>,
+    vertex_count: u32,
+}
+
+impl AdmittedRegionStatics {
+    /// The admitted vertices, in draw order (the upload's source).
+    pub fn vertices(&self) -> &[crate::scene::SceneVertex] {
+        &self.vertices
+    }
+
+    /// The whole-range vertex count (the resident draw's
+    /// `vertexCount` — validated triangle-aligned at admission).
+    pub fn vertex_count(&self) -> u32 {
+        self.vertex_count
+    }
+
+    /// The range's byte length (the ONE-TIME upload's demand — the
+    /// bytes that leave the per-frame world-layer copy entirely).
+    pub fn byte_len(&self) -> u64 {
+        u64::from(self.vertex_count) * size_of::<crate::scene::SceneVertex>() as u64
+    }
+}
+
+/// The proof an unlit static range is live (§3.1): returned by
+/// [`crate::Renderer::attach_region_statics`] — the range is
+/// device-local, uploaded ONCE at attach, retained through swapchain
+/// and pipeline replacement, and evicted only through a later
+/// attach's replacement (the in-flight frames drained first) or the
+/// renderer's teardown. Plain `Copy` data in the [`SceneHandle`]
+/// precedent: the facts the consumers' submission accounting reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegionStaticsHandle {
+    /// The resident range's vertex count (the draw's `vertexCount`;
+    /// the frame-builder accounting's static term).
+    pub vertex_count: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4361,5 +4512,89 @@ mod tests {
                 .all(|primitive| { primitive.indices.is_none() && primitive.bounds.is_none() })
         );
         assert_eq!(admitted.draw_stream_len(), admitted.vertex_count);
+    }
+
+    // ---- §3.1: the unlit-material kind's admission battery ----
+
+    /// The unlit-kind fixture: one authored quad (two triangles) of
+    /// per-vertex-colored region vertices — the minimal honest
+    /// content, in the region pipeline's own vertex form.
+    fn valid_statics_vertex_count() -> u32 {
+        2 * VERTICES_PER_TRIANGLE
+    }
+
+    fn valid_region_statics() -> RegionStatics {
+        let quad = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let mut vertices = Vec::new();
+        for index in [0, 1, 2, 0, 2, 3] {
+            vertices.push(crate::scene::SceneVertex {
+                pos: quad[index],
+                col: [0.5, 0.5, 0.5],
+            });
+        }
+        RegionStatics { vertices }
+    }
+
+    /// The honest content admits: the whole range, the triangle
+    /// count, the one-time byte size, and the vertices retained
+    /// verbatim in draw order.
+    #[test]
+    fn valid_region_statics_admit() {
+        let statics = valid_region_statics();
+        let admitted = statics.admit().expect("the honest range admits");
+        assert_eq!(admitted.vertex_count(), valid_statics_vertex_count());
+        assert_eq!(
+            admitted.byte_len(),
+            u64::from(valid_statics_vertex_count()) * size_of::<crate::scene::SceneVertex>() as u64
+        );
+        assert_eq!(admitted.vertices(), statics.vertices());
+        assert_eq!(admitted, statics.admit().expect("admission is pure"));
+    }
+
+    /// An EMPTY range refuses — the unattached case is authoring NO
+    /// attach, never an empty one (the [`IndexStream`] precedent:
+    /// `Some` MEANS content).
+    #[test]
+    fn empty_region_statics_refuse() {
+        let refusal = RegionStatics {
+            vertices: Vec::new(),
+        }
+        .admit()
+        .expect_err("the empty range refuses");
+        assert!(refusal.to_string().contains("empty"), "{refusal}");
+    }
+
+    /// A RAGGED TAIL refuses — the whole-range form of CA-15: the
+    /// range draws as ONE nonindexed triangle-list draw, so the
+    /// count itself must sit on a primitive boundary.
+    #[test]
+    fn ragged_region_statics_refuse() {
+        let mut ragged = valid_region_statics();
+        ragged.vertices.push(ragged.vertices[0]);
+        let refusal = ragged.admit().expect_err("the ragged tail refuses");
+        assert!(refusal.to_string().contains("triangle"), "{refusal}");
+    }
+
+    /// A NONFINITE component refuses — the R5 domain for the unlit
+    /// vertex form: the position feeds the region shader's
+    /// view-projection arithmetic, the color writes the framebuffer.
+    /// Both halves bite independently.
+    #[test]
+    fn nonfinite_region_statics_refuse() {
+        let mut position = valid_region_statics();
+        position.vertices[1].pos[2] = f32::NAN;
+        let refusal = position
+            .admit()
+            .expect_err("the nonfinite position refuses");
+        assert!(refusal.to_string().contains("finite"), "{refusal}");
+        let mut color = valid_region_statics();
+        color.vertices[2].col[0] = f32::INFINITY;
+        let refusal = color.admit().expect_err("the nonfinite color refuses");
+        assert!(refusal.to_string().contains("finite"), "{refusal}");
     }
 }
