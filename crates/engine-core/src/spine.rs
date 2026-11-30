@@ -1519,10 +1519,18 @@ thread_local! {
     /// The keyed lane's bulk-rebuild passes (§4.6's heapify + one-pass
     /// positions rebuild).
     static T09_KEYED_REBUILD_PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The class-index maintenance event count — one per membership
+    /// mutation (a track/drop on the queued/blocked/held sets), the
+    /// update-cost census's per-op measure (the whole of the index's
+    /// per-transition update work; the keyed lanes' sift upkeep rides
+    /// `T09_KEYED_ELEMENT_MOVES` beside it).
+    static T09_CLASS_MAINTENANCE_EVENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// Records one entry visited by a class-keyed extraction path or a
-/// bulk `extract_if` closure (see `T09_INDEXED_ENTRIES_TOUCHED`).
+/// Records one entry visited by a class-keyed extraction path, a
+/// bulk `extract_if` closure, the held map's full collect/view walk,
+/// or a held-side indexed member loop (see
+/// `T09_INDEXED_ENTRIES_TOUCHED`).
 /// Test-only; empty in production builds.
 #[inline]
 fn note_indexed_entry_touched() {
@@ -1546,6 +1554,17 @@ fn note_keyed_element_move() {
 fn note_keyed_rebuild_pass() {
     #[cfg(test)]
     T09_KEYED_REBUILD_PASSES.with(|counter| counter.set(counter.get() + 1));
+}
+
+/// Records one class-index membership mutation — one track/drop on
+/// the queued/blocked/held member sets, the whole of the index's
+/// per-transition update work (see
+/// `T09_CLASS_MAINTENANCE_EVENTS`; each such mutation is one O(log)
+/// keyed-set operation). Test-only; empty in production builds.
+#[inline]
+fn note_class_maintenance_event() {
+    #[cfg(test)]
+    T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.set(counter.get() + 1));
 }
 
 /// Converts a buffer slot to the positions map's u32 value: the lane
@@ -2382,6 +2401,7 @@ fn class_track_queued(
     due: Tick,
     seq: u64,
 ) {
+    note_class_maintenance_event();
     let membership = index.entry(class).or_default();
     match field {
         Field::Near => {
@@ -2396,6 +2416,7 @@ fn class_track_queued(
 /// Drops one queued member; the outer entry leaves with the class's
 /// last member anywhere.
 fn class_drop_queued(index: &mut ClassIndex, class: EventClass, field: Field, due: Tick, seq: u64) {
+    note_class_maintenance_event();
     let Some(membership) = index.get_mut(&class) else {
         return;
     };
@@ -2415,6 +2436,7 @@ fn class_drop_queued(index: &mut ClassIndex, class: EventClass, field: Field, du
 /// Records one blocked member (ascending-seq canonical order comes
 /// from the set itself).
 fn class_track_blocked(index: &mut ClassIndex, class: EventClass, seq: u64) {
+    note_class_maintenance_event();
     index.entry(class).or_default().blocked.insert(seq);
 }
 
@@ -2422,6 +2444,7 @@ fn class_track_blocked(index: &mut ClassIndex, class: EventClass, seq: u64) {
 /// blocked obligation's field irrelevant here — membership is
 /// lane-blind until the release path re-queues it).
 fn class_drop_blocked(index: &mut ClassIndex, class: EventClass, seq: u64) {
+    note_class_maintenance_event();
     let Some(membership) = index.get_mut(&class) else {
         return;
     };
@@ -2433,11 +2456,13 @@ fn class_drop_blocked(index: &mut ClassIndex, class: EventClass, seq: u64) {
 
 /// Records one held member.
 fn class_track_held(index: &mut ClassIndex, class: EventClass, seq: u64) {
+    note_class_maintenance_event();
     index.entry(class).or_default().held.insert(seq);
 }
 
 /// Drops one held member.
 fn class_drop_held(index: &mut ClassIndex, class: EventClass, seq: u64) {
+    note_class_maintenance_event();
     let Some(membership) = index.get_mut(&class) else {
         return;
     };
@@ -2868,7 +2893,10 @@ impl<W: World> Spine<W> {
     pub fn held_view(&self) -> Vec<ObligationView<'_>> {
         self.held
             .values()
-            .map(|pending| pending.view(ObligationLocation::Held))
+            .map(|pending| {
+                note_indexed_entry_touched();
+                pending.view(ObligationLocation::Held)
+            })
             .collect()
     }
 
@@ -3356,6 +3384,7 @@ impl<W: World> Spine<W> {
         let unfinished = &self.unfinished;
         let next_seq = self.next_seq;
         let extracted = self.blocked.extract_if(.., |_, event| {
+            note_indexed_entry_touched();
             matches(&event_view(event, ObligationLocation::Blocked))
         });
         for (seq, event) in extracted {
@@ -3901,6 +3930,7 @@ impl<W: World> Spine<W> {
         let next_seq = self.next_seq;
         let mut resumed = 0u32;
         let extracted = self.held.extract_if(.., |_, pending| {
+            note_indexed_entry_touched();
             matches(&pending.view(ObligationLocation::Held))
         });
         for (seq, pending) in extracted {
@@ -4258,6 +4288,7 @@ impl<W: World> Spine<W> {
         let unfinished = &self.unfinished;
         let next_seq = self.next_seq;
         for seq in blocked_members {
+            note_indexed_entry_touched();
             if let Some(event) = self.blocked.remove(&seq) {
                 // Leave the dependency-release path hold-unaware: drop
                 // this event's registrations on its unexecuted deps.
@@ -4392,6 +4423,7 @@ impl<W: World> Spine<W> {
         let next_seq = self.next_seq;
         let mut resumed = 0u32;
         for seq in held_members {
+            note_indexed_entry_touched();
             let Some(pending) = self.held.remove(&seq) else {
                 continue;
             };
@@ -4554,7 +4586,10 @@ impl<W: World> Spine<W> {
             return membership
                 .held
                 .iter()
-                .filter_map(|seq| self.held.get(seq))
+                .filter_map(|seq| {
+                    note_indexed_entry_touched();
+                    self.held.get(seq)
+                })
                 .map(|pending| pending.view(ObligationLocation::Held))
                 .collect();
         }
@@ -13938,11 +13973,11 @@ mod tests {
     }
 
     /// THE SCALING EVIDENCE (the lane's second mandatory test, the
-    /// post-stage-2 form): the affected work fixed (the target owns
-    /// 40 obligations at every size) while the unrelated population
-    /// grows 100×. The held-side indexed queries —
-    /// `held_class_view` and `resume_class` — are FLAT in the
-    /// unrelated population (the member set resolves through the
+    /// post-stage-2 form, made DETERMINISTIC): the affected work
+    /// fixed (the target owns 40 obligations at every size) while
+    /// the unrelated population grows 100×. The held-side indexed
+    /// queries — `held_class_view` and `resume_class` — are FLAT in
+    /// the unrelated population (the member set resolves through the
     /// held map's keyed lookup; the scan forms walk the whole map).
     /// The queue-side indexed suspend's EMPTY-membership arm — the
     /// dormant-region common case — is flat through the early exit
@@ -13950,35 +13985,86 @@ mod tests {
     /// lanes. The queue-side WITH-MEMBERS arm — the stage-1 honest
     /// residual (O(lane): the `BinaryHeap` admitted no keyed
     /// removal) — is FLAT post-stage-2: the keyed lane's named
-    /// extraction touches only its own members (the §6 headline;
-    /// pod-observational numbers in the unoptimized test profile;
-    /// the assertions are the robust invariants only, the
-    /// witness-index lane's discipline).
+    /// extraction touches only its own members (the §6 headline).
+    /// THE ASSERTIONS are the T09 probe's DETERMINISTIC walk counts
+    /// (the census discipline — exact integers at every size, never
+    /// timings): the scan forms visit EXACTLY the fixture's whole
+    /// population half, the indexed forms EXACTLY the target's forty
+    /// (or nothing, through the early exit) — flatness is an
+    /// EQUALITY and growth is the fixture's exact 100× arithmetic.
+    /// The wall-clock numbers stay pod-observational ONLY (printed,
+    /// never gated — the sim04 census's house rule); the ratio
+    /// thresholds the timing bounds carried were a shared-runner
+    /// noise flake (a macOS CI leg failed on an inflated 1k
+    /// baseline) and are gone with them.
     #[test]
     fn class_indexed_queries_are_flat_in_unrelated_population() {
         let sizes = [1_000usize, 10_000, 100_000];
         const OWN: usize = 40;
+        // The deterministic walk-count series (the T09 probe — the
+        // pinned quantities).
+        let mut held_scan_walks = [0u64; 3];
+        let mut held_indexed_walks = [0u64; 3];
+        let mut resume_scan_walks = [0u64; 3];
+        let mut resume_indexed_walks = [0u64; 3];
+        let mut suspend_scan_walks = [0u64; 3];
+        let mut suspend_indexed_walks = [0u64; 3];
+        let mut empty_scan_walks = [0u64; 3];
+        let mut empty_indexed_walks = [0u64; 3];
+        // The pod-observational timing series (printed, never gated).
         let mut held_scan = [0u64; 3];
         let mut held_indexed = [0u64; 3];
         let mut resume_scan = [0u64; 3];
         let mut resume_indexed = [0u64; 3];
-        let mut empty_scan = [0u64; 3];
-        let mut empty_indexed = [0u64; 3];
         let mut suspend_scan = [0u64; 3];
         let mut suspend_indexed = [0u64; 3];
+        let mut empty_scan = [0u64; 3];
+        let mut empty_indexed = [0u64; 3];
         for (i, &total) in sizes.iter().enumerate() {
+            let held_total = total / 2;
+            let queued_total = total / 2;
             let mut scan_spine = build_class_scaling_fixture(total, OWN);
             let mut indexed_spine = build_class_scaling_fixture(total, OWN);
+            // The probe reads are only meaningful on the indexed
+            // branch — the fixture's closing class-keyed call must
+            // have materialized the index (the lazy gate).
+            assert!(
+                indexed_spine.class_index.is_some(),
+                "size {total}: the fixture's closing class-keyed call materialized the index"
+            );
 
-            held_scan[i] = class_median_ns(9, || {
-                let _ = scan_spine
-                    .held_view()
-                    .into_iter()
+            // The held arms: one counted call each (the count is
+            // pinned against the fixture's arithmetic right here),
+            // the timing beside them.
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            let held_all = scan_spine.held_view();
+            held_scan_walks[i] = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            assert_eq!(
+                held_all.len(),
+                held_total,
+                "size {total}: the scan view materializes every held entry"
+            );
+            assert_eq!(
+                held_all
+                    .iter()
                     .filter(|view| view.class == TARGET_CLASS)
-                    .count();
+                    .count(),
+                OWN,
+                "size {total}: the target's forty are among them"
+            );
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            let held_own = indexed_spine.held_class_view(TARGET_CLASS);
+            held_indexed_walks[i] = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            assert_eq!(
+                held_own.len(),
+                OWN,
+                "size {total}: the indexed view answers the whole membership"
+            );
+            held_scan[i] = class_median_ns(9, || {
+                let _ = scan_spine.held_view();
             });
             held_indexed[i] = class_median_ns(60, || {
-                let _ = indexed_spine.held_class_view(TARGET_CLASS).len();
+                let _ = indexed_spine.held_class_view(TARGET_CLASS);
             });
 
             // The transitions are state-mutating: the cycle
@@ -13986,24 +14072,64 @@ mod tests {
             // repetition measures the identical state and BOTH timed
             // legs move real members (the fixture enters held; the
             // resume leg queues the target's forty; the suspend leg
-            // partitions them back out of the lanes).
+            // partitions them back out of the lanes). Every leg is
+            // ALSO counted on EVERY repetition — each count is
+            // pinned against the fixture's arithmetic, so the
+            // determinism across repetitions is proven, never
+            // assumed.
             let mut resume_samples = Vec::new();
             let mut resume_indexed_samples = Vec::new();
             let mut suspend_samples = Vec::new();
             let mut suspend_indexed_samples = Vec::new();
             for _ in 0..9 {
+                T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
                 let started = std::time::Instant::now();
                 scan_spine.resume_matching(|view| view.class == TARGET_CLASS);
                 resume_samples.push(started.elapsed().as_nanos() as u64);
+                let walked = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+                assert_eq!(
+                    walked, held_total as u64,
+                    "size {total}: the scan resume visits every held entry (identical every \
+                     repetition)"
+                );
+                resume_scan_walks[i] = walked;
+
+                T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
                 let started = std::time::Instant::now();
                 indexed_spine.resume_class(TARGET_CLASS);
                 resume_indexed_samples.push(started.elapsed().as_nanos() as u64);
+                let walked = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+                assert_eq!(
+                    walked, OWN as u64,
+                    "size {total}: the indexed resume touches exactly the membership \
+                     (identical every repetition)"
+                );
+                resume_indexed_walks[i] = walked;
+
+                T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
                 let started = std::time::Instant::now();
                 scan_spine.suspend_matching(|view| view.class == TARGET_CLASS);
                 suspend_samples.push(started.elapsed().as_nanos() as u64);
+                let walked = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+                assert_eq!(
+                    walked,
+                    (queued_total + OWN) as u64,
+                    "size {total}: the scan suspend visits every queued entry — the fixture's \
+                     half plus the cycle's forty (identical every repetition)"
+                );
+                suspend_scan_walks[i] = walked;
+
+                T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
                 let started = std::time::Instant::now();
                 indexed_spine.suspend_class(TARGET_CLASS);
                 suspend_indexed_samples.push(started.elapsed().as_nanos() as u64);
+                let walked = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+                assert_eq!(
+                    walked, OWN as u64,
+                    "size {total}: the with-members indexed suspend touches exactly its own \
+                     members (identical every repetition)"
+                );
+                suspend_indexed_walks[i] = walked;
             }
             let median = |samples: &mut Vec<u64>| {
                 samples.sort_unstable();
@@ -14015,7 +14141,14 @@ mod tests {
             suspend_indexed[i] = median(&mut suspend_indexed_samples);
 
             // The empty-class arms: state-neutral on both forms (the
-            // generic still drains, sorts, and re-heaps both lanes).
+            // generic still drains, sorts, and re-heaps both lanes)
+            // — one counted call each, the timing beside them.
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            scan_spine.suspend_matching(|view| view.class == ABSENT_CLASS);
+            empty_scan_walks[i] = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            indexed_spine.suspend_class(ABSENT_CLASS);
+            empty_indexed_walks[i] = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
             empty_scan[i] = class_median_ns(9, || {
                 scan_spine.suspend_matching(|view| view.class == ABSENT_CLASS);
             });
@@ -14025,70 +14158,108 @@ mod tests {
 
             println!(
                 "ca08 scaling (population {total:6}, target owns {OWN}): held_view scan \
-                 {h_scan:9} ns vs indexed {h_idx:8} ns; resume scan {r_scan:9} ns vs indexed \
-                 {r_idx:8} ns; empty-class suspend scan {e_scan:9} ns vs indexed {e_idx:7} ns; \
-                 with-members suspend scan {s_scan:9} ns vs indexed {s_idx:8} ns \
-                 (pod-observational, test profile)",
+                 {h_scan:9} ns (walks {h_sw:6}) vs indexed {h_idx:8} ns (walks {h_iw:2}); \
+                 resume scan {r_scan:9} ns (walks {r_sw:6}) vs indexed {r_idx:8} ns (walks \
+                 {r_iw:2}); empty-class suspend scan {e_scan:9} ns (walks {e_sw:6}) vs \
+                 indexed {e_idx:7} ns (walks {e_iw:2}); with-members suspend scan \
+                 {s_scan:9} ns (walks {s_sw:6}) vs indexed {s_idx:8} ns (walks {s_iw:2}) \
+                 (pod-observational timings; the walk counts are the deterministic pins)",
                 h_scan = held_scan[i],
                 h_idx = held_indexed[i],
+                h_sw = held_scan_walks[i],
+                h_iw = held_indexed_walks[i],
                 r_scan = resume_scan[i],
                 r_idx = resume_indexed[i],
+                r_sw = resume_scan_walks[i],
+                r_iw = resume_indexed_walks[i],
                 e_scan = empty_scan[i],
                 e_idx = empty_indexed[i],
+                e_sw = empty_scan_walks[i],
+                e_iw = empty_indexed_walks[i],
                 s_scan = suspend_scan[i],
                 s_idx = suspend_indexed[i],
+                s_sw = suspend_scan_walks[i],
+                s_iw = suspend_indexed_walks[i],
             );
         }
 
-        // The scan forms grow linearly with the unrelated population
-        // (the 100× range must show at least 15× — expected ~50-100×;
-        // the with-members suspend's scan includes the O(N log N)
-        // sort, at least 10×).
-        for (label, series, factor) in [
-            ("held_view", &held_scan, 15u64),
-            ("resume", &resume_scan, 15),
-            ("empty-class suspend", &empty_scan, 10),
-            ("with-members suspend", &suspend_scan, 10),
-        ] {
-            assert!(
-                series[2] >= factor * series[0].max(1),
-                "{label}: the scan form grows with the unrelated population (measured {} → {} \
-                 ns across 1k → 100k)",
-                series[0],
-                series[2]
+        // THE DETERMINISTIC CENSUS, restated over the recorded series
+        // (the T09 probe discipline — exact integers, never timings):
+        // every walk count is the fixture's own arithmetic. The scan
+        // forms visit EXACTLY the whole population half — held side
+        // and queued side alike — and the indexed forms EXACTLY the
+        // target's forty, or NOTHING through the empty-membership
+        // early exit. Flatness is an equality at every size; the
+        // growth is the exact 100× population arithmetic (no ratio
+        // thresholds, no runner noise — the timing-bound flake class
+        // is structurally gone).
+        for (i, &total) in sizes.iter().enumerate() {
+            let half = total as u64 / 2;
+            let own = OWN as u64;
+            assert_eq!(
+                held_scan_walks[i], half,
+                "size {total}: the scan held view walks the whole held map"
+            );
+            assert_eq!(
+                resume_scan_walks[i], half,
+                "size {total}: the scan resume visits every held entry"
+            );
+            assert_eq!(
+                suspend_scan_walks[i],
+                half + own,
+                "size {total}: the scan suspend visits every queued entry (the fixture's \
+                 half plus the cycle's forty)"
+            );
+            assert_eq!(
+                empty_scan_walks[i], half,
+                "size {total}: the empty-class scan still walks every queued entry"
+            );
+            assert_eq!(
+                held_indexed_walks[i], own,
+                "size {total}: the indexed held view touches exactly the membership"
+            );
+            assert_eq!(
+                resume_indexed_walks[i], own,
+                "size {total}: the indexed resume touches exactly the membership"
+            );
+            assert_eq!(
+                suspend_indexed_walks[i], own,
+                "size {total}: the with-members indexed suspend touches exactly its own \
+                 members (the T09 stage-2 headline)"
+            );
+            assert_eq!(
+                empty_indexed_walks[i], 0,
+                "size {total}: the empty-membership indexed arm touches nothing (the early \
+                 exit)"
             );
         }
-        // The with-members queue-side partition — T09 STAGE 2: the
-        // keyed lane's named extraction is FLAT in the unrelated
-        // population (O(m log N) — the design's §6 headline
-        // assertion, replacing the stage-1 honest residual pin the
-        // `BinaryHeap`'s missing keyed removal forced). It joins the
-        // flat set with the same ≤3× + headroom shape, and keeps the
-        // never-regress comparison against the predicate form.
-        for (label, series, headroom) in [
-            ("held_class_view", &held_indexed, 20_000u64),
-            ("resume_class", &resume_indexed, 40_000),
-            ("suspend_class (empty)", &empty_indexed, 20_000),
-            ("suspend_class (with members)", &suspend_indexed, 40_000),
-        ] {
-            assert!(
-                series[2] <= 3 * series[0] + headroom,
-                "{label}: the indexed query is flat in the unrelated population (measured {} → \
-                 {} ns across 1k → 100k)",
-                series[0],
-                series[2]
-            );
-        }
-        // CA-08's never-regress pin, kept beside the flat pin: the
-        // keyed extraction must also stay ahead of the predicate form
-        // that still pays the canonical sort and the per-entry
-        // predicate calls, at the largest population.
+        // The growth/flatness story as exact arithmetic across the
+        // 100× population range: the held-side scan walks grow
+        // EXACTLY 100× (both are the population half), the indexed
+        // walks are the SAME integer at every size.
+        assert_eq!(
+            held_scan_walks[2],
+            100 * held_scan_walks[0].max(1),
+            "the scan walk grows exactly with the population"
+        );
+        assert_eq!(
+            resume_scan_walks[2],
+            100 * resume_scan_walks[0].max(1),
+            "the scan resume's walk grows exactly with the population"
+        );
+        assert_eq!(
+            held_indexed_walks[0], held_indexed_walks[2],
+            "the indexed walk is the same integer at 1k and 100k (exactly flat)"
+        );
+        // CA-08's never-regress pin, in the deterministic form: the
+        // keyed extraction's walk stays strictly inside the predicate
+        // form's at the largest population.
         assert!(
-            suspend_indexed[2] <= suspend_scan[2],
+            suspend_indexed_walks[2] < suspend_scan_walks[2],
             "the indexed with-members suspend never regresses against the predicate form \
-             (measured {} vs {} ns at 100k)",
-            suspend_indexed[2],
-            suspend_scan[2]
+             ({} vs {} walks at 100k)",
+            suspend_indexed_walks[2],
+            suspend_scan_walks[2]
         );
     }
 
@@ -14100,9 +14271,14 @@ mod tests {
     /// post-stage-2, the keyed lanes' sift upkeep: one hash probe
     /// plus two map writes per sift swap (measured BESIDE the CA-08
     /// overhead, never replacing it — the design's §1.7 discipline).
-    /// Bounded by a small multiple of the plain path's per-op cost,
-    /// growing sub-linearly (log) in the population. The lazy gate
-    /// is pinned beside it: a spine whose driver never makes a
+    /// THE ASSERTIONS are the T09 probe's DETERMINISTIC counters
+    /// (the census discipline — exact integers, never timings): the
+    /// membership-mutation count is the fixture's exact per-transition
+    /// arithmetic (one mutation per transition, the plain twin zero),
+    /// the keyed element moves are depth-bounded per lane operation,
+    /// and no bulk-rebuild pass ever runs; the per-op move rate's
+    /// sub-linearity is the cross-multiplied integer form. The lazy
+    /// gate is pinned beside it: a spine whose driver never makes a
     /// class-keyed call stays unmaterialized AND PLAIN through the
     /// whole workload — the property that keeps the
     /// `spine_allocations` pins' scenario byte-identical.
@@ -14150,7 +14326,78 @@ mod tests {
 
     #[test]
     fn class_index_maintenance_overhead_is_bounded_and_the_index_stays_lazy() {
+        // THE DETERMINISTIC UPDATE CENSUS (the T09 probe discipline —
+        // exact integers, never timings): the index's per-transition
+        // update work is EXACTLY one membership mutation per
+        // transition — the fixture's own arithmetic: the anchor
+        // tracks once and never resolves, every free entry tracks at
+        // schedule and drops at execution (two each), every tenth
+        // entry parks on the anchor (track at schedule + drop-queued
+        // + track-blocked at the park, three each) — 2×total +
+        // total/10 + 1 membership mutations, INDEPENDENT of tick
+        // count, layout, and runner. The plain twin mutates NOTHING
+        // (the lazy gate's counter form). The keyed upkeep beside it:
+        // element moves bounded by the lane DEPTH per lane operation
+        // (2×total + 1 lane ops — one push per schedule, one pop per
+        // execution, one keyed removal per park) and ZERO
+        // bulk-rebuild passes (the sift upkeep only).
+        let mut first_moves = 0u64;
+        let mut first_lane_ops = 1u64;
+        let mut last_moves = 0u64;
+        let mut last_lane_ops = 1u64;
         for &total in &[2_000usize, 20_000] {
+            let tenth = total / 10;
+            let events_expected = (2 * total + tenth + 1) as u64;
+            let lane_ops = (2 * total + 1) as u64;
+            let depth = u64::from(64 - (total as u64).leading_zeros().max(1));
+
+            T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.set(0));
+            let _plain_probe = run_class_workload(total, false);
+            assert_eq!(
+                T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.get()),
+                0,
+                "population {total}: the plain workload never mutates the index (the lazy \
+                 gate, counter form)"
+            );
+
+            T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.set(0));
+            T09_KEYED_ELEMENT_MOVES.with(|counter| counter.set(0));
+            T09_KEYED_REBUILD_PASSES.with(|counter| counter.set(0));
+            let _live_probe = run_class_workload(total, true);
+            let events = T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.get());
+            let moves = T09_KEYED_ELEMENT_MOVES.with(|counter| counter.get());
+            let passes = T09_KEYED_REBUILD_PASSES.with(|counter| counter.get());
+            assert_eq!(
+                events,
+                events_expected,
+                "population {total}: the maintained index mutates exactly once per \
+                 transition (the anchor once, {tenth} parked tenths three each, \
+                 {} free entries two each)",
+                total - tenth
+            );
+            assert_eq!(
+                passes, 0,
+                "population {total}: the maintained path bulk-rebuilds no lane (the sift \
+                 upkeep only)"
+            );
+            assert!(
+                moves <= lane_ops * (2 * depth + 2),
+                "population {total}: the keyed upkeep's element moves are bounded by the \
+                 lane DEPTH ({moves} moves over {lane_ops} lane ops at depth <= {depth})"
+            );
+            if total == 2_000 {
+                first_moves = moves;
+                first_lane_ops = lane_ops;
+            } else {
+                last_moves = moves;
+                last_lane_ops = lane_ops;
+            }
+
+            // The pod-observational timing row, printed BESIDE the
+            // deterministic pins — never gated (the sim04 census's
+            // house rule; the timing bound this test once carried was
+            // the same shared-runner noise class the scaling test's
+            // corrective removed).
             let plain = class_median_ns(5, || {
                 let _ = run_class_workload(total, false);
             });
@@ -14160,15 +14407,25 @@ mod tests {
             println!(
                 "ca08 update cost (population {total:6}): schedule+execute workload plain \
                  {plain:11} ns vs index-live {live:11} ns ({:.2}×, pod-observational, test \
-                 profile)",
+                 profile; the deterministic pins: {events} membership mutations, {moves} \
+                 element moves over {lane_ops} lane ops, {passes} rebuild passes)",
                 live as f64 / plain.max(1) as f64
             );
-            assert!(
-                live <= 6 * plain + 20_000_000,
-                "population {total}: the index maintenance overhead is bounded (measured \
-                 {live} ns against {plain} ns plain)"
-            );
         }
+        // The sub-linearity claim, deterministic: the per-lane-op
+        // move rate grows with the lane DEPTH across the 10×
+        // population range (11 → 15 bits), never with the population
+        // — at most doubled per-op while the population grew 10×
+        // (cross-multiplied integers, no floats).
+        assert!(
+            last_moves * first_lane_ops <= 2 * first_moves * last_lane_ops,
+            "the keyed upkeep's per-lane-op move rate grows with the lane DEPTH, not the \
+             population ({} moves over {} lane ops at 20k vs {} over {} at 2k)",
+            last_moves,
+            last_lane_ops,
+            first_moves,
+            first_lane_ops
+        );
         // The lazy gate — the allocation-pin scenario's guarantee,
         // restated as its own pin: no class-keyed call, no index AND
         // NO KEYED LANE (T09 §4.3 — the Plain arm is the literal std
@@ -14717,14 +14974,20 @@ mod tests {
             // extract_if passes visit the lanes as they stand when
             // the pass begins (the 40 moved ids leave DURING it).
             let generic_queued = (generic.near_queue.len() + generic.far_queue.len()) as u64;
+            // The blocked map the generic form ALSO walks (the
+            // predicate's third arm — the fixture's parked dependent;
+            // the probe now counts it, the complete visitation).
+            let generic_blocked = generic.blocked_count() as u64;
             T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
             let generic_moved = generic.suspend_ids(&generic_ids);
             let baseline_touched = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
             assert_eq!(generic_moved, SIM04_OWN as u32);
             assert_eq!(
-                baseline_touched, generic_queued,
-                "(population {total}): the generic form visits every queued entry (the \
-                 recorded baseline: {generic_queued} visits for {SIM04_OWN} moved ids)"
+                baseline_touched,
+                generic_queued + generic_blocked,
+                "(population {total}): the generic form visits every queued entry and the \
+                 whole blocked map (the recorded baseline: {generic_queued} queued + \
+                 {generic_blocked} blocked visits for {SIM04_OWN} moved ids)"
             );
             // The two enumerations the baseline twin also paid (the
             // audit's first two): each `collect_matching` scans both
