@@ -64,7 +64,12 @@ pub(super) unsafe extern "system" fn validation_callback(
     data: *const vk::DebugUtilsMessengerCallbackDataEXT,
     _user_data: *mut core::ffi::c_void,
 ) -> vk::Bool32 {
+    // SAFETY: the debug-utils callback contract — the layer passes
+    // a valid `data` pointer for the duration of the call; the null
+    // check guards the spec's reserved-null edge before the read.
     if let Some(record) = (!data.is_null()).then(|| unsafe { &*data }) {
+        // SAFETY: `p_message` is a spec-guaranteed NUL-terminated
+        // string the layer owns for the duration of the callback.
         let text = unsafe { CStr::from_ptr(record.p_message) }
             .to_string_lossy()
             .into_owned();
@@ -225,6 +230,15 @@ impl CaptureState {
     }
 
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {
+        // SAFETY: the pair and mapping are this capture state's
+        // own; both destroy sites are fence-proven idle — the
+        // frame-state teardown runs after the owning Renderer's
+        // device idle (the manifest's ladder), and the ensure
+        // reallocation runs only under the single-flight policy
+        // (a pending request implies no published capture, and the
+        // last take waited its recording slot's fence), so no
+        // pending copy reads the mapping; the null resets below
+        // make the destroy exactly-once.
         unsafe {
             if self.buffer != vk::Buffer::null() {
                 if !self.mapped.is_null() {
@@ -435,12 +449,21 @@ pub(crate) fn take_capture(
             capture.format,
         )
     };
+    // SAFETY: ash FFI — the fence is the recording slot's own (the
+    // take discipline's wait, the same fence the next frame on
+    // that slot waits); the wait is bounded by WAIT_TIMEOUT_NS and
+    // proves the recorded copy complete before the read below.
     unsafe {
         ctx.device
             .wait_for_fences(&[frames.in_flight[slot]], true, WAIT_TIMEOUT_NS)
             .map_err(|error| RendererError::vk(error, "wait_for_fences (capture)"))?;
     }
     let mut bytes = vec![0u8; byte_len];
+    // SAFETY: the fence wait above proved this capture's copy
+    // complete, so the mapping holds the frame's bytes; the source
+    // is the destination's own live mapping and the read is
+    // exactly `byte_len` — the destination's checked size (the
+    // ensure ladder's footprint arithmetic).
     unsafe {
         std::ptr::copy_nonoverlapping(
             frames.capture.mapped as *const u8,

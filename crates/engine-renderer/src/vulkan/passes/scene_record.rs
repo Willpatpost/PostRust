@@ -270,7 +270,16 @@ unsafe fn record_proxy_sequence(
     };
     // THE WET RECEIVER, between the opaque kinds and the translucent
     // rain kind (finding 14's ordered blend).
+    // SAFETY: the callee's documented `# Safety` contract — the cmd
+    // is recording inside the scene pass, past the opaque draws
+    // (this exact placement), this slot's FrameParams region holds
+    // the frame's true camera, and the reflection barrier preceded
+    // the scene pass (the frame flow's recording order).
     unsafe { record_wet_receiver(ctx, pipes, cmd, slot, ground) };
+    // SAFETY: the callee's documented `# Safety` contract —
+    // draw_kinds' [Rain] slice (the same arguments the opaque call
+    // above carries; the frame flow satisfies the slot-ownership
+    // precondition at Phase 3).
     let rain_calls = unsafe {
         proxy_state.draw_rain_kind(ctx, cmd, slot, upload, pipelines, &skinned, &vehicle, &rain)
     };

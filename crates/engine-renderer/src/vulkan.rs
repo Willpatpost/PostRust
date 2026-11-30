@@ -82,8 +82,10 @@
 //! (finding A). The buffer is destroyed only while the device is idle,
 //! after the draws reading it.
 //!
-//! **Destruction order** — `device_wait_idle` → command buffers/pool,
-//! present semaphores, acquire semaphores, fences, query pool → swapchain
+//! **Destruction order** — `device_wait_idle` → the frame state's
+//! query pool, fences, present semaphores, acquire semaphores,
+//! capture pair, overlay slots' mapped buffers, and command pool
+//! last (freeing its command buffers) → swapchain
 //! framebuffers, views, per-image depth views/images/memories, swapchain
 //! (framebuffers **before** the render pass they reference) → pipelines,
 //! layouts, render pass and scene buffers → atlas pool, layout, sampler, image

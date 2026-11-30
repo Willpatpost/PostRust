@@ -863,3 +863,33 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   703→705 Linux+Windows, selftest aggregate 1991→1993 (all cases green). **This
   closes P3 wave 3 — 19 of 33; wave 4 (na15 RENDER-07 + the docs batch, na16
   RENDER-09) is dispatched and running.**
+
+- **16:05–16:22Z (orchestrator-review-20) — the P3 wave's tenth landing (this PR):
+  na16, RENDER-09 the src/vulkan SAFETY pass (COMMENTS ONLY).** Lane
+  `ee/na16-vulkan-safety` @ `cd0f1ec` (the five pass commits `cedd6f4`/`5d81398`/
+  `5ab3d03`/`2e0ee32`/`429a937` + the post-#109 freshness merge), seat-verified
+  against the tree: **zero-behavior proof re-run** — the whole-branch vulkan/
+  diff's non-comment lines are exactly the two disclosed pairs (the post_draw
+  `check_target_fault` verbatim move; the frame.rs `.map_err` whitespace-only
+  re-indent, `git diff -w` empty); **census re-run with the report's awk** —
+  335 blocks at both trees, covered 161 → 335 (the audit's drifted 327/142
+  reconciled in the lane report); **comment-truth spot-reads** — context.rs's
+  creation ladder + the six partial-init arms (reverse creation order, exactly
+  once, immediate error return — verified against the destroy bodies), frame.rs's
+  record cascade + the CA-10 acquire-semaphore citation, resources.rs's
+  exactly-one-binding + the ScopedMappedBuffer CA-11 never-installed-replacement
+  argument, capture.rs's single-flight proof, skinned_draw.rs's `ensure_capacity`
+  header corrected to the landed R10 growth-window drain (the lane's one
+  disclosed deviation, verified the current truth); **one seat corrective
+  (`0694a51`, comments-only)**: the destruction-order manifest's frame-state
+  list reordered to the code's actual teardown sequence — the pre-existing text
+  enumerated the reverse category order, which na16's new frame.rs destroy
+  citation surfaced as a false attribution (behavior identical: post-idle
+  category order is immaterial). Gates fmt 0 / clippy-renderer 0 / workspace
+  check 0. **Measurements seat-run with the workflow's own cmd+awk — renderer
+  shard 382/0/9, renderer-release 382/9: pins UNCHANGED as predicted;
+  fingerprint selftest ×2 byte-identical at the campaign pins**
+  (engine=6504123a47cab66f, state=937bd3b6f56f07e0). **No pin movement (this
+  commit is the landing record): a comment-only diff moves no count, no
+  fingerprint, no literal.** Full report:
+  ~/postrust-logs/review-campaign/reports/na16-cd0f1ec.md.
