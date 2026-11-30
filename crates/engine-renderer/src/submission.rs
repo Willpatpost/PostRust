@@ -627,23 +627,21 @@ pub(crate) fn admit_population(
         && pose_bytes.len() == population.npc_poses.len() * crate::animation::POSE_STRIDE;
     // R1 (D-EE-11, Arm B) — the CA-10 deferred-commit discipline:
     // this check runs BEFORE both repacks, so an unsuccessful
-    // admission establishes NOTHING.
+    // admission establishes NOTHING. RENDER-01: the scan itself is
+    // the SHARED predicate — the same one-implementation form
+    // `PopulationStore::retain` and `update`'s post-state re-run
+    // carry.
     if !full_reuse
-        && population
-            .npc
-            .iter()
-            .any(|instance| instance.pose_index as usize >= population.npc_poses.len())
+        && let Some((_, highest)) = crate::population_snapshot::pose_index_beyond_blocks(
+            population.npc,
+            population.npc_poses.len(),
+        )
     {
         return Err(RendererError::Vulkan(format!(
             "a npc pose index falls outside the supplied pose blocks \
              ({} blocks, highest index {})",
             population.npc_poses.len(),
-            population
-                .npc
-                .iter()
-                .map(|instance| instance.pose_index)
-                .max()
-                .unwrap_or(0)
+            highest
         )));
     }
     // The instance repack — R7: the digest FOLDS into the emit pass

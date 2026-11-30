@@ -899,6 +899,29 @@ pub struct PopulationStore {
     next_revision: u64,
 }
 
+/// RENDER-01 (nov29audit): THE POSE-INDEX ADMISSION PREDICATE —
+/// the one shared implementation behind every site that admits npc
+/// instances against pose blocks: the borrowed path's pre-admission
+/// scan (`submission.rs`), [`PopulationStore::retain`], and
+/// [`PopulationStore::update`]'s post-state re-run. Pure — one
+/// pass, no allocation, no mutation. Returns the npc holding the
+/// HIGHEST pose index as `(npc index, pose index)` when any pose
+/// index falls outside the `blocks` supplied blocks (the borrowed
+/// path's refusal reports that highest index); `None` when every
+/// npc selects a supplied block (an empty population trivially
+/// validates).
+pub(crate) fn pose_index_beyond_blocks(
+    npc: &[ProxyInstance],
+    blocks: usize,
+) -> Option<(usize, u32)> {
+    let (index, highest) = npc
+        .iter()
+        .enumerate()
+        .max_by_key(|&(_, instance)| instance.pose_index)
+        .map(|(index, instance)| (index, instance.pose_index))?;
+    (highest as usize >= blocks).then_some((index, highest))
+}
+
 impl PopulationStore {
     /// The empty store (the Renderer's construction-time state).
     pub const fn new() -> Self {
@@ -912,11 +935,13 @@ impl PopulationStore {
     /// Retains a fully validated immutable copy of `population`:
     /// the counts reject against the capacities AHEAD of any packing
     /// (the typed refusals the borrowed path's preflights raise),
-    /// every element validates (the repack's own discipline — one
-    /// implementation), both halves pack once, and the first content
-    /// revision mints. The material indices stay per-submit facts
-    /// (validated against the attached scene's table at submission,
-    /// like the borrowed path — the attached table can change).
+    /// every npc's pose index selects a supplied block (RENDER-01:
+    /// the shared pose-index admission predicate — the borrowed
+    /// path's own scan, one implementation), both halves pack once,
+    /// and the first content revision mints. The material indices
+    /// stay per-submit facts (validated against the attached scene's
+    /// table at submission, like the borrowed path — the attached
+    /// table can change).
     pub fn retain(
         &mut self,
         population: &ProxyPopulation<'_>,
@@ -927,6 +952,25 @@ impl PopulationStore {
         ensure_instance_capacity(instance_capacity, total).map_err(RendererError::ProxyPack)?;
         ensure_pose_capacity(pose_capacity, population.npc_poses.len())
             .map_err(RendererError::PosePack)?;
+        // RENDER-01: the pose-index admission predicate — the SAME
+        // shared scan the borrowed path's pre-admission and
+        // update's post-state re-run carry (one implementation). An
+        // out-of-range pose index refuses HERE, before anything
+        // mints: the snapshot frame itself validates nothing per
+        // frame (R7's design), so a retained violation would submit
+        // every frame and the skinned shader would read past the
+        // slot's pose region (`poses[base + joint]`,
+        // `base = pose_index · HUMANOID_JOINTS`).
+        if let Some((_, highest)) =
+            pose_index_beyond_blocks(population.npc, population.npc_poses.len())
+        {
+            return Err(RendererError::Vulkan(format!(
+                "a npc pose index falls outside the supplied pose blocks \
+                 ({} blocks, highest index {})",
+                population.npc_poses.len(),
+                highest
+            )));
+        }
         let slot = self.vacant_slot()?;
         let mut instance_bytes = Vec::new();
         repack_populations_bounded(
@@ -1155,16 +1199,15 @@ impl PopulationStore {
         }
         // The post-state admission predicate: every npc's pose index
         // selects a supplied block (the re-declared and the
-        // untouched alike).
-        for (index, instance) in npc.iter().enumerate() {
-            if instance.pose_index as usize >= poses.len() {
-                return Err(RendererError::Vulkan(format!(
-                    "the npc at index {index} references pose block {} but the \
-                     updated population supplies {} blocks",
-                    instance.pose_index,
-                    poses.len()
-                )));
-            }
+        // untouched alike) — the SAME shared scan the borrowed
+        // path's pre-admission and retain carry (RENDER-01: one
+        // implementation).
+        if let Some((index, pose_index)) = pose_index_beyond_blocks(&npc, poses.len()) {
+            return Err(RendererError::Vulkan(format!(
+                "the npc at index {index} references pose block {pose_index} but the \
+                 updated population supplies {} blocks",
+                poses.len()
+            )));
         }
         // The post-state capacity bounds, ahead of any packing.
         let total = npc.len() + vehicle.len() + rain.len();

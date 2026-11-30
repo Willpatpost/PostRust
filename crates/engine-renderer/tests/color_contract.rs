@@ -371,7 +371,8 @@ fn srgb_checkers_downsample_in_linear_light() {
         width: 2,
         height: 2,
     };
-    let srgb_chain = generate_mip_chain(ColorSemantics::Srgb, extent, &base);
+    let srgb_chain = generate_mip_chain(ColorSemantics::Srgb, extent, &base)
+        .expect("the 2×2 checker is tightly packed RGBA8");
     assert_eq!(srgb_chain.len(), 2, "2×2 carries one derived level");
     let level1 = &srgb_chain[1];
     assert_eq!((level1.extent.width, level1.extent.height), (1, 1));
@@ -381,7 +382,8 @@ fn srgb_checkers_downsample_in_linear_light() {
         "LINEAR-light average 0.5 re-encoded is byte 188 (not 128)"
     );
     // The same checker as LINEAR data boxes directly.
-    let linear_chain = generate_mip_chain(ColorSemantics::LinearData, extent, &base);
+    let linear_chain = generate_mip_chain(ColorSemantics::LinearData, extent, &base)
+        .expect("the same checker, tightly packed");
     assert_eq!(
         &linear_chain[1].texels,
         &[128, 128, 128, 255],
@@ -389,7 +391,8 @@ fn srgb_checkers_downsample_in_linear_light() {
     );
     // A uniform field is a quantization fixed point through the chain.
     let uniform: Vec<u8> = [[128u8, 128, 128, 255]; 4].concat();
-    let chain = generate_mip_chain(ColorSemantics::Srgb, extent, &uniform);
+    let chain = generate_mip_chain(ColorSemantics::Srgb, extent, &uniform)
+        .expect("the uniform field is tightly packed");
     assert_eq!(&chain[1].texels, &[128, 128, 128, 255]);
     // The real procedural texture chains with its base preserved
     // verbatim (D-G5-1's byte stability, through the generator).
@@ -401,7 +404,8 @@ fn srgb_checkers_downsample_in_linear_light() {
             height: 256,
         },
         &procedural,
-    );
+    )
+    .expect("the procedural base is tightly packed RGBA8");
     assert_eq!(chain.len(), 9);
     assert_eq!(chain[0].texels, procedural, "the base level rides verbatim");
     assert_eq!(
@@ -427,7 +431,8 @@ fn mip_chains_cost_the_documented_third_of_base_storage() {
             height: 256,
         },
         &base,
-    );
+    )
+    .expect("the residency fixture's base is tightly packed RGBA8");
     assert_eq!(mip_chain_storage_bytes(&chain), 349_524);
     let ratio = mip_chain_overhead_ratio(&chain);
     assert!(
@@ -476,9 +481,17 @@ fn a_malformed_base_refuses_typed_rather_than_panicking() {
     };
     let outcome =
         std::panic::catch_unwind(|| generate_mip_chain(ColorSemantics::Srgb, extent, &base));
-    outcome.expect(
+    let refusal = outcome.expect(
         "the malformed base must refuse typed, not panic — no \
          assert-panic on a public path (RENDER-02)",
+    );
+    let error = refusal.expect_err("the 2-B/texel base refuses typed");
+    let engine_renderer::RendererError::Vulkan(text) = &error else {
+        panic!("the refusal is a Vulkan error: {error:?}");
+    };
+    assert!(
+        text.contains("is 32768 bytes") && text.contains("tightly packs 65536"),
+        "the refusal names both sides of the disagreement: {text}"
     );
 }
 
