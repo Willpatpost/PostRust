@@ -26,6 +26,11 @@ use super::swapchain::SwapchainState;
 /// [`crate::Renderer`] each frame.
 static VALIDATION_QUEUE: Mutex<Vec<(u8, String)>> = Mutex::new(Vec::new());
 
+/// Environment messages dropped at the queue's 256-entry bound
+/// (RENDER-10's census): counted here, surfaced as ONE synthesized
+/// marker by the next drain — a drop at the bound is never silent.
+static ENVIRONMENT_DROPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Updates to the hint are serialized with queue mutations. An inactive
 /// renderer can skip the queue mutex when no environment message is pending.
 static ENVIRONMENT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -37,25 +42,48 @@ pub(crate) fn environment_pending() -> bool {
 }
 
 /// Takes the queued messages and clears their hint under the same lock.
+/// A nonzero drop census at the bound surfaces here as ONE trailing
+/// marker message (RENDER-10): the drain is the run summary's channel,
+/// so the bounded queue's losses are diagnosable, never silent.
 pub(crate) fn drain_validation_messages() -> Vec<(u8, String)> {
     let mut queue = VALIDATION_QUEUE
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     ENVIRONMENT_PENDING.store(false, Ordering::Relaxed);
-    std::mem::take(&mut *queue)
+    let mut messages = std::mem::take(&mut *queue);
+    let dropped = ENVIRONMENT_DROPPED.swap(0, Ordering::Relaxed);
+    if dropped > 0 {
+        messages.push((
+            1,
+            format!(
+                "{dropped} environment message(s) dropped at the diagnostics \
+                 queue's 256-entry bound"
+            ),
+        ));
+    }
+    messages
 }
 
 /// Records a renderer-observed environment limitation into the
 /// validation diagnostics queue (class 1 = warning) — the existing
 /// channel every run summary drains, so the limitation is explicitly
 /// diagnosable without new architecture (Mac 2 review follow-up B).
+/// RENDER-10: neither failure arm is silent — a poisoned mutex
+/// recovers the queue (the drain's own `into_inner` discipline: the
+/// data is intact, only the locking thread died), a full bound
+/// counts into the drop census the next drain surfaces, and the
+/// pending hint latches on EVERY arm so an inactive renderer still
+/// drains.
 pub(super) fn queue_environment_message(text: String) {
-    if let Ok(mut queue) = VALIDATION_QUEUE.lock()
-        && queue.len() < 256
-    {
+    let mut queue = VALIDATION_QUEUE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if queue.len() < 256 {
         queue.push((1, text));
-        ENVIRONMENT_PENDING.store(true, Ordering::Relaxed);
+    } else {
+        ENVIRONMENT_DROPPED.fetch_add(1, Ordering::Relaxed);
     }
+    ENVIRONMENT_PENDING.store(true, Ordering::Relaxed);
 }
 
 pub(super) unsafe extern "system" fn validation_callback(

@@ -52,6 +52,7 @@ use super::RendererError;
 use super::WAIT_TIMEOUT_NS;
 use super::capture::{
     CaptureFrameEvent, CaptureHandshake, CaptureState, ShadowReadbackState, capture_publication,
+    queue_environment_message,
 };
 use super::context::VulkanContext;
 use super::frame_plan::FramePlan;
@@ -858,8 +859,10 @@ pub(crate) fn render_frame(
     // prior submission complete, so the slot adopts every retiring
     // arena carve (the versioned growth's per-slot retirement gate;
     // the ready retirements release here, after their LAST
-    // referencing fence). Infailable by construction.
-    pipes.note_slot_fence_waited(ctx, slot);
+    // referencing fence). The adoption's refusal is structurally
+    // unreachable behind that wait; RENDER-15 propagates it typed
+    // anyway — no unreachable expect on the frame path.
+    pipes.note_slot_fence_waited(ctx, slot)?;
 
     // Phase 4 — acquire_with_retry: the out-of-date inline recreation
     // and the retry acquire live inside.
@@ -1616,9 +1619,16 @@ fn dispose_failed_acquisition(
                 false
             }
             Err(_present_error) => {
-                // The image stays held (pool shrinkage, fail-visible as
-                // the typed acquire timeout once failures exhaust it);
-                // the semaphore may hold its signal — replaced below.
+                // RENDER-13: the hard-failure arm latches the same
+                // recovery hints as the out-of-date arm above — the
+                // presentation is gone (SURFACE_LOST and family), so
+                // the next frame probes and recreates instead of
+                // presenting into a dead surface. The image stays
+                // held (pool shrinkage, fail-visible as the typed
+                // acquire timeout once failures exhaust it); the
+                // semaphore may hold its signal — replaced below.
+                mark_suboptimal(&mut frames.needs_recreate);
+                frames.surface_probe_pending = true;
                 false
             }
         }
@@ -1750,6 +1760,15 @@ fn dispose_failed_acquisition(
                 true
             }
             Err(_present_error) => {
+                // RENDER-13: the hard-failure arm latches the recovery
+                // hints exactly like the out-of-date arm above (the
+                // presentation is gone — the next frame probes and
+                // recreates). The acquire semaphore was consumed by
+                // the transition submit; the PRESENT semaphore may
+                // hold its signal — the replacement arm below
+                // replaces it.
+                mark_suboptimal(&mut frames.needs_recreate);
+                frames.surface_probe_pending = true;
                 replace_present_semaphore = true;
                 true
             }
@@ -3086,11 +3105,6 @@ fn present_image(
         &mut frames.needs_recreate,
         &mut frames.surface_probe_pending,
     )?;
-    if outcome.presented
-        && let Some(ever) = frames.image_ever_presented.get_mut(image_index as usize)
-    {
-        *ever = true;
-    }
     Ok(())
 }
 
@@ -3121,7 +3135,22 @@ fn record_present_result(
             mark_suboptimal(needs_recreate);
             *surface_probe_pending = true;
         }
-        Err(error) => return Err(RendererError::vk(error, "queue_present")),
+        Err(error) => {
+            // RENDER-13: a hard present failure (SURFACE_LOST —
+            // anything outside the deferred out-of-date family)
+            // latches the same recovery hints as the out-of-date arm:
+            // the presentation is gone, so the next frame's
+            // probe-gated consume-and-recreate block rebuilds once
+            // the drawable is available instead of re-presenting
+            // into a dead surface forever. The error still surfaces
+            // typed below — the hints are the recovery intent, never
+            // a swallow; this frame's submission completed and its
+            // fence signals normally; no synchronization state is
+            // touched here.
+            mark_suboptimal(needs_recreate);
+            *surface_probe_pending = true;
+            return Err(RendererError::vk(error, "queue_present"));
+        }
     }
     Ok(())
 }
@@ -3146,7 +3175,16 @@ fn read_timestamps(ctx: &VulkanContext, frames: &FrameState, slot: usize) -> Opt
             vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT,
         )
     };
-    if result.is_err() {
+    if let Err(error) = result {
+        // RENDER-12: a query-pool read failure is a device-level
+        // anomaly the run summary must be able to name — ONE bounded
+        // queue record per failed read through the existing
+        // environment-diagnostics channel (class 1), never a silent
+        // `None` indistinguishable from "no timing this frame".
+        queue_environment_message(format!(
+            "vkGetQueryPoolResults failed ({error:?}) — GPU timing for the \
+             frame unavailable"
+        ));
         return None;
     }
     // Timestamp counters may be narrower than 64 bits (corrective
