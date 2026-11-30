@@ -362,3 +362,15 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   crate) is OPEN: na18 (engine-persist PERSIST-10..15,17) dispatched 18:00Z;
   PERSIST-16 scoped to its own incremental lane (the audit's
   never-churn-green-pins constraint).
+
+- **18:19Z** — **P4 WAVE at cap 3** (the epoch-22 seat): na19 (engine-core +
+  engine-animation, CORE-08..13) and na20 (engine-renderer, RENDER-10..19)
+  dispatched from main @ `3f76940` (worktrees na19/na20, branches
+  ee/na19-core-p4 / ee/na20-renderer-p4; briefs staged at
+  na19-brief-staged.md / na20-brief-staged.md in the campaign logs, both
+  AGENTS.md-first). The slice batch (SLICE-07..18) is HELD until na18 lands
+  (its PERSIST-10 ripple touches engine-slice test files — one writer per
+  file). Lane PRs to serialize by pin overlap: core shard / renderer shard
+  (both legs) / persist shard + the selftest aggregate. Board verified
+  through `3f76940`: the post-#112 main run 46481716673 all 21 jobs green
+  (both flake-watch legs clean, rerun-green held).
