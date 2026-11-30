@@ -2270,6 +2270,226 @@ mod tests {
         assert_eq!(rows[0].3, 0, "no shed below the retention bound at 512");
         assert!(rows[2].3 > 0, "the shed fired past the bound at 8,192");
     }
+
+    /// (PERSIST-02, nov29audit order 6) The K-vs-R cost witness's
+    /// counting medium — a test-only wrapper over the REAL local
+    /// provider that counts revision-record reads (the restage's
+    /// per-revision cost unit) and content-object reads (the decode
+    /// pass's unit). The `epoch_audit_media` wrapper precedent: no
+    /// production seam exists or is added — the counter lives and
+    /// dies with this battery.
+    struct CountingMedium {
+        inner: LocalFileMedium,
+        record_reads: u64,
+        object_reads: u64,
+    }
+
+    impl CountingMedium {
+        fn over(inner: LocalFileMedium) -> Self {
+            Self {
+                inner,
+                record_reads: 0,
+                object_reads: 0,
+            }
+        }
+    }
+
+    impl CanonicalMedium for CountingMedium {
+        fn head(&mut self) -> Result<Option<Hash>, MediumError> {
+            self.inner.head()
+        }
+
+        fn append_admitted(
+            &mut self,
+            admitted: crate::medium::AdmittedAppend,
+            expected_parent: Option<Hash>,
+        ) -> Result<AppendOutcome, MediumError> {
+            self.inner.append_admitted(admitted, expected_parent)
+        }
+
+        fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+            self.record_reads += 1;
+            self.inner.read_record(id)
+        }
+
+        fn read_object(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+            self.object_reads += 1;
+            self.inner.read_object(hash)
+        }
+
+        fn validate(&mut self) -> Result<crate::medium::ChainSummary, MediumError> {
+            self.inner.validate()
+        }
+
+        fn reconcile_unknown(
+            &mut self,
+            candidate: &Hash,
+        ) -> Result<crate::medium::Reconciliation, MediumError> {
+            self.inner.reconcile_unknown(candidate)
+        }
+
+        fn durability_tier(&self) -> crate::medium::SyncTier {
+            self.inner.durability_tier()
+        }
+
+        fn reclaim(
+            &mut self,
+            directive: &crate::reclaim::ReclaimDirective,
+        ) -> Result<crate::reclaim::ReclaimOutcome, MediumError> {
+            self.inner.reclaim(directive)
+        }
+
+        fn reclaim_pending(
+            &mut self,
+            directive: &crate::reclaim::ReclaimDirective,
+        ) -> Result<bool, MediumError> {
+            self.inner.reclaim_pending(directive)
+        }
+
+        fn begin_reclamation(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation(audit, mk, tick)
+        }
+
+        fn verify_begin_authority(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+        ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority(audit, mk)
+        }
+
+        fn begin_reclamation_v2(
+            &mut self,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation_v2(mk, tick)
+        }
+
+        fn verify_begin_authority_v2(
+            &mut self,
+            mk: &Hash,
+        ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority_v2(mk)
+        }
+
+        fn observe_range_terminal_under_coordination(
+            &mut self,
+            expected: &crate::range_completion::RangeCompletionContext,
+            limits: &crate::range_installation::RangeInstallationLimits,
+        ) -> Result<crate::range_installation::CoordinatedObservation, MediumError> {
+            self.inner
+                .observe_range_terminal_under_coordination(expected, limits)
+        }
+    }
+
+    /// (PERSIST-02, nov29audit order 6) THE K-vs-R RESTAGE COST
+    /// WITNESS — the pre-restage's revision-grouping observable: a
+    /// window of K identities confirmed by R < K revisions performs
+    /// exactly R revision-record reads (one per DISTINCT confirming
+    /// revision — the recovery restore's own grouping,
+    /// `restore_covered_for_recovery`), never K (the per-identity
+    /// shape the audit found: identities confirmed by the same
+    /// revision — the normal shape, one revision batches many keys —
+    /// paying the full read/decode cost once per identity). The
+    /// corpus: R confirmed transactions of K/R identities each, the
+    /// production rotation authoring the ledger over them, the whole
+    /// settled set requested in one window (the pre-restage's own
+    /// `commit_canonical` shape). Authored RED at the pre-fix base
+    /// (the K× reads are the red) — the grouping fix turns it green
+    /// without touching a single restaged byte (the
+    /// `residency_cold_differential` battery pins that side).
+    #[test]
+    fn restage_reads_one_revision_pass_per_distinct_confirming_revision() {
+        let dir = TestDir::new("k-vs-r");
+        let mut pipeline = local_pipeline(&dir);
+        // The audit's normal shape: R distinct confirming revisions,
+        // many identities batched by each.
+        const REVISIONS: u64 = 4;
+        const PER_REVISION: u64 = 40;
+        const WINDOW: u64 = REVISIONS * PER_REVISION;
+        for episode in 1..=REVISIONS {
+            commit_batch(&mut pipeline, episode, PER_REVISION);
+        }
+        assert_eq!(
+            pipeline.commit_canonical().unwrap(),
+            CommitOutcome::NothingPending
+        );
+        // The production rotation (the cold-path differential driver's
+        // shape): author the ledger over the settled history, flip the
+        // journal, reseed, absorb the boundary.
+        let founding = pipeline.founding_snapshot().unwrap();
+        let cold = pipeline.cold_ledger().cloned();
+        let delta = pipeline.ledger_delta();
+        let authored = author_confirmed_ledger(
+            pipeline.medium_mut(),
+            &delta,
+            cold.as_ref(),
+            (founding.0, founding.1, founding.2.as_str()),
+        )
+        .unwrap()
+        .expect("the non-empty delta publishes");
+        let settled: Vec<crate::journal::CommittedTransaction> =
+            pipeline.journal().transactions().to_vec();
+        let retired: Vec<TransactionId> = settled.iter().map(|t| t.id).collect();
+        crate::rotation::rotate_journal_with(&dir.journal(), &[], &[], &retired, None).unwrap();
+        pipeline.reseed_retained(&[]);
+        pipeline.walk_chain_for_rotation().unwrap();
+        let cold = pipeline
+            .cold_ledger()
+            .cloned()
+            .expect("the walk absorbed the ledger");
+        assert_eq!(cold.boundary, authored.revision);
+        drop(pipeline);
+        // The pre-restage window: every settled identity, all below
+        // the boundary (K keys over R confirming revisions).
+        let requested: Vec<ConsequenceId> = (1..=REVISIONS)
+            .flat_map(|episode| {
+                (1..=PER_REVISION).map(move |npc| ConsequenceId::new(1, episode, npc as u32))
+            })
+            .collect();
+        assert_eq!(requested.len() as u64, WINDOW);
+        let mut counting = CountingMedium::over(LocalFileMedium::open(dir.store()).unwrap());
+        let restaged = restage_from_cold(&mut counting, Some(&cold), &requested).unwrap();
+        // The sanity arms (true at the pre-fix base too — the witness
+        // is red on the COST, never on the answers): the whole window
+        // restages, with the full batch-verified coverage.
+        assert_eq!(
+            restaged.len() as u64,
+            WINDOW,
+            "every window identity restages"
+        );
+        let restaged_ids: std::collections::BTreeSet<ConsequenceId> =
+            restaged.iter().map(|row| row.id).collect();
+        assert_eq!(
+            restaged_ids,
+            requested.iter().copied().collect(),
+            "the restaged identities are exactly the requested window"
+        );
+        assert!(
+            restaged
+                .iter()
+                .all(|row| row.answer.coverage_from_batch && !row.answer.entry.coverage.is_empty()),
+            "every answer carries the full batch-verified coverage"
+        );
+        // THE COST WITNESS: exactly one revision-record read per
+        // DISTINCT confirming revision (R), never one per identity
+        // (K) — the recovery's own grouping.
+        println!(
+            "k-vs-r witness: K {WINDOW} identities over R {REVISIONS} revisions — {} record \
+             reads, {} object reads",
+            counting.record_reads, counting.object_reads
+        );
+        assert_eq!(
+            counting.record_reads, REVISIONS,
+            "exactly R revision reads (one per distinct confirming revision), not K"
+        );
+    }
 }
 
 /// (CA-17 stage 2 / D-EE-11 item 3, T13+T14) THE COLD-PATH
