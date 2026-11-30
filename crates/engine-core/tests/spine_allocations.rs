@@ -20,7 +20,13 @@
 //!    could deallocate and reallocate nodes per partial release (the
 //!    independent review's P1 correction; the scenario below
 //!    exercises exactly that path through a two-dependency event
-//!    whose dependencies resolve four ticks apart).
+//!    whose dependencies resolve four ticks apart). The watermark's
+//!    `blocked_index` (CORE-03) follows the same rule by construction:
+//!    a partial release never removes (the waiter stays blocked), so
+//!    its node work happens only at whole-park/release boundaries —
+//!    and steady state allocates NOTHING (the cold window's one-time
+//!    root node is retained across the empty transition, the warm
+//!    pin unchanged; see PINNED_COLD).
 //!
 //! MEASUREMENT ATTRIBUTION (the review's second correction): every
 //! allocation counted inside a window is ENGINE-side — the harness
@@ -61,8 +67,11 @@
 //! This extends the attribution discipline above from "every
 //! counted allocation is engine-side" to "every counted allocation
 //! is engine-side AND on the executing thread". The pin values are
-//! UNCHANGED — the attributed baseline measures the same (18, 6880)
-//! / (9, 3024), because engine-side work all runs on the measuring
+//! UNCHANGED — the attributed baseline measured the same (18, 6880)
+//! / (9, 3024) as then pinned (the pre-CORE-03 values; the cold pin
+//! moved to (19, 7072) at the CORE-03 landing and the warm pin is
+//! unchanged, see PINNED_COLD), because engine-side work all runs on
+//! the measuring
 //! thread; 5000 runs of the fixed binary were clean against the
 //! unfixed binary's 1-in-1000 rate.
 //!
@@ -174,21 +183,34 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 /// COLD window: scheduling and running one full wave on a fresh spine
 /// (every counted allocation is engine-side — see the module docs'
 /// attribution paragraph). Windows-measured; Linux/macOS confirmed by
-/// the CI run at this SHA.
-const PINNED_COLD: (usize, usize) = (18, 6880);
+/// the CI run at this SHA. Repinned (18, 6880) -> (19, 7072) at the
+/// CORE-03 landing: the wave's single park now allocates the
+/// `blocked_index` B-tree's root node (+1 event, +192 B — the
+/// `(Tick, u64)` leaf node), the watermark's blocked-side structural
+/// index in the `held_index` node class. The measured actual, the
+/// one-park root node, not a regression — the investigation this
+/// gate demands is the CORE-03 report row.
+const PINNED_COLD: (usize, usize) = (19, 7072);
 
 /// The measured allocation events and bytes for the WARM window: an
 /// identical second wave on the same spine, scheduled clock-relative
 /// (on time, dependencies four ticks apart), every scratch capacity
 /// retained — the steady-state cost. Structural per-event storage
 /// (index nodes, ledger growth) still allocates by design; anything
-/// beyond the pinned value is overhead.
+/// beyond the pinned value is overhead. UNCHANGED at the CORE-03
+/// landing: the warm wave's own park inserts into the
+/// `blocked_index` root node the cold wave's first park allocated
+/// and the intervening empty transition RETAINED (std's B-tree keeps
+/// the emptied root node), so steady-state parking allocates
+/// nothing — the standing park-path property this gate protects.
 const PINNED_WARM: (usize, usize) = (9, 3024);
 
 /// The SAME scenario and harness measured on the PRE-BATCH
 /// implementation (main @ 30f8c13 with only this test file added):
 /// the equivalent-workload baseline for the reduction claim — the
-/// cold window dropped 87 -> 18 events and 12990 -> 6880 bytes. The
+/// cold window dropped 87 -> 18 events and 12990 -> 6880 bytes (the
+/// pre-CORE-03 pin; 19 events / 7072 bytes at the CORE-03 landing —
+/// the reduction claim holds against both). The
 /// earlier 52-event figure was a SMALLER scenario (no fanout,
 /// single-dependency blocked event) and is history, not a comparison.
 const PRE_BATCH_COLD: (usize, usize) = (87, 12990);

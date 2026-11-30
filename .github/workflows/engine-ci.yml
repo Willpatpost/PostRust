@@ -2114,11 +2114,21 @@ jobs:
           # teeth x2); the Darwin leg moves 633 -> 638 the same +5
           # (pure f32/bool tests, zero cfg gates); the shard sum
           # control moves 1963 -> 1969 in step.
-          expected=699
+          # (nov29audit P3 wave 2, 2026-11-30, the na11 lane) +4
+          # platform-uniform passed: the CORE-03 cost witness +
+          # differential + the CORE-05 census + bit-identity
+          # differential (engine-core lib 463 -> 465,
+          # engine-animation lib 43 -> 45) — MEASURED 703/2/25 at
+          # the lane tree dd46b51 and composed on the post-#103
+          # freshness merge dc0de33 (this step's awk, exit 0, zero
+          # failures, seat-verified w/ the scan-revert teeth); the
+          # Darwin leg moves 638 -> 642 the same +4 (no cfg gates);
+          # the shard sum control moves 1973 -> 1977 in step.
+          expected=703
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=638
+            expected=642
             expected_ignored=1
             expected_results=18
           fi
@@ -3998,7 +4008,18 @@ jobs:
           # composed on the post-#101 freshness merge f79ba97
           # (this step's awk, exit 0, zero failures); the heavy sum
           # control moves 895 -> 899 in step.
-          expected=251
+          # (nov29audit P3 wave 2, 2026-11-30, the na10 lane) +2
+          # platform-uniform passed: the SLICE-05 bounded-window +
+          # fold witnesses (encounter_world 31 -> 33) — MEASURED
+          # 253/7/20 at the lane tip f0b3d68 and composed on the
+          # post-#104 freshness merge (this step's awk, exit 0, zero
+          # failures, seat-verified w/ the cap-neutralized teeth);
+          # NO fingerprint repin — all four D5 scenario digests
+          # green at their ORIGINAL literals (the fold is the
+          # identity when the cap never bites; the legacy-oracle
+          # battery pins it permanently); the heavy sum control
+          # moves 899 -> 901 in step.
+          expected=253
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)

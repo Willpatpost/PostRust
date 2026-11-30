@@ -41,10 +41,14 @@
 //! observed as the 2026-11-23 CI flake). The two phases are phases of
 //! that one test, sequential on the measuring thread.
 //!
-//! THE PINS ARE NOT TOUCHED: `spine_allocations.rs`'s (18, 6880) /
-//! (9, 3024) scenario never makes a class-keyed call, so it stays
-//! byte-identical (the Plain arm IS the literal std path — the
-//! by-construction argument; the lazy gate's lane form is asserted in
+//! THE PINS ARE NOT TOUCHED by the class-index work:
+//! `spine_allocations.rs`'s scenario never makes a class-keyed call,
+//! so it stays byte-identical for the LANE FORM (the Plain arm IS
+//! the literal std path — the by-construction argument; the pins'
+//! values — (19, 7072) cold / (9, 3024) warm after CORE-03 — carry
+//! the blocked_index root node at that scenario's first park, a
+//! change independent of and untouched by every class-index arm
+//! measured here; the lazy gate's lane form is asserted in
 //! spine.rs's own lib battery, which can see the private fields). The
 //! numbers printed here are measured actuals, pod-observational; the
 //! ASSERTIONS are the structural invariants only (the O(m) bound,
