@@ -2090,7 +2090,7 @@ fn the_rotation_retention_boundary_is_authenticated() {
     let journal_root = dir.journal();
     let foreign_id = {
         let mut journal = T1Journal::open(&journal_root).unwrap();
-        let receipt = journal.append_transaction(&foreign_input()).unwrap();
+        let receipt = journal.append_transaction(&mut foreign_input()).unwrap();
         journal
             .append_cancellation(
                 receipt.id,
@@ -2171,7 +2171,7 @@ fn the_rotation_retention_boundary_is_authenticated() {
         let journal_root = dir.journal();
         // The pre-seeded committed transaction (no snapshot anywhere).
         let mut preseed = T1Journal::open(&journal_root).unwrap();
-        preseed.append_transaction(&foreign_input()).unwrap();
+        preseed.append_transaction(&mut foreign_input()).unwrap();
         drop(preseed);
         let (spine, director) = scenario_pair(150, &near);
         let journal = T1Journal::open(&journal_root).unwrap();
@@ -2280,7 +2280,7 @@ fn the_rotation_retention_boundary_is_authenticated() {
         })
         .unwrap();
         let mut preseed = T1Journal::open(&journal_root).unwrap();
-        preseed.append_transaction(&foreign_input()).unwrap();
+        preseed.append_transaction(&mut foreign_input()).unwrap();
         drop(preseed);
         let (spine, director) = scenario_pair(150, &near);
         let journal = T1Journal::open(&journal_root).unwrap();

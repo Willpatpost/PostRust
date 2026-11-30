@@ -239,7 +239,7 @@ pub fn walk_authenticated_history_bounded(
             rule: "history/mk-metadata-binding",
         });
     }
-    let meta_bytes = medium.read_object(&mk_record.content_refs[0])?;
+    let meta_bytes = medium.read_object_unlocked(&mk_record.content_refs[0])?;
     let metadata =
         crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).map_err(MediumError::Format)?;
     crate::ancestry_witness::validate_index_shape(&metadata.index).map_err(MediumError::Format)?;
@@ -369,7 +369,7 @@ pub fn walk_authenticated_history_bounded(
                         rule: "history/member-not-in-witness",
                     });
                 };
-                let bytes = medium.read_object(&object)?;
+                let bytes = medium.read_object_unlocked(&object)?;
                 let shard = crate::ancestry_witness::AncestryWitnessShard::decode(&bytes)
                     .map_err(MediumError::Format)?;
                 shard_entries = shard.entries.into_iter();
@@ -442,7 +442,7 @@ pub fn walk_authenticated_history_bounded(
             let record = medium.read_record(&cursor)?;
             let first_domain = match record.content_refs.first() {
                 Some(object) => {
-                    let bytes = medium.read_object(object)?;
+                    let bytes = medium.read_object_unlocked(object)?;
                     crate::checkpoint::peek_object_domain(&bytes)
                         .map_err(MediumError::Format)?
                         .to_owned()
@@ -470,7 +470,7 @@ pub fn walk_authenticated_history_bounded(
                         rule: "history/boundary-metadata-binding",
                     });
                 }
-                let meta_bytes = medium.read_object(&record.content_refs[0])?;
+                let meta_bytes = medium.read_object_unlocked(&record.content_refs[0])?;
                 let boundary_metadata = crate::checkpoint::CheckpointMetadata::decode(&meta_bytes)
                     .map_err(MediumError::Format)?;
                 // (F2-B) THE LOCAL CHECKPOINT BINDING: the prior MK
@@ -580,9 +580,55 @@ pub fn references_include(references: &[Hash], identity: &Hash) -> bool {
 
 /// A convenience: the stored-object form of a member's original
 /// preimage (the authenticated bytes — the A2 fixtures' shared
-/// evidence).
-pub fn member_preimage_object(entry: &crate::ancestry_witness::WitnessEntry) -> StoredObject {
-    StoredObject::new(entry.preimage.clone()).expect("the authenticated preimage is storable")
+/// evidence). (nov29audit PERSIST-12) Fallible like its constructor:
+/// the preimage is caller-supplied bytes at a pub boundary, so an
+/// unstorable preimage (no well-formed leading domain tag) surfaces
+/// as the constructor's typed [`MediumError`] refusal — never a
+/// panic.
+pub fn member_preimage_object(
+    entry: &crate::ancestry_witness::WitnessEntry,
+) -> Result<StoredObject, MediumError> {
+    StoredObject::new(entry.preimage.clone())
+}
+
+/// (nov29audit PERSIST-12) The pub fixture helper's refusal
+/// propagation: a member preimage whose bytes are not a storable
+/// object (no well-formed leading domain tag — arbitrary caller
+/// bytes at a pub boundary) must surface as the fallible
+/// constructor's typed refusal, never a panic. RED at the audited
+/// tree: `member_preimage_object` `.expect`ed
+/// [`StoredObject::new`].
+#[cfg(test)]
+mod member_preimage_refusal_tests {
+    use super::member_preimage_object;
+
+    #[test]
+    fn a_fallible_preimage_constructor_failure_surfaces_not_panics() {
+        let entry = crate::ancestry_witness::WitnessEntry {
+            member: crate::hash::hash_object(b"p12-malformed-preimage"),
+            // No well-formed leading domain tag: the decoder's
+            // bounded string read refuses these bytes, exactly the
+            // constructor's typed failure class.
+            preimage: vec![0xff, 0xff, 0xff, 0xff],
+        };
+        let outcome = std::panic::catch_unwind(|| member_preimage_object(&entry));
+        assert!(
+            outcome.is_ok(),
+            "the pub fixture helper must propagate the fallible \
+             constructor's refusal, never panic on it"
+        );
+        // (The strengthened half, added at the fix: the refusal
+        // PROPAGATES typed — the constructor's Format refusal
+        // surfaces, exactly what the pre-fix `.expect` swallowed
+        // into a panic.)
+        match outcome.unwrap() {
+            Err(crate::medium::MediumError::Format(_)) => {}
+            other => panic!(
+                "the fallible constructor's refusal must surface typed: \
+                 {other:?}"
+            ),
+        }
+    }
 }
 
 // -------------------------------------------------------------
@@ -898,7 +944,9 @@ mod a2_tests {
         // every anchor between. Read from the authenticated
         // metadata.
         let mk_record = medium.read_record(&campaign.mk).unwrap();
-        let meta_bytes = medium.read_object(&mk_record.content_refs[0]).unwrap();
+        let meta_bytes = medium
+            .read_object_unlocked(&mk_record.content_refs[0])
+            .unwrap();
         let metadata = crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).unwrap();
         let self_target = metadata.self_skip().unwrap().nearest_retained_ancestor;
         // The walk visits EVERY member below the SK — none omitted
@@ -1237,7 +1285,9 @@ mod a2_tests {
         // member — its absence is corruption, never a legitimate
         // gap).
         let mk_record = medium.read_record(&campaign.mk).unwrap();
-        let meta_bytes = medium.read_object(&mk_record.content_refs[0]).unwrap();
+        let meta_bytes = medium
+            .read_object_unlocked(&mk_record.content_refs[0])
+            .unwrap();
         let metadata = crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).unwrap();
         let self_target = metadata.self_skip().unwrap().nearest_retained_ancestor;
         std::fs::remove_file(medium.object_path_pub(&self_target)).unwrap();
@@ -1721,7 +1771,9 @@ mod a2f_tests {
         // The exact canonical order: the SK first, then the forty
         // members in the index's descending-epoch order.
         let mk_record = medium.read_record(&campaign.mk).unwrap();
-        let meta_bytes = medium.read_object(&mk_record.content_refs[0]).unwrap();
+        let meta_bytes = medium
+            .read_object_unlocked(&mk_record.content_refs[0])
+            .unwrap();
         let index = crate::checkpoint::CheckpointMetadata::decode(&meta_bytes)
             .unwrap()
             .index;

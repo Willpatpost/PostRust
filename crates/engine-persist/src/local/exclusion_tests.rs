@@ -3427,7 +3427,7 @@ fn the_v2_f4_journal_authority_matrix() {
     );
     crate::rotation::rotate_journal_with(
         &journal_root,
-        &[],
+        Vec::new(),
         &[],
         &[],
         Some((&bound_founding, &bound_root_id)),
@@ -3472,7 +3472,7 @@ fn the_v2_f4_journal_authority_matrix() {
     );
     crate::rotation::rotate_journal_with(
         &journal_root,
-        &[],
+        Vec::new(),
         &[],
         &[],
         Some((&bound_founding, &bound_root_id)),

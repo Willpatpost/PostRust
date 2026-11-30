@@ -742,7 +742,7 @@ fn recovery_refuses_an_out_of_domain_envelope_npc_typed() {
         {
             let mut journal = T1Journal::open(dir.journal()).unwrap();
             journal
-                .append_transaction(&TransactionInput {
+                .append_transaction(&mut TransactionInput {
                     envelopes: vec![envelope],
                     position: SourcePosition {
                         head: None,
@@ -1412,7 +1412,7 @@ fn recovery_fails_closed_on_divergent_claims_against_confirmation() {
     )
     .unwrap();
     journal
-        .append_transaction(&TransactionInput {
+        .append_transaction(&mut TransactionInput {
             envelopes: vec![envelope],
             position: SourcePosition {
                 head: None,

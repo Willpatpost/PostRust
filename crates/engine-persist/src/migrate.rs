@@ -365,11 +365,30 @@ fn durability_err(op: &'static str, path: &Path, source: std::io::Error) -> Migr
 /// flushed through the platform's real directory-sync arm. The
 /// caller holds the source's `HEAD.lock` across the whole sequence
 /// (the no-overwrite check is race-free against every binary that
-/// honors the lock). A pre-existing final marker is the typed
-/// [`MigrationError::AlreadySealed`] refusal; a flush failure is the
-/// typed [`MigrationError::Durability`] refusal — the caller
+/// honors the lock). (nov29audit PERSIST-11) The no-overwrite hard
+/// link IS the seal check: a destination that already exists — a
+/// prior seal, or a racing sealing binary that does NOT honor the
+/// lock publishing inside the window — refuses with the typed
+/// [`MigrationError::AlreadySealed`] (the link's `AlreadyExists`,
+/// mapped); there is no separate pre-publication `exists` probe (the
+/// probe was the TOCTOU window the audit found). A flush failure is
+/// the typed [`MigrationError::Durability`] refusal — the caller
 /// classifies it BEFORE activating the database, leaving the state
 /// recoverable by an ordinary re-run.
+/// (nov29audit PERSIST-11, test-build-only) The racing-seal
+/// injection seam: armed, it publishes the final `MIGRATED` marker
+/// in the exact window the audited pre-check leaves open — after the
+/// `exists` probe, before the no-overwrite hard link — simulating a
+/// concurrent sealing binary that does NOT honor the source's
+/// `HEAD.lock` (every honoring binary serializes behind the
+/// cutover's held lock; the race the audit names is exactly the
+/// lock-ignoring shape). The seal's refusal in that window must be
+/// the typed [`MigrationError::AlreadySealed`], never a generic Io
+/// error masquerading as a medium failure.
+#[cfg(test)]
+pub(crate) static RACING_SEAL_ARMED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
     let final_path = root.join(MIGRATED_MARKER);
     let tmp_path = root.join(MIGRATED_TMP_MARKER);
@@ -393,17 +412,37 @@ fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
     // The publication: atomic and no-overwrite (a hard link fails if
     // the destination exists) — the marker appears fully written or
     // not at all, and a prior seal is never clobbered.
-    if final_path.exists() {
-        return Err(MigrationError::AlreadySealed {
+    // The publication: atomic and no-overwrite (a hard link fails if
+    // the destination exists) — the marker appears fully written or
+    // not at all, and a prior seal is never clobbered.
+    // (nov29audit PERSIST-11) THE TOCTOU FIX: the no-overwrite link
+    // IS the seal check — a destination that already exists (a
+    // prior seal, or a racing sealing binary publishing inside this
+    // window) refuses with `AlreadyExists`, mapped to the typed
+    // [`MigrationError::AlreadySealed`]; the pre-publication
+    // `exists` probe is GONE (it was the race's window: a marker
+    // appearing between the probe and the link masqueraded as a
+    // generic Io failure — exactly the shape the racing-seal witness
+    // pins). Every other link failure stays the typed Io refusal it
+    // always was.
+    // (nov29audit PERSIST-11) The racing-seal seam: the marker
+    // published inside the pre-check's window, exactly as a
+    // lock-ignoring concurrent sealer would (whole tombstone bytes —
+    // a real seal, never a partial write).
+    #[cfg(test)]
+    if RACING_SEAL_ARMED.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = fs::write(&final_path, tombstone_bytes(head));
+    }
+    fs::hard_link(&tmp_path, &final_path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => MigrationError::AlreadySealed {
             detail: format!(
                 "{} already seals this source — a prior seal is the resume \
                  path's evidence, never overwritten",
                 final_path.display()
             ),
-        });
-    }
-    fs::hard_link(&tmp_path, &final_path)
-        .map_err(|e| io_err("publish MIGRATED", &final_path, e))?;
+        },
+        _ => io_err("publish MIGRATED", &final_path, e),
+    })?;
     // The spent temporary: best-effort removal (the seal is already
     // published; a surviving temporary is replaced by the next run
     // and cleaned by the resume).
@@ -498,7 +537,13 @@ pub fn copy_legacy_chain(
             .content_refs
             .iter()
             .map(|hash| {
-                let bytes = legacy.read_object(hash).map_err(MigrationError::Medium)?;
+                // (nov29audit PERSIST-17) The walk-core lock-free
+                // read: the chain's published content objects (the
+                // migration's traversal is chain-rooted from the
+                // validated source head).
+                let bytes = legacy
+                    .read_object_unlocked(hash)
+                    .map_err(MigrationError::Medium)?;
                 StoredObject::new(bytes).map_err(MigrationError::Medium)
             })
             .collect::<Result<Vec<_>, _>>()?;
