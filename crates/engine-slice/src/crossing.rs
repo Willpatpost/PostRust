@@ -7192,4 +7192,39 @@ mod nov29audit_anchor_tests {
         );
         assert_eq!(anchor, reference, "the compacted lane board");
     }
+
+    /// (SLICE-03, the edge guard) The conservation input's per-NPC
+    /// applied sum is CHECKED: a hand-crafted ledger whose applied
+    /// lane carries u64-saturating amounts for one NPC (two
+    /// half-range-plus-one entries — unreachable through the real
+    /// capture flow, which bounds amounts by the world's own
+    /// counters, and exactly the hand-crafted input the finding
+    /// names) REFUSES the anchor typed at the conservation input,
+    /// never the debug panic the plain `+=` carried (or the
+    /// release-mode wrap, which would present as a misleading
+    /// conservation halt downstream — or worse, a saturated sum that
+    /// forged-matches a u64::MAX credits value and admits the
+    /// incoherent ledger as coherent). The checked arm follows the
+    /// envelope's own conservation precedent
+    /// (`CounterValues::conservation_holds` — checked arithmetic,
+    /// an overflowing side is not conserved); the saturating
+    /// siblings in the composition block feed comparison gates and
+    /// keep their discipline.
+    #[test]
+    fn an_overflowing_applied_lane_refuses_the_anchor_typed() {
+        let half = u64::MAX / 2 + 1;
+        let director = crafted_director(0, &[], &[(0, 1, 0, half), (0, 2, 0, half)], None);
+        let spine = oracle_spine();
+        let error = build_anchor(&spine, &director, &BTreeMap::new()).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                TransitionError::InstallIncompatible {
+                    region: 0,
+                    detail: "applied-amounts-overflow"
+                }
+            ),
+            "the unrepresentable applied lane refuses typed: {error:?}"
+        );
+    }
 }
