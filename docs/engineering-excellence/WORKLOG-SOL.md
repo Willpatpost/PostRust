@@ -693,3 +693,27 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   from the tree + `.gitignore` now covers every workflow tee target (the lesson is in
   the campaign log). **Pin companion (this commit)**: persist 891→895 Linux / 888→892
   Darwin / 838→842 Windows, selftest aggregate 1969→1973 (all cases green).
+
+- **12:20–13:05Z (orchestrator-review-17) — the P3 wave's fourth landing (this PR):
+  na11, the per-frame cost residuals (CORE-03 + CORE-05, audit order 6).** Lane
+  `ee/na11-perframe-cost` @ `dc0de33` (witness `3c92b2f` RED → fix `dd46b51` → the
+  post-#103 freshness merge), seat-verified against the tree: **diff read complete**
+  (spine.rs +387, asset.rs +406, the two allocation-census files truth-updated);
+  **teeth seat-run** (the production blocked arm reverted to the scan → the
+  consult-counter witness RED at `left: 0, right: 64`; restored green, tree clean);
+  gates fmt 0 / clippy core+animation `-D warnings` 0 / workspace check 0.
+  **Measurements seat-run with the workflow's own awk — exact, composed at the merged
+  tip**: tests-shard core **703/2/25** (699+4: engine-core lib 463→465,
+  engine-animation lib 43→45); Darwin 638→642. **The landed fixes**: CORE-03 the
+  `blocked_index` BTreeSet<(Tick, u64)> at every park/release/requeue site (the
+  `held_index` discipline) — `min_pending_due`'s blocked arm O(1): **102.9 µs →
+  189 ns per query at 1k parked, 194 ns at 10k (FLAT)**; the `spine_allocations`
+  cold pin repinned (18,6880)→(19,7072) from the measured actual WITH the rationale
+  in the pin file (the B-tree root node at the spine's first park, +1 event/+192 B)
+  — warm UNCHANGED (9,3024): the steady-state park/release allocation-free property
+  HOLDS; CORE-05 the `*_into` twins (`sample_into` precedent: clear + refill,
+  capacity retained) + the allocating wrappers as delegation forms — the admitted
+  crowd tick **(192, 135,168) → (0, 0) allocations** after the first frame, the
+  pinned FNV digest riding the twins bit-for-bit (the strongest end-to-end identity
+  proof) + the direct bit-identity differential. **Pin companion (this commit)**:
+  core 699→703 / Darwin 638→642, selftest aggregate 1973→1977 (all cases green).
