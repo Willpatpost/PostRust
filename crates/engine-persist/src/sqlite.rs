@@ -166,8 +166,12 @@ impl SqliteMedium {
 /// surfaces as the typed [`MediumError::Contention`] abort.
 #[derive(Debug, Clone, Copy)]
 pub struct SqliteMediumConfig {
-    /// How long `BEGIN IMMEDIATE` (and lock-taking statements) retry
-    /// internally before surfacing `SQLITE_BUSY`.
+    /// How long lock-taking statements tolerate contention before
+    /// surfacing `SQLITE_BUSY`: `BEGIN IMMEDIATE` (and the other
+    /// write statements) retry internally under SQLite's backoff
+    /// schedule, while the store-open WAL transition — whose
+    /// exclusive-lock acquisition bypasses that schedule — retries
+    /// externally under a deadline capped at this same bound.
     pub busy_timeout: Duration,
 }
 

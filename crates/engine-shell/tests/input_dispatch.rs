@@ -68,14 +68,14 @@ fn window_event(win_event: WindowEvent) -> Event {
     }
 }
 
-fn motion(xrel: f32, yrel: f32) -> Event {
+fn motion(x: f32, y: f32, xrel: f32, yrel: f32) -> Event {
     Event::MouseMotion {
         timestamp: 0,
         window_id: 0,
         which: 0,
         mousestate: MouseState::from_sdl_state(0),
-        x: 0.0,
-        y: 0.0,
+        x,
+        y,
         xrel,
         yrel,
     }
@@ -158,13 +158,22 @@ fn key_repeats_are_counted_not_repressed() {
 // driven directly through the identical production `process` branch
 // there, while this file keeps the full pump-path coverage for every
 // pushable shape.
+//
+// The M2 extension follows the same split: `TextInput` events are
+// equally unwrappable (`to_ll`'s catch-all returns None), and the
+// focus-ownership/cancellation surface is CONSUMER-side state
+// (`set_focus_owner`/`begin_interaction`/`end_interaction`) with no
+// SDL event shape at all — both live in the library battery as
+// inline `input` tests. This file covers the pushable half of the M2
+// surface: the absolute pointer position (motion and button events
+// carry window coordinates through the real pump).
 
 #[test]
 fn look_deltas_require_relative_capture_and_do_not_accumulate() {
     let _guard = lock();
     let mut app = common::dummy_app("look");
 
-    let snap = dispatch(&mut app, motion(9.0, 9.0));
+    let snap = dispatch(&mut app, motion(0.0, 0.0, 9.0, 9.0));
     assert_eq!(
         snap.look_delta,
         (0.0, 0.0),
@@ -173,9 +182,9 @@ fn look_deltas_require_relative_capture_and_do_not_accumulate() {
 
     app.set_relative_mouse(true);
     assert!(app.relative_mouse());
-    let snap = dispatch(&mut app, motion(3.5, -2.0));
+    let snap = dispatch(&mut app, motion(0.0, 0.0, 3.5, -2.0));
     assert_eq!(snap.look_delta, (3.5, -2.0));
-    let snap = dispatch(&mut app, motion(1.0, 1.0));
+    let snap = dispatch(&mut app, motion(0.0, 0.0, 1.0, 1.0));
     assert_eq!(
         snap.look_delta,
         (1.0, 1.0),
@@ -183,7 +192,7 @@ fn look_deltas_require_relative_capture_and_do_not_accumulate() {
     );
 
     app.set_relative_mouse(false);
-    let snap = dispatch(&mut app, motion(9.0, 9.0));
+    let snap = dispatch(&mut app, motion(0.0, 0.0, 9.0, 9.0));
     assert_eq!(
         snap.look_delta,
         (0.0, 0.0),
@@ -200,7 +209,8 @@ fn focus_loss_clears_held_keys_and_pending_deltas() {
     let snap = dispatch(&mut app, key_down(Keycode::W, false));
     assert_eq!(snap.move_forward, 1);
 
-    app.push_event(motion(2.0, 2.0)).expect("push motion");
+    app.push_event(motion(0.0, 0.0, 2.0, 2.0))
+        .expect("push motion");
     app.push_event(window_event(WindowEvent::FocusLost))
         .expect("push focus loss");
     let snap = app.frame();
@@ -276,6 +286,70 @@ fn mouse_button_edges_are_reported() {
     assert_eq!(snap.mouse_pressed, vec![MouseButton::Left]);
     let snap = dispatch(&mut app, button_up(MouseButton::Left));
     assert_eq!(snap.mouse_released, vec![MouseButton::Left]);
+}
+
+/// M2 absolute pointer position: motion and button events carry
+/// their window coordinates into the snapshot, the latest
+/// positioned event wins, and an empty poll CARRIES the position
+/// forward (persistent state, the `window_minimized` pattern —
+/// the gizmo's hover hit-testing reads it every frame, not only
+/// on the events' own frame). The coordinates are SDL's window
+/// coordinates verbatim; the conversion to renderer pixels is
+/// the consumer's extent/logical ratio (the hub's `button_at`
+/// precedent — the shell reports, the panel converts).
+#[test]
+fn absolute_pointer_position_tracks_motion_and_buttons() {
+    let _guard = lock();
+    let mut app = common::dummy_app("pointer");
+
+    let snap = dispatch(&mut app, motion(100.0, 200.0, 0.0, 0.0));
+    assert_eq!(snap.pointer_position, Some((100.0, 200.0)));
+    let snap = dispatch(&mut app, button_down(MouseButton::Left));
+    assert_eq!(
+        snap.pointer_position,
+        Some((17.0, 24.0)),
+        "button events carry their position"
+    );
+    let snap = dispatch(&mut app, button_up(MouseButton::Left));
+    assert_eq!(snap.pointer_position, Some((18.0, 25.0)));
+    let snap = app.frame();
+    assert_eq!(
+        snap.pointer_position,
+        Some((18.0, 25.0)),
+        "an empty poll carries the position forward"
+    );
+}
+
+/// M2 "dragging beyond the viewport" (the CPU-side half): the
+/// position is never clamped to the window — SDL's
+/// out-of-window coordinates (a drag held past the edge; the
+/// dummy window here is 640×480) pass through verbatim, so the
+/// gizmo's hit math sees the honest pointer wherever the drag
+/// wanders. The physical beyond-viewport drag is the owner's rig
+/// leg; this witness pins the dispatch truth that leg exercises.
+#[test]
+fn pointer_position_is_unclamped_beyond_the_window_bounds() {
+    let _guard = lock();
+    let mut app = common::dummy_app("pointer-beyond");
+
+    let snap = dispatch(&mut app, motion(-40.0, 1000.0, 0.0, 0.0));
+    assert_eq!(
+        snap.pointer_position,
+        Some((-40.0, 1000.0)),
+        "left of and below the window, unclamped"
+    );
+    let snap = dispatch(&mut app, motion(2000.0, -5.0, 0.0, 0.0));
+    assert_eq!(
+        snap.pointer_position,
+        Some((2000.0, -5.0)),
+        "right of and above the window, unclamped"
+    );
+    let snap = app.frame();
+    assert_eq!(
+        snap.pointer_position,
+        Some((2000.0, -5.0)),
+        "carried across the empty poll"
+    );
 }
 
 #[test]
@@ -431,13 +505,13 @@ fn reusing_an_edited_snapshot_preserves_event_order_and_frame_boundaries() {
         button_down(MouseButton::Left),
         button_up(MouseButton::Left),
         button_up(MouseButton::Right),
-        motion(5.0, -1.0),
+        motion(0.0, 0.0, 5.0, -1.0),
         window_event(WindowEvent::FocusLost),
         window_event(WindowEvent::FocusGained),
         window_event(WindowEvent::Minimized),
         window_event(WindowEvent::Restored),
         window_event(WindowEvent::Resized(321, 123)),
-        motion(2.0, -3.0),
+        motion(0.0, 0.0, 2.0, -3.0),
     ] {
         app.push_event(event).unwrap();
     }
@@ -473,6 +547,11 @@ fn reusing_an_edited_snapshot_preserves_event_order_and_frame_boundaries() {
             mouse_pressed: vec![MouseButton::Right, MouseButton::Left],
             mouse_released: vec![MouseButton::Left, MouseButton::Right],
             look_delta: (2.0, -3.0),
+            // The batch's last positioned event — the motion trailing
+            // the resize — leaves the pointer at its coordinates,
+            // carried into the next polls (the M2 absolute-position
+            // contract; the pre-M2 pin predates the field).
+            pointer_position: Some((0.0, 0.0)),
             resized: Some((321, 123)),
             focus_lost: true,
             focus_gained: true,
@@ -488,6 +567,7 @@ fn reusing_an_edited_snapshot_preserves_event_order_and_frame_boundaries() {
             snapshot,
             InputSnapshot {
                 quit_requested: true,
+                pointer_position: Some((0.0, 0.0)),
                 ..InputSnapshot::default()
             }
         );

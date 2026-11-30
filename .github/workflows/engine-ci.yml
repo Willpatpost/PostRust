@@ -1014,8 +1014,8 @@ jobs:
           # Windows/non-Linux 148 = the same +3 platform-uniform —
           # inference, confirmed by this candidate's own
           # push-triggered CI run.
-          expected_excluded=149
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=148; fi
+          expected_excluded=151
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=150; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -2077,7 +2077,12 @@ jobs:
             shard_packages="-p engine-core -p engine-animation -p engine-shell"
           fi
           cargo test $shard_packages 2>&1 | tee tests-shard-core.log
-          expected=679
+          # (m2b) The M2 shell-input extensions add eight engine-shell cases
+          # (six lib + two input_dispatch, MEASURED 687/2/25 at 78615b8
+          # with this step awk verbatim; the Darwin leg is UNCHANGED at
+          # 626 — engine-shell does not run under the default macOS
+          # harness), moving the tests-shard sum 1939 -> 1947.
+          expected=687
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
@@ -2161,13 +2166,13 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p engine-persist --features engine-persist/composite-test-fixture 2>&1 | tee tests-shard-persist.log
-          expected=887
+          expected=889
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=884 ;;
-            *) expected=834 ;;
+            Darwin) expected=886 ;;
+            *) expected=836 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -2252,16 +2257,15 @@ jobs:
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       # (CI-C1) Rust dependency/build cache, the identical pinned
-      # v2.9.3 configuration as the matrix job (engine -> target,
-      # dependency crates only, save on success), after the pinned
+      # v2.9.3 configuration as the matrix job (the repository-root
+      # workspace and its default target directory, dependency
+      # crates only, save on success), after the pinned
       # toolchain install so the key derives from the active
       # rustc/cargo pair. The per-test-process SDL strategy and every
       # gate below are untouched — the cache only removes dependency
       # recompilation, never test execution.
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "engine -> target"
       - name: Confirm ARM64 runner and Rust host
         shell: bash
         run: |
@@ -2614,8 +2618,6 @@ jobs:
         run: rustup toolchain install
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "engine -> target"
       # (CI-C2 §6) The workspace-membership guard: the sharding
       # partition is package-exact, so the package set itself is the
       # coverage contract. Exactly the six authorized members — a
