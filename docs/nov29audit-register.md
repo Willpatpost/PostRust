@@ -411,3 +411,12 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   semantics); PERSIST-12's totality third arm (disclosed rationale);
   PERSIST-17's mechanical follow-up set (wrapper media, out-of-set cores,
   read_record twin). Report reports/na18-a011b69.md.
+
+- **20:12Z** — **na21 LANDED (PR #116, 20/20, main post-#116)**: the benchmark.rs
+  println-citation remainder (na17's named item) — the two runtime-output
+  citations gain the swept-2026-11-28/recoverable-at-ba46501 form.
+  Count-neutral by construction; seat-run micro-lane. P4 scoreboard:
+  25 of 64 (na20 10 + na19 6 + na18 7 + na21 1 + SHELL-23 pending in na22).
+  In flight: na22 (slice SLICE-07..18 + SHELL-23), na23 (shell + build/CI
+  surface + the DOCS-11..18 riders). PERSIST-16 held for its own incremental
+  lane after na22 (SLICE-14 owns tests/common).
