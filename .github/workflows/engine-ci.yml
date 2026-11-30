@@ -1014,8 +1014,8 @@ jobs:
           # Windows/non-Linux 148 = the same +3 platform-uniform —
           # inference, confirmed by this candidate's own
           # push-triggered CI run.
-          expected_excluded=149
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=148; fi
+          expected_excluded=151
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=150; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -2161,13 +2161,13 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p engine-persist --features engine-persist/composite-test-fixture 2>&1 | tee tests-shard-persist.log
-          expected=887
+          expected=889
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=884 ;;
-            *) expected=834 ;;
+            Darwin) expected=886 ;;
+            *) expected=836 ;;
           esac
           expected_ignored=0
           expected_results=14
