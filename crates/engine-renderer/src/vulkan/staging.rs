@@ -408,6 +408,10 @@ impl StagingDestination {
     /// Null handles (a caller's partial state) are no-ops per the
     /// spec's destroy semantics.
     fn release(self, ctx: &VulkanContext) {
+        // SAFETY: the fn doc's legality contract above — the owning
+        // ticket's fence signaled or the teardown's classified idle
+        // completed, so no pending submission reads these handles;
+        // null entries are no-ops.
         unsafe {
             match self {
                 Self::Buffer { buffer, memory } => {
@@ -1076,6 +1080,15 @@ impl<'a> StagingBatch<'a> {
         // (the corrective-finding-G discipline at batch scale: a
         // failed flush leaks nothing and leaves nothing pending).
         let mut fence = vk::Fence::null();
+        // SAFETY: the batch's flush sequence — the command buffer is
+        // freshly allocated from the pool's own command pool
+        // (initial state, legal to begin; freed on every error path
+        // below, and nothing pending can exist before a successful
+        // submit), the records reference the pool's live backing
+        // and destinations registered with this batch (the ticket's
+        // quarantine owns their release until the fence signals),
+        // and the submit signals the fresh fence tracked for the
+        // cleanup below.
         let submitted = (|| unsafe {
             self.ctx
                 .device

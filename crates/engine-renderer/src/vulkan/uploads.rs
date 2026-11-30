@@ -154,6 +154,12 @@ pub(super) unsafe fn upload_layers<T: bytemuck::Pod>(
     priority: LayerPriority,
 ) -> (DynamicClamp, u32) {
     let plan = admit_layers(first.len(), second.len(), capacity, priority);
+    // SAFETY: the enclosing unsafe fn's documented contract — the
+    // mapping is live with at least `slot + 1` slots of `capacity`
+    // vertices and this slot is owned (its preceding GPU
+    // submission completed); the two copies write exactly the
+    // plan's admitted counts (each ≤ its layer's length, together
+    // ≤ capacity) into this slot's disjoint region.
     unsafe {
         let dest = mapped.cast::<T>().add(slot * capacity as usize);
         std::ptr::copy_nonoverlapping(first.as_ptr(), dest, plan.first.admitted as usize);
@@ -235,6 +241,10 @@ mod policy_tests {
             ),
         ] {
             storage.fill(0);
+            // SAFETY: the test upholds the fn's contract — the
+            // mapping is the live local `storage` array, sized for
+            // slot 1's region ((slot + 1) × capacity ≤ 24), and no
+            // GPU submission is involved (a pure host copy).
             let (decision, split) = unsafe {
                 super::upload_layers(
                     storage.as_mut_ptr().cast(),
@@ -290,6 +300,10 @@ mod policy_tests {
         ] {
             let world = [1u32, 2, 3, 4, 5];
             storage.fill(0);
+            // SAFETY: the test upholds the fn's contract — the
+            // mapping is the live local `storage` array, sized for
+            // slot 1's region ((slot + 1) × capacity), and no GPU
+            // submission is involved (a pure host copy).
             let (decision, split) = unsafe {
                 super::upload_layers(
                     storage.as_mut_ptr().cast(),
@@ -323,6 +337,10 @@ mod policy_tests {
         let mut storage = [0u32; 24];
         let world: Vec<u32> = (1..=15).collect(); // 5 triangles
         let foreground: Vec<u32> = (100..=102).collect(); // 1 triangle
+        // SAFETY: the test upholds the fn's contract — the mapping
+        // is the live local `storage` array, sized for slot 1's
+        // region ((slot + 1) × capacity = 16 ≤ 24), and no GPU
+        // submission is involved (a pure host copy).
         let (decision, world_drawn) = unsafe {
             super::upload_layers(
                 storage.as_mut_ptr().cast(),
