@@ -290,6 +290,54 @@ else
   note "renderer shard stays platform-uniform (no uname branch)"
 fi
 
+# (nov29audit DOCS-10, 2026-11-30) The LOCAL-ONLY BATTERY census:
+# the persist local-only step's exclusion-map gate is the most
+# frequently edited count gate in the workflow (132 -> 146 -> 149 ->
+# 151 across four lands) and the audit found it carrying the exact
+# duplicate-literal T01 drift class — a platform-branched
+# expected_excluded pair plus `12` hardcoded TWICE (the gate literal
+# and the mismatch message's) — with NO selftest case. Pinned here:
+# the echo and the gate derive from the ONE centralized variable,
+# the platform branch re-assigns that same variable (never a second
+# literal set), and the two hardcoded result-line literals agree.
+echo "local-only battery (DOCS-10):"
+blk=$(sed -n "/- name: Local-only battery (engine-persist/,/store_selection_refuses_database_without_the_sqlite_feature/p" "$wf")
+if [ -n "$blk" ]; then
+  note "the local-only battery step found"
+else
+  failed "the local-only battery step not found"
+  blk=""
+fi
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'excluded $excluded (expected $expected_excluded)'; then
+  note "the exclusion echo derives from the centralized variable"
+else
+  failed "the exclusion echo no longer derives from \$expected_excluded"
+fi
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF '[ "$excluded" -eq "$expected_excluded" ]'; then
+  note "the exclusion gate enforces the centralized variable"
+else
+  failed "the exclusion gate no longer enforces \$expected_excluded"
+fi
+# The platform branch shape: exactly ONE base definition plus ONE
+# non-Linux adjustment, the adjustment re-assigning the SAME
+# variable (the bc10 Darwin-leg rule applied to this gate).
+n=$(printf '%s\n' "$blk" | grep -c 'expected_excluded=' || true)
+[ "$n" -eq 2 ] && note "exactly one base + one platform adjustment of expected_excluded" || failed "expected 2 expected_excluded definitions (base + platform branch), found $n"
+if printf '%s\n' "$blk" | grep -qF 'if [ "$(uname -s)" != "Linux" ]; then expected_excluded='; then
+  note "the platform branch re-assigns the same variable (non-Linux)"
+else
+  failed "the expected_excluded platform branch shape changed"
+fi
+# The two hardcoded `12`s (the gate's comparison literal and the
+# mismatch message's) must agree — the T01 duplicate-literal class.
+gate12=$(printf '%s\n' "$blk" | sed -n 's/.*\[ "\$results" -eq \([0-9][0-9]*\) \].*/\1/p' | head -1)
+msg12=$(printf '%s\n' "$blk" | sed -n 's/.*RESULT-LINE MISMATCH: \$results != \([0-9][0-9]*\).*/\1/p' | head -1)
+if [ -n "$gate12" ] && [ "$gate12" = "$msg12" ]; then
+  note "the two hardcoded result-line literals agree ($gate12)"
+else
+  failed "the hardcoded result-line literals diverge (gate '$gate12' vs message '$msg12')"
+fi
+
 # The macos-arm64 job: the serial workspace battery is REPLACED by
 # the engine-slice heavy step (heavy command + the renamed tee
 # target the E4 accounting step reads); the superseded aggregate

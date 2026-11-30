@@ -2,15 +2,19 @@ name: engine-ci
 
 on:
   push:
-    # CI-trigger hygiene (the 2026-11-29 reconciliation, owner-directed):
-    # stage5 (the old sprint) and macos-port (simultaneous development,
-    # no pushed branch) removed as dead entries — origin carries only
-    # main and the integration branch; the integration branch is NOW IN
-    # the filter so its landings auto-verify cross-platform (the campaign
-    # discovered ~25 integrations had run with no CI because this filter
-    # never included it — the exact-head dispatch pattern remains for
-    # chosen verification points).
-    branches: [main, refactor/engineering-excellence]
+    # CI-trigger hygiene (the 2026-11-30 reconciliation, nov29audit
+    # DOCS-06): origin carries main plus the campaign's ee/* lane
+    # branches and the docs/nov29audit register branch — lane work
+    # lands through PRs (the pull_request trigger below), so the
+    # push filter is main alone. The former
+    # refactor/engineering-excellence entry was dead — the branch
+    # was deleted after its PR #75 merge to main, so it could never
+    # match (behaviorally inert, pruned here as dead inventory).
+    # The rule for any FUTURE side branch that should auto-verify
+    # on push without a PR is an owner call — recorded as the
+    # ratification item on the DOCS-06 register row; no policy is
+    # invented here.
+    branches: [main]
     paths:
       - "crates/**"
       - "build/**"
@@ -45,11 +49,20 @@ on:
       # and watching a removed path never fires; the maintained
       # entry documents join it because the docs gate below
       # validates them, so their PRs need the required check too.
+      # (nov29audit DOCS-05, 2026-11-30) EDITOR-ROADMAP.md and
+      # ENGINE-REVIEW-2026-11-29.md join the list: maintained, the
+      # tree's most link-heavy documents (20+ deep #L anchors),
+      # previously covered by neither this filter nor the docs
+      # gate's ENTRY_DOCS — all their links verified resolving at
+      # the audit; the inventory edit is owner-ratified material
+      # (the register row carries the ratification item).
       # The push filter above deliberately carries no docs paths
       # (post-merge re-runs for docs-only merges stay skipped; the
       # PR run already validated the tree) — it gains only the gate
       # scripts, which change executable CI behavior.
       - "docs/engineering-excellence/README.md"
+      - "docs/EDITOR-ROADMAP.md"
+      - "docs/ENGINE-REVIEW-2026-11-29.md"
       - "README.md"
       - "docs/README.md"
       - "docs/PLAYER-INPUT.md"

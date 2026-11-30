@@ -39,7 +39,13 @@ trap 'rm -rf "$tmp"' EXIT
 tab=$(printf '\t')
 
 # The maintained entry documents (see the header comment).
-ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/engineering-excellence/README.md"
+# (nov29audit DOCS-05, 2026-11-30) EDITOR-ROADMAP.md and
+# ENGINE-REVIEW-2026-11-29.md join the inventory: the tree's most
+# link-heavy maintained documents (20+ deep #L anchors into the
+# crates), previously covered by neither this gate nor the
+# workflow's PR path filter. The inventory edit is owner-ratified
+# material — the register row carries the ratification item.
+ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/engineering-excellence/README.md docs/EDITOR-ROADMAP.md docs/ENGINE-REVIEW-2026-11-29.md"
 
 echo "entry-document link check:"
 for doc in $ENTRY_DOCS; do
