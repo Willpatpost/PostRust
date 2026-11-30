@@ -1277,3 +1277,42 @@ fn cutover_refuses_to_overwrite_an_existing_seal() {
         Err(MediumError::MigrationPending { .. })
     ));
 }
+
+/// (nov29audit PERSIST-11) The RACING seal — a concurrent sealing
+/// binary publishing the `MIGRATED` marker inside the pre-check's
+/// window (after the `exists` probe, before the no-overwrite hard
+/// link; a shape only a lock-IGNORING binary can produce, since
+/// every honoring binary serializes behind the cutover's held
+/// `HEAD.lock`) — must surface as the typed
+/// [`MigrationError::AlreadySealed`] refusal, never a generic Io
+/// error. The seam (`migrate::RACING_SEAL_ARMED`) publishes the
+/// marker at exactly that point; a real race is not honestly
+/// provocable from a test that itself holds the lock, so the seam
+/// IS the witness (the house injection-seam pattern). RED at the
+/// audited tree: the hard link's `AlreadyExists` mapped through
+/// `io_err` into `MigrationError::Io` — the TOCTOU the audit names.
+#[test]
+fn cutover_maps_a_racing_seal_to_already_sealed() {
+    let dir = TestDir::new("p11-racing-seal");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let expected = copied_unsealed(&dir, "p11-race-campaign");
+    let mut target = SqliteMedium::open_migration_target(&target_db).unwrap();
+    migrate::RACING_SEAL_ARMED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let refusal =
+        migrate::cutover_seal_activate(&legacy_root, &expected.head, &mut target).unwrap_err();
+    migrate::RACING_SEAL_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        matches!(refusal, MigrationError::AlreadySealed { .. }),
+        "the racing seal is the typed AlreadySealed refusal, never an Io \
+         masquerade: {refusal:?}"
+    );
+    // The racing seal's own publication stands (ours never overwrote
+    // it — the no-overwrite link refused); the target stays
+    // unactivated exactly like the pre-existing-seal case.
+    assert!(std::fs::read(legacy_root.join("MIGRATED")).is_ok());
+    assert!(matches!(
+        SqliteMedium::open(&target_db),
+        Err(MediumError::MigrationPending { .. })
+    ));
+}

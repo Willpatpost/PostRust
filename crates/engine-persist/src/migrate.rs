@@ -370,6 +370,20 @@ fn durability_err(op: &'static str, path: &Path, source: std::io::Error) -> Migr
 /// typed [`MigrationError::Durability`] refusal — the caller
 /// classifies it BEFORE activating the database, leaving the state
 /// recoverable by an ordinary re-run.
+/// (nov29audit PERSIST-11, test-build-only) The racing-seal
+/// injection seam: armed, it publishes the final `MIGRATED` marker
+/// in the exact window the audited pre-check leaves open — after the
+/// `exists` probe, before the no-overwrite hard link — simulating a
+/// concurrent sealing binary that does NOT honor the source's
+/// `HEAD.lock` (every honoring binary serializes behind the
+/// cutover's held lock; the race the audit names is exactly the
+/// lock-ignoring shape). The seal's refusal in that window must be
+/// the typed [`MigrationError::AlreadySealed`], never a generic Io
+/// error masquerading as a medium failure.
+#[cfg(test)]
+pub(crate) static RACING_SEAL_ARMED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
     let final_path = root.join(MIGRATED_MARKER);
     let tmp_path = root.join(MIGRATED_TMP_MARKER);
@@ -401,6 +415,14 @@ fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
                 final_path.display()
             ),
         });
+    }
+    // (nov29audit PERSIST-11) The racing-seal seam: the marker
+    // published inside the pre-check's window, exactly as a
+    // lock-ignoring concurrent sealer would (whole tombstone bytes —
+    // a real seal, never a partial write).
+    #[cfg(test)]
+    if RACING_SEAL_ARMED.load(std::sync::atomic::Ordering::SeqCst) {
+        let _ = fs::write(&final_path, tombstone_bytes(head));
     }
     fs::hard_link(&tmp_path, &final_path)
         .map_err(|e| io_err("publish MIGRATED", &final_path, e))?;
