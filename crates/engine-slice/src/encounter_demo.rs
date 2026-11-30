@@ -525,6 +525,18 @@ pub struct TerminalRecord {
     pub counters: EncounterCounters,
 }
 
+/// The round-scoped event log's capacity (the SLICE-05 bound, the
+/// presentation stream's own discipline mirrored): the log keeps
+/// its NEWEST [`EncounterState::events`] entries and counts every
+/// evicted oldest line in [`EncounterState::dropped_events`]. The
+/// value is measured against the corpus — a complete scripted
+/// round (the pinned four-adversary two-wave scenario, the
+/// family's maximum) emits 61 events, so 128 (the next power of
+/// two) retains every deterministic scenario's full evidence with
+/// headroom while an unbounded interactive soak retains only the
+/// newest window plus the honest drop accounting.
+pub const EVENT_LOG_CAPACITY: usize = 128;
+
 /// The transient encounter state (never persisted; the counters and
 /// the event log are the evidence record the headless runners
 /// print). The adversary's live state lives in the spine's
@@ -562,8 +574,19 @@ pub struct EncounterState {
     /// transition event).
     pub last_selection_line: Option<String>,
     /// (tick, line) — the deterministic event log, labels per the
-    /// ratified EVENT-TIMESTAMPS contract (round-scoped, 1-based).
+    /// ratified EVENT-TIMESTAMPS contract (round-scoped, 1-based),
+    /// bounded to the NEWEST [`EVENT_LOG_CAPACITY`] entries (the
+    /// presentation stream's own retention end — SLICE-05): an
+    /// oldest line beyond the capacity is evicted and counted in
+    /// `dropped_events`, never silently discarded.
     pub events: Vec<(u64, String)>,
+    /// Whole oldest event lines evicted to hold
+    /// [`EVENT_LOG_CAPACITY`] (SLICE-05's honest accounting): folds
+    /// into the fingerprinted log length, so a capped round digests
+    /// differently than the round that merely emitted
+    /// `events.len()` lines — the round's total emissions stay
+    /// recoverable as `events.len() + dropped_events`.
+    pub dropped_events: usize,
     /// Disposable render/audio output, outside the authoritative fingerprint.
     pub presentation: PresentationStream,
     /// The immutable terminal record, captured once at the freeze.
@@ -590,10 +613,25 @@ impl EncounterState {
             last_fire_line: None,
             last_selection_line: None,
             events: Vec::new(),
+            dropped_events: 0,
             presentation: PresentationStream::default(),
             terminal: None,
             round_banner_pending: true,
         }
+    }
+
+    /// The event log's bounded push (SLICE-05): the log keeps its
+    /// NEWEST [`EVENT_LOG_CAPACITY`] entries — the presentation
+    /// stream's own retention end — and every evicted oldest line
+    /// is counted in `dropped_events` (the saturating discipline),
+    /// which folds into the fingerprinted length (see
+    /// [`encounter_fingerprint_hex`]).
+    fn log_event(&mut self, tick: u64, line: String) {
+        if self.events.len() >= EVENT_LOG_CAPACITY {
+            self.events.remove(0);
+            self.dropped_events = self.dropped_events.saturating_add(1);
+        }
+        self.events.push((tick, line));
     }
 }
 
@@ -1538,11 +1576,13 @@ impl EncounterDemo {
 
     /// The parts-scoped event log push.
     fn log(encounter: &mut EncounterState, tick: u64, line: impl Into<String>) {
-        encounter.events.push((tick, line.into()));
+        encounter.log_event(tick, line.into());
     }
 
+    /// The scripted-scenario marker seam (a scenario's own line, at
+    /// its own tick) — the SAME bounded push the transition uses.
     pub fn log_public(&mut self, tick: u64, line: impl Into<String>) {
-        self.encounter.events.push((tick, line.into()));
+        self.encounter.log_event(tick, line.into());
     }
 
     /// The player's eye (the aim origin — the same derivation the
@@ -2018,7 +2058,14 @@ fn encounter_evidence(demo: &EncounterDemo, scenario: &str, done_tick: u64) -> S
 /// encounter-relevant state: the phase, the round clock, the
 /// counters, the healths, every adversary's state/position, and the
 /// complete event log — the cadence-equivalence regression compares
-/// tick-path and frame-path runs through THIS digest.
+/// tick-path and frame-path runs through THIS digest. The logged
+/// event count is the FOLDED length `events.len() +
+/// dropped_events` (SLICE-05's conscious schema extension): a round
+/// that never trips the capacity digests byte-identically to the
+/// pre-fix write sequence (the four pinned scenario digests did not
+/// move), while a capped round's evictions are carried in the
+/// length — information-complete, since the stream itself writes
+/// exactly `events.len()` event pairs.
 pub fn encounter_fingerprint_hex(demo: &EncounterDemo) -> String {
     let mut fp = Fingerprinter::new();
     fp.write_str("engine-slice/encounter-world/1");
@@ -2055,7 +2102,15 @@ pub fn encounter_fingerprint_hex(demo: &EncounterDemo) -> String {
             fp.write_u32(value.to_bits());
         }
     }
-    fp.write_usize(demo.encounter.events.len());
+    // The folded log length (see the fn doc): the retained window
+    // PLUS the counted evictions — byte-identical to the unfixed
+    // write whenever the cap never bit (dropped_events == 0).
+    fp.write_usize(
+        demo.encounter
+            .events
+            .len()
+            .saturating_add(demo.encounter.dropped_events),
+    );
     for (tick, line) in &demo.encounter.events {
         fp.write_u64(*tick);
         fp.write_str(line);
