@@ -430,3 +430,28 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   focus-loss/beyond-viewport demonstrations + the Windows resize/minimize/restore
   exit-demo leg; the gizmo form (ground-plane XZ) + close-discards-unsaved + the
   M3 selection visual are the morning list's recorded choices.
+- **08:10–08:25Z (orchestrator-review-16) — the nov29audit engagement's first landing
+  (this PR): order 1, PERSIST-01 + SLICE-01, the durable-input bounds.** Lane
+  `ee/na1-durable-input-bounds` @ `ddc17ec` (tests + fix as one commit — the red
+  evidence recorded from the unmodified base tree), base `d578750`, per the
+  pre-ratified directions. Seat verification against the tree: **diff read complete**
+  (6 files: `envelope.rs` the class-once `region < REGION_COUNT` gate in `validate` —
+  encode AND decode reject once; `rotation.rs` the use-site typed mirror at the
+  classification; `crossing.rs` the npc bound at `envelope_milestones` mirroring
+  `DeactivationPlan::restore`'s own check; the b3_matrix fixture regions moved
+  in-layout 8→0 — region-orthogonal discriminators, count unmoved 13, NOT a
+  weakening; the three corrupt-journal batteries). **Teeth x3 seat-run**: all three
+  guards neutralized together → all three witnesses RED, the two panic shapes the
+  EXACT audit defects (`index out of bounds: the len is 8 but the index is 8` at the
+  rotation classification; `the len is 1000 but the index is 1000` at recovery);
+  restored green, no panic in debug or release (the lane's release runs + the seat's
+  debug runs). **Gates seat-run**: fmt/clippy 0. **Measurements seat-run with the
+  workflow's own awk — exact**: tests-shard persist **890/0/14** (889 + 1, the
+  envelope in-module witness), heavy g1 **529/47/57** (527 + 2: crossing +1,
+  pp_b3_rotation parent +1); s6_soak 34/34 undisturbed. **Pin companion (this
+  commit)**: persist 889→890, heavy g1 →541 composed, the aggregates in step — all
+  selftest cases green. **The residual (recorded, NOT fixed — beyond the
+  pre-ratified scope)**: the npc arm at `build_anchor` (crossing.rs ~4522) remains
+  reachable for a plan-less confirmed corrupt-npc identity over a compacted ledger —
+  the same class at a site the audit did not cite; the morning decision list carries
+  it with the lane's reachability analysis (a 3-line mirror when ratified).

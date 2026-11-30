@@ -63,7 +63,7 @@
 //! **The `(lo, hi]` convention throughout:** exclusive lower,
 //! inclusive upper — identical in serialization, recovery, and tests.
 
-use engine_core::{Decoder, Encoder, SaveError};
+use engine_core::{Decoder, Encoder, REGION_COUNT, SaveError};
 
 use crate::consequence::{AwardCheckpoint, ConsequenceId, Coverage, OccurrenceSpan};
 use crate::hash::Hash;
@@ -449,6 +449,17 @@ impl ConsequenceEnvelope {
     /// Structural and unit-invariant validation (fail-closed; run by
     /// `canonical_bytes`, `decode`, and `missing_against`).
     pub fn validate(&self) -> Result<(), SaveError> {
+        // (nov29audit PERSIST-01) THE layout bound at the decode
+        // surface: the identity's region indexes fixed per-region
+        // arrays at every consumer (the rotation's authenticated
+        // `[u64; REGION_COUNT]` retention boundary); a region at or
+        // beyond REGION_COUNT is a corrupt or foreign journal —
+        // rejected ONCE here, where every decode and encode passes,
+        // so the raw u32 never reaches an index. The rotation's own
+        // use-site bound is the same refusal mirrored at the index.
+        if self.id.region as usize >= REGION_COUNT {
+            return Err(SaveError::Integrity("envelope/region-bound"));
+        }
         // Sub-span canonical form: individually non-empty, strictly
         // ascending, disjoint (a shared occurrence is a per-occurrence
         // conflict — two classifications claiming one occurrence, or
@@ -953,6 +964,53 @@ mod tests {
             ConsequenceEnvelope::decode(&trailing),
             Err(SaveError::Trailing { .. })
         ));
+    }
+
+    #[test]
+    fn an_out_of_layout_region_is_rejected_at_the_surface() {
+        // (nov29audit PERSIST-01) THE class-once layout bound: the
+        // identity's region indexes fixed per-region arrays at every
+        // consumer (the rotation's authenticated
+        // `[u64; REGION_COUNT]` retention boundary is the cited
+        // panic); a region at or beyond REGION_COUNT is a corrupt or
+        // foreign journal. Encode AND decode refuse it here, once,
+        // for the whole envelope surface — the raw u32 never
+        // reaches an index again (the rotation's use-site bound is
+        // the same refusal mirrored at the index itself).
+        for region in [REGION_COUNT as u32, u32::MAX] {
+            let mut envelope = sample_envelope();
+            envelope.id.region = region;
+            let encoded = envelope.canonical_bytes();
+            assert!(
+                matches!(encoded, Err(SaveError::Integrity("envelope/region-bound"))),
+                "the out-of-layout region {region} must refuse encoding: {encoded:?}"
+            );
+            assert!(
+                matches!(
+                    envelope.validate(),
+                    Err(SaveError::Integrity("envelope/region-bound"))
+                ),
+                "the out-of-layout region {region} must fail validation"
+            );
+        }
+        // The decode arm — the foreign journal's shape: decodable
+        // framing, out-of-layout identity (the region field patched
+        // inside a valid envelope's canonical bytes; the field sits
+        // right after the 8-byte-prefixed domain and the schema
+        // byte).
+        let bytes = sample_envelope().canonical_bytes().unwrap();
+        let region_at = 8 + ENVELOPE_DOMAIN.len() + 1;
+        for region in [REGION_COUNT as u32, u32::MAX] {
+            let mut foreign = bytes.clone();
+            foreign[region_at..region_at + 4].copy_from_slice(&region.to_le_bytes());
+            assert!(
+                matches!(
+                    ConsequenceEnvelope::decode(&foreign),
+                    Err(SaveError::Integrity("envelope/region-bound"))
+                ),
+                "the patched region {region} must refuse decoding"
+            );
+        }
     }
 
     #[test]

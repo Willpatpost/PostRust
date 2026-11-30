@@ -2170,13 +2170,20 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p engine-persist --features engine-persist/composite-test-fixture 2>&1 | tee tests-shard-persist.log
-          expected=889
+          # (nov29audit order 1, 2026-11-30, the na1 lane) +1
+          # platform-uniform passed: the PERSIST-01 envelope
+          # in-module witness (the out-of-layout region refusal at
+          # the decode surface) — MEASURED 890/0/14 at the lane tree
+          # AND the freshness-merged post-m2c tree (the workflow's
+          # own awk, exit 0, zero failures); all three platform pins
+          # move in step.
+          expected=890
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=886 ;;
-            *) expected=836 ;;
+            Darwin) expected=887 ;;
+            *) expected=837 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -3827,7 +3834,14 @@ jobs:
           # post-s31 tree (the workflow's own awk, exit 0, zero
           # failures, platform-uniform); the heavy sum control moves
           # 880 -> 892 in step.
-          expected=539
+          # (nov29audit order 1, 2026-11-30, the na1 lane) +2
+          # platform-uniform passed: the SLICE-01 recovery
+          # npc-bound witness (crossing +1) + the PERSIST-01
+          # rotation end-to-end witness (pp_b3_rotation parent
+          # 14->15) — MEASURED 529/47/57 at the lane tree, composed
+          # 541/47/57 on the post-m2c tree (539 + 2); the heavy sum
+          # control moves 892 -> 894 in step.
+          expected=541
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
