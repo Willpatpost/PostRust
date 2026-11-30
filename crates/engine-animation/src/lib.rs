@@ -856,8 +856,19 @@ fn zero_pose<const N: usize>() -> [JointPose; N] {
 /// duration was used before the timeline was checked). Admitted
 /// clips (see `crate::asset::ClipAsset`) refuse those durations at
 /// creation; this guard keeps the compatibility surface total for
-/// every `f32` a caller can pass. Valid clips are unaffected: the
-/// guard cannot fire for a positive finite duration and finite t.
+/// every `f32` a caller can pass.
+///
+/// CORE-02 (nov29audit): TOTAL in clip CONTENT too — the bracket's
+/// denominator is admitted before the division and the alpha
+/// clamped to `[0, 1]` (the `ClipAsset::sample_into` twin's own
+/// seam): a hand-built `Clip` (pub fields) with equal key times, a
+/// first key after 0, or non-finite key times returns the rest pose
+/// or holds keyframe 0, never a NaN-poisoned or
+/// backwards-extrapolated pose. Valid clips are unaffected by
+/// either guard: a positive finite duration, finite t, strictly
+/// increasing key times with the last before the duration put every
+/// alpha inside `[0, 1]` already — the clamp is a no-op (the digest
+/// pins hold).
 pub fn sample_pose(clip: &Clip, t: f32) -> [JointPose; HUMANOID_JOINTS] {
     // Admit the duration (and the sample time) BEFORE the timeline
     // arithmetic — the R8 ordering repair.
@@ -907,13 +918,30 @@ pub fn sample_pose(clip: &Clip, t: f32) -> [JointPose; HUMANOID_JOINTS] {
     let t0 = kf0.time;
     let t1 = kf1.time;
 
-    // Compute alpha.
-    let alpha = if t1_idx == 0 && t0_idx == n - 1 {
+    // The bracket's denominator, admitted BEFORE the division —
+    // CORE-02's totality seam (the `ClipAsset::sample_into` twin's
+    // own guard): a hand-built `Clip` (pub fields) can carry key
+    // times the admission path refuses (equal times, a first key
+    // after 0) or cannot even name (±inf), and the unprotected
+    // division poisoned or extrapolated the pose. A non-finite or
+    // non-positive denominator routes the whole sample to the rest
+    // pose (the R8 guard's own deterministic answer); the clamp
+    // holds the bracket's ends (a t before the first key holds
+    // keyframe 0 — the binary-search twin's identical answer).
+    // Valid clips are bit-unaffected: strictly increasing key times
+    // with the last before the duration keep the denominator
+    // positive finite and the bracket's alpha inside [0, 1] — the
+    // clamp is a no-op (the digest pins hold).
+    let denominator = if t1_idx == 0 && t0_idx == n - 1 {
         // Wrap case: t1 is first, t0 is last.
-        (t - t0) / (clip.duration - t0)
+        clip.duration - t0
     } else {
-        (t - t0) / (t1 - t0)
+        t1 - t0
     };
+    if !denominator.is_finite() || denominator <= 0.0 {
+        return zero_pose();
+    }
+    let alpha = ((t - t0) / denominator).clamp(0.0, 1.0);
 
     // Interpolate each joint's pose (the shared pinned core).
     let mut result = zero_pose();
@@ -2395,5 +2423,116 @@ mod tests {
         for joint_pose in &mid {
             assert!(joint_pose.delta_pos.iter().all(|d| d.is_finite()));
         }
+    }
+
+    // ------------------------------------------------ CORE-02 red
+    // witnesses (nov29audit, lane na2 — committed red at base, like
+    // the R8 pair above): the compatibility sampler's totality gap
+    // was in clip CONTENT, not t — a hand-built `Clip` (pub fields)
+    // can carry keyframe times the admission path refuses
+    // (`ClipAdmissionError::NonIncreasingTime` /
+    // `FirstTimeNotZero`) or cannot even name (±inf), and the
+    // unprotected `alpha = (t − t0)/(t1 − t0)` poisoned or
+    // extrapolated the pose. The desired-contract tests below land
+    // green with the fix: the denominator seam routes degenerate
+    // timelines to the rest pose and the clamp holds the bracket's
+    // ends — the `ClipAsset::sample_into` twin's own answers.
+
+    /// CORE-02 WITNESS — THE CONTRACT (was red at base: alpha
+    /// `(t − t0)/0` = −inf, nonfinite translations on every joint —
+    /// the 11-of-11 class R8 was built to prevent, reached through
+    /// clip content): the compatibility sampler stays TOTAL over
+    /// the keyframe timeline. A clip with EQUAL key times drives the
+    /// bracket scan to its default pair, whose denominator is 0.
+    #[test]
+    fn sample_pose_must_stay_total_at_equal_key_times() {
+        let kf = |time: f32, x: f32| {
+            let mut pose = rest_pose();
+            pose[0].delta_pos = [x, 0.0, 0.0];
+            Keyframe { time, pose }
+        };
+        let keyframes: &'static [Keyframe] =
+            Box::leak([kf(0.5, 0.0), kf(0.5, 1.0)].to_vec().into_boxed_slice());
+        let clip = Clip {
+            duration: 1.0,
+            keyframes,
+        };
+        // t below the equal pair: no bracket matches, the default
+        // pair's denominator is 0 — at base this computed −inf.
+        let pose = sample_pose(&clip, 0.3);
+        for (joint, joint_pose) in pose.iter().enumerate() {
+            for axis in 0..3 {
+                assert!(
+                    joint_pose.delta_pos[axis].is_finite(),
+                    "joint {joint} axis {axis}: {} — the equal-key-times hazard",
+                    joint_pose.delta_pos[axis]
+                );
+            }
+        }
+        assert_eq!(pose, rest_pose(), "the degenerate timeline routes to rest");
+    }
+
+    /// CORE-02 WITNESS's extrapolation corollary (was red at base:
+    /// alpha = −1, the pose extrapolated BACKWARDS past keyframe 0):
+    /// a first key after 0 (the admission path's
+    /// `FirstTimeNotZero`) with a t before it clamps to keyframe 0 —
+    /// the binary-search twin `ClipAsset::sample_into`'s identical
+    /// answer, never a negative-alpha extrapolation.
+    #[test]
+    fn sample_pose_clamps_a_t_before_a_late_first_key() {
+        let kf = |time: f32, x: f32| {
+            let mut pose = rest_pose();
+            pose[0].delta_pos = [x, 0.0, 0.0];
+            Keyframe { time, pose }
+        };
+        let keyframes: &'static [Keyframe] =
+            Box::leak([kf(0.5, 0.0), kf(0.8, 1.0)].to_vec().into_boxed_slice());
+        let clip = Clip {
+            duration: 1.0,
+            keyframes,
+        };
+        assert_eq!(
+            sample_pose(&clip, 0.2),
+            keyframes[0].pose,
+            "a t before the first key holds keyframe 0"
+        );
+    }
+
+    /// CORE-02's non-finite timeline corollary: keyframe times the
+    /// admission path cannot even name (±inf) route to the rest
+    /// pose through the same denominator seam, never a NaN or ±inf
+    /// alpha.
+    #[test]
+    fn sample_pose_routes_non_finite_key_times_to_rest() {
+        let kf = |time: f32| {
+            let mut pose = rest_pose();
+            pose[0].delta_pos = [1.0, 0.0, 0.0];
+            Keyframe { time, pose }
+        };
+        let inf_times: &'static [Keyframe] = Box::leak(
+            [kf(f32::INFINITY), kf(f32::INFINITY)]
+                .to_vec()
+                .into_boxed_slice(),
+        );
+        let clip = Clip {
+            duration: 1.0,
+            keyframes: inf_times,
+        };
+        assert_eq!(
+            sample_pose(&clip, 0.3),
+            rest_pose(),
+            "an inf − inf denominator routes to rest"
+        );
+        let neg_inf_bracket: &'static [Keyframe] =
+            Box::leak([kf(f32::NEG_INFINITY), kf(0.5)].to_vec().into_boxed_slice());
+        let clip = Clip {
+            duration: 1.0,
+            keyframes: neg_inf_bracket,
+        };
+        assert_eq!(
+            sample_pose(&clip, 0.3),
+            rest_pose(),
+            "a +inf denominator routes to rest"
+        );
     }
 }
