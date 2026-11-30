@@ -342,7 +342,11 @@ impl WorkerStats {
 /// before the reply action), observers snapshot rarely — so a mutex
 /// is the whole story: the recorder's critical section is three
 /// integer adds and a bounded ring push, orders of magnitude below
-/// any job's provider I/O.
+/// any job's provider I/O. A reader that panics mid-read poisons
+/// the lock; both sides recover the guard (`into_inner`) rather
+/// than propagate — the guarded state is plain counters with no
+/// halfway-broken invariant, and diagnostics must never amplify a
+/// reader's failure into the worker's recording path.
 #[derive(Clone, Default)]
 pub struct WorkerStatsCell {
     state: Arc<Mutex<WorkerStatsState>>,
@@ -387,10 +391,13 @@ impl WorkerStatsCell {
     pub fn record(&self, class: WorkerOpClass, admitted_at: Instant, dequeued_at: Instant) {
         let queue_wait = elapsed_nanos_between(admitted_at, dequeued_at);
         let service = elapsed_nanos_since(dequeued_at);
+        // (nov29audit PERSIST-09) A panicked reader may have poisoned
+        // the lock; the counters carry no halfway-broken invariant,
+        // so the guard is recovered, never the poison propagated.
         let mut state = self
             .state
             .lock()
-            .expect("the worker stats cell lock (single writer, rare readers)");
+            .unwrap_or_else(|poison| poison.into_inner());
         let stats = &mut state.classes[class.index()];
         stats.jobs += 1;
         stats.queue_wait_nanos = stats.queue_wait_nanos.saturating_add(queue_wait);
@@ -407,12 +414,14 @@ impl WorkerStatsCell {
     }
 
     /// The observer's read: a consistent copy of the counters, the
-    /// bounded ring (oldest first), and the overwrite count.
+    /// bounded ring (oldest first), and the overwrite count. The
+    /// same poison recovery as [`Self::record`] — readable even
+    /// after a reader panicked mid-read.
     pub fn snapshot(&self) -> WorkerStats {
         let state = self
             .state
             .lock()
-            .expect("the worker stats cell lock (single writer, rare readers)");
+            .unwrap_or_else(|poison| poison.into_inner());
         WorkerStats {
             classes: state.classes,
             recent: state.ring.iter().copied().collect(),
@@ -584,5 +593,43 @@ worker-transport/total jobs=0 wait_total_us=0 wait_mean_us=0 service_total_us=0 
         let stats = shared.snapshot();
         assert_eq!(stats.class(WorkerOpClass::Head).jobs, 1);
         assert_eq!(cell.snapshot().class(WorkerOpClass::Head).jobs, 1);
+    }
+
+    /// (nov29audit PERSIST-09) A reader that panics while holding
+    /// the stats lock poisons the mutex — and the observability
+    /// class must not AMPLIFY that failure: the worker's `record()`
+    /// and every observer's `snapshot()` keep succeeding and the
+    /// counters stay readable. The guarded state is plain integers
+    /// and a bounded ring — no invariant a halfway panic could have
+    /// broken — so the recovery takes the guarded state as-is
+    /// (`PoisonError::into_inner`): a diagnostics reader's failure
+    /// never disables the worker's diagnostics. At the audit's base
+    /// this battery was RED — the `.expect` on the lock propagated
+    /// the poison into every subsequent `record()` and `snapshot()`.
+    #[test]
+    fn a_poisoned_reader_never_amplifies_into_a_record_or_snapshot_panic() {
+        let cell = WorkerStatsCell::new();
+        let base = Instant::now();
+        // The healthy path first: one recorded job, readable.
+        cell.record(WorkerOpClass::Append, base, base);
+        assert_eq!(cell.snapshot().class(WorkerOpClass::Append).jobs, 1);
+        // A reader panics INSIDE the lock — the mutex poisons.
+        let reader = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = cell.state.lock().expect("the reader's own lock");
+            panic!("a reader failure inside the stats lock");
+        }));
+        assert!(reader.is_err(), "the reader closure must have panicked");
+        // record() after the poison: succeeds, the job is counted.
+        cell.record(WorkerOpClass::Read, base, base);
+        // snapshot() after the poison: both classes' counters
+        // readable, the ring intact, the diagnostic printable.
+        let stats = cell.snapshot();
+        assert_eq!(stats.class(WorkerOpClass::Append).jobs, 1);
+        assert_eq!(stats.class(WorkerOpClass::Read).jobs, 1);
+        assert_eq!(stats.totals().jobs, 2);
+        assert_eq!(stats.recent.len(), 2);
+        let printed = format!("{stats}");
+        assert!(printed.contains("worker-transport/read jobs=1"));
+        assert!(printed.contains("worker-transport/total jobs=2"));
     }
 }
