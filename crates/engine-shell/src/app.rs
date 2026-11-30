@@ -70,7 +70,9 @@ pub enum LoopControl {
 /// Why the application loop stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuitReason {
-    /// A window close request or SDL quit event arrived.
+    /// A window close request or SDL quit event arrived — including
+    /// one observed before the loop began (the run then answers
+    /// `Requested` with zero frames, SHELL-04).
     Requested,
     /// The frame callback returned [`LoopControl::Quit`].
     Callback,
@@ -506,7 +508,10 @@ impl ShellApp {
     /// resets the cadence instead of busy-catching-up. Frame-interval
     /// statistics are collected under the shell's interval-retention
     /// policy ([`Self::set_interval_retention`], R05); the frame count
-    /// is exact in every mode.
+    /// is exact in every mode. A quit already requested when `run` is
+    /// called (a caller that polled once before running) skips the
+    /// loop entirely and answers [`QuitReason::Requested`] with zero
+    /// frames (SHELL-04).
     pub fn run<F>(&mut self, mut on_frame: F) -> RunSummary
     where
         F: FnMut(&mut ShellApp, &InputSnapshot) -> LoopControl,
@@ -517,7 +522,15 @@ impl ShellApp {
         let mut next_frame_at = run_start;
         let mut intervals = IntervalCollector::new(self.interval_retention);
         let mut control = LoopControl::Continue;
-        let mut quit_reason = QuitReason::Callback;
+        // SHELL-04 (nov29audit): a quit requested BEFORE the loop — a
+        // caller that polled once before running, the soak-harness
+        // shape — is the run's observable cause; the initialization
+        // mirrors the loop body's own assignment semantics below.
+        let mut quit_reason = if self.input.quit_requested() {
+            QuitReason::Requested
+        } else {
+            QuitReason::Callback
+        };
 
         let mut snapshot = InputSnapshot::default();
         while control == LoopControl::Continue && !self.input.quit_requested() {
@@ -844,5 +857,52 @@ mod tests {
             Duration::from_millis(100).as_secs_f64() * 1000.0
         );
         assert!((stats.avg_ms - 228.0 / 9.0).abs() < 1e-9);
+    }
+
+    /// SHELL-04 (nov29audit): a quit requested BEFORE `run` — a caller
+    /// that polled once before starting the loop, the soak-harness
+    /// shape — must answer [`QuitReason::Requested`] with zero frames,
+    /// extending the loop body's own finding-3 corrective (a window
+    /// close or SDL quit request is the observable cause) to the
+    /// never-entered loop. At base `run` initializes `quit_reason` to
+    /// `Callback` unconditionally, so the pre-requested empty run
+    /// misreported its cause; this witness fails on that shape.
+    ///
+    /// Driven through the production dispatch route — the same
+    /// synthetic `Event::Quit` push + pump the integration dispatch
+    /// battery rides — because that is exactly how a pre-`run` poll
+    /// observes a quit. SDL discipline: this is the lib battery's only
+    /// SDL-initializing test, and it performs exactly ONE
+    /// `Platform::init` per process — the SDL Apple-platform thread
+    /// assert requires every video re-init to happen on the thread
+    /// that first initialized SDL, so a SECOND SDL-initializing lib
+    /// test would need the integration suites' one-test-per-process
+    /// discipline instead (the macos-arm64 job's documented seam).
+    #[test]
+    fn run_answers_requested_when_quit_was_requested_before_the_loop() {
+        let _guard = crate::platform::sdl_lock();
+        let mut app = ShellApp::new(ShellConfig {
+            title: "shell04-prequit".to_string(),
+            width: 640,
+            height: 480,
+            target_fps: 60,
+            driver: DriverPreference::Dummy,
+        })
+        .expect("the dummy-driver shell must initialize headless");
+        app.push_event(Event::Quit { timestamp: 0 })
+            .expect("the synthetic SDL quit push");
+        let snapshot = app.frame();
+        assert!(
+            snapshot.quit_requested,
+            "the pre-run poll must observe the quit (the soak-harness shape)"
+        );
+        let summary = app.run(|_, _| LoopControl::Continue);
+        assert_eq!(
+            summary.quit_reason,
+            QuitReason::Requested,
+            "a quit observed before the loop is the run's observable cause"
+        );
+        assert_eq!(summary.frames, 0, "the loop must not enter");
+        assert_eq!(summary.frame_stats.count, 0, "no frame was recorded");
     }
 }
