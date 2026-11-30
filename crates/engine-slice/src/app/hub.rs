@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, RenderConfig,
-    Renderer, SceneHandle,
+    Renderer,
 };
 use engine_shell::{
     DriverPreference, Event, InputSnapshot, KeyModifiers, Keycode, MouseButton, ShellApp,
@@ -492,8 +492,11 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     // The editor room, attached ONCE at the first project screen —
     // the same reference content for every project, so a later
     // project reuses the live attach (the crate's per-project
-    // translation rides the frame's world layer instead).
-    let mut room: Option<SceneHandle> = None;
+    // translation rides the frame's world layer instead). §3.1: the
+    // resident unlit static range (upload-once, device-local,
+    // retained through swapchain/pipeline replacement) — the frame
+    // submits layers-only.
+    let mut room: Option<engine_renderer::RegionStaticsHandle> = None;
     // The project screen's crate, rebuilt on redraw from the
     // project's current authored translation (stage A holds it
     // fixed at open; moves arrive through the terminal scaffold
@@ -559,7 +562,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         if project_screen && room.is_none() {
             room = Some(
                 renderer
-                    .attach_scene(viewport::room_description())
+                    .attach_region_statics(viewport::room_statics())
                     .map_err(|error| format!("Attach the editor room. {error}"))?,
             );
         }
