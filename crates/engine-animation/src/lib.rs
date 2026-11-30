@@ -739,12 +739,27 @@ pub fn skin_vertex(
     skin_vertex_core(vertex, mats)
 }
 
-/// Computes the world-space AABB of a mesh box under the skin matrices.
-/// Transforms the box's 8 corners through M_{BOX_JOINT[box_index]}.
+/// Computes the world-space AABB of a mesh box under the skin
+/// matrices. Transforms the box's 8 corners through
+/// M_{BOX_JOINT[box_index]}. `None` when `box_index` is outside the
+/// box tables (the [`BOX_JOINT`]/[`HUMANOID_BOXES`] arrays carry
+/// exactly [`HUMANOID_JOINTS`] entries, valid emission indices
+/// `0..=10`) — the typed fail-closed refusal for the caller-authored
+/// raw index at this pub boundary (CORE-12, nov29audit: previously
+/// an unchecked slice index that panicked past the table; the
+/// census showed zero in-workspace callers, and the fn is
+/// re-exported through engine-renderer's pub surface — the re-export
+/// carries the `Option` signature with no renderer source change,
+/// flagged to the seat).
 pub fn posed_box_bounds(
     mats: &[[[f32; 4]; 4]; HUMANOID_JOINTS],
     box_index: usize,
-) -> ([f32; 3], [f32; 3]) {
+) -> Option<([f32; 3], [f32; 3])> {
+    // Both table reads sit behind this one bound: BOX_JOINT and
+    // HUMANOID_BOXES are the same HUMANOID_JOINTS-length arrays.
+    if box_index >= HUMANOID_BOXES.len() {
+        return None;
+    }
     let joint_idx = BOX_JOINT[box_index];
     let mat = &mats[joint_idx];
 
@@ -786,7 +801,7 @@ pub fn posed_box_bounds(
         }
     }
 
-    (min, max)
+    Some((min, max))
 }
 
 /// Packs a pose block into bytes: 11 matrices, column-major, f32 bits,
@@ -2187,14 +2202,17 @@ mod tests {
     /// authored HUMANOID_BOXES entry; under a quarter pelvis yaw the
     /// torso box's world bounds SWAP its x and z extents (the yaw
     /// exchanges the horizontal axes; the box's center sits on the
-    /// rotation axis).
+    /// rotation axis). The emission indices iterate the box table
+    /// itself, so the Option arm is always Some here (the
+    /// table-derived index cannot be out of table).
     #[test]
     fn posed_box_bounds_rest_and_under_rotation() {
         let skeleton = humanoid_skeleton();
         let joint_worlds = compose_joint_matrices(&skeleton, &rest_pose());
         let skin_mats = skin_matrices(&joint_worlds, &skeleton);
         for (box_idx, &(expected_lo, expected_hi)) in HUMANOID_BOXES.iter().enumerate() {
-            let (lo, hi) = posed_box_bounds(&skin_mats, box_idx);
+            let (lo, hi) = posed_box_bounds(&skin_mats, box_idx)
+                .expect("the table-derived emission index is in table");
             for axis in 0..3 {
                 assert!(
                     (lo[axis] - expected_lo[axis]).abs() < 1e-5
@@ -2212,7 +2230,8 @@ mod tests {
         // z ∈ [−0.12, 0.12] at rest. After the quarter yaw the
         // horizontal extents exchange: x ∈ [−0.12, 0.12],
         // z ∈ [−0.21, 0.21]; y is untouched (the yaw axis).
-        let (lo, hi) = posed_box_bounds(&skin_mats, 1);
+        let (lo, hi) =
+            posed_box_bounds(&skin_mats, 1).expect("the torso box's emission index 1 is in table");
         assert!(
             (lo[0] + 0.12).abs() < 2e-5 && (hi[0] - 0.12).abs() < 2e-5,
             "x extent swaps"
@@ -2227,34 +2246,39 @@ mod tests {
         );
     }
 
-    /// CORE-12 witness (nov29audit, RED at base):
-    /// `posed_box_bounds` indexes the `BOX_JOINT` and
+    /// CORE-12 witness (nov29audit, RED at base 4fb12af, toothed at
+    /// the fix): `posed_box_bounds` indexes the `BOX_JOINT` and
     /// `HUMANOID_BOXES` tables with the caller's raw `box_index` —
     /// past the table bound (the tables carry `HUMANOID_JOINTS`
     /// entries, valid emission indices `0..=10`) the slice index
-    /// PANICS. The index is caller-authored at a pub boundary (the
-    /// fn is re-exported through engine-renderer's own surface, so
-    /// the boundary is reachable from outside this crate). At the
-    /// defect base each call PANICS at `BOX_JOINT[box_index]` (the
-    /// red this witness pins; the catch_unwind form is the
-    /// crate's own palette-bound precedent); the fix must return
-    /// `None` (the Option arm — the typed fail-closed refusal; the
-    /// workspace census shows zero callers of this fn, so the arm
-    /// carries no ripple).
+    /// PANICKED at base. The index is caller-authored at a pub
+    /// boundary (the fn is re-exported through engine-renderer's own
+    /// surface, so the boundary is reachable from outside this
+    /// crate). The fix returns `None` — the Option arm, the typed
+    /// fail-closed refusal (the workspace census showed zero
+    /// in-workspace callers, so the arm carries no ripple; the
+    /// audit's other arm, a documented `debug_assert`, was refused
+    /// because it leaves the RELEASE build panicking on the same
+    /// reachable malformed input — the weaker refusal).
     #[test]
     fn posed_box_bounds_refuses_an_out_of_table_box_index_typed() {
         let skeleton = humanoid_skeleton();
         let joint_worlds = compose_joint_matrices(&skeleton, &rest_pose());
         let skin_mats = skin_matrices(&joint_worlds, &skeleton);
+        // The boundary index (the first out-of-table value) and a
+        // far index — both refuse, both without touching the mats.
         for box_index in [HUMANOID_BOXES.len(), HUMANOID_BOXES.len() + 7] {
-            let outcome = std::panic::catch_unwind(|| posed_box_bounds(&skin_mats, box_index));
-            assert!(
-                outcome.is_ok(),
+            assert_eq!(
+                posed_box_bounds(&skin_mats, box_index),
+                None,
                 "CORE-12: box_index {box_index} past the {}-entry box table must \
-                 refuse typed (None), never panic",
+                 refuse typed (None)",
                 HUMANOID_BOXES.len()
             );
         }
+        // The in-table neighbor still answers (the refusal is the
+        // boundary's, not a blanket).
+        assert!(posed_box_bounds(&skin_mats, HUMANOID_BOXES.len() - 1).is_some());
     }
 
     /// rest_pose_block: equals skin_matrices at the zero pose,
