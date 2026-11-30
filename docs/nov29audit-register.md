@@ -1,0 +1,55 @@
+# nov29audit engagement register (maintained by the overnight seat)
+
+The per-finding state for the nov29audit engagement (the owner-authorized
+work-the-branch directive, OVERNIGHT-DIRECTIVE-2026-11-30.md item 6). The
+audit text (`docs/nov29audit.md` on this branch) remains the authority for
+finding detail; the P2 dispatch directions are pre-ratified in
+`docs/nov29audit-pre-ratifications.md` (branch `nov29audit-pre-rat`,
+overridable at the owner's morning review). Every fix lands under the full
+standard protocol: red witness first, the repo-root AGENTS.md law, measured
+pins, verify-before-merge, 20/20 green.
+
+## Reconciliation against the current tree (2026-11-30 ~07:35Z, main @ 0fdf9a7)
+
+The evening session's landings (#85 reference assets, #86 the AGENTS.md
+law, #87 the scratch-nonce fix, #88 the PR-2 source validation, #89 the M2
+editor-room viewport, #90 the s6 store-open race, #91 the M2 shell input)
+were reconciled against the twelve P2s: **none is settled** — the P2
+territories (rotation/envelope bounds, crossing recovery bounds, combat
+trace endpoints, animation sample_pose, population_snapshot retain,
+textures texel admission, the CI rust-cache/workspace truth, the README
+pin snapshot, the soak-flag strictness) are untouched by those landings.
+Two notes: DOCS-03's pin drift GREW (tonight's companions moved g1
+517→527, tests-shard core 679→687, persist 887→889, selftest aggregate
+1937→1947 — the refresh must use the CURRENT actuals, not the
+pre-ratification's recorded 1937-era numbers); the s6 store-open race
+(#90) was a NEW defect class outside the 109, now closed at the source.
+
+## P2 state (order per the audit's implementation order)
+
+| # | Finding | Direction (pre-ratified) | State |
+|---|---|---|---|
+| 1a | PERSIST-01 (rotation region panic) | typed refusal + the `region < REGION_COUNT` validate gate (feeds SLICE-01's region arm) | QUEUED — lane na1 (PERSIST-01+SLICE-01 coordinated) |
+| 1b | SLICE-01 (recovery npc panic) | typed `InstallIncompatible { detail: "recovery/envelope-npc-bound" }` mirroring the plan's own check | QUEUED — lane na1 |
+| 2a | RENDER-02 (texel size vs role format) | both halves: admission cross-check + `generate_mip_chain` → `Result` | QUEUED (order 2; after the s31 renderer lane lands — renderer files serialize) |
+| 2b | RENDER-01 (retain skips pose predicate) | the shared pure predicate factored across all three sites | QUEUED (order 2; with RENDER-02) |
+| 2c | CORE-06/11/12 (typed refusals in animation) | per the audit rows | QUEUED (order 2/3 cluster) |
+| 3a | CORE-01 (overflowing trace endpoint) | the saturation option + the non-finite-`d` guard (player twin) | QUEUED (order 3) |
+| 3b | CORE-02 (sample_pose NaN) | mirror `sample_into`: alpha clamp + degenerate-timeline routing to `zero_pose()` | QUEUED (order 3) |
+| 4a | DOCS-01 (rust-cache phantom workspace) | delete the `workspaces:` input in both jobs, CONFIRM FROM A RUN LOG FIRST, record wall-clock before/after | QUEUED (order 4) |
+| 4b | DOCS-04 (test binaries silently skip) | the selftest tree-side enumeration per the E4 precedent | QUEUED (order 4) |
+| 5 | SHELL-01 (soak-flag strictness, E11 residual) | the shared `value_after` helper in both parsers + the two witness argvs; rides ratified E11 (no delegation needed) | QUEUED (order 5) |
+| 6 | PERSIST-02 (restage re-reads per identity) | NARROW ONLY: the revision-grouping fix mirroring the landed recovery path, equivalence-pinned; the broader redesign stays PARKED per P5 §4 | QUEUED (order 6) |
+| 7a | DOCS-03 (stale CI-pin snapshot) | refresh to the CURRENT per-crate main/heavy/renderer-release actuals at the fix's tree | QUEUED (order 7; compose with that era's pins) |
+| 7b | DOCS-02 (README non-CI commands) | update to the three per-crate shard commands | QUEUED (order 7; batch with DOCS-03) |
+
+P3 (33) and P4 (64) rows follow the P2s per the audit's own order; worked
+under the same protocol; genuine design choices get decision docs with
+OWNER-RATIFICATION markers — never silent, never blocking.
+
+## Lane log (append per dispatch/landing)
+
+- (none yet — the engagement opens with lane na1 staged at
+  `~/postrust-logs/review-campaign/na1-brief-staged.md`, dispatching when
+  the M2 stage-C lane takes its slot; the overnight board also carries M2
+  stage C and the IDEA-BOARD §3.1 lane s31, per the directive's order)
