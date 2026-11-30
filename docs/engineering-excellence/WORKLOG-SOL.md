@@ -958,3 +958,17 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   705/2/25 exact): pins UNCHANGED as predicted; **no pin companion: no
   count, no fingerprint, no literal moved.** Full report:
   ~/postrust-logs/review-campaign/reports/na17-7004738.md.
+
+- **18:19Z** — (epoch-22 seat) P4 wave opened at cap 3: na18 (engine-persist,
+  inherited) + na19 (engine-core + engine-animation CORE-08..13) + na20
+  (engine-renderer RENDER-10..19) dispatched from main `3f76940`; slice batch
+  held for na18's engine-slice test ripple. Board verified: post-#112 main run
+  46481716673 all 21 green.
+- **18:44Z** — **na21 (the benchmark.rs println-citation remainder, seat-run
+  micro-lane)**: the two runtime-output citations of swept docs
+  (`PP-B3-RETENTION-RECORD.md` :798, `STAGE5-B5-LIFECYCLE-RECORD.md` :1119)
+  gain the na17 recoverability form — "swept 2026-11-28, recoverable at
+  `ba46501`" — closing na17's named remainder. Count-neutral by construction
+  (two string literals in a bin's stdout; no test target touched; grep-verified
+  zero stdout pinning of the "interpretation:" lines); the PR run's 20 checks
+  gate every pin literal. Register row on docs/nov29audit follows the merge.
