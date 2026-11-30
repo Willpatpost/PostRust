@@ -161,6 +161,8 @@ fn headless_build_refuses_every_presentation_mode_with_the_feature_message() {
         &["--benchmark-render"][..],
         &["--benchmark-encounter"][..],
         &["--benchmark-ripple-visibility"][..],
+        #[cfg(feature = "sqlite")]
+        &["--app"][..],
     ] {
         let output = run_binary(args);
         assert_feature_refusal(&output, args[0]);

@@ -435,7 +435,12 @@ impl ShellApp {
     /// shell's diagnostics at Info (Stage 1 corrective pass, review
     /// finding 4) — core input behavior is unchanged.
     pub fn frame(&mut self) -> InputSnapshot {
+        self.poll_events(|_| {})
+    }
+
+    fn poll_events(&mut self, mut observe: impl FnMut(&Event)) -> InputSnapshot {
         for event in self.pump.poll_iter() {
+            observe(&event);
             if let Event::Window { win_event, .. } = &event {
                 match win_event {
                     WindowEvent::FocusLost => self.diag.log(
@@ -457,8 +462,18 @@ impl ShellApp {
     /// polls reuse its four edge buffers up to their respective high-water
     /// marks. Drop the snapshot to release that storage.
     pub fn frame_into(&mut self, snapshot: &mut InputSnapshot) {
+        self.frame_into_with_events(snapshot, |_| {});
+    }
+
+    /// Collects the usual intents and exposes the same ordered events for
+    /// desktop UI input such as absolute clicks and committed text.
+    pub fn frame_into_with_events(
+        &mut self,
+        snapshot: &mut InputSnapshot,
+        observe: impl FnMut(&Event),
+    ) {
         self.input.reuse_edge_buffers(snapshot);
-        *snapshot = self.frame();
+        *snapshot = self.poll_events(observe);
     }
 
     /// Runs the CPU-paced application loop until quit is requested or the

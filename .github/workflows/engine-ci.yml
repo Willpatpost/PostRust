@@ -3778,7 +3778,11 @@ jobs:
           # pp_b1_backup backup-source refusal test (189c755,
           # platform-independent) rides this group - 509 -> 510; the
           # heavy sum control moves 858 -> 860 in step.
-          expected=510
+          # The desktop hub adds one platform-independent engine-slice
+          # lib test (190 -> 191 measured on Windows). The exact g1
+          # invocation measured 511 passed / 47 ignored / 57 summaries,
+          # so the heavy aggregate moves 860 -> 861.
+          expected=511
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

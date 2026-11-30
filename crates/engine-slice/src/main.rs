@@ -376,6 +376,8 @@ enum Command {
     },
     Sim(SimArgs),
     DemoPersist(Box<DemoPersistArgs>),
+    #[cfg(all(feature = "sqlite", feature = "presentation"))]
+    AppHub,
     #[cfg(feature = "sqlite")]
     AppProject {
         action: ProjectAction,
@@ -632,7 +634,10 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
 #[cfg(feature = "sqlite")]
 fn parse_app(args: &[String]) -> Result<Command, String> {
     let (root, action) = match args {
-        [flag] if flag == "--app" => return Ok(Command::Help),
+        #[cfg(feature = "presentation")]
+        [flag] if flag == "--app" => return Ok(Command::AppHub),
+        #[cfg(not(feature = "presentation"))]
+        [flag] if flag == "--app" => return Err(presentation_refusal(flag)),
         [flag, action, root] if flag == "--app" && action == "new" => (root, ProjectAction::New),
         [flag, action, root] if flag == "--app" && action == "open" => (root, ProjectAction::Open),
         [flag, action, root, id, x, y, z] if flag == "--app" && action == "move" => {
@@ -650,7 +655,7 @@ fn parse_app(args: &[String]) -> Result<Command, String> {
         }
         _ => {
             return Err(
-                "usage: --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z>"
+                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z>"
                     .to_owned(),
             );
         }
@@ -1384,6 +1389,7 @@ Usage: engine-slice [MODE] [OPTIONS]
        engine-slice --help
 
 Project commands
+  --app                              Open the desktop project hub (SQLite, presentation)
   --app new <directory>              Create an editor project (SQLite)
   --app open <directory>             Recover an editor project (SQLite)
   --app move <directory> <id> <x> <y> <z>
@@ -1482,6 +1488,13 @@ fn main() {
         }
     };
     match command {
+        #[cfg(all(feature = "sqlite", feature = "presentation"))]
+        Command::AppHub => {
+            if let Err(error) = engine_slice::app::run_hub() {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
         #[cfg(feature = "sqlite")]
         Command::AppProject { action, root } => {
             use engine_slice::app::Project;

@@ -32,7 +32,7 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (860/68/91 - the astra integration merge added the +1 pp_b1_backup g1 / +1 cli_corpus g3 platform-independent tests), and the three --test lists must partition the
+#      (861/68/91 after the two astra tests and the desktop hub lib test), and the three --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
 #
@@ -371,7 +371,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 860 ] && note "the three heavy-group passed pins sum to the superseded aggregate plus the astra merge deltas (860)" || failed "heavy-group passed pins sum to $heavy_sum_p, the superseded aggregate pin is 860"
+[ "$heavy_sum_p" -eq 861 ] && note "the three heavy-group passed pins sum to the current aggregate (861)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 861"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
@@ -421,8 +421,8 @@ for g in g1 g2 g3; do
   dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   dsum=$((dsum + dp))
 done
-if [ "$dsum" -eq 860 ]; then
-  failed "a moved group pin still summed to 860 (the sum control cannot bite)"
+if [ "$dsum" -eq 861 ]; then
+  failed "a moved group pin still summed to 861 (the sum control cannot bite)"
 else
   note "a moved group pin breaks the sum control (doctored sum $dsum)"
 fi
