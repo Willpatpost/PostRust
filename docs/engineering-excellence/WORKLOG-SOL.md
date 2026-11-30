@@ -521,3 +521,25 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   to the current truth (the five tests-shard crates run automatically; an
   engine-slice binary needs a group listing since bc11). All selftest cases green
   at the changed tree.
+
+- **10:05–10:25Z (orchestrator-review-16) — the nov29audit engagement's SHELL-01
+  landing (this PR): order 5, the soak-flag strictness residual.** Lane
+  `ee/na4-soak-flag-strictness` @ `08dac5a` (witness `f694a75` RED → fix `dda41d8`
+  → two mid-lane freshness merges through #97 and #98, both clean), per the
+  pre-ratified direction (E11 OWNER-RATIFIED — a gap in a ratified contract, no
+  design choice). Seat verification against the tree: **diff read complete** (3
+  files: the ONE shared `value_after` in the lib — the brief said main.rs but the
+  lib parser cannot consume a bin helper; the ONE-implementation discipline holds;
+  the skip arm's peek-through + the five takes); **teeth seat-run** (the
+  flag-shape check neutralized → the corpus witness RED); gates fmt/clippy 0 +
+  the selftest green at the final tip (DOCS-04's tree-side enumeration included).
+  **Measurement seat-run with the workflow's own awk — exact**: heavy g3
+  **250/7/20** at the final tip (249 + 1: cli_corpus 22→23 the only mover; g1
+  541/47/57 unmoved). **Pin companion (this commit)**: g3 249→250 + the heavy sum
+  894→895 in step. **The recorded residual (verified seat-side, NOT fixed — the
+  audit's detailed fix scopes the five soak flags only)**: `--app new
+  --no-overlay` creates a project literally named `--no-overlay` (exit 0) — the
+  same class at `parse_app`; a 2-line pattern guard when the owner dispatches it.
+  Two deliberate text unifications recorded (the missing-value refusals onto the
+  plain house shape — no test pinned the rich parentheticals; D-1 "strictness
+  unified everywhere").
