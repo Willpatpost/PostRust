@@ -1,0 +1,83 @@
+# AGENTS.md — required reading for every agent working in PostRust
+
+**If you are an agent, subagent, or AI session working in this repository: read and
+understand this file COMPLETELY before writing any code.** This is the owner-ratified
+development law (2026-11-30). Every brief you receive inherits it; every review of
+your work checks against it; a violation is a finding. If a task seems to require
+violating one of these priorities, STOP and record the trade as a decision doc with an
+OWNER-RATIFICATION marker — never proceed silently.
+
+(Not to be confused with `docs/engineering-excellence/AGENTS.md`, the program's
+session/lane registry — this file is the one agents read first.)
+
+## The ten engineering priorities
+
+1. **Cleanliness.** Code reads as if authored in one sitting: no dead code, no stale
+   comments (comments tell the CURRENT truth), no speculative scaffolding,
+   deleted-not-commented. Gates: `cargo fmt --check` and `clippy -D warnings` as
+   separate chained commands on every landing.
+
+2. **Modularity.** The one-directional crate layering is inviolable: engine-core knows
+   nothing above it; renderer knows nothing of persistence; composition happens in
+   exactly one place. One concern per module; splits by change reason; one writer per
+   file per lane.
+
+3. **Scalability.** Costs are flat or bounded in population, history, and world size —
+   measured, not asserted (the K-slope batteries, the census grids, the residency
+   ladders). No O(unrelated) work on any path.
+
+4. **Maintainability.** The control plane stays current (`docs/engineering-excellence/README.md`,
+   the register, DECISIONS); every real trade is recorded with its options; the
+   project resumes from disk with zero context loss. Tests are documentation: a
+   battery names the invariant it protects.
+
+5. **Speed / performance.** Measured, never claimed: medians and p99 from named
+   workloads, results bit-compared against the slower path. A performance landing
+   without its measurement did not happen.
+
+6. **Efficiency / optimality.** The zero-allocation discipline on hot paths (the
+   allocation census), bounded residency (VmHWM witnesses), no redundant work.
+
+7. **Documentation.** Docs are load-bearing and current: every claim carries command +
+   exit status + tree SHA; a doc that lies is a defect.
+
+8. **Lightweight source.** No speculative generality — a second real consumer earns
+   the abstraction. The census discipline: small enough to hold in a head; dead
+   material removed with permalinks, never accumulated.
+
+9. **Deterministic.** **The house pillar.** Fingerprints and save bytes byte-identical
+   unless a brief explicitly defines a migration; fixed-order, libm-free arithmetic on
+   byte-packed paths; identical inputs produce identical execution on every platform.
+   Replay is a product feature (time-travel debugging, deterministic bug reports) —
+   determinism is not overhead, it is the product.
+
+10. **Dependency-free.** **The second pillar.** engine-core carries zero external
+    dependencies; the whole engine carries six direct; a NEW dependency is an owner
+    decision, never a lane's convenience (the hand-roll precedents: the engine has
+    hand-rolled its own SHA-256 and collision core). The ratified elimination ladder
+    lives in `docs/engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md`.
+
+## The tie-break law (when priorities collide)
+
+1. **Determinism and correctness outrank speed.** An optimization that cannot prove
+   bit-identity against the slower path does not land.
+2. **No test is weakened for any priority, ever.** Count pins move only from measured
+   actuals with a rationale.
+3. **Measurement before claim.** No "faster", "smaller", or "flat" without the
+   battery that proves it.
+4. **Modularity outranks local speed** when they conflict — the layering is what
+   keeps the spine deterministic and testable.
+5. **A dependency never buys what hand-rolling can reasonably deliver.**
+6. Among the rest: engineering judgment, recorded in a decision doc whenever a real
+   trade is taken.
+
+## Where everything else lives
+
+- **Program control plane** (status, pins, file map): `docs/engineering-excellence/README.md`
+- **Current work + roadmap**: `docs/EDITOR-ROADMAP.md` and the priorities it inherits
+  from this file
+- **Campaign records** (frozen evidence): `docs/engineering-excellence/` (the audit
+  set, the registers, the decision docs)
+- **Relay-orchestrator sessions**: the campaign state at
+  `~/postrust-logs/review-campaign/STATE.md` (lease, queue, resume protocol — all
+  orchestrator-spawned agents arrive through it and are directed here first)
