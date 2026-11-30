@@ -1994,4 +1994,17 @@ mod tests {
             "exactly one sort per activation (the new sample), not per read"
         );
     }
+
+    /// SLICE-12's witness: the legacy `consequence_key` layout packs
+    /// the episode into bits 10..54 (44 bits) below the region's
+    /// bits 54+ — an episode at or past 2^44 WRAPS into the region
+    /// field, aliasing a foreign region's keys (the structured
+    /// `ConsequenceId::pack_stage4` refuses the same identity
+    /// strictly). The legacy expression must fail visibly at the
+    /// development boundary instead of silently wrapping.
+    #[test]
+    #[should_panic(expected = "episode")]
+    fn consequence_key_refuses_episodes_past_the_packable_domain() {
+        consequence_key(0, 1 << 44, 0);
+    }
 }

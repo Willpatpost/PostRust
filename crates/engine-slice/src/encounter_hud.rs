@@ -281,3 +281,43 @@ impl Canvas<'_> {
             .push_text_px(self.vertices, self.extent, [x * s, y * s], s, text, color);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::encounter_demo::encounter_single_config;
+
+    /// SLICE-10's witness: a zero-maximum health config is LEGAL
+    /// engine-core state (`health_full(0.0)` — the born-defeated
+    /// combatant, combat.rs's own contract), so the HUD's health
+    /// fractions must stay finite there: `0.0 / 0.0` is NaN, and a
+    /// NaN fraction both lands in the HUD's cached `targets` readout
+    /// (where NaN != NaN also defeats the visible-readout cache —
+    /// every frame rebuilds) and propagates into NaN bar widths
+    /// (which the overlay's positive-width guard then silently
+    /// drops: the segment fill vanishes instead of rendering).
+    #[test]
+    fn zero_maximum_health_keeps_every_bar_fraction_finite() {
+        let mut config = encounter_single_config();
+        config.player_hp = 0.0;
+        config.adversary_hp = 0.0;
+        let demo = EncounterDemo::new_with_config(config);
+        let mut hud = CombatHud::default();
+        hud.build(&demo, (640, 480));
+        assert!(
+            !hud.targets.is_empty(),
+            "the zero-max adversaries are on the HUD's roster (born defeated, still drawn)"
+        );
+        assert!(
+            hud.targets.iter().all(|(hp, _)| hp.is_finite()),
+            "a zero-max adversary must never cache a NaN health fraction"
+        );
+        assert!(
+            hud.vertices
+                .iter()
+                .flat_map(|vertex| vertex.pos.iter().chain(vertex.uv.iter()))
+                .all(|value| value.is_finite()),
+            "a zero-max health config must never produce NaN bar geometry"
+        );
+    }
+}

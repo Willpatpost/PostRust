@@ -2572,4 +2572,51 @@ mod tests {
         assert_eq!(lod_ordinal(LodLevel::EventDriven), 1);
         assert_eq!(lod_ordinal(LodLevel::Dormant), 0);
     }
+
+    /// SLICE-16's witness: `\u` surrogate pairs are the ONLY JSON
+    /// escape form for supplementary characters (RFC 8259 §7) — a
+    /// pair must decode to the character it names, exactly as the
+    /// raw UTF-8 form does (the round-trip identity the rest of this
+    /// battery pins). The decoder is the evidence file's reader:
+    /// rejecting a legal escape form would reject legal JSON.
+    #[test]
+    fn surrogate_pair_escapes_decode_to_the_supplementary_character() {
+        let mut sample = persistence_sample();
+        sample.outcome = "confirmed \u{1F600} keys".into();
+        let raw = EvidenceRecord::Persistence(sample.clone()).encode();
+        // The encoder writes raw UTF-8; the ESCAPE-sequence form is
+        // what any other JSON producer (or a hand-edited evidence
+        // file) supplies for the same string.
+        let escaped = raw.replace(
+            "confirmed \u{1F600} keys",
+            "confirmed \\ud83d\\ude00 keys",
+        );
+        assert_ne!(escaped, raw, "the replace must have found the string");
+        assert_eq!(
+            decode_line(&escaped).unwrap(),
+            EvidenceRecord::Persistence(sample),
+            "the pair form and the raw UTF-8 form decode identically"
+        );
+    }
+
+    /// SLICE-16's companion: a LONE surrogate half is not a character
+    /// — the rejection must NAME the form (an unpaired surrogate),
+    /// never the generic "invalid code point" that reads as a
+    /// malformed escape.
+    #[test]
+    fn unpaired_surrogate_escapes_are_rejected_by_name() {
+        let mut sample = persistence_sample();
+        sample.outcome = "confirmed keys".into();
+        let raw = EvidenceRecord::Persistence(sample).encode();
+        let lone_high = raw.replace("confirmed keys", "confirmed \\ud83d keys");
+        let EvidenceError::Decode(error) = decode_line(&lone_high).unwrap_err() else {
+            panic!("the lone surrogate half is a decode error");
+        };
+        assert!(error.contains("surrogate"), "names the form: {error}");
+        let lone_low = raw.replace("confirmed keys", "confirmed \\ude00 keys");
+        let EvidenceError::Decode(error) = decode_line(&lone_low).unwrap_err() else {
+            panic!("the lone surrogate half is a decode error");
+        };
+        assert!(error.contains("surrogate"), "names the form: {error}");
+    }
 }
