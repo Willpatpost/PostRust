@@ -420,3 +420,32 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   In flight: na22 (slice SLICE-07..18 + SHELL-23), na23 (shell + build/CI
   surface + the DOCS-11..18 riders). PERSIST-16 held for its own incremental
   lane after na22 (SLICE-14 owns tests/common).
+
+- **20:48Z** — **na22 LANDED (PR #117, 20/20, main `843a0a9`)**: SLICE-07..18 +
+  SHELL-23, all 13 — the P4 wave 1 complete. Seat-verified: diff read COMPLETE
+  (17 files, all engine-slice; the SLICE-14 hoist path-string-identical per
+  site, audit_f07's file-path temp_db deliberately not hoisted); teeth ×3
+  seat-executed (SLICE-08's f64 form restored → the measured k=251,662,741
+  1ns divergence RED; SLICE-10's guards dropped → the NaN fraction RED;
+  SLICE-12's assert dropped → the should_panic RED; restored 3× GREEN, diff
+  empty); gates fmt/clippy/check 0 at the merged tip; MEASURED heavy g1
+  552/47/57 + g2 104/14/14 + g3 253/7/20 (sum 909) at `08b5a03`, the
+  workflow's own awk, zero failures — prediction exact (+8 lib witnesses).
+  Dispositions: SLICE-07/13 behavior-identical allocation removals (the
+  pinned batteries are the differential); SLICE-08 integer-nanos drop
+  accounting (exhaustive ≤2^21 equivalence MEASURED, first divergence
+  k=251,662,741); SLICE-11 the DOCUMENT arm (the bound trade priced in
+  world.rs — the ring arm would move the pinned cli_corpus state literal
+  without bounding the REPL); SLICE-18 counted refusal + the reachability
+  proof (teeth-impossible, recorded honestly); SLICE-15/17 dead-code and
+  bare-unwrap cleanups (PERSIST-12 precedent); SHELL-23 the lib.rs doc truth.
+  Companion `f8f56c4`: heavy g1 544→552 + sum 901→909 + the selftest mirrors
+  in step (incl. the doctored-sum negative control); the README pin block
+  refreshed to the landing state (it had lagged at the na15 era through the
+  na18-21 companions — core 708 / persist 913 / renderer 394 / aggregate
+  2015 / release 394/9 / local-only 153/152 restated). P4 scoreboard: **38 of
+  64**. In flight: na23-r2 (SHELL-05..14, 24..27 + build/CI + the
+  DOCS-11..18 riders; SHELL-05 found SUPERSEDED at the merged tip). Next:
+  PERSIST-16 (its own incremental lane — tests/common freed by na22's
+  landing). Report reports/na22-08b5a03.md; raw logs
+  logs/na22-seat-g*-08b5a03.log.
