@@ -299,19 +299,28 @@ fn decode_native_path(bytes: &[u8]) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Barrier};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// The monotonic per-process scratch counter — the same
+    /// coarse-clock collision fix as the hub's `scratch_root` (PR
+    /// #85's macOS flake: parallel threads drawing the same
+    /// nanosecond). The counter makes same-process collisions
+    /// impossible.
+    static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
     struct Scratch(PathBuf);
 
     impl Scratch {
         fn new(label: &str) -> Self {
+            let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
             let nonce = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
             let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
-                "postrust-preferences-{label}-{}-{nonce}",
+                "postrust-preferences-{label}-{}-{seq}-{nonce}",
                 std::process::id()
             ));
             fs::create_dir(&path).unwrap();
