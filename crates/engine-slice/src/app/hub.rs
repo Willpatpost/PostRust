@@ -779,4 +779,234 @@ mod tests {
         assert!(reopened.visible_recents().is_empty());
         fs::remove_dir_all(root).unwrap();
     }
+
+    /// The pointer-PIXEL aim helper for the interactive-edit
+    /// witnesses: a world point's renderer pixel through the landed
+    /// editor camera (the m2a camera battery's column-major clip
+    /// product, inverted to pixels). The hub window's renderer
+    /// pixels equal SDL points (its logical size is the menu size).
+    fn pointer_pixel(point: [f32; 3]) -> [f32; 2] {
+        let extent = MENU_SIZE;
+        let aspect = extent.0 as f32 / extent.1 as f32;
+        let view_proj = viewport::editor_view_projection(aspect);
+        let mut clip = [0.0f32; 4];
+        for row in 0..4 {
+            clip[row] = view_proj[0][row] * point[0]
+                + view_proj[1][row] * point[1]
+                + view_proj[2][row] * point[2]
+                + view_proj[3][row];
+        }
+        [
+            (clip[0] / clip[3] + 1.0) * 0.5 * extent.0 as f32,
+            (1.0 - clip[1] / clip[3]) * 0.5 * extent.1 as f32,
+        ]
+    }
+
+    /// One interactive-edit frame: the snapshot shape the hub's loop
+    /// hands the edit machine on the project screen (the viewport
+    /// owns focus; the pointer is SDL points).
+    fn edit_frame(position: [f32; 2], pressed: bool, released: bool) -> engine_shell::InputSnapshot {
+        engine_shell::InputSnapshot {
+            pointer_position: Some((position[0], position[1])),
+            focus_owner: Some(edit::VIEWPORT),
+            mouse_pressed: if pressed {
+                vec![engine_shell::MouseButton::Left]
+            } else {
+                Vec::new()
+            },
+            mouse_released: if released {
+                vec![engine_shell::MouseButton::Left]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// Drives one full interactive drag through the edit machine —
+    /// the exact frames the hub loop steps (press on the crate,
+    /// ground-plane motion, release) — and leaves the machine at
+    /// the committed translation.
+    fn drag_the_crate(state: &mut ProjectScreen) {
+        let extent = MENU_SIZE;
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press, extent);
+        let anchor = viewport::ground_point(origin, direction)
+            .expect("the crate's center aims below the horizon");
+        state
+            .edit
+            .frame(&edit_frame(press, true, false), extent, extent);
+        // The layout's framed walkthrough edit as the drag target:
+        // the ground point 1.25 m +X, 1.5 m −Z from the grab.
+        let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        state
+            .edit
+            .frame(&edit_frame(target, false, false), extent, extent);
+        state
+            .edit
+            .frame(&edit_frame(target, false, true), extent, extent);
+    }
+
+    /// WITNESS 6 (save + reopen, the M2 exit demonstration's CPU
+    /// half): the interactive drag moves the crate, the hub's Save
+    /// action writes through [`Project::move_object`] — and for the
+    /// same final translation the store bytes are BYTE-IDENTICAL to
+    /// the `--app move` terminal scaffold's (main.rs's
+    /// `Command::AppProject::Move` arm: `Project::open` →
+    /// `move_object` → `close`, the exact sequence this witness
+    /// twins). After save + close + reopen the object ID and
+    /// translation recover exactly, and the reopened editor starts
+    /// clean (no dirty flag, the working translation reset to the
+    /// durable one).
+    #[test]
+    fn the_interactive_edit_saves_reopens_and_matches_the_scaffold_store_bytes() {
+        let root = scratch_root();
+        // Both projects carry the SAME folder name — the campaign
+        // name enters the store, so the byte comparison must hold
+        // the name fixed and vary only the parent.
+        fs::create_dir(root.join("interactive")).unwrap();
+        fs::create_dir(root.join("scaffold")).unwrap();
+        let interactive_dir = root.join("interactive/project");
+        let scaffold_dir = root.join("scaffold/project");
+
+        // The interactive path: the hub creates the project, the
+        // edit machine drags the crate (the same frames the loop
+        // steps), the Save action writes, Close ends the session.
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(interactive_dir.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let translation = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            drag_the_crate(state);
+            let translation = state.edit.translation();
+            assert!(state.edit.dirty(), "the completed drag set the dirty flag");
+            assert!(
+                (translation[0] - 1.25).abs() < 0.05
+                    && translation[1] == 0.0
+                    && (translation[2] + 1.5).abs() < 0.05,
+                "the drag performs the layout's walkthrough edit: {translation:?}"
+            );
+            translation
+        };
+        hub.apply(Action::Save);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("save left the project screen");
+            };
+            assert!(!state.edit.dirty(), "the save cleared the dirty flag");
+            assert_eq!(
+                state.project.object().translation,
+                translation,
+                "the hub save wrote the working translation through move_object"
+            );
+        }
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The scaffold twin: main.rs's `--app move` call sequence,
+        // verbatim — create, open is implicit in create's session,
+        // move_object at the SAME final translation, close.
+        let mut scaffold = Project::create(&scaffold_dir).unwrap();
+        let id = scaffold.object().id;
+        scaffold.move_object(id, translation).unwrap();
+        scaffold.close().unwrap();
+
+        // The determinism bar: for the same final translation the
+        // store bytes are byte-identical.
+        let interactive_store = fs::read(interactive_dir.join("store.db")).unwrap();
+        let scaffold_store = fs::read(scaffold_dir.join("store.db")).unwrap();
+        assert_eq!(
+            interactive_store, scaffold_store,
+            "the interactive save and the --app move scaffold produce byte-identical stores"
+        );
+
+        // The restart check, interactive form: reopen recovers the
+        // ID and translation exactly, and starts clean.
+        let mut relaunched = test_hub(&root);
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(interactive_dir.to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        {
+            let Screen::Project(state) = &relaunched.screen else {
+                panic!("open did not recover a project");
+            };
+            assert_eq!(state.project.object().id, 1);
+            assert_eq!(
+                state.project.object().translation,
+                translation,
+                "the ID and translation recover exactly"
+            );
+            assert_eq!(state.edit.translation(), translation);
+            assert!(!state.edit.dirty(), "reopen starts clean");
+        }
+        relaunched.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS 5 (dirty indicator, view half): the project screen's
+    /// view carries the dirty indicator while the edit is unsaved —
+    /// and the save's clearing changes the rendered surface back.
+    /// The summary line shows the WORKING translation (the current
+    /// authored state), not the durable one.
+    #[test]
+    fn the_project_view_shows_the_dirty_indicator_until_the_save() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("indicator").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let extent = MENU_SIZE;
+        let layout = Layout::new(extent);
+        let mut view = HubView::default();
+        // Before any edit: clean.
+        view.build(layout, &hub);
+        let clean = view.vertices.len();
+        // A completed drag: dirty — the view gains the indicator.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            drag_the_crate(state);
+            let translation = state.edit.translation();
+            assert!(state.edit.dirty());
+            assert_ne!(
+                state.project.object().translation, translation,
+                "the working translation is ahead of the durable one"
+            );
+        }
+        view.build(layout, &hub);
+        let dirty = view.vertices.len();
+        assert!(
+            dirty > clean,
+            "the dirty indicator adds to the rendered surface ({dirty} vs {clean})"
+        );
+        // The save clears it: the indicator's quads leave the
+        // surface (the summary keeps showing the now-durable
+        // translation, so the exact count is the clean shape plus
+        // the translation's own text — the invariant is the
+        // indicator's presence and absence).
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        view.build(layout, &hub);
+        let saved = view.vertices.len();
+        assert!(
+            saved < dirty,
+            "the save's clearing removes the indicator's quads ({saved} vs {dirty})"
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("save left the project screen");
+            };
+            assert!(!state.edit.dirty());
+            assert_eq!(state.project.object().translation, state.edit.translation());
+        }
+        hub.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
 }

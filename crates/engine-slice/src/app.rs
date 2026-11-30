@@ -16,6 +16,8 @@ mod preferences;
 mod scene;
 pub use scene::SceneObject;
 #[cfg(feature = "presentation")]
+mod edit;
+#[cfg(feature = "presentation")]
 mod hub;
 #[cfg(feature = "presentation")]
 mod viewport;

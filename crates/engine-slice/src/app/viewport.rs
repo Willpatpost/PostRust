@@ -730,4 +730,124 @@ mod tests {
         assert_ne!(room.mesh.vertices, garage.mesh.vertices);
         assert_ne!(room.mesh.draws, garage.mesh.draws);
     }
+
+    /// The M2 stage-C pointer ray (the m2b pointer position → the
+    /// pick): unprojecting a renderer PIXEL through the landed
+    /// camera yields the world ray that pixel's light traveled —
+    /// for every aimed world point, the point lies ON the ray
+    /// ahead of the eye (the forward projection and the inverse
+    /// ray agree; the two conversions share the camera's basis and
+    /// half-FOV, never re-deriving either).
+    #[test]
+    fn the_pointer_ray_round_trips_the_camera_projection() {
+        let extent = (780, 460);
+        let aspect = extent.0 as f32 / extent.1 as f32;
+        let view_proj = editor_view_projection(aspect);
+        let pixel_of = |point: [f32; 3]| {
+            let mut clip = [0.0f32; 4];
+            for row in 0..4 {
+                clip[row] = view_proj[0][row] * point[0]
+                    + view_proj[1][row] * point[1]
+                    + view_proj[2][row] * point[2]
+                    + view_proj[3][row];
+            }
+            [
+                (clip[0] / clip[3] + 1.0) * 0.5 * extent.0 as f32,
+                (1.0 - clip[1] / clip[3]) * 0.5 * extent.1 as f32,
+            ]
+        };
+        for point in [
+            [0.0, 0.5, 0.0],
+            [1.25, 0.5, -1.5],
+            [1.25, 0.0, -1.5],
+            [0.0, 2.8, -4.1],
+            [-3.9, 0.2, 3.5],
+        ] {
+            let (origin, direction) = pointer_ray(pixel_of(point), extent);
+            assert_eq!(origin, EDITOR_EYE, "the pick ray leaves the camera's eye");
+            let to_point = [
+                point[0] - origin[0],
+                point[1] - origin[1],
+                point[2] - origin[2],
+            ];
+            let dot = |a: [f32; 3], b: [f32; 3]| {
+                a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+            };
+            let t = dot(to_point, direction) / dot(direction, direction);
+            assert!(t > 0.0, "the point is ahead of the eye on the ray");
+            let closest = [
+                origin[0] + t * direction[0],
+                origin[1] + t * direction[1],
+                origin[2] + t * direction[2],
+            ];
+            let miss = (closest[0] - point[0]).abs()
+                + (closest[1] - point[1]).abs()
+                + (closest[2] - point[2]).abs();
+            assert!(
+                miss < 0.05,
+                "the pixel's ray passes through {point:?} (missed by {miss})"
+            );
+        }
+        // Determinism: the same pixel yields the same ray bits.
+        let (origin, direction) = pointer_ray(pixel_of([0.0, 0.5, 0.0]), extent);
+        let (origin2, direction2) = pointer_ray(pixel_of([0.0, 0.5, 0.0]), extent);
+        assert_eq!((origin, direction), (origin2, direction2));
+    }
+
+    /// The gizmo's ground mapping: the ray's intersection with the
+    /// floor's WALKING SURFACE (y = 0 — the crate's base plane, the
+    /// ground roles' own `receiver_plane_y`) is the drag's world
+    /// anchor; a ray that never meets the plane ahead (level or
+    /// up — above the horizon) maps to nothing and the drag holds;
+    /// out-of-window pixels below the horizon still map, finite.
+    #[test]
+    fn the_ground_point_is_the_rays_intersection_with_the_walking_surface() {
+        let extent = (780, 460);
+        let aspect = extent.0 as f32 / extent.1 as f32;
+        let view_proj = editor_view_projection(aspect);
+        let pixel_of = |point: [f32; 3]| {
+            let mut clip = [0.0f32; 4];
+            for row in 0..4 {
+                clip[row] = view_proj[0][row] * point[0]
+                    + view_proj[1][row] * point[1]
+                    + view_proj[2][row] * point[2]
+                    + view_proj[3][row];
+            }
+            [
+                (clip[0] / clip[3] + 1.0) * 0.5 * extent.0 as f32,
+                (1.0 - clip[1] / clip[3]) * 0.5 * extent.1 as f32,
+            ]
+        };
+        for point in [[1.25, 0.0, -1.5], [3.5, 0.0, 2.0], [0.0, 0.0, 0.0]] {
+            let (origin, direction) = pointer_ray(pixel_of(point), extent);
+            let ground = ground_point(origin, direction)
+                .expect("a below-horizon ray meets the walking surface");
+            assert_eq!(ground[1], 0.0, "the walking surface is the y = 0 plane");
+            assert!(
+                (ground[0] - point[0]).abs() < 0.05 && (ground[2] - point[2]).abs() < 0.05,
+                "the intersection is the aimed ground point: {ground:?} vs {point:?}"
+            );
+        }
+        // Above the horizon: this camera pitches down ~22° (eye
+        // [5,4,7] → target [0,0.5,0]), so the top band of the
+        // window — above ndc y ≈ 0.87, roughly the first 30 pixel
+        // rows — looks level-or-up and its rays never meet the
+        // walking surface ahead: the gizmo's hold case.
+        let (origin, direction) = pointer_ray([390.0, 10.0], extent);
+        assert!(
+            direction[1] >= 0.0,
+            "the window's top band looks above the horizon: {:?}",
+            direction
+        );
+        assert!(
+            ground_point(origin, direction).is_none(),
+            "a level-or-up ray never meets the walking surface ahead"
+        );
+        // Out of the window, below the horizon: still maps, finite.
+        let (origin, direction) = pointer_ray([-40.0, 1000.0], extent);
+        let ground = ground_point(origin, direction)
+            .expect("an out-of-window below-horizon pixel still maps");
+        assert!(ground.iter().all(f32::is_finite));
+        assert_eq!(ground[1], 0.0);
+    }
 }
