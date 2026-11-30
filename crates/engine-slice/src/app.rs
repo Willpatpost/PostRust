@@ -1,18 +1,24 @@
-//! Project lifecycle shared by the editor entry point and future hub.
+//! Project lifecycle shared by the desktop hub and terminal commands.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use engine_core::Spine;
-use engine_persist::SqliteMedium;
+use engine_persist::{JournalError, PipelineError, SqliteMedium};
 
-use crate::crossing::SessionCrossing;
+use crate::crossing::{SessionCrossing, TransitionError};
 use crate::npc::{NpcConfig, NpcWorld, install_initial_schedules};
 use crate::region::{RegionConfig, RegionDirector};
 use crate::store::StoreLocation;
 
+#[cfg(feature = "presentation")]
+mod preferences;
 mod scene;
 pub use scene::SceneObject;
+#[cfg(feature = "presentation")]
+mod hub;
+#[cfg(feature = "presentation")]
+pub use hub::run_hub;
 
 /// One open project. The crossing holds the campaign's journal lock.
 pub struct Project {
@@ -78,9 +84,20 @@ impl Project {
             .ok_or("the project campaign is unfounded")?;
         let name = name.to_owned();
         let store = StoreLocation::Database(database);
-        let (spine, director, crossing) =
-            SessionCrossing::recover_at(&store, &root.join("journal.t1"), &name)
-                .map_err(|error| format!("recover project: {error:?}"))?;
+        let (spine, director, crossing) = SessionCrossing::recover_at(
+            &store,
+            &root.join("journal.t1"),
+            &name,
+        )
+        .map_err(|error| match error {
+            TransitionError::JournalFailed(PipelineError::Journal(JournalError::Busy {
+                ..
+            })) => {
+                "recover project: already open for writing. Close the other session and try again."
+                    .to_owned()
+            }
+            error => format!("recover project: {error:?}"),
+        })?;
         let object = scene::load(&mut audit)?;
         Ok(Self {
             root,

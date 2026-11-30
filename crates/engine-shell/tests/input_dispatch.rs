@@ -88,8 +88,8 @@ fn button_down(button: MouseButton) -> Event {
         which: 0,
         mouse_btn: button,
         clicks: 1,
-        x: 0.0,
-        y: 0.0,
+        x: 17.0,
+        y: 24.0,
     }
 }
 
@@ -100,8 +100,8 @@ fn button_up(button: MouseButton) -> Event {
         which: 0,
         mouse_btn: button,
         clicks: 1,
-        x: 0.0,
-        y: 0.0,
+        x: 18.0,
+        y: 25.0,
     }
 }
 
@@ -441,7 +441,29 @@ fn reusing_an_edited_snapshot_preserves_event_order_and_frame_boundaries() {
     ] {
         app.push_event(event).unwrap();
     }
-    app.frame_into(&mut snapshot);
+    let mut observed_buttons = Vec::new();
+    app.frame_into_with_events(&mut snapshot, |event| match event {
+        Event::MouseButtonDown {
+            mouse_btn, x, y, ..
+        } => {
+            observed_buttons.push((true, *mouse_btn, *x, *y));
+        }
+        Event::MouseButtonUp {
+            mouse_btn, x, y, ..
+        } => {
+            observed_buttons.push((false, *mouse_btn, *x, *y));
+        }
+        _ => {}
+    });
+    assert_eq!(
+        observed_buttons,
+        [
+            (true, MouseButton::Right, 17.0, 24.0),
+            (true, MouseButton::Left, 17.0, 24.0),
+            (false, MouseButton::Left, 18.0, 25.0),
+            (false, MouseButton::Right, 18.0, 25.0),
+        ]
+    );
     assert_eq!(
         snapshot,
         InputSnapshot {
