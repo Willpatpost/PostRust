@@ -1316,3 +1316,39 @@ fn cutover_maps_a_racing_seal_to_already_sealed() {
         Err(MediumError::MigrationPending { .. })
     ));
 }
+
+/// (nov29audit PERSIST-17) The walk-core lock census: a cold walk's
+/// object reads must take HEAD.lock ZERO times — the audit's
+/// finding had `read_object` acquire and release the coordination
+/// lock per object (two syscalls per read in every cold walk); the
+/// prescribed shape gives the walk cores the lock-free
+/// `read_object_unlocked` (safe under the single-writer discipline:
+/// objects are insert-once and complete-before-their-referencing-
+/// publication, a referenced object's bytes are never rewritten,
+/// HEAD publishes atomically, and within a process the `&mut`
+/// borrows serialize the walks anyway). The migration's chain copy
+/// is the witnessed core: every content object it reads back goes
+/// through the object-read path. COUNTED (locking reads per walk),
+/// never timed. RED at the audited tree: one locking read per
+/// copied content object.
+#[test]
+fn the_migration_copy_walk_takes_no_object_locks() {
+    let dir = TestDir::new("p17-lock-census");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let mut legacy = legacy_store(&legacy_root, "p17-campaign", 3);
+    let expected = legacy.validate().unwrap();
+    let mut target = SqliteMedium::open_migration_target(&target_db).unwrap();
+    crate::local::LOCKING_OBJECT_READS.with(|count| count.set(0));
+    let copied = migrate::copy_legacy_chain(&mut legacy, &mut target).unwrap();
+    let locking_reads = crate::local::LOCKING_OBJECT_READS.with(|count| count.get());
+    assert_eq!(
+        locking_reads, 0,
+        "the cold walk's object reads are lock-free — no per-object \
+         HEAD.lock acquisition"
+    );
+    // The copy itself stays exactly correct: the whole suffix
+    // appended, the summaries at parity.
+    assert_eq!(copied.appended, 4);
+    assert_eq!(target.validate().unwrap(), expected);
+}
