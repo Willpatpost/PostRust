@@ -89,6 +89,12 @@ B15 re-measure remain as owner-dispatched future work (the campaign-era A06 stag
 plan's E-S3/E-S4 with the T1/T2/T3 triggers). No action was ever taken without owner
 direction; the disposition was the owner's rig-session verdict.
 
+The subsequent source and ancestry check located both follow-ups in main already.
+E-S3 `fcecedd` removed the public shim, and `animation.rs` retains GPU pose packing.
+E-S4 `915e09c` measured the standalone B15 consumer and reproduced the pose digest.
+The measurements are recoverable in the archived `FOOTPRINT.md` at that commit.
+Current-tree evidence is in the [Sol work log](WORKLOG-SOL.md#a06-history-and-m2-follow-through).
+
 ## 5. Suggested next candidates
 
 The editor implementation follows the [editor roadmap](../EDITOR-ROADMAP.md). The
