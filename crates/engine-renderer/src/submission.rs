@@ -3077,4 +3077,179 @@ mod tests {
             );
         }
     }
+
+    /// RENDER-07 (nov29audit) — THE PER-REUSE-FRAME DIGEST COST
+    /// WITNESS (the audit's "counted, never timed" cost made
+    /// visible AND bounded): a generation-opted static crowd — 96
+    /// npc instances over an 8-block pose palette, both halves OVER
+    /// the cohort bound — submitted across 130 stable between-tick
+    /// frames pays the COHORT digest on every reuse frame (the
+    /// fixed packing-order prefix: 32 instances / 4 pose blocks)
+    /// and the FULL population digest only on every 64th reuse
+    /// frame (the cadence — the missed bump's re-admission bound),
+    /// with the amortized total pinned. Every honest frame still
+    /// REUSES (bit-identity: nothing regenerated, the retained
+    /// bytes unchanged). The pre-fix behavior — the FULL population
+    /// digested on EVERY reuse frame, O(n) host work for a
+    /// perfectly static crowd — fails this RED: the first cohort
+    /// frame reports the full 9216 B where the bound says 3072 B.
+    #[test]
+    fn reuse_frame_digest_work_is_cohort_bounded() {
+        use crate::animation::{
+            HUMANOID_JOINTS, JointPose, compose_joint_matrices, humanoid_skeleton, skin_matrices,
+        };
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let skeleton = humanoid_skeleton();
+        let walker_at = |turn: i16| {
+            let mut pose = [JointPose {
+                delta_pos: [0.0; 3],
+                delta_turns: [0; 3],
+            }; HUMANOID_JOINTS];
+            pose[7].delta_turns = [turn, 0, 0];
+            let joint_worlds = compose_joint_matrices(&skeleton, &pose);
+            skin_matrices(&joint_worlds, &skeleton)
+        };
+        // The static crowd: 96 instances over an 8-block palette —
+        // both halves over the cohort bound, so the cohort arm is
+        // the exercised one (a population inside the cohort pays the
+        // full digest every frame by definition — the corner-scale
+        // shapes keep today's semantics exactly).
+        let npc: Vec<ProxyInstance> = (0..96)
+            .map(|i| ProxyInstance {
+                transform: InstanceTransform {
+                    pos: [(i % 10) as f32, 0.02, (i / 10) as f32 - 5.0],
+                    turn: ((i % 4) * 16_384) as u16,
+                    scale: 1.0,
+                },
+                tint: [0.8, 0.7, 0.6],
+                alpha: 1.0,
+                pose_index: (i % 8) as u32,
+            })
+            .collect();
+        let poses: Vec<[[[f32; 4]; 4]; HUMANOID_JOINTS]> =
+            (0..8).map(|i| walker_at(i as i16 * 2000)).collect();
+        let population = crate::renderer::ProxyPopulation {
+            npc: &npc,
+            npc_poses: &poses,
+            npc_material: 0,
+            vehicle: &[],
+            vehicle_material: 0,
+            rain: &[],
+            rain_material: 0,
+            instance_generation: 5,
+            pose_generation: 5,
+        };
+        let mut instance_bytes = Vec::new();
+        let mut pose_bytes = Vec::new();
+        let mut generations = PopulationGenerations::default();
+        // The admitting frame: the repack folds BOTH full digests —
+        // the records the reuse gate compares against.
+        let admission = population_admission(
+            crate::proxy_instances::MAX_INSTANCES,
+            crate::animation::MAX_POSE_BLOCKS,
+            3,
+            &population,
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("the static crowd admits at generation 5");
+        assert_eq!(
+            admission.instance_decision,
+            crate::proxy_instances::GenerationDecision::Repacked
+        );
+        assert_eq!(
+            admission.pose_decision,
+            crate::proxy_instances::GenerationDecision::Repacked
+        );
+        assert_eq!(
+            admission.hashed_instance_bytes,
+            96 * crate::proxy_instances::INSTANCE_STRIDE as u64
+        );
+        assert_eq!(
+            admission.hashed_pose_bytes,
+            8 * crate::animation::POSE_STRIDE as u64
+        );
+        let packed = instance_bytes.clone();
+        let packed_poses = pose_bytes.clone();
+        // The cohort contract this witness pins (the literals ARE
+        // the pin — the implementation's constants must match them):
+        // the per-reuse-frame digest is the fixed packing-order
+        // prefix cohort (32 instances / 4 pose blocks), the full
+        // population digest every 64th reuse frame.
+        const FRAMES: u64 = 130;
+        const CADENCE: u64 = 64;
+        const INSTANCE_COHORT: u64 = 32;
+        const POSE_COHORT: u64 = 4;
+        let mut total_instance_hashed = 0_u64;
+        let mut total_pose_hashed = 0_u64;
+        for frame in 1..=FRAMES {
+            let admission = population_admission(
+                crate::proxy_instances::MAX_INSTANCES,
+                crate::animation::MAX_POSE_BLOCKS,
+                3,
+                &population,
+                &mut instance_bytes,
+                &mut pose_bytes,
+                &mut generations,
+            )
+            .expect("the honest between-tick frame validates");
+            // Bit-identity first: an honest static crowd keeps its
+            // reuse on EVERY frame — the cohort gate may change the
+            // digest WORK, never the admission decision.
+            assert_eq!(
+                admission.instance_decision,
+                crate::proxy_instances::GenerationDecision::Reused,
+                "frame {frame}: the honest frame reuses the instance half"
+            );
+            assert_eq!(
+                admission.pose_decision,
+                crate::proxy_instances::GenerationDecision::Reused,
+                "frame {frame}: the honest frame reuses the pose half"
+            );
+            assert_eq!(instance_bytes, packed, "frame {frame}: nothing regenerated");
+            assert_eq!(
+                pose_bytes, packed_poses,
+                "frame {frame}: nothing regenerated"
+            );
+            // The cost census: the cohort bytes on every reuse frame,
+            // the full bytes exactly on the cadence frames.
+            let full = frame % CADENCE == 0;
+            let expect_instance = if full { 96 } else { INSTANCE_COHORT }
+                * crate::proxy_instances::INSTANCE_STRIDE as u64;
+            let expect_pose =
+                if full { 8 } else { POSE_COHORT } * crate::animation::POSE_STRIDE as u64;
+            assert_eq!(
+                admission.hashed_instance_bytes, expect_instance,
+                "frame {frame}: the instance digest work (cohort vs full)"
+            );
+            assert_eq!(
+                admission.hashed_pose_bytes, expect_pose,
+                "frame {frame}: the pose digest work (cohort vs full)"
+            );
+            total_instance_hashed += admission.hashed_instance_bytes;
+            total_pose_hashed += admission.hashed_pose_bytes;
+        }
+        // The amortized bound: over the window, each half's total
+        // digest work is the cohort bytes per frame plus the full
+        // population exactly on the cadence frames — flat in
+        // population beyond the cohort (the K-slope discipline: the
+        // base's 130 x full is O(n) per frame, this is O(cohort)).
+        let full_frames = FRAMES / CADENCE;
+        assert_eq!(full_frames, 2, "the window spans two cadence cycles");
+        assert_eq!(
+            total_instance_hashed,
+            full_frames * 96 * crate::proxy_instances::INSTANCE_STRIDE as u64
+                + (FRAMES - full_frames)
+                    * INSTANCE_COHORT
+                    * crate::proxy_instances::INSTANCE_STRIDE as u64,
+            "the amortized instance digest work"
+        );
+        assert_eq!(
+            total_pose_hashed,
+            full_frames * 8 * crate::animation::POSE_STRIDE as u64
+                + (FRAMES - full_frames) * POSE_COHORT * crate::animation::POSE_STRIDE as u64,
+            "the amortized pose digest work"
+        );
+    }
 }
