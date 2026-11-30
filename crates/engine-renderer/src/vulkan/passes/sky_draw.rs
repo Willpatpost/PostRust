@@ -49,7 +49,15 @@ const _: () = assert!(size_of::<SkyFrameParams>() == 128);
 impl SkyFrameParams {
     /// Builds the block from the palette and the disc direction (the
     /// renderer's own assembly: the direction normalized — the CPU
-    /// core's contract — and the alpha lanes zeroed).
+    /// core's contract — and the alpha lanes zeroed). A NON-FINITE
+    /// length (an inf/NaN component, or finite components whose
+    /// squares overflow the finite range) takes the same documented
+    /// fallback as the zero vector — `[0.0, 1.0, 0.0]`, straight up —
+    /// instead of propagating a garbage unit into the GPU uniform
+    /// (RENDER-06, nov29audit: the overlay's nonfinite refusals and
+    /// the R9 shadow preflight never emit garbage; this pass always
+    /// draws, so its arm is the deterministic fallback — a finite,
+    /// documented unit, never a NaN or collapsed-zero one).
     pub(crate) fn new(
         view_proj_inv: [[f32; 4]; 4],
         palette: SkyPalette,
@@ -58,7 +66,7 @@ impl SkyFrameParams {
         let length =
             (disc_dir[0] * disc_dir[0] + disc_dir[1] * disc_dir[1] + disc_dir[2] * disc_dir[2])
                 .sqrt();
-        let unit = if length == 0.0 {
+        let unit = if length == 0.0 || !length.is_finite() {
             [0.0, 1.0, 0.0]
         } else {
             [

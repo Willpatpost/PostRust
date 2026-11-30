@@ -712,11 +712,30 @@ fn skin_vertex_core(vertex: &SkinnedVertex, mats: &[[[f32; 4]; 4]]) -> ([f32; 3]
 /// `skinned_normal = normalize(Σ w_i · (N_i · normal))` where N_i is the upper 3x3.
 /// Delegates to the shared slice-based core (R8: ONE skinning
 /// implementation, shared with the admitted-asset path's bounded
-/// palette).
+/// palette). The bounded-palette contract, enforced at THIS
+/// wrapper's own bound: a WEIGHTED joint index outside the fixed
+/// [`HUMANOID_JOINTS`] palette refuses informatively — the same
+/// check the admitted wrapper `crate::asset::skin_vertex_on_palette`
+/// carries at its own palette bound (CORE-06, nov29audit: a
+/// byte-boundary [`SkinnedVertex`] is `#[repr(C)]` + `bytemuck::Pod`
+/// and carries arbitrary u32s, so a raw out-of-bounds index must
+/// never reach the bare slice panic). Zero-weight indices are not
+/// consulted, matching the core's IEEE-exact skip; valid assets
+/// produce identical outputs — the check reads no arithmetic.
 pub fn skin_vertex(
     vertex: &SkinnedVertex,
     mats: &[[[f32; 4]; 4]; HUMANOID_JOINTS],
 ) -> ([f32; 3], [f32; 3]) {
+    for i in 0..4 {
+        if vertex.weights[i] != 0.0 {
+            assert!(
+                (vertex.joints[i] as usize) < HUMANOID_JOINTS,
+                "joint index {} outside the fixed palette bound {} — the bounded-palette contract (R8)",
+                vertex.joints[i],
+                HUMANOID_JOINTS
+            );
+        }
+    }
     skin_vertex_core(vertex, mats)
 }
 

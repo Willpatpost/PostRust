@@ -70,7 +70,15 @@
 //! reporting `refused_invalid_inputs`: a valid player state can
 //! never be silently turned non-finite by invalid inputs (a
 //! non-finite incoming STATE is refused separately,
-//! `refused_nonfinite_state`). The R4b semantic minimums
+//! `refused_nonfinite_state`). Movement bounds close the last input
+//! surface (CORE-07, nov29audit): [`CollisionWorld::with_bounds`]
+//! validates at admission — [`crate::collision::RotatedCollider::new`]'s
+//! refusal shape — and non-finite or inverted bounds are refused,
+//! never installed, with every step against the refused-bounds world
+//! failing CLOSED (`bounds_invalid`); the NaN class previously
+//! disabled clamping silently (the player walked out of the world)
+//! and the inverted class double-clamped into a phantom wall. The
+//! R4b semantic minimums
 //! (positive `pitch_limit` — a negative one inverts the pitch clamp
 //! and panics — and positive `height`/`radius` extents) and exact
 //! u64 tick accounting across the whole tick-rate range: a 2³²-tick
@@ -436,6 +444,13 @@ pub struct CollisionWorld {
     colliders: Vec<StaticCollider>,
     rotated: Vec<RotatedCollider>,
     bounds: Option<StaticCollider>,
+    /// Whether a [`CollisionWorld::with_bounds`] call was refused by
+    /// the admission validation (non-finite or inverted bounds —
+    /// never installed). Queryable through
+    /// [`CollisionWorld::bounds_refused`]; every [`step_player`]
+    /// against a refused-bounds world is refused fail-closed
+    /// ([`StepOutcome::bounds_invalid`]).
+    bounds_refused: bool,
     ground_y: f32,
     /// The static broad phase. `Off` below the gate (and for the
     /// empty default), `Grid` once activated, `Unusable` when a
@@ -899,6 +914,7 @@ impl CollisionWorld {
             colliders: Vec::new(),
             rotated: Vec::new(),
             bounds: None,
+            bounds_refused: false,
             ground_y,
             grid: BroadPhase::Off,
         }
@@ -913,9 +929,29 @@ impl CollisionWorld {
     }
 
     /// Adds movement bounds: the player box stays inside this region,
-    /// clamped at the faces with outward velocity zeroed.
+    /// clamped at the faces with outward velocity zeroed. The bounds
+    /// are validated at admission — [`RotatedCollider::new`]'s
+    /// refusal shape, never a panic: every component finite, and
+    /// `min <= max` on every axis (an inverted axis is a
+    /// negative-extent degenerate region, the bounds analog of the
+    /// collider's non-positive half-extent refusal). Invalid bounds
+    /// are REFUSED, never installed: the world keeps its prior
+    /// bounds, records the refusal ([`Self::bounds_refused`]), and
+    /// every [`step_player`] against a refused-bounds world is
+    /// itself refused BEFORE any state mutation, reporting
+    /// [`StepOutcome::bounds_invalid`] — fail closed (CORE-07,
+    /// nov29audit: NaN bounds previously failed OPEN, clamping
+    /// silently disabled and the player walked out of the world;
+    /// inverted bounds double-clamped into a phantom wall).
     pub fn with_bounds(mut self, min: [f32; 3], max: [f32; 3]) -> CollisionWorld {
-        self.bounds = Some(StaticCollider { min, max });
+        let valid = min.iter().all(|v| v.is_finite())
+            && max.iter().all(|v| v.is_finite())
+            && (0..3).all(|axis| min[axis] <= max[axis]);
+        if valid {
+            self.bounds = Some(StaticCollider { min, max });
+        } else {
+            self.bounds_refused = true;
+        }
         self
     }
 
@@ -1123,6 +1159,15 @@ impl CollisionWorld {
 
     pub fn bounds(&self) -> Option<&StaticCollider> {
         self.bounds.as_ref()
+    }
+
+    /// Whether a [`Self::with_bounds`] call was refused by the
+    /// admission validation (non-finite or inverted bounds — never
+    /// installed). World literals should assert this at their own
+    /// site so a refused region is never silently missing — the
+    /// [`Self::with_rotated_collider`] guidance.
+    pub fn bounds_refused(&self) -> bool {
+        self.bounds_refused
     }
 
     pub fn ground_y(&self) -> f32 {
@@ -1781,7 +1826,8 @@ pub fn interpolate_player_state(
 
 /// Observable per-step outcome — the fail-visible surface for input
 /// sanitization (F5): non-finite look deltas are zeroed AND counted;
-/// invalid `dt`/config inputs and non-finite states are refused AND
+/// invalid `dt`/config inputs, non-finite states, and worlds whose
+/// movement bounds were refused at admission are refused AND
 /// flagged. Never silent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StepOutcome {
@@ -1804,6 +1850,12 @@ pub struct StepOutcome {
     /// The step was refused: the incoming state was non-finite and is
     /// left untouched for the caller to handle.
     pub refused_nonfinite_state: bool,
+    /// The step was refused: the world's movement bounds were refused
+    /// at admission ([`CollisionWorld::with_bounds`]'s validation —
+    /// non-finite or inverted bounds never install), so the step
+    /// fails CLOSED before any state mutation rather than letting
+    /// the player walk an unconfined world (CORE-07, nov29audit).
+    pub bounds_invalid: bool,
 }
 
 /// The player's AABB (feet-center position, config extents).
@@ -1949,6 +2001,14 @@ pub fn step_player(
 
     if !state_is_finite(state) {
         outcome.refused_nonfinite_state = true;
+        return outcome;
+    }
+
+    // CORE-07: a world whose movement bounds were refused at
+    // admission fails CLOSED — no state mutation, the refusal
+    // reported (the NaN class previously walked out of the world).
+    if world.bounds_refused() {
+        outcome.bounds_invalid = true;
         return outcome;
     }
 
@@ -2141,9 +2201,11 @@ pub struct PlayerDriver {
     total_advanced_ns: u128,
     headless_ticks: u64,
     executed_ticks: u64,
-    /// Steps refused by the input-validity contracts (R4b): counted
-    /// and reported, never hidden as movement work. The tick itself
-    /// is still consumed — the accounting invariant is time-based.
+    /// Steps refused by the input-validity contracts (R4/R4b —
+    /// invalid dt/config/state, or a world whose movement bounds
+    /// were refused at admission): counted and reported, never
+    /// hidden as movement work. The tick itself is still consumed —
+    /// the accounting invariant is time-based.
     refused_steps: u64,
     record_trace: bool,
     trace: Vec<TraceEntry>,
@@ -2316,6 +2378,11 @@ impl PlayerDriver {
     /// state and the world arrive as snapshots), so the movement
     /// accounting is structurally untouched; an observer returning
     /// `None` makes this exactly [`Self::advance_observed`].
+    /// Non-finite look deltas are zeroed at accumulation (CORE-04,
+    /// nov29audit — the two consumers' own `finite_or_zero`
+    /// discipline, extended to the buffer itself): the pending
+    /// buffer can no longer be poisoned by one NaN look zeroing
+    /// every subsequently buffered look until a tick consumes it.
     pub fn advance_observed_with_world(
         &mut self,
         elapsed: Duration,
@@ -2330,8 +2397,14 @@ impl PlayerDriver {
         self.accumulator_ns += granted;
         let due = self.accumulator_ns / self.period_ns;
         let executed = due.min(u128::from(self.max_catchup_per_frame));
-        self.pending_look.0 += intent.look.0;
-        self.pending_look.1 += intent.look.1;
+        // CORE-04 (nov29audit): sanitize at accumulation, exactly as
+        // the two consumers already do (`finite_or_zero` in
+        // `step_player` and `presentation_state`) — the buffer
+        // itself stays finite. A raw NaN delta otherwise poisons the
+        // buffer (NaN + anything = NaN) and zeroes every
+        // subsequently buffered look until a tick consumes it.
+        self.pending_look.0 += finite_or_zero(intent.look.0);
+        self.pending_look.1 += finite_or_zero(intent.look.1);
         self.pending_jump |= intent.jump_pressed;
         for index in 0..executed {
             let tick_intent = MoveIntent {
@@ -2375,7 +2448,10 @@ impl PlayerDriver {
         self.previous_state = self.state;
         let outcome = step_player(&mut self.state, &self.config, &self.world, &intent, self.dt);
         self.executed_ticks += 1;
-        if outcome.refused_invalid_inputs || outcome.refused_nonfinite_state {
+        if outcome.refused_invalid_inputs
+            || outcome.refused_nonfinite_state
+            || outcome.bounds_invalid
+        {
             self.refused_steps += 1;
         }
         if self.record_trace {
@@ -2459,11 +2535,13 @@ impl PlayerDriver {
     /// An invalid config leaves the first-person orientation at the
     /// authoritative pose, matching the simulation's refusal to apply
     /// input. Non-finite pending-look components are zeroed for the
-    /// presentation read only — the tick's own sanitation (F5) and
-    /// its counters are untouched, and a focus-loss
-    /// [`Self::clear_pending_input`] discards the presentation lead
-    /// alongside the sim's own discard (no presented frame shows it:
-    /// focus-lost frames do not present).
+    /// presentation read only — defense in depth since CORE-04: the
+    /// accumulation itself already sanitizes (`finite_or_zero`), so
+    /// the buffer is always finite and this arm cannot fire; the
+    /// tick's own sanitation (F5) and its counters are untouched, and
+    /// a focus-loss [`Self::clear_pending_input`] discards the
+    /// presentation lead alongside the sim's own discard (no
+    /// presented frame shows it: focus-lost frames do not present).
     pub fn presentation_state(&self) -> PlayerState {
         let mut presented =
             interpolate_player_state(&self.previous_state, &self.state, self.render_alpha());
@@ -2981,6 +3059,18 @@ mod tests {
         let world =
             CollisionWorld::new(0.0).with_bounds([f32::NAN, 0.0, -10.0], [f32::NAN, 50.0, 10.0]);
         let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+        // The admission's own surface: the refusal is recorded, the
+        // bounds never install, and every step reports it — visibly.
+        assert!(world.bounds_refused());
+        assert!(
+            world.bounds().is_none(),
+            "refused bounds are never installed"
+        );
+        let outcome = step_player(&mut state, &config, &world, &idle(), DT);
+        assert!(
+            outcome.bounds_invalid,
+            "the refused bounds are reported, visibly"
+        );
         let sprint_west = MoveIntent {
             strafe: -1,
             sprint: true,
@@ -2994,8 +3084,7 @@ mod tests {
         // authored −10 m face; at tip every step was refused and the
         // player never left spawn.
         assert_eq!(
-            state.position[0],
-            0.0,
+            state.position[0], 0.0,
             "NaN bounds must fail closed — the player cannot walk out of the world"
         );
     }
@@ -3012,16 +3101,25 @@ mod tests {
     #[test]
     fn inverted_movement_bounds_refuse_instead_of_phantom_walling() {
         let config = PlayerConfig::default();
-        let world =
-            CollisionWorld::new(0.0).with_bounds([10.0, 0.0, -10.0], [-10.0, 50.0, 10.0]);
+        let world = CollisionWorld::new(0.0).with_bounds([10.0, 0.0, -10.0], [-10.0, 50.0, 10.0]);
         let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
-        step_player(&mut state, &config, &world, &idle(), DT);
+        // The admission's own surface: the refusal is recorded, the
+        // bounds never install, and the step reports it — visibly.
+        assert!(world.bounds_refused());
+        assert!(
+            world.bounds().is_none(),
+            "refused bounds are never installed"
+        );
+        let outcome = step_player(&mut state, &config, &world, &idle(), DT);
+        assert!(
+            outcome.bounds_invalid,
+            "the refused bounds are reported, visibly"
+        );
         // At base the phantom wall teleported the player to
         // max.x − radius = −10.35 in one step; at tip the step was
         // refused and the player never moved.
         assert_eq!(
-            state.position[0],
-            0.0,
+            state.position[0], 0.0,
             "inverted bounds must refuse, not double-clamp into a phantom wall"
         );
     }
