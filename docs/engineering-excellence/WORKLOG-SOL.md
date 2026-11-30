@@ -482,3 +482,23 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   first-offender when multiple offend — identical accept/reject set, no pinned
   text existed); witness 3's catch_unwind core stays permanently guarding the
   no-assert-panic property.
+- **08:15–08:30Z (orchestrator-review-16) — the nov29audit engagement's second landing
+  (this PR): order 3, CORE-01 + CORE-02, the exact-arithmetic edges.** Lane
+  `ee/na2-exact-arithmetic-edges` @ `9395b8f` (red witnesses `6f44843` committed
+  separately → fixes), base `d578750`, per the pre-ratified directions. Seat
+  verification against the tree: **diff read complete** (3 files:
+  `combat.rs` `saturate_trace_endpoint` — the per-axis sign's `f32::MAX` saturation
+  (a pure copysign, libm-free) applied in `resolve_attack_over` + the ±inf-`d`
+  out-of-slab guards in `segment_box_hit`; `player.rs` the same guard in
+  `segment_aabb_t` mirroring the `d == 0.0` branch; `lib.rs` `sample_pose`'s
+  denominator admitted before the division + the alpha clamp — the `sample_into`
+  mirror; the comments current-truth at six sites). **Teeth x7 seat-run**: the three
+  mechanisms neutralized → ALL SEVEN witnesses RED at the exact defect shapes (the
+  invented `Hit { target: 1, distance: 0.0 }` for a behind-origin box reproduced;
+  the equal-times `-inf` alpha; the late-first-key backwards extrapolation);
+  restored green. **Gates seat-run**: fmt/clippy 0; the determinism digest pins
+  byte-identical (the valid-input proof). **Measurement seat-run with the workflow's
+  own awk — exact**: tests-shard core **694/2/25** (687 + 7: engine-core lib
+  456→460, engine-animation lib 38→41; platform-uniform, macOS inference
+  626→633). **Pin companion (this commit)**: core 687→694 + the macOS leg +
+  the selftest aggregate in step — all selftest cases green.
