@@ -109,6 +109,12 @@ impl OverlaySlot {
 
     fn destroy(&mut self, ctx: &VulkanContext) {
         if self.capacity > 0 {
+            // SAFETY: the pair and its mapping are this slot's own;
+            // the manifest's overlay rule — a slot's buffer grows
+            // only after that slot's fence wait — makes the reserve
+            // replacement safe, and the frame-state teardown runs
+            // after the owning Renderer's device idle; the default
+            // reset below makes the destroy exactly-once.
             unsafe {
                 ctx.device.unmap_memory(self.memory);
                 ctx.device.destroy_buffer(self.buffer, None);
@@ -391,22 +397,38 @@ impl FrameState {
         let pool_info = vk::CommandPoolCreateInfo::default()
             .flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER)
             .queue_family_index(ctx.graphics_family);
+        // SAFETY: ash FFI — a fresh device object owned by this
+        // state from creation (the manifest's Ownership invariant;
+        // released in `destroy`); the create-info references the
+        // local in scope, and the family is the context's own
+        // graphics family.
         self.command_pool = unsafe { ctx.device.create_command_pool(&pool_info, None) }
             .map_err(|error| RendererError::vk(error, "create_command_pool"))?;
         let allocate_info = vk::CommandBufferAllocateInfo::default()
             .command_pool(self.command_pool)
             .level(vk::CommandBufferLevel::PRIMARY)
             .command_buffer_count(FRAMES_IN_FLIGHT);
+        // SAFETY: ash FFI — allocated from the pool just created
+        // (installed above, alive); the count is FRAMES_IN_FLIGHT,
+        // so every slot's buffer is a distinct fresh handle owned by
+        // this state (the pool's destroy releases them with it).
         self.command_buffers = unsafe { ctx.device.allocate_command_buffers(&allocate_info) }
             .map_err(|error| RendererError::vk(error, "allocate_command_buffers"))?;
 
         for _ in 0..FRAMES_IN_FLIGHT {
+            // SAFETY: ash FFI — a fresh device object (this slot's
+            // acquire semaphore) owned by this state; the manifest's
+            // sync contract pairs it with the slot fence below.
             let semaphore = unsafe {
                 ctx.device
                     .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
             }
             .map_err(|error| RendererError::vk(error, "create_semaphore"))?;
             self.image_available.push(semaphore);
+            // SAFETY: ash FFI — a fresh device object (this slot's
+            // submission fence) created SIGNALED, so the slot's
+            // first fence wait passes immediately (the manifest's
+            // frames-in-flight contract).
             let fence = unsafe {
                 ctx.device.create_fence(
                     &vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED),
@@ -422,6 +444,11 @@ impl FrameState {
             let query_info = vk::QueryPoolCreateInfo::default()
                 .query_type(vk::QueryType::TIMESTAMP)
                 .query_count(FRAMES_IN_FLIGHT * 2);
+            // SAFETY: ash FFI — a fresh device object owned by this
+            // state; the query count matches the per-slot pair the
+            // record path writes and the read path consumes (finding
+            // E's policy — written only when the family supports
+            // timestamps, read only once resolved).
             self.timestamp_pool = unsafe { ctx.device.create_query_pool(&query_info, None) }
                 .map_err(|error| RendererError::vk(error, "create_query_pool"))?;
         }
@@ -438,6 +465,10 @@ impl FrameState {
     ) -> Result<(), RendererError> {
         let needed = present_semaphore_len_for(self.present_semaphores.len(), image_count as usize);
         while self.present_semaphores.len() < needed {
+            // SAFETY: ash FFI — a fresh device object entering the
+            // per-image present-wait table; the manifest's finding-C
+            // rule — entries are never removed and released only
+            // after `device_wait_idle` — holds for every later use.
             let semaphore = unsafe {
                 ctx.device
                     .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
@@ -485,6 +516,15 @@ impl FrameState {
     }
 
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
+        // SAFETY: the destruction-order manifest (vulkan.rs) — the
+        // owning Renderer idled the device before this teardown
+        // (its Drop's ladder), so no pending submission or
+        // outstanding present wait references any handle below;
+        // every handle is this state's own field or vector entry,
+        // released exactly once in manifest order — the query pool,
+        // the fences, the present semaphores, the acquire
+        // semaphores, the capture pair, the overlay slots' mapped
+        // buffers, and the command pool last (freeing its buffers).
         unsafe {
             ctx.device.destroy_query_pool(self.timestamp_pool, None);
             for fence in &self.in_flight {
@@ -1086,12 +1126,19 @@ fn wait_slot_fence(
     // itself reports the fence unsignaled (a loss at the poll surfaces
     // as the typed loss instead; a fence that signaled between the
     // wait and the poll proceeds — never a false stuck report).
+    // SAFETY: ash FFI — the fence is this slot's own (created
+    // SIGNALED at build); the wait is bounded by WAIT_TIMEOUT_NS
+    // (the manifest's fence-wait bound) and vkWaitForFences never
+    // resets (a later wait on the same signal passes immediately).
     let waited = unsafe {
         ctx.device
             .wait_for_fences(&[frames.in_flight[slot]], true, WAIT_TIMEOUT_NS)
     };
     match waited {
         Ok(()) => {}
+        // SAFETY: ash FFI — the same slot's own fence; the poll is
+        // the T06 classification's one read (its result feeds the
+        // pure classifier above).
         Err(vk::Result::TIMEOUT) => match classify_fence_timeout(unsafe {
             ctx.device.get_fence_status(frames.in_flight[slot])
         }) {
@@ -1173,6 +1220,13 @@ fn acquire_with_retry(
     } else if ctx.take_acquire_out_of_date() {
         Err(vk::Result::ERROR_OUT_OF_DATE_KHR)
     } else {
+        // SAFETY: ash FFI — the swapchain and acquire-semaphore
+        // handles are the live states' own; the semaphore is
+        // unsignaled at this call (the slot's previous acquire's
+        // signal was consumed by that frame's submit-wait or its
+        // release disposition — the CA-10 drain/replacement proof;
+        // a fresh slot's semaphore starts unsignaled), and the null
+        // fence means no fence signal to reconcile on error.
         unsafe {
             ctx.swapchain_ext.acquire_next_image(
                 swapchain.swapchain,
@@ -1203,6 +1257,12 @@ fn acquire_with_retry(
                 // recreated contract: callers learn the generation changed).
                 recreated = true;
                 // Retry acquire after preparation.
+                // SAFETY: ash FFI — the same handle discipline on
+                // the recreated chain (the prepare helper installed
+                // it and its images); the semaphore is still
+                // unsignaled — the out-of-date acquire signaled
+                // nothing (the driver contract the injected knob
+                // models verbatim).
                 acquire_result = unsafe {
                     ctx.swapchain_ext.acquire_next_image(
                         swapchain.swapchain,
@@ -1254,6 +1314,12 @@ fn guard_image_and_read_timestamps(
 ) -> Result<Option<f64>, RendererError> {
     if let Some(image_fence) = mut_at(&mut frames.images_in_flight, image_index as usize) {
         if *image_fence != vk::Fence::null() {
+            // SAFETY: ash FFI — the per-image fence is the frame
+            // state's own table entry (a slot fence a previous guard
+            // published; null entries skip above); the wait is the
+            // manifest's per-image guard — acquiring an image
+            // another in-flight submission still reads — bounded by
+            // WAIT_TIMEOUT_NS.
             let waited = unsafe {
                 ctx.device
                     .wait_for_fences(&[*image_fence], true, WAIT_TIMEOUT_NS)
@@ -1264,6 +1330,9 @@ fn guard_image_and_read_timestamps(
                 // slot wait — a timeout is stuck only when the device
                 // says so, and a loss at the poll surfaces typed.
                 Err(vk::Result::TIMEOUT) => {
+                    // SAFETY: ash FFI — the guarded image's own
+                    // fence; the poll is the classification's one
+                    // read (the pure classifier above).
                     let polled = unsafe { ctx.device.get_fence_status(*image_fence) };
                     match classify_fence_timeout(polled) {
                         FenceTimeoutClass::Signaled => {}
@@ -1335,6 +1404,10 @@ fn commit_slot_fence(
     // Safe to reset only now: every wait that can reference this
     // slot's previous signal has run (Phase 3's wait; the image
     // guard in Phase 5 — the last one).
+    // SAFETY: ash FFI — the fence is this slot's own; the reset is
+    // legal at exactly this point because the commit is the last
+    // fallible boundary before the submit (the CA-10 deferred-reset
+    // contract this fn's doc carries).
     unsafe {
         ctx.device
             .reset_fences(&[frames.in_flight[slot]])
@@ -1439,6 +1512,12 @@ fn dispose_failed_acquisition(
     // Best-effort command-buffer reset (a recording-state buffer
     // would refuse the next frame's begin; a clean buffer resets
     // harmlessly — see the doc above).
+    // SAFETY: ash FFI — the command buffer is this slot's own, and
+    // the pool's RESET_COMMAND_BUFFER flag makes the reset legal at
+    // any time after the slot's previous submission completed
+    // (Phase 3's wait proved it); the result is deliberately
+    // discarded (the doc above — a failure surfaces at the next
+    // begin, fail-visible).
     unsafe {
         let _ = ctx.device.reset_command_buffer(
             frames.command_buffers[slot],
@@ -1447,6 +1526,9 @@ fn dispose_failed_acquisition(
     }
     // The fence-state discriminator (see the doc above).
     let fence_signaled =
+        // SAFETY: ash FFI — the fence is this slot's own; the read
+        // is the discriminator the doc names (a status error reads
+        // as unsignaled — the conservative heal direction).
         unsafe { ctx.device.get_fence_status(frames.in_flight[slot]) }.unwrap_or(false);
     let heal_fence = !fence_signaled;
     if heal_fence {
@@ -1500,6 +1582,12 @@ fn dispose_failed_acquisition(
             .wait_semaphores(&present_wait_semaphores)
             .swapchains(&present_swapchains)
             .image_indices(&present_image_indices);
+        // SAFETY: ash FFI — the WSI-canonical release present: the
+        // swapchain and image index are the acquired live ones, and
+        // the wait consumes the acquire semaphore's signal at the
+        // presentation (the sync-validation-proven idiom); a
+        // rejected or failed present leaves the semaphore
+        // untrusted and the replacement arm below handles it.
         match unsafe {
             ctx.swapchain_ext
                 .queue_present(ctx.graphics_queue, &present_info)
@@ -1551,6 +1639,13 @@ fn dispose_failed_acquisition(
         // Wait at the barrier's source stage so the layout transition
         // executes after the presentation engine has released the image.
         let acquire_stage = vk::PipelineStageFlags::TOP_OF_PIPE;
+        // SAFETY: the first-use release-transition sequence on this
+        // slot's own command buffer — the begin is legal because the
+        // disposal's reset above discarded any partial recording and
+        // Phase 3's fence wait proved the buffer's previous
+        // submission complete (the pool's RESET_COMMAND_BUFFER
+        // flag); the barrier and submit inside carry their own
+        // notes.
         let transition = (|| unsafe {
             ctx.device
                 .begin_command_buffer(
@@ -1624,6 +1719,12 @@ fn dispose_failed_acquisition(
             .wait_semaphores(&present_wait_semaphores)
             .swapchains(&present_swapchains)
             .image_indices(&present_image_indices);
+        // SAFETY: ash FFI — the first-use arm's release present: it
+        // waits the PRESENT semaphore the transition submit just
+        // signaled (the acquire wait was consumed inside that
+        // submit), on the acquired live swapchain and index; the
+        // rejection arms below never leave a semaphore silently
+        // trusted (the replacement flags).
         match unsafe {
             ctx.swapchain_ext
                 .queue_present(ctx.graphics_queue, &present_info)
@@ -1659,11 +1760,12 @@ fn dispose_failed_acquisition(
     // unsignaled.
     if heal_fence {
         let fence = frames.in_flight[slot];
-        // SAFETY: an empty-batch submission with the fence — the
-        // signal-a-fence idiom; no command buffers, no waits.
         if let Err(release_error) =
+            // SAFETY: an empty-batch submission with the fence —
+            // the signal-a-fence idiom; no command buffers, no
+            // waits.
             unsafe { ctx.device.queue_submit(ctx.graphics_queue, &[], fence) }
-                .map_err(|error| RendererError::vk(error, "release submit (fence heal)"))
+                    .map_err(|error| RendererError::vk(error, "release submit (fence heal)"))
         {
             return RendererError::FrameSlotUnrecoverable {
                 source: Box::new(error),
@@ -1697,10 +1799,21 @@ fn dispose_failed_acquisition(
         None
     };
     if let Some((owned, operation)) = replacement {
+        // SAFETY: ash FFI — a fresh device object replacing the
+        // stale semaphore; the drain proof above (the queue idle)
+        // completed before this arm runs, so nothing references the
+        // stale handle when the closure below destroys it; a failed
+        // creation leaves the old handle in place (the helper's
+        // contract).
         let fresh = unsafe {
             ctx.device
                 .create_semaphore(&vk::SemaphoreCreateInfo::default(), None)
         };
+        // SAFETY: the closure destroys the stale semaphore only
+        // after the fresh handle exists and the drain proof above
+        // completed (no pending operation can reference the stale
+        // handle); the helper swaps the slot first, so a failed
+        // creation never reaches the destroy.
         if let Err(release_error) = replace_idle_semaphore(owned, fresh, |stale| unsafe {
             ctx.device.destroy_semaphore(stale, None);
         }) {
@@ -1782,6 +1895,12 @@ fn upload_frame_data(
     // their retained application buffers without concatenating CPU geometry.
     let mut world_drawn = 0;
     if !region_vertices.is_empty() || !foreground_vertices.is_empty() {
+        // SAFETY: the unsafe fn's documented contract — the mapping
+        // is the live host-coherent region carve with one disjoint
+        // slot per frame slot, this slot's fence wait passed (Phase
+        // 3 — the frame flow's ownership discipline), and the
+        // admitted counts the plan returns are clamped to the
+        // carve's capacity (the DynamicClamp the outcome records).
         (outcome.region, world_drawn) = unsafe {
             upload_layers(
                 pipes.region_mapped,
@@ -1800,6 +1919,11 @@ fn upload_frame_data(
     // frame's explicit declaration — the same emptiness check the
     // plan derived once at the top).
     if frame.plan.uses.overlay {
+        // SAFETY: the unsafe fn's documented contract — the mapping
+        // is this overlay slot's own, reserved this frame after the
+        // slot's fence wait (the manifest's overlay growth rule);
+        // the plan's clamp bounds the writes to the reserved
+        // capacity (the outcome's DynamicClamp).
         (outcome.overlay, _) = unsafe {
             upload_layers(
                 overlay.mapped,
@@ -1916,6 +2040,11 @@ fn upload_frame_data(
                 proxy_state.slot_bytes(),
                 "instance population",
             )?;
+            // SAFETY: the callee's documented contract — this
+            // slot's fence wait passed (Phase 3, the frame flow's
+            // ownership discipline: the previous submission through
+            // this slot that read this region has completed) and
+            // the bytes fit the carve (the CA-12 backstop above).
             unsafe { proxy_state.write_slot(slot, upload.bytes) };
             frames.population_stamps.instance[slot] = upload.instance_generation;
             frames.population_stamps.instance_epochs[slot] = instance_carve_epoch;
@@ -1966,6 +2095,11 @@ fn upload_frame_data(
                 }
             };
             if needed {
+                // SAFETY: the callee's documented contract — the
+                // same slot ownership (Phase 3's fence wait) and
+                // the 48-byte block's fixed shape (the pure
+                // proxy_indirect packing of the pinned mesh vertex
+                // counts and these admitted per-kind counts).
                 unsafe {
                     indirect.write_slot(
                         slot,
@@ -2033,6 +2167,11 @@ fn upload_frame_data(
                         retained.slot_stride(),
                         "pose population",
                     )?;
+                    // SAFETY: the callee's documented contract —
+                    // this slot's fence wait passed (the retained
+                    // state's own region discipline) and the pose
+                    // bytes fit the slot stride (the CA-12 backstop
+                    // above).
                     unsafe { retained.write_slot(slot, upload.pose_bytes) };
                     frames.sparse_records.record_pose(
                         slot,
@@ -2057,6 +2196,10 @@ fn upload_frame_data(
                     retained.slot_stride(),
                     "pose population",
                 )?;
+                // SAFETY: the callee's documented contract — this
+                // slot's fence wait passed (Phase 3, the frame
+                // flow's ownership discipline) and the pose bytes
+                // fit the slot stride (the CA-12 backstop above).
                 unsafe { retained.write_slot(slot, upload.pose_bytes) };
                 frames.population_stamps.pose[slot] = upload.pose_generation;
                 frames.population_stamps.pose_epochs[slot] = pose_carve_epoch;
@@ -2264,6 +2407,15 @@ fn record_command_buffer(
     // The targets were ensured pre-acquire — finding 3's stranded-frame
     // corrective. This comment marks the original call sites (removed).
 
+    // SAFETY: the whole record cascade on this slot's command
+    // buffer — the begin is legal because the pool carries
+    // RESET_COMMAND_BUFFER and Phase 3's fence wait proved the
+    // buffer's previous submission complete; every pipeline,
+    // buffer, and descriptor bound below is a live state's own
+    // handle (the manifest's Ownership invariant — the owning
+    // Renderer holds them for its lifetime); the per-slot mapped
+    // writes inside are the fence-gated uploads Phase 3 owns; the
+    // sub-recorders carry their own SAFETY notes at their calls.
     unsafe {
         ctx.device
             .begin_command_buffer(
@@ -2868,6 +3020,13 @@ fn submit_command_buffer(
         .wait_dst_stage_mask(&wait_stage)
         .command_buffers(&commands)
         .signal_semaphores(&signal_semaphores);
+    // SAFETY: ash FFI — the submission the manifest's sync contract
+    // names: it waits this slot's acquire semaphore at
+    // COLOR_ATTACHMENT_OUTPUT (its signal pending from this frame's
+    // acquire), signals the image's present semaphore (indexed by
+    // swapchain image — the finding-C rule) and the slot fence
+    // (reset at the commit above), and carries the command buffer
+    // this frame just recorded and ended.
     unsafe {
         ctx.device
             .queue_submit(ctx.graphics_queue, &[submit_info], frames.in_flight[slot])
@@ -2912,6 +3071,11 @@ fn present_image(
         .wait_semaphores(&present_wait_semaphores)
         .swapchains(&present_swapchains)
         .image_indices(&present_image_indices);
+    // SAFETY: ash FFI — the frame's present: it waits the image's
+    // present semaphore (signaled by the submission above) on the
+    // acquired live swapchain and index; the result arms below
+    // never touch synchronization state (the deferred out-of-date
+    // discipline — this frame's fence still signals normally).
     let result = unsafe {
         ctx.swapchain_ext
             .queue_present(ctx.graphics_queue, &present_info)
@@ -2968,6 +3132,12 @@ fn mut_at<T>(slice: &mut [T], index: usize) -> Option<&mut T> {
 
 fn read_timestamps(ctx: &VulkanContext, frames: &FrameState, slot: usize) -> Option<f64> {
     let mut stamps = [0u64; 2];
+    // SAFETY: ash FFI — the query pool is this state's own and the
+    // slot's pair was written by a submission this slot's fence
+    // proved complete (the timestamps_written gate at the caller —
+    // finding E's never-block-read-unwritten-queries policy), so
+    // the WAIT flag cannot hang; the flags request exactly two
+    // u64 results into the two-element array.
     let result = unsafe {
         ctx.device.get_query_pool_results(
             frames.timestamp_pool,
