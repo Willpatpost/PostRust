@@ -286,3 +286,26 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   149→151 (Linux) / 148→150, the selftest aggregate 1937→1939 with its persist-pin
   literals moved — all selftest cases green. No fingerprint/save byte moved. The CI
   run 46350118056's root cause is now closed at the source.
+- **07:15Z** — **queue item 3 stage B LANDED (this PR): the M2 shell input extensions.**
+  Lane `ee/m2-shell-input` @ `78615b8` (witnesses `c0e8eee` compile-RED → impl),
+  seat-verified against the tree: the four roadmap-named intents in
+  `engine-shell/src/input.rs` — **absolute pointer position** (every positioned event's
+  window coordinates, carried across polls, never clamped — a drag beyond the viewport
+  keeps honest coordinates; the consumer converts through its own extent/logical ratio),
+  **text entry** (SDL text-input events accumulate in event order, drain per poll,
+  beside the hub's raw-event path), **focus ownership** (the `FocusOwner` token —
+  exclusive, transferable, consumer-minted; the shell arbitrates, never interprets;
+  displacing an owner abandons its pending interaction), and **cancellation** (one
+  exactly-once cancel edge per aborted interaction — fresh Esc, focus loss,
+  minimization, or focus transfer; focus loss and minimization also discard pending
+  text exactly as they discard unconsumed look deltas). Seat teeth: compile-RED
+  reproduced (58 errors at `c0e8eee`); the 8 witnesses green (six lib + two pump);
+  fmt/clippy/workspace 0; the hub compiles unchanged (`cargo check -p engine-slice` 0);
+  fixed-order dispatch unchanged, no fingerprint/save byte moved. **Pin companion (this
+  commit): tests-shard core 679→687** (MEASURED 687/2/25 at `78615b8`, the workflow awk
+  verbatim; the Darwin leg unchanged at 626 — engine-shell does not run under the
+  default macOS harness), the selftest aggregate 1939→1947 — all selftest cases green.
+  Remainders: stage C needs three one-line `ShellApp` passthroughs in `app.rs` to DRIVE
+  `set_focus_owner`/`begin_interaction`/`end_interaction` (the READ side is fully
+  pump-delivered now); the physical focus-loss/beyond-viewport/resize legs are the
+  owner-rig remainder (CPU-side simulations landed).

@@ -25,12 +25,67 @@
 //! symmetric with the mapped-only press/release edge lists);
 //! scancode-level (physical-key, layout-independent) input is out of
 //! scope.
+//!
+//! M2 desktop-editing extension (EDITOR-ROADMAP.md, the M2 section):
+//! four intents the hub's panels, the viewport, and the translation
+//! gizmo need, in this module's event-driven self-owned shape —
+//!
+//! - **Absolute pointer position** ([`InputSnapshot::pointer_position`]):
+//!   every positioned event (motion and button) carries SDL's window
+//!   coordinates, held across polls. Never clamped — a drag beyond
+//!   the viewport keeps honest coordinates. The shell reports; the
+//!   consumer converts to renderer pixels through its own
+//!   extent/logical ratio (the hub's `button_at` precedent).
+//! - **Text entry** ([`InputSnapshot::text_input`]): SDL text-input
+//!   events accumulate in event order and drain per poll. Beside the
+//!   hub's raw-event path (which keeps exact key/text interleaving),
+//!   not a replacement for it.
+//! - **Focus ownership** ([`FocusOwner`]): which consumer owns
+//!   keyboard/text input at this moment — an explicit, exclusive,
+//!   transferable, consumer-minted token. The shell arbitrates
+//!   ownership; it never interprets the owner. A gizmo drag and a
+//!   text field never fight: only the current owner can hold the one
+//!   pending interaction, and displacing an owner abandons it.
+//! - **Cancellation** ([`InputSnapshot::cancelled`]): one explicit
+//!   cancel edge, delivered exactly once per aborted interaction —
+//!   a fresh Esc press, window focus loss, minimization, or focus
+//!   transfer/release. Focus loss and minimization additionally
+//!   discard the batch's pending text, exactly as they already
+//!   discard unconsumed look deltas (nothing in flight survives a
+//!   focus change). The raw Esc press still lands in
+//!   `keys_pressed` (the hub's Esc-as-Back consumes the raw edge;
+//!   the cancel edge is additional, never a replacement).
 
 use std::collections::HashSet;
 
 use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::Keycode;
 use sdl3::mouse::MouseButton;
+
+/// The M2 focus-ownership token: which consumer owns keyboard and
+/// text input at this moment.
+///
+/// Ownership is EXCLUSIVE (one slot — the shell arbitrates, never
+/// interprets: the id is opaque, minted by the consumer's own
+/// constants) and TRANSFERABLE ([`InputState::set_focus_owner`]
+/// displaces the previous owner, abandoning its pending interaction
+/// with exactly one [`InputSnapshot::cancelled`] edge). Window focus
+/// loss and minimization clear ownership entirely — fresh ownership
+/// is required after focus is regained, mirroring the held-key
+/// discipline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusOwner {
+    id: u32,
+}
+
+impl FocusOwner {
+    /// Mints one consumer identity. The shell never reads the id
+    /// back; two consumers collide only by minting the same
+    /// constant, which is theirs to keep distinct.
+    pub const fn new(id: u32) -> Self {
+        FocusOwner { id }
+    }
+}
 
 /// One poll's worth of input intents.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -71,7 +126,7 @@ pub struct InputSnapshot {
     /// Window restored from minimization in this snapshot (the same
     /// per-poll notification shape as [`Self::minimized`]).
     pub restored: bool,
-    /// The window's CURRENT minimized state — the final window
+    /// The window's CURRENT minimized state – the final window
     /// event's word in event order, CARRIED ACROSS POLLS (E2,
     /// project review): one `Minimized` event followed by any number
     /// of empty polls still reads minimized here, until a `Restored`
@@ -81,6 +136,47 @@ pub struct InputSnapshot {
     /// surface for callers that need to know a transition happened
     /// (the input clearing, diagnostics).
     pub window_minimized: bool,
+    /// The pointer's absolute window position — the LAST positioned
+    /// event's coordinates (motion and button events alike),
+    /// CARRIED ACROSS POLLS like [`Self::window_minimized`]: the
+    /// gizmo's hover and drag hit-testing read it every frame, not
+    /// only on the events' own frame. `None` until the first
+    /// positioned event. Never clamped to the window — a drag beyond
+    /// the viewport keeps honest coordinates. The values are SDL's
+    /// window coordinates verbatim; converting them to renderer
+    /// pixels is the consumer's extent/logical ratio (the hub's
+    /// `button_at` precedent — the shell reports, the panel
+    /// converts). Focus loss does NOT clear it: the OS cursor is
+    /// still where it is; only held keys, look deltas, text, and
+    /// focus ownership require fresh input after a focus change.
+    pub pointer_position: Option<(f32, f32)>,
+    /// Text entered in this poll's events, in event order (SDL
+    /// text-input events; empty when none). Drains per poll. The M2
+    /// panels' text intent, beside the hub's raw-event path —
+    /// consumers needing exact key/text interleaving keep reading
+    /// `Event::TextInput` through the pump's observe callback.
+    /// Discarded on focus loss and minimization together with the
+    /// unconsumed look deltas.
+    pub text_input: String,
+    /// The consumer that currently owns keyboard/text input (M2
+    /// focus ownership) — CARRIED across polls, cleared by focus
+    /// loss and minimization. Compare against the consumer's own
+    /// minted [`FocusOwner`] constant.
+    pub focus_owner: Option<FocusOwner>,
+    /// The focus owner's one pending interaction (the gizmo's drag,
+    /// the path field's entry) — at most one, so a drag and a text
+    /// field never fight. Cleared by commit
+    /// ([`InputState::end_interaction`]) or by any cancellation
+    /// cause.
+    pub pending_interaction: Option<FocusOwner>,
+    /// A pending interaction was aborted — by a fresh Esc press,
+    /// window focus loss, minimization, or focus transfer/release.
+    /// An EDGE, delivered exactly once per abort: true on the poll
+    /// that drained the aborting cause, false on the polls after it.
+    /// The abort never removes the raw causes from their own intent
+    /// fields (`keys_pressed` still carries the Esc press;
+    /// `focus_lost` still carries the focus loss).
+    pub cancelled: bool,
     /// A quit was requested (window close or SDL quit); sticky once set.
     pub quit_requested: bool,
 }
@@ -108,6 +204,21 @@ pub struct InputState {
     /// FINAL window event's word in event order (a minimize followed
     /// by a restore in one batch ends the batch restored).
     window_minimized: bool,
+    /// The pointer's absolute window position — carried across polls
+    /// (see [`InputSnapshot::pointer_position`]).
+    pointer_position: Option<(f32, f32)>,
+    /// Text accumulated from this poll's text-input events, in event
+    /// order; taken at poll.
+    text_input: String,
+    /// The current keyboard/text focus owner (M2 focus ownership);
+    /// carried across polls, cleared by focus loss/minimization.
+    focus_owner: Option<FocusOwner>,
+    /// The focus owner's one pending interaction; carried across
+    /// polls, cleared by commit or cancellation.
+    pending_interaction: Option<FocusOwner>,
+    /// A pending interaction was aborted this poll — an edge,
+    /// cleared at poll.
+    cancelled: bool,
     quit_requested: bool,
 }
 
@@ -134,12 +245,79 @@ impl InputState {
             minimized: false,
             restored: false,
             window_minimized: false,
+            pointer_position: None,
+            text_input: String::new(),
+            focus_owner: None,
+            pending_interaction: None,
+            cancelled: false,
             quit_requested: false,
         }
     }
 
     pub fn is_held(&self, key: Keycode) -> bool {
         self.keys_held.contains(&key)
+    }
+
+    /// The current keyboard/text focus owner, if any (M2 focus
+    /// ownership).
+    pub fn focus_owner(&self) -> Option<FocusOwner> {
+        self.focus_owner
+    }
+
+    /// Sets the keyboard/text focus owner — exclusive and
+    /// transferable (M2 focus ownership).
+    ///
+    /// Transferring to a DIFFERENT owner, or releasing with `None`,
+    /// abandons the previous owner's pending interaction: exactly
+    /// one [`InputSnapshot::cancelled`] edge fires on the next
+    /// snapshot (a displaced drag or entry never silently survives
+    /// its owner losing focus). Re-asserting the CURRENT owner
+    /// changes nothing — an owner may confirm its own continued
+    /// ownership without cancelling its own pending entry.
+    pub fn set_focus_owner(&mut self, owner: Option<FocusOwner>) {
+        if owner == self.focus_owner {
+            return;
+        }
+        self.cancel_pending();
+        self.focus_owner = owner;
+    }
+
+    /// The current focus owner marks its interaction PENDING (M2):
+    /// the gizmo's drag begins, the text field begins an edit.
+    /// Succeeds only for the CURRENT focus owner with nothing
+    /// already pending — one interaction at a time is the
+    /// never-fight guarantee, and only an owner can hold it.
+    pub fn begin_interaction(&mut self, owner: FocusOwner) -> bool {
+        if self.focus_owner == Some(owner) && self.pending_interaction.is_none() {
+            self.pending_interaction = Some(owner);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The current owner ends its pending interaction as COMMITTED
+    /// (M2): the drag's button-up, the entry's confirm — no cancel
+    /// edge. Succeeds only for the owner of the pending interaction;
+    /// a stale owner's end is ignored (its interaction was already
+    /// cancelled at the transfer that displaced it).
+    pub fn end_interaction(&mut self, owner: FocusOwner) -> bool {
+        if self.pending_interaction == Some(owner) {
+            self.pending_interaction = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Aborts the pending interaction: exactly one
+    /// [`InputSnapshot::cancelled`] edge on the poll that drains the
+    /// aborting cause. A second cause in the same poll finds nothing
+    /// pending — the edge cannot double-fire.
+    fn cancel_pending(&mut self) {
+        if self.pending_interaction.take().is_some() {
+            self.cancelled = true;
+        }
     }
 
     /// Whether look deltas are currently collected (the shell mirrors this
@@ -181,6 +359,15 @@ impl InputState {
                     self.key_repeats += 1;
                 } else if self.keys_held.insert(*key) {
                     self.keys_pressed.push(*key);
+                    // M2 cancellation: a fresh Esc PRESS aborts the
+                    // pending interaction (repeats are not presses —
+                    // the repeat counter above is their only intent).
+                    // Tied to the press EDGE, so the edge cannot
+                    // double-fire; the raw press still lands in
+                    // `keys_pressed` beside it.
+                    if *key == Keycode::Escape {
+                        self.cancel_pending();
+                    }
                 }
             }
             Event::KeyUp { keycode, .. } => {
@@ -190,14 +377,35 @@ impl InputState {
                     self.keys_released.push(*key);
                 }
             }
-            Event::MouseMotion { xrel, yrel, .. } => {
+            Event::MouseMotion {
+                x, y, xrel, yrel, ..
+            } => {
+                // M2 absolute position: tracks EVERY motion (the
+                // gizmo's hover and drag hit-testing read it whether
+                // or not relative capture is on); the look-delta
+                // accumulation stays capture-gated.
+                self.pointer_position = Some((*x, *y));
                 if self.relative_capture {
                     self.look_delta.0 += *xrel;
                     self.look_delta.1 += *yrel;
                 }
             }
-            Event::MouseButtonDown { mouse_btn, .. } => self.mouse_pressed.push(*mouse_btn),
-            Event::MouseButtonUp { mouse_btn, .. } => self.mouse_released.push(*mouse_btn),
+            // M2 text entry: accumulates in event order, drains at
+            // poll, and is discarded whole by focus loss/minimization
+            // together with the stale look deltas.
+            Event::TextInput { text, .. } => self.text_input.push_str(text),
+            Event::MouseButtonDown {
+                mouse_btn, x, y, ..
+            } => {
+                self.pointer_position = Some((*x, *y));
+                self.mouse_pressed.push(*mouse_btn);
+            }
+            Event::MouseButtonUp {
+                mouse_btn, x, y, ..
+            } => {
+                self.pointer_position = Some((*x, *y));
+                self.mouse_released.push(*mouse_btn);
+            }
             _ => {}
         }
     }
@@ -215,6 +423,17 @@ impl InputState {
                 // before a focus loss survives it.
                 self.keys_held.clear();
                 self.look_delta = (0.0, 0.0);
+                // M2: focus loss also abandons the in-flight desktop
+                // editing state — the pending interaction cancels
+                // (exactly one edge), ownership returns to nobody
+                // (fresh input required after regain, mirroring held
+                // keys), and text typed earlier in this same batch is
+                // discarded with the stale deltas. The pointer
+                // position survives: the OS cursor is still where it
+                // is.
+                self.cancel_pending();
+                self.focus_owner = None;
+                self.text_input.clear();
             }
             WindowEvent::Minimized => {
                 self.minimized = true;
@@ -225,9 +444,15 @@ impl InputState {
                 // window the demos must not present for.
                 self.window_minimized = true;
                 // A minimized window receives no input; apply the same
-                // anti-stuck-key discipline as focus loss (Stage 2).
+                // anti-stuck-key discipline as focus loss (Stage 2),
+                // extended to the M2 editing state for the same
+                // reason — an in-flight drag or entry cannot survive
+                // a window that no longer takes input.
                 self.keys_held.clear();
                 self.look_delta = (0.0, 0.0);
+                self.cancel_pending();
+                self.focus_owner = None;
+                self.text_input.clear();
             }
             WindowEvent::Restored => {
                 self.restored = true;
@@ -254,6 +479,14 @@ impl InputState {
         reuse(&mut self.keys_released, &mut previous.keys_released);
         reuse(&mut self.mouse_pressed, &mut previous.mouse_pressed);
         reuse(&mut self.mouse_released, &mut previous.mouse_released);
+        // The text buffer rides the same reuse discipline: the drained
+        // accumulator (empty since the last poll took it) swaps with
+        // the previous snapshot's buffer, so a steady typing cadence
+        // stops allocating once the frame's text fits the retained
+        // capacity.
+        debug_assert!(self.text_input.is_empty());
+        previous.text_input.clear();
+        std::mem::swap(&mut self.text_input, &mut previous.text_input);
     }
 
     /// Drains the accumulators into a snapshot for this frame.
@@ -281,6 +514,15 @@ impl InputState {
             // polls, so the presentation decision reads the window,
             // not the transition.
             window_minimized: self.window_minimized,
+            // The M2 carried state: position, ownership, and the
+            // pending interaction persist across empty polls (the
+            // same reading as `window_minimized`); text and the
+            // cancel edge are per-poll intents.
+            pointer_position: self.pointer_position,
+            text_input: std::mem::take(&mut self.text_input),
+            focus_owner: self.focus_owner,
+            pending_interaction: self.pending_interaction,
+            cancelled: self.cancelled,
             quit_requested: self.quit_requested,
         };
         self.look_delta = (0.0, 0.0);
@@ -290,6 +532,7 @@ impl InputState {
         self.focus_lost = false;
         self.minimized = false;
         self.restored = false;
+        self.cancelled = false;
         snapshot
     }
 }
@@ -298,6 +541,90 @@ impl InputState {
 mod tests {
     use super::*;
     use sdl3::keyboard::{Mod, Scancode};
+    use sdl3::mouse::MouseState;
+
+    /// The M2 focus-ownership witnesses' two consumer identities —
+    /// exactly the roadmap's pair (the viewport that owns the gizmo
+    /// drag, the path entry's text field). Consumer-minted constants
+    /// prove the token is opaque to the shell: the shell arbitrates
+    /// ownership, never interprets it.
+    const VIEWPORT: FocusOwner = FocusOwner::new(1);
+    const PATH_FIELD: FocusOwner = FocusOwner::new(2);
+
+    fn key_down(key: Keycode, repeat: bool) -> Event {
+        Event::KeyDown {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(key),
+            scancode: Some(match key {
+                Keycode::Escape => Scancode::Escape,
+                Keycode::W => Scancode::W,
+                _ => Scancode::Unknown,
+            }),
+            keymod: Mod::empty(),
+            repeat,
+            which: 0,
+            raw: 0,
+        }
+    }
+
+    fn key_up(key: Keycode) -> Event {
+        Event::KeyUp {
+            timestamp: 0,
+            window_id: 0,
+            keycode: Some(key),
+            scancode: Some(match key {
+                Keycode::Escape => Scancode::Escape,
+                Keycode::W => Scancode::W,
+                _ => Scancode::Unknown,
+            }),
+            keymod: Mod::empty(),
+            repeat: false,
+            which: 0,
+            raw: 0,
+        }
+    }
+
+    fn text_event(text: &str) -> Event {
+        Event::TextInput {
+            timestamp: 0,
+            window_id: 0,
+            text: text.to_owned(),
+        }
+    }
+
+    fn motion_at(x: f32, y: f32) -> Event {
+        Event::MouseMotion {
+            timestamp: 0,
+            window_id: 0,
+            which: 0,
+            mousestate: MouseState::from_sdl_state(0),
+            x,
+            y,
+            xrel: 0.0,
+            yrel: 0.0,
+        }
+    }
+
+    fn button_down_at(x: f32, y: f32) -> Event {
+        Event::MouseButtonDown {
+            timestamp: 0,
+            window_id: 0,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x,
+            y,
+        }
+    }
+
+    fn window(win_event: WindowEvent) -> Event {
+        Event::Window {
+            timestamp: 0,
+            window_id: 0,
+            win_event,
+        }
+    }
 
     /// CA-23 — the repeat count follows the key-identity contract:
     /// one MAPPED repeat counts; one UNMAPPED (keycode-less) repeat
@@ -364,5 +691,224 @@ mod tests {
             snapshot.move_forward, 1,
             "the keycode-less events changed nothing observable"
         );
+    }
+
+    /// M2 text entry: SDL text-input events accumulate into the
+    /// snapshot in event order and drain per poll — the shell's
+    /// text-intent surface beside the hub's raw-event path (extend,
+    /// not duplicate: the hub keeps exact key/text interleaving
+    /// through `frame_into_with_events`; this field serves the M2
+    /// panels that read the frame's text as one intent).
+    ///
+    /// Driven through the identical production `process` branch:
+    /// the sdl3 wrapper's queue conversion refuses `TextInput`
+    /// (`to_ll`'s catch-all returns `None`), so the shape cannot be
+    /// synthesized through SDL's event queue at all — the CA-23
+    /// precedent for unwrappable events.
+    #[test]
+    fn text_input_accumulates_in_event_order_and_drains_per_poll() {
+        let mut state = InputState::new();
+        assert_eq!(
+            state.poll().pointer_position,
+            None,
+            "no positioned event has arrived yet"
+        );
+        state.process(&text_event("Caf"));
+        state.process(&text_event("é"));
+        let snapshot = state.poll();
+        assert_eq!(snapshot.text_input, "Café", "event order is preserved");
+        let snapshot = state.poll();
+        assert_eq!(snapshot.text_input, "", "text drains per poll");
+    }
+
+    /// M2 focus ownership: EXCLUSIVE (one owner; a non-owner cannot
+    /// begin the pending interaction — a gizmo drag and a text field
+    /// never fight) and TRANSFERABLE (setting a new owner displaces
+    /// the old one, abandoning its pending interaction with exactly
+    /// one `cancelled` edge). A stale owner's `end_interaction` is
+    /// ignored — its interaction was already cancelled at the
+    /// transfer; the CURRENT owner's `end_interaction` commits (the
+    /// pending interaction ends with NO cancel edge).
+    #[test]
+    fn focus_ownership_is_exclusive_and_transferable() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(PATH_FIELD));
+        assert_eq!(state.focus_owner(), Some(PATH_FIELD));
+        assert!(
+            !state.begin_interaction(VIEWPORT),
+            "a non-owner cannot begin the pending interaction"
+        );
+        assert!(state.begin_interaction(PATH_FIELD));
+        assert!(
+            !state.begin_interaction(PATH_FIELD),
+            "one pending interaction at a time"
+        );
+        let snapshot = state.poll();
+        assert_eq!(snapshot.focus_owner, Some(PATH_FIELD));
+        assert_eq!(snapshot.pending_interaction, Some(PATH_FIELD));
+
+        // Transfer: the viewport takes focus; the path field's
+        // pending entry is abandoned — one cancel edge, nothing
+        // pending, and the stale owner's end is refused.
+        state.set_focus_owner(Some(VIEWPORT));
+        let snapshot = state.poll();
+        assert_eq!(
+            snapshot.focus_owner,
+            Some(VIEWPORT),
+            "ownership transferred"
+        );
+        assert_eq!(snapshot.pending_interaction, None);
+        assert!(snapshot.cancelled, "the displaced entry is cancelled");
+        assert!(
+            !state.end_interaction(PATH_FIELD),
+            "a stale owner's end is ignored"
+        );
+
+        // Commit: the current owner ends its own interaction with no
+        // cancel edge.
+        assert!(state.begin_interaction(VIEWPORT));
+        assert!(state.end_interaction(VIEWPORT));
+        let snapshot = state.poll();
+        assert_eq!(snapshot.pending_interaction, None);
+        assert!(!snapshot.cancelled, "a commit is not a cancellation");
+    }
+
+    /// M2 cancellation: a fresh Esc PRESS aborts the pending
+    /// interaction — the edge fires exactly once (the following
+    /// empty poll reads false) and the raw Esc press still lands in
+    /// `keys_pressed` (the hub's Esc-as-Back consumes the raw edge;
+    /// the cancel edge is additional, never a replacement). An Esc
+    /// with nothing pending is no cancellation, and a repeat is not
+    /// a press: a repeat Esc does not cancel.
+    #[test]
+    fn esc_cancels_a_pending_interaction_exactly_once() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(VIEWPORT));
+        assert!(state.begin_interaction(VIEWPORT));
+        state.process(&key_down(Keycode::Escape, false));
+        let snapshot = state.poll();
+        assert_eq!(
+            snapshot.keys_pressed,
+            vec![Keycode::Escape],
+            "the raw edge is preserved beside the cancel edge"
+        );
+        assert!(snapshot.cancelled, "Esc aborts the pending interaction");
+        assert_eq!(snapshot.pending_interaction, None);
+        let snapshot = state.poll();
+        assert!(
+            !snapshot.cancelled,
+            "the cancel edge is delivered exactly once"
+        );
+
+        // Esc with nothing pending: an ordinary key press, no edge.
+        state.process(&key_up(Keycode::Escape));
+        state.process(&key_down(Keycode::Escape, false));
+        let snapshot = state.poll();
+        assert!(
+            !snapshot.cancelled,
+            "no pending interaction, no cancellation"
+        );
+
+        // A repeat is not a press: it cannot cancel.
+        assert!(state.begin_interaction(VIEWPORT));
+        state.process(&key_down(Keycode::Escape, true));
+        let snapshot = state.poll();
+        assert_eq!(snapshot.key_repeats, 1);
+        assert!(!snapshot.cancelled, "a repeat Esc is not a cancel gesture");
+        assert_eq!(snapshot.pending_interaction, Some(VIEWPORT));
+    }
+
+    /// M2 cancellation + the focus-loss discipline extended to text:
+    /// focus loss during a pending text entry cancels it — the
+    /// session's cancel edge fires, ownership returns to nobody
+    /// (fresh input required after regain, mirroring held keys), and
+    /// text typed earlier in the SAME batch is discarded with the
+    /// stale look deltas (nothing in flight survives a focus
+    /// change). CPU-side simulation of the rig's physical
+    /// focus-loss leg.
+    #[test]
+    fn focus_loss_cancels_a_pending_text_entry_and_discards_its_batch() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(PATH_FIELD));
+        assert!(state.begin_interaction(PATH_FIELD));
+        state.process(&text_event("Caf"));
+        state.process(&window(WindowEvent::FocusLost));
+        let snapshot = state.poll();
+        assert!(snapshot.focus_lost);
+        assert_eq!(
+            snapshot.text_input, "",
+            "pending text is discarded with the stale deltas"
+        );
+        assert!(snapshot.cancelled, "the pending entry is cancelled");
+        assert_eq!(snapshot.focus_owner, None, "ownership returns to nobody");
+        assert_eq!(snapshot.pending_interaction, None);
+        let snapshot = state.poll();
+        assert!(!snapshot.cancelled, "the edge is delivered exactly once");
+    }
+
+    /// M2 cancellation, the gizmo drag: the pointer's absolute
+    /// position tracks every positioned event through the drag
+    /// (motion AND button events), focus loss MID-DRAG cancels
+    /// cleanly (one edge, nothing pending, no owner), and the
+    /// position itself SURVIVES the focus loss — the OS cursor is
+    /// still where it is; only held keys, look deltas, text, and
+    /// ownership require fresh input. CPU-side simulation of the
+    /// rig's physical mid-drag focus-loss leg.
+    #[test]
+    fn focus_loss_mid_drag_cancels_cleanly_while_the_position_survives() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(VIEWPORT));
+        assert!(state.begin_interaction(VIEWPORT));
+        state.process(&button_down_at(17.0, 24.0));
+        state.process(&motion_at(31.5, 40.0));
+        let snapshot = state.poll();
+        assert_eq!(
+            snapshot.pointer_position,
+            Some((31.5, 40.0)),
+            "motion carries the drag position"
+        );
+        assert_eq!(snapshot.pending_interaction, Some(VIEWPORT));
+
+        state.process(&motion_at(-40.0, 512.0));
+        state.process(&window(WindowEvent::FocusLost));
+        let snapshot = state.poll();
+        assert!(snapshot.cancelled, "focus loss mid-drag cancels the drag");
+        assert_eq!(snapshot.pending_interaction, None);
+        assert_eq!(snapshot.focus_owner, None);
+        assert_eq!(
+            snapshot.pointer_position,
+            Some((-40.0, 512.0)),
+            "the position survives the focus loss"
+        );
+
+        // After the cancel, a fresh owner can begin a fresh drag —
+        // the fresh-input rule the held-key discipline established.
+        state.set_focus_owner(Some(VIEWPORT));
+        assert!(state.begin_interaction(VIEWPORT));
+        let snapshot = state.poll();
+        assert_eq!(snapshot.pending_interaction, Some(VIEWPORT));
+        assert!(!snapshot.cancelled);
+    }
+
+    /// M2 cancellation + the Stage-2 minimize discipline: a
+    /// minimized window receives no input, so minimization cancels a
+    /// pending interaction exactly like focus loss (the existing
+    /// anti-stuck-key symmetry, extended to the editing state).
+    #[test]
+    fn minimization_cancels_a_pending_interaction_like_focus_loss() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(VIEWPORT));
+        assert!(state.begin_interaction(VIEWPORT));
+        state.process(&text_event("x"));
+        state.process(&window(WindowEvent::Minimized));
+        let snapshot = state.poll();
+        assert!(snapshot.minimized);
+        assert!(
+            snapshot.cancelled,
+            "minimization cancels the pending interaction"
+        );
+        assert_eq!(snapshot.text_input, "", "the batch's text is discarded");
+        assert_eq!(snapshot.focus_owner, None);
+        assert_eq!(snapshot.pending_interaction, None);
     }
 }
