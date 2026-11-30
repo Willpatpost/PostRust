@@ -985,3 +985,29 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   the 19:05Z-style seat verification (teeth ×2: CORE-09 canonical-order,
   CORE-11 typed refusal; measured 708/2/25; byte-frozen ripple batteries
   22/7+1i/33 green). Report: ~/postrust-logs/review-campaign/reports/na19-c1618af.md.
+
+- **19:35Z** — **PR #114 merged 20/20** (`74467b2`): na19 CORE-08..13 landed
+  (core 708/2/25, Darwin 645; aggregate 2008).
+- **19:40Z** — **na18 RETURNED + SEAT-VERIFIED (PERSIST-10..15,17; PERSIST-16
+  scoped out per the audit)**: lane `ee/na18-persist-p4`, 12 commits, tip
+  `af38de4` + the freshness merges through post-#112 and post-#114. Seat
+  verification: critical hunks read (pipeline's mem::take with intact-restore
+  on every error path; journal's drain-on-success; medium.rs's two disclosed
+  deviations — the read_object_unlocked trait default + from_written_domain,
+  both sound); the two adapted journal tests confirmed NOT weakenings
+  (expected-id/envelopes snapshotted before the consumed append, assertion
+  strength unchanged); teeth ×2 seat-executed (PERSIST-11 mapping → Io
+  masquerade RED; PERSIST-17 override re-locked → 4-locking-reads RED;
+  restored clean); gates fmt/clippy 0; MEASURED persist shard 913/0/14 at
+  the lane tip AND the post-#114 merged tip (prediction exact 906+7),
+  local-only 820/667/12/153 exact, E10 composition green + fingerprint
+  parity, the five touched heavy binaries 32/15/35/34/18 green, fingerprint
+  pins byte-identical (engine=6504123a47cab66f state=937bd3b6f56f07e0).
+  Companion: persist 906→913 / Darwin 903→910 / Windows 853→860, local-only
+  excluded 151→153 / 150→152, aggregate 2008→2015 + selftest mirrors in step
+  (incl. the stale 837 message typo corrected), selftest green. FLAGS filed
+  for the owner: PERSIST-14's remaining classification copy (live-handle
+  semantics, owner call if the second elimination is wanted); PERSIST-12's
+  disclosed third arm (totality-by-construction); PERSIST-17's mechanical
+  follow-up set (wrapper media + out-of-set cores + read_record twin).
+  Full report: ~/postrust-logs/review-campaign/reports/na18-a011b69.md.

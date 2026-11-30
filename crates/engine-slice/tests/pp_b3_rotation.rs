@@ -273,7 +273,7 @@ fn the_rotation_retires_the_subsumed_and_preserves_the_outstanding() {
     let legacy = dir.journal();
     let foreign_id = {
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let receipt = journal.append_transaction(&foreign_input()).unwrap();
+        let receipt = journal.append_transaction(&mut foreign_input()).unwrap();
         journal
             .append_cancellation(
                 receipt.id,
@@ -463,7 +463,7 @@ fn the_backup_captures_the_active_journal_after_a_rotation() {
     // observable).
     let _foreign_id = {
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let receipt = journal.append_transaction(&foreign_input()).unwrap();
+        let receipt = journal.append_transaction(&mut foreign_input()).unwrap();
         journal
             .append_cancellation(
                 receipt.id,
@@ -1856,9 +1856,9 @@ fn an_out_of_layout_region_identity_never_panics_the_rotation_classification() {
         // journal append are BOTH the encode surface — the typed
         // refusal may surface at either (the construction validates
         // first, the append re-validates on encode).
-        let attempt = out_of_layout_region_input(region).and_then(|input| {
+        let attempt = out_of_layout_region_input(region).and_then(|mut input| {
             let mut journal = T1Journal::open(&legacy).unwrap();
-            match journal.append_transaction(&input) {
+            match journal.append_transaction(&mut input) {
                 Ok(_) => Ok(()),
                 Err(JournalError::Format(save_error)) => Err(save_error),
                 Err(other) => panic!("the unexpected journal refusal: {other:?}"),
