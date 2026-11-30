@@ -426,7 +426,13 @@ jobs:
           # (nov29audit order 2, the na3 lane) the same +3 rides the
           # release leg — MEASURED 378/0/9 composed on the post-na1
           # tree (the workflow's own awk; platform-uniform).
-          expected=378
+          # (nov29audit P3 wave, 2026-11-30, the na6 lane) +1
+          # platform-uniform passed: the RENDER-06 sky disc_dir
+          # nonfinite witness rides the release leg too
+          # (engine-renderer lib 298 -> 299) — MEASURED 379/0/9 at
+          # the lane tree 2801225 (this step's awk, exit 0, zero
+          # failures; platform-uniform).
+          expected=379
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2098,11 +2104,21 @@ jobs:
           # zero failures); the Darwin leg moves 626 -> 633 the same
           # +7 (pure f32, no cfg gates); the shard sum control moves
           # 1955 -> 1962 in step.
-          expected=694
+          # (nov29audit P3 wave, 2026-11-30, the na6 lane) +5
+          # platform-uniform passed: the CORE-04 pending_look
+          # poisoning witness + the two CORE-07 bounds witnesses
+          # (engine-core lib 460 -> 463) + the two CORE-06
+          # palette-contract witnesses (engine-animation lib 41 ->
+          # 43) — MEASURED 699/2/25 at the lane tree 2801225 (this
+          # step's awk, exit 0, zero failures, seat-verified w/
+          # teeth x2); the Darwin leg moves 633 -> 638 the same +5
+          # (pure f32/bool tests, zero cfg gates); the shard sum
+          # control moves 1963 -> 1969 in step.
+          expected=699
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=633
+            expected=638
             expected_ignored=1
             expected_results=18
           fi
@@ -2267,7 +2283,13 @@ jobs:
           # the post-na1 tree (the workflow's own awk, zero
           # failures); the shard sum control moves 1952 -> 1955 in
           # step.
-          expected=378
+          # (nov29audit P3 wave, 2026-11-30, the na6 lane) +1
+          # platform-uniform passed: the RENDER-06 sky disc_dir
+          # nonfinite witness (engine-renderer lib 298 -> 299) —
+          # MEASURED 379/0/9 at the lane tree 2801225 (this step's
+          # awk, exit 0, zero failures); the shard sum control
+          # moves 1963 -> 1969 in step.
+          expected=379
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
