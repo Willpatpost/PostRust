@@ -149,7 +149,7 @@ impl GrowthWindow<'_> {
     /// frame slots' fences are exactly those submissions, a strict
     /// improvement over the base's device-wide idle: the staging
     /// pool's in-flight batches bind no descriptor sets).
-    pub(super) fn drain_all(&mut self, ctx: &VulkanContext) -> Result<(), RendererError> {
+    pub(crate) fn drain_all(&mut self, ctx: &VulkanContext) -> Result<(), RendererError> {
         let slots: Vec<usize> = (0..self.fences.len()).collect();
         self.drain(ctx, &slots)
     }

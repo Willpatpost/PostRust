@@ -2436,6 +2436,25 @@ impl StaticArchitecture {
     pub fn regenerated_vertices(&self) -> u64 {
         self.regenerated
     }
+
+    /// §3.1 (IDEA-BOARD): the architecture as the scene contract's
+    /// UNLIT-MATERIAL KIND — the three retained segments as ONE
+    /// per-vertex-colored [`RegionStatics`] range, in their authored
+    /// batch order (boxes ‖ cover ‖ markings), for the resident
+    /// upload-once route (`Renderer::attach_region_statics`). The
+    /// same vertices the legacy interleaved world batch carried —
+    /// never a re-derivation — so the resident route draws the
+    /// authored geometry (the triangle-set differential's bar). Pure
+    /// and deterministic: two calls produce byte-identical
+    /// descriptions.
+    pub fn region_statics(&self) -> engine_renderer::RegionStatics {
+        let mut vertices =
+            Vec::with_capacity(self.boxes.len() + self.cover.len() + self.markings.len());
+        vertices.extend_from_slice(&self.boxes);
+        vertices.extend_from_slice(&self.cover);
+        vertices.extend_from_slice(&self.markings);
+        engine_renderer::RegionStatics { vertices }
+    }
 }
 
 /// The interactive integrated encounter (`--encounter`): the
