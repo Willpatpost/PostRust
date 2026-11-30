@@ -501,9 +501,25 @@ impl VulkanContext {
             vk::DebugUtilsMessengerEXT::null()
         };
 
-        let Some((physical_device, graphics_family, portability_subset)) =
-            pick_physical_device(&instance, &surface_ext, surface)
-        else {
+        // RENDER-04 (nov29audit): selection is fail-closed — a failed
+        // enumeration/query returns the typed `DeviceSelection` error
+        // (destroying exactly what exists so far, the finding-G ladder
+        // discipline), while `Ok(None)` keeps the original
+        // no-qualifying-device refusal below verbatim.
+        let picked = match pick_physical_device(&instance, &surface_ext, surface) {
+            Ok(picked) => picked,
+            Err(error) => {
+                unsafe {
+                    if messenger != vk::DebugUtilsMessengerEXT::null() {
+                        debug_utils.destroy_debug_utils_messenger(messenger, None);
+                    }
+                    surface_ext.destroy_surface(surface, None);
+                    instance.destroy_instance(None);
+                }
+                return Err(error);
+            }
+        };
+        let Some((physical_device, graphics_family, portability_subset)) = picked else {
             unsafe {
                 if messenger != vk::DebugUtilsMessengerEXT::null() {
                     debug_utils.destroy_debug_utils_messenger(messenger, None);
@@ -1738,12 +1754,24 @@ fn select_device_extensions(portability_subset: bool) -> Vec<&'static CStr> {
 /// portability-subset capability alongside the queue family (Mac 2,
 /// change B) — an extension of the existing tuple, not a divergent
 /// selection path.
+///
+/// RENDER-04 (nov29audit): every enumeration/query the ladder issues
+/// is fail-closed — the first non-success Vulkan result aborts
+/// selection as [`RendererError::DeviceSelection`] (the failed step
+/// named verbatim + the result), never swallowed into a skipped
+/// device or the caller's generic no-device refusal; `Ok(None)`
+/// stays the true no-qualifying-device case. The pre-fix ladder
+/// swallowed all four (`.ok()?`, `.unwrap_or(false)`,
+/// `.unwrap_or_default()` twice), so a driver-level failure was
+/// indistinguishable from a headless machine and an ICD crashing one
+/// query silently dropped an otherwise-fine GPU.
 fn pick_physical_device(
     instance: &Instance,
     surface_ext: &khr::surface::Instance,
     surface: vk::SurfaceKHR,
-) -> Option<(vk::PhysicalDevice, u32, bool)> {
-    let devices = unsafe { instance.enumerate_physical_devices() }.ok()?;
+) -> Result<Option<(vk::PhysicalDevice, u32, bool)>, RendererError> {
+    let devices = unsafe { instance.enumerate_physical_devices() }
+        .map_err(|error| device_query_failed("enumerate_physical_devices", error))?;
     let mut best: Option<(u64, vk::PhysicalDevice, u32, bool)> = None;
     for device in devices {
         let properties = unsafe { instance.get_physical_device_properties(device) };
@@ -1755,14 +1783,18 @@ fn pick_physical_device(
         let families = unsafe { instance.get_physical_device_queue_family_properties(device) };
         let mut chosen_family = None;
         for (index, family) in families.iter().enumerate() {
-            if family.queue_flags.contains(vk::QueueFlags::GRAPHICS)
-                && unsafe {
-                    surface_ext.get_physical_device_surface_support(device, index as u32, surface)
+            if family.queue_flags.contains(vk::QueueFlags::GRAPHICS) {
+                let presents = unsafe {
+                    surface_ext
+                        .get_physical_device_surface_support(device, index as u32, surface)
                 }
-                .unwrap_or(false)
-            {
-                chosen_family = Some(index as u32);
-                break;
+                .map_err(|error| {
+                    device_query_failed("get_physical_device_surface_support", error)
+                })?;
+                if presents {
+                    chosen_family = Some(index as u32);
+                    break;
+                }
             }
         }
         let Some(family) = chosen_family else {
@@ -1770,7 +1802,9 @@ fn pick_physical_device(
         };
         let advertised: Vec<String> =
             unsafe { instance.enumerate_device_extension_properties(device) }
-                .unwrap_or_default()
+                .map_err(|error| {
+                    device_query_failed("enumerate_device_extension_properties", error)
+                })?
                 .iter()
                 .map(|property| {
                     unsafe { CStr::from_ptr(property.extension_name.as_ptr()) }
@@ -1785,7 +1819,7 @@ fn pick_physical_device(
             continue;
         }
         let formats = unsafe { surface_ext.get_physical_device_surface_formats(device, surface) }
-            .unwrap_or_default();
+            .map_err(|error| device_query_failed("get_physical_device_surface_formats", error))?;
         if formats.is_empty() {
             continue;
         }
@@ -1793,7 +1827,16 @@ fn pick_physical_device(
             best = Some((score, device, family, capabilities.portability_subset));
         }
     }
-    best.map(|(_, device, family, portability_subset)| (device, family, portability_subset))
+    Ok(
+        best.map(|(_, device, family, portability_subset)| (device, family, portability_subset)),
+    )
+}
+
+/// RENDER-04: the fail-closed mapping for a failed selection query —
+/// the step (the verbatim Vulkan call the ladder issued) rides the
+/// typed [`RendererError::DeviceSelection`] arm alongside the result.
+fn device_query_failed(step: &'static str, error: vk::Result) -> RendererError {
+    RendererError::DeviceSelection { step, error }
 }
 
 /// Picks the surface format (BGRA8_UNORM + sRGB non-linear preferred — the

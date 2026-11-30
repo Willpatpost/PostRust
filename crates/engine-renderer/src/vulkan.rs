@@ -226,6 +226,26 @@ pub enum RendererError {
     /// be made to support none of the three, so the matrix battery in
     /// `config` is the witness surface for this edge).
     NoDepthFormat,
+    /// RENDER-04 (nov29audit): a physical-device enumeration or
+    /// surface query returned a Vulkan error during candidate
+    /// selection — typed SEPARATELY from [`Self::NoDevice`] (which
+    /// stays the true no-qualifying-device case) so a driver-level
+    /// failure never masquerades as a headless machine. `step` names
+    /// the failed Vulkan query verbatim (one of the four the
+    /// selection ladder issues: `enumerate_physical_devices`,
+    /// `get_physical_device_surface_support`,
+    /// `enumerate_device_extension_properties`,
+    /// `get_physical_device_surface_formats`); `error` carries the
+    /// Vulkan result it returned. Fail-closed: the FIRST non-success
+    /// query aborts selection — an ICD crashing one query is
+    /// environment evidence to report, not a silently-dropped
+    /// otherwise-fine GPU (the audit's exact scenario).
+    DeviceSelection {
+        /// The Vulkan query that failed (verbatim call name).
+        step: &'static str,
+        /// The Vulkan result the query returned.
+        error: vk::Result,
+    },
     /// A Vulkan call failed at runtime.
     Vulkan(String),
     /// SDL could not provide the window's Vulkan surface.
@@ -677,6 +697,11 @@ impl std::fmt::Display for RendererError {
                 f,
                 "no supported depth format: the device's optimal tiling supports none of the \
                  probed formats (D32_SFLOAT / D24_UNORM_S8_UINT / D16_UNORM)"
+            ),
+            RendererError::DeviceSelection { step, error } => write!(
+                f,
+                "physical-device selection failed at {step}: {error:?} (a Vulkan query error, \
+                 not the no-qualifying-device case)"
             ),
             RendererError::Vulkan(message) => write!(f, "Vulkan error: {message}"),
             RendererError::Surface(message) => {
