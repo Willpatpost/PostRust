@@ -40,6 +40,11 @@ pub struct PreferencesStore {
 }
 
 impl PreferencesStore {
+    #[cfg(test)]
+    pub(super) fn in_directory(directory: PathBuf) -> Self {
+        Self { directory }
+    }
+
     /// Uses the platform's per-user application settings directory.
     pub fn local() -> io::Result<Self> {
         Ok(Self {

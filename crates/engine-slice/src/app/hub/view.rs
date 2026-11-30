@@ -1,9 +1,11 @@
 //! Hub layout and its matching pointer hit areas.
 
+use std::path::Path;
+
 use engine_renderer::overlay::{AtlasText, OverlayVertex, push_rect_px};
 use engine_shell::Keycode;
 
-use super::{Action, Hub, PathField, ProjectChoice, Screen};
+use super::{Action, Hub, PathField, ProjectChoice, RECENT_PAGE_SIZE, Screen};
 
 pub(super) const MENU_SIZE: (u32, u32) = (780, 460);
 const PAPER: [f32; 4] = [0.94, 0.96, 0.99, 1.0];
@@ -31,14 +33,35 @@ const HOME_BUTTONS: &[Button] = &[
         key: Keycode::N,
         label: "New Project",
         shortcut: "N",
-        rect: [38.0, 168.0, 704.0, 54.0],
+        rect: [38.0, 168.0, 344.0, 54.0],
     },
     Button {
         action: Action::Choose(ProjectChoice::Open),
         key: Keycode::O,
         label: "Open Project",
         shortcut: "O",
-        rect: [38.0, 234.0, 704.0, 54.0],
+        rect: [398.0, 168.0, 344.0, 54.0],
+    },
+    Button {
+        action: Action::ShowRecent,
+        key: Keycode::R,
+        label: "Recent Projects",
+        shortcut: "R",
+        rect: [38.0, 238.0, 266.0, 46.0],
+    },
+    Button {
+        action: Action::ShowSettings,
+        key: Keycode::S,
+        label: "Settings",
+        shortcut: "S",
+        rect: [320.0, 238.0, 203.0, 46.0],
+    },
+    Button {
+        action: Action::ShowGuides,
+        key: Keycode::G,
+        label: "Guides",
+        shortcut: "G",
+        rect: [539.0, 238.0, 203.0, 46.0],
     },
     Button {
         action: Action::Quit,
@@ -75,6 +98,81 @@ const OPEN_BUTTONS: &[Button] = &[
     },
     BACK,
 ];
+const SETTINGS_BUTTONS: &[Button] = &[
+    Button {
+        action: Action::Confirm,
+        key: Keycode::Return,
+        label: "Save",
+        shortcut: "Enter",
+        rect: [38.0, 282.0, 182.0, 44.0],
+    },
+    Button {
+        action: Action::ResetProjectDirectory,
+        key: Keycode::F2,
+        label: "Reset",
+        shortcut: "F2",
+        rect: [234.0, 282.0, 140.0, 44.0],
+    },
+    Button {
+        rect: [388.0, 282.0, 140.0, 44.0],
+        ..BACK
+    },
+];
+const GUIDE_BUTTONS: &[Button] = &[Button {
+    rect: [38.0, 323.0, 140.0, 44.0],
+    ..BACK
+}];
+const RECENT_BUTTONS: &[Button] = &[
+    Button {
+        rect: [38.0, 334.0, 140.0, 38.0],
+        ..BACK
+    },
+    Button {
+        action: Action::PreviousRecentPage,
+        key: Keycode::PageUp,
+        label: "Previous",
+        shortcut: "PgUp",
+        rect: [381.0, 334.0, 180.0, 38.0],
+    },
+    Button {
+        action: Action::NextRecentPage,
+        key: Keycode::PageDown,
+        label: "Next",
+        shortcut: "PgDn",
+        rect: [577.0, 334.0, 165.0, 38.0],
+    },
+];
+static RECENT_ROWS: [[Button; 2]; RECENT_PAGE_SIZE] = [
+    recent_row(0, 133.0, (Keycode::_1, "1"), (Keycode::F1, "F1")),
+    recent_row(1, 182.0, (Keycode::_2, "2"), (Keycode::F2, "F2")),
+    recent_row(2, 231.0, (Keycode::_3, "3"), (Keycode::F3, "F3")),
+    recent_row(3, 280.0, (Keycode::_4, "4"), (Keycode::F4, "F4")),
+];
+
+const fn recent_row(
+    slot: usize,
+    top: f32,
+    (open, open_shortcut): (Keycode, &'static str),
+    (remove, remove_shortcut): (Keycode, &'static str),
+) -> [Button; 2] {
+    [
+        Button {
+            action: Action::OpenRecent(slot),
+            key: open,
+            label: "Open",
+            shortcut: open_shortcut,
+            rect: [38.0, top, 552.0, 41.0],
+        },
+        Button {
+            action: Action::RemoveRecent(slot),
+            key: remove,
+            label: "Remove",
+            shortcut: remove_shortcut,
+            rect: [604.0, top, 138.0, 41.0],
+        },
+    ]
+}
+
 const PROJECT_BUTTONS: &[Button] = &[
     Button {
         action: Action::Close,
@@ -93,7 +191,7 @@ const PROJECT_BUTTONS: &[Button] = &[
 ];
 
 impl Screen {
-    pub(super) fn buttons(&self) -> &'static [Button] {
+    fn buttons(&self) -> &'static [Button] {
         match self {
             Self::Home => HOME_BUTTONS,
             Self::Path {
@@ -101,8 +199,27 @@ impl Screen {
                 ..
             } => NEW_BUTTONS,
             Self::Path { .. } => OPEN_BUTTONS,
+            Self::Recent { .. } => RECENT_BUTTONS,
+            Self::Settings(_) => SETTINGS_BUTTONS,
+            Self::Guides => GUIDE_BUTTONS,
             Self::Project(_) => PROJECT_BUTTONS,
         }
+    }
+}
+
+impl Hub {
+    pub(super) fn buttons(&self) -> impl Iterator<Item = &'static Button> {
+        self.screen
+            .buttons()
+            .iter()
+            .chain(RECENT_ROWS[..self.visible_recents().len()].iter().flatten())
+            .filter(|button| match (button.action, &self.screen) {
+                (Action::PreviousRecentPage, Screen::Recent { page }) => *page > 0,
+                (Action::NextRecentPage, Screen::Recent { page }) => {
+                    *page < self.recent_last_page()
+                }
+                _ => true,
+            })
     }
 }
 
@@ -136,7 +253,7 @@ impl Layout {
 
     pub(super) fn button_at(
         &self,
-        screen: &Screen,
+        hub: &Hub,
         logical: (u32, u32),
         [x, y]: [f32; 2],
     ) -> Option<Action> {
@@ -145,7 +262,7 @@ impl Layout {
         }
         let x = (x * self.extent.0 as f32 / logical.0 as f32 - self.origin[0]) / self.scale;
         let y = (y * self.extent.1 as f32 / logical.1 as f32 - self.origin[1]) / self.scale;
-        screen.buttons().iter().find_map(|button| {
+        hub.buttons().find_map(|button| {
             let [left, top, width, height] = button.rect;
             (x >= left && x < left + width && y >= top && y < top + height).then_some(button.action)
         })
@@ -182,19 +299,28 @@ impl HubView {
                 );
             }
             Screen::Path { choice, field } => {
-                let (title, prompt) = if *choice == ProjectChoice::New {
-                    (
+                let directory = hub.preferences.project_directory();
+                let (title, prompt) = match choice {
+                    ProjectChoice::New if directory.is_some() => {
+                        ("New Project", "Enter a folder name or an absolute path.")
+                    }
+                    ProjectChoice::New => (
                         "New Project",
                         "Enter a new folder inside an existing parent folder.",
-                    )
-                } else {
-                    (
+                    ),
+                    ProjectChoice::Open => (
                         "Open Project",
                         "Enter the folder containing the PostRust project.",
-                    )
+                    ),
                 };
                 self.text(layout, [38.0, 79.0], 3.0, title, PAPER);
                 self.text(layout, [38.0, 127.0], 1.25, prompt, MUTED);
+                if *choice == ProjectChoice::New
+                    && let Some(directory) = directory
+                {
+                    let label = format!("Starting folder  {}", path_label(directory, 60));
+                    self.text(layout, [38.0, 151.0], 1.0, &label, MUTED);
+                }
                 self.text(layout, [38.0, 170.0], 1.0, "Project folder", PAPER);
                 self.path_field(layout, field);
                 self.text(
@@ -204,6 +330,67 @@ impl HubView {
                     "Type a path or paste with Ctrl+V / Cmd+V.",
                     MUTED,
                 );
+            }
+            Screen::Recent { page } => {
+                self.text(layout, [38.0, 79.0], 3.0, "Recent Projects", PAPER);
+                if hub.recent_last_page() > 0 {
+                    let position = format!("Page {} of {}", page + 1, hub.recent_last_page() + 1);
+                    self.text(layout, [643.0, 99.0], 1.0, &position, MUTED);
+                }
+                if hub.visible_recents().is_empty() {
+                    self.text(layout, [38.0, 144.0], 1.25, "No recent projects.", MUTED);
+                }
+            }
+            Screen::Settings(field) => {
+                self.text(layout, [38.0, 79.0], 3.0, "Settings", PAPER);
+                self.text(
+                    layout,
+                    [38.0, 127.0],
+                    1.25,
+                    "A relative New Project path starts in this folder.",
+                    MUTED,
+                );
+                let directory = hub
+                    .preferences
+                    .project_directory()
+                    .map_or_else(|| "Working folder".to_owned(), |path| path_label(path, 64));
+                self.text(
+                    layout,
+                    [38.0, 170.0],
+                    1.0,
+                    &format!("Current  {directory}"),
+                    PAPER,
+                );
+                self.path_field(layout, field);
+                self.text(
+                    layout,
+                    [38.0, 249.0],
+                    1.0,
+                    "Type or paste an existing folder.",
+                    MUTED,
+                );
+            }
+            Screen::Guides => {
+                self.text(layout, [38.0, 79.0], 3.0, "Guides", PAPER);
+                let guides = [
+                    (
+                        "Create a project",
+                        "Choose New Project and name a new folder.",
+                    ),
+                    (
+                        "Reopen a project",
+                        "Use its original folder or select it from Recent Projects.",
+                    ),
+                    (
+                        "Finish a session",
+                        "Close Project returns to the hub. Quit closes your project.",
+                    ),
+                ];
+                for (index, (heading, instruction)) in guides.iter().enumerate() {
+                    let top = 135.0 + index as f32 * 54.0;
+                    self.text(layout, [38.0, top], 1.5, heading, PAPER);
+                    self.text(layout, [38.0, top + 24.0], 1.0, instruction, MUTED);
+                }
             }
             Screen::Project(project) => {
                 self.text(layout, [38.0, 79.0], 2.5, "Project open", PAPER);
@@ -221,10 +408,20 @@ impl HubView {
                 self.text(layout, [38.0, 209.0], 1.25, &clipped(&summary, 61), ACCENT);
             }
         }
-        for button in hub.screen.buttons() {
+        for button in hub.buttons() {
             self.button(layout, button, hub.pressed == Some(button.action));
         }
-        if let Some(error) = &hub.error {
+        for (slot, path) in hub.visible_recents().iter().enumerate() {
+            let top = RECENT_ROWS[slot][0].rect[1];
+            self.text(
+                layout,
+                [120.0, top + 17.0],
+                1.0,
+                &path_label(path, 48),
+                MUTED,
+            );
+        }
+        if let Some(error) = hub.error.as_ref().or(hub.preferences_error.as_ref()) {
             const LINE_LENGTH: usize = 77;
             let error = display_text(error);
             let error = clipped(&error, LINE_LENGTH * 4);
@@ -315,6 +512,17 @@ fn display_text(text: &str) -> String {
         }
     }
     display
+}
+
+fn path_label(path: &Path, limit: usize) -> String {
+    // This is presentation only. Opening and removing recents uses the
+    // original PathBuf, including native units the atlas cannot show.
+    let display = display_text(&path.to_string_lossy());
+    if display.len() <= limit {
+        display
+    } else {
+        format!("...{}", &display[display.len() - (limit - 3)..])
+    }
 }
 
 fn clipped(ascii: &str, limit: usize) -> std::borrow::Cow<'_, str> {
