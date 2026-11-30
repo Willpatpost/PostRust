@@ -1,11 +1,22 @@
 # DECISION-E9 — Interpolated presentation between authoritative ticks
 
 Status: **IMPLEMENTED** (lane-review-s7, E9 — "Render motion smoothly
-between authoritative ticks", CPU half) — **OWNER-RATIFICATION
-REQUESTED** (this note records the latency choice the audit leaves
-genuinely open; it did not block the lane, and the choice is a
+between authoritative ticks", CPU half) — **OWNER-RATIFIED
+2026-11-30**: D-1 (Option B first-person — the freshest orientation
+plus unconsumed pending look, zero presentation-added latency; Option
+A interpolation for the third-person follow), D-2 (the
+authoritative-ray reticle), and the ASTRA-AMENDED exact-boundary
+semantics (the plain fractional remainder INCLUDING zero — continuous
+windows, no sub-tick backward jump — with the scripted
+present-and-hold rule carrying the headless zero-lag reads the old
+boundary special case once served) all accepted on the owner's
+rig-session review, the amendment explicitly in ratification scope.
+The owner-rig display bars (input-to-photon latency, mouse-look and
+movement separately; 144/240 Hz perceptual chase-camera smoothness)
+remain open device legs — the ratification closes the design choice,
+not the device evidence. The overrule clause stays available: a
 localized revert with the witness corpus and the pinned batteries as
-the safety net).
+the safety net.
 
 The project-review audit (E9) prescribes: "Keep previous and current
 render transforms and expose the fractional remainder of the
