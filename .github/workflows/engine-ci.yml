@@ -459,7 +459,12 @@ jobs:
           # post-#110 freshness merge 8b1c791 (this step's awk,
           # exit 0, zero failures, seat-verified w/ teeth x2);
           # platform-uniform.
-          expected=387
+          # (nov29audit P4 wave, 2026-11-30, the na20 lane) +7
+          # platform-uniform passed on the release leg too (the
+          # same seven witnesses: lib 307 -> 314) — MEASURED
+          # 394/9 at the lane tip 9e025d3 (this step's awk, exit 0,
+          # seat-verified); platform-uniform.
+          expected=394
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2387,7 +2392,19 @@ jobs:
           # merge 8b1c791 (this step's awk, exit 0, zero failures,
           # seat-verified w/ teeth x2); platform-uniform; the shard
           # sum control moves 1993 -> 1998 in step.
-          expected=387
+          # (nov29audit P4 wave, 2026-11-30, the na20 lane) +7
+          # platform-uniform passed: the RENDER-10 bound-census +
+          # poison-recovery witnesses, the RENDER-11 advertisement
+          # predicate pin, the RENDER-13 present-latch witness, the
+          # two RENDER-15 per-carve adoption model tests, the RENDER-19
+          # shared-placement differential (engine-renderer lib 307 ->
+          # 314) — MEASURED 394/0/9 at the lane tip 9e025d3 (this
+          # step's awk, exit 0, zero failures, seat-verified w/ teeth
+          # x2: the RENDER-13 latch + RENDER-10 census neutralized ->
+          # RED, restored clean); platform-uniform (all seven pure
+          # CPU, no cfg gates); the shard sum control moves 1998 ->
+          # 2005 in step.
+          expected=394
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
