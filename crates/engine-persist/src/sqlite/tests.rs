@@ -99,8 +99,8 @@ fn a_concurrent_anchor_probe_does_not_defeat_the_founding_open() {
     held_rx.recv().expect("the probe holds the write lock");
     // The founding open under the production configuration: the
     // transition collides with the probe's lock and must outlast it.
-    let mut medium = SqliteMedium::open(&path)
-        .expect("the founding open tolerates the concurrent probe");
+    let mut medium =
+        SqliteMedium::open(&path).expect("the founding open tolerates the concurrent probe");
     // A successful open proves the probe released (the transition
     // needs the exclusive lock); the join reaps the thread.
     probe.join().expect("the probe thread finishes");
