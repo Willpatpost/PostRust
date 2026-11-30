@@ -585,4 +585,42 @@ worker-transport/total jobs=0 wait_total_us=0 wait_mean_us=0 service_total_us=0 
         assert_eq!(stats.class(WorkerOpClass::Head).jobs, 1);
         assert_eq!(cell.snapshot().class(WorkerOpClass::Head).jobs, 1);
     }
+
+    /// (nov29audit PERSIST-09) A reader that panics while holding
+    /// the stats lock poisons the mutex — and the observability
+    /// class must not AMPLIFY that failure: the worker's `record()`
+    /// and every observer's `snapshot()` keep succeeding and the
+    /// counters stay readable. The guarded state is plain integers
+    /// and a bounded ring — no invariant a halfway panic could have
+    /// broken — so the recovery takes the guarded state as-is
+    /// (`PoisonError::into_inner`): a diagnostics reader's failure
+    /// never disables the worker's diagnostics. At the audit's base
+    /// this battery was RED — the `.expect` on the lock propagated
+    /// the poison into every subsequent `record()` and `snapshot()`.
+    #[test]
+    fn a_poisoned_reader_never_amplifies_into_a_record_or_snapshot_panic() {
+        let cell = WorkerStatsCell::new();
+        let base = Instant::now();
+        // The healthy path first: one recorded job, readable.
+        cell.record(WorkerOpClass::Append, base, base);
+        assert_eq!(cell.snapshot().class(WorkerOpClass::Append).jobs, 1);
+        // A reader panics INSIDE the lock — the mutex poisons.
+        let reader = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = cell.state.lock().expect("the reader's own lock");
+            panic!("a reader failure inside the stats lock");
+        }));
+        assert!(reader.is_err(), "the reader closure must have panicked");
+        // record() after the poison: succeeds, the job is counted.
+        cell.record(WorkerOpClass::Read, base, base);
+        // snapshot() after the poison: both classes' counters
+        // readable, the ring intact, the diagnostic printable.
+        let stats = cell.snapshot();
+        assert_eq!(stats.class(WorkerOpClass::Append).jobs, 1);
+        assert_eq!(stats.class(WorkerOpClass::Read).jobs, 1);
+        assert_eq!(stats.totals().jobs, 2);
+        assert_eq!(stats.recent.len(), 2);
+        let printed = format!("{stats}");
+        assert!(printed.contains("worker-transport/read jobs=1"));
+        assert!(printed.contains("worker-transport/total jobs=2"));
+    }
 }
