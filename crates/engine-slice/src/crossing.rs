@@ -4494,6 +4494,29 @@ pub(crate) fn is_session_object(bytes: &[u8]) -> bool {
 /// the chain). The composition gate proves them equal to the carried
 /// aggregates: a below-boundary identity the chain does NOT confirm
 /// is an over-claiming summary — fail closed.
+/// The anchor's per-identity awarded coverage (SLICE-02, nov29audit):
+/// the occurrences `1..=amount` as ONE aggregate durable-lane span
+/// `(0, amount]` — set-union identical to the per-occurrence
+/// `award_durable` loop it replaced (each occurrence `k` inserts
+/// `(k−1, k]`; the touching inserts compose to the same single span,
+/// so the coverage, the counters, and every downstream anchor byte
+/// are unchanged — the differential oracle in
+/// `nov29audit_anchor_tests` pins the identity, including the
+/// amount-0 empty award this guard preserves: an empty span is not
+/// a coverage member, the same refusal `award_durable`'s own
+/// `k == 0` guard makes). One coverage insert instead of `amount`
+/// inserts — each of which allocated and re-sorted the span list —
+/// removes the soak-scale recovery cost the finding measured
+/// (thousands-to-tens-of-thousands of per-occurrence inserts per
+/// identity).
+fn awarded_through(amount: u64) -> AwardState {
+    let mut award = AwardState::new();
+    if amount > 0 {
+        award.apply_durable_span(OccurrenceSpan { lo: 0, hi: amount });
+    }
+    award
+}
+
 fn build_anchor(
     spine: &Spine<NpcWorld>,
     director: &RegionDirector,
@@ -4510,11 +4533,7 @@ fn build_anchor(
             captured: amount,
             credits: 0,
         };
-        let mut award = AwardState::new();
-        for occurrence in 1..=amount {
-            award.award_durable(occurrence);
-        }
-        anchor = anchor.with_identity(id, counters, award);
+        anchor = anchor.with_identity(id, counters, awarded_through(amount));
     }
     for (id, amount) in director.ledger().applied_entries() {
         let counters = CounterValues {
@@ -4523,11 +4542,7 @@ fn build_anchor(
             captured: 0,
             credits: amount,
         };
-        let mut award = AwardState::new();
-        for occurrence in 1..=amount {
-            award.award_durable(occurrence);
-        }
-        anchor = anchor.with_identity(id, counters, award);
+        anchor = anchor.with_identity(id, counters, awarded_through(amount));
     }
     // The summarized coverage and its composition gate (PP-B2).
     let carried_totals: Vec<u64> = director
@@ -4550,11 +4565,7 @@ fn build_anchor(
                     captured: 0,
                     credits: amount,
                 };
-                let mut award = AwardState::new();
-                for occurrence in 1..=amount {
-                    award.award_durable(occurrence);
-                }
-                anchor = anchor.with_identity(*id, counters, award);
+                anchor = anchor.with_identity(*id, counters, awarded_through(amount));
                 synthesized_totals[id.npc as usize] =
                     synthesized_totals[id.npc as usize].saturating_add(amount);
             }
