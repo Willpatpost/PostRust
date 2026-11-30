@@ -63,6 +63,18 @@ pub(crate) struct VulkanContext {
     /// fresh empty one that dies with its state.
     pub pipeline_cache: vk::PipelineCache,
     pub(crate) corner: Option<corner::CornerResources>,
+    /// §3.1 (IDEA-BOARD): the RESIDENT unlit static range — the
+    /// device-local vertex buffer an `attach_region_statics` call
+    /// uploaded ONCE, drawn through the region pipeline every
+    /// layers-path frame. Context-held for the SAME reason the
+    /// corner resources and the retained skinned state are: the
+    /// buffer must SURVIVE swapchain recreations and pipeline
+    /// replacements (each new `PipelineState` rebinds it by handle —
+    /// the bytes never re-upload), released only at a replacement
+    /// attach (after the in-flight frames drained) or this context's
+    /// teardown. `None` until the first attach (the layers-only
+    /// renderers that never attach statics pay nothing).
+    pub(crate) region_statics: Option<RegionStaticsResources>,
     /// R10 (the F-3 wiring): the LIVE scene's generation — the
     /// frame flow's per-slot scene stamps read it (which generation
     /// each submitted frame drew), so a replacement can wait exactly
@@ -268,6 +280,35 @@ pub(crate) enum QuarantineReconciliation {
     /// The reconciliation observed a device loss — the lifecycle
     /// latch takes it (outcome (c)).
     Failed(RendererError),
+}
+
+/// §3.1 (IDEA-BOARD): the RESIDENT unlit static range's device
+/// resources — the upload-once, device-local vertex buffer
+/// [`VulkanContext::attach_region_statics`] installs. Plain owned
+/// handles in the corner resources' own shape: `release` returns
+/// them to the device, and the buffer binds by handle in the region
+/// pass (no per-frame write ever touches it — the measured prize).
+pub(crate) struct RegionStaticsResources {
+    pub(crate) buffer: vk::Buffer,
+    memory: vk::DeviceMemory,
+    /// The admitted range's vertex count — the resident draw's
+    /// `vertexCount` (validated triangle-aligned at admission).
+    pub(crate) vertex_count: u32,
+}
+
+impl RegionStaticsResources {
+    /// Releases the pair (the replacement arm and the context's
+    /// teardown — both AFTER the readers drained or the owning
+    /// Renderer's states died).
+    fn release(self, ctx: &VulkanContext) {
+        // SAFETY: the handles are owned (created at the attach,
+        // never aliased); no submission reads them past the drain
+        // that preceded every release site.
+        unsafe {
+            ctx.device.destroy_buffer(self.buffer, None);
+            ctx.device.free_memory(self.memory, None);
+        }
+    }
 }
 
 impl VulkanContext {
@@ -593,6 +634,7 @@ impl VulkanContext {
             supported_present_modes,
             pipeline_cache,
             corner: None,
+            region_statics: None,
             live_scene_generation: None,
             skinned_retained: None,
             texture: Default::default(),
@@ -675,6 +717,88 @@ impl VulkanContext {
         let (resources, ticket) = corner::CornerResources::new(self, program)?;
         self.corner = Some(resources);
         Ok(ticket)
+    }
+
+    /// §3.1 (IDEA-BOARD): installs the ADMITTED unlit static range —
+    /// the device half of [`crate::Renderer::attach_region_statics`].
+    /// The bytes upload ONCE here (a device-local vertex buffer
+    /// through the pooled staging batch when the pool serves this
+    /// device, the retained per-object helper otherwise — the corner
+    /// mesh's own two forms, byte-identical destination semantics),
+    /// the flush WAITS INLINE (the range is complete when the attach
+    /// returns — no readiness tracking, no quarantine), and the
+    /// install is ATOMIC against the old range: the new pair is
+    /// created and uploaded FIRST, and only a successful upload
+    /// releases the old pair — a failure leaves the live range
+    /// exactly as it was (the refusal-builds-nothing discipline; the
+    /// caller drains the in-flight frames BEFORE this call so the
+    /// release is safe). The buffer is context-held (retained through
+    /// swapchain/pipeline replacement — see the field's doc).
+    pub(crate) fn attach_region_statics(
+        &mut self,
+        admitted: &crate::scene_description::AdmittedRegionStatics,
+    ) -> Result<(), RendererError> {
+        let bytes = bytemuck::cast_slice(admitted.vertices());
+        let (buffer, memory) = match self.begin_staging_batch()? {
+            Some(mut batch) => {
+                let pair = super::resources::create_device_local_buffer_staged(
+                    &mut batch,
+                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    bytes,
+                )?;
+                // T16/T03's typed dispositions, the corner chunk arm's
+                // own ownership rules: `Completed` proves the copy
+                // (the inline wait returned); `NotSubmitted` means
+                // nothing pending references the pair — THIS helper
+                // releases it (its caller has no staging cleanup of
+                // its own) and propagates; `SubmittedUnwaited` leaves
+                // the pair in flight under its ticket (the pool's
+                // quarantine owns its release — never destroyed
+                // here); `Deferred` is structurally impossible under
+                // `InlineWait` (the flush's own contract) and the
+                // defended arm refuses fail-visibly rather than
+                // treating an unwaited copy as complete. Every error
+                // arm leaves the LIVE range below untouched.
+                match batch.flush(super::staging::FlushMode::InlineWait) {
+                    super::staging::FlushDisposition::Completed => {}
+                    super::staging::FlushDisposition::NotSubmitted(error) => {
+                        // SAFETY: nothing pending references the pair
+                        // (the disposition's contract).
+                        unsafe {
+                            self.device.destroy_buffer(pair.0, None);
+                            self.device.free_memory(pair.1, None);
+                        }
+                        return Err(error);
+                    }
+                    super::staging::FlushDisposition::SubmittedUnwaited { error, .. } => {
+                        return Err(error);
+                    }
+                    super::staging::FlushDisposition::Deferred { .. } => {
+                        return Err(RendererError::Vulkan(
+                            "the region statics' inline upload flush reported a deferred \
+                             ticket (structurally impossible under InlineWait — the copy \
+                             may still be in flight; retry the attach)"
+                                .into(),
+                        ));
+                    }
+                }
+                pair
+            }
+            None => super::resources::create_device_local_buffer_with_data(
+                self,
+                vk::BufferUsageFlags::VERTEX_BUFFER,
+                bytes,
+            )?,
+        };
+        if let Some(old) = self.region_statics.take() {
+            old.release(self);
+        }
+        self.region_statics = Some(RegionStaticsResources {
+            buffer,
+            memory,
+            vertex_count: admitted.vertex_count(),
+        });
+        Ok(())
     }
 
     /// R10 / G4's F-3: the live-scene SWAP's first half — the old
@@ -1340,6 +1464,13 @@ impl VulkanContext {
         }
         if let Some(corner) = self.corner.take() {
             corner.destroy(self);
+        }
+        // §3.1: the resident unlit static range releases beside the
+        // corner (the same device-lifetime ownership — every
+        // PipelineState whose region pass drew it was already
+        // destroyed by the owning Renderer).
+        if let Some(statics) = self.region_statics.take() {
+            statics.release(self);
         }
         std::mem::take(&mut self.descriptors).destroy(self);
         std::mem::take(&mut self.samplers).destroy(self);
