@@ -502,3 +502,22 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   456→460, engine-animation lib 38→41; platform-uniform, macOS inference
   626→633). **Pin companion (this commit)**: core 687→694 + the macOS leg +
   the selftest aggregate in step — all selftest cases green.
+
+- **09:46–09:55Z (orchestrator-review-16) — this PR: nov29audit DOCS-04, the selftest's
+  tree-side enumeration (P2, order 4, seat-executed — workflow + selftest are seat
+  ownership).** The audit's finding: bc11 made the Linux/Windows heavy commands run
+  ONLY their listed `--test` targets, so a NEW `tests/<name>.rs` binary that no group
+  lists would run on the macOS whole-battery leg ALONE — silently, with every
+  Linux/Windows pin green (the partition control was one-way:
+  adding-without-updating failed, omitting passed; the inventory-guard comment
+  asserted the opposite). The fix: the selftest's tree-side enumeration
+  (`ls crates/engine-slice/tests/*.rs`, cargo-free — the glob names exactly the 79
+  integration binaries) diffed against the three groups' union BOTH ways — every
+  tree target listed in exactly one group (79 = 79, the census), every listed
+  target present in the tree; negative controls BOTH ways (a doctored workflow
+  dropping `playable_world` from g3 leaves its tree target unlisted — the omission
+  the old control could not see; a phantom `--test phantom_never_landed` names a
+  file the tree does not carry). The workflow's inventory-guard comment corrected
+  to the current truth (the five tests-shard crates run automatically; an
+  engine-slice binary needs a group listing since bc11). All selftest cases green
+  at the changed tree.
