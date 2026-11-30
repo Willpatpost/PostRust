@@ -131,3 +131,18 @@ File-overlap notes for wave 2: SLICE-05/06 own encounter_demo/corner_demo
 (na8's SLICE-04 territory — serialize after na8); CORE-03 spine.rs +
 CORE-05 asset.rs; RENDER-03/04 context.rs; SHELL-03 touches ~15 files across
 crates (dispatch only when code lanes are quiet or scope around them).
+
+### Lane log (P3 wave)
+
+- **11:26–11:39Z** — **na6 LANDED (P3 wave's first landing)**: PR #101 merged on
+  20/20 green (`08eb459`). Lane `ee/na6-input-edge-guards` @ `2801225` (witness
+  `efc854b` RED 5/1 → fix → the seat's companion `494ef03`), seat-verified against
+  the tree (teeth x2 at the exact defect shapes; measurements seat-run with the
+  workflow's own awk — core 699/2/25, renderer 379/0/9, renderer-release 379/0/9,
+  all three exact; Darwin 633→638 platform-uniform held on CI). Arms: CORE-06 the
+  documented-contract arm (mesh admission is renderer-side — recorded follow-up
+  material); CORE-04 sanitize-at-accumulation (defense in depth preserved); CORE-07
+  the composed admission refusal + fail-closed `bounds_invalid`; RENDER-06 the
+  zero-vector fallback extended to non-finite length. The WORKLOG morning-summary
+  block refreshed in the same PR (the #92-era block replaced). **P3 scoreboard:
+  4 of 33** (CORE-06, CORE-04, CORE-07, RENDER-06).
