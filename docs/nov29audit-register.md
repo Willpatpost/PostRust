@@ -234,6 +234,7 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
 | na12 | PERSIST-08 + PERSIST-09 (the persist API residuals) | LANDED (PR #107, `298cdd6`) |
 | na13 | RENDER-03 + RENDER-04 + RENDER-05 + RENDER-08 (the renderer truth pass) | LANDED (PR #108, `3d87840`, 20/20) |
 | na14 | SHELL-02 + SHELL-04 (the shell edge pair) | LANDED (PR #109, `c51bc04`, 20/20) |
+| na16 | RENDER-09 (the src/vulkan SAFETY pass, comments-only) | LANDED (PR #110, `d419a65`, 20/20) |
 
 - **14:40–15:10Z (orchestrator-review-19, the watchdog relief after the epoch-18 seat
   went silent post-dispatch)** — **na12 LANDED (the P3 wave's seventh landing — wave 3
@@ -282,3 +283,19 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   seat-verified w/ teeth, composed-MEASURED pins). Wave 4 dispatched 15:24Z and
   running: na15 (RENDER-07 + the DOCS-05/06/07/08/10 batch) + na16 (RENDER-09);
   na17 (SHELL-03) staged for the quiet-lane window.
+- **17:28Z** — **na16 LANDED**: PR #110 merged on 20/20 green (`d419a65`). Lane
+  `ee/na16-vulkan-safety` @ `16e266f` (five SAFETY-comment batches,
+  161/335 → **335/335** coverage — the audit's 327 count had drifted; the
+  post-#109 freshness merge `cd0f1ec`; the seat corrective `0694a51` — the
+  destruction-order manifest reordered to the code's actual teardown sequence,
+  a false attribution na16's own new frame.rs destroy citation surfaced; landing
+  records `16e266f`). Seat-verified by epoch-20 AND independently re-verified by
+  the epoch-21 relief before merge: the whole-branch non-comment diff census =
+  EXACTLY the two disclosed indentation-only line pairs (zero behavior); gates
+  fmt/clippy/check 0; BOTH legs **382/0/9 + 382/9 pins UNCHANGED** (workflow
+  cmd+awk, seat-run); fingerprint x2 byte-identical — **NO pin companion**: no
+  count, no fingerprint, no literal moved. Comments-only landing (AGENTS law 7,
+  doc truth). **P3 scoreboard: 20 of 33.** Wave 4 continues: na15 (RENDER-07 +
+  the DOCS batch) seat-verified green (387/0/9 + 387/9, fingerprint
+  byte-identical, teeth x2 by epoch-20) through the post-#110 freshness merge,
+  PR next; na17 (SHELL-03) dispatching into the quiet window.
