@@ -36,7 +36,7 @@ pre-ratification's recorded 1937-era numbers); the s6 store-open race
 | 2c | CORE-06/11/12 (typed refusals in animation) | per the audit rows | QUEUED (order 2/3 cluster) |
 | 3a | CORE-01 (overflowing trace endpoint) | the saturation option + the non-finite-`d` guard (player twin) | QUEUED (order 3) |
 | 3b | CORE-02 (sample_pose NaN) | mirror `sample_into`: alpha clamp + degenerate-timeline routing to `zero_pose()` | QUEUED (order 3) |
-| 4a | DOCS-01 (rust-cache phantom workspace) | delete the `workspaces:` input in both jobs, CONFIRM FROM A RUN LOG FIRST, record wall-clock before/after | QUEUED (order 4) |
+| 4a | DOCS-01 (rust-cache phantom workspace) | delete the `workspaces:` input in both jobs, CONFIRM FROM A RUN LOG FIRST, record wall-clock before/after | IN FLIGHT — **PR #92** (seat-executed @ `a3fa14c`, base `d578750`): CONFIRMED from run `46371512093`'s log (macos step printed `engine -> target`, threw the cleanup error, restored a 778-byte cache vs 203–447 MB healthy); before-band recorded (heavy 2m35s–5m18s, macos whole-battery 9m10s @ `46371595829`); the warm-restore after-numbers land in post-merge runs |
 | 4b | DOCS-04 (test binaries silently skip) | the selftest tree-side enumeration per the E4 precedent | QUEUED (order 4) |
 | 5 | SHELL-01 (soak-flag strictness, E11 residual) | the shared `value_after` helper in both parsers + the two witness argvs; rides ratified E11 (no delegation needed) | QUEUED (order 5) |
 | 6 | PERSIST-02 (restage re-reads per identity) | NARROW ONLY: the revision-grouping fix mirroring the landed recovery path, equivalence-pinned; the broader redesign stays PARKED per P5 §4 | QUEUED (order 6) |
@@ -49,7 +49,14 @@ OWNER-RATIFICATION markers — never silent, never blocking.
 
 ## Lane log (append per dispatch/landing)
 
-- (none yet — the engagement opens with lane na1 staged at
-  `~/postrust-logs/review-campaign/na1-brief-staged.md`, dispatching when
-  the M2 stage-C lane takes its slot; the overnight board also carries M2
-  stage C and the IDEA-BOARD §3.1 lane s31, per the directive's order)
+- **07:21Z** — lanes dispatched from main @ `d578750`: `ee/m2c-interactive-edit`
+  (M2 stage C — the overnight queue's item 3 continuation, not an audit lane) and
+  **`ee/na1-durable-input-bounds`** (order 1: PERSIST-01 + SLICE-01, session
+  `ses_dd4ac3d6affea1POwIzJ7eejow`, brief `na1-brief-staged.md` in the campaign
+  logs). The register's reconciliation pass (above) recorded at `30aa7c3`.
+- **07:35Z** — **DOCS-01 IN FLIGHT via PR #92** (seat-executed — workflow files are
+  seat ownership): the phantom `workspaces: "engine -> target"` deleted in both
+  affected jobs, the run-log confirmation and before-band recorded in the PR body +
+  WORKLOG-SOL; count-gate selftest green at the changed tree; merge on 20/20 green
+  under the seat's watcher. The renderer P2s (RENDER-01/02) remain queued behind the
+  s31 lane (renderer files serialize).
