@@ -266,3 +266,23 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   green. Remainders: `crate_world_bounds`/`ray_hits_crate` test-pinned awaiting stage
   B's pointer ray (`expect(dead_code)` fails the build once used — the honest hand-off);
   the hub-internal save wiring is stage C.
+- **07:05Z** — **queue item 2 LANDED (this PR): the s6 store-open journal_mode race.**
+  Lane `ee/s6-store-open-race` @ `1fed33e` (witnesses `99c5433` RED → fix), seat-verified
+  against the tree: the mechanism MEASURED (the rollback→WAL transition's EXCLUSIVE-lock
+  acquisition bypasses SQLite's busy handler — the deadlock carve-out — so the founding
+  open lost the race to the s6_soak anchor-poll probe on a fresh database, CI run
+  46350118056); the fix = a deadline-capped retry around the transition in
+  `configure_writable` (per-attempt busy wait ZERO — the asymmetry that resolves two
+  racing founding opens; budget = the configured busy timeout; 10ms cadence, the journal
+  lock handoff's own shape), the session busy timeout restored post-transition, and a
+  lock persisting past the deadline = the TYPED `Contention` refusal — never a hang,
+  never unbounded, never success. Seat teeth: both witnesses RED at `99c5433`
+  (deterministic, 0.00s, the exact CI error shape via a channel-ordered competing
+  `BEGIN IMMEDIATE` connection) → GREEN at the tip (0.42s/0.17s); fmt/clippy 0;
+  s6_soak 34/34 spot (the lane ran 6x consecutive). **Pin companion (this commit):
+  tests-shard persist 887→889 Linux / 884→886 Darwin / 834→836 Windows** (SEAT-measured
+  889/0/14 with the workflow awk verbatim — `logs/s6race-persist-1fed33e.log` in the
+  campaign logs; the +2 witnesses are platform-uniform), the local-only exclusion map
+  149→151 (Linux) / 148→150, the selftest aggregate 1937→1939 with its persist-pin
+  literals moved — all selftest cases green. No fingerprint/save byte moved. The CI
+  run 46350118056's root cause is now closed at the source.
