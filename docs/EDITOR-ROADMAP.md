@@ -53,6 +53,15 @@ Define what is authored, what belongs to a running simulation, and what is a loc
 
 ## M2 — Viewport and first durable scene edit
 
+> **Status (2026-11-30 overnight):** the CPU half is LANDED — stage A the editor-room
+> viewport (PR #89), stage B the shell input extensions (PR #91), stage C the
+> interactive durable edit (selection, ground-plane gizmo drag with cancellation,
+> dirty indicator, hub save through `Project::move_object`; this PR). The exit
+> demonstration's restart leg passes headlessly and through the real CLI; the
+> save-interruption leg is the existing persist recovery batteries' own ground. The
+> remaining legs are the owner's rig session: the physical focus-loss/beyond-viewport
+> demonstrations and the resize/minimize/restore Windows GPU walkthrough.
+
 Use a built-in mesh in a small room. Add selection, a translation gizmo, drag cancellation, and a dirty indicator. Translate the authored scene into the renderer’s existing scene submission model. Extend shell input where the hub and gizmo need absolute pointer position, text entry, focus ownership, and cancellation. Exercise focus loss and dragging beyond the viewport. [Shell input](../crates/engine-shell/src/input.rs#L37) · [Renderer scene model](../crates/engine-renderer/src/scene_description.rs#L544)
 
 **Exit demonstration.** Move the crate, save, exit the process, and verify the ID and transform after reopen. Interrupt a later save at a known persistence boundary and recover the last acknowledged state. Resize, minimize, and restore on the Windows GPU, then continue editing. This is the first internal distribution candidate.
