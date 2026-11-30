@@ -110,28 +110,40 @@ unsafe impl GlobalAlloc for HostAllocCounter {
     }
 }
 
-// ---- the scratch-path and sqlite-cleanup helpers (SLICE-14's hoist
-// from the composite batteries and the F-07 harness). Every caller
-// produces the SAME path its per-file helper produced: the prefix is
-// the caller's own, the uniqueness stamp is the same
-// pid-then-monotonic-nanos pair, and the sqlite cleanup removes the
-// same three files (db, db-wal, db-shm) the in-file triplets removed.
-// The host-allocation counter above stays inactive in these binaries
+// ---- the scratch-path and sqlite-cleanup helpers. SLICE-14 hoisted
+// them from the composite batteries and the F-07 harness; PERSIST-16
+// migrated the ~37 remaining inline TestDir/temp_db stamps in this
+// test directory onto the same two helpers. Every caller keeps its
+// OWN prefix string (composed at the call site); the shared helpers
+// own only the uniqueness stamp and the join. Sites whose old stamp
+// lacked the pid (nanos-only) or used a per-process counter are
+// unified onto the pid+nanos stamp here — equal-or-stronger
+// uniqueness, and scratch paths feed no fingerprints. The
+// host-allocation counter above stays inactive in these binaries
 // (no `HostAllocScope` is created — the wrapper delegates to `System`
 // unchanged), so including this module is behavior-neutral for them.
 
-/// A fresh scratch directory under the system temp dir: the caller's
+/// A unique scratch path under the system temp dir: the caller's
 /// prefix, the process id, and the current nanosecond stamp (unique
-/// per call; the directory is created).
-pub(crate) fn temp_root(prefix: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!(
+/// per call). Creates nothing — the sqlite class (the F-07 `temp_db`
+/// shape) opens a provider AT this path, so a directory form would
+/// break the open.
+pub(crate) fn temp_path(prefix: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
         "{prefix}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
-    ));
+    ))
+}
+
+/// A fresh scratch directory under the system temp dir: the caller's
+/// prefix, the process id, and the current nanosecond stamp (unique
+/// per call; the directory is created).
+pub(crate) fn temp_root(prefix: &str) -> std::path::PathBuf {
+    let root = temp_path(prefix);
     std::fs::create_dir_all(&root).unwrap();
     root
 }

@@ -17,19 +17,13 @@ use engine_slice::npc::{NpcConfig, NpcWorld, install_initial_schedules};
 use engine_slice::region::{RegionConfig, RegionDirector};
 use std::path::PathBuf;
 
+mod common;
+
 struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "s7-k2c1-safety-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = common::temp_root(&format!("s7-k2c1-safety-{name}"));
         TestDir(root)
     }
 

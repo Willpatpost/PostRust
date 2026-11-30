@@ -11,7 +11,6 @@
 //! fingerprint/save self-tests — re-run by the delivery gates.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use engine_core::{LodLevel, PresenceSample};
@@ -26,6 +25,8 @@ use engine_slice::region::stage4_state_fingerprint_hex;
 use engine_slice::sim::SimConfig;
 use engine_slice::store::{SessionStore, StoreLocation};
 
+mod common;
+
 /// A unique, self-cleaning campaign directory under the system temp
 /// root (the house TestDir pattern — test saves never touch the
 /// tracked repository).
@@ -35,13 +36,7 @@ struct TestDir {
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "s7-integration-demo-{name}-{}-{unique}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&root).expect("the campaign directory creates");
+        let root = common::temp_root(&format!("s7-integration-demo-{name}"));
         TestDir { root }
     }
 }

@@ -63,15 +63,10 @@ use engine_slice::worker::{DEFAULT_QUEUE_CAPACITY, IoWorker, WorkerFault, Worker
 // ------------------------------------------------------------ the fixtures
 
 fn temp_db(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "s7-f07-{}-{}-{}",
-        label,
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
+    // The non-creating form (the F-07 sqlite class): the provider
+    // opens AT this path, so no directory is pre-created — the
+    // shared stamp+join, the caller's own prefix.
+    common::temp_path(&format!("s7-f07-{label}"))
 }
 
 fn payload_object(payload: &[u8]) -> StoredObject {

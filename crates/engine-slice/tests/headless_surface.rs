@@ -25,6 +25,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+mod common;
+
 fn run_binary(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args(args)
@@ -34,15 +36,7 @@ fn run_binary(args: &[&str]) -> Output {
 
 #[cfg(not(feature = "presentation"))]
 fn fresh_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "e10-headless-surface-{label}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    common::temp_root(&format!("e10-headless-surface-{label}"))
 }
 
 /// The refusal shape every presentation mode must take in a headless

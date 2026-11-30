@@ -6,11 +6,12 @@
 //! fails mid-flight.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use engine_slice::npc::NpcConfig;
 use engine_slice::sim::{SimConfig, SimDriver};
+
+mod common;
 
 // ------------------------------------------------------------- sim boundary
 
@@ -206,13 +207,7 @@ struct TestDir {
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "s1-sim01-red-{name}-{}-{unique}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&root).expect("the campaign directory creates");
+        let root = common::temp_root(&format!("s1-sim01-red-{name}"));
         TestDir { root }
     }
 }

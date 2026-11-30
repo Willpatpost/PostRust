@@ -63,6 +63,8 @@ use engine_slice::soak_evidence::{
 use engine_slice::store::{SessionStore, StoreLocation};
 use engine_slice::worker::WorkerFault;
 
+mod common;
+
 /// The burst cohort's payload tag — distinct from the routine-chain tag
 /// `ROUTINE_MAGIC` (`0x5E47`); a burst payload can never decode as an
 /// NPC routine chain.
@@ -81,14 +83,7 @@ struct TestDir {
 
 impl TestDir {
     fn new(tag: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "s7-s6c2-{tag}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = common::temp_root(&format!("s7-s6c2-{tag}"));
         TestDir { root }
     }
 }

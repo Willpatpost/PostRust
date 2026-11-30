@@ -39,22 +39,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod common;
+
 /// A fresh unique temp dir per test (the b3_matrix TestDir shape).
 struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(tag: &str) -> Self {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "postRust-memory-lane-{}-{}-{}",
-            tag,
-            std::process::id(),
-            n
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("the temp dir creates");
-        TestDir(dir)
+        TestDir(common::temp_root(&format!("postRust-memory-lane-{tag}")))
     }
 
     fn store(&self) -> PathBuf {
