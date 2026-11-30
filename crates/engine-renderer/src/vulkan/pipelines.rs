@@ -401,6 +401,12 @@ impl Drop for CornerPipelineGroup {
         // partially-built group; the census pair below counts only
         // the non-null releases (one per object the group still
         // owns — the destruction half of the no-leak proof).
+        // SAFETY: the handles are this group's own staged set (or
+        // null no-ops per that spec rule); each is destroyed
+        // exactly once — `adopt_into` nulls the handles it moved
+        // into the live state, and a dropped group was never
+        // installed, so no command buffer ever bound its pipelines
+        // (the CA-01 staging discipline).
         unsafe {
             ctx.device.destroy_pipeline(self.lit_pipeline, None);
             ctx.device.destroy_pipeline_layout(self.lit_layout, None);
@@ -1277,6 +1283,12 @@ impl PipelineState {
         // are destroyed exactly once whether the build succeeds or fails.
         let mut modules: Vec<vk::ShaderModule> = Vec::new();
         let result = Self::assemble_pipelines(ctx, color_format, depth_format, out, &mut modules);
+        // SAFETY: the modules were consumed by the pipeline
+        // creations inside (Vulkan allows destroying a shader
+        // module once every pipeline referencing it is created);
+        // each is destroyed exactly once — the vec drains here,
+        // and the failure arm's partial state owns its created
+        // pipeline objects separately (finding G's discipline).
         unsafe {
             for module in modules.drain(..) {
                 ctx.device.destroy_shader_module(module, None);
@@ -1356,6 +1368,10 @@ impl PipelineState {
             .attachments(&attachments)
             .subpasses(&subpasses)
             .dependencies(&dependencies);
+        // SAFETY: ash FFI — a fresh device object owned by `out`
+        // from creation (the partial state's finding-G discipline:
+        // `destroy` releases exactly what exists); the create-info
+        // references the stack locals above, alive for the call.
         out.render_pass = unsafe { ctx.device.create_render_pass(&render_pass_info, None) }
             .map_err(|error| RendererError::vk(error, "create_render_pass"))?;
 
@@ -1379,10 +1395,17 @@ impl PipelineState {
         let push_ranges = [push_range];
         let scene_layout_info =
             vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&push_ranges);
+        // SAFETY: ash FFI — a fresh device object owned by `out`
+        // (finding G's partial-state discipline); the create-info
+        // references the local range array, alive for the call.
         out.scene_layout = unsafe { ctx.device.create_pipeline_layout(&scene_layout_info, None) }
             .map_err(|error| RendererError::vk(error, "scene layout"))?;
         let layouts = [ctx.descriptors.layout];
         let overlay_layout_info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts);
+        // SAFETY: ash FFI — the set layout referenced is the
+        // context's own live descriptor foundation (it outlives
+        // every pipeline state — the manifest's Ownership
+        // invariant); the created layout is `out`'s own.
         out.overlay_layout = unsafe {
             ctx.device
                 .create_pipeline_layout(&overlay_layout_info, None)
@@ -1506,6 +1529,14 @@ impl PipelineState {
             .layout(out.scene_layout)
             .render_pass(out.render_pass)
             .subpass(0);
+        // SAFETY: ash FFI — every handle the create-info references
+        // is live: the shader modules are tracked in `modules`
+        // (destroyed only after this function returns), the layout
+        // and render pass were created into `out` above, and the
+        // pipeline cache is the context's own device-lifetime
+        // object; the batch holds exactly one create-info, so the
+        // [0] index is in bounds, and the created pipeline is
+        // `out`'s own (finding G).
         out.scene_pipeline = unsafe {
             ctx.device
                 .create_graphics_pipelines(ctx.pipeline_cache, &[scene_info], None)
@@ -1566,6 +1597,11 @@ impl PipelineState {
             .layout(out.overlay_layout)
             .render_pass(out.render_pass)
             .subpass(0);
+        // SAFETY: ash FFI — the same live-reference discipline as
+        // the scene pipeline above (the tracked modules, `out`'s
+        // layout and render pass, the context's cache); one
+        // create-info, so [0] is in bounds; the created pipeline is
+        // `out`'s own.
         out.overlay_pipeline = unsafe {
             ctx.device
                 .create_graphics_pipelines(ctx.pipeline_cache, &[overlay_info], None)
@@ -2108,6 +2144,17 @@ impl PipelineState {
     }
 
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
+        // SAFETY: the destruction-order manifest (vulkan.rs) — the
+        // caller (the owning Renderer's Drop, or the recreation
+        // swap after its device wait) already idled the device, so
+        // no pending submission references anything below; the
+        // family states release first, the shared-depth images only
+        // AFTER both families' bundles (the load-bearing order
+        // noted inside), the mapped region unmaps before its
+        // buffer and memory die, and every plain handle is this
+        // state's own field released exactly once (null entries are
+        // no-ops per the spec — finding G's partial-state
+        // discipline).
         unsafe {
             if let Some(proxy) = self.proxy.take() {
                 proxy.destroy(ctx);
