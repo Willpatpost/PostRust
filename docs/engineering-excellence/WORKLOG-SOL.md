@@ -621,3 +621,36 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   selftest aggregate 1963→1969 (selftest all green at the changed tree). **The
   morning summary block refreshed to the final night state (this commit)** — the
   #92-era block replaced with the full P2-phase-close + P3-wave-open state above.
+
+- **11:40–11:55Z (orchestrator-review-17) — the P3 wave's second landing (this PR):
+  na8, the anchor-coverage cost + the slice edge guards (SLICE-02 + SLICE-03 +
+  SLICE-04, audit orders 3/6).** Lane `ee/na8-anchor-coverage-cost` @ `badf82e`
+  (witness/fix pairs: `5ddf7b6`→`b5f39d3` SLICE-02, `c6d4126`→`c6f7ab1` SLICE-03,
+  `f7db9f1`→`badf82e` SLICE-04; base `9cece6d`), freshness-merged through post-#101
+  main as `f79ba97` (zero engine-slice overlap with na6 — the g1/g3 measurements
+  re-verified composed at the merge). Seat verification against the tree: **diff
+  read complete** (crossing.rs +413, encounter_demo.rs +290/−134 — the `route_shot`
+  extraction is verbatim code motion, committed in the witness commit BEFORE the
+  fix; tests/encounter_world.rs +108; **engine-persist UNTOUCHED** —
+  `apply_durable_span` already existed at base, the brief's stale line reconciled);
+  **teeth x3 seat-run** (the span end sabotaged → the end-to-end anchor oracle RED —
+  the identity pin protects the production path; `checked_add` reverted to `+=` →
+  the overflow witness RED at the debug panic; `checked_sub` reverted → the
+  below-base witness RED; all restored green, tree byte-identical at `badf82e`);
+  **gates seat-rerun** fmt 0 / clippy engine-slice+engine-persist `-D warnings` 0 /
+  workspace all-targets check 0. **Measurements seat-run with the workflow's own
+  awk — exact, composed at the merged tip**: heavy g1 **544/47/57** (541+3:
+  engine-slice lib 218→221), g3 **251/7/20** (250+1: encounter_world 31→32), g2
+  104/14/14 unmoved; heavy sum 895→899. **The measured prize** (recorded, never
+  gated): the soak-scale recovery anchor (8 identities × amount 50,000) —
+  `build_anchor` median **116.6 ms → 38.5 µs**, the `AwardState` construction
+  123.6 ms → 2.77 µs (the per-occurrence path paid `amount` × Vec+sort per
+  identity; the aggregate pays one insert — O(1) in amount). The arms: SLICE-02
+  `awarded_through(amount)` — one aggregate span (0, amount] per identity, the
+  W1 oracle GREEN through the swap (the reference side stays the legacy loop);
+  SLICE-03 the CHECKED arm (`InstallIncompatible { "applied-amounts-overflow" }` —
+  a saturated sum could forged-match a `u64::MAX` credits snapshot at the
+  conservation equality gate; documented in place); SLICE-04 `checked_sub` → the
+  refused shape (`impact = None`, the existing `blocked` accounting, an honest
+  line — never a clamp). **Pin companion (this commit)**: g1 541→544, g3 250→251,
+  the heavy sum 895→899 in step (selftest all green at the changed tree).
