@@ -187,7 +187,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=1955
+aggregate_passed=1962
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -241,7 +241,9 @@ n=$(grep -c 'runs-on: macos-15' "$wf")
 # assert), so the Darwin package set omits it while the Linux and
 # Windows legs keep the full bc9 command, and the Darwin pins are
 # 626/1/18 (measured core+animation decomposition of the 679/2/25
-# aggregate minus engine-shell's 53/1/7).
+# aggregate minus engine-shell's 53/1/7). (nov29audit na2,
+# 2026-11-30: the Darwin pins moved 626 -> 633 — the same +7
+# platform-uniform witnesses.)
 blk=$(sed -n "/- name: Tests (shard core /,/RESULT-LINE MISMATCH/p" "$wf")
 if printf '%s\n' "$blk" | grep -qF 'shard_packages="-p engine-core -p engine-animation"'; then
   note "core Darwin leg omits engine-shell (SDL — macos-arm64 keeps it)"
@@ -254,10 +256,10 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=626' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=633' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 626/1/18 present (the measured core+animation battery)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 633/1/18 present (the measured core+animation battery)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 890 kept /
 # Darwin 887 / Windows 837 kept) — engine-persist's platform delta

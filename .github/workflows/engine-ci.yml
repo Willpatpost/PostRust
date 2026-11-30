@@ -2089,11 +2089,20 @@ jobs:
           # with this step awk verbatim; the Darwin leg is UNCHANGED at
           # 626 — engine-shell does not run under the default macOS
           # harness), moving the tests-shard sum 1939 -> 1947.
-          expected=687
+          # (nov29audit order 3, 2026-11-30, the na2 lane) +7
+          # platform-uniform passed: the CORE-01 saturation/segment
+          # witnesses (engine-core lib 456 -> 460) + the CORE-02
+          # sample_pose totality witnesses (engine-animation lib
+          # 38 -> 41) — MEASURED 694/2/25 at the lane tree, composed
+          # on the post-na3 tree (the workflow's own awk, exit 0,
+          # zero failures); the Darwin leg moves 626 -> 633 the same
+          # +7 (pure f32, no cfg gates); the shard sum control moves
+          # 1955 -> 1962 in step.
+          expected=694
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=626
+            expected=633
             expected_ignored=1
             expected_results=18
           fi
