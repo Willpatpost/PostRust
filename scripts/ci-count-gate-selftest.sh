@@ -187,7 +187,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=1952
+aggregate_passed=1955
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0

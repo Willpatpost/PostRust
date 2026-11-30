@@ -455,3 +455,30 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   reachable for a plan-less confirmed corrupt-npc identity over a compacted ledger —
   the same class at a site the audit did not cite; the morning decision list carries
   it with the lane's reachability analysis (a 3-line mirror when ratified).
+
+- **08:44–08:56Z (orchestrator-review-16) — the nov29audit engagement's renderer landing
+  (this PR): order 2, RENDER-01 + RENDER-02, the public-path panics.** Lane
+  `ee/na3-public-path-panics` @ `2adcbc4` (witnesses `bb35c40` RED committed separately
+  → fix `0443a14` → the s31 freshness merge `2adcbc4`, auto-merge zero conflicts —
+  the admission path disjoint from `RegionStatics` exactly as briefed), per the
+  pre-ratified directions. Seat verification against the tree: **diff read complete**
+  (7 files: `population_snapshot.rs` the ONE shared `pose_index_beyond_blocks`
+  predicate consumed at all three sites; `scene_description.rs` the per-asset
+  texel-size cross-check against the ROLE's planned format, device-free before
+  anything is built; `textures.rs` `generate_mip_chain` → `Result` — no assert left
+  on any public path; corner.rs's two attach sites; the three witnesses in the
+  existing batteries). **Teeth x3 seat-run**: the retain guard neutralized → the
+  witness RED (the missing refusal); the texel cross-check neutralized → the
+  admission witness RED; the chain byte-check neutralized → the witness RED with a
+  downstream panic at textures.rs:412 (the refusal genuinely protects); restored
+  green. **Gates seat-run**: fmt/clippy 0. **Measurements seat-run with the
+  workflow's own awk — exact at the merged tip**: shard renderer **378/0/9** +
+  renderer-release **378/0/9** (375 + 3: lib +1, population_sparse +1,
+  color_contract +1; platform-uniform, BOTH shards per AUDIT-5; the s31
+  `RegionStatics` battery unregressed inside the merged lib). **Pin companion (this
+  commit)**: renderer 375→378 ×2 + the aggregate in step — all selftest cases
+  green. **Design note for the morning list**: the shared predicate reports the
+  HIGHEST-pose offender (update's refusal can name a different npc than the old
+  first-offender when multiple offend — identical accept/reject set, no pinned
+  text existed); witness 3's catch_unwind core stays permanently guarding the
+  no-assert-panic property.
