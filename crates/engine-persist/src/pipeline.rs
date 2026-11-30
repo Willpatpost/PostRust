@@ -1194,31 +1194,55 @@ impl CommitAuthority {
         frontier: Vec<FrontierEntry>,
         plan: Vec<u8>,
     ) -> Result<CaptureReceipt, PipelineError> {
-        let input = TransactionInput {
-            envelopes: self.staged.clone(),
+        // (nov29audit PERSIST-10) The staged batch MOVES into the
+        // append input (`mem::take` — the audit's fix: no deep
+        // clone). On every failure path it is restored intact —
+        // the abort is retry-safe with the staged set retained,
+        // exactly the pre-fix contract — and on success it lives on
+        // as the journal's committed state through the append's own
+        // move. The staged identities are snapshotted for the
+        // post-commit key-phase update: the ids the drain below
+        // iterated, now that the envelopes themselves belong to the
+        // journal.
+        let mut input = TransactionInput {
+            envelopes: std::mem::take(&mut self.staged),
             position,
             classification,
             dependencies,
             frontier,
             plan,
         };
-        let receipt = match self.journal.append_transaction(&input) {
+        let staged_ids: Vec<ConsequenceId> =
+            input.envelopes.iter().map(|envelope| envelope.id).collect();
+        let receipt = match self.journal.append_transaction(&mut input) {
             Ok(receipt) => CaptureReceipt {
                 journal: receipt,
                 reconciled: false,
             },
             Err(JournalError::AmbiguousCommit { .. }) => {
-                let reconciled = match self.journal.reconcile_write(&input)? {
-                    WriteReconciliation::Committed { receipt } => receipt,
-                    WriteReconciliation::NotCommitted => return Err(PipelineError::CaptureAborted),
+                // The input is intact here — the ambiguous window
+                // returns before the committed-state move — so
+                // reconciliation sees the attempted payload exactly
+                // as before.
+                let reconciled = match self.journal.reconcile_write(&input) {
+                    Ok(WriteReconciliation::Committed { receipt }) => receipt,
+                    Ok(WriteReconciliation::NotCommitted) => {
+                        self.staged = std::mem::take(&mut input.envelopes);
+                        return Err(PipelineError::CaptureAborted);
+                    }
                     // A different consequential payload is committed
                     // under this identity — the attempt is NOT durable
                     // and can never be: fail closed, never retry as
                     // though it were the same attempt.
-                    WriteReconciliation::ConflictingPayload { id } => {
+                    Ok(WriteReconciliation::ConflictingPayload { id }) => {
+                        self.staged = std::mem::take(&mut input.envelopes);
                         return Err(PipelineError::Journal(JournalError::ConflictingPayload {
                             id,
                         }));
+                    }
+                    Err(error) => {
+                        self.staged = std::mem::take(&mut input.envelopes);
+                        return Err(PipelineError::Journal(error));
                     }
                 };
                 CaptureReceipt {
@@ -1227,13 +1251,17 @@ impl CommitAuthority {
                 }
             }
             Err(JournalError::AbortedBeforeCommit { .. }) => {
+                self.staged = std::mem::take(&mut input.envelopes);
                 return Err(PipelineError::CaptureAborted);
             }
-            Err(other) => return Err(PipelineError::Journal(other)),
+            Err(other) => {
+                self.staged = std::mem::take(&mut input.envelopes);
+                return Err(PipelineError::Journal(other));
+            }
         };
-        for envelope in self.staged.drain(..) {
+        for id in staged_ids {
             self.keys.insert(
-                envelope.id,
+                id,
                 KeyStatus {
                     phase: KeyPhase::JournaledT1,
                     transaction: Some(receipt.journal.id),
@@ -1877,7 +1905,9 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
                         (TransactionId, Hash, Vec<ClassifiedSpan>),
                     > = BTreeMap::new();
                     for content in &record.content_refs {
-                        let bytes = self.medium.read_object(content)?;
+                        // (nov29audit PERSIST-17) The walk-core
+                        // lock-free read: chain-published content.
+                        let bytes = self.medium.read_object_unlocked(content)?;
                         let batch =
                             ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
                         for entry in batch.entries {
@@ -2457,7 +2487,9 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// retention clone.
     fn confirm(&mut self, attempt: &PendingAttempt) -> Result<CommitOutcome, PipelineError> {
         self.walk_chain()?;
-        let bytes = self.medium.read_object(&attempt.batch_hash)?;
+        // (nov29audit PERSIST-17) The walk-core lock-free read: the
+        // just-published batch, chain-included by the walk above.
+        let bytes = self.medium.read_object_unlocked(&attempt.batch_hash)?;
         let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
         if batch.entries.len() != attempt.keys.len() {
             return Err(PipelineError::ConfirmationInvalid {
@@ -2798,7 +2830,10 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// hash-verified, and the existing semantic validation runs over
     /// them exactly as before.
     fn read_verified(&mut self, hash: &Hash) -> Result<Vec<u8>, PipelineError> {
-        Ok(self.medium.read_object(hash)?)
+        // (nov29audit PERSIST-17) The walk-core lock-free read: the
+        // batches and checkpoint metadata this walk consumes are
+        // chain-published objects.
+        Ok(self.medium.read_object_unlocked(hash)?)
     }
 
     /// (P3-L6) THE SETTLED-COVERAGE SHED: records the drained
@@ -3462,6 +3497,55 @@ mod tests {
 
     // ------------------------------------------------------------ the flow
 
+    /// (nov29audit PERSIST-10) The capture path's clone census: one
+    /// capture of a staged batch must deep-clone the envelope batch
+    /// ZERO times — the audit's finding had the staged batch cloned
+    /// TWICE per capture (the pipeline's `staged.clone()` building
+    /// the append input, then the journal's
+    /// `input.envelopes.clone()` retaining the committed state); the
+    /// prescribed shape moves the batch (the append takes `&mut` and
+    /// drains into the committed state, the capture moves
+    /// `mem::take`), so neither site may copy it. The census is
+    /// COUNTED (clone calls per capture), never timed — the RENDER-07
+    /// discipline. RED at the audited tree: both counters fired once
+    /// per capture.
+    #[test]
+    fn capture_deep_clones_the_staged_batch_zero_times() {
+        let dir = TestDir::new("p10-clone-census");
+        let mut pipeline = fresh_pipeline(&dir);
+        for index in 1..=8u64 {
+            pipeline.stage(staged_envelope(index)).unwrap();
+        }
+        crate::journal::STAGED_BATCH_CLONES.with(|count| count.set(0));
+        crate::journal::COMMITTED_BATCH_CLONES.with(|count| count.set(0));
+        let boundary_input = boundary(1);
+        let receipt = pipeline
+            .capture(
+                boundary_input.position,
+                boundary_input.classification,
+                boundary_input.dependencies,
+                boundary_input.frontier,
+                boundary_input.plan,
+            )
+            .unwrap();
+        assert!(!receipt.reconciled);
+        let staged_clones = crate::journal::STAGED_BATCH_CLONES.with(|count| count.get());
+        let committed_clones = crate::journal::COMMITTED_BATCH_CLONES.with(|count| count.get());
+        assert_eq!(
+            (staged_clones, committed_clones),
+            (0, 0),
+            "the staged envelope batch moves through the capture boundary — \
+             no site may deep-clone it"
+        );
+        // The capture itself stays exactly correct: every staged key
+        // is journaled under the receipt's transaction.
+        for index in 1..=8u64 {
+            let status = pipeline.status(ConsequenceId::new(1, index, 1)).unwrap();
+            assert_eq!(status.phase, KeyPhase::JournaledT1);
+            assert_eq!(status.transaction, Some(receipt.journal.id));
+        }
+    }
+
     #[test]
     fn stage_capture_commit_confirms_end_to_end() {
         let dir = TestDir::new("end-to-end");
@@ -4014,7 +4098,7 @@ mod tests {
         drop(pipeline);
         let mut raw = T1Journal::open(dir.path().join("journal.t1")).unwrap();
         let boundary = boundary(9);
-        let input = TransactionInput {
+        let mut input = TransactionInput {
             envelopes: vec![staged_envelope(1)],
             position: boundary.position,
             classification: boundary.classification,
@@ -4022,7 +4106,7 @@ mod tests {
             frontier: boundary.frontier,
             plan: b"plan-other".to_vec(),
         };
-        raw.append_transaction(&input).unwrap();
+        raw.append_transaction(&mut input).unwrap();
         drop(raw);
         let mut pipeline = fresh_pipeline(&dir);
         assert!(matches!(
@@ -5080,7 +5164,7 @@ mod tests {
         drop(pipeline);
         let mut raw = T1Journal::open(dir.path().join("journal.t1")).unwrap();
         let boundary = boundary(9);
-        let input = TransactionInput {
+        let mut input = TransactionInput {
             envelopes: vec![staged_envelope(3)],
             position: boundary.position,
             classification: boundary.classification,
@@ -5088,7 +5172,7 @@ mod tests {
             frontier: boundary.frontier,
             plan: b"plan-other".to_vec(),
         };
-        raw.append_transaction(&input).unwrap();
+        raw.append_transaction(&mut input).unwrap();
         drop(raw);
         let mut pipeline = fresh_pipeline(&dir);
         assert!(matches!(

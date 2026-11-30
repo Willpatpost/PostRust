@@ -3088,30 +3088,23 @@ impl<W: World> Spine<W> {
         over
     }
 
-    /// Schedules an event. Dependency ids must reference already-scheduled
-    /// or already-executed events; unknown ids are rejected immediately
-    /// (which also makes dependency cycles structurally impossible).
-    ///
-    /// **The admission contract (T08, versioned):** a declaration may
-    /// also be refused by the housekeeping admission bounds — the
-    /// per-event raw dependency length beyond D
-    /// ([`HousekeepingAdmission::max_dependencies`], typed
-    /// [`ScheduleError::DependencyFanOutExceeded`]), or a
-    /// prerequisite's unfinished declared-dependent count beyond F
-    /// ([`HousekeepingAdmission::max_declared_dependents`], typed
-    /// [`ScheduleError::PrerequisiteFanInExceeded`]). Both refusals
-    /// sit BESIDE the unknown-dependency validation — before the seq
-    /// is allocated — so a refused spec consumes nothing (no
-    /// identity minted, no queue push, no counter moves; the dense
-    /// `[0, next_seq)` frontier is untouched). Over-cap graphs move
-    /// from "silently admitted, unbounded engine housekeeping work"
-    /// to "typed refusal, counted": configure through
-    /// [`Self::set_admission_bounds`] (defaults D=64/F=4096/K=1024
-    /// leave 2-500× headroom over every workspace fixture's observed
-    /// maximum — within-cap graphs behave bit-for-bit as before).
-    pub fn schedule(&mut self, spec: EventSpec) -> Result<EventId, ScheduleError> {
-        // Dense allocation issues exactly `[0, next_seq)`, so `known`
-        // is the frontier bounds check (the E3 representation).
+    /// The shared admission validation (CORE-08, nov29audit — the
+    /// block `schedule` and `schedule_held` previously duplicated
+    /// verbatim, extracted unchanged): the dense-allocation frontier
+    /// check, then the D and F admission bounds, in that fixed
+    /// order, all BEFORE any mutation — a refused spec consumes
+    /// nothing (no identity minted, no queue push, no counter moves;
+    /// the dense `[0, next_seq)` frontier is untouched). Read-only,
+    /// so both callers' before-any-mutation contract holds through
+    /// the shared path; `schedule_held` REQUIRES the same checks by
+    /// the registered-⊆-declared proof (T08): a held declarer is
+    /// unfinished and parks on resume, so an admission path that
+    /// skipped held declarations would undercount the declared
+    /// fan-in and unbound the release the F cap exists to bound.
+    fn validate_admission(&self, spec: &EventSpec) -> Result<(), ScheduleError> {
+        // Dense allocation issues exactly `[0, next_seq)`, so the
+        // frontier bounds check IS the unknown-dependency check (the
+        // E3 representation).
         if let Some(unknown) = spec.depends_on.iter().find(|id| id.seq >= self.next_seq) {
             return Err(ScheduleError::UnknownDependency(*unknown));
         }
@@ -3138,6 +3131,32 @@ impl<W: World> Spine<W> {
                 cap: self.admission.max_declared_dependents.get(),
             });
         }
+        Ok(())
+    }
+
+    /// Schedules an event. Dependency ids must reference already-scheduled
+    /// or already-executed events; unknown ids are rejected immediately
+    /// (which also makes dependency cycles structurally impossible).
+    ///
+    /// **The admission contract (T08, versioned):** a declaration may
+    /// also be refused by the housekeeping admission bounds — the
+    /// per-event raw dependency length beyond D
+    /// ([`HousekeepingAdmission::max_dependencies`], typed
+    /// [`ScheduleError::DependencyFanOutExceeded`]), or a
+    /// prerequisite's unfinished declared-dependent count beyond F
+    /// ([`HousekeepingAdmission::max_declared_dependents`], typed
+    /// [`ScheduleError::PrerequisiteFanInExceeded`]). Both refusals
+    /// sit BESIDE the unknown-dependency validation — before the seq
+    /// is allocated — so a refused spec consumes nothing (no
+    /// identity minted, no queue push, no counter moves; the dense
+    /// `[0, next_seq)` frontier is untouched). Over-cap graphs move
+    /// from "silently admitted, unbounded engine housekeeping work"
+    /// to "typed refusal, counted": configure through
+    /// [`Self::set_admission_bounds`] (defaults D=64/F=4096/K=1024
+    /// leave 2-500× headroom over every workspace fixture's observed
+    /// maximum — within-cap graphs behave bit-for-bit as before).
+    pub fn schedule(&mut self, spec: EventSpec) -> Result<EventId, ScheduleError> {
+        self.validate_admission(&spec)?;
         let seq = self.next_seq;
         self.next_seq += 1;
         let id = EventId { seq };
@@ -3225,29 +3244,13 @@ impl<W: World> Spine<W> {
     /// identity holds unchanged). Dependency validation and late-
     /// arrival accounting are identical to [`Self::schedule`].
     pub fn schedule_held(&mut self, spec: EventSpec) -> Result<EventId, ScheduleError> {
-        // The dense-allocation bounds check (the E3 representation).
-        if let Some(unknown) = spec.depends_on.iter().find(|id| id.seq >= self.next_seq) {
-            return Err(ScheduleError::UnknownDependency(*unknown));
-        }
-        // The admission bounds, identical to [`Self::schedule`]'s and
-        // REQUIRED here by the registered-⊆-declared proof (T08): a
-        // held declarer is unfinished and parks on resume, so an
-        // admission path that skipped held declarations would
-        // undercount the declared fan-in and unbound the release the
-        // F cap exists to bound.
-        if spec.depends_on.len() > self.admission.max_dependencies.get() as usize {
-            return Err(ScheduleError::DependencyFanOutExceeded {
-                observed: spec.depends_on.len(),
-                cap: self.admission.max_dependencies.get(),
-            });
-        }
-        if let Some((prerequisite, observed)) = self.over_cap_prerequisite(&spec.depends_on) {
-            return Err(ScheduleError::PrerequisiteFanInExceeded {
-                prerequisite,
-                observed,
-                cap: self.admission.max_declared_dependents.get(),
-            });
-        }
+        // The shared admission validation (CORE-08, nov29audit: the
+        // verbatim-duplicate block extracted) — REQUIRED here by the
+        // registered-⊆-declared proof (T08): a held declarer is
+        // unfinished and parks on resume, so an admission path that
+        // skipped held declarations would undercount the declared
+        // fan-in and unbound the release the F cap exists to bound.
+        self.validate_admission(&spec)?;
         let seq = self.next_seq;
         self.next_seq += 1;
         let id = EventId { seq };

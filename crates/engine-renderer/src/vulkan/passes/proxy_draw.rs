@@ -710,9 +710,19 @@ impl ProxyResources {
         if !unadopted.is_empty() {
             window.drain(ctx, &unadopted)?;
             for carve in &mut self.retiring {
-                for &slot in &unadopted {
-                    carve.gate.adopt(slot, true).expect("a waited slot adopts");
-                }
+                // RENDER-15: adopt PER CARVE through the drain's
+                // proof (the gate's `adopt_drained`) — the union is
+                // the shared window's wait list, never a blanket
+                // adoption list; the refusal propagates typed instead
+                // of an unreachable expect on the growth path.
+                carve.gate.adopt_drained(&unadopted).map_err(|refused| {
+                    RendererError::Vulkan(format!(
+                        "the instance pressure adoption refused for slot {} — the \
+                         growth window's drain list did not prove it (the D-G8-2 \
+                         proof rule)",
+                        refused.slot
+                    ))
+                })?;
             }
             self.reap_retired(ctx);
         }
@@ -756,12 +766,26 @@ impl ProxyResources {
     /// R10: the Phase-3 adoption hook (the pipeline state forwards
     /// it): this slot's fence wait proved its prior submission
     /// complete — the slot adopts every retiring carve, and the
-    /// ready retirements reap.
-    pub(super) fn note_slot_fence_waited(&mut self, ctx: &VulkanContext, slot: usize) {
+    /// ready retirements reap. The adoption's proof rule makes the
+    /// refusal structurally unreachable (the caller's wait passed);
+    /// RENDER-15 propagates that Result typed anyway — no unreachable
+    /// `expect` on the frame path.
+    pub(super) fn note_slot_fence_waited(
+        &mut self,
+        ctx: &VulkanContext,
+        slot: usize,
+    ) -> Result<(), RendererError> {
         for carve in &mut self.retiring {
-            carve.gate.adopt(slot, true).expect("a waited slot adopts");
+            carve.gate.adopt(slot, true).map_err(|refused| {
+                RendererError::Vulkan(format!(
+                    "the instance Phase-3 adoption refused for slot {} — the \
+                     caller's fence-wait proof rule broke",
+                    refused.slot
+                ))
+            })?;
         }
         self.reap_retired(ctx);
+        Ok(())
     }
 
     /// Creates the 6-E2 indirect command state if absent (the lazy

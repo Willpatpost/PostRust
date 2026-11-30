@@ -455,6 +455,21 @@ struct AppliedUnit {
     transaction: TransactionId,
 }
 
+// (nov29audit PERSIST-15, test-build-only) The tier-4 semantic
+// gate's counted cost probe: one increment per (unit, span) pair
+// the same-identity re-claim comparison touches — the O(units×
+// spans) shape the audit flagged. The measured verdict at
+// realistic re-claim scales (the recovery battery's own fixture
+// shapes: re-claims per identity are the rare duplicate-intent
+// class, spans per envelope are the admission-bounded handful)
+// lives in the probe test below and the lane report; the
+// lightweight-source law governs the disposition — NO span-indexed
+// structure unless the measured realistic cost ever earns one.
+#[cfg(test)]
+thread_local! {
+    static TIER4_GATE_COMPARISONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// The (anchor, journal, confirmed-chain) reconciliation — Contract A
 /// unconditional, Contract B classified, the four-tier suppression
 /// exact. **A pure function**: repeated calls derive identical
@@ -671,6 +686,13 @@ pub fn reconcile_from_parts(
                     continue;
                 }
                 for classified in &envelope.sub_spans {
+                    // (nov29audit PERSIST-15, test-build-only) The
+                    // counted cost probe: one increment per (unit,
+                    // span) pair the gate compares — the O(units×
+                    // spans) shape measured at realistic re-claim
+                    // scales (the verdict below; never timed-only).
+                    #[cfg(test)]
+                    TIER4_GATE_COMPARISONS.with(|count| count.set(count.get() + 1));
                     let lo = unit.span.lo.max(classified.span.lo);
                     let hi = unit.span.hi.min(classified.span.hi);
                     if lo < hi && (unit.class != classified.class || unit.lane != lane) {
@@ -2273,7 +2295,7 @@ mod tests {
                 110,
                 CounterValues::default(),
             );
-            let input = crate::journal::TransactionInput {
+            let mut input = crate::journal::TransactionInput {
                 envelopes: vec![envelope],
                 position: SourcePosition {
                     head: None,
@@ -2287,7 +2309,7 @@ mod tests {
                 }],
                 plan: b"recovery-plan".to_vec(),
             };
-            journal.append_transaction(&input).unwrap();
+            journal.append_transaction(&mut input).unwrap();
         }
         let scan = crate::journal::T1Journal::scan_file(dir.journal()).unwrap();
         let anchor = RecoveryAnchor::new(SourcePosition {
@@ -2345,7 +2367,7 @@ mod tests {
             )
             .unwrap();
             journal
-                .append_transaction(&crate::journal::TransactionInput {
+                .append_transaction(&mut crate::journal::TransactionInput {
                     envelopes: vec![pending],
                     position: SourcePosition {
                         head: None,
@@ -2382,7 +2404,7 @@ mod tests {
             )
             .unwrap();
             journal
-                .append_transaction(&crate::journal::TransactionInput {
+                .append_transaction(&mut crate::journal::TransactionInput {
                     envelopes: vec![captured],
                     position: SourcePosition {
                         head: None,
@@ -2408,5 +2430,95 @@ mod tests {
             error,
             RecoveryError::ConflictingJournalEffects { id } if id == identity
         ));
+    }
+
+    /// (nov29audit PERSIST-15) The tier-4 semantic gate's counted
+    /// cost probe at the realistic re-claim scale — the audit's
+    /// MEASURE-FIRST instruction. Two distinct transactions
+    /// re-claiming one identity's eight spans (the duplicate-intent
+    /// shape, AGREEING on class and lane so the recovery succeeds)
+    /// cost exactly units×spans = 8×8 = 64 (unit, span) comparisons
+    /// in the gate — the O(units×spans) shape, COUNTED (never
+    /// timed-only). THE MEASURED VERDICT: immaterial at every
+    /// realistic scale — the gate runs inside `reconcile`, a
+    /// once-per-open walk (never per-frame); same-identity re-claims
+    /// are the rare duplicate-intent class (the journal's own
+    /// identity-set validation keeps one identity per transaction, so
+    /// units grow only when a LATER transaction re-stages the same
+    /// identity); spans per envelope are the admission-bounded
+    /// handful every in-repo workload carries (the fixtures here and
+    /// in the crossing use 1–8). The adversarial bound is arithmetic
+    /// (T re-claims × S spans → (T−1)·S² comparisons — e.g. 8×512 →
+    /// ~1.8M), a shape no in-repo workload approaches. Per the
+    /// lightweight-source law NO span-indexed structure is added:
+    /// the census pin below is the measured record, and a future
+    /// workload that ever earns the index moves it with a rationale.
+    #[test]
+    fn the_tier4_gate_costs_units_times_spans_at_the_realistic_reclaim_scale() {
+        let dir = TestDir::new("p15-gate-census");
+        let identity = id(1);
+        let spans: Vec<ClassifiedSpan> = (0..8u64)
+            .map(|index| ClassifiedSpan {
+                // Gapped (never touching-same-class — the canonical
+                // form composes those); holes are legitimate.
+                span: OccurrenceSpan::new(3 * index, 3 * index + 2).unwrap(),
+                class: DurabilityClass::DurableEligible,
+            })
+            .collect();
+        {
+            let mut journal = crate::journal::T1Journal::open(dir.journal()).unwrap();
+            for (plan, tick) in [b"plan-first".to_vec(), b"plan-second".to_vec()]
+                .iter()
+                .zip([110u64, 120u64])
+            {
+                let envelope = ConsequenceEnvelope::capture(
+                    identity,
+                    spans.clone(),
+                    SignalLane::Captured,
+                    CounterValues::default(),
+                    SourceBaseline {
+                        counters: CounterValues::default(),
+                        award: AwardCheckpoint {
+                            durable: Coverage::new(),
+                            provisional: Coverage::new(),
+                        },
+                    },
+                    SourcePosition { head: None, tick },
+                )
+                .unwrap();
+                journal
+                    .append_transaction(&mut crate::journal::TransactionInput {
+                        envelopes: vec![envelope],
+                        position: SourcePosition { head: None, tick },
+                        classification: DurabilityClass::DurableEligible,
+                        dependencies: Vec::new(),
+                        frontier: vec![FrontierEntry {
+                            region: 1,
+                            episode: 1,
+                        }],
+                        plan: plan.clone(),
+                    })
+                    .unwrap();
+            }
+        }
+        let scan = crate::journal::T1Journal::scan_file(dir.journal()).unwrap();
+        let anchor = RecoveryAnchor::new(SourcePosition {
+            head: None,
+            tick: 100,
+        });
+        TIER4_GATE_COMPARISONS.with(|count| count.set(0));
+        let outcome = reconcile(&anchor, &scan, &BTreeMap::new()).unwrap();
+        let comparisons = TIER4_GATE_COMPARISONS.with(|count| count.get());
+        assert_eq!(
+            comparisons, 64,
+            "the gate's counted cost at the realistic re-claim scale: \
+             8 applied units x 8 re-claimed spans"
+        );
+        // The recovery itself stays exactly-once: the first claim
+        // applied, the agreeing re-claim materialized (suppressed as
+        // coverage, compared semantically first — the gate's own
+        // contract).
+        assert_eq!(outcome.report.applied.len(), 1);
+        assert_eq!(outcome.report.materialized.len(), 1);
     }
 }

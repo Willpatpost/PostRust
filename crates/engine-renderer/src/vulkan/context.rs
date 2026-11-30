@@ -28,13 +28,38 @@ use super::textures::{SamplerPool, Texture};
 use crate::config::{DepthFormatPreference, RenderConfig, TargetFaultSite, TargetFaultStage};
 use std::cell::RefCell;
 
-const VALIDATION_LAYER_NAME: &str = "VK_LAYER_KHRONOS_validation";
+/// The KHRONOS validation layer's canonical name, as a C-string
+/// literal (RENDER-16): the `c"…"` form makes an interior NUL a
+/// COMPILE ERROR, so the CString conversion at the use site is
+/// structurally NUL-safe — the pre-fix `&str` + `.unwrap()` relied
+/// on the literal's content staying NUL-free by inspection alone.
+const VALIDATION_LAYER_NAME: &CStr = c"VK_LAYER_KHRONOS_validation";
+
+/// RENDER-11's acceptance signal: the extension whose advertisement
+/// by the validation layer is the strongest CPU-side proof that the
+/// layer will honor the `VK_EXT_validation_features` pNext (the layer
+/// only enables the validation features it advertises support for;
+/// instance-creation success alone proves nothing about a pNext the
+/// layer may have silently ignored).
+const VALIDATION_FEATURES_EXTENSION: &str = "VK_EXT_validation_features";
+
+/// RENDER-11's pure acceptance predicate: whether the validation
+/// layer's advertised extension list contains
+/// [`VALIDATION_FEATURES_EXTENSION`] — fail-closed (an empty list —
+/// layer absent, unenumerable, or too old — and a list without the
+/// extension both refuse the chaining).
+fn layer_advertises_validation_features(advertised: &[String]) -> bool {
+    advertised
+        .iter()
+        .any(|name| name == VALIDATION_FEATURES_EXTENSION)
+}
 
 /// Core Vulkan objects. Created once; destroyed once in `destroy`.
 pub(crate) struct VulkanContext {
-    // Load-bearing lifetime field (never read): Entry owns the loaded
-    // Vulkan loader (libloading::Library) — dropping it while the
-    // instance is alive would unload the library under live handles.
+    // Load-bearing lifetime field (never read — the dead_code allow
+    // is exactly this contract): Entry owns the loaded Vulkan
+    // loader (libloading::Library) — dropping it while the instance
+    // is alive would unload the library under live handles.
     #[allow(dead_code)]
     pub entry: Entry,
     pub instance: Instance,
@@ -392,8 +417,44 @@ impl VulkanContext {
         let mut plan =
             InstanceExtensionPlan::select(&sdl_extensions, &loader_advertised, want_validation);
         let mut layer_cstrings: Vec<CString> = Vec::new();
+        // RENDER-11: whether the KHRONOS layer ADVERTISES
+        // VK_EXT_validation_features — the acceptance signal for the
+        // synchronization-validation pNext below. Instance-creation
+        // success alone proves nothing about a pNext the layer may
+        // have silently ignored; the layer honors the validation
+        // features only when it advertises the extension. A layer
+        // that cannot be enumerated (not installed) takes the
+        // create-instance fallback below exactly as before.
+        let mut chain_sync_features = false;
         if want_validation {
-            layer_cstrings.push(CString::new(VALIDATION_LAYER_NAME).unwrap());
+            layer_cstrings.push(VALIDATION_LAYER_NAME.to_owned());
+            let layer_advertised: Vec<String> =
+                // SAFETY: ash FFI on the live loader entry — the
+                // enumeration targets the validation layer by name
+                // and returns the layer's own advertised extensions
+                // as a plain copy; the failure arm treats an
+                // unenumerable layer as unadvertising (fail-closed
+                // on the chaining claim, never on the instance
+                // attempt itself, which keeps its own fallback).
+                match unsafe {
+                    entry.enumerate_instance_extension_properties(Some(VALIDATION_LAYER_NAME))
+                } {
+                    Ok(properties) => properties
+                        .iter()
+                        .map(|property| {
+                            // SAFETY: the extension-name array is a
+                            // Vulkan string property — spec-guaranteed
+                            // NUL-terminated within its fixed size — in
+                            // a loader-owned struct that outlives this
+                            // read.
+                            unsafe { CStr::from_ptr(property.extension_name.as_ptr()) }
+                                .to_string_lossy()
+                                .into_owned()
+                        })
+                        .collect(),
+                    Err(_) => Vec::new(),
+                };
+            chain_sync_features = layer_advertises_validation_features(&layer_advertised);
         }
 
         let api_version = vk::make_api_version(0, 1, 1, 0);
@@ -420,9 +481,15 @@ impl VulkanContext {
                 layer_cstrings.iter().map(|c| c.as_ptr()).collect();
             let mut debug_info = vk::DebugUtilsMessengerCreateInfoEXT::default()
                 .message_severity(
+                    // RENDER-18: ERROR and WARNING only — the mask
+                    // requests exactly what the diagnostics pipeline
+                    // consumes (the per-frame drain counts classes 2
+                    // and 1; INFO messages were requested, queued, and
+                    // discarded, paying the callback's string copy for
+                    // nothing and crowding the queue's 256-entry bound
+                    // the errors and warnings need).
                     vk::DebugUtilsMessageSeverityFlagsEXT::ERROR
-                        | vk::DebugUtilsMessageSeverityFlagsEXT::WARNING
-                        | vk::DebugUtilsMessageSeverityFlagsEXT::INFO,
+                        | vk::DebugUtilsMessageSeverityFlagsEXT::WARNING,
                 )
                 .message_type(
                     vk::DebugUtilsMessageTypeFlagsEXT::GENERAL
@@ -434,12 +501,15 @@ impl VulkanContext {
             // (the Era-1 review's check: the sync-proof gaps were
             // exercised under core validation only — sync modeling was
             // off). Chained ONLY on the validation attempt (never the
-            // fallback): VK_EXT_validation_features is a layer-side
+            // fallback), and since RENDER-11 only when the layer
+            // ADVERTISED VK_EXT_validation_features (the enumeration
+            // above): VK_EXT_validation_features is a layer-side
             // pNext — the loader passes it through and the KHRONOS
-            // layer activates its synchronization modeling (the
-            // negative-control proof: neutralizing the shadow pass's
-            // producer-side subpass dependency on this exact build
-            // fires SYNC-HAZARD-WRITE-AFTER-WRITE +
+            // layer activates its synchronization modeling only when
+            // it advertises the extension (the negative-control
+            // proof: neutralizing the shadow pass's producer-side
+            // subpass dependency on this exact build fires
+            // SYNC-HAZARD-WRITE-AFTER-WRITE +
             // SYNC-HAZARD-READ-AFTER-WRITE at the map's sampled reads,
             // 44 errors the gates' validation_errors == 0 assertions
             // catch). Auto (debug builds) keeps core validation only —
@@ -447,13 +517,15 @@ impl VulkanContext {
             let sync_enables = [vk::ValidationFeatureEnableEXT::SYNCHRONIZATION_VALIDATION];
             let mut validation_features =
                 vk::ValidationFeaturesEXT::default().enabled_validation_features(&sync_enables);
-            let create_info = vk::InstanceCreateInfo::default()
+            let mut create_info = vk::InstanceCreateInfo::default()
                 .application_info(&app_info)
                 .flags(plan.create_flags())
                 .enabled_extension_names(&extension_names)
                 .enabled_layer_names(&layer_names)
-                .push_next(&mut debug_info)
-                .push_next(&mut validation_features);
+                .push_next(&mut debug_info);
+            if chain_sync_features {
+                create_info = create_info.push_next(&mut validation_features);
+            }
             // SAFETY: ash FFI — the create-info's pointer arguments
             // (the extension/layer name pointers and the pNext
             // structs) reference locals kept alive in this scope for
@@ -466,7 +538,21 @@ impl VulkanContext {
                 Ok(created) => {
                     instance = Some(created);
                     validation_active = true;
-                    sync_validation = true;
+                    // RENDER-11: the flag reports the ADVERTISEMENT-
+                    // VERIFIED chaining, not mere instance success —
+                    // and an active validation layer without the
+                    // extension gets the run summary's honest gap
+                    // notice (the diagnostics queue's environment
+                    // channel, never a silent false).
+                    sync_validation = chain_sync_features;
+                    if !chain_sync_features {
+                        queue_environment_message(
+                            "VK_EXT_validation_features not advertised by the \
+                             validation layer — synchronization validation NOT \
+                             active (core validation only)"
+                                .into(),
+                        );
+                    }
                 }
                 Err(_) => {
                     plan = plan.without_validation();
@@ -2164,6 +2250,24 @@ mod policy_tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
+    }
+
+    /// RENDER-11: the synchronization-features pNext chains only on
+    /// the layer's OWN advertisement of VK_EXT_validation_features —
+    /// fail-closed on the claim. An empty list (the layer absent,
+    /// unenumerable, or too old) and a list without the extension
+    /// both refuse the chaining; instance-creation success alone
+    /// never sets the flag.
+    #[test]
+    fn sync_features_chain_only_when_the_layer_advertises_the_extension() {
+        assert!(layer_advertises_validation_features(&strings(&[
+            "VK_EXT_validation_features"
+        ])));
+        assert!(!layer_advertises_validation_features(&[]));
+        assert!(!layer_advertises_validation_features(&strings(&[
+            "VK_EXT_validation_cache",
+            "VK_EXT_debug_report",
+        ])));
     }
 
     #[test]

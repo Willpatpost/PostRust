@@ -511,9 +511,13 @@ pub fn committed_cell(
 }
 
 /// One NPC's per-tick batch outcome (diagnostics, never authority —
-/// the state itself is the truth).
+/// the state itself is the truth). Named `NpcStepOutcome` to
+/// disambiguate from `player::StepOutcome` (the player step's
+/// fail-visible surface, re-exported bare at the crate root) — the
+/// two were both public `StepOutcome`s in one crate (CORE-13,
+/// nov29audit).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct StepOutcome {
+pub struct NpcStepOutcome {
     /// The DESTINATION waypoint reached this tick, if any (a
     /// crossing that continues walking is not an arrival — the
     /// caller turns a destination arrival into its next commitment,
