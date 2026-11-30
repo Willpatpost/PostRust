@@ -317,6 +317,11 @@ impl VulkanContext {
         atlas: &crate::glyph_atlas::GlyphAtlas,
         config: &RenderConfig,
     ) -> Result<(VulkanContext, bool, bool), RendererError> {
+        // SAFETY: ash FFI loading the process-global Vulkan loader —
+        // ash's unsafe contract is that the loaded library obeys the
+        // Vulkan ABI (trusting the environment's runtime); called
+        // once here at renderer construction, before any Vulkan
+        // state exists to interfere with.
         let entry = unsafe { Entry::load() }
             .map_err(|error| RendererError::NoLoader(format!("{error}")))?;
 
@@ -327,6 +332,12 @@ impl VulkanContext {
         // Windowed drivers return their static platform list either
         // way. The library stays open for the process lifetime next to
         // ash's own dlopen; SDL_Quit releases SDL's handle.
+        // SAFETY: SDL FFI opening the loader process-globally — the
+        // null argument selects SDL's default Vulkan loader; called
+        // before any SDL Vulkan enumeration (the ordering the
+        // adjacent comment names) and released only by SDL_Quit at
+        // process exit, so nothing tears it down under a live
+        // renderer.
         if !unsafe { sdl3::sys::vulkan::SDL_Vulkan_LoadLibrary(core::ptr::null()) } {
             return Err(RendererError::Surface(
                 "SDL could not open the Vulkan loader".into(),
@@ -351,10 +362,19 @@ impl VulkanContext {
         // queue so the run summary makes the limitation explicit (Mac 2
         // review follow-up B).
         let loader_advertised: Vec<String> =
+            // SAFETY: ash FFI on the live loader entry — the
+            // enumeration returns driver-provided data as a plain
+            // copy, and the failure arm inside handles a hostile
+            // loader (recorded as an environment limitation).
             match unsafe { entry.enumerate_instance_extension_properties(None) } {
                 Ok(properties) => properties
                     .iter()
                     .map(|property| {
+                        // SAFETY: the extension-name array is a
+                        // Vulkan string property — spec-guaranteed
+                        // NUL-terminated within its fixed size — in
+                        // a loader-owned struct that outlives this
+                        // read.
                         unsafe { CStr::from_ptr(property.extension_name.as_ptr()) }
                             .to_string_lossy()
                             .into_owned()
@@ -434,6 +454,14 @@ impl VulkanContext {
                 .enabled_layer_names(&layer_names)
                 .push_next(&mut debug_info)
                 .push_next(&mut validation_features);
+            // SAFETY: ash FFI — the create-info's pointer arguments
+            // (the extension/layer name pointers and the pNext
+            // structs) reference locals kept alive in this scope for
+            // the duration of the call; on success the instance is
+            // this constructor's own and destroyed exactly once on
+            // every path (the manifest's Ownership invariant —
+            // installed into the context or released by the ladder
+            // below).
             match unsafe { entry.create_instance(&create_info, None) } {
                 Ok(created) => {
                     instance = Some(created);
@@ -458,6 +486,11 @@ impl VulkanContext {
                     .application_info(&app_info)
                     .flags(plan.create_flags())
                     .enabled_extension_names(&extension_names);
+                // SAFETY: ash FFI — the extension-name pointers
+                // reference the locals bound above, alive for the
+                // call; the created instance is this constructor's
+                // own (the Ownership invariant — `destroy` releases
+                // it exactly once).
                 unsafe { entry.create_instance(&create_info, None) }
                     .map_err(|error| RendererError::Vulkan(format!("create_instance: {error}")))?
             }
@@ -468,9 +501,18 @@ impl VulkanContext {
         // before returning the error, so no path leaks or double-frees.
         let surface_ext = khr::surface::Instance::new(&entry, &instance);
         let debug_utils = ext::debug_utils::Instance::new(&entry, &instance);
+        // SAFETY: SDL FFI — the window reference outlives the call
+        // and the instance handle is the live one just created; the
+        // surface is an instance child destroyed before
+        // `destroy_instance` on every path (the manifest's Lifetime
+        // invariant).
         let surface = match unsafe { window.vulkan_create_surface(instance.handle()) } {
             Ok(surface) => surface,
             Err(error) => {
+                // SAFETY: the partial-init ladder (finding G) — the
+                // instance is this scope's own, nothing was created
+                // from it yet, and the error returns immediately
+                // (exactly once).
                 unsafe { instance.destroy_instance(None) };
                 return Err(RendererError::Surface(format!("{error}")));
             }
@@ -487,9 +529,19 @@ impl VulkanContext {
                         | vk::DebugUtilsMessageTypeFlagsEXT::PERFORMANCE,
                 )
                 .pfn_user_callback(Some(validation_callback));
+            // SAFETY: ash FFI — the callback pointer is a static
+            // `extern "system"` fn matching ash's trampoline type
+            // (the compiler checked the signature at the `Some`
+            // coercion); the messenger is an instance child,
+            // destroyed before the instance on every path (the
+            // manifest's destruction ladder).
             match unsafe { debug_utils.create_debug_utils_messenger(&info, None) } {
                 Ok(messenger) => messenger,
                 Err(error) => {
+                    // SAFETY: the partial-init ladder (finding G) —
+                    // reverse creation order (surface, then
+                    // instance), each exactly once, and the error
+                    // returns immediately.
                     unsafe {
                         surface_ext.destroy_surface(surface, None);
                         instance.destroy_instance(None);
@@ -509,6 +561,10 @@ impl VulkanContext {
         let picked = match pick_physical_device(&instance, &surface_ext, surface) {
             Ok(picked) => picked,
             Err(error) => {
+                // SAFETY: the partial-init ladder (finding G) —
+                // reverse creation order (messenger, surface,
+                // instance), each exactly once; nothing was created
+                // from the picked state yet.
                 unsafe {
                     if messenger != vk::DebugUtilsMessengerEXT::null() {
                         debug_utils.destroy_debug_utils_messenger(messenger, None);
@@ -520,6 +576,10 @@ impl VulkanContext {
             }
         };
         let Some((physical_device, graphics_family, portability_subset)) = picked else {
+            // SAFETY: the partial-init ladder (finding G) — the same
+            // reverse order (messenger, surface, instance), each
+            // exactly once; the no-device refusal returns
+            // immediately.
             unsafe {
                 if messenger != vk::DebugUtilsMessengerEXT::null() {
                     debug_utils.destroy_debug_utils_messenger(messenger, None);
@@ -533,7 +593,16 @@ impl VulkanContext {
             ));
         };
 
+        // SAFETY: ash FFI — an instance-level query on the live
+        // instance in scope (the manifest's Lifetime invariant); the
+        // properties are a plain copy this scope owns. The name
+        // read beside it is a Vulkan string property —
+        // spec-guaranteed NUL-terminated within its fixed size,
+        // inside that copy.
         let properties = unsafe { instance.get_physical_device_properties(physical_device) };
+        // SAFETY: the device-name array is a Vulkan string property
+        // — spec-guaranteed NUL-terminated within its fixed size,
+        // inside the properties copy above.
         let gpu_name = unsafe { CStr::from_ptr(properties.device_name.as_ptr()) }
             .to_string_lossy()
             .into_owned();
@@ -555,6 +624,11 @@ impl VulkanContext {
         // Timestamp support is a queue-family property (corrective
         // finding E): 0 valid bits means timestamps are unsupported and
         // the frame path skips query writes and reads entirely.
+        // SAFETY: ash FFI — an instance-level query on the live
+        // instance; `graphics_family` indexes the family list this
+        // same call returns (the selection ladder chose it from a
+        // per-device family list), so the indexed read below is in
+        // bounds by construction.
         let timestamp_valid_bits = unsafe {
             instance
                 .get_physical_device_queue_family_properties(physical_device)
@@ -562,6 +636,10 @@ impl VulkanContext {
                 .map_or(0, |family| family.timestamp_valid_bits)
         };
 
+        // SAFETY: ash FFI — an instance-level surface query; the
+        // surface handle is the live one created above; a failure
+        // degrades to the empty list (the unwrap_or_default arm —
+        // presentation-mode preference only).
         let supported_present_modes = unsafe {
             surface_ext.get_physical_device_surface_present_modes(physical_device, surface)
         }
@@ -584,10 +662,20 @@ impl VulkanContext {
             .queue_create_infos(&queue_infos)
             .enabled_extension_names(&device_extension_names);
         let device_creation =
+            // SAFETY: ash FFI — the physical device is the picked
+            // one; the create-info's queue and extension pointers
+            // reference locals in scope for the call; on success the
+            // device is this constructor's own, destroyed exactly
+            // once in `destroy` (the manifest's Ownership invariant —
+            // after every state that uses it).
             unsafe { instance.create_device(physical_device, &device_create, None) };
         let device = match device_creation {
             Ok(device) => device,
             Err(error) => {
+                // SAFETY: the partial-init ladder (finding G) —
+                // reverse creation order (messenger, surface,
+                // instance), each exactly once; nothing was created
+                // from the device yet.
                 unsafe {
                     if messenger != vk::DebugUtilsMessengerEXT::null() {
                         debug_utils.destroy_debug_utils_messenger(messenger, None);
@@ -598,6 +686,10 @@ impl VulkanContext {
                 return Err(RendererError::Vulkan(format!("create_device: {error}")));
             }
         };
+        // SAFETY: ash FFI — the family and index are exactly the
+        // ones the device was created with (the queue_info above),
+        // so the returned handle is valid; queues cannot be
+        // destroyed, so there is no ownership to track.
         let graphics_queue = unsafe { device.get_device_queue(graphics_family, 0) };
         let swapchain_ext = khr::swapchain::Device::new(&instance, &device);
         // The device-lifetime pipeline cache (the batch-3 review's
@@ -613,11 +705,20 @@ impl VulkanContext {
         // cleanup (the batch-3 review's P2): the messenger, device,
         // surface, and instance all exist at this point and are
         // released before the error escapes - never leaked.
+        // SAFETY: ash FFI — a fresh device object with a default
+        // (empty) create info; owned by the context from
+        // installation and destroyed in `destroy` after every
+        // pipeline state that used it (the manifest's destruction
+        // ladder).
         let pipeline_cache = match unsafe {
             device.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None)
         } {
             Ok(cache) => cache,
             Err(error) => {
+                // SAFETY: the partial-init ladder (finding G) —
+                // reverse creation order (messenger, device,
+                // surface, instance), each exactly once; no pipeline
+                // was ever created from the cache.
                 unsafe {
                     if messenger != vk::DebugUtilsMessengerEXT::null() {
                         debug_utils.destroy_debug_utils_messenger(messenger, None);
@@ -1029,6 +1130,9 @@ impl VulkanContext {
         &self,
         info: &vk::MemoryAllocateInfo<'_>,
     ) -> Result<vk::DeviceMemory, vk::Result> {
+        // SAFETY: the enclosing unsafe fn's documented contract —
+        // the info is valid for this device and the caller owns the
+        // returned memory; the device handle is this context's own.
         let memory = unsafe { self.device.allocate_memory(info, None) }?;
         self.memory_allocations
             .set(self.memory_allocations.get() + 1);
@@ -1274,6 +1378,10 @@ impl VulkanContext {
     /// this context was built on (the corner's own build does the
     /// same).
     pub(crate) fn pose_binding_limits(&self) -> (u64, u64) {
+        // SAFETY: the fn doc's contract — querying the live
+        // physical device this context was built on (the instance
+        // and device handles are the context's own, alive for the
+        // call — the manifest's Lifetime invariant).
         let limits = unsafe {
             self.instance
                 .get_physical_device_properties(self.physical_device)
@@ -1357,6 +1465,9 @@ impl VulkanContext {
     /// The caller must own the image. This is called on every
     /// destruction path since release always drains owned vectors.
     pub(super) unsafe fn destroy_target_image(&self, image: vk::Image) {
+        // SAFETY: the fn doc's contract — the caller owns the image,
+        // and the owning-vector discipline releases every drained
+        // handle exactly once; the counter below records this one.
         unsafe { self.device.destroy_image(image, None) };
         self.target_image_frees
             .set(self.target_image_frees.get() + 1);
@@ -1365,6 +1476,9 @@ impl VulkanContext {
     /// Destroy a target image view, incrementing the destruction
     /// counter.
     pub(super) unsafe fn destroy_target_image_view(&self, view: vk::ImageView) {
+        // SAFETY: the fn doc's contract — the caller owns the view;
+        // exactly-once by the owning-vector discipline (the image
+        // helper's own argument).
         unsafe { self.device.destroy_image_view(view, None) };
         self.target_view_frees.set(self.target_view_frees.get() + 1);
     }
@@ -1372,6 +1486,8 @@ impl VulkanContext {
     /// Destroy a target framebuffer, incrementing the destruction
     /// counter.
     pub(super) unsafe fn destroy_target_framebuffer(&self, framebuffer: vk::Framebuffer) {
+        // SAFETY: the fn doc's contract — the caller owns the
+        // framebuffer; exactly-once by the owning-vector discipline.
         unsafe { self.device.destroy_framebuffer(framebuffer, None) };
         self.target_framebuffer_frees
             .set(self.target_framebuffer_frees.get() + 1);
@@ -1379,6 +1495,8 @@ impl VulkanContext {
 
     /// Free target memory, incrementing the destruction counter.
     pub(super) unsafe fn free_target_memory(&self, memory: vk::DeviceMemory) {
+        // SAFETY: the fn doc's contract — the caller owns the
+        // memory; exactly-once by the owning-vector discipline.
         unsafe { self.device.free_memory(memory, None) };
         self.target_memory_frees
             .set(self.target_memory_frees.get() + 1);
@@ -1509,6 +1627,15 @@ impl VulkanContext {
         while !self.quarantined_scenes.is_empty() {
             self.release_quarantined_scene();
         }
+        // SAFETY: the destruction-order manifest (vulkan.rs) — the
+        // owning Renderer idled the device and destroyed the frame,
+        // swapchain, and pipeline states before calling here (its
+        // Drop's ladder: frames → swapchain → pipes → ctx); each
+        // handle below is this context's own field, released
+        // exactly once in manifest order — the messenger, the
+        // pipeline cache (a device object, before the device), the
+        // device, the surface (before the instance), the instance
+        // last.
         unsafe {
             if self.messenger != vk::DebugUtilsMessengerEXT::null() {
                 self.debug_utils
@@ -1770,20 +1897,35 @@ fn pick_physical_device(
     surface_ext: &khr::surface::Instance,
     surface: vk::SurfaceKHR,
 ) -> Result<Option<(vk::PhysicalDevice, u32, bool)>, RendererError> {
+    // SAFETY: ash FFI — an instance-level query on the live
+    // instance the caller holds; the returned device handles are
+    // plain copies valid while the instance lives (the manifest's
+    // Lifetime invariant), and the failure is typed below
+    // (RENDER-04's fail-closed ladder).
     let devices = unsafe { instance.enumerate_physical_devices() }
         .map_err(|error| device_query_failed("enumerate_physical_devices", error))?;
     let mut best: Option<(u64, vk::PhysicalDevice, u32, bool)> = None;
     for device in devices {
+        // SAFETY: ash FFI — an instance-level query on the live
+        // instance; the device handle came from the enumeration
+        // above; the properties are a plain copy.
         let properties = unsafe { instance.get_physical_device_properties(device) };
         let score = match properties.device_type {
             vk::PhysicalDeviceType::DISCRETE_GPU => 100,
             vk::PhysicalDeviceType::INTEGRATED_GPU => 10,
             _ => 1,
         };
+        // SAFETY: ash FFI — an instance-level query on the live
+        // instance; the family list is a plain copy used only for
+        // the candidacy scan below.
         let families = unsafe { instance.get_physical_device_queue_family_properties(device) };
         let mut chosen_family = None;
         for (index, family) in families.iter().enumerate() {
             if family.queue_flags.contains(vk::QueueFlags::GRAPHICS) {
+                // SAFETY: ash FFI — an instance-level surface query;
+                // the surface handle is the caller's live one (the
+                // manifest's Lifetime invariant); the failure is
+                // typed at the map below (the fail-closed ladder).
                 let presents = unsafe {
                     surface_ext.get_physical_device_surface_support(device, index as u32, surface)
                 }
@@ -1800,12 +1942,21 @@ fn pick_physical_device(
             continue;
         };
         let advertised: Vec<String> =
+            // SAFETY: ash FFI — an instance-level query on the live
+            // instance; the extension properties are a plain copy
+            // (the failure typed at the map below), and each name
+            // read in the map is a spec-guaranteed NUL-terminated
+            // string property inside that copy.
             unsafe { instance.enumerate_device_extension_properties(device) }
                 .map_err(|error| {
                     device_query_failed("enumerate_device_extension_properties", error)
                 })?
                 .iter()
                 .map(|property| {
+                    // SAFETY: the extension-name array is a Vulkan
+                    // string property — spec-guaranteed NUL-
+                    // terminated within its fixed size — inside the
+                    // copy the enumeration above returned.
                     unsafe { CStr::from_ptr(property.extension_name.as_ptr()) }
                         .to_string_lossy()
                         .into_owned()
@@ -1817,6 +1968,10 @@ fn pick_physical_device(
         if !capabilities.swapchain {
             continue;
         }
+        // SAFETY: ash FFI — an instance-level surface query on the
+        // caller's live handles; the failure is typed at the map
+        // below (the fail-closed ladder); an empty offering skips
+        // the candidate.
         let formats = unsafe { surface_ext.get_physical_device_surface_formats(device, surface) }
             .map_err(|error| {
             device_query_failed("get_physical_device_surface_formats", error)
@@ -1856,6 +2011,9 @@ fn device_query_failed(step: &'static str, error: vk::Result) -> RendererError {
 pub(crate) fn pick_surface_format(
     ctx: &VulkanContext,
 ) -> Result<(vk::Format, vk::ColorSpaceKHR), RendererError> {
+    // SAFETY: ash FFI — an instance-level surface query on the
+    // context's own live handles (the manifest's Lifetime
+    // invariant); the failure is typed at the map below.
     let formats = unsafe {
         ctx.surface_ext
             .get_physical_device_surface_formats(ctx.physical_device, ctx.surface)
@@ -1946,18 +2104,26 @@ pub(crate) fn pick_depth_format(
     preference: DepthFormatPreference,
 ) -> Result<vk::Format, RendererError> {
     // Query support for each format once for the fallback logic.
+    // SAFETY: ash FFI — an instance-level format-properties query on
+    // the caller's live instance and physical device (the manifest's
+    // Lifetime invariant); the three reads are plain copies feeding
+    // the pure negotiation below.
     let supports_d32 = unsafe {
         instance
             .get_physical_device_format_properties(physical_device, vk::Format::D32_SFLOAT)
             .optimal_tiling_features
             .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
     };
+    // SAFETY: the same instance-level format-properties query — the
+    // caller's live handles, a plain copy (the d32 note above).
     let supports_d24_s8 = unsafe {
         instance
             .get_physical_device_format_properties(physical_device, vk::Format::D24_UNORM_S8_UINT)
             .optimal_tiling_features
             .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
     };
+    // SAFETY: the same instance-level format-properties query — the
+    // caller's live handles, a plain copy (the d32 note above).
     let supports_d16 = unsafe {
         instance
             .get_physical_device_format_properties(physical_device, vk::Format::D16_UNORM)
@@ -1983,6 +2149,11 @@ pub(crate) fn pick_depth_format(
 
 /// Safe-to-call device idle used by the renderer's ordered teardown.
 pub(crate) fn device_idle(ctx: &VulkanContext) -> Result<(), RendererError> {
+    // SAFETY: ash FFI — the device handle is the context's own and
+    // live; the wait is the destruction-order ladder's own drain
+    // (the manifest runs it before every destroy/recreate), and the
+    // result is classified through `RendererError::vk` (a device
+    // loss surfaces typed).
     unsafe { ctx.device.device_wait_idle() }
         .map_err(|error| RendererError::vk(error, "device_wait_idle"))
 }
