@@ -18,7 +18,7 @@
 //! corruption, ambiguity, cancellation), the pipeline's codec/stale/
 //! unknown/medium-failure windows, and the encounter's AwardState
 //! regressions are covered in-module (journal.rs 21, pipeline.rs 15,
-//! encounter.rs 13, recovery.rs 16, envelope.rs 25, consequence.rs
+//! encounter.rs 13, recovery.rs 16, envelope.rs 26, consequence.rs
 //! 31) and by the real child-process suites (`journal_process.rs`,
 //! `process.rs`, `b3_process.rs`); THIS file drives the crash-window
 //! COMPOSITIONS — what a fresh process observes and re-derives after
@@ -26,7 +26,11 @@
 //! Spine/RegionDirector reconstruction (Contract B's exact
 //! transitions), and the snapshot-published anchor (here the anchor
 //! is the caller-constructed generic form). *Blocked:* nothing in the
-//! generic machinery.
+//! generic machinery. The fixtures' identity regions stay in-layout
+//! (`0..REGION_COUNT-1`): the envelope surface enforces the
+//! application's region layout on every encode and decode, so the
+//! generic stand-ins use the application's own range as their
+//! discriminator space.
 //!
 //! **The simulated crash is honest:** dropping every instance and
 //! reopening from disk leaves exactly what a process death leaves
@@ -963,7 +967,7 @@ fn conservation_and_atomicity_after_every_recovery() {
     // provisional under one identity — both classes of an actionable
     // committed transaction apply, the whole envelope at once.
     let dir = TestDir::new("battery-mixed");
-    let x = ConsequenceId::new(8, 1, 1);
+    let x = ConsequenceId::new(0, 1, 1);
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
@@ -1000,7 +1004,7 @@ fn conservation_and_atomicity_after_every_recovery() {
     // exactly the hole (2) and the beyond (4) apply, composing back
     // to one span.
     let dir = TestDir::new("battery-hole");
-    let h = ConsequenceId::new(8, 2, 1);
+    let h = ConsequenceId::new(0, 2, 1);
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
@@ -1036,8 +1040,8 @@ fn conservation_and_atomicity_after_every_recovery() {
     // capture under distinct identities: the movement applies
     // whole-or-not by identity, conservation exact.
     let dir = TestDir::new("battery-movement");
-    let mover = ConsequenceId::new(8, 3, 1);
-    let earner = ConsequenceId::new(8, 4, 1);
+    let mover = ConsequenceId::new(0, 3, 1);
+    let earner = ConsequenceId::new(0, 4, 1);
     let prior = counters(8, SignalLane::Captured, 8);
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
