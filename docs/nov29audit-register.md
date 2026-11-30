@@ -147,3 +147,17 @@ crates (dispatch only when code lanes are quiet or scope around them).
   block refreshed in the same PR (the #92-era block replaced). **P3 scoreboard:
   4 of 33** (CORE-06, CORE-04, CORE-07, RENDER-06).
 - **11:43–11:57Z** — **na8 LANDED**: PR #102 merged on 20/20 green (`048d38d`). Lane `ee/na8-anchor-coverage-cost` @ `badf82e` (witness/fix pairs; freshness-merged `f79ba97` through post-#101 main), seat-verified (teeth x3 incl. the span-sabotage oracle bite; g1 544/47/57 + g3 251/7/20 composed-MEASURED; heavy sum 899). Arms: SLICE-02 `awarded_through` (the aggregate span, identity-pinned by the W1 oracle GREEN through the swap); SLICE-03 the CHECKED arm (`InstallIncompatible`, the forged-coherent saturation hazard closed); SLICE-04 `checked_sub` → the refused shape. The prize recorded: `build_anchor` 116.6 ms → 38.5 µs (8×50k soak-scale). **P3 scoreboard: 7 of 33** (+ SLICE-02/03/04).
+
+### P3 wave 2 (dispatched 12:20Z from main `048d38d`)
+
+| Lane | Findings | State |
+|---|---|---|
+| na9 | PERSIST-06 + PERSIST-07 (the rotation batch) | DISPATCHED (`ee/na9-rotation-batch` @ `048d38d`, ses_dd3a8dc75ffewdbzpRn74iwauy) |
+| na10 | SLICE-05 + SLICE-06 (the demo-battery residuals) | DISPATCHED (`ee/na10-demo-battery-residuals` @ `048d38d`, ses_dd3a8b8f5ffebLrDWRSDSNkNvh) |
+| na11 | CORE-03 + CORE-05 (the per-frame cost residuals) | DISPATCHED (`ee/na11-perframe-cost` @ `048d38d`, ses_dd3a8a218ffe04IHfLWzTaTGEK) |
+
+Wave-3 runway: PERSIST-08/09 (AFTER na9 — the journal.rs seam), RENDER-03/04
+(the context.rs typed-refusal pair), RENDER-05/08 (the manifest + SAFETY
+comments), SHELL-02/04; then RENDER-07 (M) + RENDER-09 (the SAFETY pass) +
+SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
+(DOCS-05/06/07/08/10); DOCS-09 stays owner-confirm-first.
