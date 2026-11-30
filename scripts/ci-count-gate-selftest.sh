@@ -32,7 +32,7 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (866/68/91 after the desktop hub and local preference tests), and the three
+#      (867/68/91 after the PR-2 source-validation witness), and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
@@ -372,7 +372,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 866 ] && note "the three heavy-group passed pins sum to the current aggregate (866)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 866"
+[ "$heavy_sum_p" -eq 867 ] && note "the three heavy-group passed pins sum to the current aggregate (867)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 867"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
@@ -422,8 +422,8 @@ for g in g1 g2 g3; do
   dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   dsum=$((dsum + dp))
 done
-if [ "$dsum" -eq 866 ]; then
-  failed "a moved group pin still summed to 866 (the sum control cannot bite)"
+if [ "$dsum" -eq 867 ]; then
+  failed "a moved group pin still summed to 867 (the sum control cannot bite)"
 else
   note "a moved group pin breaks the sum control (doctored sum $dsum)"
 fi

@@ -579,11 +579,23 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
 mod tests {
     use super::*;
     use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    /// The monotonic per-process scratch counter. The lib battery's
+    /// parallel test threads can draw the SAME nanosecond timestamp
+    /// on clocks with coarse practical granularity (observed on the
+    /// macOS ARM64 runner: PR #85's run 46359072636, job
+    /// 141649851284 — `AlreadyExists` at this helper's create_dir),
+    /// so the timestamp alone is not a nonce. The counter makes
+    /// same-process collisions impossible; the pid separates
+    /// processes.
+    static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
     fn scratch_root() -> PathBuf {
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "postrust-hub-{}-{}",
+            "postrust-hub-{}-{seq}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
