@@ -1568,4 +1568,188 @@ mod tests {
             "the released arena's handles resolve to nothing elsewhere"
         );
     }
+
+    /// The crowd-tick allocation census seam (CORE-05's cost witness
+    /// — the engine-persist journal's `hash_stream_alloc_seam`
+    /// precedent: an inline `#[cfg(test)]` counting allocator,
+    /// thread-attributed, so the lib battery measures the identical
+    /// code without a new integration target).
+    ///
+    /// SAFETY (the `unsafe impl GlobalAlloc`): every method delegates
+    /// to `std::alloc::System` unchanged, inheriting its guarantees;
+    /// the counting state is `thread_local!` `Cell`s updated with no
+    /// allocation inside the allocator path (no reentrancy hazard);
+    /// `thread_local!` access inside `alloc` is sound for the
+    /// pre-initialized const form used here (a `Cell<bool>` fast-path
+    /// read without destructors, so no registration/alloc can occur
+    /// on first access). The workspace denies `unsafe_code`; this
+    /// test-support module needs the one `unsafe impl GlobalAlloc` a
+    /// counting allocator IS — the scoped allow keeps the deny
+    /// everywhere else (the shipped library code carries none).
+    mod crowd_alloc_seam {
+        #![allow(unsafe_code)]
+
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::Cell;
+
+        thread_local! {
+            static MEASURING: Cell<bool> = const { Cell::new(false) };
+            static EVENTS: Cell<u64> = const { Cell::new(0) };
+            static BYTES: Cell<u64> = const { Cell::new(0) };
+        }
+
+        #[global_allocator]
+        static CROWD_ALLOC: CrowdAlloc = CrowdAlloc;
+
+        /// Enables allocation-event counting for the current thread
+        /// until dropped. The counters start at zero on creation.
+        pub struct CrowdAllocScope;
+
+        impl CrowdAllocScope {
+            pub fn new() -> Self {
+                EVENTS.with(|events| events.set(0));
+                BYTES.with(|bytes| bytes.set(0));
+                MEASURING.with(|measuring| measuring.set(true));
+                CrowdAllocScope
+            }
+
+            /// The allocation events and bytes counted so far in
+            /// this scope.
+            pub fn counted(&self) -> (u64, u64) {
+                (
+                    EVENTS.with(|events| events.get()),
+                    BYTES.with(|bytes| bytes.get()),
+                )
+            }
+        }
+
+        impl Drop for CrowdAllocScope {
+            fn drop(&mut self) {
+                MEASURING.with(|measuring| measuring.set(false));
+            }
+        }
+
+        struct CrowdAlloc;
+
+        impl CrowdAlloc {
+            fn charge(&self, size: usize) {
+                MEASURING.with(|measuring| {
+                    if measuring.get() {
+                        EVENTS.with(|events| events.set(events.get() + 1));
+                        BYTES.with(|bytes| bytes.set(bytes.get().saturating_add(size as u64)));
+                    }
+                });
+            }
+        }
+
+        unsafe impl GlobalAlloc for CrowdAlloc {
+            // SAFETY: forwarded unchanged to the system allocator
+            // (which satisfies the global allocator contract); the
+            // counting increments cannot reenter allocation.
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                self.charge(layout.size());
+                // SAFETY: forwarded unchanged.
+                unsafe { System.alloc(layout) }
+            }
+
+            // SAFETY: forwarded unchanged; dealloc charges nothing
+            // (the census counts allocation events, not frees).
+            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+                // SAFETY: forwarded unchanged.
+                unsafe { System.dealloc(ptr, layout) }
+            }
+
+            // SAFETY: forwarded unchanged; realloc charges as one
+            // event at the new size.
+            unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+                self.charge(new_size);
+                // SAFETY: forwarded unchanged.
+                unsafe { System.realloc(ptr, layout, new_size) }
+            }
+
+            // SAFETY: forwarded unchanged.
+            unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+                self.charge(layout.size());
+                // SAFETY: forwarded unchanged.
+                unsafe { System.alloc_zeroed(layout) }
+            }
+        }
+    }
+
+    /// CORE-05's cost witness: the admitted crowd path's per-tick
+    /// evaluation allocates NOTHING after the first frame. Stated
+    /// crowd: N = 64 characters (one shared admitted skeleton and
+    /// walk clip, per-character phase offsets — the corner demo's
+    /// crowd shape), 60 presented ticks; the measured window is the
+    /// STEADY STATE (frame 2 onward, every buffer's capacity
+    /// retained — the pose buffer already rides the `sample_into`
+    /// discipline the audit names as the landed half). The per-frame
+    /// FNV digest over the packed pose blocks proves the loop did
+    /// real, moving work. The wall-clock row prints beside
+    /// (pod-observational, never gated).
+    #[test]
+    fn admitted_crowd_ticks_allocate_nothing_after_the_first_frame() {
+        const CROWD: usize = 64;
+        const TICKS: usize = 60;
+        let skeleton = SkeletonAsset::new(&crate::humanoid_skeleton()).expect("the fixture admits");
+        let clip = ClipAsset::from_compat(&crate::walk_clip()).expect("the walk clip admits");
+        // The pose buffer is the caller-owned discipline that already
+        // exists (`sample_into`); the trio's buffers are the finding.
+        let mut pose = Vec::new();
+        let mut digests: Vec<u64> = Vec::new();
+        let mut steady_ns: Vec<u64> = Vec::new();
+        let mut counts: Vec<(usize, (u64, u64))> = Vec::new();
+        for tick in 0..=TICKS {
+            let digest_of = |tick: usize, character: usize| {
+                (tick as f32 / 60.0 + character as f32 / 65536.0 * 1.1).rem_euclid(clip.duration())
+            };
+            let scope = crowd_alloc_seam::CrowdAllocScope::new();
+            let started = std::time::Instant::now();
+            let mut digest: u64 = crate::FNV_OFFSET_BASIS;
+            for character in 0..CROWD {
+                clip.sample_into(digest_of(tick, character), &mut pose);
+                let worlds = compose_joint_worlds(&skeleton, &pose);
+                let skins = skin_matrices_admitted(&worlds, &skeleton);
+                let bytes = pack_pose_block(&skins);
+                for &byte in bytes.iter() {
+                    digest ^= u64::from(byte);
+                    digest = digest.wrapping_mul(crate::FNV_PRIME);
+                }
+            }
+            let elapsed = started.elapsed();
+            let counted = scope.counted();
+            drop(scope);
+            digests.push(digest);
+            if tick > 0 {
+                steady_ns.push(elapsed.as_nanos() as u64);
+                counts.push((tick, counted));
+            }
+        }
+        let distinct = {
+            let mut sorted = digests.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            sorted.len()
+        };
+        assert!(
+            distinct >= 3,
+            "the crowd moves across ticks ({distinct} distinct frame digests)"
+        );
+        steady_ns.sort_unstable();
+        println!(
+            "crowd tick at {CROWD} characters x 11 joints: {} ns median per steady tick \
+             (60 frames, the per-frame FNV over {CROWD} packed blocks)",
+            steady_ns[steady_ns.len() / 2]
+        );
+        // The counted gate — asserted AFTER the rows print, so a red
+        // run still carries the timing evidence.
+        for &(frame, counted) in &counts {
+            assert_eq!(
+                counted,
+                (0, 0),
+                "steady frame {frame}: the crowd tick allocates nothing after the first \
+                 frame (the caller-owned-buffer discipline across the whole trio)"
+            );
+        }
+    }
 }

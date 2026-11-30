@@ -1529,7 +1529,9 @@ thread_local! {
 
 /// Records one entry visited by a class-keyed extraction path, a
 /// bulk `extract_if` closure, the held map's full collect/view walk,
-/// or a held-side indexed member loop (see
+/// a held-side indexed member loop, or the blocked watermark scan
+/// arm (the pre-CORE-03 form — the red-witness instrumentation the
+/// watermark cost battery reads; see
 /// `T09_INDEXED_ENTRIES_TOUCHED`).
 /// Test-only; empty in production builds.
 #[inline]
@@ -2954,6 +2956,7 @@ impl<W: World> Spine<W> {
             .chain(self.far_queue.peek().map(|item| item.0.due))
             .min();
         for event in self.blocked.values() {
+            note_indexed_entry_touched();
             let due = event.schedule.due();
             min = Some(min.map_or(due, |m| m.min(due)));
         }
@@ -14261,6 +14264,251 @@ mod tests {
             suspend_indexed_walks[2],
             suspend_scan_walks[2]
         );
+    }
+
+    /// The pre-CORE-03 watermark construction, VERBATIM (the na8 W1
+    /// discipline: the reference side stays the legacy construction
+    /// the production form replaces, so a swap can never change an
+    /// answer without this oracle going red). The blocked arm is the
+    /// full-map scan; the held arm already reads `held_index` (the
+    /// base form's own state).
+    fn scan_min_pending_due<W: World>(spine: &Spine<W>) -> Option<Tick> {
+        let mut min = spine
+            .near_queue
+            .peek()
+            .map(|item| item.0.due)
+            .into_iter()
+            .chain(spine.far_queue.peek().map(|item| item.0.due))
+            .min();
+        for event in spine.blocked.values() {
+            let due = event.schedule.due();
+            min = Some(min.map_or(due, |m| m.min(due)));
+        }
+        if let Some((due, _)) = spine.held_index.first() {
+            min = Some(min.map_or(*due, |m| m.min(*due)));
+        }
+        min
+    }
+
+    /// The base `processed_through` composition over the scan
+    /// reference — the verbatim shape of the watermark's public
+    /// consumer (the graphical overlay's per-frame query).
+    fn scan_processed_through<W: World>(spine: &Spine<W>) -> Option<Tick> {
+        let max_exec = spine.max_executed_due()?;
+        match scan_min_pending_due(spine) {
+            Some(min_pending) => {
+                let due = min_pending.as_u64();
+                if due == 0 {
+                    None
+                } else {
+                    Some(Tick(max_exec.as_u64().min(due - 1)))
+                }
+            }
+            None => Some(max_exec),
+        }
+    }
+
+    /// CORE-03's identity pin: the watermark's blocked arm answers
+    /// EXACTLY as the scan construction did, across interleaved
+    /// park/release/requeue/suspend/resume/reclassify shapes and a
+    /// save/restore boundary — `min_pending_due` and every surface
+    /// that consumes it (`processed_through`) compared at every
+    /// boundary. Equal dues are deliberately in the fixture (the
+    /// tie-break case: the scan folds a VALUE minimum over the map's
+    /// dues; the `(due, seq)` index order attains the same minimum
+    /// value — which member attains it was never observable).
+    #[test]
+    fn watermark_blocked_arm_matches_the_scan_form_across_interleavings() {
+        let check = |spine: &Spine<SaveableNoopWorld>, step: &str| {
+            assert_eq!(
+                spine.min_pending_due(),
+                scan_min_pending_due(spine),
+                "min_pending_due at {step}: the blocked arm's answer is the scan's"
+            );
+            assert_eq!(
+                spine.processed_through(),
+                scan_processed_through(spine),
+                "processed_through at {step}: the watermark's public consumer is the scan's"
+            );
+        };
+        let mut spine = Spine::new(SaveableNoopWorld, 10_000);
+        // The park-heavy shape (the run_class_workload anchor): the
+        // parker's due sits far past every dependent's, so each
+        // dependent PARKS at its own due tick.
+        let parker = spine
+            .schedule(spec(0, Field::Far, 400, 7))
+            .expect("anchor scheduling is valid");
+        for i in 0..30u64 {
+            // Dues cycling 5..=24 — with exact TIES inside (every
+            // twentieth reuses a due) and both lanes mixed.
+            let due = 5 + (i % 20);
+            let field = if i.is_multiple_of(3) {
+                Field::Far
+            } else {
+                Field::Near
+            };
+            let dependent = EventSpec::new(
+                EventClass::new(1),
+                Schedule::AtLogicalTime { due: Tick(due) },
+                100 + i,
+            )
+            .in_field(field)
+            .with_dependencies(vec![parker]);
+            spine
+                .schedule(dependent)
+                .expect("dependent scheduling is valid");
+        }
+        spine.run_ticks(24);
+        assert_eq!(spine.blocked_count(), 30, "every dependent parked");
+        check(&spine, "the park storm");
+
+        // Suspend a third of the blocked set (the extract_if arm).
+        assert_eq!(spine.suspend_matching(|view| view.payload % 3 == 0), 10);
+        check(&spine, "blocked suspension");
+
+        // Resume part of the held set: the parker is still unexecuted,
+        // so every resumed member RE-PARKS (the requeue leg through
+        // the blocked map's re-entry).
+        assert_eq!(spine.resume_matching(|view| view.payload % 9 == 0), 3);
+        check(&spine, "resume re-park");
+
+        // The staged exact-ID suspension on blocked members.
+        let staged: Vec<EventId> = spine
+            .collect_matching(|_| true)
+            .iter()
+            .filter(|view| spine.blocked.contains_key(&view.id.seq))
+            .take(4)
+            .map(|view| view.id)
+            .collect();
+        assert_eq!(
+            spine
+                .suspend_ids_staged(&staged)
+                .expect("the staged plan validates"),
+            4
+        );
+        check(&spine, "the staged suspension");
+
+        // Reclassify across lanes: blocked members flip their lane
+        // field only (the index key (due, seq) is untouched by
+        // construction — the field doc's stability argument).
+        assert!(
+            spine.reclassify_matching(|view| view.class == EventClass::new(1), Field::Far) > 0,
+            "some blocked member changes lanes"
+        );
+        check(&spine, "reclassify");
+
+        // Drive past the parker's due: it executes, every remaining
+        // waiter RELEASES through the unblock path and runs — the
+        // blocked map empties through the release site.
+        spine.run_ticks(376);
+        assert_eq!(
+            spine.blocked_count(),
+            0,
+            "the parker's execution released everyone"
+        );
+        check(&spine, "the release");
+
+        // A save/restore boundary with a NON-EMPTY blocked map: the
+        // restored spine rebuilds its derived index from the
+        // canonical map, so the answers must survive the wire.
+        let parker2 = spine
+            .schedule(spec(0, Field::Far, 10_000, 0))
+            .expect("the second anchor schedules");
+        for i in 0..12u64 {
+            let dependent = EventSpec::new(
+                EventClass::new(2),
+                Schedule::AtLogicalTime {
+                    due: Tick(300 + i * 7),
+                },
+                i,
+            )
+            .in_field(Field::Near)
+            .with_dependencies(vec![parker2]);
+            spine
+                .schedule(dependent)
+                .expect("the second storm schedules");
+        }
+        spine.run_ticks(12);
+        assert_eq!(spine.blocked_count(), 12);
+        check(&spine, "the second storm");
+        let bytes = spine.save_bytes();
+        let restored =
+            Spine::restore(&bytes, Diagnostics::new(Level::Off)).expect("the save restores");
+        check(&restored, "the restored spine");
+        assert_eq!(
+            restored.min_pending_due(),
+            spine.min_pending_due(),
+            "the watermark survives the save/restore boundary"
+        );
+        assert_eq!(
+            restored.engine_fingerprint(),
+            spine.engine_fingerprint(),
+            "the restored spine fingerprints identically"
+        );
+    }
+
+    /// CORE-03's cost witness: the watermark query never walks the
+    /// blocked map. The park-heavy fixture (one never-executing
+    /// anchor, N dependents with interleaved dues and ties, both
+    /// lanes), then the T09 entries-touched counter around the
+    /// queries — the indexed arm must touch ZERO blocked entries at
+    /// every size. RED at base: the scan arm measures N entries per
+    /// call (the recorded baseline, captured at the witness commit).
+    /// The wall-clock row prints beside it (pod-observational, never
+    /// gated — the suspension battery's dormant-cost discipline).
+    #[test]
+    fn watermark_queries_never_walk_the_blocked_map() {
+        for &n in &[1_000usize, 10_000] {
+            let mut spine = Spine::new(NoopWorld, 100_000);
+            let anchor = spine
+                .schedule(spec(0, Field::Far, 100_000, 0))
+                .expect("anchor scheduling is valid");
+            for i in 0..n as u64 {
+                let due = 5 + (i % 20);
+                let field = if i.is_multiple_of(3) {
+                    Field::Far
+                } else {
+                    Field::Near
+                };
+                let dependent = EventSpec::new(
+                    EventClass::new(1),
+                    Schedule::AtLogicalTime { due: Tick(due) },
+                    i,
+                )
+                .in_field(field)
+                .with_dependencies(vec![anchor]);
+                spine
+                    .schedule(dependent)
+                    .expect("dependent scheduling is valid");
+            }
+            spine.run_ticks(24);
+            assert_eq!(spine.blocked_count(), n, "the whole fixture parked");
+            assert_eq!(
+                spine.min_pending_due(),
+                Some(Tick(5)),
+                "size {n}: the minimum due is the fixture's smallest"
+            );
+            // The pod-observational wall-clock row (never gated),
+            // printed before the counted assert so a red run still
+            // carries the timing evidence.
+            let per_query = class_median_ns(64, || {
+                let _ = spine.min_pending_due();
+            });
+            // The counted probe: 64 queries must touch NOTHING.
+            T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            for _ in 0..64 {
+                let _ = spine.min_pending_due();
+            }
+            let touched = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            println!(
+                "watermark query at {n} parked: {per_query} ns median per query \
+                 (64 queries, {touched} blocked entries touched)"
+            );
+            assert_eq!(
+                touched, 0,
+                "size {n}: the watermark query touches no blocked entry (the index arm)"
+            );
+        }
     }
 
     /// THE UPDATE COST (the lane's third mandatory test): the index
