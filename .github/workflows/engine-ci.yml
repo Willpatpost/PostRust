@@ -3782,7 +3782,11 @@ jobs:
           # lib test (190 -> 191 measured on Windows). The exact g1
           # invocation measured 511 passed / 47 ignored / 57 summaries,
           # so the heavy aggregate moves 860 -> 861.
-          expected=511
+          # Local preferences and recents add five engine-slice lib
+          # cases (191 -> 196 measured on Windows). The grouped
+          # results are 516 passed / 47 ignored / 57 summaries,
+          # moving the heavy aggregate from 861 to 866.
+          expected=516
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
