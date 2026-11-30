@@ -1519,6 +1519,12 @@ thread_local! {
     /// The keyed lane's bulk-rebuild passes (§4.6's heapify + one-pass
     /// positions rebuild).
     static T09_KEYED_REBUILD_PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The class-index maintenance event count — one per membership
+    /// mutation (a track/drop on the queued/blocked/held sets), the
+    /// update-cost census's per-op measure (the whole of the index's
+    /// per-transition update work; the keyed lanes' sift upkeep rides
+    /// `T09_KEYED_ELEMENT_MOVES` beside it).
+    static T09_CLASS_MAINTENANCE_EVENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Records one entry visited by a class-keyed extraction path, a
@@ -1548,6 +1554,17 @@ fn note_keyed_element_move() {
 fn note_keyed_rebuild_pass() {
     #[cfg(test)]
     T09_KEYED_REBUILD_PASSES.with(|counter| counter.set(counter.get() + 1));
+}
+
+/// Records one class-index membership mutation — one track/drop on
+/// the queued/blocked/held member sets, the whole of the index's
+/// per-transition update work (see
+/// `T09_CLASS_MAINTENANCE_EVENTS`; each such mutation is one O(log)
+/// keyed-set operation). Test-only; empty in production builds.
+#[inline]
+fn note_class_maintenance_event() {
+    #[cfg(test)]
+    T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.set(counter.get() + 1));
 }
 
 /// Converts a buffer slot to the positions map's u32 value: the lane
@@ -2384,6 +2401,7 @@ fn class_track_queued(
     due: Tick,
     seq: u64,
 ) {
+    note_class_maintenance_event();
     let membership = index.entry(class).or_default();
     match field {
         Field::Near => {
@@ -2398,6 +2416,7 @@ fn class_track_queued(
 /// Drops one queued member; the outer entry leaves with the class's
 /// last member anywhere.
 fn class_drop_queued(index: &mut ClassIndex, class: EventClass, field: Field, due: Tick, seq: u64) {
+    note_class_maintenance_event();
     let Some(membership) = index.get_mut(&class) else {
         return;
     };
@@ -2417,6 +2436,7 @@ fn class_drop_queued(index: &mut ClassIndex, class: EventClass, field: Field, du
 /// Records one blocked member (ascending-seq canonical order comes
 /// from the set itself).
 fn class_track_blocked(index: &mut ClassIndex, class: EventClass, seq: u64) {
+    note_class_maintenance_event();
     index.entry(class).or_default().blocked.insert(seq);
 }
 
@@ -2424,6 +2444,7 @@ fn class_track_blocked(index: &mut ClassIndex, class: EventClass, seq: u64) {
 /// blocked obligation's field irrelevant here — membership is
 /// lane-blind until the release path re-queues it).
 fn class_drop_blocked(index: &mut ClassIndex, class: EventClass, seq: u64) {
+    note_class_maintenance_event();
     let Some(membership) = index.get_mut(&class) else {
         return;
     };
@@ -2435,11 +2456,13 @@ fn class_drop_blocked(index: &mut ClassIndex, class: EventClass, seq: u64) {
 
 /// Records one held member.
 fn class_track_held(index: &mut ClassIndex, class: EventClass, seq: u64) {
+    note_class_maintenance_event();
     index.entry(class).or_default().held.insert(seq);
 }
 
 /// Drops one held member.
 fn class_drop_held(index: &mut ClassIndex, class: EventClass, seq: u64) {
+    note_class_maintenance_event();
     let Some(membership) = index.get_mut(&class) else {
         return;
     };
@@ -14248,9 +14271,14 @@ mod tests {
     /// post-stage-2, the keyed lanes' sift upkeep: one hash probe
     /// plus two map writes per sift swap (measured BESIDE the CA-08
     /// overhead, never replacing it — the design's §1.7 discipline).
-    /// Bounded by a small multiple of the plain path's per-op cost,
-    /// growing sub-linearly (log) in the population. The lazy gate
-    /// is pinned beside it: a spine whose driver never makes a
+    /// THE ASSERTIONS are the T09 probe's DETERMINISTIC counters
+    /// (the census discipline — exact integers, never timings): the
+    /// membership-mutation count is the fixture's exact per-transition
+    /// arithmetic (one mutation per transition, the plain twin zero),
+    /// the keyed element moves are depth-bounded per lane operation,
+    /// and no bulk-rebuild pass ever runs; the per-op move rate's
+    /// sub-linearity is the cross-multiplied integer form. The lazy
+    /// gate is pinned beside it: a spine whose driver never makes a
     /// class-keyed call stays unmaterialized AND PLAIN through the
     /// whole workload — the property that keeps the
     /// `spine_allocations` pins' scenario byte-identical.
@@ -14298,7 +14326,78 @@ mod tests {
 
     #[test]
     fn class_index_maintenance_overhead_is_bounded_and_the_index_stays_lazy() {
+        // THE DETERMINISTIC UPDATE CENSUS (the T09 probe discipline —
+        // exact integers, never timings): the index's per-transition
+        // update work is EXACTLY one membership mutation per
+        // transition — the fixture's own arithmetic: the anchor
+        // tracks once and never resolves, every free entry tracks at
+        // schedule and drops at execution (two each), every tenth
+        // entry parks on the anchor (track at schedule + drop-queued
+        // + track-blocked at the park, three each) — 2×total +
+        // total/10 + 1 membership mutations, INDEPENDENT of tick
+        // count, layout, and runner. The plain twin mutates NOTHING
+        // (the lazy gate's counter form). The keyed upkeep beside it:
+        // element moves bounded by the lane DEPTH per lane operation
+        // (2×total + 1 lane ops — one push per schedule, one pop per
+        // execution, one keyed removal per park) and ZERO
+        // bulk-rebuild passes (the sift upkeep only).
+        let mut first_moves = 0u64;
+        let mut first_lane_ops = 1u64;
+        let mut last_moves = 0u64;
+        let mut last_lane_ops = 1u64;
         for &total in &[2_000usize, 20_000] {
+            let tenth = total / 10;
+            let events_expected = (2 * total + tenth + 1) as u64;
+            let lane_ops = (2 * total + 1) as u64;
+            let depth = u64::from(64 - (total as u64).leading_zeros().max(1));
+
+            T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.set(0));
+            let _plain_probe = run_class_workload(total, false);
+            assert_eq!(
+                T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.get()),
+                0,
+                "population {total}: the plain workload never mutates the index (the lazy \
+                 gate, counter form)"
+            );
+
+            T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.set(0));
+            T09_KEYED_ELEMENT_MOVES.with(|counter| counter.set(0));
+            T09_KEYED_REBUILD_PASSES.with(|counter| counter.set(0));
+            let _live_probe = run_class_workload(total, true);
+            let events = T09_CLASS_MAINTENANCE_EVENTS.with(|counter| counter.get());
+            let moves = T09_KEYED_ELEMENT_MOVES.with(|counter| counter.get());
+            let passes = T09_KEYED_REBUILD_PASSES.with(|counter| counter.get());
+            assert_eq!(
+                events,
+                events_expected,
+                "population {total}: the maintained index mutates exactly once per \
+                 transition (the anchor once, {tenth} parked tenths three each, \
+                 {} free entries two each)",
+                total - tenth
+            );
+            assert_eq!(
+                passes, 0,
+                "population {total}: the maintained path bulk-rebuilds no lane (the sift \
+                 upkeep only)"
+            );
+            assert!(
+                moves <= lane_ops * (2 * depth + 2),
+                "population {total}: the keyed upkeep's element moves are bounded by the \
+                 lane DEPTH ({moves} moves over {lane_ops} lane ops at depth <= {depth})"
+            );
+            if total == 2_000 {
+                first_moves = moves;
+                first_lane_ops = lane_ops;
+            } else {
+                last_moves = moves;
+                last_lane_ops = lane_ops;
+            }
+
+            // The pod-observational timing row, printed BESIDE the
+            // deterministic pins — never gated (the sim04 census's
+            // house rule; the timing bound this test once carried was
+            // the same shared-runner noise class the scaling test's
+            // corrective removed).
             let plain = class_median_ns(5, || {
                 let _ = run_class_workload(total, false);
             });
@@ -14308,15 +14407,25 @@ mod tests {
             println!(
                 "ca08 update cost (population {total:6}): schedule+execute workload plain \
                  {plain:11} ns vs index-live {live:11} ns ({:.2}×, pod-observational, test \
-                 profile)",
+                 profile; the deterministic pins: {events} membership mutations, {moves} \
+                 element moves over {lane_ops} lane ops, {passes} rebuild passes)",
                 live as f64 / plain.max(1) as f64
             );
-            assert!(
-                live <= 6 * plain + 20_000_000,
-                "population {total}: the index maintenance overhead is bounded (measured \
-                 {live} ns against {plain} ns plain)"
-            );
         }
+        // The sub-linearity claim, deterministic: the per-lane-op
+        // move rate grows with the lane DEPTH across the 10×
+        // population range (11 → 15 bits), never with the population
+        // — at most doubled per-op while the population grew 10×
+        // (cross-multiplied integers, no floats).
+        assert!(
+            last_moves * first_lane_ops <= 2 * first_moves * last_lane_ops,
+            "the keyed upkeep's per-lane-op move rate grows with the lane DEPTH, not the \
+             population ({} moves over {} lane ops at 20k vs {} over {} at 2k)",
+            last_moves,
+            last_lane_ops,
+            first_moves,
+            first_lane_ops
+        );
         // The lazy gate — the allocation-pin scenario's guarantee,
         // restated as its own pin: no class-keyed call, no index AND
         // NO KEYED LANE (T09 §4.3 — the Plain arm is the literal std
