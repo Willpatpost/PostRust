@@ -294,6 +294,23 @@ pub(crate) struct SubmissionPolicy {
 /// inheriting the prior source's validated generation. Fail-safe in
 /// both directions: a reset never vouches for anything, and a
 /// re-admission is one redundant repack, never a stale skip.
+///
+/// **RENDER-07 (nov29audit) — the cohort cadence beside the
+/// digests:** `instance_verify_frames` / `pose_verify_frames` count
+/// each half's would-reuse frames since its record was last written
+/// (or since its last full digest) — the deterministic clock that
+/// schedules the full-population digest every
+/// [`REUSE_DIGEST_FULL_CADENCE`]th reuse frame while the cheap
+/// packing-order prefix cohort ([`REUSE_DIGEST_COHORT_INSTANCES`]
+/// instances / [`REUSE_DIGEST_COHORT_POSE_BLOCKS`] blocks) runs
+/// every frame. Pure admission-tick arithmetic retained in this
+/// record — no wall-clock, no randomness: identical submission
+/// sequences produce identical digest schedules on every platform.
+/// `instance_cohort_digest` / `pose_cohort_digest` record the prefix
+/// cohort's digest beside the full digest, written only together
+/// with a successful repack (0 = unknown, the default and
+/// generation-zero shape — a value a would-reuse comparison only
+/// ever reads after the repack that wrote it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PopulationGenerations {
     /// The generation whose bytes the retained instance buffer
@@ -319,6 +336,23 @@ pub struct PopulationGenerations {
     /// blocks whose bytes the retained pose buffer holds (this
     /// module's `pose_blocks_digest` of the admitted submission).
     pub pose_digest: u64,
+    /// RENDER-07: the instance half's prefix-cohort digest — the
+    /// content digest of the population's fixed packing-order
+    /// prefix (the first [`REUSE_DIGEST_COHORT_INSTANCES`] instances
+    /// of the npc→vehicle→rain chain), recorded beside the full
+    /// digest at every repack. The would-reuse frame's cheap check:
+    /// a prefix divergence re-admits the same frame.
+    pub instance_cohort_digest: u64,
+    /// RENDER-07: the pose half's mirror — the digest of the first
+    /// [`REUSE_DIGEST_COHORT_POSE_BLOCKS`] pose blocks.
+    pub pose_cohort_digest: u64,
+    /// RENDER-07: the instance half's reuse-frame tick — the
+    /// would-reuse frames since the half's record was last written
+    /// or last ran its full digest (the cadence clock; see the
+    /// struct docs).
+    pub instance_verify_frames: u64,
+    /// RENDER-07: the pose half's reuse-frame tick.
+    pub pose_verify_frames: u64,
 }
 
 /// R1 (D-EE-11) — the POSE population's content digest: FNV-1a over
@@ -349,6 +383,62 @@ fn pose_blocks_digest(blocks: &[[[[f32; 4]; 4]; crate::animation::HUMANOID_JOINT
         }
     }
     hash
+}
+
+/// RENDER-07 (nov29audit) — the would-reuse digest's COHORT BOUND,
+/// instance half: the fixed packing-order prefix every reuse frame
+/// digests (32 instances = 3072 B of the npc→vehicle→rain chain).
+/// A population AT OR UNDER the cohort pays the full digest every
+/// frame by definition (the prefix IS the population — the corner-
+/// and garage-scale crowds keep the exact pre-RENDER-07 semantics);
+/// a population over it pays O(cohort) per reuse frame — flat in
+/// population, the K-slope discipline.
+pub(crate) const REUSE_DIGEST_COHORT_INSTANCES: usize = 32;
+
+/// RENDER-07 — the cohort bound, pose half: the first 4 pose blocks
+/// (2816 B) of the palette every reuse frame digests. The same
+/// at-or-under rule: palettes of 4 blocks or fewer keep the full
+/// digest every frame.
+pub(crate) const REUSE_DIGEST_COHORT_POSE_BLOCKS: usize = 4;
+
+/// RENDER-07 — the CADENCE: the number of would-reuse frames
+/// between full-population digests. The missed-bump re-admission
+/// BOUND: a content change outside the cohort is noticed at the
+/// next cadence frame — at most this many reuse frames later —
+/// while a change inside the cohort, or one landing on a cadence
+/// frame, is noticed the same frame. Test/debug builds stay loud on
+/// EVERY divergent reuse frame (the missed-bump verify's re-pack
+/// and byte-compare); the cadence bounds only the
+/// release-production detection latency, and never the direction:
+/// a noticed divergence always re-admits (the fail-safe side), it
+/// is one redundant repack, never a stale skip.
+pub(crate) const REUSE_DIGEST_FULL_CADENCE: u64 = 64;
+
+/// RENDER-07 — the instance population's fixed packing-order prefix
+/// (the first `cohort` instances of the npc→vehicle→rain chain, the
+/// SAME order the packing and the full content digest emit). The
+/// FNV-1a state after those instances IS
+/// [`crate::proxy_instances::population_digest`] of the returned
+/// slices — the fold is sequential over the same per-instance
+/// emission, so the cohort digest is the full digest's own prefix
+/// state by construction, never a second byte order that could
+/// drift. The would-reuse frame's token and footprint checks pin
+/// the per-kind counts, so the cohort always covers the same
+/// elements' positions as the recorded frame's.
+fn instance_cohort_prefix<'a>(
+    npc: &'a [crate::proxy_instances::ProxyInstance],
+    vehicle: &'a [crate::proxy_instances::ProxyInstance],
+    rain: &'a [crate::proxy_instances::ProxyInstance],
+    cohort: usize,
+) -> (
+    &'a [crate::proxy_instances::ProxyInstance],
+    &'a [crate::proxy_instances::ProxyInstance],
+    &'a [crate::proxy_instances::ProxyInstance],
+) {
+    let npc_len = npc.len().min(cohort);
+    let vehicle_len = vehicle.len().min(cohort - npc_len);
+    let rain_len = rain.len().min(cohort - npc_len - vehicle_len);
+    (&npc[..npc_len], &vehicle[..vehicle_len], &rain[..rain_len])
 }
 
 /// T05 (strict audit IV) — the population halves' regeneration
@@ -493,12 +583,22 @@ pub struct PopulationAdmission {
     pub repacked: PopulationRepacked,
     /// The instance content digest this admission computed
     /// (0 = omitted — generation zero, or an over-capacity refusal).
+    /// RENDER-07: on a would-reuse frame this is the COHORT prefix
+    /// digest, except on the cadence frames (and on every frame at
+    /// or under the cohort, where the prefix IS the population) —
+    /// the value the comparison actually ran on.
     pub instance_digest: u64,
-    /// The pose content digest this admission computed (0 = omitted).
+    /// The pose content digest this admission computed (0 = omitted;
+    /// the cohort rule above applies to this half equally).
     pub pose_digest: u64,
-    /// The instance bytes fed to the content digest (0 = omitted).
+    /// The instance bytes fed to the content digest (0 = omitted —
+    /// generation zero, or an over-capacity refusal). RENDER-07: the
+    /// cohort bytes on a non-cadence reuse frame, the full bytes on
+    /// a cadence frame and on every repack — the COUNTED per-frame
+    /// digest cost the census reads (never timed in a gate).
     pub hashed_instance_bytes: u64,
-    /// The pose bytes fed to the content digest (0 = omitted).
+    /// The pose bytes fed to the content digest (0 = omitted; the
+    /// cohort rule above applies equally).
     pub hashed_pose_bytes: u64,
 }
 
@@ -531,6 +631,29 @@ pub struct PopulationAdmission {
 /// would-reuse resets the record — fail-safe), the T18 pose-index
 /// admission predicate (skipped only on the fully-reused frame),
 /// the generation-gated repacks, and the debug missed-bump verify.
+///
+/// **RENDER-07 (nov29audit) — the cohort-gated would-reuse digest:**
+/// the missed-bump check the identity gate runs on a would-reuse
+/// frame no longer digests the FULL population every frame (O(n)
+/// host work per frame for a perfectly static crowd — the audit's
+/// finding, counted but never bounded). Each half now digests its
+/// fixed packing-order PREFIX cohort
+/// ([`REUSE_DIGEST_COHORT_INSTANCES`] instances /
+/// [`REUSE_DIGEST_COHORT_POSE_BLOCKS`] blocks) on every reuse frame
+/// and the full population every [`REUSE_DIGEST_FULL_CADENCE`]th
+/// reuse frame — the cadence tick is the half's own would-reuse
+/// count retained in [`PopulationGenerations`] (pure admission-tick
+/// arithmetic: no wall-clock, no randomness, identical submission
+/// sequences produce identical digest schedules on every platform).
+/// The FAIL-SAFE DIRECTION IS UNCHANGED: a divergence in either arm
+/// resets the record and re-admits — the cohort changes WHEN the
+/// missed-bump check runs, never its direction, and a re-admission
+/// remains one redundant repack, never a stale skip. The bound: a
+/// content change outside the cohort is noticed at the next cadence
+/// frame (at most 64 reuse frames — the witness battery pins the
+/// schedule); inside the cohort, or landing on a cadence frame, the
+/// same frame. Populations at or under the cohort keep the exact
+/// pre-RENDER-07 semantics (the prefix IS the population).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn admit_population(
     policy: SubmissionPolicy,
@@ -585,6 +708,15 @@ pub(crate) fn admit_population(
     let pose_digest_needed = population.pose_generation != 0;
     let mut instance_digest = 0_u64;
     let mut pose_digest = 0_u64;
+    // RENDER-07 — the cohort gate's per-frame accounting: whether
+    // each half's digest value is the FULL population's (the
+    // record's comparison basis — the value a repack records) or
+    // the cohort prefix's, and the bytes actually fed this frame
+    // (the census's counted, never timed, cost).
+    let mut instance_digest_is_full = false;
+    let mut pose_digest_is_full = false;
+    let mut instance_hashed_bytes = 0_u64;
+    let mut pose_hashed_bytes = 0_u64;
     if generations.instance_source != instance_source {
         generations.instance_source = instance_source;
         generations.instance = 0;
@@ -592,16 +724,50 @@ pub(crate) fn admit_population(
         && generations.instance == population.instance_generation
         && instance_bytes.len() == total * crate::proxy_instances::INSTANCE_STRIDE
     {
-        // R7: the digest is computed HERE — the only place this path
-        // reads it (the recycled-address / missed-bump divergence
-        // check; a divergence resets the record, fail-safe).
-        instance_digest = crate::proxy_instances::population_digest(
-            population.npc,
-            population.vehicle,
-            population.rain,
-        );
-        if generations.instance_digest != instance_digest {
-            generations.instance = 0;
+        // RENDER-07 — THE COHORT-GATED WOULD-REUSE DIGEST: the
+        // detector's own tick (one per would-reuse frame, retained
+        // in the record — deterministic admission arithmetic, no
+        // wall-clock) schedules the cheap packing-order prefix
+        // cohort every frame and the full population every
+        // CADENCE-th. FAIL-SAFE in both arms: a divergence resets
+        // the record and re-admits below — the gate changes WHEN
+        // the missed-bump check runs, never its direction.
+        generations.instance_verify_frames += 1;
+        if generations.instance_verify_frames >= REUSE_DIGEST_FULL_CADENCE {
+            // The cadence frame: the complete missed-bump check,
+            // exactly the pre-RENDER-07 comparison.
+            generations.instance_verify_frames = 0;
+            instance_digest = crate::proxy_instances::population_digest(
+                population.npc,
+                population.vehicle,
+                population.rain,
+            );
+            instance_digest_is_full = true;
+            instance_hashed_bytes = (total * crate::proxy_instances::INSTANCE_STRIDE) as u64;
+            if generations.instance_digest != instance_digest {
+                generations.instance = 0;
+            }
+        } else {
+            // The cohort frame: the fixed packing-order prefix (the
+            // full digest's own prefix state — see
+            // `instance_cohort_prefix`). At or under the cohort the
+            // prefix IS the population (the small-crowd shape keeps
+            // the full check every frame).
+            let (npc_cohort, vehicle_cohort, rain_cohort) = instance_cohort_prefix(
+                population.npc,
+                population.vehicle,
+                population.rain,
+                REUSE_DIGEST_COHORT_INSTANCES,
+            );
+            instance_digest =
+                crate::proxy_instances::population_digest(npc_cohort, vehicle_cohort, rain_cohort);
+            instance_digest_is_full = total <= REUSE_DIGEST_COHORT_INSTANCES;
+            instance_hashed_bytes = (total.min(REUSE_DIGEST_COHORT_INSTANCES)
+                * crate::proxy_instances::INSTANCE_STRIDE)
+                as u64;
+            if generations.instance_cohort_digest != instance_digest {
+                generations.instance = 0;
+            }
         }
     }
     if generations.pose_source != pose_source {
@@ -611,9 +777,28 @@ pub(crate) fn admit_population(
         && generations.pose == population.pose_generation
         && pose_bytes.len() == population.npc_poses.len() * crate::animation::POSE_STRIDE
     {
-        pose_digest = pose_blocks_digest(population.npc_poses);
-        if generations.pose_digest != pose_digest {
-            generations.pose = 0;
+        // RENDER-07 — the pose half's mirror: the same cohort
+        // cadence over the palette's first blocks.
+        generations.pose_verify_frames += 1;
+        if generations.pose_verify_frames >= REUSE_DIGEST_FULL_CADENCE {
+            generations.pose_verify_frames = 0;
+            pose_digest = pose_blocks_digest(population.npc_poses);
+            pose_digest_is_full = true;
+            pose_hashed_bytes = (population.npc_poses.len() * crate::animation::POSE_STRIDE) as u64;
+            if generations.pose_digest != pose_digest {
+                generations.pose = 0;
+            }
+        } else {
+            let cohort_len = population
+                .npc_poses
+                .len()
+                .min(REUSE_DIGEST_COHORT_POSE_BLOCKS);
+            pose_digest = pose_blocks_digest(&population.npc_poses[..cohort_len]);
+            pose_digest_is_full = population.npc_poses.len() <= REUSE_DIGEST_COHORT_POSE_BLOCKS;
+            pose_hashed_bytes = (cohort_len * crate::animation::POSE_STRIDE) as u64;
+            if generations.pose_cohort_digest != pose_digest {
+                generations.pose = 0;
+            }
         }
     }
     // T18/T05 — THE POSE-INDEX ADMISSION PREDICATE (the per-npc
@@ -647,8 +832,13 @@ pub(crate) fn admit_population(
     // The instance repack — R7: the digest FOLDS into the emit pass
     // when needed and not already computed (the comparison arm's
     // value passes through); at generation zero no digest work runs
-    // at all (the dead record stays unknown).
-    let instance_sink: Option<&mut u64> = if instance_digest_needed && instance_digest == 0 {
+    // at all (the dead record stays unknown). RENDER-07: the sink
+    // condition is the digest's FULLNESS, not its nonzero-ness — a
+    // cohort frame's divergence holds the PREFIX value, and the
+    // repack below must fold the FULL digest the record writes (the
+    // pass-through is reserved for a value that already IS the full
+    // population's).
+    let instance_sink: Option<&mut u64> = if instance_digest_needed && !instance_digest_is_full {
         Some(&mut instance_digest)
     } else {
         None
@@ -668,15 +858,34 @@ pub(crate) fn admit_population(
     // together with a successful regeneration. R7: a generation-zero
     // repack records UNKNOWN (the value such a frame would compute
     // is dead — never consulted before the next repack overwrites
-    // it; unknown vouches for nothing).
+    // it; unknown vouches for nothing). RENDER-07: the record write
+    // also resets the half's cadence tick (the schedule restarts at
+    // each re-admission) and records the cohort digest beside the
+    // full one; the hashed-byte accounting becomes the fold's full
+    // pass whenever the bytes regenerated (the fold hashed
+    // everything it emitted).
     if instance_decision == crate::proxy_instances::GenerationDecision::Repacked {
-        generations.instance_digest = if instance_digest_needed {
-            instance_digest
+        generations.instance_verify_frames = 0;
+        if instance_digest_needed {
+            instance_hashed_bytes = (total * crate::proxy_instances::INSTANCE_STRIDE) as u64;
+            generations.instance_digest = instance_digest;
+            generations.instance_cohort_digest = if total <= REUSE_DIGEST_COHORT_INSTANCES {
+                instance_digest
+            } else {
+                let (npc_cohort, vehicle_cohort, rain_cohort) = instance_cohort_prefix(
+                    population.npc,
+                    population.vehicle,
+                    population.rain,
+                    REUSE_DIGEST_COHORT_INSTANCES,
+                );
+                crate::proxy_instances::population_digest(npc_cohort, vehicle_cohort, rain_cohort)
+            };
         } else {
-            0
-        };
+            generations.instance_digest = 0;
+            generations.instance_cohort_digest = 0;
+        }
     }
-    let pose_sink: Option<&mut u64> = if pose_digest_needed && pose_digest == 0 {
+    let pose_sink: Option<&mut u64> = if pose_digest_needed && !pose_digest_is_full {
         Some(&mut pose_digest)
     } else {
         None
@@ -691,7 +900,24 @@ pub(crate) fn admit_population(
     )
     .map_err(RendererError::PosePack)?;
     if pose_decision == crate::proxy_instances::GenerationDecision::Repacked {
-        generations.pose_digest = if pose_digest_needed { pose_digest } else { 0 };
+        generations.pose_verify_frames = 0;
+        if pose_digest_needed {
+            pose_hashed_bytes = (population.npc_poses.len() * crate::animation::POSE_STRIDE) as u64;
+            generations.pose_digest = pose_digest;
+            generations.pose_cohort_digest =
+                if population.npc_poses.len() <= REUSE_DIGEST_COHORT_POSE_BLOCKS {
+                    pose_digest
+                } else {
+                    let cohort_len = population
+                        .npc_poses
+                        .len()
+                        .min(REUSE_DIGEST_COHORT_POSE_BLOCKS);
+                    pose_blocks_digest(&population.npc_poses[..cohort_len])
+                };
+        } else {
+            generations.pose_digest = 0;
+            generations.pose_cohort_digest = 0;
+        }
     }
     debug_assert!(
         full_reuse
@@ -721,16 +947,8 @@ pub(crate) fn admit_population(
         },
         instance_digest,
         pose_digest,
-        hashed_instance_bytes: if instance_digest_needed {
-            (total * crate::proxy_instances::INSTANCE_STRIDE) as u64
-        } else {
-            0
-        },
-        hashed_pose_bytes: if pose_digest_needed {
-            (population.npc_poses.len() * crate::animation::POSE_STRIDE) as u64
-        } else {
-            0
-        },
+        hashed_instance_bytes: instance_hashed_bytes,
+        hashed_pose_bytes: pose_hashed_bytes,
     })
 }
 
@@ -3251,5 +3469,563 @@ mod tests {
                 + (FRAMES - full_frames) * POSE_COHORT * crate::animation::POSE_STRIDE as u64,
             "the amortized pose digest work"
         );
+    }
+
+    /// RENDER-07 — THE COHORT RECORD'S CONSTRUCTION IDENTITY: the
+    /// prefix digest a repack records beside the full digest IS
+    /// `population_digest` of the population's first
+    /// cohort-bound instances (the FNV-1a's own state after those
+    /// elements — the sequential fold over the one emission order),
+    /// and the pose half's mirror holds `pose_blocks_digest` of the
+    /// first cohort-bound blocks. This is the equivalence the
+    /// cohort comparison leans on: the recorded prefix and the
+    /// per-frame prefix are the same byte stream's prefix, never a
+    /// second order that could drift.
+    #[test]
+    fn cohort_records_are_the_packing_order_prefix() {
+        use crate::animation::{
+            HUMANOID_JOINTS, JointPose, compose_joint_matrices, humanoid_skeleton, skin_matrices,
+        };
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let skeleton = humanoid_skeleton();
+        let walker_at = |turn: i16| {
+            let mut pose = [JointPose {
+                delta_pos: [0.0; 3],
+                delta_turns: [0; 3],
+            }; HUMANOID_JOINTS];
+            pose[7].delta_turns = [turn, 0, 0];
+            let joint_worlds = compose_joint_matrices(&skeleton, &pose);
+            skin_matrices(&joint_worlds, &skeleton)
+        };
+        let npc: Vec<ProxyInstance> = (0..96)
+            .map(|i| ProxyInstance {
+                transform: InstanceTransform {
+                    pos: [(i % 10) as f32, 0.02, (i / 10) as f32 - 5.0],
+                    turn: ((i % 4) * 16_384) as u16,
+                    scale: 1.0,
+                },
+                tint: [0.8, 0.7, 0.6],
+                alpha: 1.0,
+                pose_index: (i % 8) as u32,
+            })
+            .collect();
+        let poses: Vec<[[[f32; 4]; 4]; HUMANOID_JOINTS]> =
+            (0..8).map(|i| walker_at(i as i16 * 2000)).collect();
+        let population = crate::renderer::ProxyPopulation {
+            npc: &npc,
+            npc_poses: &poses,
+            npc_material: 0,
+            vehicle: &[],
+            vehicle_material: 0,
+            rain: &[],
+            rain_material: 0,
+            instance_generation: 5,
+            pose_generation: 5,
+        };
+        let mut instance_bytes = Vec::new();
+        let mut pose_bytes = Vec::new();
+        let mut generations = PopulationGenerations::default();
+        population_admission(
+            crate::proxy_instances::MAX_INSTANCES,
+            crate::animation::MAX_POSE_BLOCKS,
+            3,
+            &population,
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("the population admits");
+        let (npc_cohort, vehicle_cohort, rain_cohort) =
+            instance_cohort_prefix(&npc, &[], &[], REUSE_DIGEST_COHORT_INSTANCES);
+        assert_eq!(
+            generations.instance_digest,
+            crate::proxy_instances::population_digest(&npc, &[], &[]),
+            "the full record is the population's content digest"
+        );
+        assert_eq!(
+            generations.instance_cohort_digest,
+            crate::proxy_instances::population_digest(npc_cohort, vehicle_cohort, rain_cohort),
+            "the cohort record is the packing-order prefix's digest"
+        );
+        let pose_cohort_len = poses.len().min(REUSE_DIGEST_COHORT_POSE_BLOCKS);
+        assert_eq!(
+            generations.pose_digest,
+            pose_blocks_digest(&poses),
+            "the pose full record is the palette's content digest"
+        );
+        assert_eq!(
+            generations.pose_cohort_digest,
+            pose_blocks_digest(&poses[..pose_cohort_len]),
+            "the pose cohort record is the palette prefix's digest"
+        );
+        assert_eq!(generations.instance_verify_frames, 0);
+        assert_eq!(generations.pose_verify_frames, 0);
+    }
+
+    /// RENDER-07 — THE BOUND WITNESS (the brief's bar: a
+    /// cohort-gated digest that delays re-admission must still
+    /// re-admit within its bound): a missed bump OUTSIDE the cohort
+    /// (instance 40 and block 6, both past the prefix) lands when
+    /// the half's tick sits at CADENCE-1 — the next frame is the
+    /// cadence frame, the FULL digest runs, the divergence resets
+    /// the record, and the admission RE-PACKS the current
+    /// population's bytes the same frame. This is the release
+    /// production shape end-to-end (no panic path involved); the
+    /// loud arm below pins the test/debug backstop between cadence
+    /// frames.
+    #[test]
+    fn an_out_of_cohort_missed_bump_re_admits_at_the_cadence_frame() {
+        use crate::animation::{
+            HUMANOID_JOINTS, JointPose, compose_joint_matrices, humanoid_skeleton, skin_matrices,
+        };
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance, repack_populations};
+        let skeleton = humanoid_skeleton();
+        let walker_at = |turn: i16| {
+            let mut pose = [JointPose {
+                delta_pos: [0.0; 3],
+                delta_turns: [0; 3],
+            }; HUMANOID_JOINTS];
+            pose[7].delta_turns = [turn, 0, 0];
+            let joint_worlds = compose_joint_matrices(&skeleton, &pose);
+            skin_matrices(&joint_worlds, &skeleton)
+        };
+        let mut npc: Vec<ProxyInstance> = (0..96)
+            .map(|i| ProxyInstance {
+                transform: InstanceTransform {
+                    pos: [(i % 10) as f32, 0.02, (i / 10) as f32 - 5.0],
+                    turn: ((i % 4) * 16_384) as u16,
+                    scale: 1.0,
+                },
+                tint: [0.8, 0.7, 0.6],
+                alpha: 1.0,
+                pose_index: (i % 8) as u32,
+            })
+            .collect();
+        let mut poses: Vec<[[[f32; 4]; 4]; HUMANOID_JOINTS]> =
+            (0..8).map(|i| walker_at(i as i16 * 2000)).collect();
+        let mut instance_bytes = Vec::new();
+        let mut pose_bytes = Vec::new();
+        let mut generations = PopulationGenerations::default();
+        let admit = |npc: &[ProxyInstance],
+                     poses: &[[[[f32; 4]; 4]; HUMANOID_JOINTS]],
+                     instance_bytes: &mut Vec<u8>,
+                     pose_bytes: &mut Vec<u8>,
+                     generations: &mut PopulationGenerations| {
+            let population = crate::renderer::ProxyPopulation {
+                npc,
+                npc_poses: poses,
+                npc_material: 0,
+                vehicle: &[],
+                vehicle_material: 0,
+                rain: &[],
+                rain_material: 0,
+                instance_generation: 5,
+                pose_generation: 5,
+            };
+            population_admission(
+                crate::proxy_instances::MAX_INSTANCES,
+                crate::animation::MAX_POSE_BLOCKS,
+                3,
+                &population,
+                instance_bytes,
+                pose_bytes,
+                generations,
+            )
+        };
+        admit(
+            &npc,
+            &poses,
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("the population admits at generation 5");
+        // Drive honest frames until each half's tick sits at
+        // CADENCE-1 — the next frame is the cadence frame.
+        while generations.instance_verify_frames < REUSE_DIGEST_FULL_CADENCE - 1
+            || generations.pose_verify_frames < REUSE_DIGEST_FULL_CADENCE - 1
+        {
+            admit(
+                &npc,
+                &poses,
+                &mut instance_bytes,
+                &mut pose_bytes,
+                &mut generations,
+            )
+            .expect("the honest between-tick frame validates");
+        }
+        assert_eq!(
+            generations.instance_verify_frames,
+            REUSE_DIGEST_FULL_CADENCE - 1
+        );
+        assert_eq!(
+            generations.pose_verify_frames,
+            REUSE_DIGEST_FULL_CADENCE - 1
+        );
+        // THE OUT-OF-COHORT MISSED BUMP: instance 40 and block 6,
+        // both past the cohort prefix, change in place at a stable
+        // declared generation.
+        npc[40].transform.pos[0] += 9.0;
+        npc[40].tint = [0.3, 0.3, 0.3];
+        poses[6] = walker_at(-9000);
+        let admission = admit(
+            &npc,
+            &poses,
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("the cadence frame re-admits the diverged content");
+        assert_eq!(
+            admission.instance_decision,
+            crate::proxy_instances::GenerationDecision::Repacked,
+            "the full digest at the cadence frame catches the out-of-cohort bump"
+        );
+        assert_eq!(
+            admission.pose_decision,
+            crate::proxy_instances::GenerationDecision::Repacked,
+            "the pose half's cadence frame catches its out-of-cohort bump"
+        );
+        let mut expected = Vec::new();
+        repack_populations(&mut expected, &npc, &[], &[]).unwrap();
+        assert_eq!(
+            instance_bytes, expected,
+            "the retained bytes are the CURRENT population's"
+        );
+        let mut expected_poses = Vec::new();
+        crate::animation::repack_poses(&mut expected_poses, &poses).unwrap();
+        assert_eq!(pose_bytes, expected_poses, "the pose bytes are current");
+        assert_eq!(generations.instance_verify_frames, 0);
+        assert_eq!(generations.pose_verify_frames, 0);
+        // The re-admitted population's between-tick frames keep
+        // their reuse (the bound costs nothing once honest again).
+        let admission = admit(
+            &npc,
+            &poses,
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("the honest frame after the re-admission validates");
+        assert_eq!(
+            admission.instance_decision,
+            crate::proxy_instances::GenerationDecision::Reused
+        );
+        assert_eq!(
+            admission.pose_decision,
+            crate::proxy_instances::GenerationDecision::Reused
+        );
+    }
+
+    /// RENDER-07 — THE LOUD WINDOW (the fail-safe direction's
+    /// test/debug half): the same out-of-cohort missed bump landing
+    /// BETWEEN cadence frames is not silently skipped even for one
+    /// frame in a test/debug build — the cohort arm does not reset
+    /// the record, the admission reports Reused, and the missed-bump
+    /// verify (the independent reference path, always compiled into
+    /// test builds) re-packs and PANICS on the divergence. In a
+    /// release production frame the verify is compiled out and the
+    /// re-admission lands at the next cadence frame — the bound the
+    /// witness above pins; this panic is what keeps the window loud
+    /// everywhere the verify runs.
+    #[test]
+    #[should_panic(expected = "MISSED BUMP")]
+    fn an_out_of_cohort_missed_bump_off_cadence_is_loud_in_test_builds() {
+        use crate::animation::{
+            HUMANOID_JOINTS, JointPose, compose_joint_matrices, humanoid_skeleton, skin_matrices,
+        };
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let skeleton = humanoid_skeleton();
+        let walker_at = |turn: i16| {
+            let mut pose = [JointPose {
+                delta_pos: [0.0; 3],
+                delta_turns: [0; 3],
+            }; HUMANOID_JOINTS];
+            pose[7].delta_turns = [turn, 0, 0];
+            let joint_worlds = compose_joint_matrices(&skeleton, &pose);
+            skin_matrices(&joint_worlds, &skeleton)
+        };
+        let mut npc: Vec<ProxyInstance> = (0..96)
+            .map(|i| ProxyInstance {
+                transform: InstanceTransform {
+                    pos: [(i % 10) as f32, 0.02, (i / 10) as f32 - 5.0],
+                    turn: ((i % 4) * 16_384) as u16,
+                    scale: 1.0,
+                },
+                tint: [0.8, 0.7, 0.6],
+                alpha: 1.0,
+                pose_index: (i % 8) as u32,
+            })
+            .collect();
+        let poses: Vec<[[[f32; 4]; 4]; HUMANOID_JOINTS]> =
+            (0..8).map(|i| walker_at(i as i16 * 2000)).collect();
+        // The per-call population construction (the borrowed struct
+        // cannot outlive the mutation below — the build-fn pattern
+        // the module's other witnesses use).
+        let admit = |npc: &[ProxyInstance],
+                     poses: &[[[[f32; 4]; 4]; HUMANOID_JOINTS]],
+                     instance_bytes: &mut Vec<u8>,
+                     pose_bytes: &mut Vec<u8>,
+                     generations: &mut PopulationGenerations| {
+            let population = crate::renderer::ProxyPopulation {
+                npc,
+                npc_poses: poses,
+                npc_material: 0,
+                vehicle: &[],
+                vehicle_material: 0,
+                rain: &[],
+                rain_material: 0,
+                instance_generation: 5,
+                pose_generation: 5,
+            };
+            population_admission(
+                crate::proxy_instances::MAX_INSTANCES,
+                crate::animation::MAX_POSE_BLOCKS,
+                3,
+                &population,
+                instance_bytes,
+                pose_bytes,
+                generations,
+            )
+        };
+        let mut instance_bytes = Vec::new();
+        let mut pose_bytes = Vec::new();
+        let mut generations = PopulationGenerations::default();
+        admit(
+            &npc,
+            &poses,
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("the population admits at generation 5");
+        // One honest between-tick frame: the tick sits at 1, far
+        // from the cadence — the NEXT frame's cohort check cannot
+        // see instance 40.
+        admit(
+            &npc,
+            &poses,
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("the honest between-tick frame validates");
+        // THE OUT-OF-COHORT MISSED BUMP, off cadence: the cohort
+        // arm misses it, the admission reports Reused, and the
+        // missed-bump verify panics (the loud backstop).
+        npc[40].transform.pos[0] += 9.0;
+        admit(
+            &npc,
+            &poses,
+            &mut instance_bytes,
+            &mut pose_bytes,
+            &mut generations,
+        )
+        .expect("unreachable in a test build: the verify panics first");
+    }
+
+    /// RENDER-07 — THE DIFFERENTIAL (the tie-break law's
+    /// bit-identity bar): one deterministic corpus driven through
+    /// TWO admission states — the natural cohort cadence, and the
+    /// SLOWER PATH (the pre-RENDER-07 semantics: the full population
+    /// digest on EVERY would-reuse frame, forced by parking each
+    /// half's tick at CADENCE-1 before every submission, which the
+    /// retained record's public fields make expressible through the
+    /// SAME production code, never a test-local reimplementation).
+    /// The corpus spans honest frames across a cadence boundary, an
+    /// in-cohort missed bump (caught the same frame by both), a
+    /// declared generation bump, a count change, and a second
+    /// source's token change: on every frame the two paths' DECISIONS
+    /// are equal and their retained bytes byte-identical — the cohort
+    /// gate changes only WHEN the digest work runs, never what the
+    /// admission decides or the bytes it holds.
+    #[test]
+    fn cohort_gated_decisions_match_the_full_digest_path() {
+        use crate::animation::{
+            HUMANOID_JOINTS, JointPose, compose_joint_matrices, humanoid_skeleton, skin_matrices,
+        };
+        use crate::proxy_instances::{InstanceTransform, ProxyInstance};
+        let skeleton = humanoid_skeleton();
+        let walker_at = |turn: i16| {
+            let mut pose = [JointPose {
+                delta_pos: [0.0; 3],
+                delta_turns: [0; 3],
+            }; HUMANOID_JOINTS];
+            pose[7].delta_turns = [turn, 0, 0];
+            let joint_worlds = compose_joint_matrices(&skeleton, &pose);
+            skin_matrices(&joint_worlds, &skeleton)
+        };
+        let instance = |i: usize, tint: [f32; 3]| ProxyInstance {
+            transform: InstanceTransform {
+                pos: [(i % 10) as f32, 0.02, (i / 10) as f32 - 5.0],
+                turn: ((i % 4) * 16_384) as u16,
+                scale: 1.0,
+            },
+            tint,
+            alpha: 1.0,
+            pose_index: (i % 8) as u32,
+        };
+        let mut npc: Vec<ProxyInstance> = (0..96).map(|i| instance(i, [0.8, 0.7, 0.6])).collect();
+        let poses: Vec<[[[f32; 4]; 4]; HUMANOID_JOINTS]> =
+            (0..8).map(|i| walker_at(i as i16 * 2000)).collect();
+        // One submission through both paths: the natural state, and
+        // the forced-full state (the slower path's every-frame full
+        // digest). Returns both paths' decisions; asserts the two
+        // paths' retained bytes byte-identical on every frame.
+        let submit = |npc: &[ProxyInstance],
+                      poses: &[[[[f32; 4]; 4]; HUMANOID_JOINTS]],
+                      instance_generation: u64,
+                      pose_generation: u64,
+                      natural: &mut (Vec<u8>, Vec<u8>, PopulationGenerations),
+                      forced: &mut (Vec<u8>, Vec<u8>, PopulationGenerations)| {
+            let population = crate::renderer::ProxyPopulation {
+                npc,
+                npc_poses: poses,
+                npc_material: 0,
+                vehicle: &[],
+                vehicle_material: 0,
+                rain: &[],
+                rain_material: 0,
+                instance_generation,
+                pose_generation,
+            };
+            let natural_admission = population_admission(
+                crate::proxy_instances::MAX_INSTANCES,
+                crate::animation::MAX_POSE_BLOCKS,
+                3,
+                &population,
+                &mut natural.0,
+                &mut natural.1,
+                &mut natural.2,
+            )
+            .expect("the natural path validates");
+            // The slower path: park each tick one frame short of
+            // the cadence so the would-reuse arm below takes the
+            // FULL digest on every frame — the pre-RENDER-07
+            // semantics, through the same production code.
+            forced.2.instance_verify_frames = REUSE_DIGEST_FULL_CADENCE - 1;
+            forced.2.pose_verify_frames = REUSE_DIGEST_FULL_CADENCE - 1;
+            let forced_admission = population_admission(
+                crate::proxy_instances::MAX_INSTANCES,
+                crate::animation::MAX_POSE_BLOCKS,
+                3,
+                &population,
+                &mut forced.0,
+                &mut forced.1,
+                &mut forced.2,
+            )
+            .expect("the forced-full path validates");
+            assert_eq!(natural.0, forced.0, "the instance bytes agree");
+            assert_eq!(natural.1, forced.1, "the pose bytes agree");
+            (
+                natural_admission.instance_decision,
+                natural_admission.pose_decision,
+                forced_admission.instance_decision,
+                forced_admission.pose_decision,
+            )
+        };
+        let mut natural = (Vec::new(), Vec::new(), PopulationGenerations::default());
+        let mut forced = (Vec::new(), Vec::new(), PopulationGenerations::default());
+        // The admitting frame.
+        let (na, np, fa, fp) = submit(&npc, &poses, 5, 5, &mut natural, &mut forced);
+        assert_eq!((na, np), (fa, fp));
+        assert_eq!(
+            (na, np),
+            (
+                crate::proxy_instances::GenerationDecision::Repacked,
+                crate::proxy_instances::GenerationDecision::Repacked,
+            )
+        );
+        // 70 honest between-tick frames — spanning the natural
+        // path's first cadence boundary (frame 64). ONE storage
+        // throughout (the token is pointer-derived: a fresh Vec
+        // would re-admit by design, not by cadence).
+        for _ in 0..70 {
+            let (na, np, fa, fp) = submit(&npc, &poses, 5, 5, &mut natural, &mut forced);
+            assert_eq!((na, np), (fa, fp), "the honest frame's decisions agree");
+            assert_eq!(
+                (na, np),
+                (
+                    crate::proxy_instances::GenerationDecision::Reused,
+                    crate::proxy_instances::GenerationDecision::Reused,
+                ),
+                "the honest frame reuses on both paths"
+            );
+        }
+        // The IN-COHORT missed bump (instance 5, inside the prefix):
+        // both paths catch it the SAME frame — the cohort arm via
+        // the prefix, the slower path via the full digest.
+        npc[5].transform.pos[0] += 3.0;
+        npc[5].tint = [0.4, 0.4, 0.4];
+        let (na, np, fa, fp) = submit(&npc, &poses, 5, 5, &mut natural, &mut forced);
+        assert_eq!((na, np), (fa, fp), "the in-cohort bump's decisions agree");
+        assert_eq!(
+            (na, np),
+            (
+                crate::proxy_instances::GenerationDecision::Repacked,
+                crate::proxy_instances::GenerationDecision::Reused,
+            ),
+            "the in-cohort bump re-admits the instance half on both paths"
+        );
+        // Ten more honest frames.
+        for _ in 0..10 {
+            let (na, np, fa, fp) = submit(&npc, &poses, 5, 5, &mut natural, &mut forced);
+            assert_eq!((na, np), (fa, fp));
+            assert_eq!(
+                (na, np),
+                (
+                    crate::proxy_instances::GenerationDecision::Reused,
+                    crate::proxy_instances::GenerationDecision::Reused,
+                )
+            );
+        }
+        // The declared generation bump (the honest caller's route).
+        let (na, np, fa, fp) = submit(&npc, &poses, 6, 5, &mut natural, &mut forced);
+        assert_eq!((na, np), (fa, fp));
+        assert_eq!(
+            na,
+            crate::proxy_instances::GenerationDecision::Repacked,
+            "the declared bump repacks on both paths"
+        );
+        // The count change (a shorter population, same storage).
+        let (na, np, fa, fp) = submit(&npc[..80], &poses, 7, 5, &mut natural, &mut forced);
+        assert_eq!((na, np), (fa, fp));
+        assert_eq!(
+            na,
+            crate::proxy_instances::GenerationDecision::Repacked,
+            "the count change re-admits on both paths"
+        );
+        // The second source (a fresh storage at its own generation).
+        let source_b: Vec<ProxyInstance> = (0..80).map(|i| instance(i, [0.2, 0.5, 0.9])).collect();
+        let (na, np, fa, fp) = submit(&source_b, &poses, 8, 5, &mut natural, &mut forced);
+        assert_eq!((na, np), (fa, fp));
+        assert_eq!(
+            na,
+            crate::proxy_instances::GenerationDecision::Repacked,
+            "the second source re-admits on both paths"
+        );
+        // The final honest frame, and the end-state identity: both
+        // paths hold the same generations, full digests, and cohort
+        // digests (only the cadence ticks differ, by construction).
+        let (na, np, fa, fp) = submit(&source_b, &poses, 8, 5, &mut natural, &mut forced);
+        assert_eq!((na, np), (fa, fp));
+        assert_eq!(
+            (na, np),
+            (
+                crate::proxy_instances::GenerationDecision::Reused,
+                crate::proxy_instances::GenerationDecision::Reused,
+            )
+        );
+        assert_eq!(natural.2.instance, forced.2.instance);
+        assert_eq!(natural.2.pose, forced.2.pose);
+        assert_eq!(natural.2.instance_digest, forced.2.instance_digest);
+        assert_eq!(natural.2.pose_digest, forced.2.pose_digest);
+        assert_eq!(
+            natural.2.instance_cohort_digest,
+            forced.2.instance_cohort_digest
+        );
+        assert_eq!(natural.2.pose_cohort_digest, forced.2.pose_cohort_digest);
+        assert_eq!(natural.0, forced.0, "the end-state bytes agree");
+        assert_eq!(natural.1, forced.1, "the end-state pose bytes agree");
     }
 }
