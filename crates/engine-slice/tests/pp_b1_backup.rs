@@ -273,9 +273,23 @@ fn check_restore_destinations(dir: &TestDir) {
     assert!(!journal_pointer.exists() && !restored_journal.exists());
     let subdirectory = dir.0.join("subdirectory");
     std::fs::create_dir(&subdirectory).unwrap();
-    let alias = subdirectory.join("..").join("restored.db");
-    assert!(restore_backup(&dir.output(), &restored_db, &alias).is_err());
-    assert!(!restored_db.exists(), "the first claim is released");
+    let check_alias = |alias: &Path| {
+        let error = restore_backup(&dir.output(), &restored_db, alias).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                BackupError::Io {
+                    op: "claim the journal destination",
+                    path,
+                    source,
+                } if path == alias && source.kind() == std::io::ErrorKind::AlreadyExists
+            ),
+            "the second exclusive claim must refuse the alias: {error:?}"
+        );
+        assert!(!restored_db.exists(), "the first claim is released");
+        assert!(!alias.exists(), "the alias leaves no partial restore");
+    };
+    check_alias(&subdirectory.join("..").join("restored.db"));
     #[cfg(windows)]
     {
         let case_alias = dir.0.join("RESTORED.DB");
@@ -283,14 +297,22 @@ fn check_restore_destinations(dir: &TestDir) {
         let case_insensitive = case_alias.exists();
         std::fs::remove_file(&restored_db).unwrap();
         if case_insensitive {
-            assert!(restore_backup(&dir.output(), &restored_db, &case_alias).is_err());
-            assert!(
-                !restored_db.exists(),
-                "the case alias leaves no partial restore"
-            );
+            check_alias(&case_alias);
         }
     }
     restore_backup(&dir.output(), &restored_db, &restored_journal).unwrap();
+    // Compare the raw copies before ordinary recovery can change either file.
+    for (destination, payload) in [
+        (&restored_db, "store.db"),
+        (&restored_journal, "journal.t1"),
+    ] {
+        assert_eq!(
+            std::fs::read(destination).unwrap(),
+            std::fs::read(dir.output().join(payload)).unwrap(),
+            "restored {} preserves the complete {payload} payload",
+            destination.display()
+        );
+    }
     let _restored = SessionCrossing::recover_at(
         &StoreLocation::Database(restored_db),
         &restored_journal,
