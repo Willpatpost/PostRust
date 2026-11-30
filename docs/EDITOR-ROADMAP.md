@@ -18,6 +18,12 @@ Proposed on 2026-11-29 from the merged engine at `d2e8fdc`. The owner-ratified p
 2. **Read-only backup source validation.** Exercise an unrelated database and a missing source alongside the existing valid backup fixture.
 3. **Hub with New and Open.** Build a disposable project, exit the app, and recover it on the next launch. This can develop alongside the first two PRs.
 
+**Coverage at `79ffeb1`.** PR #75 landed exclusive restore claims, read-only backup
+source validation, bare-name recovery, and Unix parent-directory sync. The terminal
+scaffold already exercises a durable project round trip. The desktop hub is open.
+See the [acceptance checklist and work plan](engineering-excellence/WORKLOG-SOL.md#acceptance-checklist)
+for the remaining safety witnesses and M1 work.
+
 A solo developer can land the first two fixes, then alternate editor features with the fixes needed at each milestone. Multiple contributors can work the three streams concurrently. Integrate around demonstrations on one revision. Measure any test-count changes before updating the existing CI pins.
 
 ## M1 — Project hub and project contract
@@ -67,7 +73,7 @@ Document a small glTF subset, beginning with a static mesh and material. Give as
 
 | Decision point | Evidence needed |
 |---|---|
-| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. |
+| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. A [reproduced backup source-path alias](engineering-excellence/WORKLOG-SOL.md#pr-2-stop-record--a-missing-source-aliases-the-journal-lock) keeps this gate open. |
 | Expose restore in the product | Bare filenames, existing destinations, and a second-destination failure all produce the expected filesystem state. |
 | Claim Unix power-loss durability | The publication protocol covers the new backup directory’s parent, including failure at the final sync. |
 | Offer project exchange or “import as copy” | Specify how the imported project gets its identity and prove the original and copy can evolve independently. The current bound restore accepts only the original logical root. [Restore contract](../crates/engine-slice/src/backup.rs#L1355) |

@@ -91,6 +91,10 @@ direction; the disposition was the owner's rig-session verdict.
 
 ## 5. Suggested next candidates
 
+The editor implementation follows the [editor roadmap](../EDITOR-ROADMAP.md). The
+[Sol work log](WORKLOG-SOL.md) records the scaffold coverage survey, safety evidence,
+and branch handoff.
+
 **Suggestions only, owner decides — and explicitly SUBORDINATE to the owner's
 ratified forward plan** ([FUTURE-APP.md](FUTURE-APP.md) and
 [FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md), decision record D-EE-13 in
