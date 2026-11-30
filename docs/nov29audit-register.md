@@ -177,3 +177,11 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   review. Also in this PR: the #102 stray-log cleanup (the seat's `git add -A`
   had caught the workflow's tee outputs — removed + .gitignore coverage).
   **P3 scoreboard: 10 of 33.**
+- **12:53–13:06Z** — **na11 LANDED (the P3 wave's fourth landing)**: PR #104 merged on
+  20/20 green (`deeacc6`). Lane `ee/na11-perframe-cost` @ `dc0de33` (witness `3c92b2f`
+  → fix `dd46b51` → the post-#103 freshness merge), seat-verified (scan-revert teeth;
+  core 703/2/25 composed-MEASURED; CORE-03 102.9 µs→189 ns/query flat at 10k; CORE-05
+  the crowd tick (192,135,168)→(0,0)). The `spine_allocations` cold-pin repin
+  (18,6880)→(19,7072) is a measured actual with the rationale in the pin file (the
+  first-park root node; warm unchanged — the standing property holds). **P3
+  scoreboard: 12 of 33.**
