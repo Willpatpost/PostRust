@@ -416,6 +416,9 @@ enum Command {
     #[cfg(feature = "presentation")]
     Window {
         dummy: bool,
+        /// The real-driver run's own frame bound (`--frames`; None
+        /// runs until quit — SHELL-27).
+        frames: Option<u64>,
     },
     #[cfg(feature = "presentation")]
     Soak {
@@ -1315,19 +1318,35 @@ fn parse_player_headless(args: &[String]) -> Result<Command, String> {
 }
 
 /// `--window` — the Stage 1 SDL3 shell mode (`--dummy` selects the
-/// headless smoke: 180 frames, ~3 s at the 60 fps target).
+/// headless smoke: 180 frames, ~3 s at the 60 fps target). SHELL-27
+/// (nov29audit): a real-driver run accepts `--frames <n>` as its own
+/// bound (the interactive demo's auto-quit — the smoke's fixed bound
+/// does not extend to it); `--frames` together with `--dummy` is
+/// refused as the contradiction it is (two bounds on one run),
+/// order-independent.
 #[cfg(feature = "presentation")]
 fn parse_window(args: &[String]) -> Result<Command, String> {
     let mut dummy = false;
+    let mut frames: Option<u64> = None;
     let mut tokens = Tokens::new(args);
     while let Some(token) = tokens.next_token() {
         match token {
             "--window" => {}
             "--dummy" => dummy = true,
+            "--frames" => {
+                frames = Some(parse_tick_count("--frames", tokens.value("--frames")?)?);
+            }
             _ => return Err(format!("unrecognized window option {token}")),
         }
     }
-    Ok(Command::Window { dummy })
+    if dummy && frames.is_some() {
+        return Err(
+            "--frames requires a real-driver run (the --dummy smoke's 180-frame \
+             bound is fixed)"
+                .to_owned(),
+        );
+    }
+    Ok(Command::Window { dummy, frames })
 }
 
 /// `--soak` — the Stage 1 SDL loop soak. The old parser silently
@@ -1374,9 +1393,15 @@ fn parse_perf_sweep(args: &[String]) -> Result<Command, String> {
             _ => return Err(format!("unrecognized benchmark-perf-sweep option {token}")),
         }
     }
-    Ok(Command::PerfSweep {
-        cell: cell.unwrap_or_default(),
-    })
+    // SHELL-11 (nov29audit): the mode keyword is necessarily present
+    // (mode_keyword matched it to dispatch here), so the loop always
+    // assigns the cell — the former `unwrap_or_default` was a dead
+    // default contradicting the parser's own refusal (a missing cell
+    // name is refused at parse, E11).
+    let Some(cell) = cell else {
+        unreachable!("parse_perf_sweep dispatched without its mode keyword")
+    };
+    Ok(Command::PerfSweep { cell })
 }
 
 /// The cadence label for the `--sim` resolved-settings line.
@@ -1411,7 +1436,9 @@ Project commands
                                     Save an authored object translation (SQLite)
 
 Interactive modes
-  --window [--dummy]                 SDL window and input
+  --window [--dummy] [--frames <n>]  SDL window and input (the frame bound is
+                                    the real-driver run's own auto-quit; the
+                                    --dummy smoke's 180-frame bound is fixed)
   --render [--regions]               Vulkan scene and optional region LOD
   --corner [--night]                 Full lit city route (day by default)
   --corner --populated               Route with the deterministic 24-NPC + 2-vehicle population
@@ -1483,8 +1510,7 @@ Headless modes
 Benchmarks
   --benchmark-render | --benchmark-encounter | --benchmark-persistence
   --benchmark-instrumentation | --benchmark-entity-scale | --benchmark-sustained-load
-  --benchmark-locomotion | --benchmark-behavior
-| --benchmark-ripple-visibility
+  --benchmark-locomotion | --benchmark-behavior | --benchmark-ripple-visibility
   --benchmark-perf-sweep <cell> | --sustained-load-full-matrix
   --sustained-load-capacity-envelope
 
@@ -1745,7 +1771,7 @@ fn main() {
             let options = demo.options;
             println!(
                 "demo-persist: dir={} headless={} ticks={} action-at={} fps={} frames={} \
-                 present={:?} validation={:?} overlay={} scenario={} \
+                 present={} validation={:?} overlay={} scenario={} \
                  soak-wall-seconds={}",
                 options.campaign_dir.display(),
                 options.headless,
@@ -1763,7 +1789,14 @@ fn main() {
                     Some(frames) => frames.to_string(),
                     None => "none".into(),
                 },
-                options.present,
+                // SHELL-10 (nov29audit): the RESOLVED mode word, not
+                // the coerced variant's Debug — an explicit
+                // `--present fifo` prints "fifo" (as_str: Auto and
+                // Fifo both present FIFO, the renderer's own
+                // resolution), the same resolved word the run
+                // banners print; the Debug form printed "Auto" for
+                // the explicit choice.
+                options.present.as_str(),
                 options.validation,
                 options.overlay,
                 options.scenario.map(|id| id.as_str()).unwrap_or("none"),
@@ -1998,9 +2031,12 @@ fn main() {
             );
         }
         #[cfg(feature = "presentation")]
-        Command::Window { dummy } => {
+        Command::Window { dummy, frames } => {
             // Headless smoke: 180 frames (~3 s at the 60 fps target).
-            let frame_limit = if dummy { Some(180) } else { None };
+            // SHELL-27: a real-driver run's explicit --frames bound
+            // is its own auto-quit (parse refuses the bound together
+            // with --dummy, so the two never meet here).
+            let frame_limit = frames.or(if dummy { Some(180) } else { None });
             if let Err(message) = window_demo::run_window_demo(dummy, frame_limit) {
                 eprintln!("error: {message}");
                 if !dummy {
@@ -2468,5 +2504,58 @@ mod tests {
             parse(&["--fingerprint-selftest"]),
             Ok(Command::FingerprintSelftest)
         ));
+    }
+
+    /// SHELL-27 (nov29audit): `--window` accepts `--frames <n>` so a
+    /// real-driver run can bound itself (the interactive demo's own
+    /// auto-quit), while the `--dummy` smoke keeps its fixed
+    /// 180-frame bound and REFUSES an explicit count — two bounds on
+    /// one run is a contradiction to name, not an override to pick
+    /// silently.
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn window_accepts_a_frame_bound_for_real_driver_runs() {
+        match parse(&["--window", "--frames", "500"]) {
+            Ok(Command::Window {
+                dummy: false,
+                frames: Some(500),
+            }) => {}
+            Ok(Command::Window { .. }) => panic!("the frame bound must reach the command"),
+            Err(message) => panic!("the real-driver frame bound must parse: {message}"),
+            _ => panic!("the window mode must not resolve to another command"),
+        }
+        // Without --frames the real-driver run stays unbounded (quit
+        // is the only exit) and the smoke keeps its fixed bound.
+        assert!(matches!(
+            parse(&["--window"]),
+            Ok(Command::Window {
+                dummy: false,
+                frames: None,
+            })
+        ));
+        assert!(matches!(
+            parse(&["--window", "--dummy"]),
+            Ok(Command::Window {
+                dummy: true,
+                frames: None,
+            })
+        ));
+    }
+
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn window_dummy_refuses_an_explicit_frame_bound() {
+        let message = refusal(&["--window", "--dummy", "--frames", "50"]);
+        assert!(
+            message.contains("--frames requires a real-driver run"),
+            "the dummy smoke must name the contradiction: {message}"
+        );
+        // The refusal is order-independent: the bound is rejected
+        // wherever it appears relative to --dummy.
+        let message = refusal(&["--window", "--frames", "50", "--dummy"]);
+        assert!(
+            message.contains("--frames requires a real-driver run"),
+            "the dummy smoke must name the contradiction: {message}"
+        );
     }
 }

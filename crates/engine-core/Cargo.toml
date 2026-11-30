@@ -2,6 +2,7 @@
 name = "engine-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "PostRust — deterministic simulation core: clock, event spine, watermarks, dependencies, fingerprints, diagnostics"
 license.workspace = true
 

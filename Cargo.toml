@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "crates/engine-animation",
     "crates/engine-core",
@@ -12,8 +12,28 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# (nov29audit SHELL-17, 2026-11-30) The MEASURED MSRV: the full
+# workspace (all targets) compiles green on 1.91.0 and refuses on
+# 1.90.0 (BTreeMap::extract_if, engine-core spine.rs:3448/3999 —
+# unstable through 1.90; below that sha2 0.11.1 demands 1.88); probes
+# 1.85/1.88/1.89/1.90 RED, 1.91/1.92/1.93 GREEN, CI pins 1.99.1.
+# Every crate inherits the field (`rust-version.workspace = true`)
+# so consumers see the same floor the tree proves.
+rust-version = "1.91"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Willpatpost/PostRust"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
+# (nov29audit SHELL-15, 2026-11-30) The clippy baseline is deferred to
+# the owner/seat, measured here but not landed: the candidate
+# `undocumented_unsafe_blocks = "warn"` is green on engine-core,
+# engine-shell, engine-persist, and engine-animation after comment-only
+# ripple fixes to the counting-allocator seams (engine-animation
+# src/asset.rs, engine-persist src/journal.rs, engine-persist
+# tests/composite_append.rs — landed with this change), but its LAST
+# ripple site is engine-slice tests/common/mod.rs — a file the
+# concurrent na22 slice lane is actively writing (the one-writer law;
+# 5 sites x one SAFETY comment each, all counting-allocator seams,
+# zero behavior). Further lints join a future table here by owner
+# ratification, never a lane convenience.

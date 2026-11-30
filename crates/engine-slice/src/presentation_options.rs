@@ -109,3 +109,65 @@ impl ValidationPreference {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::PresentModePreference;
+
+    /// SHELL-10 (nov29audit): the acceptance map's historical
+    /// spelling pair, pinned as the documented choice it is —
+    /// `fifo` selects the SAME `Auto` arm as `auto` (the renderer's
+    /// own map, mirrored verbatim per DECISION-E10 D-6), and the
+    /// `Fifo` variant is therefore unreachable from the CLI BY
+    /// DESIGN (constructible only in code). Mapping `fifo` to a
+    /// distinct `Fifo` arm is a renderer-side acceptance-map change
+    /// that must be taken in BOTH enums at once (the
+    /// headless_surface parity battery); this pin refuses a silent
+    /// unilateral drift here.
+    #[test]
+    fn fifo_is_the_documented_auto_spelling_pair_not_a_distinct_arm() {
+        assert_eq!(
+            PresentModePreference::parse("fifo"),
+            Some(PresentModePreference::Auto)
+        );
+        assert_eq!(
+            PresentModePreference::parse("fifo"),
+            PresentModePreference::parse("auto")
+        );
+        for text in ["mailbox", "immediate"] {
+            assert_ne!(
+                PresentModePreference::parse(text),
+                Some(PresentModePreference::Auto),
+                "{text:?} must keep its own arm"
+            );
+        }
+        // Case-insensitive like the CLI parsers (trim + lowercase),
+        // and unknown words still refuse.
+        assert_eq!(
+            PresentModePreference::parse("FIFO"),
+            Some(PresentModePreference::Auto)
+        );
+        for text in ["sometimes", ""] {
+            assert_eq!(PresentModePreference::parse(text), None);
+        }
+    }
+
+    /// SHELL-10's print half: `as_str` answers the RESOLVED mode's
+    /// word (Auto and Fifo both present FIFO — the renderer's own
+    /// resolution), so a resolved-settings print through `as_str`
+    /// shows the resolved word for an explicit choice instead of the
+    /// coerced variant's Debug. The demo-persist corpus witness pins
+    /// the printed line end to end; this pin holds the word values
+    /// the print depends on.
+    #[test]
+    fn as_str_answers_the_resolved_mode_word_for_every_variant() {
+        for (preference, word) in [
+            (PresentModePreference::Auto, "fifo"),
+            (PresentModePreference::Fifo, "fifo"),
+            (PresentModePreference::Mailbox, "mailbox"),
+            (PresentModePreference::Immediate, "immediate"),
+        ] {
+            assert_eq!(preference.as_str(), word);
+        }
+    }
+}

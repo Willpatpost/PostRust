@@ -11,3 +11,18 @@ tests-*.log
 macos-heavy.log
 macos-shell-lib.log
 corner*.log
+# (nov29audit SHELL-19, 2026-11-30) The general form of the same rule:
+# no tracked file carries a .log suffix (verified `git ls-files '*.log'`
+# — empty), so one suffix rule covers every tee target including the
+# ad-hoc measurement logs lanes leave at the worktree root (the
+# na22 g1-base-*.log shape the specific entries above do not match).
+*.log
+#
+# (nov29audit SHELL-19) Local-run artifact DIRECTORIES are untracked
+# by design and NOT ignorable by pattern: the campaign, evidence, and
+# --app project directories are user-named at the command line
+# (--demo-persist <dir>, --evidence-dir <dir>, --app new <dir>), so
+# there is no fixed default to list — `git add -A` after a local run
+# must be reviewed, never run blind; the pod's out-of-repo scratch
+# convention (~/postrust-logs) keeps the campaign's own artifacts
+# outside the tree entirely.

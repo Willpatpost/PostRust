@@ -297,6 +297,41 @@ fn demo_persist_prints_the_resolved_workload_settings() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn demo_persist_prints_the_resolved_present_word_for_an_explicit_fifo() {
+    // SHELL-10 (nov29audit): an explicit `--present fifo` must print
+    // its RESOLVED word, not the coerced variant's Debug ("Auto") —
+    // the resolved-settings line rides `as_str` (Auto and Fifo both
+    // present FIFO, the renderer's own resolution), the same resolved
+    // word the run banners print.
+    let root = fresh_dir("present-word");
+    let campaign = root.join("campaign");
+    let output = run_binary(&[
+        "--demo-persist",
+        campaign.to_str().unwrap(),
+        "--headless",
+        "--ticks",
+        "1",
+        "--present",
+        "fifo",
+    ]);
+    assert!(
+        output.status.success(),
+        "the bounded campaign must still run:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("present=fifo"),
+        "the resolved present word must match the explicit choice:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("present=Auto"),
+        "the coerced variant's Debug word must not stand in for the choice:\n{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ------------------------------------------------------------------
 // COMPATIBILITY — the valid historical invocations, green before and
 // after the typed parser (CI pins and corpus greps from
@@ -359,6 +394,14 @@ fn help_wins_from_any_position_and_lists_the_modes() {
         assert!(stdout.contains("PostRust engine demos and benchmarks"));
         assert!(stdout.contains("--hud-scale"));
         assert!(!stdout.contains("Type 'help'"));
+        // SHELL-12 (nov29audit): no dangling-pipe row in the mode
+        // tables — the former stray `\| --benchmark-ripple-
+        // visibility` line rendered a broken row; the joined row is
+        // pinned so a re-split cannot regress silently.
+        assert!(stdout.contains(
+            "--benchmark-locomotion | --benchmark-behavior | --benchmark-ripple-visibility"
+        ));
+        assert!(!stdout.contains("\n| --"));
     }
 }
 

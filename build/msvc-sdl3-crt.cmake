@@ -14,7 +14,10 @@
 # warning suppression is involved. SDL still builds with debug information
 # and its own DEBUG define; only the CRT selection changes.
 #
-# Delivery: engine/.cargo/config.toml sets the target-suffixed
+# Delivery: the repository-root .cargo/config.toml (nov29audit
+# DOCS-13, 2026-11-30: formerly cited as engine/.cargo/config.toml,
+# the Sektor7-era layout — the workspace has sat at the repository
+# root since the extraction) sets the target-suffixed
 # CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc environment variable
 # (resolved relative to the workspace root, so it is portable across
 # machines). cmake-rs reads it before configuring the SDL build for
