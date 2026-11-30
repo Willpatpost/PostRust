@@ -126,8 +126,8 @@ const _: () = assert!(size_of::<[[f32; 4]; 4]>() == shader_layout_pins::LIGHT_MA
 const _: () = assert!(shader_layout_pins::LIGHT_MATRIX_LIGHT_VIEW_PROJ_OFFSET == 0);
 
 /// The extended FrameParams block's byte size (the shadowed proxy
-/// sets' binding-2 range — pub for the sibling state's set writes).
-#[allow(dead_code)]
+/// sets' binding-2 range — pub for the sibling state's set writes;
+/// skinned_draw's two range reads consume it).
 pub(super) const SHADOW_FRAME_PARAMS_SIZE: u64 = size_of::<ShadowFrameParams>() as u64;
 
 impl ShadowFrameParams {
@@ -964,8 +964,8 @@ impl ShadowResources {
         self.frame_stride
     }
     /// The light matrix's aligned offset inside each slot's region
-    /// (the depth sets' binding-0 static offset).
-    #[allow(dead_code)]
+    /// (the depth sets' binding-0 static offset; skinned_draw's set
+    /// write consumes it).
     pub(super) fn light_offset(&self) -> u32 {
         self.light_offset
     }

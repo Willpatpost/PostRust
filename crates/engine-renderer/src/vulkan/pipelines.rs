@@ -284,6 +284,10 @@ pub(crate) struct PipelineState {
     /// `upload_layers` runs unconditionally every frame, the
     /// design's §2.2(f)); the field exists for the streaming
     /// refinements that will stamp region content.
+    /// (dead_code allowed: written at every carve publication, read
+    /// by no landed code — those future streaming stamps are the
+    /// named reader, so the minting protocol keeps its uniform
+    /// shape.)
     #[allow(dead_code)]
     pub region_allocation_epoch: u64,
     pub(super) region_mapped: *mut core::ffi::c_void,
@@ -725,11 +729,20 @@ impl PipelineState {
         if !unadopted.is_empty() {
             window.drain(ctx, &unadopted)?;
             for carve in &mut self.region_retiring {
-                for &slot in &unadopted {
-                    // The window's wait proved the fence signaled —
-                    // the adoption's proof rule.
-                    carve.gate.adopt(slot, true).expect("a waited slot adopts");
-                }
+                // RENDER-15: adopt PER CARVE — the union above is the
+                // shared window's WAIT list, never a blanket adoption
+                // list; each carve takes exactly its own unadopted
+                // slots through the drain's proof (the gate's
+                // `adopt_drained`), and the refusal propagates typed
+                // instead of an unreachable expect on the growth path.
+                carve.gate.adopt_drained(&unadopted).map_err(|refused| {
+                    RendererError::Vulkan(format!(
+                        "the region pressure adoption refused for slot {} — the \
+                         growth window's drain list did not prove it (the D-G8-2 \
+                         proof rule)",
+                        refused.slot
+                    ))
+                })?;
             }
             self.reap_region_retired(ctx);
         }
@@ -774,17 +787,31 @@ impl PipelineState {
     /// after `wait_slot_fence(slot)` proved the slot's prior
     /// submission complete: the slot ADOPTS every retiring carve,
     /// and the ready retirements reap (their last referencing fence
-    /// signaled). Infailable by construction (the release is the
-    /// spec's own destroy semantics over proven-idle handles).
-    pub(crate) fn note_slot_fence_waited(&mut self, ctx: &VulkanContext, slot: usize) {
+    /// signaled). The release is the spec's own destroy semantics
+    /// over proven-idle handles; the adoption's proof rule makes the
+    /// refusal structurally unreachable (the caller's wait passed),
+    /// and RENDER-15 propagates that Result typed anyway — no
+    /// unreachable `expect` on the frame path.
+    pub(crate) fn note_slot_fence_waited(
+        &mut self,
+        ctx: &VulkanContext,
+        slot: usize,
+    ) -> Result<(), RendererError> {
         for carve in &mut self.region_retiring {
             // The caller's proof: this slot's fence WAIT passed.
-            carve.gate.adopt(slot, true).expect("a waited slot adopts");
+            carve.gate.adopt(slot, true).map_err(|refused| {
+                RendererError::Vulkan(format!(
+                    "the region Phase-3 adoption refused for slot {} — the \
+                     caller's fence-wait proof rule broke",
+                    refused.slot
+                ))
+            })?;
         }
         self.reap_region_retired(ctx);
         if let Some(proxy) = self.proxy.as_mut() {
-            proxy.note_slot_fence_waited(ctx, slot);
+            proxy.note_slot_fence_waited(ctx, slot)?;
         }
+        Ok(())
     }
 
     /// Allocates the Cycle 6-E proxy resources on first populated

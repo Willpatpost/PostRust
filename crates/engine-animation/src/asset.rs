@@ -628,7 +628,12 @@ fn computed_inverse_binds(joints: &[Joint]) -> Vec<[[f32; 4]; 4]> {
         };
         joints.len()
     ];
-    let worlds = compose_worlds_slice(joints, &rest);
+    // The rest pose is built at the skeleton's own joint count, so
+    // the typed length refusal is unreachable here by construction
+    // (the messaged-expect pattern the module's own admission
+    // internals use).
+    let worlds = compose_worlds_slice(joints, &rest)
+        .expect("the rest pose is built at the skeleton's own joint count");
     worlds
         .iter()
         .map(|world| {
@@ -640,6 +645,44 @@ fn computed_inverse_binds(joints: &[Joint]) -> Vec<[[f32; 4]; 4]> {
         .collect()
 }
 
+/// The typed composition-length refusal (CORE-11, nov29audit): a
+/// pose or world-matrices slice whose length does not match the
+/// skeleton's admitted joint count — previously an assert-panic at
+/// the private composition core, now a typed refusal at every pub
+/// surface (the house law: typed refusals over panics). THE PRICED
+/// ARMS (recorded per the lane brief): (a) THIS typed refusal —
+/// fail-closed, the malformed slice composes NOTHING and the
+/// caller's buffer is left untouched; the workspace census shows
+/// zero out-of-crate callers of the four pub surfaces, so the
+/// ripple is confined to this module's own fixtures; (b) the
+/// `*_into`-resize alternative — the `into` forms would silently
+/// truncate or zero-pad the slice to the joint count and compose
+/// the normalized shape: REFUSED as fail-open (a wrong-length
+/// caller would get plausible-looking garbage with no signal —
+/// exactly the silent-corruption class the admission disciplines
+/// exist to close), and it offers nothing the typed arm lacks (the
+/// buffer-resize allocation discipline is already the `_into`
+/// forms' own). Arm (a) taken.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PoseLengthMismatch {
+    /// A pose slice whose length is not the admitted joint count
+    /// (the compose surfaces).
+    Pose {
+        /// The skeleton's admitted joint count.
+        expected: usize,
+        /// The pose slice's length.
+        observed: usize,
+    },
+    /// A world-matrices slice whose length is not the admitted joint
+    /// count (the skin surfaces).
+    Worlds {
+        /// The skeleton's admitted joint count.
+        expected: usize,
+        /// The world-matrices slice's length.
+        observed: usize,
+    },
+}
+
 /// The slice-based parent-before-child world walk (the admitted
 /// asset path's twin of the fixed-11 [`crate::compose_joint_matrices`]
 /// loop — the SAME per-joint primitives in the SAME order, so the
@@ -648,13 +691,21 @@ fn computed_inverse_binds(joints: &[Joint]) -> Vec<[[f32; 4]; 4]> {
 /// writes into the CALLER'S buffer — cleared and refilled to the
 /// joint count, capacity retained (the [`ClipAsset::sample_into`]
 /// discipline) — so a crowd tick's per-character world composition
-/// allocates nothing after the first call (CORE-05).
-fn compose_worlds_slice_into(joints: &[Joint], pose: &[JointPose], out: &mut Vec<[[f32; 4]; 4]>) {
-    assert_eq!(
-        pose.len(),
-        joints.len(),
-        "the pose array must match the skeleton's admitted joint count"
-    );
+/// allocates nothing after the first call (CORE-05). A pose whose
+/// length is not the joint count refuses typed
+/// [`PoseLengthMismatch::Pose`] BEFORE any mutation — the caller's
+/// buffer is left untouched (CORE-11).
+fn compose_worlds_slice_into(
+    joints: &[Joint],
+    pose: &[JointPose],
+    out: &mut Vec<[[f32; 4]; 4]>,
+) -> Result<(), PoseLengthMismatch> {
+    if pose.len() != joints.len() {
+        return Err(PoseLengthMismatch::Pose {
+            expected: joints.len(),
+            observed: pose.len(),
+        });
+    }
     out.clear();
     out.resize(joints.len(), [[0.0; 4]; 4]);
     for (idx, joint) in joints.iter().enumerate() {
@@ -667,37 +718,51 @@ fn compose_worlds_slice_into(joints: &[Joint], pose: &[JointPose], out: &mut Vec
             None => out[idx] = local,
         }
     }
+    Ok(())
 }
 
 /// The allocating form of [`compose_worlds_slice_into`] — the
 /// admission-time bind computation's one-shot convenience (computed
 /// binds are built once per skeleton, never per tick).
-fn compose_worlds_slice(joints: &[Joint], pose: &[JointPose]) -> Vec<[[f32; 4]; 4]> {
+fn compose_worlds_slice(
+    joints: &[Joint],
+    pose: &[JointPose],
+) -> Result<Vec<[[f32; 4]; 4]>, PoseLengthMismatch> {
     let mut out = Vec::with_capacity(joints.len());
-    compose_worlds_slice_into(joints, pose, &mut out);
-    out
+    compose_worlds_slice_into(joints, pose, &mut out)?;
+    Ok(out)
 }
 
 /// Composes the joint world matrices for an admitted skeleton's
-/// pose into the CALLER'S buffer — cleared and refilled to the joint
-/// count, capacity retained, zero allocation after the first call
-/// (the [`ClipAsset::sample_into`] discipline): the per-tick crowd
-/// form (CORE-05). Bit-identical to the allocating
+/// pose into the CALLER'S buffer — cleared and refilled to the
+/// joint count, capacity retained, zero allocation after the first
+/// call (the [`ClipAsset::sample_into`] discipline): the per-tick
+/// crowd form (CORE-05). Bit-identical to the allocating
 /// [`compose_joint_worlds`] and through it to the compatibility
-/// composer over the same hierarchy.
+/// composer over the same hierarchy. A pose whose length is not
+/// the admitted joint count refuses typed
+/// [`PoseLengthMismatch::Pose`] before any mutation — the buffer
+/// is left untouched, nothing is composed (CORE-11, nov29audit:
+/// previously an assert-panic).
 pub fn compose_joint_worlds_into(
     skeleton: &SkeletonAsset,
     pose: &[JointPose],
     out: &mut Vec<[[f32; 4]; 4]>,
-) {
-    compose_worlds_slice_into(&skeleton.joints, pose, out);
+) -> Result<(), PoseLengthMismatch> {
+    compose_worlds_slice_into(&skeleton.joints, pose, out)
 }
 
 /// Composes the joint world matrices for an admitted skeleton's
 /// pose (the asset path; bit-identical to the compatibility composer
 /// over the same hierarchy — see the private `compose_worlds_slice`).
 /// The allocating convenience form of [`compose_joint_worlds_into`].
-pub fn compose_joint_worlds(skeleton: &SkeletonAsset, pose: &[JointPose]) -> Vec<[[f32; 4]; 4]> {
+/// A pose whose length is not the admitted joint count refuses typed
+/// [`PoseLengthMismatch::Pose`] (CORE-11, nov29audit: previously an
+/// assert-panic).
+pub fn compose_joint_worlds(
+    skeleton: &SkeletonAsset,
+    pose: &[JointPose],
+) -> Result<Vec<[[f32; 4]; 4]>, PoseLengthMismatch> {
     compose_worlds_slice(&skeleton.joints, pose)
 }
 
@@ -708,17 +773,22 @@ pub fn compose_joint_worlds(skeleton: &SkeletonAsset, pose: &[JointPose]) -> Vec
 /// the first call (the [`ClipAsset::sample_into`] discipline): the
 /// per-tick crowd form (CORE-05). Counts one skin evaluation (the
 /// R8 per-character audit seam — the twin counts exactly what the
-/// allocating form counted, one per call).
+/// allocating form counted, one per call). A world-matrices slice
+/// whose length is not the admitted joint count refuses typed
+/// [`PoseLengthMismatch::Worlds`] before any mutation — the buffer
+/// is left untouched, nothing is skinned (CORE-11, nov29audit:
+/// previously an assert-panic).
 pub fn skin_matrices_admitted_into(
     joint_worlds: &[[[f32; 4]; 4]],
     skeleton: &SkeletonAsset,
     out: &mut Vec<[[f32; 4]; 4]>,
-) {
-    assert_eq!(
-        joint_worlds.len(),
-        skeleton.joints.len(),
-        "the world matrices must match the skeleton's admitted joint count"
-    );
+) -> Result<(), PoseLengthMismatch> {
+    if joint_worlds.len() != skeleton.joints.len() {
+        return Err(PoseLengthMismatch::Worlds {
+            expected: skeleton.joints.len(),
+            observed: joint_worlds.len(),
+        });
+    }
     SKIN_EVALUATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     out.clear();
     out.extend(
@@ -727,18 +797,22 @@ pub fn skin_matrices_admitted_into(
             .zip(skeleton.inv_bind.iter())
             .map(|(world, inv)| crate::matrix_multiply_4x4(*world, *inv)),
     );
+    Ok(())
 }
 
 /// Computes the skin matrices from an admitted skeleton's RETAINED
 /// bind data through the allocating convenience form of
-/// [`skin_matrices_admitted_into`] (one fresh buffer per call).
+/// [`skin_matrices_admitted_into`] (one fresh buffer per call). A
+/// world-matrices slice whose length is not the admitted joint
+/// count refuses typed [`PoseLengthMismatch::Worlds`] (CORE-11,
+/// nov29audit: previously an assert-panic).
 pub fn skin_matrices_admitted(
     joint_worlds: &[[[f32; 4]; 4]],
     skeleton: &SkeletonAsset,
-) -> Vec<[[f32; 4]; 4]> {
+) -> Result<Vec<[[f32; 4]; 4]>, PoseLengthMismatch> {
     let mut out = Vec::new();
-    skin_matrices_admitted_into(joint_worlds, skeleton, &mut out);
-    out
+    skin_matrices_admitted_into(joint_worlds, skeleton, &mut out)?;
+    Ok(out)
 }
 
 /// Packs a pose block into the CALLER'S byte buffer — cleared and
@@ -1068,7 +1142,8 @@ mod tests {
         // SAME pivots (the rest-is-translation proof on the remapped
         // hierarchy — what the hand-written in-order twin produces).
         let rest = vec![rest_joint(); 3];
-        let worlds = compose_joint_worlds(&asset, &rest);
+        let worlds = compose_joint_worlds(&asset, &rest)
+            .expect("the rest pose is joint-count by construction");
         for (idx, world) in worlds.iter().enumerate() {
             let pivot = sorted[idx].pivot;
             for axis in 0..3 {
@@ -1347,8 +1422,10 @@ mod tests {
         // bit-exact identity per joint.
         let skeleton = SkeletonAsset::new(&five_joint_skeleton()).unwrap();
         let rest = vec![rest_joint(); skeleton.joint_count()];
-        let worlds = compose_joint_worlds(&skeleton, &rest);
-        let skins = skin_matrices_admitted(&worlds, &skeleton);
+        let worlds = compose_joint_worlds(&skeleton, &rest)
+            .expect("the rest pose is joint-count by construction");
+        let skins = skin_matrices_admitted(&worlds, &skeleton)
+            .expect("the worlds are joint-count by construction");
         let identity = [
             [1.0f32, 0.0, 0.0, 0.0],
             [0.0f32, 1.0, 0.0, 0.0],
@@ -1369,7 +1446,8 @@ mod tests {
         let imported =
             SkeletonAsset::with_inverse_binds(&five_joint_skeleton(), skeleton.inverse_binds())
                 .unwrap();
-        let skins = skin_matrices_admitted(&worlds, &imported);
+        let skins = skin_matrices_admitted(&worlds, &imported)
+            .expect("the worlds are joint-count by construction");
         for mat in skins.iter() {
             for col in 0..4 {
                 assert_eq!(mat[col].map(f32::to_bits), identity[col].map(f32::to_bits));
@@ -1453,8 +1531,10 @@ mod tests {
         // The evaluation pose: quarter yaw at the root only.
         let mut pose = vec![rest_joint(); skeleton.joint_count()];
         pose[0].delta_turns = [0, 16384, 0];
-        let worlds = compose_joint_worlds(&skeleton, &pose);
-        let skins = skin_matrices_admitted(&worlds, &skeleton);
+        let worlds = compose_joint_worlds(&skeleton, &pose)
+            .expect("the fixture pose is joint-count by construction");
+        let skins = skin_matrices_admitted(&worlds, &skeleton)
+            .expect("the worlds are joint-count by construction");
 
         // The known vertex, rigid to joint 0.
         let vertex = crate::SkinnedVertex {
@@ -1498,6 +1578,89 @@ mod tests {
         );
     }
 
+    /// CORE-11 witness (nov29audit, RED at base 4fb12af, toothed at
+    /// the fix): the pub composition surfaces assert-panicked on a
+    /// pose whose length does not match the skeleton's admitted
+    /// joint count — a caller-authored slice at a pub boundary,
+    /// where every sibling admission surface refuses typed (these
+    /// were the residual the audit names). Both directions of the
+    /// mismatch, both pub forms (the allocating convenience and the
+    /// caller-owned-buffer `_into` core — they share the private
+    /// core). The fix refuses typed `PoseLengthMismatch::Pose`
+    /// naming both lengths, BEFORE any mutation — the caller's
+    /// buffer is left untouched (the fail-closed property).
+    #[test]
+    fn compose_worlds_refuses_a_pose_length_mismatch_typed() {
+        let skeleton = SkeletonAsset::new(&five_joint_skeleton()).expect("the fixture admits");
+        for observed in [skeleton.joints.len() - 1, skeleton.joints.len() + 3] {
+            let pose = vec![rest_joint(); observed];
+            assert_eq!(
+                compose_joint_worlds(&skeleton, &pose),
+                Err(PoseLengthMismatch::Pose {
+                    expected: skeleton.joints.len(),
+                    observed
+                })
+            );
+            let mut out = vec![[[9.9f32; 4]; 4]; 2];
+            assert_eq!(
+                compose_joint_worlds_into(&skeleton, &pose, &mut out),
+                Err(PoseLengthMismatch::Pose {
+                    expected: skeleton.joints.len(),
+                    observed
+                })
+            );
+            assert_eq!(
+                out,
+                vec![[[9.9f32; 4]; 4]; 2],
+                "the refusal leaves the caller's buffer untouched"
+            );
+        }
+    }
+
+    /// CORE-11 witness (nov29audit, RED at base 4fb12af, toothed at
+    /// the fix): the skin surfaces assert-panicked on a
+    /// world-matrices slice whose length does not match the
+    /// skeleton's admitted joint count — the same
+    /// caller-authored-slice-at-a-pub-boundary defect on the
+    /// post-composition half. The fix refuses typed
+    /// `PoseLengthMismatch::Worlds` before any mutation, the
+    /// buffer untouched.
+    #[test]
+    fn skin_matrices_refuses_a_worlds_length_mismatch_typed() {
+        let skeleton = SkeletonAsset::new(&five_joint_skeleton()).expect("the fixture admits");
+        for observed in [skeleton.joints.len() - 1, skeleton.joints.len() + 2] {
+            let worlds = vec![
+                [
+                    [1.0f32, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ];
+                observed
+            ];
+            assert_eq!(
+                skin_matrices_admitted(&worlds, &skeleton),
+                Err(PoseLengthMismatch::Worlds {
+                    expected: skeleton.joints.len(),
+                    observed
+                })
+            );
+            let mut out = vec![[[9.9f32; 4]; 4]; 2];
+            assert_eq!(
+                skin_matrices_admitted_into(&worlds, &skeleton, &mut out),
+                Err(PoseLengthMismatch::Worlds {
+                    expected: skeleton.joints.len(),
+                    observed
+                })
+            );
+            assert_eq!(
+                out,
+                vec![[[9.9f32; 4]; 4]; 2],
+                "the refusal leaves the caller's buffer untouched"
+            );
+        }
+    }
+
     #[test]
     fn the_asset_path_reproduces_the_pinned_humanoid_pose_digest() {
         // THE COMPATIBILITY BRIDGE: the owned, admitted asset path
@@ -1516,8 +1679,10 @@ mod tests {
         for i in 0..64usize {
             let t = (i as f32) * clip.duration() / 64.0;
             clip.sample_into(t, &mut pose);
-            compose_joint_worlds_into(&skeleton, &pose, &mut worlds);
-            skin_matrices_admitted_into(&worlds, &skeleton, &mut skins);
+            compose_joint_worlds_into(&skeleton, &pose, &mut worlds)
+                .expect("the fixture pose is joint-count by construction");
+            skin_matrices_admitted_into(&worlds, &skeleton, &mut skins)
+                .expect("the worlds are joint-count by construction");
             pack_pose_block_into(&skins, &mut bytes);
             assert_eq!(
                 bytes.len(),
@@ -1591,8 +1756,10 @@ mod tests {
             &expected[..],
             "the arena-owned clip samples the fixture"
         );
-        let worlds = compose_joint_worlds(skeleton, &pose);
-        let skins = skin_matrices_admitted(&worlds, skeleton);
+        let worlds = compose_joint_worlds(skeleton, &pose)
+            .expect("the fixture pose is joint-count by construction");
+        let skins = skin_matrices_admitted(&worlds, skeleton)
+            .expect("the worlds are joint-count by construction");
         for mat in &skins {
             for col in mat {
                 assert!(col.iter().all(|f| f.is_finite()));
@@ -1793,8 +1960,10 @@ mod tests {
             let mut digest: u64 = crate::FNV_OFFSET_BASIS;
             for character in 0..CROWD {
                 clip.sample_into(digest_of(tick, character), &mut pose);
-                compose_joint_worlds_into(&skeleton, &pose, &mut worlds);
-                skin_matrices_admitted_into(&worlds, &skeleton, &mut skins);
+                compose_joint_worlds_into(&skeleton, &pose, &mut worlds)
+                    .expect("the fixture pose is joint-count by construction");
+                skin_matrices_admitted_into(&worlds, &skeleton, &mut skins)
+                    .expect("the worlds are joint-count by construction");
                 pack_pose_block_into(&skins, &mut bytes);
                 for &byte in bytes.iter() {
                     digest ^= u64::from(byte);
@@ -1865,11 +2034,15 @@ mod tests {
                 if pose.len() != skeleton.joint_count() {
                     continue;
                 }
-                let alloc_worlds = compose_joint_worlds(skeleton, &pose);
-                let alloc_skins = skin_matrices_admitted(&alloc_worlds, skeleton);
+                let alloc_worlds = compose_joint_worlds(skeleton, &pose)
+                    .expect("the fixture pose is joint-count by construction");
+                let alloc_skins = skin_matrices_admitted(&alloc_worlds, skeleton)
+                    .expect("the worlds are joint-count by construction");
                 let alloc_bytes = pack_pose_block(&alloc_skins);
-                compose_joint_worlds_into(skeleton, &pose, &mut worlds);
-                skin_matrices_admitted_into(&worlds, skeleton, &mut skins);
+                compose_joint_worlds_into(skeleton, &pose, &mut worlds)
+                    .expect("the fixture pose is joint-count by construction");
+                skin_matrices_admitted_into(&worlds, skeleton, &mut skins)
+                    .expect("the worlds are joint-count by construction");
                 pack_pose_block_into(&skins, &mut bytes);
                 assert_eq!(&alloc_worlds[..], &worlds[..], "t={t}: the worlds match");
                 assert_eq!(&alloc_skins[..], &skins[..], "t={t}: the skins match");
@@ -1899,11 +2072,15 @@ mod tests {
         let skeleton = &cases[1];
         for t in [0.0f32, 0.3, 0.9] {
             five_clip.sample_into(t, &mut pose);
-            let alloc_worlds = compose_joint_worlds(skeleton, &pose);
-            let alloc_skins = skin_matrices_admitted(&alloc_worlds, skeleton);
+            let alloc_worlds = compose_joint_worlds(skeleton, &pose)
+                .expect("the fixture pose is joint-count by construction");
+            let alloc_skins = skin_matrices_admitted(&alloc_worlds, skeleton)
+                .expect("the worlds are joint-count by construction");
             let alloc_bytes = pack_pose_block(&alloc_skins);
-            compose_joint_worlds_into(skeleton, &pose, &mut worlds);
-            skin_matrices_admitted_into(&worlds, skeleton, &mut skins);
+            compose_joint_worlds_into(skeleton, &pose, &mut worlds)
+                .expect("the fixture pose is joint-count by construction");
+            skin_matrices_admitted_into(&worlds, skeleton, &mut skins)
+                .expect("the worlds are joint-count by construction");
             pack_pose_block_into(&skins, &mut bytes);
             assert_eq!(
                 &alloc_worlds[..],

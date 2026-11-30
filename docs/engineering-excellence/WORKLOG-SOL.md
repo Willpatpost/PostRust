@@ -958,3 +958,30 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   705/2/25 exact): pins UNCHANGED as predicted; **no pin companion: no
   count, no fingerprint, no literal moved.** Full report:
   ~/postrust-logs/review-campaign/reports/na17-7004738.md.
+
+- **19:05Z** — **na20 RETURNED + SEAT-VERIFIED (RENDER-10..19, all ten)**: lane
+  `ee/na20-renderer-p4` tip `9e025d3` (witnesses `a69eaaf` RED 4-failed at the
+  defect tree → fixes). Seat verification: full 10-file diff read (matches the
+  report; no weakened tests, no new deps, FFI SAFETY comments on the two new
+  unsafe blocks); teeth ×2 seat-executed (RENDER-13 present-latch neutralized →
+  witness RED; RENDER-10 census marker neutralized → witness RED; both restored,
+  `git diff` clean); gates fmt 0 / clippy-renderer 0 / workspace check 0
+  seat-re-run; MEASURED both legs with the workflow's own awk — debug shard
+  394/0/9, release 394/9 (the lane's +7 prediction exact; lib 307→314,
+  everything else unchanged). D-G8-2 boundary held (per-carve precision +
+  proof-carrying `adopt_drained`, policy direction untouched). Companion: shard
+  + release literals 387→394, selftest aggregate 1998→2005, selftest green.
+  Owner-rig rows filed (RENDER-10 flooded/poisoned queue, RENDER-11 rig layer
+  advertisement, RENDER-12 real query-pool failure, RENDER-13 real SURFACE_LOST
+  cycle, RENDER-16 loader, RENDER-18 validation-On mask). Full report:
+  ~/postrust-logs/review-campaign/reports/na20-9e025d3.md.
+
+- **19:20Z** — **PR #113 merged 20/20** (`34aa379`): na20 RENDER-10..19 landed
+  (all ten; teeth ×2 seat-verified; 394/0/9 both legs measured).
+- **19:22Z** — **na19 companion + freshness**: ee/na19-core-p4 merged through
+  post-#113 main (check 0 at the merged tip); core shard 705→708 / Darwin
+  642→645 (+3 engine-animation lib witnesses), selftest aggregate 2005→2008 +
+  the selftest's Darwin mirror in step — selftest green. Full lane record:
+  the 19:05Z-style seat verification (teeth ×2: CORE-09 canonical-order,
+  CORE-11 typed refusal; measured 708/2/25; byte-frozen ripple batteries
+  22/7+1i/33 green). Report: ~/postrust-logs/review-campaign/reports/na19-c1618af.md.
