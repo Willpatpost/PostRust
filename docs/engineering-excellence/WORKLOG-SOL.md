@@ -837,3 +837,29 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   guarantor (the teardown nonce skipped w/ rationale — machinery, the
   lightweight-source law). **Pin companion (this commit)**: renderer 379→382
   both legs, selftest aggregate 1988→1991 (all cases green).
+
+- **15:23–15:26Z (orchestrator-review-19) — the P3 wave's ninth landing (this PR):
+  na14, the shell edge pair (SHELL-02 + SHELL-04).** Lane `ee/na14-shell-edge` @
+  `0c62467` (witnesses `d5416ab`/`0f23c76` RED → fixes `0a8bbc4`/`0c62467` → the
+  post-#107 + post-#108 freshness merge `5584ad2`), seat-verified against the tree:
+  **diff read complete** (app.rs the audit's exact init line + the witness through
+  the production dispatch route w/ the documented SDL single-init discipline;
+  platform.rs both dummy hints CHECKED, the cfg(test) rejection-injection seam
+  joining via complementary cfg lets — production builds carry exactly the real
+  `SDL_SetHint` return); **teeth seat-run x2** (the init reverted to `Callback` →
+  the witness RED left Callback/right Requested; the seam consult inverted to
+  swallow the rejection → the witness RED "returned Ok" — the audit's exact
+  defect; both restored, tree clean); gates fmt 0 / clippy 0 / workspace check 0.
+  **Measurements seat-run with the workflow's own awk — exact, composed at the
+  freshness merge**: core shard **705/2/25** (703+2 platform-uniform lib tests;
+  Darwin 642 UNMOVED — bc10 keeps engine-shell on the macos-arm64 shell-lib step,
+  whose stale SDL-free comment this companion corrects). **The landed fixes**:
+  SHELL-02 a rejected dummy-driver hint fails `Platform::init` typed naming
+  key+value (the CI-evidence foundation's dummy path can no longer silently
+  collect real-driver evidence; the fail-closed arm, NOT debug_assert — the
+  vendored SDL 3.4.18 semantics leave no SDL-rejects-but-honors behavior); SHELL-04
+  a quit requested before the loop answers `Requested`/frames 0 (the soak-harness
+  shape no longer misreports `Callback`). **Pin companion (this commit)**: core
+  703→705 Linux+Windows, selftest aggregate 1991→1993 (all cases green). **This
+  closes P3 wave 3 — 19 of 33; wave 4 (na15 RENDER-07 + the docs batch, na16
+  RENDER-09) is dispatched and running.**

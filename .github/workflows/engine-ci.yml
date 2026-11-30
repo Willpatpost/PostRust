@@ -2131,7 +2131,18 @@ jobs:
           # failures, seat-verified w/ the scan-revert teeth); the
           # Darwin leg moves 638 -> 642 the same +4 (no cfg gates);
           # the shard sum control moves 1973 -> 1977 in step.
-          expected=703
+          # (nov29audit P3 wave 3, 2026-11-30, the na14 lane) +2
+          # platform-uniform passed: the SHELL-02 typed-Err hint
+          # witness + the SHELL-04 pre-requested-quit witness
+          # (engine-shell lib 36 -> 38) — MEASURED 705/2/25 at the
+          # lane tip 0c62467 AND composed at the post-#107 + #108
+          # freshness merge 5584ad2 (this step's awk, exit 0, zero
+          # failures, seat-verified w/ teeth x2); the Darwin leg is
+          # UNMOVED at 642 (bc10 — engine-shell runs on the
+          # macos-arm64 shell-lib step, not this Darwin leg; the +2
+          # rides that step's relative accounting); the shard sum
+          # control moves 1991 -> 1993 in step.
+          expected=705
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
@@ -2421,10 +2432,16 @@ jobs:
       # integration suites (every suite under tests/ initializes SDL)
       # executed one test per process (--exact), restoring the
       # one-thread-per-process invariant SDL requires. The shell's LIBRARY
-      # battery contains no SDL initialization at all (the mixer is driven
-      # through MixerCore directly, the documented test seam; frame
-      # statistics and the input state machine are pure computation), so it
-      # runs under the default harness like the SDL-free workspace crates.
+      # battery is SDL-free except ONE test (nov29audit SHELL-04, na14,
+      # 2026-11-30): the pre-requested-quit witness performs exactly one
+      # Platform::init per process, serialized on the lib battery's
+      # cfg(test) sdl_lock (the analog of the integration suites'
+      # common::sdl_lock); every other lib test stays SDL-free (the mixer
+      # is driven through MixerCore directly, the documented test seam;
+      # frame statistics and the input state machine are pure
+      # computation), no RE-init ever occurs — the Apple thread assert
+      # concerns re-init, not first init — so the battery still runs under
+      # the default harness like the SDL-free workspace crates.
       # E4 (project review, 2026-11-29): before this change the workspace
       # command excluded the ENTIRE engine-shell crate — the library
       # battery (the callback mixer, frame statistics, input dispatch)
