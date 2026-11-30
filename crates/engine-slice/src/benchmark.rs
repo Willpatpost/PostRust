@@ -795,7 +795,7 @@ pub fn run() {
         &mut reclamation_samples,
     );
     println!(
-        "  interpretation: docs/PP-B3-RETENTION-RECORD.md (the measured-vs-budget analysis; pod results, not physical-rig evidence)"
+        "  interpretation: docs/PP-B3-RETENTION-RECORD.md (swept 2026-11-28, recoverable at ba46501; the measured-vs-budget analysis; pod results, not physical-rig evidence)"
     );
 
     // ------------------------------------------------------------------
@@ -1116,7 +1116,7 @@ pub fn run() {
         "frame budgets: 60 FPS = 16.667 ms / 144 FPS = 6.944 ms / 240 FPS = 4.167 ms per frame"
     );
     println!(
-        "interpretation: docs/STAGE5-B5-LIFECYCLE-RECORD.md (the measured-vs-budget analysis; pod results, not physical-rig evidence)"
+        "interpretation: docs/STAGE5-B5-LIFECYCLE-RECORD.md (swept 2026-11-28, recoverable at ba46501; the measured-vs-budget analysis; pod results, not physical-rig evidence)"
     );
 
     let _ = std::fs::remove_dir_all(&root);
