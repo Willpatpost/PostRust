@@ -929,6 +929,7 @@ impl SkeletalArena {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::panic::AssertUnwindSafe;
 
     /// The rest joint pose (the tests' zero fixture).
     fn rest_joint() -> JointPose {
@@ -1496,6 +1497,91 @@ mod tests {
             result.is_err(),
             "a weighted joint index outside the palette is refused"
         );
+    }
+
+    /// CORE-11 witness (nov29audit, RED at base): the pub
+    /// composition surfaces assert-panic on a pose whose length
+    /// does not match the skeleton's admitted joint count — a
+    /// caller-authored slice at a pub boundary, where every
+    /// sibling admission surface refuses typed (these are the
+    /// residual the audit names). Both directions of the mismatch,
+    /// both pub forms (the allocating convenience and the
+    /// caller-owned-buffer `_into` core — they share the asserting
+    /// private core). At the defect base each call PANICS at
+    /// `compose_worlds_slice_into`'s `assert_eq!` (the red this
+    /// witness pins; the catch_unwind form is the crate's own
+    /// palette-bound precedent); the fix must surface a typed
+    /// `PoseLengthMismatch` refusal instead (the house law: typed
+    /// refusals over panics) — the toothed assertion lands with
+    /// the fix.
+    #[test]
+    fn compose_worlds_refuses_a_pose_length_mismatch_typed() {
+        let skeleton = SkeletonAsset::new(&five_joint_skeleton()).expect("the fixture admits");
+        for observed in [skeleton.joints.len() - 1, skeleton.joints.len() + 3] {
+            let pose = vec![rest_joint(); observed];
+            let allocating = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                compose_joint_worlds(&skeleton, &pose)
+            }));
+            assert!(
+                allocating.is_ok(),
+                "CORE-11: a pose of {observed} joints against the admitted {} must \
+                 refuse typed, never panic (the allocating form)",
+                skeleton.joints.len()
+            );
+            let mut out = Vec::new();
+            let into_form = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                compose_joint_worlds_into(&skeleton, &pose, &mut out)
+            }));
+            assert!(
+                into_form.is_ok(),
+                "CORE-11: a pose of {observed} joints against the admitted {} must \
+                 refuse typed, never panic (the _into form)",
+                skeleton.joints.len()
+            );
+        }
+    }
+
+    /// CORE-11 witness (nov29audit, RED at base): the skin surfaces
+    /// assert-panic on a world-matrices slice whose length does not
+    /// match the skeleton's admitted joint count — the same
+    /// caller-authored-slice-at-a-pub-boundary defect on the
+    /// post-composition half. At the defect base each call PANICS
+    /// at `skin_matrices_admitted_into`'s `assert_eq!` (the red
+    /// this witness pins); the fix must surface the typed
+    /// `PoseLengthMismatch` refusal (the `Worlds` arm).
+    #[test]
+    fn skin_matrices_refuses_a_worlds_length_mismatch_typed() {
+        let skeleton = SkeletonAsset::new(&five_joint_skeleton()).expect("the fixture admits");
+        for observed in [skeleton.joints.len() - 1, skeleton.joints.len() + 2] {
+            let worlds = vec![
+                [
+                    [1.0f32, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0]
+                ];
+                observed
+            ];
+            let allocating = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                skin_matrices_admitted(&worlds, &skeleton)
+            }));
+            assert!(
+                allocating.is_ok(),
+                "CORE-11: world matrices of {observed} joints against the admitted {} \
+                 must refuse typed, never panic (the allocating form)",
+                skeleton.joints.len()
+            );
+            let mut out = Vec::new();
+            let into_form = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                skin_matrices_admitted_into(&worlds, &skeleton, &mut out)
+            }));
+            assert!(
+                into_form.is_ok(),
+                "CORE-11: world matrices of {observed} joints against the admitted {} \
+                 must refuse typed, never panic (the _into form)",
+                skeleton.joints.len()
+            );
+        }
     }
 
     #[test]

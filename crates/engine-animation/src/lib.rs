@@ -2227,6 +2227,36 @@ mod tests {
         );
     }
 
+    /// CORE-12 witness (nov29audit, RED at base):
+    /// `posed_box_bounds` indexes the `BOX_JOINT` and
+    /// `HUMANOID_BOXES` tables with the caller's raw `box_index` —
+    /// past the table bound (the tables carry `HUMANOID_JOINTS`
+    /// entries, valid emission indices `0..=10`) the slice index
+    /// PANICS. The index is caller-authored at a pub boundary (the
+    /// fn is re-exported through engine-renderer's own surface, so
+    /// the boundary is reachable from outside this crate). At the
+    /// defect base each call PANICS at `BOX_JOINT[box_index]` (the
+    /// red this witness pins; the catch_unwind form is the
+    /// crate's own palette-bound precedent); the fix must return
+    /// `None` (the Option arm — the typed fail-closed refusal; the
+    /// workspace census shows zero callers of this fn, so the arm
+    /// carries no ripple).
+    #[test]
+    fn posed_box_bounds_refuses_an_out_of_table_box_index_typed() {
+        let skeleton = humanoid_skeleton();
+        let joint_worlds = compose_joint_matrices(&skeleton, &rest_pose());
+        let skin_mats = skin_matrices(&joint_worlds, &skeleton);
+        for box_index in [HUMANOID_BOXES.len(), HUMANOID_BOXES.len() + 7] {
+            let outcome = std::panic::catch_unwind(|| posed_box_bounds(&skin_mats, box_index));
+            assert!(
+                outcome.is_ok(),
+                "CORE-12: box_index {box_index} past the {}-entry box table must \
+                 refuse typed (None), never panic",
+                HUMANOID_BOXES.len()
+            );
+        }
+    }
+
     /// rest_pose_block: equals skin_matrices at the zero pose,
     /// bit-exact.
     #[test]
