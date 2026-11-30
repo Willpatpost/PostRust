@@ -70,7 +70,9 @@ pub enum LoopControl {
 /// Why the application loop stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuitReason {
-    /// A window close request or SDL quit event arrived.
+    /// A window close request or SDL quit event arrived — including
+    /// one observed before the loop began (the run then answers
+    /// `Requested` with zero frames, SHELL-04).
     Requested,
     /// The frame callback returned [`LoopControl::Quit`].
     Callback,
@@ -506,7 +508,10 @@ impl ShellApp {
     /// resets the cadence instead of busy-catching-up. Frame-interval
     /// statistics are collected under the shell's interval-retention
     /// policy ([`Self::set_interval_retention`], R05); the frame count
-    /// is exact in every mode.
+    /// is exact in every mode. A quit already requested when `run` is
+    /// called (a caller that polled once before running) skips the
+    /// loop entirely and answers [`QuitReason::Requested`] with zero
+    /// frames (SHELL-04).
     pub fn run<F>(&mut self, mut on_frame: F) -> RunSummary
     where
         F: FnMut(&mut ShellApp, &InputSnapshot) -> LoopControl,
@@ -517,7 +522,15 @@ impl ShellApp {
         let mut next_frame_at = run_start;
         let mut intervals = IntervalCollector::new(self.interval_retention);
         let mut control = LoopControl::Continue;
-        let mut quit_reason = QuitReason::Callback;
+        // SHELL-04 (nov29audit): a quit requested BEFORE the loop — a
+        // caller that polled once before running, the soak-harness
+        // shape — is the run's observable cause; the initialization
+        // mirrors the loop body's own assignment semantics below.
+        let mut quit_reason = if self.input.quit_requested() {
+            QuitReason::Requested
+        } else {
+            QuitReason::Callback
+        };
 
         let mut snapshot = InputSnapshot::default();
         while control == LoopControl::Continue && !self.input.quit_requested() {
