@@ -398,3 +398,35 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   process thread, every A/B assertion kept verbatim); the g1 ignored pin reverts to
   47 (one device test, two phases) with the g1 RE-MEASURED 527/47/57 exact at the
   corrected tree; selftest + fmt + clippy green.
+- **08:05–08:20Z (orchestrator-review-16) — queue item 3 COMPLETE (this PR): M2 stage C,
+  the interactive durable edit.** Lane `ee/m2c-interactive-edit` @ `60c6ff7` (witness
+  `1bb06a2` compile-RED, 60 errors → impl), base `d578750`. Seat verification against
+  the tree: **diff read complete** (7 files +1324/−41: `app/edit.rs` NEW 693 — the
+  selection/drag/cancel/dirty machine, pure CPU, fixed-order, the anchor-derived
+  ground-plane drag with the finiteness guard; `viewport.rs` the pointer→ray
+  unprojection through the projection's own basis + the `expect(dead_code)` hand-offs
+  REMOVED (consumed); `hub.rs` the ProjectScreen{project,edit}, `Action::Save` through
+  `Project::move_object`, the m2b ownership drive + the machine stepping before the
+  minimized guard; `view.rs` the Save button + dirty indicator; engine-shell's three
+  named passthroughs + the `FocusOwner` re-export). **Teeth x2 seat-run**: the cancel
+  restore neutralized → 4/8 edit witnesses RED; the anchor derivation swapped for
+  accumulation → the no-drift witness RED (A→B→C ≠ A→C); restored green. **Gates
+  seat-run**: fmt/clippy 0, lib 218/0, the fingerprint + save selftests byte-identical
+  (pinned values), m2b unregressed (36 + 17). **The byte-identity bar's witness
+  correction verified seat-side**: two identical `--app new` campaigns differ at
+  ~651 bytes from byte ~8101 (per-process iteration order in the create snapshot —
+  PRE-EXISTING, invisible to every pin; a candidate nov29-audit item for the morning
+  list) — the honest deterministic surface is the scene revision's content object,
+  which the witness compares byte-identically across the interactive path vs the
+  scaffold twin. **Measurement seat-run with the workflow's own awk — exact**:
+  heavy g1 **539/47/57** (527 + 12 = the lib line 206→218 only; platform-uniform;
+  tests-shard core UNMOVED — no engine-shell tests). **Pin companion (this commit)**:
+  heavy g1 527→539, the heavy sum 880→892 in step (the tests-shard aggregate
+  UNMOVED — engine-slice lib tests ride the heavy shard); all selftest cases green,
+  MEASURED 539/47/57 again on the freshness-merged tree (the s31 landing moved no
+  g1 passed count; the merge's two conflicts — the viewport module doc and the
+  hub room declaration — resolved to the region-route truth + the edit-machine
+  semantics, verified by the full re-run). **M2's remaining legs (owner)**: the rig session's physical
+  focus-loss/beyond-viewport demonstrations + the Windows resize/minimize/restore
+  exit-demo leg; the gizmo form (ground-plane XZ) + close-discards-unsaved + the
+  M3 selection visual are the morning list's recorded choices.
