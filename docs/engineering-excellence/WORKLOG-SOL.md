@@ -345,7 +345,7 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   the runs after the merge and goes to the morning report. No Rust changes, no pin
   movement (the cache never affects test execution).
 
-- **07:45–08:0?Z (orchestrator-review-16) — queue item 5 LANDED (this PR): IDEA-BOARD
+- **07:25–07:49Z (orchestrator-review-16) — queue item 5 LANDED (this PR): IDEA-BOARD
   §3.1, the unlit-material scene-contract kind + the E8 resident upload-once route.**
   Lane `ee/s31-unlit-resident` @ `870738e` (witness `80c1bb5` compile-RED → impl),
   base `ba08daf`, freshness-merged with main through `bb89a5a` (#90/#91/#92 — clean
