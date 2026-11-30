@@ -16,6 +16,22 @@ before it entered this report; one sweep claim was corrected in the process (SHE
 see its note). No builds or tests were run during the audit (deliberate: the local
 `target/` is empty and the tree is CI-green at this exact SHA — run 46329396869).
 
+**Post-delivery re-verification (2026-11-30).** The owner's changes
+`8572b3d..318b7a9` — PR #76 (the spine flaky-test determinism fixes, spine.rs only)
+and PRs #77-79 (the seven decision-doc ratifications, the t19 disposition, NEXT-STEPS
+§4) — were reviewed against every audit item. **No item was deleted.** Dispositions:
+the only territory overlap is PERSIST-02, which sits inside the P5 §4 parked boundary
+"the literal chain-reads streaming restage" (ratified **as parked**) — noted in the
+item, owner-dispatched; CORE-03/CORE-08 line references were updated to the post-#76
+tree (this branch now carries main @ 318b7a9, so all refs are on-tree verifiable);
+SHELL-01 now cites the OWNER-RATIFIED E11 (D-1 "strictness unified everywhere" makes
+the residual a gap in a ratified contract); DOCS-07's stale closure-gate list was
+verified still present in NEXT-STEPS.md at 318b7a9 (the ratification edits touched
+§4, not §1.2); RENDER-15 is an implementation-precision note inside the ratified
+D-G8-2 pressure policy, not a challenge to it. No other item touches a ratified
+surface (G1/E9/E10/G5 parked follow-ups and the P5 remaining parked boundaries were
+enumerated against the finding list).
+
 Scope exclusions (deliberate, recorded so the next pass knows what was *not* looked at):
 - **Device/GPU owner-rig items** — real-device capture/retry, cross-driver color,
   variable-stride palette adoption, planar shadow depth, Windows real-I/O injection.
@@ -138,6 +154,12 @@ exactly once". The commit path never got the same treatment.
 the segment walk, one read/decode pass per distinct revision, matching the recovery's
 verification order and error surfaces. `residency_cold_differential` already exists to
 pin equivalence.
+
+**Owner-ratification note (2026-11-30).** P5's §4 parked boundaries were ratified AS
+PARKED, including "the literal chain-reads streaming restage" — the broader
+restage-I/O redesign territory this finding sits in is owner-dispatched future work.
+The narrow revision-grouping fix above (mirroring the already-landed recovery path)
+is this finding's scope and should land only on the owner's dispatch.
 
 ## SLICE-01 | P2 | crossing.rs:3699/3812 — recovery panics on an out-of-domain envelope npc
 
@@ -313,7 +335,9 @@ directory itself, main.rs:742-744, `if dir.starts_with("--")`). Witness:
 `--evidence-dir --headless` silently converts a requested headless run into a
 graphical one. Exactly the defect class DECISION-E11 documents as eliminated
 ("`--demo-persist --headless` treating the flag as a directory name") — the campaign
-fixed the campaign-dir case and missed the five soak flags. Automation-facing silent
+fixed the campaign-dir case and missed the five soak flags. E11 is now
+**OWNER-RATIFIED** (2026-11-30; D-1 "strictness unified everywhere") — this residual is
+a gap in a ratified contract, not an open design question. Automation-facing silent
 misconfiguration, exit 0.
 
 **Fix (S).** Refuse flag-shaped values the way the campaign-dir check does — in both
@@ -393,8 +417,9 @@ parsers (peek; error `"{flag} requires a value"` if absent or `--`-prefixed; a s
 
 ## engine-core + engine-animation
 
-- **CORE-03** | spine.rs:2928 | `min_pending_due`'s blocked arm scans the whole
-  `blocked` map per call while `held` got an O(log n) index — and this feeds
+- **CORE-03** | spine.rs:2948-2956 (post-#76 refs) | `min_pending_due`'s blocked arm
+  scans the whole `blocked` map per call (re-verified present at 318b7a9, shifted from
+  :2928 by the determinism fixes) while `held` got an O(log n) index — and this feeds
   `processed_through`, the documented per-frame overlay query (the exact cost argument
   `max_executed_due` was made O(1) for). **Fix (M):** a `blocked_index` BTreeSet/
   lazy-deletion heap at the park + release/requeue sites, the `held_index` precedent.
@@ -554,7 +579,7 @@ parsers (peek; error `"{flag} requires a value"` if absent or `--`-prefixed; a s
 
 | ID | Location | Problem → Fix |
 |---|---|---|
-| CORE-08 | spine.rs:3028 vs 3142 | `schedule`/`schedule_held` duplicate the admission-validation block verbatim → extract `validate_admission`. |
+| CORE-08 | spine.rs:3053 vs 3168 (post-#76 refs) | `schedule`/`schedule_held` duplicate the admission-validation block verbatim (re-verified present at 318b7a9) → extract `validate_admission`. |
 | CORE-09 | combat.rs:500 vs player.rs:479 | duplicated FNV CellHasher + two-level oversized-grid machinery (the documented lane deferral, still open) → promote to a shared private module; bit-identity tests unchanged. |
 | CORE-10 | adversary.rs:716 | needless `.unwrap()` right after the `Some` assignment (the file's only src unwrap) → bind directly. |
 | CORE-11 | asset.rs:643,671 | pub composition fns assert-panic on pose-length mismatch → typed `PoseLengthMismatch` or `*_into` resize. |
@@ -570,7 +595,7 @@ parsers (peek; error `"{flag} requires a value"` if absent or `--`-prefixed; a s
 | RENDER-12 | vulkan/frame.rs:2959 | `read_timestamps` swallows query-pool errors (`is_err → None`) → one counter/queue record. |
 | RENDER-13 | vulkan/frame.rs:1530 | release-present hard failure (e.g. SURFACE_LOST) latches neither `needs_recreate` nor `surface_probe_pending` → latch the probe hint like the out-of-date arm. |
 | RENDER-14 | shadow_draw.rs:943 + 4 more | un-documented `#[allow(dead_code)]` keeps (the documented-reserved staging/vulkan ones are fine) → delete or give each the one-line rationale. |
-| RENDER-15 | pipelines.rs:709,760; proxy_draw.rs:713,761 | unreachable `.expect("a waited slot adopts")` + `drain_region_pressure` force-adopting already-adopted sibling slots → propagate the Result / adopt per-carve. |
+| RENDER-15 | pipelines.rs:709,760; proxy_draw.rs:713,761 | unreachable `.expect("a waited slot adopts")` + `drain_region_pressure` force-adopting already-adopted sibling slots (an implementation-precision note inside the owner-ratified D-G8-2 pressure policy, not a challenge to it) → propagate the Result / adopt per-carve. |
 | RENDER-16 | vulkan/context.rs:335 | `CString::new(VALIDATION_LAYER_NAME).unwrap()` — safe today, un-pinned → const assert or messaged expect. |
 | RENDER-17 | vulkan/frame.rs:2861 vs 2905 | `image_ever_presented` written at submit AND present — the second is dead → drop or comment. |
 | RENDER-18 | context.rs:360 vs renderer.rs:1812 | INFO validation severity requested, queued, discarded by the drain → drop from the mask or surface a bounded count. |
@@ -654,7 +679,7 @@ parsers (peek; error `"{flag} requires a value"` if absent or `--`-prefixed; a s
 
 | Evidence | Result on this checkout |
 |---|---|
-| Tree | `docs/nov29audit` = `main` @ `8572b3d` (the PR #75 merge; verified tree-identical to the merged branch tip `9b5ee63`). |
+| Tree | Audited at `8572b3d`; post-delivery, the branch merged main @ `318b7a9` (the ratification/determinism changes) for the overlap review — all updated refs verified on that tree. |
 | CI at this SHA | Run 46329396869 (pull_request) all 21 jobs green; main run 46336928023 all 21 jobs green ~13m. The audit added no Rust changes, so those runs remain the tree's verification. |
 | P2 verification | All 12 re-verified against the tree by the coordinating auditor (cited lines read; mechanics confirmed; SHELL-01's phrasing corrected — end-of-args missing values ARE refused, the flag-shaped-value case is the defect). |
 | Sweep method | Read-only; no builds/tests run during the audit (target/ deliberately empty; the docs/CI sweep did execute the two cargo-free gate scripts, both green). |
