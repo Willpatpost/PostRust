@@ -2241,13 +2241,23 @@ jobs:
           # teeth; the flagged v2w_f4 first-run flake NOT
           # reproduced — 18/18 clean seat-run, the load-flake
           # class); all three platform pins move in step.
-          expected=905
+          # (nov29audit P3 wave 3, 2026-11-30, the na12 lane) +1
+          # platform-uniform passed: the PERSIST-09 poison battery
+          # (a reader panicking inside the stats lock must never
+          # disable record()/snapshot() — the recovery takes the
+          # guard via into_inner, the guarded state is plain
+          # counters) — MEASURED 906/0/14 at the lane tip 3ed8bc5
+          # (this step's awk, exit 0, zero failures, seat-verified
+          # w/ the fix-reverted teeth; the local-only gated
+          # literals excluded 151 / 12 result lines HOLD); all three
+          # platform pins move in step.
+          expected=906
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=902 ;;
-            *) expected=852 ;;
+            Darwin) expected=903 ;;
+            *) expected=853 ;;
           esac
           expected_ignored=0
           expected_results=14

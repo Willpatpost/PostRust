@@ -207,13 +207,23 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   (order 5: SHELL-01), #100 (orders 6-7: PERSIST-02 narrow + DOCS-03 + DOCS-02). The
   register (`docs/nov29audit` branch) carries the full per-finding record + the P3
   runway.
-- **This PR opens the P3 wave:** na6 — CORE-06 + CORE-04 + CORE-07 + RENDER-06 (the
-  input-edge guards, audit orders 2/3), the first of 33 P3s worked in the audit's
-  implementation order under the same protocol.
-- **In flight at this entry:** lanes na7 (PERSIST-03/04/05, the maintenance-walk I/O
-  cost residuals) + na8 (SLICE-02/03/04, the anchor-coverage cost + the slice edges);
-  the register's wave-2 runway follows (PERSIST-06/07, PERSIST-08/09, SLICE-05/06,
-  CORE-03/05, RENDER-03/04/07/08/09, SHELL-02/03/04, DOCS-05/06/07/08/10).
+- **The nov29audit P3 waves 1+2 are COMPLETE — 16 of 33 landed** (every PR 20/20
+  green, seat-verified w/ teeth + composed-MEASURED pins): #101 (na6: CORE-06/04/07 +
+  RENDER-06, the input-edge guards), #102 (na8: SLICE-02/03/04, the anchor-coverage
+  cost), #103 (na7: PERSIST-03/04/05, the maintenance-walk I/O — the reclaim walk
+  77×; plus the #102 stray-log cleanup), #104 (na11: CORE-03/05 — the blocked-index
+  102.9 µs→189 ns/query FLAT at 10k parked + the per-frame crowd tick
+  (192,135,168)→(0,0) allocations), #105 (na10: SLICE-05/06 — the event-log bound w/
+  the folded fingerprint length, all four D5 digests UNMOVED), #106 (na9:
+  PERSIST-06/07 — the rotation batch, the 4096-tx rotation 18.05 s→0.996 s on the
+  real disk, 18.1×). TWO OWNER-RATIFICATION items filed on the register
+  (PERSIST-03's witness-form waiver + SLICE-05's fold-vs-field paragraph).
+- **Wave 3 (this PR opens it):** na12 — PERSIST-08/09, the persist API residuals
+  (this PR); the returned lanes na13 (RENDER-03/04/05/08, the renderer truth pass) +
+  na14 (SHELL-02/04, the shell edge pair) are seat-verified-queued behind it; the
+  wave-4 runway: RENDER-07 (the per-reuse-frame digest sampling) + RENDER-09 (the
+  SAFETY-comment pass) + SHELL-03 (the citation pass, quiet-lanes only) + the docs
+  batch (DOCS-05/06/07/08/10; DOCS-09 stays owner-confirm-first).
 - **Deliberately not done:** rig-device legs (no GPU on this workspace — the E8
   fixed-camera compare, M2's physical resize/minimize/restore demonstration, the
   physical focus-loss demos, every GPU-gated battery stay owner-rig); **DOCS-09** (the
@@ -771,3 +781,31 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   fsync-per-record cost the audit priced, dominated exactly as claimed on a real
   medium. **Pin companion (this commit)**: persist 895→905 / 892→902 / 842→852,
   selftest aggregate 1977→1987 (all cases green).
+
+- **14:40–14:55Z (orchestrator-review-19) — the P3 wave's seventh landing (this PR,
+  wave 3 opens): na12, the persist API residuals (PERSIST-08 + PERSIST-09, audit
+  order 6).** Lane `ee/na12-persist-api-residuals` @ `3ed8bc5` (witness `0558dda`
+  RED → fixes `4b3cf63`/`3ed8bc5`; base `3cbcde6`, origin/main unmoved — no
+  freshness merge), seat-verified against the tree: **diff read complete**
+  (journal.rs doc-lines + the `#[doc(hidden)]` attribute ONLY; worker_stats.rs the
+  two `.expect`→`unwrap_or_else(|poison| poison.into_inner())` swaps + the poison
+  battery); the PERSIST-08 no-production-caller claim grep-verified (only the
+  colocated inert-tail test at `journal.rs:4336` — `pipeline.rs` rides the indexed
+  `transaction_position` family); **teeth seat-run** (the fix reverted in place →
+  the poison witness RED at the same `worker_stats.rs:393` PoisonError shape;
+  restored green, tree clean); gates fmt 0 / clippy 0 / workspace check 0.
+  **Measurements seat-run with the workflow's own awk — exact**: persist shard
+  **906/0/14** (905+1, platform-uniform — the poison battery carries no cfg gates);
+  local-only plain **813** / nodefault **662**, both gated literals (excluded 151 /
+  12 result lines) HOLD. **The landed fixes**: PERSIST-09 the stats lock recovers
+  poison, never propagates it (the observability class must not AMPLIFY a reader's
+  failure into the worker's recording path — the guarded state is plain counters);
+  PERSIST-08 arm (b) — `identity_status` hidden for its O(committed × envelopes)
+  scan cost (measured at the audit base: ~46 µs median for ONE query at 256×16,
+  ~139× the indexed lookup; the A/B recorded in the lane report), the cost note
+  naming the indexed `TransactionId` family + the earning rule for a future map
+  (the AGENTS.md lightweight-source law: the map buys K×M-entry residency +
+  admission-site writes for a caller that does not exist today). **Pin companion
+  (this commit)**: persist 905→906 / 892→903 / 842→853, selftest aggregate
+  1987→1988 (all cases green); the morning-summary block refreshed to the
+  wave-2-complete state.
