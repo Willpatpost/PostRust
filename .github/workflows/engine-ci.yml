@@ -2167,11 +2167,25 @@ jobs:
           # macos-arm64 shell-lib step, not this Darwin leg; the +2
           # rides that step's relative accounting); the shard sum
           # control moves 1991 -> 1993 in step.
-          expected=705
+          # (nov29audit P4 wave, 2026-11-30, the na19 lane) +3
+          # platform-uniform passed: the CORE-11 PoseLengthMismatch
+          # typed-refusal witnesses (both mismatch directions through
+          # both pub forms) + the CORE-12 posed_box_bounds Option
+          # refusal witness (engine-animation lib 45 -> 48) — MEASURED
+          # 708/2/25 at the lane tip c1618af AND at the post-#113
+          # freshness merge (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2: the CORE-09 cell_grid
+          # re-sort/dedup neutralized -> both canonical-order
+          # batteries RED; the CORE-11 Pose refusal disabled -> the
+          # witness RED at the old panic; restored clean); the Darwin
+          # leg moves 642 -> 645 the same +3 (pure f32/Vec tests, no
+          # cfg gates); the shard sum control moves 2005 -> 2008 in
+          # step.
+          expected=708
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=642
+            expected=645
             expected_ignored=1
             expected_results=18
           fi
