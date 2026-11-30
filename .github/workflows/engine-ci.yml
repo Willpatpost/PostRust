@@ -419,7 +419,11 @@ jobs:
           # confirmed by the exact-head CI run.
           # Out-of-date presentation and semaphore ownership add two
           # platform-independent tests to the renderer unit-test binary.
-          expected=371
+          # (§3.1, 2026-11-30, the s31 lane) +4 platform-independent
+          # passed: the same RegionStatics admission battery rides the
+          # release leg — MEASURED 375/0/9 (the workflow's own awk;
+          # platform-uniform).
+          expected=375
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2225,7 +2229,13 @@ jobs:
           # the main job renderer-release battery carries the same
           # +2 in its own merge edit); the bc9 shard sum control
           # moves 1935 -> 1937 in step.
-          expected=371
+          # (§3.1, 2026-11-30, the s31 lane) +4 platform-independent
+          # passed: the RegionStatics admission battery (valid admit,
+          # empty/ragged/nonfinite refusals ×2) in the renderer lib —
+          # MEASURED 375/0/9 on the merged tree with this step's own
+          # awk (exit 0, zero failures; platform-uniform: pure CPU
+          # tests); the shard sum control moves 1947 -> 1951 in step.
+          expected=375
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
@@ -3798,8 +3808,14 @@ jobs:
           # tree: 517 + 10 = 527 MEASURED-shape expectation (the
           # lane measured 526 at its a92b28a base + the workflow awk;
           # the PR CI run confirms), aggregate 867 -> 877.
+          # (§3.1, 2026-11-30, the s31 lane) ignored +1: the NEW
+          # #[ignore]d resident-statics A/B pixel-identity device
+          # gate in render_encounter (lavapipe, CI-executed — the
+          # E8 measurement-leg precedent); passed/result lines
+          # UNCHANGED (the viewport battery re-shaped at the same
+          # 10-test count) — MEASURED 527/48/57 on the merged tree.
           expected=527
-          expected_ignored=47
+          expected_ignored=48
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -3862,7 +3878,14 @@ jobs:
           # cli_corpus CLI project lifecycle test (189c755,
           # platform-independent) rides this group - 245 -> 246; the
           # heavy sum control moves 858 -> 860 in step.
-          expected=246
+          # (§3.1, 2026-11-30, the s31 lane) +3 platform-independent
+          # passed: the three §3.1 witnesses in encounter_static_range
+          # (the contract admission, the upload-count, the
+          # triangle-set differential) — MEASURED 249/7/20 on the
+          # merged tree with this step's own awk (exit 0, zero
+          # failures; platform-uniform); the heavy sum control moves
+          # 877 -> 880 in step.
+          expected=249
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)

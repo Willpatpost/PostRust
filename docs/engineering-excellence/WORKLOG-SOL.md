@@ -199,11 +199,10 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   stage B, the shell input extensions (`d578750`, 20/20 green, core shard 687
   measured). This PR — the nov29audit DOCS-01 rust-cache fix. [maintained as the
   night proceeds]
-- **In flight at this entry:** lane `ee/s31-unlit-resident` (IDEA-BOARD §3.1, the
-  unlit-material scene-contract kind + the resident upload-once route — red witness
-  committed); lane `ee/m2c-interactive-edit` (M2 stage C: selection, gizmo drag with
-  cancellation, dirty indicator, hub save); lane `ee/na1-durable-input-bounds`
-  (nov29audit order 1: PERSIST-01 + SLICE-01).
+- **In flight at this entry:** lane `ee/m2c-interactive-edit` (M2 stage C: selection,
+  gizmo drag with cancellation, dirty indicator, hub save); lane
+  `ee/na1-durable-input-bounds` (nov29audit order 1: PERSIST-01 + SLICE-01). Lane
+  `ee/s31-unlit-resident` (IDEA-BOARD §3.1) VERIFIED + landing via this PR.
 - **Deliberately not done:** rig-device legs (no GPU here — the M2 physical
   resize/minimize/restore demonstration and every GPU-gated battery stay owner-rig);
   the P5 §4 parked boundaries; scripting/physics (the FUTURE-SCRIPTING-AND-DEPS gates).
@@ -345,3 +344,36 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   (as before); the **second** run onward restores warm — the wall-clock drop lands in
   the runs after the merge and goes to the morning report. No Rust changes, no pin
   movement (the cache never affects test execution).
+
+- **07:45–08:0?Z (orchestrator-review-16) — queue item 5 LANDED (this PR): IDEA-BOARD
+  §3.1, the unlit-material scene-contract kind + the E8 resident upload-once route.**
+  Lane `ee/s31-unlit-resident` @ `870738e` (witness `80c1bb5` compile-RED → impl),
+  base `ba08daf`, freshness-merged with main through `bb89a5a` (#90/#91/#92 — clean
+  auto-merge, no overlap). Seat verification against the tree: **diff read complete**
+  (12 files +1340/−451: the `RegionStatics` kind with the full typed admission beside
+  every other kind; the context-held device-local route — the corner/skinned retention
+  precedent, atomic install, fence-drained replacement, teardown release; the resident
+  draw in the region branch; both consumers switched; the deleted stage-A lit route's
+  four tests each carried into stronger region forms — the battery holds 10/10, the
+  layout-oracle drift gate now EXPLICIT; `hub.rs`/`render_encounter.rs` beyond the
+  brief's named files = the named consumers' own wiring, scrutinized). **Teeth x2
+  seat-run**: the route neutralized (legacy interleaved assembly restored) → the
+  upload-count witness RED at exactly `left: 3660, right: 3336`; the admission's
+  alignment check neutralized → BOTH ragged-refusal tests RED; restored green.
+  **Gates seat-run**: fmt 0, clippy 0, the fingerprint selftest double-run
+  byte-identical (pinned values), save pins green in g1. **Measurements seat-run with
+  the workflow's own awk (every one exact)**: renderer debug 375/0/9 + release
+  375/0/9 (371+4, platform-uniform, BOTH shards per AUDIT-5), heavy g1 527/48/57
+  (ignored +1 = the NEW `#[ignore]`d A/B pixel-identity device gate; passed/results
+  unchanged), heavy g3 249/7/20 (encounter_static_range 4→7). **The measured prize**:
+  the encounter's statics 13,104 bytes/frame → 0 (uploaded once at attach; full frame
+  104,112 → 91,008; base-only 12,096 → 4,320), the M2 room 3,456 once (the stage-A
+  latent defect — the crate never drew on the corner path — fixed by the unification).
+  **Pin companion (this commit)**: tests-shard renderer 371→375 + renderer-release
+  371→375 + heavy g1 ignored 47→48 + heavy g3 246→249; the selftest aggregate
+  1947→1951, the heavy sum 877→880 / ignored 68→69 with the doctor case moved in step
+  — all selftest cases green. **Remainders (owner)**: the E8 fixed-camera pixel
+  compare + GPU frame-time percentiles (§1 row 16 — the rig half; the CI half = the
+  A/B lavapipe gate on this PR's run); the lit-material integration's route choice
+  (facet-shaded concrete stand-in today); base-only reference frames now draw the
+  markings (recorded, the resident range attaches whole).

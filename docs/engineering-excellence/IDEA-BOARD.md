@@ -79,7 +79,19 @@ directive 7: **the bar for any optimization is determinism pins / wire bytes** (
 bars = owner rig, §1). Each entry names its natural landing surface as the record does.
 
 - **3.1 The unlit-material scene-contract kind + the E8 resident upload-once route.**
-  WHAT: an unlit vertex-colored material kind in the R4/G4 scene contract (admission
+  LANDED (2026-11-30, the s31 lane, PR #93): `RegionStatics` — the unlit
+  vertex-colored kind with the full typed admission (empty/nonfinite/ragged
+  refusals) — plus the context-held resident upload-once route (retained
+  through swapchain/pipeline replacement, fence-drained replacement, atomic
+  install); both consumers switched (the E8 encounter + the M2 room).
+  MEASURED: the encounter's statics 13,104 bytes/frame → 0 (once at attach;
+  full frame 104,112 → 91,008), the room 3,456 once. The pixel-identity bar's
+  CPU half (triangle-set differential) + CI half (the NEW A/B byte-equality
+  lavapipe gate in `render_encounter`) landed; the rig half stays §1 row 16.
+  The room's look is the facet-shaded concrete stand-in until the
+  lit-material integration (an owner decision which route that composes on).
+  WHAT (the original entry): an unlit vertex-colored material kind in the
+  R4/G4 scene contract (admission
   admits lit textured Blinn-Phong `LitVertex` meshes only; the encounter's statics are
   per-vertex-colored `SceneVertex` through the unlit region pipeline) AND/OR a retained
   region-static range (today `render_layers` copies `world` into a per-frame mapped
@@ -90,7 +102,7 @@ bars = owner rig, §1). Each entry names its natural landing surface as the reco
   vs the byte-identical batch path (E8's fixed-camera compare, §1 row 16), capture/digest
   pins preserved, admission consumed never bypassed. POINTERS: register E8 + R4;
   `reports/review-e8-b2dd08d.md` (the flagged route + the resident-comparison table);
-  flagged "bonus-wave/G1 material", G9/R11-owned surfaces at the time.
+  `reports/s31-870738e.md` (the landing report, campaign logs).
 - **3.2 G5 `staging.rs` pooled per-level mip copies.** WHAT: a per-level
   `StagingRecord::TextureCopy` extension (mip level + per-level offsets) so mip chains
   ride the pooled batched upload; today the chain form uses the retained per-object
