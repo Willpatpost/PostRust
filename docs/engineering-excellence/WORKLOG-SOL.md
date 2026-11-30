@@ -181,34 +181,54 @@ demonstrations. The capture-surface comparison remains a separate rig lane.
 [run 46354496462]: https://github.com/Willpatpost/PostRust/actions/runs/46354496462
 [engine review]: ../ENGINE-REVIEW-2026-11-29.md#fixes-and-verification
 
-## 2026-11-30 overnight (UTC) — the overnight seat relay: orchestrator-review-15 (glm-5.3-w4a8, base `a76b5ba`) → orchestrator-review-16 (glm-5.3-w4a8, lease epoch 16, from main `0fdf9a7`/`d578750`)
+## 2026-11-30 overnight (UTC) — the overnight seat relay: orchestrator-review-15 (glm-5.3-w4a8, base `a76b5ba`) → orchestrator-review-16 (glm-5.3-w4a8, lease epoch 16, from main `0fdf9a7`/`d578750`) → orchestrator-review-17 (glm-5.3-w4a8, lease epoch 17, from main `9cece6d` — the P3 wave)
 
 Working the owner's evening sign-off directive (`OVERNIGHT-DIRECTIVE-2026-11-30.md`, the
 campaign logs). Morning summary first; dated entries below; the owner decision list is
 the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
 `nov29audit-pre-rat` @ `05d98e7`) plus the named rig legs.
 
-**Morning summary (maintained live):**
-- **Landed:** PR #86 — the repo-root `AGENTS.md` priorities law (owner-authored; made
-  protection-fresh at `129221c`; merged — main `a76b5ba`). PR #85 — the M2 reference
-  room assets (`a92b28a`). PR #87 — the scratch-nonce flake fix (merged on its green
-  freshness run). PR #88 — the PR-2 source-validation fix (queue item 1, `d02e3f1`,
-  with its measured pin companion g1 516→517). PR #89 — M2 stage A, the editor-room
-  viewport (queue item 3). PR #90 — the `s6_soak` store-open journal_mode race closed
-  at the source (queue item 2, `0fdf9a7`, persist shard 889 measured). PR #91 — M2
-  stage B, the shell input extensions (`d578750`, 20/20 green, core shard 687
-  measured). This PR — the nov29audit DOCS-01 rust-cache fix. [maintained as the
-  night proceeds]
-- **In flight at this entry:** lane `ee/m2c-interactive-edit` (M2 stage C: selection,
-  gizmo drag with cancellation, dirty indicator, hub save); lane
-  `ee/na1-durable-input-bounds` (nov29audit order 1: PERSIST-01 + SLICE-01). Lane
-  `ee/s31-unlit-resident` (IDEA-BOARD §3.1) VERIFIED + landing via this PR.
-- **Deliberately not done:** rig-device legs (no GPU here — the M2 physical
-  resize/minimize/restore demonstration and every GPU-gated battery stay owner-rig);
-  the P5 §4 parked boundaries; scripting/physics (the FUTURE-SCRIPTING-AND-DEPS gates).
-- **Owner decision list:** every nov29audit P2 fix tonight cites the pre-ratification
-  file for its direction — each exercised item appears in the dated entries for
-  morning confirm-or-overrule; the rig legs due are recorded per lane.
+**Morning summary (final, maintained through the night):**
+- **Landed tonight (every PR 20/20 green, seat-verified w/ teeth + composed-MEASURED
+  pins):** the overnight directive's items 1-5 are ALL DONE — #88 (item 1: the PR-2
+  source-validation fix), #90 (item 2: the `s6_soak` store-open journal_mode race
+  closed at the source), #89 + #91 + #94 (item 3: M2 stages A/B/C — the editor-room
+  viewport, the shell input extensions, the interactive durable edit; M2's CPU half
+  COMPLETE, the rig legs named below), #93 (item 5: IDEA-BOARD §3.1, the unlit-material
+  kind + the E8 resident upload-once route, with two CI correctives root-caused from
+  run logs); item 4 (the A06 remainder) verified + skipped at 06:00Z; #85 (the M2
+  reference room), #87 (the scratch-nonce flake fix), #86 (the repo-root AGENTS.md
+  law, owner-authored).
+- **The nov29audit engagement's P2 PHASE IS COMPLETE — ALL TWELVE P2s LANDED:**
+  #92 (DOCS-01 rust-cache phantom workspace — the wall-clock WIN MEASURED: macOS
+  whole-battery 9m10s→5m04s −45%, windows heavy −25-35%, ubuntu g2/g3 −35%), #95
+  (order 1: PERSIST-01 + SLICE-01), #96 (order 2: RENDER-01 + RENDER-02), #97 (order
+  3: CORE-01 + CORE-02), #98 (DOCS-04, the selftest's tree-side enumeration), #99
+  (order 5: SHELL-01), #100 (orders 6-7: PERSIST-02 narrow + DOCS-03 + DOCS-02). The
+  register (`docs/nov29audit` branch) carries the full per-finding record + the P3
+  runway.
+- **This PR opens the P3 wave:** na6 — CORE-06 + CORE-04 + CORE-07 + RENDER-06 (the
+  input-edge guards, audit orders 2/3), the first of 33 P3s worked in the audit's
+  implementation order under the same protocol.
+- **In flight at this entry:** lanes na7 (PERSIST-03/04/05, the maintenance-walk I/O
+  cost residuals) + na8 (SLICE-02/03/04, the anchor-coverage cost + the slice edges);
+  the register's wave-2 runway follows (PERSIST-06/07, PERSIST-08/09, SLICE-05/06,
+  CORE-03/05, RENDER-03/04/07/08/09, SHELL-02/03/04, DOCS-05/06/07/08/10).
+- **Deliberately not done:** rig-device legs (no GPU on this workspace — the E8
+  fixed-camera compare, M2's physical resize/minimize/restore demonstration, the
+  physical focus-loss demos, every GPU-gated battery stay owner-rig); **DOCS-09** (the
+  CI `concurrency:` group) is audit-marked owner-confirm-first — recorded on the
+  decision list, NOT landed unconfirmed; the P5 §4 parked boundaries;
+  scripting/physics (the FUTURE-SCRIPTING-AND-DEPS gates).
+- **Owner decision list (confirm-or-overrule):** every nov29audit P2 fix tonight cites
+  the pre-ratification file (`docs/nov29audit-pre-ratifications.md`, branch
+  `nov29audit-pre-rat` @ `05d98e7`) — each exercised item appears in the dated
+  entries; the three recorded residuals (the `build_anchor` npc arm, the `--app`
+  flag-shaped values [verified seat-side], the instance-specific store-create bytes
+  ~651 @ 8101); the three load-flaky failures (t09 slope `46366469854` / macOS audio
+  `46383671692` / Windows exclusion `46400506576` — the last rerun-GREEN 10:53Z,
+  single occurrence, no recurrence; a recurrence in any of them makes it a new audit
+  item); DOCS-09 (owner confirm first); the M2 + per-lane rig legs due.
 
 ### Dated entries
 
@@ -569,3 +589,68 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   naming the five pin-carrying jobs and the macOS legs' own pins) and the
   contributor README's local-run recipe updated to the three per-crate shard
   commands + the heavy-groups note — closing the engagement's last two P2s.
+
+- **10:52–11:45Z (orchestrator-review-17) — THE nov29audit P3 WAVE OPENS (this PR):
+  na6, the input-edge guards (CORE-06 + CORE-04 + CORE-07 + RENDER-06, audit orders
+  2/3).** Lane `ee/na6-input-edge-guards` @ `2801225` (witness `efc854b` RED 5/1 →
+  fix `2801225`; base `9cece6d`, main unmoved through the lane — no freshness
+  merge), dispatched per the audit's implementation order (the P2 wave's own
+  ordering) at cap 3 with na7/na8. Seat verification against the tree: **diff read
+  complete** (3 files +350/-18, all additive — no test weakened, no API removed);
+  **teeth x2 seat-run** (the CORE-04 accumulation sanitize reverted → the nan_look
+  witness RED at the exact poisoned-buffer shape `0 vs 0.5-bits`; the RENDER-06
+  nonfinite arm reverted → the sky witness RED at `[NaN,0,0]`; both restored green,
+  tree byte-identical at tip); **gates seat-rerun** fmt 0 / clippy 3 crates
+  `-D warnings` 0 / workspace all-targets check 0. **Measurements seat-run with the
+  workflow's own awk — ALL THREE EXACT**: tests-shard core **699/2/25** (694+5:
+  engine-core lib 460→463, engine-animation lib 41→43), tests-shard renderer
+  **379/0/9** + renderer-release **379/0/9** (378+1: engine-renderer lib 298→299 in
+  BOTH shards, the AUDIT-5 lesson); Darwin inference 633→638 platform-uniform (pure
+  f32/bool, zero cfg gates). The arms: CORE-06 the documented-contract arm (the
+  mesh-admission surface lives renderer-side per the census — the compat
+  `skin_vertex` carries the admitted wrapper's informative bounded-palette check;
+  the renderer-side typed mesh admission is recorded as follow-up material); CORE-04
+  `finite_or_zero` at accumulation (the two consumers' own discipline, defense in
+  depth preserved — counters unchanged); CORE-07 the composed refusal
+  (`with_bounds` validates in `RotatedCollider::new`'s shape + fail-closed
+  `StepOutcome::bounds_invalid` before any state mutation — NaN no longer fails
+  open, inverted no longer phantom-walls); RENDER-06 the zero-vector arm extended
+  to non-finite length (the documented `[0,1,0]` unit — the always-draws pass's
+  form of the overlay's nonfinite discipline). **Pin companion (this commit):**
+  core 694→699 / Darwin 633→638, renderer 378→379, renderer-release 378→379,
+  selftest aggregate 1963→1969 (selftest all green at the changed tree). **The
+  morning summary block refreshed to the final night state (this commit)** — the
+  #92-era block replaced with the full P2-phase-close + P3-wave-open state above.
+
+- **11:40–11:55Z (orchestrator-review-17) — the P3 wave's second landing (this PR):
+  na8, the anchor-coverage cost + the slice edge guards (SLICE-02 + SLICE-03 +
+  SLICE-04, audit orders 3/6).** Lane `ee/na8-anchor-coverage-cost` @ `badf82e`
+  (witness/fix pairs: `5ddf7b6`→`b5f39d3` SLICE-02, `c6d4126`→`c6f7ab1` SLICE-03,
+  `f7db9f1`→`badf82e` SLICE-04; base `9cece6d`), freshness-merged through post-#101
+  main as `f79ba97` (zero engine-slice overlap with na6 — the g1/g3 measurements
+  re-verified composed at the merge). Seat verification against the tree: **diff
+  read complete** (crossing.rs +413, encounter_demo.rs +290/−134 — the `route_shot`
+  extraction is verbatim code motion, committed in the witness commit BEFORE the
+  fix; tests/encounter_world.rs +108; **engine-persist UNTOUCHED** —
+  `apply_durable_span` already existed at base, the brief's stale line reconciled);
+  **teeth x3 seat-run** (the span end sabotaged → the end-to-end anchor oracle RED —
+  the identity pin protects the production path; `checked_add` reverted to `+=` →
+  the overflow witness RED at the debug panic; `checked_sub` reverted → the
+  below-base witness RED; all restored green, tree byte-identical at `badf82e`);
+  **gates seat-rerun** fmt 0 / clippy engine-slice+engine-persist `-D warnings` 0 /
+  workspace all-targets check 0. **Measurements seat-run with the workflow's own
+  awk — exact, composed at the merged tip**: heavy g1 **544/47/57** (541+3:
+  engine-slice lib 218→221), g3 **251/7/20** (250+1: encounter_world 31→32), g2
+  104/14/14 unmoved; heavy sum 895→899. **The measured prize** (recorded, never
+  gated): the soak-scale recovery anchor (8 identities × amount 50,000) —
+  `build_anchor` median **116.6 ms → 38.5 µs**, the `AwardState` construction
+  123.6 ms → 2.77 µs (the per-occurrence path paid `amount` × Vec+sort per
+  identity; the aggregate pays one insert — O(1) in amount). The arms: SLICE-02
+  `awarded_through(amount)` — one aggregate span (0, amount] per identity, the
+  W1 oracle GREEN through the swap (the reference side stays the legacy loop);
+  SLICE-03 the CHECKED arm (`InstallIncompatible { "applied-amounts-overflow" }` —
+  a saturated sum could forged-match a `u64::MAX` credits snapshot at the
+  conservation equality gate; documented in place); SLICE-04 `checked_sub` → the
+  refused shape (`impact = None`, the existing `blocked` accounting, an honest
+  line — never a clamp). **Pin companion (this commit)**: g1 541→544, g3 250→251,
+  the heavy sum 895→899 in step (selftest all green at the changed tree).

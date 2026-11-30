@@ -1766,3 +1766,111 @@ fn cover_and_body_depth_faces_have_consistent_clockwise_winding() {
         std::array::from_fn(|i| (b.min[i] + b.max[i]) * 0.5),
     );
 }
+
+/// (SLICE-04, nov29audit) The hit-target id→index mapping REFUSES a
+/// below-base target instead of improvising one: the combat resolver
+/// only ever returns roster ids (`ADVERSARY_ID_BASE + index`), so a
+/// hit resolution carrying a smaller id (the hand-crafted unreachable
+/// shape — here the player's own id, 1 < 10) is data-level
+/// incoherence. At the unfixed tree the plain subtraction panics in
+/// debug (the u32 underflow) and wraps in release — the wrap bypasses
+/// the `usize::MAX` arm and clamps to the LAST adversary's body,
+/// silently routing the fingerprinted damage to the wrong body. The
+/// refused shape: no ray (`impact = None`), the no-damage `blocked`
+/// accounting (the same class as the dormant-body and cover
+/// absorptions), an honest line — with the control first: a genuine
+/// roster id routes through the damage path exactly as the live
+/// volley always has.
+#[test]
+fn a_below_base_hit_target_refuses_rather_than_clamping() {
+    use engine_core::{Combatant, HitResolution, Shot, StaticCollider};
+    use engine_slice::encounter_demo::{ADVERSARY_ID_BASE, PLAYER_ID, adversary_body};
+
+    let mut config = encounter_single_config();
+    config.adversary_speed = 0.0;
+    let mut demo = EncounterDemo::new_with_config(config);
+    run_until(
+        &mut demo,
+        forward(),
+        false,
+        |d| d.encounter.phase == EncounterPhase::Active,
+        "activate",
+    );
+    // The live roster (the fire loop's own mapping: every
+    // non-defeated body, base-offset ids).
+    let mut targets = Vec::new();
+    for index in 0..demo.spine.world().count() {
+        let (min, max) = adversary_body(demo.spine.world().adversary(index).position);
+        targets.push(Combatant {
+            id: ADVERSARY_ID_BASE + index as u32,
+            hit_box: StaticCollider { min, max },
+        });
+    }
+    let origin = demo.eye();
+    let damage = demo.config().weapon_damage;
+    let tick = demo.tick_index();
+    let before = demo.encounter.counters;
+
+    // CONTROL — a genuine roster id (adversary 0, awake after the
+    // activation): the damage route, unchanged.
+    let roster_shot = Shot {
+        direction: [0.0, 0.0, -1.0],
+        resolution: HitResolution::Hit {
+            target: ADVERSARY_ID_BASE,
+            distance: 5.0,
+            point: origin,
+        },
+    };
+    let (impact, line) = EncounterDemo::route_shot(
+        &mut demo.encounter,
+        &mut demo.spine,
+        &targets,
+        &origin,
+        "fire 1",
+        damage,
+        tick,
+        &roster_shot,
+    );
+    assert!(
+        matches!(impact, Some(RayImpact::Adversary { .. })),
+        "the roster id still routes to the damage path: {line}"
+    );
+    assert_eq!(
+        demo.encounter.counters.hits,
+        before.hits + 1,
+        "the control hit landed"
+    );
+
+    // THE UNREACHABLE SHAPE — a below-base target (the player's own
+    // id): refused, never clamped onto a body.
+    let below_base = Shot {
+        direction: [0.0, 0.0, -1.0],
+        resolution: HitResolution::Hit {
+            target: PLAYER_ID,
+            distance: 5.0,
+            point: origin,
+        },
+    };
+    let (impact, line) = EncounterDemo::route_shot(
+        &mut demo.encounter,
+        &mut demo.spine,
+        &targets,
+        &origin,
+        "fire 2",
+        damage,
+        tick,
+        &below_base,
+    );
+    assert!(impact.is_none(), "the refused shape carries no ray: {line}");
+    assert_eq!(
+        demo.encounter.counters.blocked,
+        before.blocked + 1,
+        "the counter notes the refusal (the no-damage accounting class)"
+    );
+    assert!(line.contains("refused"), "the honest line: {line}");
+    assert_eq!(
+        demo.encounter.counters.hits,
+        before.hits + 1,
+        "no wrong-body damage was routed"
+    );
+}

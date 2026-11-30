@@ -49,7 +49,15 @@ const _: () = assert!(size_of::<SkyFrameParams>() == 128);
 impl SkyFrameParams {
     /// Builds the block from the palette and the disc direction (the
     /// renderer's own assembly: the direction normalized — the CPU
-    /// core's contract — and the alpha lanes zeroed).
+    /// core's contract — and the alpha lanes zeroed). A NON-FINITE
+    /// length (an inf/NaN component, or finite components whose
+    /// squares overflow the finite range) takes the same documented
+    /// fallback as the zero vector — `[0.0, 1.0, 0.0]`, straight up —
+    /// instead of propagating a garbage unit into the GPU uniform
+    /// (RENDER-06, nov29audit: the overlay's nonfinite refusals and
+    /// the R9 shadow preflight never emit garbage; this pass always
+    /// draws, so its arm is the deterministic fallback — a finite,
+    /// documented unit, never a NaN or collapsed-zero one).
     pub(crate) fn new(
         view_proj_inv: [[f32; 4]; 4],
         palette: SkyPalette,
@@ -58,7 +66,7 @@ impl SkyFrameParams {
         let length =
             (disc_dir[0] * disc_dir[0] + disc_dir[1] * disc_dir[1] + disc_dir[2] * disc_dir[2])
                 .sqrt();
-        let unit = if length == 0.0 {
+        let unit = if length == 0.0 || !length.is_finite() {
             [0.0, 1.0, 0.0]
         } else {
             [
@@ -323,5 +331,49 @@ impl SkyResources {
             ctx.device.destroy_buffer(self.frame_buffer, None);
             ctx.device.free_memory(self.frame_memory, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RENDER-06 WITNESS (nov29audit, committed red at base):
+    /// [`SkyFrameParams::new`] normalized `disc_dir` guarding only
+    /// `length == 0` — an inf or NaN component (or finite components
+    /// whose squares overflow the finite range) produced a garbage
+    /// unit (NaN lanes, or a collapsed zero unit) that propagated
+    /// straight into the GPU uniform: a garbage sky with no
+    /// diagnostic. Non-finite length now takes the SAME documented
+    /// fallback as the zero vector — `[0.0, 1.0, 0.0]`, straight up —
+    /// so the pass always uploads a finite unit (the overlay's
+    /// nonfinite-refusal discipline, in this pass's always-draws
+    /// form), and the finite path normalizes exactly as before.
+    #[test]
+    fn sky_disc_dir_nonfinite_falls_back_like_the_zero_vector() {
+        let palette = crate::sky::day_sky();
+        let view_proj_inv = [[0.0f32; 4]; 4];
+        // Zero (the pre-existing arm) and every non-finite class (the
+        // extended arm) take the same documented unit.
+        for disc_dir in [
+            [0.0, 0.0, 0.0],
+            [f32::INFINITY, 0.0, 0.0],
+            [f32::NEG_INFINITY, 3.0, 4.0],
+            [f32::NAN, 1.0, 0.0],
+            [0.0, f32::NAN, f32::NAN],
+            [1e30, 0.0, 0.0], // finite components, squares overflow to inf
+        ] {
+            let params = SkyFrameParams::new(view_proj_inv, palette, disc_dir);
+            assert_eq!(
+                params.disc_dir,
+                [0.0, 1.0, 0.0, 0.0],
+                "disc_dir {disc_dir:?} must fall back to the documented unit"
+            );
+        }
+        // The valid path is unchanged: finite directions normalize.
+        let params = SkyFrameParams::new(view_proj_inv, palette, [0.0, 2.0, 0.0]);
+        assert_eq!(params.disc_dir, [0.0, 1.0, 0.0, 0.0]);
+        let params = SkyFrameParams::new(view_proj_inv, palette, [3.0, 4.0, 0.0]);
+        assert_eq!(params.disc_dir, [0.6, 0.8, 0.0, 0.0]);
     }
 }

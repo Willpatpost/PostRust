@@ -4494,6 +4494,29 @@ pub(crate) fn is_session_object(bytes: &[u8]) -> bool {
 /// the chain). The composition gate proves them equal to the carried
 /// aggregates: a below-boundary identity the chain does NOT confirm
 /// is an over-claiming summary — fail closed.
+/// The anchor's per-identity awarded coverage (SLICE-02, nov29audit):
+/// the occurrences `1..=amount` as ONE aggregate durable-lane span
+/// `(0, amount]` — set-union identical to the per-occurrence
+/// `award_durable` loop it replaced (each occurrence `k` inserts
+/// `(k−1, k]`; the touching inserts compose to the same single span,
+/// so the coverage, the counters, and every downstream anchor byte
+/// are unchanged — the differential oracle in
+/// `nov29audit_anchor_tests` pins the identity, including the
+/// amount-0 empty award this guard preserves: an empty span is not
+/// a coverage member, the same refusal `award_durable`'s own
+/// `k == 0` guard makes). One coverage insert instead of `amount`
+/// inserts — each of which allocated and re-sorted the span list —
+/// removes the soak-scale recovery cost the finding measured
+/// (thousands-to-tens-of-thousands of per-occurrence inserts per
+/// identity).
+fn awarded_through(amount: u64) -> AwardState {
+    let mut award = AwardState::new();
+    if amount > 0 {
+        award.apply_durable_span(OccurrenceSpan { lo: 0, hi: amount });
+    }
+    award
+}
+
 fn build_anchor(
     spine: &Spine<NpcWorld>,
     director: &RegionDirector,
@@ -4510,11 +4533,7 @@ fn build_anchor(
             captured: amount,
             credits: 0,
         };
-        let mut award = AwardState::new();
-        for occurrence in 1..=amount {
-            award.award_durable(occurrence);
-        }
-        anchor = anchor.with_identity(id, counters, award);
+        anchor = anchor.with_identity(id, counters, awarded_through(amount));
     }
     for (id, amount) in director.ledger().applied_entries() {
         let counters = CounterValues {
@@ -4523,11 +4542,7 @@ fn build_anchor(
             captured: 0,
             credits: amount,
         };
-        let mut award = AwardState::new();
-        for occurrence in 1..=amount {
-            award.award_durable(occurrence);
-        }
-        anchor = anchor.with_identity(id, counters, award);
+        anchor = anchor.with_identity(id, counters, awarded_through(amount));
     }
     // The summarized coverage and its composition gate (PP-B2).
     let carried_totals: Vec<u64> = director
@@ -4550,11 +4565,7 @@ fn build_anchor(
                     captured: 0,
                     credits: amount,
                 };
-                let mut award = AwardState::new();
-                for occurrence in 1..=amount {
-                    award.award_durable(occurrence);
-                }
-                anchor = anchor.with_identity(*id, counters, award);
+                anchor = anchor.with_identity(*id, counters, awarded_through(amount));
                 synthesized_totals[id.npc as usize] =
                     synthesized_totals[id.npc as usize].saturating_add(amount);
             }
@@ -4578,7 +4589,25 @@ fn build_anchor(
     // divergence is the halt).
     let mut applied_amounts = vec![0u64; NPC_COUNT];
     for (id, amount) in director.ledger().applied_entries() {
-        applied_amounts[id.npc as usize] += amount;
+        // SLICE-03 (nov29audit): the conservation input is CHECKED —
+        // a per-NPC applied sum that overflows u64 is an
+        // unrepresentable ledger, refused typed here in the same
+        // fail-closed shape as the halt below, never the plain
+        // `+=`'s debug panic (or its release wrap, which presents as
+        // a misleading conservation halt — or a saturated sum that
+        // forged-matches u64::MAX credits and admits the incoherent
+        // lane as coherent). The arm follows the envelope's own
+        // conservation precedent (`CounterValues::conservation_holds`
+        // is checked; an overflowing side is not conserved). The
+        // saturating siblings in the composition block above feed
+        // comparison gates and keep their discipline.
+        let npc = id.npc as usize;
+        applied_amounts[npc] = applied_amounts[npc].checked_add(amount).ok_or({
+            TransitionError::InstallIncompatible {
+                region: npc % REGION_COUNT,
+                detail: "applied-amounts-overflow",
+            }
+        })?;
     }
     for (npc, amounts) in applied_amounts.iter().enumerate() {
         let total = amounts.saturating_add(carried_totals[npc]);
@@ -6863,5 +6892,357 @@ mod recovery_single_decode_tests {
         );
         // The damaged evidence stands untouched.
         assert_eq!(std::fs::read(&journal_root).unwrap(), damaged);
+    }
+}
+
+/// The nov29audit SLICE-02/03 anchor battery: the `build_anchor`
+/// construction's identity pin and its conservation input's edge
+/// guard. Both witnesses craft the director's ledger DIRECTLY
+/// through the section codec (`RegionDirector::restore` over
+/// hand-written bytes, the writer's own form) because the shapes
+/// under test are unreachable through the real capture flow — the
+/// award identity is a pure set claim at any amount, and the
+/// overflowing applied lane cannot pass the world's own credits
+/// arithmetic first (the activation's `apply_captured_signal` would
+/// halt the flow long before the anchor's conservation input — the
+/// hand-crafted ledger is exactly the input the finding names). The
+/// codec is the one seam that accepts arbitrary lane amounts
+/// fail-closed-typed, the same read the recovery path gives a
+/// snapshot's ledger section.
+#[cfg(test)]
+mod nov29audit_anchor_tests {
+    use super::*;
+    use crate::npc::{NpcConfig, install_initial_schedules};
+    use crate::region::RegionConfig;
+    use engine_core::{Decoder, Encoder};
+    use engine_persist::journal::TransactionId;
+
+    /// The pre-SLICE-02 construction, VERBATIM (the oracle's
+    /// reference side): kept as the exact loop the production code
+    /// carried, so the swap is witnessed against the arithmetic it
+    /// replaces — never a re-derivation.
+    fn legacy_award(amount: u64) -> AwardState {
+        let mut award = AwardState::new();
+        for occurrence in 1..=amount {
+            award.award_durable(occurrence);
+        }
+        award
+    }
+
+    /// The oracle's spine (the crossing battery's own Lod-mode shape,
+    /// at tick 0): `build_anchor` reads only the clock and the
+    /// world's credits, and the credits are set per shape below
+    /// through the world's own application mutator.
+    fn oracle_spine() -> Spine<NpcWorld> {
+        let config = NpcConfig {
+            region_lods_enabled: true,
+            ..NpcConfig::default()
+        };
+        let mut spine = Spine::with_reservation(NpcWorld::new(config.clone()), 200, 60);
+        install_initial_schedules(&mut spine, &config);
+        spine
+    }
+
+    /// A hand-crafted director (the section codec's exact writer
+    /// form): the default configuration, empty per-region states at
+    /// `state_episode`, and the ledger's lanes as given — ascending
+    /// `(region, episode, npc)` order per lane, the amounts
+    /// unconstrained (the shapes the real capture flow cannot
+    /// produce). `summary` writes the v4 compacted-lane section
+    /// (per-region boundary + per-NPC conservation totals) when
+    /// present, v3 otherwise.
+    fn crafted_director(
+        state_episode: u64,
+        pending: &[(u32, u64, u32, u64)],
+        applied: &[(u32, u64, u32, u64)],
+        summary: Option<(&[u64], &[u64; NPC_COUNT])>,
+    ) -> RegionDirector {
+        let config = RegionConfig::default();
+        let mut enc = Encoder::new();
+        enc.write_count(REGION_COUNT);
+        for (x, y) in &config.centers {
+            enc.write_u64(x.to_bits());
+            enc.write_u64(y.to_bits());
+        }
+        let lod = &config.lod;
+        for value in [
+            lod.full_enter,
+            lod.full_exit,
+            lod.simplified_enter,
+            lod.simplified_exit,
+            lod.event_enter,
+            lod.event_exit,
+            lod.lookahead,
+        ] {
+            enc.write_u64(value.to_bits());
+        }
+        enc.write_u64(config.adaptive_threshold);
+        enc.write_count(REGION_COUNT);
+        for _ in 0..REGION_COUNT {
+            enc.write_u8(lod_byte(LodLevel::Full));
+            enc.write_u64(state_episode);
+            enc.write_u8(0);
+            enc.write_u8(0);
+            enc.write_u64(0);
+            enc.write_u64(0);
+        }
+        enc.write_u8(if summary.is_some() { 4 } else { 3 });
+        enc.write_count(pending.len());
+        for (region, episode, npc, amount) in pending {
+            enc.write_u32(*region);
+            enc.write_u64(*episode);
+            enc.write_u32(*npc);
+            enc.write_u64(*amount);
+        }
+        enc.write_count(applied.len());
+        for (region, episode, npc, amount) in applied {
+            enc.write_u32(*region);
+            enc.write_u64(*episode);
+            enc.write_u32(*npc);
+            enc.write_u64(*amount);
+        }
+        if let Some((boundary, totals)) = summary {
+            assert_eq!(boundary.len(), REGION_COUNT, "the per-region boundary");
+            for bound in boundary {
+                enc.write_u64(*bound);
+            }
+            enc.write_count(totals.len());
+            for total in totals {
+                enc.write_u64(*total);
+            }
+        }
+        let bytes = enc.into_bytes();
+        RegionDirector::restore(&mut Decoder::new(&bytes)).unwrap()
+    }
+
+    /// (SLICE-02, the identity pin) The aggregate span award and the
+    /// per-occurrence loop it replaces produce the SAME `AwardState`
+    /// — the exact interval set, never a scalar summary — across the
+    /// shape board: fresh states (the anchor's per-identity
+    /// construction) at amount 0 (the empty award: an empty span is
+    /// not a coverage member), 1, the small and power-of-two edges,
+    /// and the soak scales; pre-covered prefixes (the idempotent
+    /// re-award); and hole-bearing lanes (a rolled-back provisional
+    /// occurrence — the exact-interval discipline's own documented
+    /// shape). This witness stays green through the production swap,
+    /// proving the call-site change moved nothing.
+    #[test]
+    fn the_aggregate_span_award_is_bit_identical_to_the_per_occurrence_award() {
+        for amount in [
+            0u64, 1, 2, 3, 4, 5, 8, 16, 17, 31, 32, 33, 63, 64, 100, 127, 128, 255, 256, 1000,
+            4096, 16384,
+        ] {
+            let mut spanned = AwardState::new();
+            if amount > 0 {
+                spanned.apply_durable_span(OccurrenceSpan { lo: 0, hi: amount });
+            }
+            assert_eq!(legacy_award(amount), spanned, "amount {amount}");
+        }
+        // Pre-existing coverage (built through the per-occurrence API
+        // alone — the reference constructs its own inputs): the span
+        // insert extends a prefix, idempotently re-awards below it,
+        // stops inside a hole's left edge, and bridges a hole exactly
+        // as the per-occurrence run does.
+        for (pre, amount) in [
+            (vec![1, 2], 5u64),
+            (vec![1, 2, 5, 6], 6),
+            (vec![1, 2, 5, 6], 3),
+            (vec![1, 2, 5, 6], 4),
+            (vec![1, 2], 1),
+        ] {
+            let mut legacy = AwardState::new();
+            let mut spanned = AwardState::new();
+            for occurrence in &pre {
+                legacy.award_durable(*occurrence);
+                spanned.award_durable(*occurrence);
+            }
+            for occurrence in 1..=amount {
+                legacy.award_durable(occurrence);
+            }
+            if amount > 0 {
+                spanned.apply_durable_span(OccurrenceSpan { lo: 0, hi: amount });
+            }
+            assert_eq!(legacy, spanned, "pre {pre:?} amount {amount}");
+        }
+    }
+
+    /// (SLICE-02, the end-to-end identity pin) The anchor
+    /// `build_anchor` builds over a hand-crafted ledger — the
+    /// pending and applied lanes at the shape board (repeated
+    /// amounts, the amount-0 edge, the same NPC's multi-episode run,
+    /// the soak-scale amount), then the compacted lane with its
+    /// chain-side confirmed evidence below the boundary (and one
+    /// above it, which must never enter the anchor) — is
+    /// BIT-IDENTICAL to the reference anchor built through the
+    /// pre-SLICE-02 per-occurrence award: the coverage, the
+    /// counters, and every downstream anchor byte. The credits are
+    /// set to each lane's conservation value so the anchor BUILDS
+    /// (the coherence gate is not this witness's concern — the
+    /// SLICE-03 witness drives the gate itself).
+    #[test]
+    fn the_anchor_over_a_crafted_ledger_is_bit_identical_to_the_per_occurrence_reference() {
+        // The uncompacted session (v3): loops one and two.
+        let pending = [
+            (0u32, 2u64, 0u32, 5u64), // the repeated amount
+            (0, 2, 1, 5),
+            (1, 1, 4, 0),    // the amount-0 edge: the empty award
+            (1, 2, 4, 3),    // the same NPC's next episode
+            (2, 1, 6, 4096), // the soak-scale amount
+        ];
+        let applied = [
+            (0u32, 2u64, 0u32, 7u64), // the same NPC's two-episode run
+            (0, 3, 0, 9),
+            (2, 1, 6, 4096),
+            (3, 1, 7, 1),
+        ];
+        let director = crafted_director(0, &pending, &applied, None);
+        let mut spine = oracle_spine();
+        spine.world_mut().apply_captured_signal(0, 7 + 9);
+        spine.world_mut().apply_captured_signal(6, 4096);
+        spine.world_mut().apply_captured_signal(7, 1);
+        let anchor = build_anchor(&spine, &director, &BTreeMap::new()).unwrap();
+        let mut reference = RecoveryAnchor::new(SourcePosition {
+            head: None,
+            tick: spine.clock().as_u64(),
+        });
+        for (region, episode, npc, amount) in pending {
+            reference = reference.with_identity(
+                ConsequenceId::new(region, episode, npc),
+                CounterValues {
+                    milestones: amount,
+                    pending_signals: 0,
+                    captured: amount,
+                    credits: 0,
+                },
+                legacy_award(amount),
+            );
+        }
+        for (region, episode, npc, amount) in applied {
+            reference = reference.with_identity(
+                ConsequenceId::new(region, episode, npc),
+                CounterValues {
+                    milestones: amount,
+                    pending_signals: 0,
+                    captured: 0,
+                    credits: amount,
+                },
+                legacy_award(amount),
+            );
+        }
+        assert_eq!(anchor, reference, "the uncompacted lane board");
+
+        // The compacted session (v4): the third award site and the
+        // composition gate. The boundary's confirmed evidence
+        // reconstructs through the per-occurrence reference too; an
+        // identity ABOVE the boundary never enters the anchor.
+        let mut boundary = [0u64; REGION_COUNT];
+        boundary[0] = 1;
+        let mut totals = [0u64; NPC_COUNT];
+        totals[0] = 3;
+        let pending = [(0u32, 2u64, 0u32, 5u64), (1, 1, 4, 1)];
+        let applied = [(0u32, 2u64, 0u32, 7u64), (3, 1, 7, 2)];
+        let director = crafted_director(2, &pending, &applied, Some((&boundary, &totals)));
+        let mut spine = oracle_spine();
+        spine.world_mut().apply_captured_signal(0, 7 + 3);
+        spine.world_mut().apply_captured_signal(7, 2);
+        let evidence = Hash::from_bytes(&[0x11; 32]).unwrap();
+        let mut confirmed = BTreeMap::new();
+        confirmed.insert(
+            ConsequenceId::new(0, 1, 0),
+            ConfirmedEvidence {
+                coverage: vec![ClassifiedSpan::new(
+                    OccurrenceSpan { lo: 0, hi: 3 },
+                    DurabilityClass::DurableEligible,
+                )],
+                transaction: TransactionId(evidence),
+                effect: evidence,
+            },
+        );
+        confirmed.insert(
+            ConsequenceId::new(0, 5, 1),
+            ConfirmedEvidence {
+                coverage: vec![ClassifiedSpan::new(
+                    OccurrenceSpan { lo: 0, hi: 2 },
+                    DurabilityClass::EncounterProvisional,
+                )],
+                transaction: TransactionId(evidence),
+                effect: evidence,
+            },
+        );
+        let anchor = build_anchor(&spine, &director, &confirmed).unwrap();
+        let mut reference = RecoveryAnchor::new(SourcePosition {
+            head: None,
+            tick: spine.clock().as_u64(),
+        });
+        for (region, episode, npc, amount) in pending {
+            reference = reference.with_identity(
+                ConsequenceId::new(region, episode, npc),
+                CounterValues {
+                    milestones: amount,
+                    pending_signals: 0,
+                    captured: amount,
+                    credits: 0,
+                },
+                legacy_award(amount),
+            );
+        }
+        for (region, episode, npc, amount) in applied {
+            reference = reference.with_identity(
+                ConsequenceId::new(region, episode, npc),
+                CounterValues {
+                    milestones: amount,
+                    pending_signals: 0,
+                    captured: 0,
+                    credits: amount,
+                },
+                legacy_award(amount),
+            );
+        }
+        reference = reference.with_identity(
+            ConsequenceId::new(0, 1, 0),
+            CounterValues {
+                milestones: 3,
+                pending_signals: 0,
+                captured: 0,
+                credits: 3,
+            },
+            legacy_award(3),
+        );
+        assert_eq!(anchor, reference, "the compacted lane board");
+    }
+
+    /// (SLICE-03, the edge guard) The conservation input's per-NPC
+    /// applied sum is CHECKED: a hand-crafted ledger whose applied
+    /// lane carries u64-saturating amounts for one NPC (two
+    /// half-range-plus-one entries — unreachable through the real
+    /// capture flow, which bounds amounts by the world's own
+    /// counters, and exactly the hand-crafted input the finding
+    /// names) REFUSES the anchor typed at the conservation input,
+    /// never the debug panic the plain `+=` carried (or the
+    /// release-mode wrap, which would present as a misleading
+    /// conservation halt downstream — or worse, a saturated sum that
+    /// forged-matches a u64::MAX credits value and admits the
+    /// incoherent ledger as coherent). The checked arm follows the
+    /// envelope's own conservation precedent
+    /// (`CounterValues::conservation_holds` — checked arithmetic,
+    /// an overflowing side is not conserved); the saturating
+    /// siblings in the composition block feed comparison gates and
+    /// keep their discipline.
+    #[test]
+    fn an_overflowing_applied_lane_refuses_the_anchor_typed() {
+        let half = u64::MAX / 2 + 1;
+        let director = crafted_director(0, &[], &[(0, 1, 0, half), (0, 2, 0, half)], None);
+        let spine = oracle_spine();
+        let error = build_anchor(&spine, &director, &BTreeMap::new()).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                TransitionError::InstallIncompatible {
+                    region: 0,
+                    detail: "applied-amounts-overflow"
+                }
+            ),
+            "the unrepresentable applied lane refuses typed: {error:?}"
+        );
     }
 }
