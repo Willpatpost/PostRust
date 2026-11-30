@@ -1,9 +1,13 @@
 # D-G1 — Capture publication and the negotiated surface (review-audit R1 + R3, lane G1)
 
 Date: 2026-11-29 · Lane: `ee/review-g1` @ base `310898d` (recovered session; RED `3007ac5`) ·
-Status: **OWNER-RATIFICATION PENDING** (recorded per the campaign rule: the lane proceeds on
-these decisions and never blocks on ratification; the owner may overrule any of them, in
-which case the named device-side consequences become the override's responsibility).
+Status: **OWNER-RATIFIED 2026-11-30** — D-G1-1 (retry on a recovered pre-submit failure),
+D-G1-2 (option (A), the unclipped-swapchain opt-in), and D-G1-3 (the composite-alpha
+preference order) all ACCEPTED AS IMPLEMENTED on the owner's rig-session review. D-G1-2's
+option-(B) fallback STANDS until the owner-rig exposed-vs-occluded comparison runs, and the
+four owner-rig bars below remain open device legs — the ratification closes the design
+choice, not the device evidence. The campaign rule's overrule clause stays available: a
+restated clause is a localized revert with the pinned batteries as the safety net.
 
 The rendering audit (`audits/project-review-rendering.md` §R1 + §R3) names two genuine
 choices this lane had to make: where the capture publication boundary sits relative to the
