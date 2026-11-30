@@ -3696,11 +3696,30 @@ impl<S: MediumSource> SessionCrossing<S> {
                 }
                 let plan =
                     DeactivationPlan::restore(&transaction.plan).map_err(PipelineError::Format)?;
+                // (nov29audit SLICE-01) THE durable-input bound at
+                // the projection: the envelope's npc is a raw u32
+                // from the journal decode — engine-persist cannot
+                // know NPC_COUNT, so THIS is where the application's
+                // layout meets the durable bytes. The plan half of
+                // the same transaction bounds its own npcs
+                // (`DeactivationPlan::restore`'s Integrity refusal);
+                // the envelope half mirrors it exactly — a typed
+                // refusal, never a panic on the crash-recovery path
+                // (the function's stated posture: fail closed, never
+                // a silent partial restore).
                 let envelope_milestones: Vec<(usize, u64)> = transaction
                     .envelopes
                     .iter()
-                    .map(|envelope| (envelope.id.npc as usize, envelope.delta.milestones))
-                    .collect();
+                    .map(|envelope| {
+                        if envelope.id.npc as usize >= NPC_COUNT {
+                            return Err(TransitionError::InstallIncompatible {
+                                region: plan.region,
+                                detail: "recovery/envelope-npc-bound",
+                            });
+                        }
+                        Ok((envelope.id.npc as usize, envelope.delta.milestones))
+                    })
+                    .collect::<Result<_, _>>()?;
                 (plan, envelope_milestones)
             };
             if plan.episode <= director.states()[plan.region].episode {

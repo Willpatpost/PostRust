@@ -398,3 +398,60 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   process thread, every A/B assertion kept verbatim); the g1 ignored pin reverts to
   47 (one device test, two phases) with the g1 RE-MEASURED 527/47/57 exact at the
   corrected tree; selftest + fmt + clippy green.
+- **08:05–08:20Z (orchestrator-review-16) — queue item 3 COMPLETE (this PR): M2 stage C,
+  the interactive durable edit.** Lane `ee/m2c-interactive-edit` @ `60c6ff7` (witness
+  `1bb06a2` compile-RED, 60 errors → impl), base `d578750`. Seat verification against
+  the tree: **diff read complete** (7 files +1324/−41: `app/edit.rs` NEW 693 — the
+  selection/drag/cancel/dirty machine, pure CPU, fixed-order, the anchor-derived
+  ground-plane drag with the finiteness guard; `viewport.rs` the pointer→ray
+  unprojection through the projection's own basis + the `expect(dead_code)` hand-offs
+  REMOVED (consumed); `hub.rs` the ProjectScreen{project,edit}, `Action::Save` through
+  `Project::move_object`, the m2b ownership drive + the machine stepping before the
+  minimized guard; `view.rs` the Save button + dirty indicator; engine-shell's three
+  named passthroughs + the `FocusOwner` re-export). **Teeth x2 seat-run**: the cancel
+  restore neutralized → 4/8 edit witnesses RED; the anchor derivation swapped for
+  accumulation → the no-drift witness RED (A→B→C ≠ A→C); restored green. **Gates
+  seat-run**: fmt/clippy 0, lib 218/0, the fingerprint + save selftests byte-identical
+  (pinned values), m2b unregressed (36 + 17). **The byte-identity bar's witness
+  correction verified seat-side**: two identical `--app new` campaigns differ at
+  ~651 bytes from byte ~8101 (per-process iteration order in the create snapshot —
+  PRE-EXISTING, invisible to every pin; a candidate nov29-audit item for the morning
+  list) — the honest deterministic surface is the scene revision's content object,
+  which the witness compares byte-identically across the interactive path vs the
+  scaffold twin. **Measurement seat-run with the workflow's own awk — exact**:
+  heavy g1 **539/47/57** (527 + 12 = the lib line 206→218 only; platform-uniform;
+  tests-shard core UNMOVED — no engine-shell tests). **Pin companion (this commit)**:
+  heavy g1 527→539, the heavy sum 880→892 in step (the tests-shard aggregate
+  UNMOVED — engine-slice lib tests ride the heavy shard); all selftest cases green,
+  MEASURED 539/47/57 again on the freshness-merged tree (the s31 landing moved no
+  g1 passed count; the merge's two conflicts — the viewport module doc and the
+  hub room declaration — resolved to the region-route truth + the edit-machine
+  semantics, verified by the full re-run). **M2's remaining legs (owner)**: the rig session's physical
+  focus-loss/beyond-viewport demonstrations + the Windows resize/minimize/restore
+  exit-demo leg; the gizmo form (ground-plane XZ) + close-discards-unsaved + the
+  M3 selection visual are the morning list's recorded choices.
+- **08:10–08:25Z (orchestrator-review-16) — the nov29audit engagement's first landing
+  (this PR): order 1, PERSIST-01 + SLICE-01, the durable-input bounds.** Lane
+  `ee/na1-durable-input-bounds` @ `ddc17ec` (tests + fix as one commit — the red
+  evidence recorded from the unmodified base tree), base `d578750`, per the
+  pre-ratified directions. Seat verification against the tree: **diff read complete**
+  (6 files: `envelope.rs` the class-once `region < REGION_COUNT` gate in `validate` —
+  encode AND decode reject once; `rotation.rs` the use-site typed mirror at the
+  classification; `crossing.rs` the npc bound at `envelope_milestones` mirroring
+  `DeactivationPlan::restore`'s own check; the b3_matrix fixture regions moved
+  in-layout 8→0 — region-orthogonal discriminators, count unmoved 13, NOT a
+  weakening; the three corrupt-journal batteries). **Teeth x3 seat-run**: all three
+  guards neutralized together → all three witnesses RED, the two panic shapes the
+  EXACT audit defects (`index out of bounds: the len is 8 but the index is 8` at the
+  rotation classification; `the len is 1000 but the index is 1000` at recovery);
+  restored green, no panic in debug or release (the lane's release runs + the seat's
+  debug runs). **Gates seat-run**: fmt/clippy 0. **Measurements seat-run with the
+  workflow's own awk — exact**: tests-shard persist **890/0/14** (889 + 1, the
+  envelope in-module witness), heavy g1 **529/47/57** (527 + 2: crossing +1,
+  pp_b3_rotation parent +1); s6_soak 34/34 undisturbed. **Pin companion (this
+  commit)**: persist 889→890, heavy g1 →541 composed, the aggregates in step — all
+  selftest cases green. **The residual (recorded, NOT fixed — beyond the
+  pre-ratified scope)**: the npc arm at `build_anchor` (crossing.rs ~4522) remains
+  reachable for a plan-less confirmed corrupt-npc identity over a compacted ledger —
+  the same class at a site the audit did not cite; the morning decision list carries
+  it with the lane's reachability analysis (a 3-line mirror when ratified).

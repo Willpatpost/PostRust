@@ -175,18 +175,25 @@ const fn recent_row(
 
 const PROJECT_BUTTONS: &[Button] = &[
     Button {
+        action: Action::Save,
+        key: Keycode::S,
+        label: "Save",
+        shortcut: "S",
+        rect: [38.0, 282.0, 182.0, 44.0],
+    },
+    Button {
         action: Action::Close,
         key: Keycode::C,
         label: "Close Project",
         shortcut: "C",
-        rect: [38.0, 282.0, 234.0, 44.0],
+        rect: [234.0, 282.0, 234.0, 44.0],
     },
     Button {
         action: Action::Quit,
         key: Keycode::Q,
         label: "Quit",
         shortcut: "Q",
-        rect: [286.0, 282.0, 134.0, 44.0],
+        rect: [486.0, 282.0, 134.0, 44.0],
     },
 ];
 
@@ -404,20 +411,41 @@ impl HubView {
                     self.text(layout, [38.0, top + 24.0], 1.0, instruction, MUTED);
                 }
             }
-            Screen::Project(project) => {
+            Screen::Project(state) => {
                 self.text(layout, [38.0, 79.0], 2.5, "Project open", PAPER);
-                let name = display_text(&project.name);
+                let name = display_text(&state.project.name);
                 self.text(layout, [38.0, 127.0], 1.5, &clipped(&name, 51), PAPER);
-                let path = display_text(&project.root.to_string_lossy());
+                let path = display_text(&state.project.root.to_string_lossy());
                 self.text(layout, [38.0, 167.0], 1.0, &clipped(&path, 77), MUTED);
-                let object = project.object();
+                // The summary carries the WORKING translation (the
+                // current authored state — live through a drag,
+                // kept by a save) and the dirty flag's own color.
+                let object = state.project.object();
                 let summary = format!(
                     "Object {}  {}  {:?}",
                     object.id,
                     display_text(&object.name),
-                    object.translation
+                    state.edit.translation()
                 );
-                self.text(layout, [38.0, 209.0], 1.25, &clipped(&summary, 61), ACCENT);
+                self.text(
+                    layout,
+                    [38.0, 209.0],
+                    1.25,
+                    &clipped(&summary, 61),
+                    if state.edit.dirty() { ERROR } else { ACCENT },
+                );
+                // The dirty indicator: an unsaved committed edit
+                // names itself below the band until the save clears
+                // it (a cancelled drag never shows).
+                if state.edit.dirty() {
+                    self.text(
+                        layout,
+                        [38.0, 240.0],
+                        1.0,
+                        "Unsaved changes - save with S",
+                        ERROR,
+                    );
+                }
             }
         }
         for button in hub.buttons() {
