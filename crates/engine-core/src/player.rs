@@ -1094,7 +1094,9 @@ impl CollisionWorld {
         // swallow NaN — grid_query_spans's own raw check would then
         // never see it): a NaN endpoint makes the linear slab IGNORE
         // that axis (an infinite-slab hit pattern), which no finite
-        // cell span can cover — the exact linear path serves it.
+        // cell span can cover — the exact linear path serves it (a
+        // ±inf endpoint now meets that path's out-of-slab refusal,
+        // CORE-01's twin — fail-closed, never an invented hit).
         if (0..3).any(|a| !from[a].is_finite() || !to[a].is_finite()) {
             return None;
         }
@@ -1360,7 +1362,11 @@ impl CollisionWorld {
 /// and the broad phase's candidate order is the linear order over a
 /// conservative superset). Returns the smallest `t` in `[0, 1]` at
 /// which the segment enters the collider expanded by `margin`, or
-/// `None` on a miss; `Some(0.0)` for a segment starting inside.
+/// `None` on a miss; `Some(0.0)` for a segment starting inside. A
+/// ±inf direction component on an axis takes the `d == 0.0`
+/// branch's out-of-slab refusal — the origin must lie inside that
+/// axis's slab (CORE-01's twin: a segment stepping to ±inf never
+/// visits the rest of the slab).
 fn segment_aabb_t(from: [f32; 3], to: [f32; 3], margin: f32, col: &StaticCollider) -> Option<f32> {
     let direction = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let mut t_enter = 0.0f32;
@@ -1376,6 +1382,22 @@ fn segment_aabb_t(from: [f32; 3], to: [f32; 3], margin: f32, col: &StaticCollide
                 missed = true;
                 break;
             }
+        } else if d.is_infinite() && (origin < lo || origin > hi) {
+            // CORE-01's player twin: a ±inf direction component (an
+            // overflowed `to`, or a finite pair whose subtraction
+            // overflowed) visits only the origin's coordinate on
+            // this axis — any t > 0 steps straight to ±inf — so an
+            // out-of-slab origin refuses exactly like the parallel
+            // branch above; at base the ±0 collapse passed the final
+            // gate and reported the collider BEHIND the origin as
+            // `Some(0.0)` (an occluder at distance 0). An IN-slab
+            // origin keeps the exact arithmetic below (its crossings
+            // collapse to ±0 — the f32-exact t = 0-only visit, the
+            // starts-inside contract). NaN d is neither branch: it
+            // falls through and the arithmetic ignores the axis (the
+            // documented NaN-endpoint class).
+            missed = true;
+            break;
         } else {
             let mut t1 = (lo - origin) / d;
             let mut t2 = (hi - origin) / d;

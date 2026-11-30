@@ -856,8 +856,19 @@ fn zero_pose<const N: usize>() -> [JointPose; N] {
 /// duration was used before the timeline was checked). Admitted
 /// clips (see `crate::asset::ClipAsset`) refuse those durations at
 /// creation; this guard keeps the compatibility surface total for
-/// every `f32` a caller can pass. Valid clips are unaffected: the
-/// guard cannot fire for a positive finite duration and finite t.
+/// every `f32` a caller can pass.
+///
+/// CORE-02 (nov29audit): TOTAL in clip CONTENT too — the bracket's
+/// denominator is admitted before the division and the alpha
+/// clamped to `[0, 1]` (the `ClipAsset::sample_into` twin's own
+/// seam): a hand-built `Clip` (pub fields) with equal key times, a
+/// first key after 0, or non-finite key times returns the rest pose
+/// or holds keyframe 0, never a NaN-poisoned or
+/// backwards-extrapolated pose. Valid clips are unaffected by
+/// either guard: a positive finite duration, finite t, strictly
+/// increasing key times with the last before the duration put every
+/// alpha inside `[0, 1]` already — the clamp is a no-op (the digest
+/// pins hold).
 pub fn sample_pose(clip: &Clip, t: f32) -> [JointPose; HUMANOID_JOINTS] {
     // Admit the duration (and the sample time) BEFORE the timeline
     // arithmetic — the R8 ordering repair.
@@ -907,13 +918,30 @@ pub fn sample_pose(clip: &Clip, t: f32) -> [JointPose; HUMANOID_JOINTS] {
     let t0 = kf0.time;
     let t1 = kf1.time;
 
-    // Compute alpha.
-    let alpha = if t1_idx == 0 && t0_idx == n - 1 {
+    // The bracket's denominator, admitted BEFORE the division —
+    // CORE-02's totality seam (the `ClipAsset::sample_into` twin's
+    // own guard): a hand-built `Clip` (pub fields) can carry key
+    // times the admission path refuses (equal times, a first key
+    // after 0) or cannot even name (±inf), and the unprotected
+    // division poisoned or extrapolated the pose. A non-finite or
+    // non-positive denominator routes the whole sample to the rest
+    // pose (the R8 guard's own deterministic answer); the clamp
+    // holds the bracket's ends (a t before the first key holds
+    // keyframe 0 — the binary-search twin's identical answer).
+    // Valid clips are bit-unaffected: strictly increasing key times
+    // with the last before the duration keep the denominator
+    // positive finite and the bracket's alpha inside [0, 1] — the
+    // clamp is a no-op (the digest pins hold).
+    let denominator = if t1_idx == 0 && t0_idx == n - 1 {
         // Wrap case: t1 is first, t0 is last.
-        (t - t0) / (clip.duration - t0)
+        clip.duration - t0
     } else {
-        (t - t0) / (t1 - t0)
+        t1 - t0
     };
+    if !denominator.is_finite() || denominator <= 0.0 {
+        return zero_pose();
+    }
+    let alpha = ((t - t0) / denominator).clamp(0.0, 1.0);
 
     // Interpolate each joint's pose (the shared pinned core).
     let mut result = zero_pose();
