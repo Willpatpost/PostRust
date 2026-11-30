@@ -580,9 +580,15 @@ pub fn references_include(references: &[Hash], identity: &Hash) -> bool {
 
 /// A convenience: the stored-object form of a member's original
 /// preimage (the authenticated bytes — the A2 fixtures' shared
-/// evidence).
-pub fn member_preimage_object(entry: &crate::ancestry_witness::WitnessEntry) -> StoredObject {
-    StoredObject::new(entry.preimage.clone()).expect("the authenticated preimage is storable")
+/// evidence). (nov29audit PERSIST-12) Fallible like its constructor:
+/// the preimage is caller-supplied bytes at a pub boundary, so an
+/// unstorable preimage (no well-formed leading domain tag) surfaces
+/// as the constructor's typed [`MediumError`] refusal — never a
+/// panic.
+pub fn member_preimage_object(
+    entry: &crate::ancestry_witness::WitnessEntry,
+) -> Result<StoredObject, MediumError> {
+    StoredObject::new(entry.preimage.clone())
 }
 
 /// (nov29audit PERSIST-12) The pub fixture helper's refusal
@@ -611,6 +617,17 @@ mod member_preimage_refusal_tests {
             "the pub fixture helper must propagate the fallible \
              constructor's refusal, never panic on it"
         );
+        // (The strengthened half, added at the fix: the refusal
+        // PROPAGATES typed — the constructor's Format refusal
+        // surfaces, exactly what the pre-fix `.expect` swallowed
+        // into a panic.)
+        match outcome.unwrap() {
+            Err(crate::medium::MediumError::Format(_)) => {}
+            other => panic!(
+                "the fallible constructor's refusal must surface typed: \
+                 {other:?}"
+            ),
+        }
     }
 }
 

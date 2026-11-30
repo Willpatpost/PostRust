@@ -342,6 +342,21 @@ impl StoredObject {
         Ok(StoredObject { bytes, domain })
     }
 
+    /// (nov29audit PERSIST-12) The in-crate total construction for
+    /// envelope builders that WRITE the leading domain themselves:
+    /// the bytes' domain tag is the builder's own output, so the
+    /// fallible re-parse of [`Self::new`] would only re-derive what
+    /// the builder just wrote — this constructor makes the
+    /// builder's totality structural instead of asserting it with a
+    /// panic at the pub boundary. In-crate only: caller-supplied
+    /// bytes always enter through [`Self::new`]'s typed refusal.
+    pub(crate) fn from_written_domain(bytes: Vec<u8>, domain: &str) -> Self {
+        StoredObject {
+            bytes,
+            domain: domain.to_owned(),
+        }
+    }
+
     /// The object's domain tag.
     pub fn domain(&self) -> &str {
         &self.domain
