@@ -2210,13 +2210,23 @@ jobs:
           # witness (the lib 771 -> 772) — MEASURED 891/0/14 at the
           # final freshness-merged tip (the workflow's own awk, exit
           # 0, zero failures); all three platform pins move in step.
-          expected=891
+          # (nov29audit P3 wave, 2026-11-30, the na7 lane) +4
+          # platform-uniform passed: the PERSIST-04 read-cost
+          # witness (the counting medium, lib +1) + the PERSIST-05
+          # copy witness + differential (composite_append +2) + the
+          # PERSIST-03 identity differential (the seat amendment,
+          # lib +1) — MEASURED 895/0/14 at the lane tree 1229258 +
+          # the amendment, composed on the post-#102 freshness
+          # merge (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2 + the differential's own
+          # comparator teeth); all three platform pins move in step.
+          expected=895
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=888 ;;
-            *) expected=838 ;;
+            Darwin) expected=892 ;;
+            *) expected=842 ;;
           esac
           expected_ignored=0
           expected_results=14
