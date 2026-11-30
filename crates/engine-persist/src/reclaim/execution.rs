@@ -163,6 +163,55 @@ pub(super) fn founding_of(medium: &mut dyn CanonicalMedium) -> Result<Hash, Medi
     })
 }
 
+/// (PERSIST-04, nov29audit order 6) The survivor walk's per-record
+/// object buffer: ONE hash-verified read per content object per
+/// record — the confirmed-ledger expansion, the survivor loop, and
+/// the skip-table probe (the audit's three passes, each formerly
+/// re-reading every object: the first reference up to 3×, the rest
+/// 2×) share one loaded object. Lazily filled at each object's
+/// FIRST access, so the read sequence — and therefore every error
+/// surface — is identical to the uncached walk's; dropped at the
+/// record boundary (bounded residency: one record's content set,
+/// never the walk's). The walk's NON-content verification reads
+/// (the ledger directory chain, the composite chunks) pass through
+/// [`RecordObjects::read_once`] uncached — buffering them would
+/// hold the whole directory chain.
+struct RecordObjects<'m> {
+    medium: &'m mut dyn CanonicalMedium,
+    loaded: Vec<(Hash, StoredObject)>,
+}
+
+impl<'m> RecordObjects<'m> {
+    fn over(medium: &'m mut dyn CanonicalMedium) -> Self {
+        RecordObjects {
+            medium,
+            loaded: Vec::new(),
+        }
+    }
+
+    /// The once-per-record content read: the first access loads the
+    /// object through the medium's hash-verified read and frames it
+    /// with `StoredObject::new` — the SAME constructor the uncached
+    /// walk used at every pass, so the framing error surface is
+    /// unchanged — and every later pass reuses the parsed object.
+    fn get(&mut self, hash: &Hash) -> Result<&StoredObject, MediumError> {
+        if let Some(position) = self.loaded.iter().position(|(h, _)| h == hash) {
+            return Ok(&self.loaded[position].1);
+        }
+        let bytes = self.medium.read_object(hash)?;
+        let position = self.loaded.len();
+        self.loaded.push((*hash, StoredObject::new(bytes)?));
+        Ok(&self.loaded[position].1)
+    }
+
+    /// The passthrough read for the walk's non-content verification
+    /// reads (the ledger segments and previous directories, the
+    /// composite chunks): hash-verified, never retained.
+    fn read_once(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+        self.medium.read_object(hash)
+    }
+}
+
 /// The trait-level survivor object set: the gap-aware cold walk
 /// from the authoritative HEAD to the founding, EXCLUDING the
 /// retiring records — the partition input for the completion
@@ -174,6 +223,14 @@ pub(super) fn founding_of(medium: &mut dyn CanonicalMedium) -> Result<Hash, Medi
 /// hash-verified and envelope-verified against its manifest entry
 /// before it joins the set; a missing, corrupt, or malformed chunk
 /// fails the walk closed).
+///
+/// (PERSIST-04, nov29audit order 6) The walk reads each record's
+/// content objects ONCE per record through [`RecordObjects`]: the
+/// confirmed-ledger expansion, the survivor loop, and the
+/// skip-table probe share one hash-verified read per object (the
+/// audit found each read a medium round-trip — SQLite: a
+/// round-trip — multiplied 2-3× per record on the most expensive
+/// maintenance walk).
 pub fn survivor_objects(
     medium: &mut dyn CanonicalMedium,
     exclusion: &std::collections::BTreeSet<Hash>,
@@ -186,63 +243,75 @@ pub fn survivor_objects(
     let mut skip_table: Option<crate::checkpoint::CheckpointMetadata> = None;
     for _ in 0..MAX_DESCENT {
         let record = medium.read_record(&current)?;
-        // (CA-17 stage 2, D-EE-11 item 3) THE CONFIRMED-LEDGER
-        // SURVIVOR EXPANSION: the cold membership evidence is never
-        // reclaimable. A record referencing a confirmed-ledger
-        // directory expands the WHOLE directory chain into the
-        // survivor set — the directory, every segment, and every
-        // previous generation's directory, followed by OBJECT
-        // identity (the chain survives record reclamation by
-        // construction) — regardless of whether the referencing
-        // record is itself a retiring unit (the ledger RECORDS may
-        // retire; the ledger OBJECTS never do). Without this, a
-        // reclaim whose range covers a rotation boundary would
-        // delete the only proof of membership for the evicted
-        // identities — the false-negative a re-submission would turn
-        // into a duplicate consequence.
-        expand_confirmed_ledger_survivors(medium, &record, &mut reachable)?;
-        if !exclusion.contains(&current) {
-            reachable.insert(current);
-            for reference in &record.content_refs {
-                let bytes = medium.read_object(reference)?;
-                reachable.insert(*reference);
-                // The composite-closure expansion: a record whose
-                // first reference is a /2 snapshot manifest carries
-                // its chunks transitively — the same verified
-                // semantics as the providers' walks.
-                if reference == record.content_refs.first().unwrap()
-                    && StoredObject::new(bytes.clone())?.domain()
-                        == crate::composite_manifest::SESSION_SNAPSHOT_V2_DOMAIN
-                {
-                    let manifest =
-                        crate::composite_manifest::decode(&bytes).map_err(MediumError::Format)?;
-                    for entry in &manifest.entries {
-                        let chunk_bytes = medium.read_object(&entry.identity)?;
-                        crate::composite_append::verify_chunk_dependency(
-                            &chunk_bytes,
-                            &entry.identity,
-                            &manifest,
-                        )
-                        .map_err(|_error| MediumError::Chain {
-                            rule: "composite-closure-verification",
-                        })?;
-                        reachable.insert(entry.identity);
+        let parent = record.parent;
+        // (PERSIST-04) The per-record read-once buffer: the three
+        // passes below share one hash-verified read per content
+        // object; the buffer is dropped at the record boundary
+        // (bounded residency — one record's content set, never the
+        // walk's).
+        {
+            let mut objects = RecordObjects::over(medium);
+            // (CA-17 stage 2, D-EE-11 item 3) THE CONFIRMED-LEDGER
+            // SURVIVOR EXPANSION: the cold membership evidence is never
+            // reclaimable. A record referencing a confirmed-ledger
+            // directory expands the WHOLE directory chain into the
+            // survivor set — the directory, every segment, and every
+            // previous generation's directory, followed by OBJECT
+            // identity (the chain survives record reclamation by
+            // construction) — regardless of whether the referencing
+            // record is itself a retiring unit (the ledger RECORDS may
+            // retire; the ledger OBJECTS never do). Without this, a
+            // reclaim whose range covers a rotation boundary would
+            // delete the only proof of membership for the evicted
+            // identities — the false-negative a re-submission would turn
+            // into a duplicate consequence.
+            expand_confirmed_ledger_survivors(&mut objects, &record, &mut reachable)?;
+            if !exclusion.contains(&current) {
+                reachable.insert(current);
+                for reference in &record.content_refs {
+                    let object = objects.get(reference)?;
+                    reachable.insert(*reference);
+                    // The composite-closure expansion: a record whose
+                    // first reference is a /2 snapshot manifest carries
+                    // its chunks transitively — the same verified
+                    // semantics as the providers' walks.
+                    if reference == record.content_refs.first().unwrap()
+                        && object.domain() == crate::composite_manifest::SESSION_SNAPSHOT_V2_DOMAIN
+                    {
+                        let manifest = crate::composite_manifest::decode(object.bytes())
+                            .map_err(MediumError::Format)?;
+                        // (PERSIST-05, nov29audit order 6) the
+                        // manifest's entry index: ONE build, O(1)
+                        // lookups per chunk — the indexed form the
+                        // composite-append differential pins
+                        // result-identical to the linear scan.
+                        let entry_index = manifest.entry_index();
+                        for entry in &manifest.entries {
+                            let chunk_bytes = objects.read_once(&entry.identity)?;
+                            crate::composite_append::verify_chunk_dependency_indexed(
+                                &chunk_bytes,
+                                &entry.identity,
+                                &entry_index,
+                            )
+                            .map_err(|_error| MediumError::Chain {
+                                rule: "composite-closure-verification",
+                            })?;
+                            reachable.insert(entry.identity);
+                        }
+                    }
+                }
+                if let Some(object_hash) = record.content_refs.first().copied() {
+                    let object = objects.get(&object_hash)?;
+                    if object.domain() == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN {
+                        skip_table = Some(
+                            crate::checkpoint::CheckpointMetadata::decode(object.bytes())
+                                .map_err(MediumError::Format)?,
+                        );
                     }
                 }
             }
-            if let Some(object) = record.content_refs.first().copied() {
-                let bytes = medium.read_object(&object)?;
-                if StoredObject::new(bytes.clone())?.domain()
-                    == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
-                {
-                    skip_table = Some(
-                        crate::checkpoint::CheckpointMetadata::decode(&bytes)
-                            .map_err(MediumError::Format)?,
-                    );
-                }
-            }
         }
-        let Some(parent) = record.parent else {
+        let Some(parent) = parent else {
             return Ok(reachable);
         };
         match medium.read_record(&parent) {
@@ -430,40 +499,44 @@ pub(super) fn verify_completion_begin_authority(
 /// survivor set. The hop bound is the established bounded-walk
 /// discipline; a directory chain that exceeds it fails closed (the
 /// retirement refuses), never silently truncates the membership
-/// evidence.
+/// evidence. (PERSIST-04, nov29audit order 6) the record's content
+/// objects are read through the walk's per-record buffer — the
+/// domain recognition and the later passes share one read; the
+/// directory chain's OWN reads (segments, previous generations) are
+/// read-once verification reads, never buffered.
 fn expand_confirmed_ledger_survivors(
-    medium: &mut dyn CanonicalMedium,
+    objects: &mut RecordObjects,
     record: &crate::record::RevisionRecord,
     reachable: &mut std::collections::BTreeSet<Hash>,
 ) -> Result<(), MediumError> {
     const MAX_DIRECTORY_HOPS: u64 = 1 << 20;
     for directory_object in &record.content_refs {
-        let bytes = medium.read_object(directory_object)?;
-        let is_ledger =
-            StoredObject::new(bytes.clone())?.domain() == crate::residency::CONFIRMED_LEDGER_DOMAIN;
-        if !is_ledger {
-            continue;
-        }
-        if !crate::residency::is_ledger_directory(&bytes) {
-            // A segment object referenced directly by the record:
-            // hash-verified by the read above, a survivor by itself.
-            reachable.insert(*directory_object);
-            continue;
-        }
-        let directory = crate::residency::ConfirmedLedgerDirectory::decode(&bytes)
-            .map_err(MediumError::Format)?;
+        let directory = {
+            let object = objects.get(directory_object)?;
+            if object.domain() != crate::residency::CONFIRMED_LEDGER_DOMAIN {
+                continue;
+            }
+            if !crate::residency::is_ledger_directory(object.bytes()) {
+                // A segment object referenced directly by the record:
+                // hash-verified by the read above, a survivor by itself.
+                reachable.insert(*directory_object);
+                continue;
+            }
+            crate::residency::ConfirmedLedgerDirectory::decode(object.bytes())
+                .map_err(MediumError::Format)?
+        };
         reachable.insert(*directory_object);
         let mut current = directory;
         for _ in 0..MAX_DIRECTORY_HOPS {
             for segment in &current.segments {
                 // The hash-verified read proves the segment exists at
                 // its identity before it joins the survivor set.
-                medium.read_object(&segment.hash)?;
+                objects.read_once(&segment.hash)?;
                 reachable.insert(segment.hash);
             }
             match current.previous {
                 Some(previous) => {
-                    let bytes = medium.read_object(&previous)?;
+                    let bytes = objects.read_once(&previous)?;
                     reachable.insert(previous);
                     current = crate::residency::ConfirmedLedgerDirectory::decode(&bytes)
                         .map_err(MediumError::Format)?;

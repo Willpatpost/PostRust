@@ -716,3 +716,81 @@ fn the_dependency_verification_allocates_no_chunk_copies() {
          nothing chunk-sized"
     );
 }
+// APPEND TO: crates/engine-persist/tests/composite_append.rs (WITH THE FIX COMMIT)
+// (PERSIST-05, nov29audit order 6) the indexed-vs-linear differential
+
+/// (PERSIST-05, nov29audit order 6) The indexed-vs-linear
+/// differential — the entry-index verification is RESULT-IDENTICAL
+/// to the linear form across the valid corpus and every refusal
+/// class the admission matrix covers (the bit-compare-against-the-
+/// slower-path law): the same refusals, the same typed errors, in
+/// the same check order (content identity first, then the entry
+/// lookup, then the envelope).
+#[test]
+fn the_indexed_dependency_verification_matches_the_linear_form() {
+    let fixture = build_fixture(9);
+    let compare = |bytes: &[u8], identity: &Hash, manifest: &CompositeManifest| {
+        let linear =
+            engine_persist::composite_append::verify_chunk_dependency(bytes, identity, manifest);
+        let indexed = engine_persist::composite_append::verify_chunk_dependency_indexed(
+            bytes,
+            identity,
+            &manifest.entry_index(),
+        );
+        assert_eq!(
+            linear, indexed,
+            "the indexed form must be result-identical to the linear form"
+        );
+    };
+    // The valid corpus: every chunk against its own identity.
+    for chunk in &fixture.chunks {
+        let bytes = chunk.bytes().to_vec();
+        compare(&bytes, &chunk.hash(), &fixture.manifest);
+    }
+    // (a) The hash mismatch: valid bytes verified against another
+    // declared identity.
+    let bytes = fixture.chunks[0].bytes().to_vec();
+    compare(&bytes, &fixture.chunks[1].hash(), &fixture.manifest);
+    // (b) The undeclared identity: a well-framed stranger whose bytes
+    // hash to an identity the manifest does not carry.
+    let stranger =
+        composite_manifest::encode_chunk_envelope(composite_manifest::TAG_WORLD, b"stranger");
+    let bytes = stranger.bytes().to_vec();
+    compare(&bytes, &stranger.hash(), &fixture.manifest);
+    // (c) The non-framing bytes: no leading domain tag at all (the
+    // framing refusal fires before the identity check).
+    let bytes = vec![0xff; 64];
+    compare(&bytes, &fixture.chunks[2].hash(), &fixture.manifest);
+    // The patched-manifest classes (the admission matrix's crafting
+    // shapes): each patches the World entry to declare the crafted
+    // object's identity, so the lookup HITS and the refusal fires at
+    // the envelope layer.
+    let world_index = fixture.manifest.entries.len() - 2;
+    let patched = |identity: Hash, payload_length: u64| {
+        let mut manifest = fixture.manifest.clone();
+        manifest.entries[world_index].identity = identity;
+        manifest.entries[world_index].payload_length = payload_length;
+        manifest
+    };
+    // (d) The trailing data: a hash-valid envelope plus a tail the
+    // complete-consumption check refuses.
+    let mut trailing =
+        composite_manifest::encode_chunk_envelope(composite_manifest::TAG_WORLD, &[7; 62])
+            .into_bytes();
+    trailing.extend_from_slice(&[0u8; 10]);
+    let trailing_object = StoredObject::new(trailing).unwrap();
+    let manifest = patched(trailing_object.hash(), 62);
+    compare(trailing_object.bytes(), &trailing_object.hash(), &manifest);
+    // (e) The mis-tagged envelope: bytes tagged NEAR under an entry
+    // declaring WORLD.
+    let mistagged =
+        composite_manifest::encode_chunk_envelope(composite_manifest::TAG_NEAR, &[9; 62]);
+    let manifest = patched(mistagged.hash(), 62);
+    compare(mistagged.bytes(), &mistagged.hash(), &manifest);
+    // (f) The length-incoherent envelope: a 62-byte payload under an
+    // entry declaring 19.
+    let incoherent =
+        composite_manifest::encode_chunk_envelope(composite_manifest::TAG_WORLD, &[5; 62]);
+    let manifest = patched(incoherent.hash(), 19);
+    compare(incoherent.bytes(), &incoherent.hash(), &manifest);
+}
