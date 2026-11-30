@@ -809,3 +809,31 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   (this commit)**: persist 905→906 / 892→903 / 842→853, selftest aggregate
   1987→1988 (all cases green); the morning-summary block refreshed to the
   wave-2-complete state.
+
+- **15:10–15:11Z (orchestrator-review-19) — the P3 wave's eighth landing (this PR):
+  na13, the renderer truth pass (RENDER-03 + RENDER-04 + RENDER-05 + RENDER-08).**
+  Lane `ee/na13-renderer-truth` @ `99dc5c7` (witnesses `e122bc3`/`bbe4fc6` RED →
+  fixes `79f3cf0`/`e43db92`/`e50365a`/`99dc5c7` → the post-#107 freshness merge
+  `0c8c0c3`), seat-verified against the tree: **diff read complete** (6 files; the
+  negotiated pick extracted pure into `config::negotiate_depth_format`, the
+  healthy-path value byte-identical for any device supporting ≥1 format; selection
+  fail-closed `Result<Option<..>>` threading all four swallowed queries; the
+  manifest truth doc-only; the SAFETY comments name the ctx-outlives-self invariant
+  AND the destruction-order guarantor); **teeth seat-run x2** (the refusal
+  neutralized to the pre-fix unchecked D16 → the matrix battery RED; the
+  DeviceSelection Display flattened to the NoDevice masquerade → the witness RED;
+  both restored, tree clean); gates fmt 0 / clippy 0 / workspace check 0.
+  **Measurements seat-run with the workflow's own awk — exact, composed at the
+  freshness merge**: renderer shard **382/0/9** on BOTH the tests-shard and
+  renderer-release legs (379+3 platform-uniform). **The landed fixes**: RENDER-03
+  the none-supported depth refusal is typed (`RendererError::NoDepthFormat`,
+  naming the three probed formats, the caller on the finding-G destroy ladder);
+  RENDER-04 a failed selection query surfaces typed as
+  `RendererError::DeviceSelection { step, error }` — never masquerading as the
+  no-qualifying-device case, an ICD crashing one query no longer silently drops
+  an otherwise-fine GPU; RENDER-05 the indirect-command manifest tells the
+  48-byte/three-kinds truth citing `proxy_indirect`'s constants; RENDER-08 both
+  scoped owners' Drop derefs + owning fields carry the SAFETY invariant + the
+  guarantor (the teardown nonce skipped w/ rationale — machinery, the
+  lightweight-source law). **Pin companion (this commit)**: renderer 379→382
+  both legs, selftest aggregate 1988→1991 (all cases green).

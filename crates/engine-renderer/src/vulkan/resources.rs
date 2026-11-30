@@ -481,7 +481,24 @@ pub(super) fn advance_lifecycle_fault_plan(
 pub(super) struct ScopedMappedBuffer {
     buffer: vk::Buffer,
     memory: vk::DeviceMemory,
+    /// SAFETY: the mapped pointer is confined to the renderer's
+    /// single owning thread exactly like the live states' own mapped
+    /// pointers (raw pointers already make this type !Send/!Sync, so
+    /// it cannot silently cross threads); valid until `drop` unmaps
+    /// the memory it came from.
     mapped: *mut core::ffi::c_void,
+    /// The context that created the pair — `Drop` reaches the device
+    /// through it.
+    ///
+    /// SAFETY (RENDER-08, the ctx-outlives-self invariant): the raw
+    /// borrow is sound because the context outlives every guard —
+    /// the guard exists only inside one ensure/growth call on the
+    /// renderer's single owning thread and is committed or dropped
+    /// before that call returns, while the `Renderer` that owns the
+    /// context is still alive; its `Drop` destroys the context LAST,
+    /// after `device_wait_idle`, per the destruction-order manifest
+    /// in `vulkan.rs` (the guarantor of exactly that order). Never
+    /// dereferenced outside `drop`.
     ctx: *const VulkanContext,
 }
 
@@ -523,6 +540,17 @@ impl ScopedMappedBuffer {
 impl Drop for ScopedMappedBuffer {
     fn drop(&mut self) {
         if self.buffer != vk::Buffer::null() {
+            // SAFETY (RENDER-08, ctx-outlives-self): dereferencing
+            // `self.ctx` is sound because the guard never outlives
+            // its context — it is committed (disarmed, its handles
+            // nulled) or dropped inside the one ensure/growth call
+            // that created it, on the renderer's single owning
+            // thread; the `Renderer`'s `Drop` destroys the context
+            // LAST, after `device_wait_idle`, per the
+            // destruction-order manifest in `vulkan.rs` (the
+            // guarantor). The pointer is confined to that thread
+            // (see the field's SAFETY note). The releases below run
+            // only for a live (non-committed) pair.
             let ctx = unsafe { &*self.ctx };
             unsafe {
                 if !self.mapped.is_null() {
@@ -535,13 +563,6 @@ impl Drop for ScopedMappedBuffer {
         }
     }
 }
-
-// SAFETY (the raw pointers): `ctx` and `mapped` are confined to the
-// renderer's single owning thread exactly like the live states' own
-// mapped pointers — the guard exists only inside one frame-flow or
-// ensure call, dropped or committed before that call returns (and
-// raw pointers already make the type !Send/!Sync, so it cannot
-// silently cross threads).
 
 #[cfg(test)]
 mod target_fault_seam_tests {

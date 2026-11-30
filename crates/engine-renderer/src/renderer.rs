@@ -775,9 +775,17 @@ impl Renderer {
             }
         };
         // The depth format is chosen once and shared by the render pass
-        // and every depth attachment (corrective finding F).
+        // and every depth attachment (corrective finding F). A device
+        // supporting none of the three probed formats refuses typed
+        // (RENDER-03) — never the pre-fix unchecked D16_UNORM.
         let depth_format =
-            pick_depth_format(&ctx.instance, ctx.physical_device, config.depth_format);
+            match pick_depth_format(&ctx.instance, ctx.physical_device, config.depth_format) {
+                Ok(format) => format,
+                Err(error) => {
+                    ctx.destroy();
+                    return Err(error);
+                }
+            };
         // The demo-scene preference is fixed at construction (P3): the
         // static Stage-2 demonstration scene uploads only on the
         // explicit opt-in, and every later pipeline replacement is

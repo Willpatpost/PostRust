@@ -338,10 +338,17 @@ struct CornerPipelineGroup {
     proxy_pipeline: vk::Pipeline,
     rain_pipeline: vk::Pipeline,
     /// The context that created the objects — `Drop` reaches the
-    /// device through it. SAFETY: the raw-borrow shape is confined
-    /// to the renderer's single owning thread exactly like the
-    /// scoped mapped-buffer guard's; the group exists only inside
-    /// one assembly call, adopted or dropped before it returns.
+    /// device through it.
+    ///
+    /// SAFETY (RENDER-08, the ctx-outlives-self invariant): the raw
+    /// borrow is sound because the context outlives every
+    /// `CornerPipelineGroup` — the group exists only inside one
+    /// assembly call on the renderer's single owning thread and is
+    /// adopted or dropped before that call returns, while the
+    /// `Renderer` that owns the context is still alive; its `Drop`
+    /// destroys the context LAST, after `device_wait_idle`, per the
+    /// destruction-order manifest in `vulkan.rs` (the guarantor of
+    /// exactly that order). Never dereferenced outside `drop`.
     ctx: *const VulkanContext,
 }
 
@@ -379,6 +386,15 @@ impl CornerPipelineGroup {
 
 impl Drop for CornerPipelineGroup {
     fn drop(&mut self) {
+        // SAFETY (RENDER-08, ctx-outlives-self): dereferencing
+        // `self.ctx` is sound because the group never outlives its
+        // context — it is dropped (or adopted, its handles nulled by
+        // `adopt_into`) before the assembly call that created it
+        // returns, on the renderer's single owning thread; the
+        // `Renderer`'s `Drop` destroys the context LAST, after
+        // `device_wait_idle`, per the destruction-order manifest in
+        // `vulkan.rs` (the guarantor). The pointer is confined to
+        // that thread (see the field's SAFETY note).
         let ctx = unsafe { &*self.ctx };
         // Vulkan's per-object destroy calls accept null handles
         // silently, so the unconditional releases are safe for a
