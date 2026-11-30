@@ -157,14 +157,14 @@ impl LocalFileMedium {
     }
 }
 
-/// (nov29audit PERSIST-17, test-build-only) The locking-read
-/// census: one increment per object read that acquires HEAD.lock —
-/// the `read_object` trait impl's own lock/unlock pair (two syscalls
-/// per object read on every cold walk at the audited tree). The
-/// walk-core reads the fixed path routes through
-/// [`CanonicalMedium::read_object_unlocked`] (the lock-free form)
-/// carry ZERO. Thread-attributed: each test's thread counts only
-/// its own reads.
+// (nov29audit PERSIST-17, test-build-only) The locking-read
+// census: one increment per object read that acquires HEAD.lock —
+// the `read_object` trait impl's own lock/unlock pair (two syscalls
+// per object read on every cold walk at the audited tree). The
+// walk-core reads the fixed path routes through
+// [`CanonicalMedium::read_object_unlocked`] (the lock-free form)
+// carry ZERO. Thread-attributed: each test's thread counts only
+// its own reads.
 #[cfg(test)]
 thread_local! {
     pub(crate) static LOCKING_OBJECT_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

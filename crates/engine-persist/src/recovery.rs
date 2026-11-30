@@ -455,16 +455,16 @@ struct AppliedUnit {
     transaction: TransactionId,
 }
 
-/// (nov29audit PERSIST-15, test-build-only) The tier-4 semantic
-/// gate's counted cost probe: one increment per (unit, span) pair
-/// the same-identity re-claim comparison touches — the O(units×
-/// spans) shape the audit flagged. The measured verdict at
-/// realistic re-claim scales (the recovery battery's own fixture
-/// shapes: re-claims per identity are the rare duplicate-intent
-/// class, spans per envelope are the admission-bounded handful)
-/// lives in the probe test below and the lane report; the
-/// lightweight-source law governs the disposition — NO span-indexed
-/// structure unless the measured realistic cost ever earns one.
+// (nov29audit PERSIST-15, test-build-only) The tier-4 semantic
+// gate's counted cost probe: one increment per (unit, span) pair
+// the same-identity re-claim comparison touches — the O(units×
+// spans) shape the audit flagged. The measured verdict at
+// realistic re-claim scales (the recovery battery's own fixture
+// shapes: re-claims per identity are the rare duplicate-intent
+// class, spans per envelope are the admission-bounded handful)
+// lives in the probe test below and the lane report; the
+// lightweight-source law governs the disposition — NO span-indexed
+// structure unless the measured realistic cost ever earns one.
 #[cfg(test)]
 thread_local! {
     static TIER4_GATE_COMPARISONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -2295,7 +2295,7 @@ mod tests {
                 110,
                 CounterValues::default(),
             );
-            let input = crate::journal::TransactionInput {
+            let mut input = crate::journal::TransactionInput {
                 envelopes: vec![envelope],
                 position: SourcePosition {
                     head: None,
@@ -2309,7 +2309,7 @@ mod tests {
                 }],
                 plan: b"recovery-plan".to_vec(),
             };
-            journal.append_transaction(&input).unwrap();
+            journal.append_transaction(&mut input).unwrap();
         }
         let scan = crate::journal::T1Journal::scan_file(dir.journal()).unwrap();
         let anchor = RecoveryAnchor::new(SourcePosition {
@@ -2367,7 +2367,7 @@ mod tests {
             )
             .unwrap();
             journal
-                .append_transaction(&crate::journal::TransactionInput {
+                .append_transaction(&mut crate::journal::TransactionInput {
                     envelopes: vec![pending],
                     position: SourcePosition {
                         head: None,
@@ -2404,7 +2404,7 @@ mod tests {
             )
             .unwrap();
             journal
-                .append_transaction(&crate::journal::TransactionInput {
+                .append_transaction(&mut crate::journal::TransactionInput {
                     envelopes: vec![captured],
                     position: SourcePosition {
                         head: None,
@@ -2483,19 +2483,13 @@ mod tests {
                             provisional: Coverage::new(),
                         },
                     },
-                    SourcePosition {
-                        head: None,
-                        tick,
-                    },
+                    SourcePosition { head: None, tick },
                 )
                 .unwrap();
                 journal
-                    .append_transaction(&crate::journal::TransactionInput {
+                    .append_transaction(&mut crate::journal::TransactionInput {
                         envelopes: vec![envelope],
-                        position: SourcePosition {
-                            head: None,
-                            tick,
-                        },
+                        position: SourcePosition { head: None, tick },
                         classification: DurabilityClass::DurableEligible,
                         dependencies: Vec::new(),
                         frontier: vec![FrontierEntry {

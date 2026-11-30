@@ -1161,7 +1161,7 @@ fn craft_negative_campaign(
     drop(session);
     let mut raw = T1Journal::open(root.join("journal.t1")).unwrap();
     let receipt = raw
-        .append_transaction(&TransactionInput {
+        .append_transaction(&mut TransactionInput {
             envelopes: vec![],
             position: SourcePosition {
                 head: None,
@@ -1467,7 +1467,7 @@ fn a_within_frontier_plan_continues_through_the_normal_checks_and_recovers_repea
     };
     drop(session);
     let mut raw = T1Journal::open(root.join("journal.t1")).unwrap();
-    raw.append_transaction(&TransactionInput {
+    raw.append_transaction(&mut TransactionInput {
         envelopes: vec![],
         position: SourcePosition {
             head: None,
@@ -1553,7 +1553,7 @@ fn an_incoherent_reconstruction_fails_the_final_validation() {
     };
     drop(session);
     let mut raw = T1Journal::open(root.join("journal.t1")).unwrap();
-    raw.append_transaction(&TransactionInput {
+    raw.append_transaction(&mut TransactionInput {
         envelopes: vec![],
         position: SourcePosition {
             head: None,

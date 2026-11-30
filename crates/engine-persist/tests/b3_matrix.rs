@@ -464,14 +464,14 @@ fn older_anchor_multiple_prior_applies() {
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(a, (0, 2), SignalLane::Captured, 110)],
                 110,
                 1,
             ))
             .unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(b, (2, 4), SignalLane::Captured, 115)],
                 115,
                 2,
@@ -532,7 +532,7 @@ fn aggregate_partially_present_in_anchor() {
         // watermark: the baseline carries occurrence 3 (one unit)
         // observed at preparation.
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope_with_baseline(
                     x,
                     (3, 7),
@@ -591,14 +591,14 @@ fn adjacent_and_overlapping_spans() {
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(id, (0, 5), SignalLane::Captured, 110)],
                 110,
                 1,
             ))
             .unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(id, (5, 9), SignalLane::Captured, 115)],
                 115,
                 2,
@@ -628,14 +628,14 @@ fn adjacent_and_overlapping_spans() {
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(id, (0, 5), SignalLane::Captured, 110)],
                 110,
                 1,
             ))
             .unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(id, (3, 7), SignalLane::Captured, 115)],
                 115,
                 2,
@@ -668,7 +668,7 @@ fn exact_bound_coverage() {
         // `lo` = 3: the baseline carries the prior capture's
         // watermark (occurrences 1–3, three units).
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope_with_baseline(
                     x,
                     (3, 7),
@@ -890,14 +890,14 @@ fn multi_crash_reconciliation_then_confirmation() {
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(a, (0, 2), SignalLane::Captured, 110)],
                 110,
                 1,
             ))
             .unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(b, (2, 4), SignalLane::Captured, 115)],
                 115,
                 2,
@@ -971,7 +971,7 @@ fn conservation_and_atomicity_after_every_recovery() {
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![mixed_class_envelope(
                     x,
                     (0, 2),
@@ -1008,7 +1008,7 @@ fn conservation_and_atomicity_after_every_recovery() {
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![capture_envelope(h, (0, 4), SignalLane::Captured, 110)],
                 110,
                 1,
@@ -1046,7 +1046,7 @@ fn conservation_and_atomicity_after_every_recovery() {
     {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
         journal
-            .append_transaction(&tx(
+            .append_transaction(&mut tx(
                 vec![
                     movement_envelope(mover, -2, 2, prior, 110),
                     capture_envelope(earner, (0, 1), SignalLane::Captured, 110),

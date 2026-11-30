@@ -682,7 +682,7 @@ fn the_rotation_retirement_evidence_distinguishes_canceled_from_subsumed() {
     // The pre-seeded canceled foreign transaction (the canceled class).
     let foreign_id = {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
-        let receipt = journal.append_transaction(&foreign_input()).unwrap();
+        let receipt = journal.append_transaction(&mut foreign_input()).unwrap();
         journal
             .append_cancellation(
                 receipt.id,

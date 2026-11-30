@@ -1194,33 +1194,55 @@ impl CommitAuthority {
         frontier: Vec<FrontierEntry>,
         plan: Vec<u8>,
     ) -> Result<CaptureReceipt, PipelineError> {
-        #[cfg(test)]
-        crate::journal::STAGED_BATCH_CLONES.with(|count| count.set(count.get() + 1));
-        let input = TransactionInput {
-            envelopes: self.staged.clone(),
+        // (nov29audit PERSIST-10) The staged batch MOVES into the
+        // append input (`mem::take` — the audit's fix: no deep
+        // clone). On every failure path it is restored intact —
+        // the abort is retry-safe with the staged set retained,
+        // exactly the pre-fix contract — and on success it lives on
+        // as the journal's committed state through the append's own
+        // move. The staged identities are snapshotted for the
+        // post-commit key-phase update: the ids the drain below
+        // iterated, now that the envelopes themselves belong to the
+        // journal.
+        let mut input = TransactionInput {
+            envelopes: std::mem::take(&mut self.staged),
             position,
             classification,
             dependencies,
             frontier,
             plan,
         };
-        let receipt = match self.journal.append_transaction(&input) {
+        let staged_ids: Vec<ConsequenceId> =
+            input.envelopes.iter().map(|envelope| envelope.id).collect();
+        let receipt = match self.journal.append_transaction(&mut input) {
             Ok(receipt) => CaptureReceipt {
                 journal: receipt,
                 reconciled: false,
             },
             Err(JournalError::AmbiguousCommit { .. }) => {
-                let reconciled = match self.journal.reconcile_write(&input)? {
-                    WriteReconciliation::Committed { receipt } => receipt,
-                    WriteReconciliation::NotCommitted => return Err(PipelineError::CaptureAborted),
+                // The input is intact here — the ambiguous window
+                // returns before the committed-state move — so
+                // reconciliation sees the attempted payload exactly
+                // as before.
+                let reconciled = match self.journal.reconcile_write(&input) {
+                    Ok(WriteReconciliation::Committed { receipt }) => receipt,
+                    Ok(WriteReconciliation::NotCommitted) => {
+                        self.staged = std::mem::take(&mut input.envelopes);
+                        return Err(PipelineError::CaptureAborted);
+                    }
                     // A different consequential payload is committed
                     // under this identity — the attempt is NOT durable
                     // and can never be: fail closed, never retry as
                     // though it were the same attempt.
-                    WriteReconciliation::ConflictingPayload { id } => {
+                    Ok(WriteReconciliation::ConflictingPayload { id }) => {
+                        self.staged = std::mem::take(&mut input.envelopes);
                         return Err(PipelineError::Journal(JournalError::ConflictingPayload {
                             id,
                         }));
+                    }
+                    Err(error) => {
+                        self.staged = std::mem::take(&mut input.envelopes);
+                        return Err(PipelineError::Journal(error));
                     }
                 };
                 CaptureReceipt {
@@ -1229,13 +1251,17 @@ impl CommitAuthority {
                 }
             }
             Err(JournalError::AbortedBeforeCommit { .. }) => {
+                self.staged = std::mem::take(&mut input.envelopes);
                 return Err(PipelineError::CaptureAborted);
             }
-            Err(other) => return Err(PipelineError::Journal(other)),
+            Err(other) => {
+                self.staged = std::mem::take(&mut input.envelopes);
+                return Err(PipelineError::Journal(other));
+            }
         };
-        for envelope in self.staged.drain(..) {
+        for id in staged_ids {
             self.keys.insert(
-                envelope.id,
+                id,
                 KeyStatus {
                     phase: KeyPhase::JournaledT1,
                     transaction: Some(receipt.journal.id),
@@ -3496,10 +3522,8 @@ mod tests {
             )
             .unwrap();
         assert!(!receipt.reconciled);
-        let staged_clones =
-            crate::journal::STAGED_BATCH_CLONES.with(|count| count.get());
-        let committed_clones =
-            crate::journal::COMMITTED_BATCH_CLONES.with(|count| count.get());
+        let staged_clones = crate::journal::STAGED_BATCH_CLONES.with(|count| count.get());
+        let committed_clones = crate::journal::COMMITTED_BATCH_CLONES.with(|count| count.get());
         assert_eq!(
             (staged_clones, committed_clones),
             (0, 0),
@@ -3509,9 +3533,7 @@ mod tests {
         // The capture itself stays exactly correct: every staged key
         // is journaled under the receipt's transaction.
         for index in 1..=8u64 {
-            let status = pipeline
-                .status(ConsequenceId::new(1, index, 1))
-                .unwrap();
+            let status = pipeline.status(ConsequenceId::new(1, index, 1)).unwrap();
             assert_eq!(status.phase, KeyPhase::JournaledT1);
             assert_eq!(status.transaction, Some(receipt.journal.id));
         }
@@ -4069,7 +4091,7 @@ mod tests {
         drop(pipeline);
         let mut raw = T1Journal::open(dir.path().join("journal.t1")).unwrap();
         let boundary = boundary(9);
-        let input = TransactionInput {
+        let mut input = TransactionInput {
             envelopes: vec![staged_envelope(1)],
             position: boundary.position,
             classification: boundary.classification,
@@ -4077,7 +4099,7 @@ mod tests {
             frontier: boundary.frontier,
             plan: b"plan-other".to_vec(),
         };
-        raw.append_transaction(&input).unwrap();
+        raw.append_transaction(&mut input).unwrap();
         drop(raw);
         let mut pipeline = fresh_pipeline(&dir);
         assert!(matches!(
@@ -5135,7 +5157,7 @@ mod tests {
         drop(pipeline);
         let mut raw = T1Journal::open(dir.path().join("journal.t1")).unwrap();
         let boundary = boundary(9);
-        let input = TransactionInput {
+        let mut input = TransactionInput {
             envelopes: vec![staged_envelope(3)],
             position: boundary.position,
             classification: boundary.classification,
@@ -5143,7 +5165,7 @@ mod tests {
             frontier: boundary.frontier,
             plan: b"plan-other".to_vec(),
         };
-        raw.append_transaction(&input).unwrap();
+        raw.append_transaction(&mut input).unwrap();
         drop(raw);
         let mut pipeline = fresh_pipeline(&dir);
         assert!(matches!(

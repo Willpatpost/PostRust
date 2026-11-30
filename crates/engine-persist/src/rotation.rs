@@ -781,19 +781,19 @@ fn ledger_authorship_error(error: crate::pipeline::PipelineError) -> SessionRota
     }
 }
 
-/// (nov29audit PERSIST-14, test-build-only) The rotation's
-/// retained-history deep-copy census: one increment per site a
-/// retained transaction is deep-copied. `RETAINED_REANCHOR_COPIES`
-/// counts the re-append input construction (`reanchor_input`'s
-/// envelope/dependencies/frontier/plan clones — the audit's SECOND
-/// copy, eliminated by taking the retained vec BY VALUE into the
-/// mechanism and moving each transaction's fields into the input).
-/// `RETAINED_CLASSIFICATION_COPIES` counts the classification's
-/// clone out of the live journal (rotate_session_journal's retained
-/// vec construction — the journal remains the live authoritative
-/// handle until the flip, so that copy is the classification's
-/// documented cost, not the mechanism's). Thread-attributed: each
-/// test's thread counts only its own rotations.
+// (nov29audit PERSIST-14, test-build-only) The rotation's
+// retained-history deep-copy census: one increment per site a
+// retained transaction is deep-copied. `RETAINED_REANCHOR_COPIES`
+// counts the re-append input construction (`reanchor_input`'s
+// envelope/dependencies/frontier/plan clones — the audit's SECOND
+// copy, eliminated by taking the retained vec BY VALUE into the
+// mechanism and moving each transaction's fields into the input).
+// `RETAINED_CLASSIFICATION_COPIES` counts the classification's
+// clone out of the live journal (rotate_session_journal's retained
+// vec construction — the journal remains the live authoritative
+// handle until the flip, so that copy is the classification's
+// documented cost, not the mechanism's). Thread-attributed: each
+// test's thread counts only its own rotations.
 #[cfg(test)]
 thread_local! {
     pub(crate) static RETAINED_CLASSIFICATION_COPIES: std::cell::Cell<u64> =
@@ -884,8 +884,8 @@ pub(crate) fn rotate_journal_with(
             if index == 1 && ROTATION_REANCHOR_FAULT.load(Ordering::SeqCst) == 1 {
                 std::process::abort();
             }
-            let input = reanchor_input(transaction);
-            journal.append_transaction(&input)?;
+            let mut input = reanchor_input(transaction);
+            journal.append_transaction(&mut input)?;
         }
         for cancellation in retained_cancellations {
             journal.append_cancellation(
@@ -1137,8 +1137,8 @@ mod tests {
         let dir = TestDir::new("mechanism");
         let legacy = dir.journal();
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
-        let second = journal.append_transaction(&tx_input(2)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
+        let second = journal.append_transaction(&mut tx_input(2)).unwrap();
         journal
             .append_cancellation(second.id, CancellationReason::ApplicationPolicy, b"retired")
             .unwrap();
@@ -1191,7 +1191,7 @@ mod tests {
         let legacy = dir.journal();
         let mut journal = T1Journal::open(&legacy).unwrap();
         for index in 1..=4u64 {
-            journal.append_transaction(&tx_input(index)).unwrap();
+            journal.append_transaction(&mut tx_input(index)).unwrap();
         }
         let survivors: Vec<CommittedTransaction> = journal.transactions().to_vec();
         assert_eq!(survivors.len(), 4);
@@ -1200,8 +1200,7 @@ mod tests {
         RETAINED_CLASSIFICATION_COPIES.with(|count| count.set(0));
         RETAINED_REANCHOR_COPIES.with(|count| count.set(0));
         let rotation = rotate_journal_with(&legacy, &survivors, &[], &[], None).unwrap();
-        let classification =
-            RETAINED_CLASSIFICATION_COPIES.with(|count| count.get());
+        let classification = RETAINED_CLASSIFICATION_COPIES.with(|count| count.get());
         let reanchor = RETAINED_REANCHOR_COPIES.with(|count| count.get());
         assert_eq!(
             (classification, reanchor),
@@ -1231,7 +1230,7 @@ mod tests {
         let dir = TestDir::new("idempotent");
         let legacy = dir.journal();
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
         let survivors: Vec<CommittedTransaction> = journal
             .transactions()
             .iter()
@@ -1242,7 +1241,7 @@ mod tests {
         let rotation = rotate_journal_with(&legacy, &survivors, &[], &[], None).unwrap();
 
         let mut journal = T1Journal::open(&rotation.new_path).unwrap();
-        let receipt = journal.append_transaction(&tx_input(1)).unwrap();
+        let receipt = journal.append_transaction(&mut tx_input(1)).unwrap();
         assert_eq!(receipt.id, first.id, "the same identity recognized");
         drop(journal);
         let scan = T1Journal::scan_file(&rotation.new_path).unwrap();
@@ -1501,10 +1500,10 @@ mod tests {
         let dir = TestDir::new("p7-batch-barrier");
         let legacy = dir.journal();
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
-        let second = journal.append_transaction(&tx_input(2)).unwrap();
-        let third = journal.append_transaction(&tx_input(3)).unwrap();
-        let fourth = journal.append_transaction(&tx_input(4)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
+        let second = journal.append_transaction(&mut tx_input(2)).unwrap();
+        let third = journal.append_transaction(&mut tx_input(3)).unwrap();
+        let fourth = journal.append_transaction(&mut tx_input(4)).unwrap();
         journal
             .append_cancellation(third.id, CancellationReason::ApplicationPolicy, b"witness")
             .unwrap();
@@ -1556,9 +1555,9 @@ mod tests {
         let dir = TestDir::new("p7-byte-identity");
         let legacy = dir.journal();
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
-        let second = journal.append_transaction(&tx_input(2)).unwrap();
-        let third = journal.append_transaction(&tx_input(3)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
+        let second = journal.append_transaction(&mut tx_input(2)).unwrap();
+        let third = journal.append_transaction(&mut tx_input(3)).unwrap();
         journal
             .append_cancellation(third.id, CancellationReason::ApplicationPolicy, b"witness")
             .unwrap();
@@ -1583,7 +1582,7 @@ mod tests {
             let mut reference = T1Journal::open(&manual).unwrap();
             for transaction in &survivors {
                 reference
-                    .append_transaction(&reanchor_input(transaction))
+                    .append_transaction(&mut reanchor_input(transaction))
                     .unwrap();
             }
             for cancellation in &retained_cancellations {
@@ -1760,10 +1759,10 @@ mod tests {
         let dir = TestDir::new("p7-death-between-records");
         let legacy = dir.journal();
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
-        journal.append_transaction(&tx_input(3)).unwrap();
-        journal.append_transaction(&tx_input(4)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(3)).unwrap();
+        journal.append_transaction(&mut tx_input(4)).unwrap();
         let third = journal.transactions()[2].id;
         journal
             .append_cancellation(third, CancellationReason::ApplicationPolicy, b"witness")
@@ -1820,10 +1819,10 @@ mod tests {
         let dir = TestDir::new("p7-death-after-barrier");
         let legacy = dir.journal();
         let mut journal = T1Journal::open(&legacy).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
-        journal.append_transaction(&tx_input(3)).unwrap();
-        journal.append_transaction(&tx_input(4)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(3)).unwrap();
+        journal.append_transaction(&mut tx_input(4)).unwrap();
         let third = journal.transactions()[2].id;
         journal
             .append_cancellation(third, CancellationReason::ApplicationPolicy, b"witness")
@@ -1878,10 +1877,10 @@ mod tests {
         let dir = TestDir::new("p7-death-mid-frame");
         let legacy = dir.journal();
         let mut journal = T1Journal::open(&legacy).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
-        journal.append_transaction(&tx_input(3)).unwrap();
-        journal.append_transaction(&tx_input(4)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(3)).unwrap();
+        journal.append_transaction(&mut tx_input(4)).unwrap();
         let third = journal.transactions()[2].id;
         journal
             .append_cancellation(third, CancellationReason::ApplicationPolicy, b"witness")
