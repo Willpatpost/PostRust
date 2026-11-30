@@ -104,7 +104,14 @@ impl CombatHud {
         let world = demo.spine.world();
         let targets = (0..world.count()).map(|i| {
             let a = world.adversary(i);
-            ((a.health.current / a.health.maximum).clamp(0., 1.), a.state)
+            // SLICE-10: a zero maximum is legal engine-core state
+            // (`health_full(0.0)` — born defeated); the fraction
+            // divides by the GUARDED maximum so it stays finite
+            // (0/anything → 0: the empty bar) instead of NaN.
+            (
+                (a.health.current / a.health.maximum.max(f32::MIN_POSITIVE)).clamp(0., 1.),
+                a.state,
+            )
         });
         if self.last.as_ref() == Some(&key) && self.targets.iter().copied().eq(targets.clone()) {
             return;
@@ -176,10 +183,13 @@ impl CombatHud {
         let _ = write!(self.text, "HP {:.0}/{:.0}", key.health.0, key.health.1);
         canvas.text(15., h - 44., &self.text, if key.hurt { HIT } else { PAPER });
         canvas.rect(15., h - 34., 89., 3., MUTED);
+        // SLICE-10: the same guard on the player bar — a zero-max
+        // player draws the empty bar (width 0), never a NaN width the
+        // overlay would silently drop.
         canvas.rect(
             15.,
             h - 34.,
-            89. * (key.health.0 / key.health.1).clamp(0., 1.),
+            89. * (key.health.0 / key.health.1.max(f32::MIN_POSITIVE)).clamp(0., 1.),
             3.,
             if key.hurt { HIT } else { CYAN },
         );

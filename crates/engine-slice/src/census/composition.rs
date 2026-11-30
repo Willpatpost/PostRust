@@ -194,7 +194,9 @@ pub(crate) fn run_family_frames(
     let mut light = engine_renderer::lit_scene::day_preset();
     let mut sky_frame = None;
     let mut poses = route_poses().peekable();
-    let mut pose = *poses.peek().unwrap();
+    let mut pose = *poses
+        .peek()
+        .ok_or("the census route pose battery is empty before its first frame")?;
     let total = warmup + measured;
     let lag = engine_renderer::config::FRAMES_IN_FLIGHT as usize;
     let mut frame_times: Vec<Duration> = Vec::with_capacity(measured);

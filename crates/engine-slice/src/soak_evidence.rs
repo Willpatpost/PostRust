@@ -144,6 +144,18 @@ mod json {
             self.bytes.get(self.position).copied()
         }
 
+        /// Reads exactly four hex digits as one code unit (the `\u`
+        /// escape's payload).
+        fn hex4(&mut self) -> Result<u32, String> {
+            let hex = self
+                .bytes
+                .get(self.position..self.position + 4)
+                .ok_or("truncated \\u escape")?;
+            let text = std::str::from_utf8(hex).map_err(|_| "invalid \\u escape")?;
+            self.position += 4;
+            u32::from_str_radix(text, 16).map_err(|_| "invalid \\u escape".to_owned())
+        }
+
         fn expect(&mut self, byte: u8) -> Result<(), String> {
             match self.peek() {
                 Some(actual) if actual == byte => {
@@ -249,18 +261,51 @@ mod json {
                             b'r' => out.push('\r'),
                             b't' => out.push('\t'),
                             b'u' => {
-                                let hex = self
-                                    .bytes
-                                    .get(self.position..self.position + 4)
-                                    .ok_or("truncated \\u escape")?;
-                                self.position += 4;
-                                let text =
-                                    std::str::from_utf8(hex).map_err(|_| "invalid \\u escape")?;
-                                let code = u32::from_str_radix(text, 16)
-                                    .map_err(|_| "invalid \\u escape")?;
-                                let character =
-                                    char::from_u32(code).ok_or("invalid \\u code point")?;
-                                out.push(character);
+                                let code = self.hex4()?;
+                                if (0xD800..=0xDBFF).contains(&code) {
+                                    // SLICE-16: a HIGH surrogate is
+                                    // only legal as the first half of
+                                    // an RFC 8259 pair — the sole JSON
+                                    // encoding of a supplementary
+                                    // character. The next bytes must
+                                    // be the `\u` LOW half.
+                                    if self.bytes.get(self.position) != Some(&b'\\') {
+                                        return Err(
+                                            "unpaired \\u surrogate (a high half without its low half)"
+                                                .into(),
+                                        );
+                                    }
+                                    self.position += 1;
+                                    if self.bytes.get(self.position) != Some(&b'u') {
+                                        return Err(
+                                            "unpaired \\u surrogate (a high half without its low half)"
+                                                .into(),
+                                        );
+                                    }
+                                    self.position += 1;
+                                    let low = self.hex4()?;
+                                    if !(0xDC00..=0xDFFF).contains(&low) {
+                                        return Err(
+                                            "unpaired \\u surrogate (a high half followed by a non-low half)"
+                                                .into(),
+                                        );
+                                    }
+                                    let combined =
+                                        0x1_0000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                                    let character = char::from_u32(combined).expect(
+                                        "a decoded surrogate pair is inside the supplementary plane",
+                                    );
+                                    out.push(character);
+                                } else if (0xDC00..=0xDFFF).contains(&code) {
+                                    return Err(
+                                        "unpaired \\u surrogate (a low half without its high half)"
+                                            .into(),
+                                    );
+                                } else {
+                                    let character =
+                                        char::from_u32(code).ok_or("invalid \\u code point")?;
+                                    out.push(character);
+                                }
                             }
                             other => return Err(format!("unsupported escape {other:?}")),
                         }
@@ -2587,10 +2632,7 @@ mod tests {
         // The encoder writes raw UTF-8; the ESCAPE-sequence form is
         // what any other JSON producer (or a hand-edited evidence
         // file) supplies for the same string.
-        let escaped = raw.replace(
-            "confirmed \u{1F600} keys",
-            "confirmed \\ud83d\\ude00 keys",
-        );
+        let escaped = raw.replace("confirmed \u{1F600} keys", "confirmed \\ud83d\\ude00 keys");
         assert_ne!(escaped, raw, "the replace must have found the string");
         assert_eq!(
             decode_line(&escaped).unwrap(),

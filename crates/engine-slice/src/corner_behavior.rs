@@ -306,6 +306,12 @@ pub struct CornerCrowdWorld {
     /// The seam's authored refusals (NEVER expected — the campaign
     /// gate asserts zero; a nonzero count is an authoring defect).
     pub retarget_refusals: u64,
+    /// The re-arm's refusals (SLICE-18; NEVER expected — the reach-
+    /// ability proof at the re-arm site keeps the packer total on
+    /// every commitment that reaches it; counted fail-visibly like
+    /// `guard_settles`/`phase_clamps` — diagnostic only, never
+    /// fingerprinted).
+    pub rearm_refusals: u64,
     /// Arrival counter (from batch summary).
     pub arrivals: u64,
     /// Stepped counter (from batch summary).
@@ -387,6 +393,7 @@ impl CornerCrowdWorld {
             routes,
             wake_executions: 0,
             retarget_refusals: 0,
+            rearm_refusals: 0,
             arrivals: 0,
             stepped: 0,
             guard_settles: 0,
@@ -588,9 +595,19 @@ impl World for CornerCrowdWorld {
         }
 
         // THE HONEST RE-ARM: the same commitment index re-arms.
+        // SLICE-18's reachability proof: the commitment reached here
+        // through `wake_payload_parts`, whose decode masks it to the
+        // packer's 24-bit arg field — so `wake_payload` (which refuses
+        // only commitments >= 2^24) is TOTAL on it and the refusal is
+        // unreachable on this table. Counted, never expected, matching
+        // the seam's own discipline above: a future layout change that
+        // breaks the bijection fails visibly here instead of panicking
+        // inside the sim execution path.
         if let Some(next) = outcome.next_wake {
-            let payload = wake_payload(npc, commitment).expect("the authored index round-trips");
-            ctx.schedule_at(next, WAKE_CLASS, payload, Vec::new());
+            match wake_payload(npc, commitment) {
+                Some(payload) => ctx.schedule_at(next, WAKE_CLASS, payload, Vec::new()),
+                None => self.rearm_refusals += 1,
+            }
         }
     }
 
@@ -666,6 +683,7 @@ mod tests {
         routines: Vec<engine_core::npc_behavior::NpcRoutine>,
         wake_executions: u64,
         retarget_refusals: u64,
+        rearm_refusals: u64,
         arrivals: u64,
         guard_settles: u64,
         phase_clamps: u64,
@@ -711,6 +729,7 @@ mod tests {
             routines: world.routines.clone(),
             wake_executions: world.wake_executions,
             retarget_refusals: world.retarget_refusals,
+            rearm_refusals: world.rearm_refusals,
             arrivals: world.arrivals,
             guard_settles: world.guard_settles,
             phase_clamps: world.phase_clamps,
@@ -868,6 +887,7 @@ mod tests {
             "the wake count matches the cadence arithmetic"
         );
         assert_eq!(a.retarget_refusals, 0, "the seam never refuses");
+        assert_eq!(a.rearm_refusals, 0, "the re-arm never refuses");
         assert_eq!(a.arrivals, 9, "the measured arrival count");
 
         // THE DIGEST PINS: the locomotion digest over the 24 states at
@@ -1121,6 +1141,7 @@ mod tests {
         assert_eq!(full.guard_settles, 0);
         assert_eq!(full.phase_clamps, 0);
         assert_eq!(rolling.retarget_refusals, 0, "the seam never refuses");
+        assert_eq!(rolling.rearm_refusals, 0, "the re-arm never refuses");
     }
 
     /// THE SEAM RETARGET KNOWN ANSWERS (the REAL seam — the same
@@ -1351,6 +1372,32 @@ mod tests {
         assert_eq!(
             global_min_tick, 178,
             "the composed same-frame camera minimum's tick moved (the plain gate's own frame)"
+        );
+    }
+
+    /// SLICE-18's refusal shape: the re-arm payload packer IS
+    /// fallible — commitments at or past 2^24 (the 24-bit arg field's
+    /// bound) refuse — which is why the re-arm counts instead of
+    /// expecting. The execution path's `wake_payload_parts` filter
+    /// keeps every commitment in-domain (the reachability proof at
+    /// the re-arm site), so the counter stays 0 on every real
+    /// campaign — asserted beside `retarget_refusals` in the gates.
+    #[test]
+    fn the_rearm_payload_packer_refuses_out_of_domain_commitments() {
+        assert!(
+            wake_payload(23, 1 << 24).is_none(),
+            "the arg field is 24 bits"
+        );
+        assert!(
+            wake_payload(0, u32::MAX).is_none(),
+            "the arg field is 24 bits"
+        );
+        let packed = wake_payload(23, (1 << 24) - 1).expect("the last in-domain commitment packs");
+        let unpacked = wake_payload_parts(packed).expect("the layout round-trips");
+        assert_eq!(
+            unpacked,
+            (23, (1 << 24) - 1),
+            "the in-domain bijection holds"
         );
     }
 }
