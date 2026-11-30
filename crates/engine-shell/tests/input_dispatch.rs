@@ -209,7 +209,8 @@ fn focus_loss_clears_held_keys_and_pending_deltas() {
     let snap = dispatch(&mut app, key_down(Keycode::W, false));
     assert_eq!(snap.move_forward, 1);
 
-    app.push_event(motion(2.0, 2.0)).expect("push motion");
+    app.push_event(motion(0.0, 0.0, 2.0, 2.0))
+        .expect("push motion");
     app.push_event(window_event(WindowEvent::FocusLost))
         .expect("push focus loss");
     let snap = app.frame();
