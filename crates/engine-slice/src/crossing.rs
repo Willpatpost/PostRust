@@ -4589,7 +4589,25 @@ fn build_anchor(
     // divergence is the halt).
     let mut applied_amounts = vec![0u64; NPC_COUNT];
     for (id, amount) in director.ledger().applied_entries() {
-        applied_amounts[id.npc as usize] += amount;
+        // SLICE-03 (nov29audit): the conservation input is CHECKED —
+        // a per-NPC applied sum that overflows u64 is an
+        // unrepresentable ledger, refused typed here in the same
+        // fail-closed shape as the halt below, never the plain
+        // `+=`'s debug panic (or its release wrap, which presents as
+        // a misleading conservation halt — or a saturated sum that
+        // forged-matches u64::MAX credits and admits the incoherent
+        // lane as coherent). The arm follows the envelope's own
+        // conservation precedent (`CounterValues::conservation_holds`
+        // is checked; an overflowing side is not conserved). The
+        // saturating siblings in the composition block above feed
+        // comparison gates and keep their discipline.
+        let npc = id.npc as usize;
+        applied_amounts[npc] = applied_amounts[npc].checked_add(amount).ok_or({
+            TransitionError::InstallIncompatible {
+                region: npc % REGION_COUNT,
+                detail: "applied-amounts-overflow",
+            }
+        })?;
     }
     for (npc, amounts) in applied_amounts.iter().enumerate() {
         let total = amounts.saturating_add(carried_totals[npc]);
