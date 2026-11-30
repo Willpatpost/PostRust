@@ -1,6 +1,7 @@
 //! THE P5 R0 CENSUS HARNESS (design
 //! `docs/engineering-excellence/designs/P5-resource-residency.md` §9
-//! — the measurement plan's rows as RUNNABLE code; COUNTS BEFORE
+//! — swept 2026-11-29, recoverable at `8760724` —
+//! the measurement plan's rows as RUNNABLE code; COUNTS BEFORE
 //! MECHANISMS, the B06/L5/L6 discipline).
 //!
 //! What lives here, by §9 row:

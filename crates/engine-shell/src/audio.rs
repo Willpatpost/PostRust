@@ -42,7 +42,8 @@
 //! cores' device boundary: the trigger projection's output
 //! (`engine_core::audio_triggers::SoundTrigger`) becomes audible
 //! through an owned mixer running on SDL3's audio thread. The design
-//! follows `docs/AUDIO-SUBSYSTEM-MAP.md` exactly:
+//! follows `docs/AUDIO-SUBSYSTEM-MAP.md` exactly (swept 2026-11-28;
+//! recoverable at `ba46501`):
 //!
 //! - **Stream get-callback, not push:** the device opens through
 //!   SDL3's `SDL_OpenAudioDeviceStream` callback model (the sdl3

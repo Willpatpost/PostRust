@@ -1,5 +1,6 @@
 //! The instanced-draw deterministic core (the Cycle 6-E scaffold —
-//! see `docs/CYCLE6-6E-BRIEF.md`): the per-instance transform math,
+//! see `docs/CYCLE6-6E-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the per-instance transform math,
 //! the byte-exact instance-buffer packing, and the capacity
 //! discipline for proxy instancing — ONE draw call for N proxies
 //! instead of N vertex rebuilds (the O(entities) CPU ceiling from

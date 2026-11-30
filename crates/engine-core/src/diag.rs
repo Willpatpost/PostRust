@@ -10,7 +10,8 @@
 //! loses the knowledge that it lost records). Consumers needing full
 //! history drain periodically and keep it externally. Richer metrics buses
 //! arrive with the subsystems that need them (anti-abstraction rule,
-//! `docs/TECH-ARCHITECTURE.md` §8).
+//! `docs/TECH-ARCHITECTURE.md` §8; swept 2026-11-28, recoverable at
+//! `ba46501`).
 
 use std::io::Write;
 use std::num::NonZeroUsize;

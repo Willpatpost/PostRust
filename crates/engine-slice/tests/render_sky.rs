@@ -6,7 +6,8 @@
 //! feature-independent files.)
 #![cfg(feature = "presentation")]
 
-//! The Era-1 sky gates (see docs/CYCLE6-ERA1-BRIEF.md, package 3):
+//! The Era-1 sky gates (see docs/CYCLE6-ERA1-BRIEF.md, package 3 —
+//! swept 2026-11-28, recoverable at `ba46501`):
 //! the known-answer pixel checks at the gradient extremes and the
 //! disc center against the CPU function (`sky::sky_color` — the 6-B
 //! oracle discipline), the composition proof (the sky changes ONLY

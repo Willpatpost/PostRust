@@ -1,5 +1,6 @@
 //! The planar-reflection deterministic core (the Era-1 scaffold —
-//! see `docs/CYCLE6-ERA1-BRIEF.md`): the ground-plane mirror matrix
+//! see `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the ground-plane mirror matrix
 //! and the angle-based reflection blend. The wet-asphalt namesake:
 //! the ground re-renders the scene mirrored below y = GROUND_Y into
 //! an offscreen target, and the ground shader blends it by view

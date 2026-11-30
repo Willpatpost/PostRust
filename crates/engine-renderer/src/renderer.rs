@@ -338,7 +338,7 @@ pub struct AllocationStats {
 ///
 /// These are instrumentation readings of the simple Stage 2 scene — they
 /// are not claims about the first game's performance (TECH-ARCHITECTURE
-/// §6, stage-table policy).
+/// §6, stage-table policy — swept 2026-11-28, recoverable at `ba46501`).
 #[derive(Debug, Clone)]
 pub struct RenderStats {
     pub gpu_name: String,

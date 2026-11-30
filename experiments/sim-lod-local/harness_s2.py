@@ -45,7 +45,8 @@
 # tiered hybrid remains UNAPPROVED RESEARCH.
 #
 # Findings are recorded in results_s2.json and reflected in
-# docs/SIMULATION-ARCHITECTURE-RESEARCH.md (v0.6, §10).
+# docs/SIMULATION-ARCHITECTURE-RESEARCH.md (v0.6, §10) — swept
+# 2026-11-28, recoverable at `ba46501`.
 
 import heapq
 import json

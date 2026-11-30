@@ -7,7 +7,8 @@
 #![cfg(feature = "presentation")]
 
 //! The Cycle 6-E instanced-draw equivalence gate (see
-//! docs/CYCLE6-6E-BRIEF.md, acceptance criterion 1): the SAME proxy
+//! docs/CYCLE6-6E-BRIEF.md, acceptance criterion 1 — swept
+//! 2026-11-28, recoverable at `ba46501`): the SAME proxy
 //! population — same meshes, same transforms, same tints, same
 //! materials — drawn as N single-instance draws (the pre-6-E
 //! per-object submission shape, `ProxyDrawMode::PerInstance`) versus

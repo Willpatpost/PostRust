@@ -1,5 +1,6 @@
 //! Stage 2 Vulkan presentation and first render (lead-authorized 2026-10-19;
-//! TECH-ARCHITECTURE §6 Stage 2).
+//! TECH-ARCHITECTURE §6 Stage 2 — swept 2026-11-28, recoverable at
+//! `ba46501`).
 //!
 //! Scope: direct Vulkan as the single rendering backend (T-02) via **ash
 //! 0.38** (T-03 investigation concluded — see DECISIONS); SDL3-window

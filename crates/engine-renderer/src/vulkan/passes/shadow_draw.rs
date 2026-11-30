@@ -1,5 +1,6 @@
 //! The directional-shadow GPU resources (Cycle 6-F — see
-//! `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2 item 2): the per-slot
+//! `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2 item 2 — swept 2026-11-28,
+//! recoverable at `ba46501`): the per-slot
 //! shadow maps, the depth-only pass that fills them, the shadowed
 //! lit pipeline that samples them, and the readback path the
 //! known-answer gate captures through. ONE CASCADE, the corner

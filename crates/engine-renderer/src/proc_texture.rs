@@ -1,5 +1,6 @@
 //! The deterministic procedural textures (the Cycle 6-B scaffold —
-//! see `docs/CYCLE6-6B-BRIEF.md`): seeded value-noise RGBA8 textures
+//! see `docs/CYCLE6-6B-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): seeded value-noise RGBA8 textures
 //! for the corner scene's materials, generated in fixed operation
 //! order — identical bytes on every platform and every build (the
 //! 6-A atlas discipline applied to material albedo).

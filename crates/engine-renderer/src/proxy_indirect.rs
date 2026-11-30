@@ -1,6 +1,6 @@
 //! The deterministic indirect-draw command core (Cycle 6-E2 — the
 //! ladder's stretch package; see `docs/AUTONOMOUS-CYCLE-PROTOCOL.md`
-//! §2 item 4): the packed `VkDrawIndirectCommand` bytes the GPU-side
+//! §2 item 4 — swept 2026-11-28, recoverable at `ba46501`): the packed `VkDrawIndirectCommand` bytes the GPU-side
 //! instance counts live in. ONE draw call per populated proxy kind
 //! with the count read from GPU memory at draw time — the submission
 //! no longer carries the instance count in the command stream, so a

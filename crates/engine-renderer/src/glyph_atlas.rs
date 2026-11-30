@@ -1,7 +1,8 @@
 //! The glyph atlas: font8x8 bitmap data packed into one R8 texture and
 //! the UV table + quad emitter that replace the per-pixel overlay text
 //! rasterization (the Cycle 6-A foundation — see
-//! `docs/CYCLE6-6A-BRIEF.md`).
+//! `docs/CYCLE6-6A-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`).
 //!
 //! THE COST BEING REMOVED (measured, `render_benchmark` section D):
 //! the former `push_text_px` emitted ONE QUAD PER SET FONT PIXEL —

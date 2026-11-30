@@ -4,7 +4,8 @@
 //! These verify the input state machine and the application loop. They do
 //! NOT verify physical hardware input: pushing an event dispatches it, but
 //! does not update SDL's device state. GUI/hardware evidence is separate
-//! (see docs/TECH-ARCHITECTURE §6, Stage 1 record).
+//! (see docs/TECH-ARCHITECTURE §6, Stage 1 record; that doc was swept
+//! 2026-11-28, recoverable at `ba46501`).
 
 mod common;
 #[path = "common/host_alloc.rs"]

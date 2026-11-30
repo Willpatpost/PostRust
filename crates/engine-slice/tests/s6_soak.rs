@@ -1048,7 +1048,8 @@ fn deterministic_late_window_hard_exit_control_recovers() {
     );
     assert!(stdout.contains("campaign: recovered"), "{stdout}");
     // Deterministic on every platform (the 2026-11-23 macOS flake's
-    // principled fix, CURRENT-STATUS §8): the tick-3300 scripted
+    // principled fix, CURRENT-STATUS §8 — that doc swept 2026-11-28,
+    // recoverable at `ba46501`): the tick-3300 scripted
     // publication is parked INSIDE its append job — admitted and
     // started (past the poison and cancellation boundaries), its
     // store execution never begun — so nothing of its transaction is
