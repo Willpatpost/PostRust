@@ -32,8 +32,9 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (880/69/91 after the §3.1 resident route: the g3 +3 witnesses
-#      + the g1 ignored A/B device gate), and the three
+#      (880/68/91 after the §3.1 resident route: the g3 +3 witnesses;
+#      the A/B device phase merged into the existing framebuffer
+#      test — the ignored count unchanged), and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
@@ -374,7 +375,7 @@ for g in g1 g2 g3; do
   fi
 done
 [ "$heavy_sum_p" -eq 880 ] && note "the three heavy-group passed pins sum to the current aggregate (880)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 880"
-[ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
+[ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
 # The mechanical partition control: the three groups' --test lists

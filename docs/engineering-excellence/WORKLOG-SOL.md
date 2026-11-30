@@ -363,17 +363,38 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   **Gates seat-run**: fmt 0, clippy 0, the fingerprint selftest double-run
   byte-identical (pinned values), save pins green in g1. **Measurements seat-run with
   the workflow's own awk (every one exact)**: renderer debug 375/0/9 + release
-  375/0/9 (371+4, platform-uniform, BOTH shards per AUDIT-5), heavy g1 527/48/57
-  (ignored +1 = the NEW `#[ignore]`d A/B pixel-identity device gate; passed/results
-  unchanged), heavy g3 249/7/20 (encounter_static_range 4→7). **The measured prize**:
-  the encounter's statics 13,104 bytes/frame → 0 (uploaded once at attach; full frame
-  104,112 → 91,008; base-only 12,096 → 4,320), the M2 room 3,456 once (the stage-A
-  latent defect — the crate never drew on the corner path — fixed by the unification).
-  **Pin companion (this commit)**: tests-shard renderer 371→375 + renderer-release
-  371→375 + heavy g1 ignored 47→48 + heavy g3 246→249; the selftest aggregate
-  1947→1951, the heavy sum 877→880 / ignored 68→69 with the doctor case moved in step
-  — all selftest cases green. **Remainders (owner)**: the E8 fixed-camera pixel
+  375/0/9 (371+4, platform-uniform, BOTH shards per AUDIT-5), heavy g1 527/47/57
+  (the A/B device phase MERGED into the existing framebuffer test — see the
+  corrective below; passed/results unchanged), heavy g3 249/7/20 (encounter_static_range
+  4→7). **The measured prize**: the encounter's statics 13,104 bytes/frame → 0 (uploaded
+  once at attach; full frame 104,112 → 91,008; base-only 12,096 → 4,320), the M2 room
+  3,456 once (the stage-A latent defect — the crate never drew on the corner path —
+  fixed by the unification). **Pin companion (this commit)**: tests-shard renderer
+  371→375 + renderer-release 371→375 + heavy g3 246→249; the selftest aggregate
+  1947→1951, the heavy sum 877→880 / ignored 68 unchanged — all selftest cases green.
+  **Remainders (owner)**: the E8 fixed-camera pixel
   compare + GPU frame-time percentiles (§1 row 16 — the rig half; the CI half = the
-  A/B lavapipe gate on this PR's run); the lit-material integration's route choice
+  A/B lavapipe phase on this PR's run); the lit-material integration's route choice
   (facet-shaded concrete stand-in today); base-only reference frames now draw the
   markings (recorded, the resident range attaches whole).
+
+- **08:05–08:20Z (orchestrator-review-16) — the PR #93 CI corrective (this commit):
+  the A/B device gate's SDL thread race.** The first PR run `46376751265` failed
+  19/20 (the `ubuntu-latest` job's enforced Linux Vulkan step):
+  `the_resident_statics_render_pixel_identical_to_the_batch_path` panicked at SDL
+  initialization — `Cannot initialize Sdl from a thread other than the main thread`.
+  Root cause (from the vendored sdl3 0.20.0 wrapper's source, `sdl.rs:71-84`): the
+  FIRST `Sdl::init()` in a process declares ITS thread "main" via a thread-local +
+  a global flag; every OTHER thread's init errors. The lane had added a SECOND
+  SDL-initializing test to the `render_encounter` binary — on CI's default
+  multi-threaded harness the two tests race and the loser fails — violating the
+  repo's own documented rule ("ONE `#[ignore]d Vulkan framebuffer regression" per
+  binary; the render_orientation precedent merged the H4/H5 proof into the existing
+  test for exactly this reason). The lane could not have caught it locally (no
+  Vulkan ICD on the pod — the A/B never ran there; the seat's local verification
+  shared that blind spot). **The corrective**: the A/B merged into
+  `encounter_camera_weapons_cover_and_resize_reach_pixels` as its final phase
+  (`resident_statics_ab_compare(&mut app)` — the caller's window, one SDL init per
+  process thread, every A/B assertion kept verbatim); the g1 ignored pin reverts to
+  47 (one device test, two phases) with the g1 RE-MEASURED 527/47/57 exact at the
+  corrected tree; selftest + fmt + clippy green.

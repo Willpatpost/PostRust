@@ -458,6 +458,13 @@ fn encounter_camera_weapons_cover_and_resize_reach_pixels() {
          pixels) — the live-path zeros are proven absence"
     );
     assert_eq!(renderer.stats().validation_errors, 0);
+    // §3.1's A/B phase rides THIS test (SDL's one-initializing-test-
+    // per-binary rule — the render_orientation precedent; the
+    // sdl3 wrapper's thread-local main-thread declaration makes a
+    // second SDL-initializing test in the same binary race-fail on
+    // the multi-threaded CI harness, run 46376751265).
+    resident_statics_ab_compare(&mut app);
+    assert_eq!(renderer.stats().validation_errors, 0);
 }
 
 /// §3.1's PIXEL-IDENTITY DEVICE GATE: the resident upload-once route
@@ -477,23 +484,18 @@ fn encounter_camera_weapons_cover_and_resize_reach_pixels() {
 /// markings against culled down-facing box bottoms), so the captures
 /// must agree in every byte. The rig's fixed-camera compare (§1 row
 /// 16) is the owner's confirmation of the same bar on real hardware.
-#[test]
-#[ignore = "requires SDL_VIDEODRIVER=offscreen and a software Vulkan ICD (lavapipe); the dev pod needs the user-local ICD setup (see render_overflow)"]
-fn the_resident_statics_render_pixel_identical_to_the_batch_path() {
+///
+/// Runs as the FINAL PHASE of
+/// `encounter_camera_weapons_cover_and_resize_reach_pixels` (the
+/// caller's window/app — one SDL initialization per process thread,
+/// the binary's one-test rule).
+fn resident_statics_ab_compare(app: &mut ShellApp) {
     if std::env::var("SDL_VIDEODRIVER").is_err() {
         panic!(
             "SDL_VIDEODRIVER is not set — run this gate under the offscreen driver \
              with a software Vulkan ICD (see the test's doc comment)"
         );
     }
-    let mut app = ShellApp::new(ShellConfig {
-        title: "Resident statics A/B".into(),
-        width: 1280,
-        height: 720,
-        target_fps: 60,
-        driver: DriverPreference::Real,
-    })
-    .unwrap();
     let render_config = RenderConfig {
         validation: ValidationPreference::On,
         replace_pipelines: true,
@@ -524,7 +526,7 @@ fn the_resident_statics_render_pixel_identical_to_the_batch_path() {
         frame.draw(renderer, None, size).unwrap();
         renderer.take_frame_capture().unwrap().unwrap()
     };
-    let resident = capture_route(&mut app, &mut renderer, &mut frame, &demo);
+    let resident = capture_route(app, &mut renderer, &mut frame, &demo);
     assert_eq!(frame.statics_upload_count(), 1);
     let size = app.window().size_in_pixels();
     // ROUTE B — the byte-identical batch path: the legacy interleaved
