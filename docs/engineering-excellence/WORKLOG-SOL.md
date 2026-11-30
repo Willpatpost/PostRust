@@ -744,3 +744,30 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   substance moved onto the free-look local; the same stale story corrected at
   `step()`'s doc + the scripted-run comment. **Pin companion (this commit)**: g3
   251→253, heavy sum 899→901 in step (selftest all green).
+
+- **12:25–13:35Z (orchestrator-review-17) — the P3 wave's sixth landing (this PR):
+  na9, the rotation batch (PERSIST-06 + PERSIST-07, audit order 6).** Lane
+  `ee/na9-rotation-batch` @ `cac4385` (witness `cda8d5f` RED x2 → fix `66dce5e` → the
+  post-#103 + post-#105 freshness merges), seat-verified against the tree: **diff read
+  complete** (rotation.rs +777 incl. the crash-matrix extension; journal.rs's surgical
+  `begin/finish_batched_reanchor` seam — the append paths skip ONLY `sync_commit` + the
+  `AfterSync` fault check while armed, every capture-phase window + state transition
+  verbatim; `SYNC_CENSUS` is cfg(test)-only); **teeth seat-run** (the batched skip
+  reverted → the barrier witness RED at the 4-barrier shape; restored green, tree
+  clean); gates fmt 0 / clippy plain + featured 0 / workspace check 0. **Measurements
+  seat-run with the workflow's own awk — exact, composed at both freshness merges**:
+  persist shard **905/0/14** (895+10). The flagged `v2w_f4_bound_lifecycle` first-run
+  failure NOT reproduced (18/18 clean seat-run — the load-flake class, recorded).
+  **The landed fixes**: PERSIST-06 the probe's decoded answer carries the location —
+  the second chain descent + the `.expect` GONE (the descent witness 4 → 3); PERSIST-07
+  the batched re-anchor — ONE pre-flip fsync for the whole retained batch (the barrier
+  witness 1+K+C → 2; the byte-identity differential green — NO format change; the
+  crash matrix extended with THREE real-abort kill/resume twins: death between records
+  = inert valid-prefix + converging resume; death post-barrier pre-flip = complete
+  durable inert successor; death mid-frame = the inert tail the scan REFUSES — the
+  audit's exact claim, teeth-checked by the lane on the mode-2 abort). **The measured
+  prize** (recorded, never gated): the 4096-tx rotation — 2.70 s → 0.91 s on the
+  scratch overlay (3.0×), **18.05 s → 0.996 s on the real disk (18.1×)** — the
+  fsync-per-record cost the audit priced, dominated exactly as claimed on a real
+  medium. **Pin companion (this commit)**: persist 895→905 / 892→902 / 842→852,
+  selftest aggregate 1977→1987 (all cases green).

@@ -52,6 +52,12 @@
 //! Windows (`FlushFileBuffers` requires it — the B2 lesson). The
 //! capture-phase failure (`AbortedBeforeCommit`) is definitive — no
 //! commit record was attempted, so nothing actionable exists.
+//! (nov29audit PERSIST-07) The ONE exception is the rotation's
+//! batched re-anchor mode ([`T1Journal::begin_batched_reanchor`]):
+//! the successor journal is inert until the pointer flip, so its
+//! re-appended records defer the barrier to the batch's single
+//! pre-flip fsync — the live commit path's per-transaction contract
+//! above is unchanged.
 //!
 //! **Torn tails and committed-history corruption (the documented
 //! rules).** The writer never appends past an unresolved tail
@@ -104,7 +110,9 @@
 //! **Placement and efficiency:** the journal operates at
 //! deactivation, milestone, and encounter boundaries — never in
 //! per-NPC hot paths, never per tick; exactly one fsync per
-//! completed transaction (and one at creation); bounded parsing
+//! completed transaction (and one at creation; the rotation's
+//! re-anchor batch carries ONE pre-flip barrier instead — see
+//! [`T1Journal::begin_batched_reanchor`]); bounded parsing
 //! throughout (every count and blob is checked against its
 //! documented maximum and the remaining input before allocation);
 //! synchronous-first. The journal's own tier mirrors the medium's:
@@ -936,6 +944,24 @@ impl JournalFaultControl {
         }
     }
 }
+
+/// (nov29audit PERSIST-07 witness) TEST-ONLY: the per-path
+/// durability-barrier census — every successful `sync_all` a
+/// journal instance issues, keyed by the journal's own path (a
+/// fresh nanos-unique rotation generation starts at an implicitly
+/// zero entry; the path key isolates concurrently running tests in
+/// the shared test process). This bridges the observability gap the
+/// rotation's internal successor journal creates: its per-instance
+/// [`T1Journal::sync_count`] dies with the instance, while the
+/// rotation's cost contract (one pre-flip barrier per re-anchor
+/// batch, not one per retained record) is a property of the FILE's
+/// barrier history. The counter lives and dies with the test build
+/// — production builds carry nothing. (A `Vec` of pairs, not a
+/// map: `Vec::new` is a const initializer; the census is
+/// test-build-only and small.)
+#[cfg(test)]
+pub(crate) static SYNC_CENSUS: std::sync::Mutex<Vec<(PathBuf, u64)>> =
+    std::sync::Mutex::new(Vec::new());
 
 // ------------------------------------------------------------ wire forms
 
@@ -2664,6 +2690,9 @@ pub struct T1Journal {
     acknowledged: BTreeSet<TransactionId>,
     fault: Option<JournalFaultControl>,
     sync_count: u64,
+    /// (nov29audit PERSIST-07) The batched re-anchor mode's arm —
+    /// see [`Self::begin_batched_reanchor`].
+    reanchor_batch: bool,
     #[cfg(test)]
     next_sync_handle: Option<File>,
     platform_tier: SyncTier,
@@ -2720,6 +2749,7 @@ impl T1Journal {
             acknowledged: BTreeSet::new(),
             fault,
             sync_count: 0,
+            reanchor_batch: false,
             #[cfg(test)]
             next_sync_handle: None,
             platform_tier: platform_tier(),
@@ -2819,6 +2849,7 @@ impl T1Journal {
             acknowledged: BTreeSet::new(),
             fault: None,
             sync_count: 0,
+            reanchor_batch: false,
             #[cfg(test)]
             next_sync_handle: None,
             platform_tier: platform_tier(),
@@ -2999,6 +3030,7 @@ impl T1Journal {
             acknowledged: BTreeSet::new(),
             fault: None,
             sync_count: 0,
+            reanchor_batch: false,
             #[cfg(test)]
             next_sync_handle: None,
             platform_tier: platform_tier(),
@@ -3273,9 +3305,17 @@ impl T1Journal {
                 stage: CommitStage::Write,
                 source: e,
             })?;
-        // The one durability barrier of the completed transaction.
-        self.sync_commit(id)?;
-        self.fault_commit(JournalFaultPoint::AfterSync, id)?;
+        // (nov29audit PERSIST-07) The completed transaction's
+        // durability barrier: ONE per transaction on the live
+        // commit path; inside the re-anchor batch it is DEFERRED to
+        // the batch's single pre-flip barrier
+        // ([`Self::finish_batched_reanchor`]) — the successor is
+        // inert until the flip, and the flip never names an
+        // un-barriered file.
+        if !self.reanchor_batch {
+            self.sync_commit(id)?;
+            self.fault_commit(JournalFaultPoint::AfterSync, id)?;
+        }
         self.state.append_offset = end;
         self.state.tail_resolved = true;
         self.needs_reconciliation = false;
@@ -3349,7 +3389,13 @@ impl T1Journal {
                 stage: CommitStage::Write,
                 source: e,
             })?;
-        self.sync_commit(target)?;
+        // (nov29audit PERSIST-07) The cancellation record's barrier
+        // follows the same policy as the transaction's: one per
+        // record on the live path, deferred to the batch's single
+        // pre-flip barrier inside the re-anchor batch.
+        if !self.reanchor_batch {
+            self.sync_commit(target)?;
+        }
         self.state.append_offset = end;
         self.needs_reconciliation = false;
         self.state.canceled_ids.insert(target);
@@ -3678,6 +3724,42 @@ impl T1Journal {
             })
     }
 
+    /// (nov29audit PERSIST-07) THE BATCHED RE-ANCHOR MODE —
+    /// crate-private, for the rotation's successor construction
+    /// only: while active, [`Self::append_transaction`] and
+    /// [`Self::append_cancellation`] defer their per-record
+    /// durability barrier to the batch's ONE pre-flip barrier
+    /// ([`Self::finish_batched_reanchor`]). The mode changes the
+    /// fsync POLICY and nothing else — the framing, the record
+    /// order, the in-memory state transitions, and the capture-phase
+    /// fault windows are byte-for-byte the live path's, so the
+    /// successor file a valid rotation produces is identical to the
+    /// per-record-barrier path's (the differential witness pins
+    /// this). The successor is inert until the pointer flip, and
+    /// the flip never names an un-barriered file: a death inside
+    /// the batch leaves the pointer naming the legacy journal (a
+    /// superset) and a partial or complete-but-inert successor the
+    /// scan refuses or recovers correctly — never a silent
+    /// corruption.
+    pub(crate) fn begin_batched_reanchor(&mut self) {
+        self.reanchor_batch = true;
+    }
+
+    /// (nov29audit PERSIST-07) The re-anchor batch's ONE durability
+    /// barrier — the single fsync before the successor may be
+    /// verified and flipped onto. A no-op when no batch is active;
+    /// an I/O failure propagates typed (the rotation refuses with
+    /// nothing flipped — the caller stays on the legacy journal,
+    /// exactly like every other pre-flip failure).
+    pub(crate) fn finish_batched_reanchor(&mut self) -> Result<(), JournalError> {
+        if !self.reanchor_batch {
+            return Ok(());
+        }
+        self.reanchor_batch = false;
+        self.sync()
+            .map_err(|e| io_err("sync re-anchor batch", &self.path, e))
+    }
+
     #[cfg(test)]
     pub(crate) fn use_handle_for_next_sync(&mut self, handle: File) {
         self.next_sync_handle = Some(handle);
@@ -3692,6 +3774,13 @@ impl T1Journal {
         let file = &self.file;
         file.sync_all().map(|()| {
             self.sync_count += 1;
+            #[cfg(test)]
+            if let Ok(mut census) = SYNC_CENSUS.lock() {
+                match census.iter_mut().find(|(path, _)| *path == self.path) {
+                    Some(entry) => entry.1 += 1,
+                    None => census.push((self.path.clone(), 1)),
+                }
+            }
         })
     }
 
@@ -4044,6 +4133,132 @@ mod tests {
         // Byte-identical re-scan (repeated recovery is stable).
         let again = T1Journal::scan_file(&path).unwrap();
         assert_eq!(again, scan);
+    }
+
+    /// (nov29audit PERSIST-07) The batched re-anchor mode's seam
+    /// contract, directly on one instance: the whole batch —
+    /// transactions AND cancellations — carries ONE durability
+    /// barrier (the creation barrier plus the single pre-flip
+    /// batch barrier), while the live path above keeps its one
+    /// fsync per completed record. The bytes are the live path's:
+    /// the scan verifies every record exactly as the per-record
+    /// barrier path wrote them.
+    #[test]
+    fn the_batched_re_anchor_defers_the_whole_batch_to_one_barrier() {
+        let dir = TestDir::new("reanchor-one-barrier");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        journal.begin_batched_reanchor();
+        let mut receipts = Vec::new();
+        for index in 1..=3u64 {
+            let receipt = journal.append_transaction(&tx_input(index)).unwrap();
+            receipts.push(receipt);
+        }
+        let target = receipts[2].id;
+        journal
+            .append_cancellation(target, CancellationReason::ApplicationPolicy, b"reanchor")
+            .unwrap();
+        assert_eq!(
+            journal.sync_count(),
+            1,
+            "the creation barrier alone — no per-record barrier inside the batch"
+        );
+        journal.finish_batched_reanchor().unwrap();
+        assert_eq!(
+            journal.sync_count(),
+            1 + 1,
+            "the creation barrier plus THE ONE pre-flip batch barrier"
+        );
+        drop(journal);
+        let scan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(scan.tail, TailState::Clean);
+        assert_eq!(scan.committed.len(), 3);
+        assert_eq!(scan.cancellations.len(), 1);
+        assert_eq!(scan.cancellations[0].target, target);
+    }
+
+    /// (nov29audit PERSIST-07) The dropped batch — the in-process
+    /// twin of a death inside the batch: no barrier ran (the
+    /// per-path census shows the creation barrier alone), and the
+    /// next open resolves the file through the ordinary tail
+    /// discipline — every completed record stands, nothing is
+    /// fabricated, nothing replays partially.
+    #[test]
+    fn a_dropped_batched_re_anchor_runs_no_barrier_and_resolves_on_reopen() {
+        let dir = TestDir::new("reanchor-dropped");
+        let path = dir.journal();
+        {
+            let mut journal = T1Journal::open(&path).unwrap();
+            journal.begin_batched_reanchor();
+            journal.append_transaction(&tx_input(1)).unwrap();
+            journal.append_transaction(&tx_input(2)).unwrap();
+            // Dropped WITHOUT finish: the batch's barrier never
+            // runs — the death shape.
+        }
+        {
+            let census = SYNC_CENSUS.lock().unwrap();
+            let barriers = census
+                .iter()
+                .find(|(censused, _)| *censused == path)
+                .map(|&(_, count)| count)
+                .unwrap_or(0);
+            assert_eq!(
+                barriers, 1,
+                "the creation barrier alone — the batch's barrier never ran"
+            );
+        }
+        let journal = T1Journal::open(&path).unwrap();
+        assert_eq!(journal.transactions().len(), 2);
+        assert_eq!(
+            journal.sync_count(),
+            0,
+            "the reopen itself performs no barrier"
+        );
+        let scan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(scan.tail, TailState::Clean);
+        assert_eq!(scan.committed.len(), 2);
+    }
+
+    /// (nov29audit PERSIST-07) The batched mode preserves the
+    /// capture-phase abort windows verbatim: an injected failure
+    /// during the capture frames is the clean, retry-safe
+    /// `AbortedBeforeCommit` (nothing actionable written) — the
+    /// deferred barrier changes nothing about the crash windows
+    /// BEFORE the commit record.
+    #[test]
+    fn the_batched_mode_preserves_the_capture_phase_abort_windows() {
+        let dir = TestDir::new("reanchor-capture-abort");
+        let path = dir.journal();
+        // The prefix on a clean handle (the fault arm fires at
+        // EVERY capture phase — the journal_process discipline:
+        // drop, then the faulted open for the batched append).
+        let mut journal = T1Journal::open(&path).unwrap();
+        journal.append_transaction(&tx_input(1)).unwrap();
+        drop(journal);
+        let control = JournalFaultControl::new()
+            .arm(JournalFaultPoint::MidCaptureWrite, FaultAction::InjectError);
+        let mut journal = T1Journal::open_with(&path, Some(control)).unwrap();
+        journal.begin_batched_reanchor();
+        let error = journal.append_transaction(&tx_input(2)).unwrap_err();
+        assert!(matches!(error, JournalError::AbortedBeforeCommit { .. }));
+        // The rotation's shape on a capture-phase failure: drop —
+        // no finish, no barrier beyond the creation one.
+        drop(journal);
+        let scan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(scan.committed.len(), 1, "the first transaction stands");
+        assert!(
+            matches!(scan.tail, TailState::Inert { .. }),
+            "the aborted attempt is the inert tail the scan refuses: {:?}",
+            scan.tail
+        );
+        let mut journal = T1Journal::open(&path).unwrap();
+        journal.begin_batched_reanchor();
+        let receipt = journal.append_transaction(&tx_input(2)).unwrap();
+        journal.finish_batched_reanchor().unwrap();
+        assert_eq!(receipt.id, tx_input(2).transaction_id().unwrap());
+        let rescan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(rescan.committed.len(), 2, "the retry commits exactly once");
+        assert_eq!(rescan.tail, TailState::Clean);
     }
 
     #[test]
