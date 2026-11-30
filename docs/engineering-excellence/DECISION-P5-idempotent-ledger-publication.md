@@ -1,8 +1,18 @@
 # DECISION-P5 — The idempotent rotation-authored ledger publication
 
-**Status:** IMPLEMENTED (this lane) · **OWNER-RATIFICATION: REQUESTED, NEVER BLOCKING** — the
-implementation stands as built; ratification may restate or extend the boundaries below, never
-silently.
+**Status:** IMPLEMENTED (this lane) · **OWNER-RATIFIED 2026-11-30** — the idempotent-publication
+law accepted as implemented on the owner's rig-session review: the chain-derived tick (§2.1,
+no wall-clock input representable), the write-once reuse (§2.2), the interrupted-authorship
+and empty-delta rules (§2.3), the head-adjacency in-process reuse closing §4's window (the
+shadow review's Phase B.2 catch accepted, the record's own honesty about the first draft's
+wrong claim preserved), the position-tied idempotency key
+`f(key-domain, directory content, parent head)` over the collision-classification
+alternative (§3 — the ambiguity made unrepresentable, the fail-closed-by-construction
+precedent), and the different-logical-cut boundary reading (§4). The five parked owner
+boundaries (§4's carried list) RATIFIED AS PARKED — owner-dispatched future work with
+their `[ASSUMPTION]` labels intact; the bloom/segment/cadence calibration
+(IDEA-BOARD §1 row 13) remains the one open rig leg among them. Ratification may still
+restate or extend any boundary below, never silently.
 
 **Scope:** PERSIST-05 (the historical-evidence residency / eviction re-landing). This decision
 record is self-contained: every claim is restated here with its source anchor, so it survives
