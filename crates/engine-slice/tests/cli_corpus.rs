@@ -30,6 +30,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+mod common;
+
 fn run_binary(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args(args)
@@ -67,15 +69,7 @@ fn assert_refusal(output: &Output, needle: &str) {
 }
 
 fn fresh_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "e11-cli-corpus-{label}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    common::temp_root(&format!("e11-cli-corpus-{label}"))
 }
 
 // ------------------------------------------------------------------

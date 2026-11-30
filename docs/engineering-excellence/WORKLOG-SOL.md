@@ -1116,3 +1116,81 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
    scoreboard recount (63 of 64 through this PR; the prior chain's 38 was
    +2 — the recount names the drift). Full report:
    ~/postrust-logs/review-campaign/reports/na23-e4e3389.md.
+
+
+- **22:08Z** — **na24 RETURNED + SEAT-VERIFIED (PERSIST-16 — the P4 roster
+   COMPLETE at 64 of 64)**: lane `ee/na24-persist16` from main @ `843a0a9`,
+   one commit `491e22a` (33 files: tests/common/mod.rs + 32 test binaries,
+   +126/−317) → freshness merge `c7d05eb` (post-#118, clean — the
+   cli_corpus/headless_surface hunks distinct regions, both lanes' content
+   verified present). The migration: the 37 inline temp-path uniqueness
+   stamps onto the shared helpers — `temp_path` (the non-creating form the
+   F-07 `temp_db` class earns) with `temp_root` delegating to it (one
+   stamp, two forms, cannot drift); every caller keeps its OWN prefix
+   (composed at the call site); the 31 nanos-only and 3 pid+counter stamps
+   unified onto pid+nanos (equal-or-stronger uniqueness; scratch paths feed
+   no fingerprints — the byte-identity batteries green); the
+   `AtomicU64` counter statics deleted; npc_memory_lane's provably-dead
+   pre-clean dropped (pid+nanos can never re-enter a stale path);
+   `FORCED_SCRATCH_NAME`'s fixed-name collision site untouched. Seat
+   verification: diff read COMPLETE (mechanical, matches the census table
+   claim-for-claim); no honest red exists (PERSIST-12 precedent — the
+   differential IS the batteries); gates fmt 0 / clippy 0 / check 0 at
+   BOTH `491e22a` and the freshness tip; MEASURED WORKFLOW-VERBATIM at
+   `491e22a` (552/47/57 + 104/14/14 + 253/7/20 — count-neutral vs the
+   #117 base, exact) AND at the post-#118 freshness tip `c7d05eb`
+   (**556/47/57 + 104/14/14 + 254/7/20 — exactly the #118 pins,
+   count-neutral through the freshness, zero failures**). No pin
+   companion (workflow diff empty). **P4 scoreboard: 64 of 64 — the
+   nov29audit engagement's finding work is COMPLETE at its owner-gated
+   ceiling** (P2 12/12, P3 32/33 — DOCS-09 owner-confirm-first, P4 64/64).
+   Full report:
+   ~/postrust-logs/review-campaign/reports/na24-491e22a.md.
+
+- **22:55Z** — **THE #119 CI INCIDENT, ROOT-CAUSED + CORRECTED (the racing-seam
+   parallel isolation)**: PR #119's first run (46524009949) failed 19/20 —
+   `tests-shard (persist, ubuntu)`,
+   `migrate_tests::contradictory_archive_provenance_is_refused` panicked at
+   its SECOND migration with `AlreadySealed`. ROOT CAUSE (from the run log +
+   the source, reproduced deterministically): the PERSIST-11 racing-seal
+   witness arms the PROCESS-GLOBAL `RACING_SEAL_ARMED` injection seam around
+   its own same-thread cutover — but libtest runs the battery's tests on
+   parallel threads, so ANY concurrently-running cutover test's
+   `write_tombstone` published the marker early and read its own publication
+   as the `AlreadySealed` refusal (the same binary was green on the
+   post-#118 main run 8 minutes prior; NOT na24's diff — the persist shard
+   does not compile engine-slice). THE FIX: the seam is THREAD-LOCAL
+   (`Cell<bool>`; every witness arms and cuts over same-thread by
+   construction — the thread-local IS the isolation) + the new isolation
+   witness `the_racing_seal_seam_stays_on_the_arming_thread` (armed on one
+   thread, a cutover on a spawned thread must proceed normally). TEETH, the
+   honest sequence: the transitional global-form witness RED locally at the
+   EXACT incident shape (the early-publication `AlreadySealed`), the fix
+   GREEN ×3 (the isolation witness, the original racing-seal witness, the
+   incident's victim). Companion: persist 913→914 / Darwin 910→911 /
+   Windows 860→861, local-only excluded 153→154 / 152→153, aggregate
+   2018→2019 — MEASURED 914/0/14 + plain 821 / nodefault 667 / excluded
+   154 at the corrective tree (the workflow's own awk, exit 0, zero
+   failures across the full 793-test parallel run). This is the s6race
+   class CLOSED AT THE SOURCE, not rerun-and-watched.
+
+- **23:30Z** — **THE #119 CI INCIDENT 2, ROOT-CAUSED + THE GATE HARDENED (the
+   result-line count's merge fragility)**: the corrective re-run (46533783158)
+   failed 19/20 on a DIFFERENT shape — heavy-shard(g1, ubuntu) `HEAVY SHARD G1
+   RESULT-LINE MISMATCH: 56 != 57` with the passed/ignored gates GREEN (556/47
+   both held). ROOT CAUSE (the run log's line 689, byte evidence): the g1
+   log's 57 result summaries include CHILD-PROCESS lines
+   (pp_b3_rotation's seven crash-window children + window_presentation's
+   twin) — on that run two of them MERGED onto one physical line
+   (`...finished in 0.47stest result: ok.` — a pipe-timing newline loss),
+   so the LINE-counting `grep -c` read 56 while the awk's field-scan
+   still summed every entry. THE FIX: every result-line gate (the three
+   heavy groups, the three bc9 shards, renderer-release, and the
+   local-only battery's nodefault leg — 8 sites) now counts
+   OCCURRENCES (`grep -o 'test result:' | wc -l`) — merge-robust exactly
+   like the awk it feeds; the E4 macos accounting already used the awk
+   form. The selftest's `parse_counts` mirrors it and a NEW Case 5 pins
+   the incident's exact shape (a merged double-result line parses to
+   8/0/2; the old `grep -c` read 1 — reproduced RED before the fix,
+   GREEN after). No pin moves (occurrences == lines in the normal
+   case); selftest all cases green; docs gate green.

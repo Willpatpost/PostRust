@@ -1298,10 +1298,10 @@ fn cutover_maps_a_racing_seal_to_already_sealed() {
     let target_db = dir.0.join("store.db");
     let expected = copied_unsealed(&dir, "p11-race-campaign");
     let mut target = SqliteMedium::open_migration_target(&target_db).unwrap();
-    migrate::RACING_SEAL_ARMED.store(true, std::sync::atomic::Ordering::SeqCst);
+    migrate::RACING_SEAL_ARMED.with(|armed| armed.set(true));
     let refusal =
         migrate::cutover_seal_activate(&legacy_root, &expected.head, &mut target).unwrap_err();
-    migrate::RACING_SEAL_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+    migrate::RACING_SEAL_ARMED.with(|armed| armed.set(false));
     assert!(
         matches!(refusal, MigrationError::AlreadySealed { .. }),
         "the racing seal is the typed AlreadySealed refusal, never an Io \
@@ -1315,6 +1315,32 @@ fn cutover_maps_a_racing_seal_to_already_sealed() {
         SqliteMedium::open(&target_db),
         Err(MediumError::MigrationPending { .. })
     ));
+}
+
+/// (the #119 CI incident, 2026-11-30, run 46524009949) The seam's
+/// PARALLEL ISOLATION: `RACING_SEAL_ARMED` armed on ONE thread must
+/// not fire inside ANOTHER thread's cutover. libtest runs this
+/// battery's tests concurrently; the process-global form of the
+/// seam sabotaged
+/// `contradictory_archive_provenance_is_refused`'s second migration
+/// on that run (its `write_tombstone` published early and read its
+/// own publication as the `AlreadySealed` refusal). The arming
+/// thread's own cutover is the racing-seal witness above; a cutover
+/// on any OTHER thread must proceed normally.
+#[test]
+fn the_racing_seal_seam_stays_on_the_arming_thread() {
+    let dir = TestDir::new("p11-seam-isolation");
+    let legacy_root = dir.0.join("store");
+    let target_db = dir.0.join("store.db");
+    let expected = copied_unsealed(&dir, "p11-seam-iso-campaign");
+    migrate::RACING_SEAL_ARMED.with(|armed| armed.set(true));
+    let joined = std::thread::spawn(move || {
+        let mut target = SqliteMedium::open_migration_target(&target_db).unwrap();
+        migrate::cutover_seal_activate(&legacy_root, &expected.head, &mut target)
+    });
+    let outcome = joined.join().unwrap();
+    migrate::RACING_SEAL_ARMED.with(|armed| armed.set(false));
+    outcome.unwrap();
 }
 
 /// (nov29audit PERSIST-17) The walk-core lock census: a cold walk's

@@ -357,6 +357,29 @@ fn durability_err(op: &'static str, path: &Path, source: std::io::Error) -> Migr
     }
 }
 
+// (nov29audit PERSIST-11, test-build-only) The racing-seal injection
+// seam: armed, it publishes the final `MIGRATED` marker immediately
+// before the no-overwrite hard link — simulating a concurrent
+// sealing binary that does NOT honor the source's `HEAD.lock` (every
+// honoring binary serializes behind the cutover's held lock; the
+// race the audit names is exactly the lock-ignoring shape). The
+// seal's refusal in that window must be the typed
+// [`MigrationError::AlreadySealed`], never a generic Io error
+// masquerading as a medium failure.
+// (the #119 CI incident, 2026-11-30, run 46524009949) The seam is
+// THREAD-LOCAL: it fires only on the arming thread's own cutover
+// call. The original process-global form sabotaged ANY
+// concurrently-running cutover test while a witness held the seam
+// armed (libtest's parallel threads;
+// `contradictory_archive_provenance_is_refused` read its own early
+// publication as `AlreadySealed`); every witness arms and cuts over
+// same-thread by construction, so the thread-local IS the isolation.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RACING_SEAL_ARMED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// Writes the seal (PERSIST-07's atomic publication): the
 /// `MIGRATED` tombstone's bytes are written and SYNCED to a
 /// temporary first, then published by a no-overwrite hard link
@@ -375,20 +398,6 @@ fn durability_err(op: &'static str, path: &Path, source: std::io::Error) -> Migr
 /// the typed [`MigrationError::Durability`] refusal — the caller
 /// classifies it BEFORE activating the database, leaving the state
 /// recoverable by an ordinary re-run.
-/// (nov29audit PERSIST-11, test-build-only) The racing-seal
-/// injection seam: armed, it publishes the final `MIGRATED` marker
-/// in the exact window the audited pre-check leaves open — after the
-/// `exists` probe, before the no-overwrite hard link — simulating a
-/// concurrent sealing binary that does NOT honor the source's
-/// `HEAD.lock` (every honoring binary serializes behind the
-/// cutover's held lock; the race the audit names is exactly the
-/// lock-ignoring shape). The seal's refusal in that window must be
-/// the typed [`MigrationError::AlreadySealed`], never a generic Io
-/// error masquerading as a medium failure.
-#[cfg(test)]
-pub(crate) static RACING_SEAL_ARMED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
     let final_path = root.join(MIGRATED_MARKER);
     let tmp_path = root.join(MIGRATED_TMP_MARKER);
@@ -430,7 +439,7 @@ fn write_tombstone(root: &Path, head: &Hash) -> Result<(), MigrationError> {
     // lock-ignoring concurrent sealer would (whole tombstone bytes —
     // a real seal, never a partial write).
     #[cfg(test)]
-    if RACING_SEAL_ARMED.load(std::sync::atomic::Ordering::SeqCst) {
+    if RACING_SEAL_ARMED.with(|armed| armed.get()) {
         let _ = fs::write(&final_path, tombstone_bytes(head));
     }
     fs::hard_link(&tmp_path, &final_path).map_err(|e| match e.kind() {

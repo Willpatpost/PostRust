@@ -63,6 +63,8 @@ use engine_slice::soak_scenario::{
 };
 use engine_slice::store::{SessionStore, StoreLocation};
 
+mod common;
+
 /// The frame/catch-up patterns the same scenario must survive
 /// identically (§7B — frame-cadence independence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,14 +89,7 @@ struct TestDir {
 
 impl TestDir {
     fn new(tag: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "s7-s6c3-{tag}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = common::temp_root(&format!("s7-s6c3-{tag}"));
         TestDir { root }
     }
 }
@@ -642,14 +637,7 @@ fn an_unable_to_drain_debt_is_reported_not_discarded() {
 /// closes clean, and no input replay is needed.
 #[test]
 fn fresh_process_recovery_after_the_scenario_close() {
-    let root = std::env::temp_dir().join(format!(
-        "s7-s6c3-recovery-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::temp_root("s7-s6c3-recovery");
     let run = |extra: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_engine-slice"))
             .args(["--demo-persist", root.to_str().unwrap(), "--headless"])
@@ -717,14 +705,7 @@ fn fresh_process_recovery_after_the_scenario_close() {
 /// kill windows).
 #[test]
 fn an_interrupted_run_recovers_from_the_durable_state() {
-    let root = std::env::temp_dir().join(format!(
-        "s7-s6c3-interrupted-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::temp_root("s7-s6c3-interrupted");
     let mut child = Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args([
             "--demo-persist",
@@ -849,14 +830,7 @@ fn an_interrupted_run_recovers_from_the_durable_state() {
 /// short evidence).
 #[test]
 fn deterministic_early_window_hard_exit_recovers_through_the_covering() {
-    let root = std::env::temp_dir().join(format!(
-        "s7-s6c4-early-window-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::temp_root("s7-s6c4-early-window");
     let child = Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args([
             "--demo-persist",
@@ -998,14 +972,7 @@ fn deterministic_early_window_hard_exit_recovers_through_the_covering() {
 /// unchanged by the corrective.
 #[test]
 fn deterministic_late_window_hard_exit_control_recovers() {
-    let root = std::env::temp_dir().join(format!(
-        "s7-s6c4-late-window-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::temp_root("s7-s6c4-late-window");
     let child = Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args([
             "--demo-persist",
@@ -1179,15 +1146,7 @@ fn craft_negative_campaign(
 }
 
 fn negative_root(label: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "s7-s6c4-negative-{label}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
-    root
+    common::temp_root(&format!("s7-s6c4-negative-{label}"))
 }
 
 /// Negative: an episode-skipping plan (episode 2 against the
