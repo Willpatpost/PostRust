@@ -1059,8 +1059,13 @@ jobs:
           # Windows/non-Linux 148 = the same +3 platform-uniform —
           # inference, confirmed by this candidate's own
           # push-triggered CI run.
-          expected_excluded=151
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=150; fi
+          # (nov29audit P4 wave, 2026-11-30, the na18 lane) +2
+          # excluded (the two sqlite-gated na18 witnesses ride the
+          # plain build only): MEASURED plain 820 / local-only 667 /
+          # 12 result lines / excluded 153 Linux (the step's own
+          # awk; non-Linux 152 the same +2); zero FAILED lines.
+          expected_excluded=153
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=152; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -2308,13 +2313,28 @@ jobs:
           # w/ the fix-reverted teeth; the local-only gated
           # literals excluded 151 / 12 result lines HOLD); all three
           # platform pins move in step.
-          expected=906
+          # (nov29audit P4 wave, 2026-11-30, the na18 lane) +7
+          # platform-uniform passed: the PERSIST-10 capture census
+          # witness + the PERSIST-11 racing-seal typed-refusal
+          # witness + the PERSIST-12 preimage Result witness +
+          # totality pin + the PERSIST-14 reanchor census witness +
+          # the PERSIST-15 tier-4 scale pin + the PERSIST-17
+          # lock-free walk witness — MEASURED 913/0/14 at the lane
+          # tip af38de4 AND at the post-#114 freshness merge (this
+          # step's awk, exit 0, zero failures, seat-verified w/
+          # teeth x2: the PERSIST-11 AlreadyExists mapping
+          # neutralized -> the racing-seal witness RED at the Io
+          # masquerade; the PERSIST-17 LocalFileMedium override
+          # re-locked -> the walk witness RED at 4 locking reads;
+          # restored clean); all three platform pins move in step;
+          # the shard sum control moves 2008 -> 2015 in step.
+          expected=913
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=903 ;;
-            *) expected=853 ;;
+            Darwin) expected=910 ;;
+            *) expected=860 ;;
           esac
           expected_ignored=0
           expected_results=14
