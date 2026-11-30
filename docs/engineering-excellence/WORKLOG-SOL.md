@@ -654,3 +654,42 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   refused shape (`impact = None`, the existing `blocked` accounting, an honest
   line — never a clamp). **Pin companion (this commit)**: g1 541→544, g3 250→251,
   the heavy sum 895→899 in step (selftest all green at the changed tree).
+
+- **11:20–12:10Z (orchestrator-review-17) — the P3 wave's third landing (this PR):
+  na7, the maintenance-walk I/O cost residuals (PERSIST-03 + PERSIST-04 + PERSIST-05,
+  audit order 6) + the #102 stray-log cleanup.** Lane `ee/na7-reclaim-composite-cost`
+  @ `1229258` (RED witnesses `eb55bb7` → fix), the seat's PERSIST-03 amendment
+  `78c10c1`, freshness-merged through post-#102 main (`c565ef8`). Seat verification
+  against the tree: **diff read complete** (5 files +786/−104, exactly the owned set;
+  `consequence.rs` untouched); **teeth x2 + the amendment's own** (the `RecordObjects`
+  cache bypassed → the read-count witness RED at the 38-vs-18 shape; the `to_vec` copy
+  restored → the allocation-census witness RED; the binary-search comparator sabotaged
+  → the PERSIST-03 differential RED; all restored, tree byte-identical); **gates
+  seat-rerun** fmt 0 / clippy plain + featured `-D warnings` 0 / workspace check 0.
+  **Measurements seat-run with the workflow's own awk — exact, composed at the merged
+  tip**: persist shard **895/0/14** (891+4). **The landed fixes**: PERSIST-04 the
+  lazy per-record `RecordObjects` buffer (each object read ONCE at the exact position
+  of the uncached walk's first read — the error surfaces unmoved; 2N+1 → N reads per
+  record; the counting-medium witness 38→18 object reads); PERSIST-05 the copy-free
+  `verify_chunk_content_identity` (framing probe + hash over the BORROWED slice — the
+  8-MiB-class `to_vec` gone; the allocation census 12,194,137 bytes → 0 linear /
+  2,640 indexed) + the borrowed `ChunkEntryIndex` (one O(entries) build per manifest,
+  O(1) per-chunk lookups at the closure-scale sites; the linear-vs-indexed differential
+  green across every refusal class); PERSIST-03 the seat amendment — the lane honestly
+  STOPPED at the brief's no-honest-seam clause (a pure function has no countable cost
+  observable; every seam invention restructured production for the test), and the seat
+  landed it under the law's own bar: `binary_search_by` on the decode-enforced
+  ascending-unique index (the `discovery.rs` precedent), the identity differential
+  (test-side verbatim linear reference, the na8 W1 pattern — which caught its own
+  first corpus bug: the index must be hash-sorted, the decode invariant) + the recorded
+  wall-clock (135.076 ms → 1.753 ms at 4096×4096, 77×, the lane's scratch A/B).
+  **WITNESS-FORM WAIVER recorded for the owner's morning review** (the register
+  carries it): the red COST witness was impossible for this pure function; the bar
+  substituted is AGENTS.md priority 5's own (bit-compare differential + measurement).
+  Wall-clock (recorded, never gated): the survivor walk 120-record corpus 46.1 ms →
+  28.0 ms; the 4096-chunk indexed admission 257.1 ms → 124.4 ms. **The #102 stray-log
+  cleanup (this PR)**: the seat's own `git add -A` in the na8 companion caught the
+  workflow's relative tee outputs (`tests-heavy-g1/g3.log`, 939+393 lines) — removed
+  from the tree + `.gitignore` now covers every workflow tee target (the lesson is in
+  the campaign log). **Pin companion (this commit)**: persist 891→895 Linux / 888→892
+  Darwin / 838→842 Windows, selftest aggregate 1969→1973 (all cases green).

@@ -162,6 +162,42 @@ impl CompositeManifest {
     pub fn closure_identities(&self) -> Vec<Hash> {
         self.entries.iter().map(|entry| entry.identity).collect()
     }
+
+    /// (PERSIST-05, nov29audit order 6) The chunk-identity index: a
+    /// borrowed hash-table view of `entries` — ONE build per manifest
+    /// replaces the per-chunk linear entry scan (the audit's
+    /// 4096×4096 comparison class per closure verification).
+    /// Duplicate identities are impossible (decode rejects them —
+    /// the closure is a set), so every lookup carries EXACTLY the
+    /// linear `find`'s found/not-found semantics.
+    pub fn entry_index(&self) -> ChunkEntryIndex<'_> {
+        ChunkEntryIndex {
+            entries: self
+                .entries
+                .iter()
+                .map(|entry| (entry.identity, entry))
+                .collect(),
+        }
+    }
+}
+
+/// (PERSIST-05, nov29audit order 6) The manifest's borrowed
+/// chunk-entry index — the O(1) dependency lookup for the
+/// closure-scale verification loops (every chunk of one manifest
+/// verified against it). The entries are borrowed from the manifest
+/// the index views: it lives exactly as long, and building it is
+/// O(entries) ONCE per manifest.
+pub struct ChunkEntryIndex<'a> {
+    entries: std::collections::HashMap<Hash, &'a ManifestEntry>,
+}
+
+impl<'a> ChunkEntryIndex<'a> {
+    /// The entry declared for `identity`, or `None` — the linear
+    /// `find`'s exact found/not-found semantics (the closure is a
+    /// set: no duplicate identities, no match ambiguity).
+    pub fn get(&self, identity: &Hash) -> Option<&'a ManifestEntry> {
+        self.entries.get(identity).copied()
+    }
 }
 
 fn wire_count_to_index(value: u64, kind: &'static str) -> Result<usize, SaveError> {
@@ -609,9 +645,12 @@ pub fn validate_composite_closure(
     // (4) Every new chunk: the envelope decodes as the chunk domain +
     // tag + payload; the tag and payload length match the manifest
     // entry; the object's content identity IS the manifest identity.
+    // (PERSIST-05, nov29audit order 6) the entry index: ONE build,
+    // O(1) per-chunk lookups — the linear scan the audit found.
+    let entry_index = manifest.entry_index();
     for chunk in &closure.new_chunks {
         let identity = chunk.hash();
-        let Some(entry) = manifest.entries.iter().find(|e| e.identity == identity) else {
+        let Some(entry) = entry_index.get(&identity) else {
             return Err(ClosureError::NewChunk { identity });
         };
         let bytes = chunk.bytes();

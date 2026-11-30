@@ -188,7 +188,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=1969
+aggregate_passed=1973
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -262,19 +262,19 @@ for lit in 'expected=638' 'expected_ignored=1' 'expected_results=18'; do
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 638/1/18 present (the measured core+animation battery)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
-# The persist shard's macOS leg: a three-way case (Linux 891 kept /
-# Darwin 888 / Windows 838 kept) — engine-persist's platform delta
+# The persist shard's macOS leg: a three-way case (Linux 895 kept /
+# Darwin 892 / Windows 842 kept) — engine-persist's platform delta
 # now has THREE values, and losing the Windows pin or the macOS pin
 # here fails. (nov29audit na1, 2026-11-30: all three moved +1 — the
 # PERSIST-01 envelope witness is platform-uniform.)
 blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
-if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=888'; then
-  note "persist Darwin pin 888 present (891 minus the linux-gated trio)"
+if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=892'; then
+  note "persist Darwin pin 892 present (895 minus the linux-gated trio)"
 else
   failed "persist Darwin pin 887 missing"
 fi
-if printf '%s\n' "$blk" | grep -qF '*) expected=838'; then
-  note "persist Windows pin 838 retained in the case statement"
+if printf '%s\n' "$blk" | grep -qF '*) expected=842'; then
+  note "persist Windows pin 842 retained in the case statement"
 else
   failed "persist Windows pin 837 lost from the case statement"
 fi
