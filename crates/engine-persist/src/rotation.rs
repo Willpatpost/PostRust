@@ -1115,4 +1115,267 @@ mod tests {
             );
         }
     }
+
+    // ------------------------------------------- the nov29audit witnesses
+
+    use crate::hash::Hash;
+    use crate::medium::{
+        AdmittedAppend, AppendOutcome, CanonicalMedium, MediumError, Reconciliation, SyncTier,
+    };
+    use crate::reclaim::{
+        JournalRootBinding, create_campaign_bound_journal, journal_root_id,
+        publish_journal_root_binding,
+    };
+    use crate::record::{AuthorityMode, RevisionRecord};
+
+    /// (nov29audit PERSIST-06) The probe descent-count witness's
+    /// counting medium — a test-only wrapper over the REAL local
+    /// provider that counts `head()` calls (every chain descent —
+    /// the founding walk, an installed-binding find, an anchor
+    /// selection — begins at the medium's head; the count is the
+    /// descent multiplicity, the finding's cost unit). The
+    /// K-vs-R/na7 counting-medium precedent: no production seam
+    /// exists or is added — the counter lives and dies with this
+    /// battery.
+    struct ProbeCountingMedium {
+        inner: crate::local::LocalFileMedium,
+        head_calls: u64,
+    }
+
+    impl ProbeCountingMedium {
+        fn over(inner: crate::local::LocalFileMedium) -> Self {
+            ProbeCountingMedium {
+                inner,
+                head_calls: 0,
+            }
+        }
+    }
+
+    impl CanonicalMedium for ProbeCountingMedium {
+        fn head(&mut self) -> Result<Option<Hash>, MediumError> {
+            self.head_calls += 1;
+            self.inner.head()
+        }
+
+        fn append_admitted(
+            &mut self,
+            admitted: crate::medium::AdmittedAppend,
+            expected_parent: Option<Hash>,
+        ) -> Result<AppendOutcome, MediumError> {
+            self.inner.append_admitted(admitted, expected_parent)
+        }
+
+        fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+            self.inner.read_record(id)
+        }
+
+        fn read_object(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+            self.inner.read_object(hash)
+        }
+
+        fn validate(&mut self) -> Result<crate::medium::ChainSummary, MediumError> {
+            self.inner.validate()
+        }
+
+        fn reconcile_unknown(&mut self, candidate: &Hash) -> Result<Reconciliation, MediumError> {
+            self.inner.reconcile_unknown(candidate)
+        }
+
+        fn durability_tier(&self) -> SyncTier {
+            self.inner.durability_tier()
+        }
+
+        fn reclaim(
+            &mut self,
+            directive: &crate::reclaim::ReclaimDirective,
+        ) -> Result<crate::reclaim::ReclaimOutcome, MediumError> {
+            self.inner.reclaim(directive)
+        }
+
+        fn reclaim_pending(
+            &mut self,
+            directive: &crate::reclaim::ReclaimDirective,
+        ) -> Result<bool, MediumError> {
+            self.inner.reclaim_pending(directive)
+        }
+
+        fn begin_reclamation(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation(audit, mk, tick)
+        }
+
+        fn verify_begin_authority(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+        ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority(audit, mk)
+        }
+
+        fn begin_reclamation_v2(
+            &mut self,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation_v2(mk, tick)
+        }
+
+        fn verify_begin_authority_v2(
+            &mut self,
+            mk: &Hash,
+        ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority_v2(mk)
+        }
+
+        fn observe_range_terminal_under_coordination(
+            &mut self,
+            expected: &crate::range_completion::RangeCompletionContext,
+            limits: &crate::range_installation::RangeInstallationLimits,
+        ) -> Result<crate::range_installation::CoordinatedObservation, MediumError> {
+            self.inner
+                .observe_range_terminal_under_coordination(expected, limits)
+        }
+    }
+
+    #[test]
+    fn the_rotation_probes_the_installed_binding_with_one_chain_descent() {
+        // (nov29audit PERSIST-06) THE PROBE DESCENT-COUNT WITNESS:
+        // the session-bound rotation's journal-root binding probe
+        // walks the chain ONCE — the founding descent plus THE ONE
+        // installed-binding find — never a re-derived second
+        // binding descent. The counting medium observes every
+        // descent the entry starts; the endpoint is the
+        // authenticated-anchor refusal (this chain carries no
+        // session snapshot — the anchor's spine/director container
+        // codec lives in engine-slice, and hand-authoring one here
+        // would be a SECOND container interpretation, which the
+        // wire-format law forbids), which is reached ONLY AFTER the
+        // probe and the bound agreements: the typed NoAnchor
+        // refusal is itself the proof the probe's ANSWER
+        // (founding/root_id) matched the installed binding and the
+        // normalized location — a diverged answer refuses earlier
+        // with a different error. The counted inventory at the
+        // fixed tree: the founding probe (1) + the single binding
+        // find (1) + the anchor selection's own descent (1) = 3.
+        // The base tree's re-derived second binding walk — obtained
+        // through an `.expect` over a read a concurrent writer
+        // could change — made it 4.
+        let dir = TestDir::new("p6-probe-descent");
+        let store = dir.0.join("store");
+        fs::create_dir_all(&store).unwrap();
+        let root = dir.journal();
+        // The campaign's founding record — the production shape (a
+        // parentless record carrying no content objects).
+        let mut medium = crate::local::LocalFileMedium::open(&store).unwrap();
+        let founding_record =
+            RevisionRecord::founding(AuthorityMode::Standalone, "na9-probe-witness", 1);
+        let founding = match medium
+            .append_admitted(AdmittedAppend::generic(&founding_record, &[]), None)
+            .unwrap()
+        {
+            AppendOutcome::Accepted { id, .. } => id,
+            other => panic!("the founding append accepts: {other:?}"),
+        };
+        // The trusted bootstrap: the bound journal first, then the
+        // installed canonical binding naming it.
+        drop(create_campaign_bound_journal(&mut medium, &root, &founding).unwrap());
+        let location = JournalRootBinding::normalize_location(&root);
+        let root_id = journal_root_id(&founding, &location);
+        publish_journal_root_binding(&mut medium, &founding, &root_id, &location, 1).unwrap();
+        drop(medium);
+        // The pipeline over the counting wrapper: the probe's cost
+        // observable. The wrapper opens a SECOND provider instance
+        // over the same store (the journal handle's sidecar lock is
+        // file-scoped, not store-scoped).
+        let counting =
+            ProbeCountingMedium::over(crate::local::LocalFileMedium::open(&store).unwrap());
+        let journal = crate::journal::T1Journal::open_bound(&root, &founding, &root_id).unwrap();
+        let mut pipeline = crate::pipeline::CommitPipeline::open(counting, journal).unwrap();
+        // The pipeline's own session-open walk is EXCLUDED (the
+        // counter snapshot starts after construction): the witness
+        // counts only the rotation entry's descents.
+        let before = pipeline.medium_mut().head_calls;
+        let error = rotate_session_journal(&mut pipeline, &root).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                SessionRotationError::Anchor(crate::session_anchor::AnchorError::NoAnchor)
+            ),
+            "the probe answered correctly and the bound agreements passed — the refusal is the missing session anchor, not a probe divergence: {error:?}"
+        );
+        let descents = pipeline.medium_mut().head_calls - before;
+        assert_eq!(
+            descents, 3,
+            "the rotation starts exactly three chain descents — the founding probe (1), THE ONE \
+             installed-binding find (1), the anchor selection (1); a fourth is the re-derived \
+             double walk"
+        );
+    }
+
+    #[test]
+    fn the_re_anchor_batch_performs_one_pre_flip_durability_barrier() {
+        // (nov29audit PERSIST-07) THE FSYNC-COUNT WITNESS: the
+        // re-anchor batch's durability contract — the successor
+        // journal's ENTIRE barrier history across a rotation is its
+        // creation barrier plus THE ONE pre-flip batch barrier
+        // (correctness needs one fsync before the pointer may name
+        // the successor; the write-verify-flip ordering provides
+        // everything else; a death mid-batch leaves a truncated or
+        // partial tail the scan refuses, never a silent corruption).
+        // The observable is the journal's own test-only per-path
+        // barrier census (`SYNC_CENSUS`) — the successor instance
+        // is internal to the rotation, so its per-instance
+        // `sync_count` dies with it. The base tree's policy — one
+        // fsync per re-appended record through `append_transaction`
+        // and `append_cancellation` — counted 1 + K + C barriers
+        // (thousands at the 4096-transaction rotation cadence).
+        let dir = TestDir::new("p7-batch-barrier");
+        let legacy = dir.journal();
+        let mut journal = T1Journal::open(&legacy).unwrap();
+        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        let second = journal.append_transaction(&tx_input(2)).unwrap();
+        let third = journal.append_transaction(&tx_input(3)).unwrap();
+        let fourth = journal.append_transaction(&tx_input(4)).unwrap();
+        journal
+            .append_cancellation(third.id, CancellationReason::ApplicationPolicy, b"witness")
+            .unwrap();
+        // The driver's classification: two survivors (one carrying
+        // the retained cancellation — its target survives), two
+        // retired.
+        let survivors: Vec<CommittedTransaction> = journal
+            .transactions()
+            .iter()
+            .filter(|transaction| transaction.id == first.id || transaction.id == third.id)
+            .cloned()
+            .collect();
+        let retained_cancellations: Vec<RecordedCancellation> =
+            journal.cancellations().iter().cloned().collect();
+        let retired = vec![second.id, fourth.id];
+        drop(journal);
+
+        let rotation =
+            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+                .unwrap();
+
+        let census = crate::journal::SYNC_CENSUS.lock().unwrap();
+        let barriers = census
+            .iter()
+            .find(|(path, _)| *path == rotation.new_path)
+            .map(|&(_, count)| count)
+            .unwrap_or(0);
+        assert_eq!(
+            barriers,
+            2,
+            "the successor's barrier history is the creation barrier plus THE ONE pre-flip \
+             re-anchor batch barrier — not one per retained record (the base tree performed {} \
+             for {} retained transactions + {} retained cancellations)",
+            1 + survivors.len() as u64 + retained_cancellations.len() as u64,
+            survivors.len(),
+            retained_cancellations.len()
+        );
+    }
 }

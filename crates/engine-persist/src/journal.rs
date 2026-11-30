@@ -937,6 +937,24 @@ impl JournalFaultControl {
     }
 }
 
+/// (nov29audit PERSIST-07 witness) TEST-ONLY: the per-path
+/// durability-barrier census — every successful `sync_all` a
+/// journal instance issues, keyed by the journal's own path (a
+/// fresh nanos-unique rotation generation starts at an implicitly
+/// zero entry; the path key isolates concurrently running tests in
+/// the shared test process). This bridges the observability gap the
+/// rotation's internal successor journal creates: its per-instance
+/// [`T1Journal::sync_count`] dies with the instance, while the
+/// rotation's cost contract (one pre-flip barrier per re-anchor
+/// batch, not one per retained record) is a property of the FILE's
+/// barrier history. The counter lives and dies with the test build
+/// — production builds carry nothing. (A `Vec` of pairs, not a
+/// map: `Vec::new` is a const initializer; the census is
+/// test-build-only and small.)
+#[cfg(test)]
+pub(crate) static SYNC_CENSUS: std::sync::Mutex<Vec<(PathBuf, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
 // ------------------------------------------------------------ wire forms
 
 fn durability_discriminant(class: DurabilityClass) -> u8 {
@@ -3692,6 +3710,13 @@ impl T1Journal {
         let file = &self.file;
         file.sync_all().map(|()| {
             self.sync_count += 1;
+            #[cfg(test)]
+            if let Ok(mut census) = SYNC_CENSUS.lock() {
+                match census.iter_mut().find(|(path, _)| *path == self.path) {
+                    Some(entry) => entry.1 += 1,
+                    None => census.push((self.path.clone(), 1)),
+                }
+            }
         })
     }
 
