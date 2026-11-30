@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "units": "metres",
+  "up": "+Y",
+  "open_side": "+Z",
+  "static_boxes": [
+    {
+      "name": "Floor",
+      "min": [-4.2, -0.2, -4.2],
+      "max": [4.2, 0.0, 4.0],
+      "albedo": "concrete.png"
+    },
+    {
+      "name": "Left wall",
+      "min": [-4.2, 0.0, -4.0],
+      "max": [-4.0, 3.0, 4.0],
+      "albedo": "concrete.png"
+    },
+    {
+      "name": "Right wall",
+      "min": [4.0, 0.0, -4.0],
+      "max": [4.2, 3.0, 4.0],
+      "albedo": "concrete.png"
+    },
+    {
+      "name": "Back wall",
+      "min": [-4.2, 0.0, -4.2],
+      "max": [4.2, 3.0, -4.0],
+      "albedo": "concrete.png"
+    }
+  ],
+  "crate": {
+    "object_id": 1,
+    "name": "Crate",
+    "translation": [0.0, 0.0, 0.0],
+    "local_min": [-0.5, 0.0, -0.5],
+    "local_max": [0.5, 1.0, 0.5],
+    "albedo": "crate-wood.png"
+  },
+  "editor_camera": {
+    "eye": [5.0, 4.0, 7.0],
+    "target": [0.0, 0.5, 0.0],
+    "vertical_fov_degrees": 50.0
+  },
+  "player_spawn": {
+    "feet": [0.0, 0.0, 2.5],
+    "yaw_degrees": 0.0,
+    "pitch_degrees": 0.0
+  },
+  "interaction": {
+    "verb": "Inspect",
+    "object_id": 1,
+    "local_point": [0.0, 0.5, 0.0],
+    "radius": 0.5
+  }
+}
