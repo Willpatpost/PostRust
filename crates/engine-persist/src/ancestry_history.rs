@@ -585,6 +585,35 @@ pub fn member_preimage_object(entry: &crate::ancestry_witness::WitnessEntry) -> 
     StoredObject::new(entry.preimage.clone()).expect("the authenticated preimage is storable")
 }
 
+/// (nov29audit PERSIST-12) The pub fixture helper's refusal
+/// propagation: a member preimage whose bytes are not a storable
+/// object (no well-formed leading domain tag — arbitrary caller
+/// bytes at a pub boundary) must surface as the fallible
+/// constructor's typed refusal, never a panic. RED at the audited
+/// tree: `member_preimage_object` `.expect`ed
+/// [`StoredObject::new`].
+#[cfg(test)]
+mod member_preimage_refusal_tests {
+    use super::member_preimage_object;
+
+    #[test]
+    fn a_fallible_preimage_constructor_failure_surfaces_not_panics() {
+        let entry = crate::ancestry_witness::WitnessEntry {
+            member: crate::hash::hash_object(b"p12-malformed-preimage"),
+            // No well-formed leading domain tag: the decoder's
+            // bounded string read refuses these bytes, exactly the
+            // constructor's typed failure class.
+            preimage: vec![0xff, 0xff, 0xff, 0xff],
+        };
+        let outcome = std::panic::catch_unwind(|| member_preimage_object(&entry));
+        assert!(
+            outcome.is_ok(),
+            "the pub fixture helper must propagate the fallible \
+             constructor's refusal, never panic on it"
+        );
+    }
+}
+
 // -------------------------------------------------------------
 // (V2X-CP3-A2) THE HISTORICAL-ANCESTRY WALKER REGRESSIONS.
 // -------------------------------------------------------------
