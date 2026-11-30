@@ -26,6 +26,11 @@
 // `unsafe impl GlobalAlloc` that a counting allocator IS — the
 // scoped allow keeps the deny everywhere else in the test crates.
 #![allow(unsafe_code)]
+// Each test binary compiles this module independently and uses a
+// different subset of it (the render binaries only the allocator, the
+// composite/F-07 batteries only the path helpers) — the
+// engine-core/tests/common precedent.
+#![allow(dead_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -103,4 +108,38 @@ unsafe impl GlobalAlloc for HostAllocCounter {
         });
         unsafe { System.alloc_zeroed(layout) }
     }
+}
+
+// ---- the scratch-path and sqlite-cleanup helpers (SLICE-14's hoist
+// from the composite batteries and the F-07 harness). Every caller
+// produces the SAME path its per-file helper produced: the prefix is
+// the caller's own, the uniqueness stamp is the same
+// pid-then-monotonic-nanos pair, and the sqlite cleanup removes the
+// same three files (db, db-wal, db-shm) the in-file triplets removed.
+// The host-allocation counter above stays inactive in these binaries
+// (no `HostAllocScope` is created — the wrapper delegates to `System`
+// unchanged), so including this module is behavior-neutral for them.
+
+/// A fresh scratch directory under the system temp dir: the caller's
+/// prefix, the process id, and the current nanosecond stamp (unique
+/// per call; the directory is created).
+pub(crate) fn temp_root(prefix: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "{prefix}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+/// Removes a sqlite database and its two sidecar files (the WAL and
+/// the shared-memory map) — the F-07 harness's cleanup triplet.
+pub(crate) fn remove_sqlite_files(db: &std::path::Path) {
+    let _ = std::fs::remove_file(db);
+    let _ = std::fs::remove_file(db.with_extension("db-wal"));
+    let _ = std::fs::remove_file(db.with_extension("db-shm"));
 }

@@ -1,7 +1,10 @@
 //! Interactive-slice application library (Stage 0).
 //!
-//! The binary is a thin stdin loop; all logic lives here so tests can drive
-//! the same code path without spawning a process.
+//! The binary is a typed CLI dispatcher (E11, DECISION-E11-cli-strictness):
+//! argv is parsed once into per-mode commands — the SDL shell, Vulkan
+//! render, headless sim, persistence demo, soak and selftest modes — with
+//! the interactive stdin prompt as the no-mode fallback. All logic lives
+//! here so tests drive the same code paths without spawning a process.
 
 #[cfg(feature = "sqlite")]
 pub mod app;

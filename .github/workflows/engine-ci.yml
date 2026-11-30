@@ -4127,7 +4127,20 @@ jobs:
           # f79ba97 (this step's awk, exit 0, zero failures,
           # seat-verified w/ teeth x3); the heavy sum control moves
           # 895 -> 899 in step.
-          expected=544
+          # (nov29audit P4 wave, 2026-11-30, the na22 lane) +8
+          # platform-uniform passed: the eight new lib witnesses —
+          # the SLICE-08 drop-accounting differential + its k=251,
+          # 662,741 divergence witness (x2), the SLICE-09
+          # missed-center-ray tripwire (+1), the SLICE-10 zero-max
+          # health-fraction witness (+1), the SLICE-12 episode-bound
+          # should_panic (+1), the SLICE-16 surrogate-pair decode
+          # witnesses (x2), the SLICE-18 packer-domain witness (+1)
+          # — engine-slice lib 221 -> 229 — MEASURED 552/47/57 at
+          # the merged tip 08b5a03 (this step's awk, exit 0, zero
+          # failures, seat-verified w/ teeth x3; g2/g3 unmoved at
+          # 104/14/14 and 253/7/20); the heavy sum control moves
+          # 901 -> 909 in step.
+          expected=552
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

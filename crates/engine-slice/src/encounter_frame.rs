@@ -30,6 +30,12 @@ pub struct EncounterFrame {
     round: u32,
     sight: Option<(SightKey, [f32; 3])>,
     targets: Vec<Combatant>,
+    /// SLICE-09: the center-ray tripwire — the count of Fired
+    /// volleys whose fan carried NO ray exactly equal to the aim
+    /// triple (the contract at the selection site in
+    /// [`Self::observe`]). Presentation-only diagnostic: never
+    /// fingerprinted, never rendered.
+    missed_center_ray: u32,
     /// E8: the RETAINED static architecture — the courtyard boxes,
     /// rotated cover pieces, and floor markings expanded once per
     /// builder (first use) instead of on every presented frame. Since
@@ -89,19 +95,36 @@ impl EncounterFrame {
             if matches!(event, PresentationEvent::RoundStarted) {
                 self.sight = None;
             }
-            if let PresentationEvent::Fired(v) = event
-                && let Some(center) = v.rays.iter().find(|ray| ray.direction == v.aim)
-            {
-                self.sight = Some((
-                    SightKey {
-                        tick,
-                        round,
-                        weapon: v.weapon,
-                        origin: v.origin,
-                        aim: v.aim,
-                    },
-                    center.endpoint,
-                ));
+            if let PresentationEvent::Fired(v) = event {
+                // SLICE-09 — THE CENTER-RAY CONTRACT (exact-float `==`):
+                // the sight line rides the volley's ray whose direction
+                // IS the aim triple, bit-identically. This is pinned by
+                // engine-core's fan construction (`try_fire`,
+                // engine-core/src/weapons.rs): the precision weapon's
+                // single shot is `vec![aim]` VERBATIM, and the spread
+                // fan's odd-ray center (offset `0.0` — both this demo's
+                // configs use 5 rays) and its vertical-collapse
+                // `vec![aim; rays]` copies are exact `aim` triples with
+                // no arithmetic between; the demo passes the SAME
+                // `look_direction` triple as `FireContext::aim` and
+                // `Volley::aim` (encounter_demo's fire step). A fan
+                // layout with no exact-aim ray (an even-ray spread)
+                // would silently miss — counted below, never silent.
+                match v.rays.iter().find(|ray| ray.direction == v.aim) {
+                    Some(center) => {
+                        self.sight = Some((
+                            SightKey {
+                                tick,
+                                round,
+                                weapon: v.weapon,
+                                origin: v.origin,
+                                aim: v.aim,
+                            },
+                            center.endpoint,
+                        ));
+                    }
+                    None => self.missed_center_ray += 1,
+                }
             }
             self.visuals.observe(event, age);
             self.hud.observe(event, age);
@@ -474,7 +497,62 @@ fn cues_for(event: &PresentationEvent, mut play: impl FnMut(Cue)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encounter_events::{RayFact, Volley};
     use engine_core::MoveIntent;
+
+    /// SLICE-09's tripwire witness: a real spread volley (the 5-ray
+    /// fan's exact-aim center ray) counts ZERO misses and sets the
+    /// sight; a synthetic volley whose fan carries no exact-aim ray
+    /// (the even-ray-spread shape the contract guards against) is
+    /// counted — never silently dropped.
+    #[test]
+    fn fired_volleys_without_an_exact_center_ray_are_counted() {
+        // The positive half: a genuine trigger pull through the demo's
+        // own fire path (aim from the driver's authoritative pose).
+        let mut demo = EncounterDemo::new();
+        let mut frame = EncounterFrame::default();
+        demo.driver.state_mut().position = [-5.5, 0., 1.5];
+        demo.tick(MoveIntent::default(), false);
+        demo.apply_selection(WeaponId::Spread);
+        demo.tick(MoveIntent::default(), true);
+        frame.observe(&mut demo, Duration::ZERO, |_| {});
+        assert_eq!(
+            frame.missed_center_ray, 0,
+            "the real fan's center ray is the aim"
+        );
+        assert!(frame.sight.is_some(), "the real volley sets the sight line");
+
+        // The negative half: a hand-crafted fan of two rotated rays,
+        // neither the aim triple.
+        let aim = [0.0, 0.0, -1.0];
+        demo.encounter.presentation.push(
+            demo.tick_index(),
+            PresentationEvent::Fired(Volley {
+                id: 1,
+                weapon: WeaponId::Spread,
+                origin: [0.0, 1.5, 0.0],
+                aim,
+                rays: vec![
+                    RayFact {
+                        direction: [0.2, 0.0, -1.0],
+                        endpoint: [1.0, 1.5, -5.0],
+                        impact: RayImpact::Miss,
+                    },
+                    RayFact {
+                        direction: [-0.2, 0.0, -1.0],
+                        endpoint: [-1.0, 1.5, -5.0],
+                        impact: RayImpact::Miss,
+                    },
+                ],
+            }),
+        );
+        frame.observe(&mut demo, Duration::ZERO, |_| {});
+        assert_eq!(frame.missed_center_ray, 1, "the aim-less fan is counted");
+        assert!(
+            frame.sight.is_some(),
+            "the earlier sight is retained, not fabricated"
+        );
+    }
 
     #[test]
     fn one_spread_trigger_plays_one_fire_and_reset_clears_without_a_tick() {

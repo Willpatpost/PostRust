@@ -10,16 +10,7 @@ use engine_persist::local::LocalFileMedium;
 use engine_persist::medium::{CanonicalMedium, MediumError};
 use engine_persist::record::{AuthorityMode, RevisionRecord};
 
-fn temp_root() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
-        "s7-k2c1-r14-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
-}
+mod common;
 
 #[test]
 fn the_production_default_activation_refuses_composite_publication() {
@@ -38,7 +29,7 @@ fn the_production_default_activation_refuses_composite_publication() {
     );
 
     // A real provider refuses the composite publication.
-    let root = temp_root();
+    let root = common::temp_root("s7-k2c1-r14");
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = LocalFileMedium::open(root.join("store")).unwrap();
 

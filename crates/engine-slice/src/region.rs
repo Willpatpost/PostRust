@@ -430,17 +430,28 @@ impl RegionConfig {
 }
 
 /// Capture key for one NPC's consequences in one deactivation episode:
-/// region (bits 54+) | episode (bits 10+) | npc. Episodes increment per
-/// deactivation, so every episode's captures are keyed fresh; the
+/// region (bits 54+) | episode (bits 10..54) | npc (bits 0..10). Episodes
+/// increment per deactivation, so every episode's captures are keyed fresh; the
 /// applied-key ledger is the exactly-once guard across retries and
 /// duplicate activation attempts.
 ///
-/// Batch 4 (the structured-key migration): the crossing now speaks
-/// `ConsequenceId` — this legacy expression remains as the layout
-/// documentation and the compatibility oracle (the crossing test proves
-/// `ConsequenceId::pack_stage4` equals it for every in-domain triple,
-/// which is what keeps `capture-ledger/2` byte-identical).
+/// THE DOMAIN BOUND (SLICE-12): the layout gives the episode 44 bits —
+/// an episode at or past 2^44 WRAPS into the region field (aliasing a
+/// foreign region's keys) instead of being rejected. The structured
+/// `ConsequenceId::pack_stage4` refuses out-of-domain identities
+/// strictly (reject, never wrap) and is the production path; this
+/// legacy expression is the layout documentation and the compatibility
+/// oracle (the crossing test proves `pack_stage4` equals it for every
+/// in-domain triple, which is what keeps `capture-ledger/2`
+/// byte-identical), so it asserts the bound at the development
+/// boundary (`debug_assert!` — the arithmetic itself is untouched for
+/// release builds, keeping the oracle byte-exact).
 pub fn consequence_key(region: usize, episode: u64, npc: usize) -> u64 {
+    debug_assert!(
+        episode < 1 << 44,
+        "episode {episode} is past the layout's 44-bit field — it would wrap into \
+         the region bits; ConsequenceId::pack_stage4 refuses this identity"
+    );
     ((region as u64) << 54) | (episode << 10) | (npc as u64)
 }
 
@@ -1993,5 +2004,18 @@ mod tests {
             sorts_before + 1,
             "exactly one sort per activation (the new sample), not per read"
         );
+    }
+
+    /// SLICE-12's witness: the legacy `consequence_key` layout packs
+    /// the episode into bits 10..54 (44 bits) below the region's
+    /// bits 54+ — an episode at or past 2^44 WRAPS into the region
+    /// field, aliasing a foreign region's keys (the structured
+    /// `ConsequenceId::pack_stage4` refuses the same identity
+    /// strictly). The legacy expression must fail visibly at the
+    /// development boundary instead of silently wrapping.
+    #[test]
+    #[should_panic(expected = "episode")]
+    fn consequence_key_refuses_episodes_past_the_packable_domain() {
+        consequence_key(0, 1 << 44, 0);
     }
 }

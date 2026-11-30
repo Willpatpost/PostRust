@@ -4446,8 +4446,16 @@ fn latest_snapshot_at<S: MediumSource>(
         if is_session_object(&bytes) {
             // The snapshot's content identity (for the C1 covering
             // track's recovery seed) and its carrying revision.
-            let content_hash = StoredObject::new(bytes.clone())?.hash();
-            return restore_session(&bytes)
+            // SLICE-07 (the establish_covering pattern at the 1869
+            // site): construct the object ONCE, hash it, and reuse
+            // its bytes — the whole-snapshot clone this replaced
+            // existed only to feed the hasher while the restore
+            // consumed the original. The digest is over the same
+            // bytes (bit-identical Hash); the `?` fires at the same
+            // point with the same error.
+            let object = StoredObject::new(bytes)?;
+            let content_hash = object.hash();
+            return restore_session(object.bytes())
                 .map(|pair| Some((pair.0, pair.1, content_hash, id)))
                 .map_err(|_| TransitionError::CorruptSnapshot("newest-snapshot-restore-failed"));
         }
