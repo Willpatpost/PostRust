@@ -3790,7 +3790,13 @@ jobs:
           # (16 -> 17, MEASURED at 439a489 with this step awk verbatim,
           # zero failures; log reports/pr2-heavy-g1-439a489.log in the
           # campaign logs), moving the heavy aggregate 866 -> 867.
-          expected=517
+          # The M2 editor-room viewport battery adds ten engine-slice lib
+          # cases (196 -> 206 measured; viewport contract battery
+          # 10/10), composing with the PR-2 witness on the merged
+          # tree: 517 + 10 = 527 MEASURED-shape expectation (the
+          # lane measured 526 at its a92b28a base + the workflow awk;
+          # the PR CI run confirms), aggregate 867 -> 877.
+          expected=527
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

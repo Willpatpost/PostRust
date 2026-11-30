@@ -280,11 +280,23 @@ impl HubView {
     pub(super) fn build(&mut self, layout: Layout, hub: &Hub) {
         self.extent = layout.extent;
         self.vertices.clear();
-        self.rect(
-            layout,
-            [0.0, 0.0, MENU_SIZE.0 as f32, MENU_SIZE.1 as f32],
-            BACKGROUND,
-        );
+        let project = matches!(hub.screen, Screen::Project(_));
+        if project {
+            // The project screen renders the editor room behind the
+            // HUD; a translucent band backs the project summary for
+            // legibility (the overlay pipeline alpha-blends).
+            self.rect(
+                layout,
+                [0.0, 20.0, MENU_SIZE.0 as f32, 210.0],
+                [0.04, 0.055, 0.09, 0.78],
+            );
+        } else {
+            self.rect(
+                layout,
+                [0.0, 0.0, MENU_SIZE.0 as f32, MENU_SIZE.1 as f32],
+                BACKGROUND,
+            );
+        }
         self.rect(layout, [38.0, 28.0, 28.0, 3.0], ACCENT);
         self.text(layout, [38.0, 48.0], 1.5, "PostRust", ACCENT);
         match &hub.screen {
