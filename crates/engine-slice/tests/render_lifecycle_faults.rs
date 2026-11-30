@@ -739,16 +739,27 @@ fn device_loss_is_typed_and_latched() {
 /// old `Vec<bool>` + `.is_ok()` masking collected every fence's
 /// status and treated every ERROR as unsignaled; the new poll
 /// classifies each status and STOPS at the first pending entry),
-/// and a RETRY batch behind the stuck head stages and completes
-/// cleanly without retiring past it — the prefix property on a live
-/// queue. The drain's typed staging-timeout shape is preserved
-/// (§5.4: unchanged), and the teardown's CLASSIFIED idle (§5.4)
-/// releases the stuck entries (the drop completes — the audit's
-/// "don't assert device_idle succeeded when result was ignored"
-/// answered with the classification). The poll-ERROR arms (a loss
-/// at the poll) are owner-validation territory per the design's
-/// §7.2 — pinned by the CPU classification tables until a real loss
-/// is observed on the rig.
+/// and a RETRY behind the stuck head REFUSES at the T03
+/// transaction's step-0 reconciliation (the l2-era shape this leg
+/// originally pinned — the retry staging past the head and timing
+/// out at its own drain — was SUPERSEDED by the transaction's
+/// quarantine gate: the failed attach's staged resources sit under
+/// their upload ticket, the next attach polls the ticket BEFORE
+/// staging anything, and a PENDING ticket refuses typed; the prefix
+/// property now enforced UPSTREAM of the drain, no second batch
+/// ever stages behind a pending head — the re-base recorded at the
+/// 2026-11-30 rig session, the pre-astra differential confirming
+/// the fixture was stale before the astra integration). The
+/// drain's typed staging-timeout shape is preserved (§5.4:
+/// unchanged), and the teardown's CLASSIFIED idle (§5.4) releases
+/// the stuck entries (the drop completes — the audit's "don't
+/// assert device_idle succeeded when result was ignored" answered
+/// with the classification). The reconciliation's own healthy-retry
+/// leg is `staging_drain_timeout_quarantines_and_the_retry_succeeds`
+/// below. The poll-ERROR arms (a loss at the poll) are
+/// owner-validation territory per the design's §7.2 — pinned by the
+/// CPU classification tables until a real loss is observed on the
+/// rig.
 #[test]
 #[ignore = "requires a real Vulkan device and windows (the rig run: release, serial, archived per E-8)"]
 fn classified_ordered_prefix_poll_keeps_the_stuck_head_bound() {
@@ -775,33 +786,40 @@ fn classified_ordered_prefix_poll_keeps_the_stuck_head_bound() {
         stuck.staging_bound_region_bytes > 0,
         "the never-signaling region stays bound under the classified poll"
     );
-    // THE RETRY BEHIND THE STUCK HEAD: the seam is one-shot (the
-    // retry's flush carries a real fence), so the retry's batch
-    // stages at fresh offsets past the stuck region, its fence
-    // SIGNALS — and the ordered prefix still refuses to retire past
-    // the stuck head (the prefix property; the bound bytes now cover
-    // both regions). The retry's own drain times out on the head, so
-    // the attach fails again — the pool state, not a masking
-    // regression, is the witness.
+    // THE RETRY BEHIND THE STUCK HEAD — the T03/L3 transaction's
+    // step-0 reconciliation form (the l2-era drain-timeout shape
+    // this leg originally pinned, superseded): the transaction
+    // quarantined the failed attach's staged resources under their
+    // upload ticket, and the retry's step-0 polls that ticket with
+    // the T16 typed check BEFORE staging anything. The ticket is
+    // PENDING (the stuck head never completes — a timeout is not
+    // completion), so the retry REFUSES typed at the gate — a
+    // STRONGER prefix property than the drain-timeout form: no
+    // second batch ever stages behind a pending head, the census
+    // pair UNCHANGED (the pool state, not a masking regression, is
+    // the witness). The seam's one-shotness is now moot for the
+    // retry (it never reaches a flush); the healthy-retry arm is
+    // the L3 leg below.
     match attach_corner_scene(&mut renderer) {
         Err(engine_renderer::RendererError::Vulkan(message)) => assert!(
-            message.contains("staging drain"),
-            "the retry's drain still waits the stuck HEAD first: {message}"
+            message.contains("still in flight"),
+            "the retry refuses at the quarantine gate while the stuck HEAD's \
+             ticket is pending: {message}"
         ),
-        other => panic!("the retry fails at the stuck head's drain, got {other:?}"),
+        other => panic!("the retry refuses typed at the stuck head's ticket, got {other:?}"),
     }
     let after_retry = renderer.allocations();
     assert_eq!(
-        after_retry.upload_submits,
-        stuck.upload_submits + 1,
-        "the retry's batch submitted once more (its own fence is real)"
+        after_retry.upload_submits, stuck.upload_submits,
+        "the reconciliation gate refuses BEFORE staging — no second batch \
+         behind a pending head (the prefix property, enforced upstream of \
+         the drain by the T03 transaction)"
     );
-    assert!(
-        after_retry.staging_bound_region_bytes > stuck.staging_bound_region_bytes,
-        "the retry's region joins the bound set behind the stuck head \
-         (bound {} -> {} — the prefix never retires past a pending entry)",
-        stuck.staging_bound_region_bytes,
-        after_retry.staging_bound_region_bytes
+    assert_eq!(
+        after_retry.staging_bound_region_bytes, stuck.staging_bound_region_bytes,
+        "the bound set unchanged (bound {} — the stuck region alone; the \
+         gate never stages the retry's region)",
+        stuck.staging_bound_region_bytes
     );
     let stats = renderer.stats();
     assert_eq!(stats.validation_errors, 0, "{:?}", stats.recent_validation);
@@ -812,7 +830,7 @@ fn classified_ordered_prefix_poll_keeps_the_stuck_head_bound() {
     drop(app);
     println!(
         "T16 L2: the classified prefix keeps the stuck head bound ({} bytes), the retry \
-         stages behind it, the teardown releases",
+         refuses at the reconciliation gate, the teardown releases",
         after_retry.staging_bound_region_bytes
     );
 }
@@ -878,17 +896,23 @@ fn staging_drain_timeout_quarantines_and_the_retry_succeeds() {
         ),
         other => panic!("the scene-backed submit refuses typed, got {other:?}"),
     }
-    // The quarantined first attach's census: its group committed
-    // (creations counted, nothing staged-released yet — the
-    // quarantine retains it).
+    // The quarantined first attach's census, RE-BASED (the
+    // 2026-11-30 rig session): the G4/G8-era commit-on-readiness
+    // moved the pipeline-group build BEHIND the drain — the
+    // drain-failed attach creates NO corner pipeline objects (a
+    // CLEANER quarantine arm than the l3-era shape this leg pinned,
+    // which built the group before the drain and retained it; the
+    // staged RESOURCES remain the quarantine's content, released by
+    // the retry's reconciliation).
     let after_failure = renderer.allocations();
     assert_eq!(
-        after_failure.corner_pipeline_objects, 5,
-        "the first attach's group committed (five objects created)"
+        after_failure.corner_pipeline_objects, 0,
+        "the drain-failed attach built no pipeline group (the group build \
+         sits behind the drain — nothing to retain)"
     );
     assert_eq!(
         after_failure.corner_pipeline_object_frees, 0,
-        "nothing staged-released yet — the quarantine retains the group"
+        "nothing staged-released (the quarantined resources survive)"
     );
     // THE RETRY (the reconciliation): the knob is one-shot and the
     // device healthy, so the ticket's fence signaled — the probe
@@ -905,16 +929,14 @@ fn staging_drain_timeout_quarantines_and_the_retry_succeeds() {
     );
     let allocations = renderer.allocations();
     assert_eq!(
-        allocations.corner_pipeline_object_frees, 5,
-        "the reconciliation released the FIRST group's five objects \
-         (the quarantined resources' dependent pipelines die before the \
-         resources themselves)"
+        allocations.corner_pipeline_objects, 5,
+        "exactly the RETRY's one group (five objects created — the first \
+         attach built none, so the reconciliation had no group to release)"
     );
     assert_eq!(
-        allocations.corner_pipeline_objects - allocations.corner_pipeline_object_frees,
-        5,
-        "exactly the SECOND group's five objects remain live (committed, \
-         released at end of life outside the census pair)"
+        allocations.corner_pipeline_object_frees, 0,
+        "the retry's group is live (released at end of life, outside the \
+         census pair)"
     );
     // The retried renderer RENDERS: three scene-backed frames (past
     // both frame slots), validation-clean — the rebuilt group is
@@ -1002,12 +1024,15 @@ fn never_signaling_attach_quarantine_survives_and_teardown_releases() {
 /// published), then the pose growth's idle window fails the frame —
 /// the audit's primary arm, and exactly the shape whose delta-clear
 /// belt a downstream failure swallows. The RETRY then grows the pose
-/// carve (its own fresh epoch) and re-submits the population:
-/// `population_writes_skipped` must be FROZEN across the retry
-/// frames — every slot's region rewrites through the epoch
-/// mismatches (and on a live head the T05 repack clear beside them —
-/// the identity and resource windows composing), never a stale skip
-/// against the replaced carves' uninitialized bytes. The RED half of
+/// carve (its own fresh epoch) and re-submits the population: every
+/// slot's regions REWRITE on their FIRST post-growth frame — no
+/// stale skip against the replaced carves' uninitialized bytes (the
+/// hazard discriminator; the P5-R2 per-slot stamp mechanics re-based
+/// at the 2026-11-30 rig session — the l4-era
+/// frozen-across-ALL-retry-frames witness predates the per-slot
+/// rework: under the current protocol each slot rewrites exactly
+/// once against the replaced carves, then skips once re-stamped,
+/// the saving resuming on the new epochs). The RED half of
 /// the pair is historical (constructible at the audit's SHA
 /// `096f8d9`, where neither the T05 clears nor the epochs existed);
 /// at the current head the green property is what the rig can prove,
@@ -1112,28 +1137,61 @@ fn interrupted_growth_retry_rewrites_every_slot() {
         Err(engine_renderer::RendererError::InjectedFault(_)) => {}
         other => panic!("the growing frame fails at the pose growth's idle, got {other:?}"),
     }
+    // The interrupted-state premise, RE-BASED (the 2026-11-30 rig
+    // session): the l4-era witness — the instance growth event
+    // visible in `RenderStats` after the FAILED frame — is
+    // unobservable in the current outcome-folding shape
+    // (`finish_frame` is success-only: a frame that dies at the pose
+    // growth's idle never folds its outcome, so its growth event —
+    // which DID commit, the context cell incrementing at the carve's
+    // replacement — is carried by the RETRY frames instead; the
+    // pre-astra differential at d2e8fdc confirmed the fixture was
+    // stale before the astra integration). The interrupted state's
+    // witness is the retry below: fresh carves, fresh epochs, every
+    // slot rewrites.
     let after_failure_growth = renderer.stats().arena_growth_events;
-    assert!(
-        after_failure_growth > warm_growth,
-        "the INSTANCE growth committed before the pose idle failed the frame ({} -> {})",
-        warm_growth,
-        after_failure_growth
+    assert_eq!(
+        after_failure_growth, warm_growth,
+        "the failed frame folds no outcome (its growth events land on the \
+         completed retry frames, not the interrupted one)"
     );
     // THE RETRY: the same growing population at the same generation.
     // The pose growth now commits (its own fresh epoch); every
-    // slot's region must rewrite — population_writes_skipped FROZEN
-    // across the retry frames (a stale skip against the replaced
-    // carves is exactly the hazard).
+    // slot's regions rewrite on their FIRST post-growth frame — the
+    // P5-R2 per-slot stamp mechanics (the 2026-11-30 rig-session
+    // re-base: the l4-era FROZEN-across-all-retry-frames witness
+    // predates the per-slot rework — under the current protocol each
+    // slot rewrites exactly once against the replaced carves, then
+    // skips once re-stamped). The HAZARD discriminator: NO skip
+    // lands on any slot's first touch of the new carves — a stale
+    // skip there is exactly the uninitialized-bytes hazard the
+    // epochs close.
     let skipped_before_retry = renderer.stats().population_writes_skipped;
-    for _ in 0..4 {
+    for frame in 0..4u32 {
         let outcome = submit_at(&mut renderer, &large, &large_poses, 6);
         assert!(outcome.presented, "the retry frame presents");
+        if frame < engine_renderer::config::FRAMES_IN_FLIGHT {
+            assert_eq!(
+                renderer.stats().population_writes_skipped,
+                skipped_before_retry,
+                "retry frame {frame}: the first post-growth frame per slot \
+                 REWROTE (no stale skip against the replaced carves)"
+            );
+        }
     }
-    assert_eq!(
-        renderer.stats().population_writes_skipped,
+    assert!(
+        renderer.stats().population_writes_skipped > skipped_before_retry,
+        "the re-stamped slots skip again on the new epochs (the R2 saving \
+         resumed: {} -> {})",
         skipped_before_retry,
-        "the interrupted-growth retry rewrote every region (no stale skip \
-         against the replaced carves)"
+        renderer.stats().population_writes_skipped
+    );
+    assert!(
+        renderer.stats().arena_growth_events > warm_growth,
+        "the retry frames carry the growth events (both carves grew on the \
+         completed retries: {} -> {})",
+        warm_growth,
+        renderer.stats().arena_growth_events
     );
     // The stable population then skips again (the R2 win preserved
     // on the NEW carve epochs).
@@ -1151,8 +1209,9 @@ fn interrupted_growth_retry_rewrites_every_slot() {
     drop(renderer);
     drop(app);
     println!(
-        "T02 L4: the interrupted-growth retry rewrote every slot (skips frozen), \
-              the stable population skipped again on the new epochs"
+        "T02 L4: the interrupted-growth retry rewrote every first-touch frame \
+               (no stale skip against the replaced carves), the stable population \
+               skipped again on the new epochs"
     );
 }
 

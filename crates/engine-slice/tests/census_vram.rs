@@ -668,7 +668,18 @@ fn arena_growth_gate_boundary() {
             stats.region_capacity_vertices, 128,
             "the first demand's quantum"
         );
-        assert_eq!(stats.region_truncated_vertices, 0);
+        // The small frame's whole-triangle malformed tail: 100
+        // supplied − 99 drawn (33 complete triangles), the ONE
+        // leftover vertex the T04 admission counts truncated
+        // (fail-visible, never dropped silently) — the same
+        // rig-#[ignore]d re-pin class the oversize assert below
+        // documents (the R4 census catch: the T04 re-pin pass
+        // updated render_overflow and the oversize 112→114 but
+        // missed THIS assert; CI green because the rig battery
+        // never runs — corrected from the 2026-11-30 rig session's
+        // actuals, the pre-astra differential confirming the pin
+        // was stale before the astra integration).
+        assert_eq!(stats.region_truncated_vertices, 1);
         // The oversize supply: 600 against the 500 budget — the
         // carve GROWS to the cap (one event) AND the clamp truncates
         // exactly 100 (fail-visible, the counter NOT cleared by the
@@ -699,13 +710,14 @@ fn arena_growth_gate_boundary() {
         );
         assert_eq!(stats.region_supplied_peak_vertices, 612);
         assert_eq!(
-            stats.region_truncated_vertices, 114,
-            "612 supplied - 498 carved (the RegionCapacity(500) triangle floor, 500 - 500%3): \
-             the truncation the growth did NOT mask — the T04 whole-triangle admission \
-             (the R4 census catch: this rig-#[ignore]d leg pinned the pre-T04 byte-cut \
-             arithmetic 112, the T04 re-pin pass having updated render_overflow but \
-             missed this leg; CI green today because the rig battery never ran — \
-             corrected before the next rig run goes red)"
+            stats.region_truncated_vertices, 115,
+            "CUMULATIVE — the small frame's malformed tail (1) + this frame's 612 supplied \
+             - 498 carved (the RegionCapacity(500) triangle floor, 500 - 500%3) = 115: the \
+             counter is never cleared, growth never masks truncation (the T04 \
+             whole-triangle admission; the R4 census catch's predicted 114 was the \
+             per-frame value, missing the small frame's tail — corrected from the \
+             2026-11-30 rig session's actuals, the first run of this leg since the \
+             prediction)"
         );
         assert_eq!(stats.arena_growth_events, 1, "the region growth, counted");
         assert_eq!(renderer.stats().validation_errors, 0);
