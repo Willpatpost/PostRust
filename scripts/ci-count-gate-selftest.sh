@@ -442,6 +442,54 @@ else
   failed "a duplicated --test target was not detected by the partition control"
 fi
 
+# (DOCS-04, nov29audit 2026-11-30) The TREE-SIDE enumeration: bc11
+# made the Linux/Windows heavy commands run ONLY their listed
+# targets, so a NEW tests/<name>.rs binary that no group lists would
+# run on the macOS whole-battery leg ALONE — silently, with every
+# Linux/Windows pin green (the audit's finding; the pre-DOCS-04
+# partition control was one-way: adding-without-updating failed,
+# omitting passed). The enumeration closes the other direction: every
+# tree target listed in exactly one group, and every listed target
+# present in the tree. Cargo-free (the ls glob names exactly the
+# integration binaries; tests/common/ is a directory the glob skips).
+tree_targets=$(ls crates/engine-slice/tests/*.rs 2>/dev/null | sed 's|.*/||; s|\.rs$||' | sort)
+if [ -n "$tree_targets" ]; then
+  tree_count=$(printf '%s\n' "$tree_targets" | grep -c .)
+  listed_sorted=$(printf '%s\n' "$listed" | sort -u)
+  unlisted_tree=$(comm -23 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$listed_sorted"))
+  absent_tree=$(comm -13 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$listed_sorted"))
+  [ -z "$unlisted_tree" ] && note "every tree test target is listed in a heavy group ($tree_count enumerated)" || failed "tree target(s) NO heavy group lists (would run on macOS only): $unlisted_tree"
+  [ -z "$absent_tree" ] && note "every listed heavy target exists in the tree" || failed "listed target(s) absent from the tree: $absent_tree"
+  [ "$tree_count" -eq "$n" ] && note "the tree enumeration matches the groups' census ($tree_count)" || failed "tree enumeration counts $tree_count but the groups list $n"
+else
+  failed "the tree-side enumeration found no engine-slice test targets (run from the repo root)"
+fi
+# Negative control BOTH ways: a doctored workflow DROPPING one g3
+# target leaves it tree-side unlisted (the omission the old control
+# could not see)...
+sed "s/ --test playable_world//" "$wf" > "$doctor"
+dlisted2=$(for g in g1 g2 g3; do
+  sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor"
+done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort -u)
+dunlisted=$(comm -23 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$dlisted2"))
+if [ -n "$dunlisted" ]; then
+  note "a dropped --test entry leaves its tree target unlisted (the omission control bites: $dunlisted)"
+else
+  failed "a dropped --test target was not caught by the tree-side enumeration"
+fi
+# ...and a doctored workflow ADDING a phantom target names a file the
+# tree does not carry.
+sed "s/ --test s6_soak/ --test s6_soak --test phantom_never_landed/" "$wf" > "$doctor"
+dlisted3=$(for g in g1 g2 g3; do
+  sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor"
+done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort -u)
+dabsent=$(comm -13 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$dlisted3"))
+if [ -n "$dabsent" ]; then
+  note "a phantom --test target is absent from the tree (the phantom control bites: $dabsent)"
+else
+  failed "a phantom --test target was not caught by the tree-side enumeration"
+fi
+
 if [ "$failures" -ne 0 ]; then
   printf 'ci-count-gate-selftest: %d FAILURE(S)\n' "$failures"
   exit 1
