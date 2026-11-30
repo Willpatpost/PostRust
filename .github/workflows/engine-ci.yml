@@ -2659,9 +2659,15 @@ jobs:
       # partition is package-exact, so the package set itself is the
       # coverage contract. Exactly the six authorized members — a
       # NEW package REFUSES here by name (an explicit inventory
-      # review, never a silent omission); new test targets inside
-      # existing packages run automatically but shift the pinned
-      # counts below (the documented maintenance obligation).
+      # review, never a silent omission). New test targets inside
+      # the five tests-shard crates run automatically and shift the
+      # pinned counts below (the documented maintenance obligation);
+      # a new ENGINE-SLICE tests/<name>.rs binary, since bc11, runs
+      # ONLY when a heavy group's --test list names it (the
+      # Linux/Windows heavy commands run listed targets ONLY — the
+      # macOS whole-battery leg would carry it alone, silently) —
+      # the selftest's tree-side enumeration refuses that omission
+      # (DOCS-04, nov29audit).
       - name: Workspace inventory guard (exactly the six authorized packages)
         shell: bash
         run: |
