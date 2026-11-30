@@ -33,23 +33,27 @@ recursive audits.
   register branch; the pre-campaign integration branch
   `refactor/engineering-excellence` was deleted after its PR #75 merge (the CI
   push filter was reconciled to this at the DOCS-06 fix).
-- **Campaign state at `main` @ `3d87840` (PR #108, the na13 landing):** the
-  nov29audit P2s landed (na1–na5: PERSIST-01/SLICE-01, RENDER-01/02,
-  CORE-01/02, SHELL-01, PERSIST-02 + DOCS-02/03), the P3 wave landed
-  RENDER-06 (na6), the s31/M2 items, and RENDER-03/04 (na13) — each with its
-  measured pin companions; the P3 remainder (RENDER-07/09, the docs batch, the
-  cost residuals) is in flight under the sitting orchestrator. The frozen prior
+- **Campaign state at the na15 landing (PR #111, through main `d419a65` = PR #110):**
+  the nov29audit P2s landed (na1–na5: PERSIST-01/SLICE-01, RENDER-01/02,
+  CORE-01/02, SHELL-01, PERSIST-02 + DOCS-02/03), the s31/M2 items, and the P3
+  waves 1–4: **31 of 33 P3 findings** (the scoreboard was recounted 2026-11-30 —
+  the wave-3 register rows had counted +1 per PR instead of per finding; the
+  register on `docs/nov29audit` carries the provenance) — every landing with its
+  measured pin companions. Remaining: SHELL-03 (the na17 citation pass, in
+  flight) and DOCS-09 (owner-confirm-first by directive — never lands
+  unconfirmed). The frozen prior
   records (`FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md`, `REVIEW-REGISTER.md`,
   `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
   actuals at each integration — the literals live in `engine-ci.yml` and are the
-  verifiable truth at each tree):** at `3d87840` the tests-shard legs are
-  core 703 / persist 906 / renderer 382 (sum **1991** passed / 2 ignored /
-  48 result lines; the core leg's Darwin variant 642/1/18, persist's case
-  statement 906/903/853); the heavy battery (engine-slice, crash-test-seams) is
+  verifiable truth at each tree):** at the na15 landing (PR #111) the
+  tests-shard legs are core 705 / persist 906 / renderer 387 (sum **1998**
+  passed / 2 ignored / 48 result lines; the core leg's Darwin variant 642/1/18,
+  persist's case statement 906/903/853); the heavy battery (engine-slice,
+  crash-test-seams) is
   the heavy-shard matrix's THREE groups — g1 544 / g2 104 / g3 253 (sum
   **901 / 68 / 91**); the main-matrix job's renderer-release leg carries
-  **382 / 0 / 9**; the persist local-only battery's exclusion map is **151
+  **387 / 0 / 9**; the persist local-only battery's exclusion map is **151
   (150 non-Linux) over 12 result lines**. The five pin-carrying jobs: the main
   matrix (its renderer-release battery), the tests-shard core/persist/renderer
   legs (the os matrix), and the heavy-shard g1/g2/g3 matrix. Windows values are
