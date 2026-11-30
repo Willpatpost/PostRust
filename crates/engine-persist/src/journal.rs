@@ -3541,7 +3541,9 @@ impl T1Journal {
     /// An aborted attempt leaves no durable trace of its transaction
     /// identity (reconciliation classifies it `NotCommitted`); the
     /// `Readable` state of its capture frames is visible per
-    /// consequence identity via [`Self::identity_status`].
+    /// consequence identity via [`Self::identity_status`] (hidden
+    /// for its O(committed × envelopes) scan cost — see that
+    /// method's note).
     pub fn transaction_status(&self, id: TransactionId) -> Option<TransactionDurability> {
         if self.state.committed_index.contains_key(&id) {
             if self.acknowledged.contains(&id) {
@@ -3559,6 +3561,26 @@ impl T1Journal {
     /// that exist and parse in the inert tail (an aborted attempt —
     /// never actionable); committed identities report the state of
     /// their containing transaction.
+    ///
+    /// (nov29audit PERSIST-08) **Hidden for cost — one call is a
+    /// scan:** every committed transaction × every envelope, in
+    /// journal-sequence order, per queried identity. A miss — or a
+    /// hit on the newest transaction, the last in sequence order —
+    /// touches every envelope: O(committed × envelopes), linear in
+    /// the journal's whole history per query (measured at the audit
+    /// base: 4,096 envelope touches and a ~46 µs median for ONE
+    /// query over 256 committed transactions × 16 envelopes, ~139×
+    /// the indexed lookup; the full A/B is recorded in the na12 lane
+    /// report). The indexed per-key path is the `TransactionId`
+    /// family — [`Self::transaction_position`],
+    /// [`Self::is_committed`], [`Self::transaction_status`] — over
+    /// the committed index, and a caller that submitted a
+    /// transaction already holds the id its identities derive
+    /// ([`TransactionInput::transaction_id`]). No production caller
+    /// exists today; if a real per-key consumer appears, earn an
+    /// identity → transaction index at the admission sites rather
+    /// than scaling this scan.
+    #[doc(hidden)]
     pub fn identity_status(&self, identity: ConsequenceId) -> Option<TransactionDurability> {
         for transaction in &self.state.committed {
             if transaction
