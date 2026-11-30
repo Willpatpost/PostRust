@@ -1,9 +1,19 @@
 # D-G5 — The color and sampling contract (review-audit R2, lane G5)
 
-Date: 2026-11-29 · Lane: `ee/review-g5` @ base `f34bfaa` · Status: **OWNER-RATIFICATION
-PENDING** (recorded per the campaign rule: the lane proceeds on these decisions and never
-blocks on ratification; the owner may overrule any of them, in which case the named
-baseline movements become the override's responsibility).
+Date: 2026-11-29 · Lane: `ee/review-g5` @ base `f34bfaa` · Status: **OWNER-RATIFIED
+2026-11-30** — all four sub-decisions accepted on the owner's rig-session review:
+D-G5-1 the procedural set as LinearData (truthful to the authored bytes, every pin
+preserved bit-for-bit; world-material assets Srgb + trilinear + offline mips through
+`TextureRole`), D-G5-2 the display-referred HUD convention, D-G5-3 the post-path
+linear→sRGB encode as an INTENDED visual delta (the audit's named defect fix —
+mid-tones brighten per the OETF: linear 0.5 → byte 188, 0.18 → 118 — explicitly
+acknowledged in ratification scope; the on-device visual confirmation and the
+receding-checkerboard capture remain open owner-rig bars), D-G5-4 the exact mip-chain
+residency accounting (the procedural set stays single-level, today's residency
+unchanged). The flagged follow-ups (the `*_SRGB` post generation, the direct-path
+encode, the composed-path overlay draw, the pooled mip copies) stay parked as
+owner-dispatched IDEA-BOARD items, not ratification scope. The overrule clause stays
+available: the named baseline movements become the override's responsibility.
 
 The rendering audit (`audits/project-review-rendering.md` §R2) requires the color and
 sampling contract to be defined *before* authoring textures, and explicitly leaves the
