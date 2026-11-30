@@ -645,9 +645,13 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
         ),
     )
     .map_err(ledger_authorship_error)?;
-    let mut rotation = rotate_journal_with(
+    // (nov29audit PERSIST-14) The retained history moves INTO the
+    // mechanism (by value — the re-anchor deep-copies nothing), and
+    // the mechanism returns the VERIFIED successor committed set for
+    // the post-flip reseed below.
+    let (mut rotation, retained_verified) = rotate_journal_with(
         root,
-        &retained,
+        retained,
         &retained_cancellations,
         &retired,
         bound_identities
@@ -659,18 +663,24 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
     rotation.retired_canceled = retired_canceled;
     rotation.retired_subsumed = retired_subsumed;
     // (CA-17 stage 2) THE POST-FLIP PIN RESEED — the authority's
-    // tracked-key map rebuilt from the RETAINED transactions (exactly
-    // the seeding the crossing's own post-flip reopen performs;
-    // idempotent with it — P4's landed JournalFrontier handles make
-    // the SAME agreement on the journal side: the frontier's own
-    // membership is the scan oracle's, and the reseed's tracked keys
-    // are the frontier's per-generation view re-derived; the two
-    // surfaces never disagree because both derive from the retained
-    // transactions alone). The retired transactions' identities leave
-    // the unresolved-obligation pin set HERE, so the eviction sweep
-    // below is real: the hot cache is keyed by unresolved
-    // obligations from here on — NOT the lifetime consequence count.
-    pipeline.reseed_retained(&retained);
+    // tracked-key map rebuilt from the rotation's RETAINED
+    // transactions exactly as a fresh open seeds it (the crossing's
+    // own post-flip reopen is idempotent with this; P4's landed
+    // JournalFrontier handles make the SAME agreement on the journal
+    // side: the frontier's own membership is the scan oracle's, and
+    // the reseed's tracked keys are the frontier's per-generation
+    // view re-derived; the two surfaces never disagree because both
+    // derive from the retained transactions alone). (nov29audit
+    // PERSIST-14) The reseed's input is the mechanism's VERIFIED
+    // successor set — the post-scan decode, proven equal to the
+    // pre-append retained history by the mechanism's own
+    // verification; the ids and envelope identities it consumes are
+    // exactly what the pre-fix legacy clones carried. The retired
+    // transactions' identities leave the unresolved-obligation pin
+    // set HERE, so the eviction sweep below is real: the hot cache
+    // is keyed by unresolved obligations from here on — NOT the
+    // lifetime consequence count.
+    pipeline.reseed_retained(&retained_verified);
     // (CA-17 stage 2) THE ABSORPTION AND THE EVICTION SWEEP: the
     // pipeline's walk absorbs the freshly authored ledger revision
     // (the cold boundary advances to it — the founding-consistency
@@ -806,16 +816,17 @@ thread_local! {
 /// the complete transactional material the re-anchoring re-encodes
 /// (the identity is content-derived, so the re-append reproduces
 /// the same identity and payload — the dedup semantics survive).
-pub(crate) fn reanchor_input(transaction: &CommittedTransaction) -> TransactionInput {
-    #[cfg(test)]
-    RETAINED_REANCHOR_COPIES.with(|count| count.set(count.get() + 1));
+/// (nov29audit PERSIST-14) Takes the committed transaction BY VALUE
+/// and MOVES its fields into the input — the re-anchor path's
+/// no-deep-copy shape.
+pub(crate) fn reanchor_input(transaction: CommittedTransaction) -> TransactionInput {
     TransactionInput {
-        envelopes: transaction.envelopes.clone(),
+        envelopes: transaction.envelopes,
         position: transaction.position,
         classification: transaction.classification,
-        dependencies: transaction.dependencies.clone(),
-        frontier: transaction.frontier.clone(),
-        plan: transaction.plan.clone(),
+        dependencies: transaction.dependencies,
+        frontier: transaction.frontier,
+        plan: transaction.plan,
     }
 }
 
@@ -829,13 +840,26 @@ pub(crate) fn reanchor_input(transaction: &CommittedTransaction) -> TransactionI
 /// raw mechanism is reachable only through
 /// [`rotate_session_journal`] — the bound identities and the
 /// retention classification are never external inputs.
+/// (nov29audit PERSIST-14) The retained history is taken BY VALUE
+/// and moves through the re-anchor (no deep copy in the mechanism);
+/// the return carries the VERIFIED successor committed set (the
+/// scan's own decode, proven equal to what was re-appended) for the
+/// caller's post-flip reseed.
 pub(crate) fn rotate_journal_with(
     legacy_path: &Path,
-    retained: &[CommittedTransaction],
+    retained: Vec<CommittedTransaction>,
     retained_cancellations: &[RecordedCancellation],
     retired: &[TransactionId],
     bound: Option<(&crate::hash::Hash, &crate::hash::Hash)>,
-) -> Result<JournalRotation, JournalError> {
+) -> Result<(JournalRotation, Vec<CommittedTransaction>), JournalError> {
+    // (nov29audit PERSIST-14) The retained history arrives BY VALUE
+    // and MOVES through the mechanism: each transaction's fields
+    // become its re-append input (no deep copy anywhere on the
+    // re-anchor path — the audit's second per-rotation copy,
+    // eliminated). The retained ids for the report are collected
+    // before the move.
+    let retained_ids: Vec<TransactionId> =
+        retained.iter().map(|transaction| transaction.id).collect();
     // (1) The fresh path (unique by construction; the legacy
     // journal's directory).
     let nanos = SystemTime::now()
@@ -848,8 +872,11 @@ pub(crate) fn rotate_journal_with(
     // a complete transaction under the new chain. The transaction
     // identity is content-derived, so each re-append reproduces the
     // same identity and payload — the dedup semantics of the active
-    // set survive the re-encoding.
-    {
+    // set survive the re-encoding. The block evaluates to the
+    // VERIFIED successor committed set (the scan's own decode,
+    // proven equal to what was re-appended) — the caller's reseed
+    // input.
+    let verified = {
         let mut journal = match bound {
             Some((founding, root_id)) => {
                 // (F4-R11) THE AUTHORIZED SUCCESSOR CREATION: the
@@ -878,12 +905,14 @@ pub(crate) fn rotate_journal_with(
         // refuses or recovers correctly, never a silent corruption),
         // and the flip never names an un-barriered file.
         journal.begin_batched_reanchor();
-        for (index, transaction) in retained.iter().enumerate() {
+        for (index, transaction) in retained.into_iter().enumerate() {
             // (nov29audit PERSIST-07 crash matrix) mode 1: the hard
             // death BETWEEN two re-appended records.
             if index == 1 && ROTATION_REANCHOR_FAULT.load(Ordering::SeqCst) == 1 {
                 std::process::abort();
             }
+            // (nov29audit PERSIST-14) The fields MOVE into the input
+            // — the re-anchor's own no-copy shape.
             let mut input = reanchor_input(transaction);
             journal.append_transaction(&mut input)?;
         }
@@ -897,44 +926,56 @@ pub(crate) fn rotate_journal_with(
         // THE ONE PRE-FLIP BARRIER — the batch's single fsync,
         // before the verification scan and the flip may proceed.
         journal.finish_batched_reanchor()?;
-        // The instance drops here — the new journal's sidecar lock
-        // releases before the caller may reopen it.
-    }
-    // (nov29audit PERSIST-07 crash matrix) mode 2: the hard death
-    // after the batch's barrier, before the verification scan and
-    // the flip.
-    if ROTATION_REANCHOR_FAULT.load(Ordering::SeqCst) == 2 {
-        std::process::abort();
-    }
-    // (3) The verification — a full read-only scan of the new file
-    // BEFORE any flip: exactly the retained identities in order with
-    // their payloads, exactly the retained cancellations, a clean
-    // tail. Anything else fails closed — the pointer never names an
-    // unverified journal.
-    let scan = match bound {
-        Some((founding, root_id)) => crate::journal::scan_bound_file(&new_path, founding, root_id)?,
-        None => T1Journal::scan_file(&new_path)?,
+        // (nov29audit PERSIST-07 crash matrix) mode 2: the hard death
+        // after the batch's barrier, before the verification scan and
+        // the flip.
+        if ROTATION_REANCHOR_FAULT.load(Ordering::SeqCst) == 2 {
+            std::process::abort();
+        }
+        // (3) The verification — a full read-only scan of the new file
+        // BEFORE any flip: exactly the re-anchored identities in order
+        // with their payloads, exactly the retained cancellations, a
+        // clean tail. Anything else fails closed — the pointer never
+        // names an unverified journal. (nov29audit PERSIST-14) The
+        // EXPECTED side is the successor journal's own committed
+        // state — the MOVED originals, bit-identical by the
+        // language's move semantics — so the scan still verifies the
+        // full disk roundtrip exactly as it did against the
+        // pre-fix cloned originals: every class it exists to catch
+        // (encode, write, framing, and scan defects) is compared
+        // against the same bytes. The scan opens the data file only
+        // (never the sidecar lock), so it runs while the successor
+        // handle lives; the handle drops at this block's end, before
+        // the root lock, the ownership record, and the flip.
+        let scan = match bound {
+            Some((founding, root_id)) => {
+                crate::journal::scan_bound_file(&new_path, founding, root_id)?
+            }
+            None => T1Journal::scan_file(&new_path)?,
+        };
+        let rejected =
+            || JournalError::Format(SaveError::Integrity("journal-rotation/verification"));
+        if scan.committed.len() != journal.transactions().len() {
+            return Err(rejected());
+        }
+        for (expected, observed) in journal.transactions().iter().zip(&scan.committed) {
+            if expected.id != observed.id || expected.envelopes != observed.envelopes {
+                return Err(rejected());
+            }
+        }
+        if scan.cancellations.len() != retained_cancellations.len() {
+            return Err(rejected());
+        }
+        for (expected, observed) in retained_cancellations.iter().zip(&scan.cancellations) {
+            if expected.target != observed.target || expected.reason != observed.reason {
+                return Err(rejected());
+            }
+        }
+        if scan.tail != TailState::Clean {
+            return Err(rejected());
+        }
+        scan.committed
     };
-    let rejected = || JournalError::Format(SaveError::Integrity("journal-rotation/verification"));
-    if scan.committed.len() != retained.len() {
-        return Err(rejected());
-    }
-    for (expected, observed) in retained.iter().zip(&scan.committed) {
-        if expected.id != observed.id || expected.envelopes != observed.envelopes {
-            return Err(rejected());
-        }
-    }
-    if scan.cancellations.len() != retained_cancellations.len() {
-        return Err(rejected());
-    }
-    for (expected, observed) in retained_cancellations.iter().zip(&scan.cancellations) {
-        if expected.target != observed.target || expected.reason != observed.reason {
-            return Err(rejected());
-        }
-    }
-    if scan.tail != TailState::Clean {
-        return Err(rejected());
-    }
     // (V2-W F4, §6) THE ROOT-SIDECAR EXCLUSIVE LOCK — the
     // serialization boundary against the bound plan publication
     // (which holds the SAME root lock across its journal-obligation
@@ -1031,21 +1072,24 @@ pub(crate) fn rotate_journal_with(
             },
         }
     };
-    Ok(JournalRotation {
-        new_path,
-        legacy_path: legacy_path.to_path_buf(),
-        retained: retained.iter().map(|transaction| transaction.id).collect(),
-        retired: retired.to_vec(),
-        // The classified retirement evidence is DRIVER-populated (the
-        // mechanism cannot classify) — see the field docs.
-        retired_canceled: Vec::new(),
-        retired_subsumed: Vec::new(),
-        retained_cancellations: retained_cancellations.len() as u64,
-        pointer_durability,
-        // The ledger publication is DRIVER-populated (the mechanism
-        // authors nothing) — see the field docs.
-        confirmed_ledger: None,
-    })
+    Ok((
+        JournalRotation {
+            new_path,
+            legacy_path: legacy_path.to_path_buf(),
+            retained: retained_ids,
+            retired: retired.to_vec(),
+            // The classified retirement evidence is DRIVER-populated (the
+            // mechanism cannot classify) — see the field docs.
+            retired_canceled: Vec::new(),
+            retired_subsumed: Vec::new(),
+            retained_cancellations: retained_cancellations.len() as u64,
+            pointer_durability,
+            // The ledger publication is DRIVER-populated (the mechanism
+            // authors nothing) — see the field docs.
+            confirmed_ledger: None,
+        },
+        verified,
+    ))
 }
 
 #[cfg(test)]
@@ -1152,17 +1196,26 @@ mod tests {
         let legacy_bytes = fs::read(&legacy).unwrap();
         drop(journal);
 
-        let rotation = rotate_journal_with(&legacy, &survivors, &[], &[second.id], None).unwrap();
+        // (nov29audit PERSIST-14) The survivors move INTO the
+        // mechanism, so the expected payload is snapshotted before
+        // the call — the assertion's strength is unchanged.
+        let expected_envelopes = survivors[0].envelopes.clone();
+        let (rotation, verified) =
+            rotate_journal_with(&legacy, survivors, &[], &[second.id], None).unwrap();
 
         // The pointer resolves the new file; the legacy stands.
         assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
         assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
         // The new file: exactly the survivor — same identity, same
-        // payload — no cancellations, a clean tail.
+        // payload — no cancellations, a clean tail. (nov29audit
+        // PERSIST-14) The returned verified set IS the post-scan
+        // decode of that file.
+        assert_eq!(verified.len(), 1);
+        assert_eq!(verified[0].id, first.id);
         let scan = T1Journal::scan_file(&rotation.new_path).unwrap();
         assert_eq!(scan.committed.len(), 1);
         assert_eq!(scan.committed[0].id, first.id);
-        assert_eq!(scan.committed[0].envelopes, survivors[0].envelopes);
+        assert_eq!(scan.committed[0].envelopes, expected_envelopes);
         assert!(scan.cancellations.is_empty());
         assert_eq!(scan.tail, TailState::Clean);
         // The report accounts exactly.
@@ -1195,11 +1248,17 @@ mod tests {
         }
         let survivors: Vec<CommittedTransaction> = journal.transactions().to_vec();
         assert_eq!(survivors.len(), 4);
+        // The expected payloads snapshotted before the move (the
+        // survivors are consumed by the mechanism).
+        let expected_payloads: Vec<(TransactionId, Vec<ConsequenceEnvelope>)> = survivors
+            .iter()
+            .map(|transaction| (transaction.id, transaction.envelopes.clone()))
+            .collect();
         let legacy_bytes = fs::read(&legacy).unwrap();
         drop(journal);
         RETAINED_CLASSIFICATION_COPIES.with(|count| count.set(0));
         RETAINED_REANCHOR_COPIES.with(|count| count.set(0));
-        let rotation = rotate_journal_with(&legacy, &survivors, &[], &[], None).unwrap();
+        let (rotation, verified) = rotate_journal_with(&legacy, survivors, &[], &[], None).unwrap();
         let classification = RETAINED_CLASSIFICATION_COPIES.with(|count| count.get());
         let reanchor = RETAINED_REANCHOR_COPIES.with(|count| count.get());
         assert_eq!(
@@ -1213,10 +1272,11 @@ mod tests {
         // byte-identical, the pointer flipped.
         let scan = T1Journal::scan_file(&rotation.new_path).unwrap();
         assert_eq!(scan.committed.len(), 4);
-        for (expected, observed) in survivors.iter().zip(&scan.committed) {
-            assert_eq!(expected.id, observed.id);
-            assert_eq!(expected.envelopes, observed.envelopes);
+        for (expected, observed) in expected_payloads.iter().zip(&scan.committed) {
+            assert_eq!(expected.0, observed.id);
+            assert_eq!(expected.1, observed.envelopes);
         }
+        assert_eq!(verified.len(), 4);
         assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
         assert_eq!(rotation.retained.len(), 4);
     }
@@ -1238,7 +1298,8 @@ mod tests {
             .cloned()
             .collect();
         drop(journal);
-        let rotation = rotate_journal_with(&legacy, &survivors, &[], &[], None).unwrap();
+        let (rotation, _verified) =
+            rotate_journal_with(&legacy, survivors, &[], &[], None).unwrap();
 
         let mut journal = T1Journal::open(&rotation.new_path).unwrap();
         let receipt = journal.append_transaction(&mut tx_input(1)).unwrap();
@@ -1518,10 +1579,15 @@ mod tests {
             .collect();
         let retained_cancellations: Vec<RecordedCancellation> = journal.cancellations().to_vec();
         let retired = vec![second.id, fourth.id];
+        // (nov29audit PERSIST-14) The survivors move into the
+        // mechanism; the census message's own counts are captured
+        // before the move.
+        let survivor_count = survivors.len() as u64;
+        let cancellation_count = retained_cancellations.len();
         drop(journal);
 
-        let rotation =
-            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+        let (rotation, _verified) =
+            rotate_journal_with(&legacy, survivors, &retained_cancellations, &retired, None)
                 .unwrap();
 
         let census = crate::journal::SYNC_CENSUS.lock().unwrap();
@@ -1536,9 +1602,9 @@ mod tests {
             "the successor's barrier history is the creation barrier plus THE ONE pre-flip \
              re-anchor batch barrier — not one per retained record (the base tree performed {} \
              for {} retained transactions + {} retained cancellations)",
-            1 + survivors.len() as u64 + retained_cancellations.len() as u64,
-            survivors.len(),
-            retained_cancellations.len()
+            1 + survivor_count + cancellation_count as u64,
+            survivor_count,
+            cancellation_count
         );
     }
 
@@ -1569,10 +1635,16 @@ mod tests {
             .collect();
         let retained_cancellations: Vec<RecordedCancellation> = journal.cancellations().to_vec();
         let retired = vec![second.id];
+        // (nov29audit PERSIST-14) One owned copy per path: the
+        // rotation consumes the survivors by value, and the manual
+        // reference path below re-encodes the SAME inputs — a
+        // test-side clone keeps the differential's two sides
+        // independent exactly as before.
+        let manual_survivors = survivors.clone();
         drop(journal);
 
-        let rotation =
-            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+        let (rotation, _verified) =
+            rotate_journal_with(&legacy, survivors, &retained_cancellations, &retired, None)
                 .unwrap();
 
         // The per-record-barrier path over the same inputs, same
@@ -1580,7 +1652,7 @@ mod tests {
         let manual = dir.0.join("manual.t1");
         {
             let mut reference = T1Journal::open(&manual).unwrap();
-            for transaction in &survivors {
+            for transaction in manual_survivors {
                 reference
                     .append_transaction(&mut reanchor_input(transaction))
                     .unwrap();
@@ -1673,7 +1745,7 @@ mod tests {
             .expect("numeric mode");
         ROTATION_REANCHOR_FAULT.store(mode, Ordering::SeqCst);
         let (survivors, retained_cancellations, retired) = crasher_classification(&legacy);
-        let _ = rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None);
+        let _ = rotate_journal_with(&legacy, survivors, &retained_cancellations, &retired, None);
         std::fs::write(
             std::env::var(NA9_RESULT_ENV).expect("result env"),
             b"survived",
@@ -1795,8 +1867,8 @@ mod tests {
         // THE RESUME CONVERGES: a fresh rotation re-anchors from the
         // legacy and flips onto its own fresh generation.
         let (survivors, retained_cancellations, retired) = crasher_classification(&legacy);
-        let rotation =
-            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+        let (rotation, _verified) =
+            rotate_journal_with(&legacy, survivors, &retained_cancellations, &retired, None)
                 .unwrap();
         assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
         assert_ne!(rotation.new_path, orphans[0], "a fresh nanos generation");
@@ -1855,8 +1927,8 @@ mod tests {
         assert_eq!(scan.tail, TailState::Clean);
         // THE RESUME CONVERGES.
         let (survivors, retained_cancellations, retired) = crasher_classification(&legacy);
-        let rotation =
-            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+        let (rotation, _verified) =
+            rotate_journal_with(&legacy, survivors, &retained_cancellations, &retired, None)
                 .unwrap();
         assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
         assert_ne!(rotation.new_path, orphans[0]);
@@ -1913,8 +1985,8 @@ mod tests {
         );
         // THE RESUME CONVERGES.
         let (survivors, retained_cancellations, retired) = crasher_classification(&legacy);
-        let rotation =
-            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+        let (rotation, _verified) =
+            rotate_journal_with(&legacy, survivors, &retained_cancellations, &retired, None)
                 .unwrap();
         assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
         let scan = T1Journal::scan_file(&rotation.new_path).unwrap();

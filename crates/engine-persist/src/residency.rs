@@ -2574,7 +2574,8 @@ mod tests {
         let settled: Vec<crate::journal::CommittedTransaction> =
             pipeline.journal().transactions().to_vec();
         let retired: Vec<TransactionId> = settled.iter().map(|t| t.id).collect();
-        crate::rotation::rotate_journal_with(&dir.journal(), &[], &[], &retired, None).unwrap();
+        crate::rotation::rotate_journal_with(&dir.journal(), Vec::new(), &[], &retired, None)
+            .unwrap();
         pipeline.reseed_retained(&[]);
         pipeline.walk_chain_for_rotation().unwrap();
         let cold = pipeline

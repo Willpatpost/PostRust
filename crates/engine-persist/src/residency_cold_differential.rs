@@ -434,7 +434,8 @@ fn oracle_survives_journal_rotation() {
         pipeline.journal().transactions().to_vec();
     let retired: Vec<TransactionId> = retained.iter().map(|t| t.id).collect();
     drop(pipeline);
-    let rotation = rotate_journal_with(&dir.journal(), &retained, &[], &retired, None).unwrap();
+    let (rotation, _verified) =
+        rotate_journal_with(&dir.journal(), retained, &[], &retired, None).unwrap();
     assert_eq!(rotation.retired.len(), 2);
     // Reopen over the pointer-resolved ACTIVE journal.
     let active = active_journal_path(&dir.journal()).unwrap();
@@ -770,7 +771,8 @@ fn rotate_with_ledger(
     let settled: Vec<crate::journal::CommittedTransaction> =
         pipeline.journal().transactions().to_vec();
     let retired: Vec<TransactionId> = settled.iter().map(|t| t.id).collect();
-    let mut rotation = rotate_journal_with(&dir.journal(), &[], &[], &retired, None).unwrap();
+    let (mut rotation, _verified) =
+        rotate_journal_with(&dir.journal(), Vec::new(), &[], &retired, None).unwrap();
     rotation.retired_canceled = Vec::new();
     rotation.retired_subsumed = retired;
     pipeline.reseed_retained(&[]);
@@ -965,7 +967,7 @@ fn eviction_restages_equivalently_across_the_boundary_sqlite() {
     let settled: Vec<crate::journal::CommittedTransaction> =
         pipeline.journal().transactions().to_vec();
     let retired: Vec<TransactionId> = settled.iter().map(|t| t.id).collect();
-    let _rotation = rotate_journal_with(&dir.journal(), &[], &[], &retired, None).unwrap();
+    let _rotation = rotate_journal_with(&dir.journal(), Vec::new(), &[], &retired, None).unwrap();
     pipeline.reseed_retained(&[]);
     pipeline.walk_chain_for_rotation().unwrap();
     let absorbed = pipeline.cold_ledger().expect("absorbed");
@@ -1483,7 +1485,7 @@ fn the_same_logical_cut_publishes_byte_identical_ledgers_sqlite() {
         let settled: Vec<crate::journal::CommittedTransaction> =
             pipeline.journal().transactions().to_vec();
         let retired: Vec<TransactionId> = settled.iter().map(|t| t.id).collect();
-        rotate_journal_with(&dir.journal(), &[], &[], &retired, None).unwrap();
+        rotate_journal_with(&dir.journal(), Vec::new(), &[], &retired, None).unwrap();
         drop(pipeline);
         authored.revision
     };
