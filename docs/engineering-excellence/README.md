@@ -36,11 +36,21 @@ is recorded in `AGENTS.md`.
   After P5 closes: the owner-directed bonus cleanup wave (code cleanliness, algorithm
   review, stale-doc removal, idea board, scaffolding — evidence records preserved).
 - **CI pins (centralized per-shard expectation variables, moved only from measured
-  actuals at each integration):** main shard 1901 Linux / 2 ignored / 47 result
-  lines; heavy shard (engine-slice, crash-test-seams) 852 / 68 / 89;
-  renderer-release 356 / 0 / 8. Windows values are platform-uniform inferences
-  confirmed by exact-head CI runs on every push. The count-gate self-test
-  (`scripts/ci-count-gate-selftest.sh`) runs in the main matrix on every push.
+  actuals at each integration):** the main battery is THREE per-crate tests-shard
+  legs — core 694 / persist 891 / renderer 378 (sum **1963** passed / 2 ignored /
+  48 result lines); the heavy battery (engine-slice, crash-test-seams) is the
+  heavy-shard matrix's THREE groups — g1 541 / g2 104 / g3 250 (sum **895 / 68 /
+  91**); the main-matrix job's renderer-release leg carries **378 / 0 / 9**. The
+  five pin-carrying jobs: the main matrix (its renderer-release battery), the
+  tests-shard core/persist/renderer legs (the os matrix), and the heavy-shard g1/g2/g3
+  matrix. Windows values are platform-uniform inferences confirmed by exact-head CI
+  runs on every push; the macOS legs carry their own pins where the package set
+  differs (core 633, persist 887 — engine-shell joins only on the macos-arm64 job's
+  serial step). The count-gate self-test
+  (`scripts/ci-count-gate-selftest.sh`) runs in the main matrix on every push; its
+  tree-side enumeration (nov29audit DOCS-04) refuses an engine-slice test binary no
+  heavy group lists. (Refreshed 2026-11-30, the nov29audit DOCS-03 fix; the pins
+  move only from measured actuals — see each landing's companion commit.)
 - **Owner items open:** the rig bars (G2's validation-device admission witness, P1's
   Windows MediumSource re-run, G4's pose span-write, the census_attach 2→1 re-pin)
   and the OWNER-RATIFICATION decision vehicles (`DECISION-E9-*`, `DECISION-E10-*`,

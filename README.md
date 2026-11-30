@@ -96,12 +96,20 @@ and the workspace now lives at the repository root.
 The pinned toolchain installs automatically via `rust-toolchain.toml`;
 the vendored SDL builds through the normal `cargo build` flow.
 
-The test workspace is sharded exactly as CI runs it:
+The test workspace is sharded exactly as CI runs it — three per-crate
+main shards plus engine-slice's three heavy groups:
 
 ```bash
-cargo test --workspace --exclude engine-slice --features engine-persist/composite-test-fixture  # the main shard
-cargo test -p engine-slice --features engine-slice/crash-test-seams                            # the heavy battery
+cargo test -p engine-core -p engine-animation -p engine-shell                    # the core shard
+cargo test -p engine-persist --features engine-persist/composite-test-fixture   # the persist shard
+cargo test -p engine-renderer                                                   # the renderer shard
+cargo test -p engine-slice --features engine-slice/crash-test-seams --lib --bins --doc   # heavy g1's lib/bins/doc leg + its --test list
 ```
+
+CI additionally splits engine-slice's integration battery into three explicit
+`--test` group lists (g1/g2/g3, `engine-ci.yml` — the macOS leg runs the whole
+battery); the count-gate selftest's tree-side enumeration keeps the groups
+covering every `tests/<name>.rs` binary.
 
 Headless entry points need no GPU:
 
