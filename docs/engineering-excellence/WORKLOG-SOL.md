@@ -1116,3 +1116,33 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
    scoreboard recount (63 of 64 through this PR; the prior chain's 38 was
    +2 — the recount names the drift). Full report:
    ~/postrust-logs/review-campaign/reports/na23-e4e3389.md.
+
+
+- **22:08Z** — **na24 RETURNED + SEAT-VERIFIED (PERSIST-16 — the P4 roster
+   COMPLETE at 64 of 64)**: lane `ee/na24-persist16` from main @ `843a0a9`,
+   one commit `491e22a` (33 files: tests/common/mod.rs + 32 test binaries,
+   +126/−317) → freshness merge `c7d05eb` (post-#118, clean — the
+   cli_corpus/headless_surface hunks distinct regions, both lanes' content
+   verified present). The migration: the 37 inline temp-path uniqueness
+   stamps onto the shared helpers — `temp_path` (the non-creating form the
+   F-07 `temp_db` class earns) with `temp_root` delegating to it (one
+   stamp, two forms, cannot drift); every caller keeps its OWN prefix
+   (composed at the call site); the 31 nanos-only and 3 pid+counter stamps
+   unified onto pid+nanos (equal-or-stronger uniqueness; scratch paths feed
+   no fingerprints — the byte-identity batteries green); the
+   `AtomicU64` counter statics deleted; npc_memory_lane's provably-dead
+   pre-clean dropped (pid+nanos can never re-enter a stale path);
+   `FORCED_SCRATCH_NAME`'s fixed-name collision site untouched. Seat
+   verification: diff read COMPLETE (mechanical, matches the census table
+   claim-for-claim); no honest red exists (PERSIST-12 precedent — the
+   differential IS the batteries); gates fmt 0 / clippy 0 / check 0 at
+   BOTH `491e22a` and the freshness tip; MEASURED WORKFLOW-VERBATIM at
+   `491e22a` (552/47/57 + 104/14/14 + 253/7/20 — count-neutral vs the
+   #117 base, exact) AND at the post-#118 freshness tip `c7d05eb`
+   (**556/47/57 + 104/14/14 + 254/7/20 — exactly the #118 pins,
+   count-neutral through the freshness, zero failures**). No pin
+   companion (workflow diff empty). **P4 scoreboard: 64 of 64 — the
+   nov29audit engagement's finding work is COMPLETE at its owner-gated
+   ceiling** (P2 12/12, P3 32/33 — DOCS-09 owner-confirm-first, P4 64/64).
+   Full report:
+   ~/postrust-logs/review-campaign/reports/na24-491e22a.md.
