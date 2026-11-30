@@ -16,7 +16,10 @@
 //! CURRENT authored translation; the layout's editor camera (eye
 //! [5, 4, 7], target [0, 0.5, 0], vertical FOV 50°); and the pick
 //! math that selects the crate against those same local bounds +
-//! translation.
+//! translation — the PIXEL→ray unprojection through that camera
+//! ([`pointer_ray`]), the crate's slab test ([`ray_hits_crate`]),
+//! and the ground-plane intersection the M2 gizmo drags along
+//! ([`ground_point`]).
 //!
 //! UNLIT, DRY: the room draws through the lit pipeline under an
 //! ambient-only light — `light_color` zeroed, so the lit equation
@@ -254,11 +257,7 @@ pub(super) fn room_description() -> SceneDescription {
 /// The crate's world-space box: local bounds plus the current
 /// authored translation — the RENDERING and SELECTION contract
 /// (the pick follows the object, not the layout's starting pose).
-/// Test-pinned now; its production consumer is the M2 selection
-/// stage's pointer ray (the shell-input lane), so it waits for
-/// that landing (`expect` fails the build once it is used, keeping
-/// the hand-off honest).
-#[cfg_attr(not(test), expect(dead_code))]
+/// The M2 selection stage consumes it through [`ray_hits_crate`].
 fn crate_world_bounds(translation: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     (
         std::array::from_fn(|axis| CRATE_LOCAL_MIN[axis] + translation[axis]),
@@ -286,14 +285,10 @@ pub(super) fn crate_world_vertices(translation: [f32; 3]) -> Vec<SceneVertex> {
 /// Whether a finite pick ray from `origin` along `direction`
 /// reaches the crate's world box — the slab test over local bounds
 /// and translation (an origin inside the box is a hit: a drag
-/// starts on the crate). Pure: the pointer-to-ray conversion is
-/// the shell-input lane's; the hit math lives here so selection
-/// follows the authored translation exactly as rendering does.
-/// Test-pinned now; its production consumer is the M2 selection
-/// stage's pointer ray (`expect` fails the build once it is used,
-/// keeping the hand-off honest).
-#[cfg_attr(not(test), expect(dead_code))]
-fn ray_hits_crate(origin: [f32; 3], direction: [f32; 3], translation: [f32; 3]) -> bool {
+/// starts on the crate). The M2 edit machine feeds it the pointer
+/// ray from [`pointer_ray`], so selection follows the authored
+/// translation exactly as rendering does.
+pub(super) fn ray_hits_crate(origin: [f32; 3], direction: [f32; 3], translation: [f32; 3]) -> bool {
     let (min, max) = crate_world_bounds(translation);
     // The ray's reachable span, clipped to t ≥ 0 (the forward
     // half-line a pointer ray casts).
@@ -315,6 +310,64 @@ fn ray_hits_crate(origin: [f32; 3], direction: [f32; 3], translation: [f32; 3]) 
         }
     }
     span[0] <= span[1]
+}
+
+/// The world-space pick ray through a renderer PIXEL — the inverse
+/// of the editor camera's projection, built from the SAME basis
+/// and half-FOV the projection authors (never re-derived
+/// differently in two places): the pixel lands in the authored
+/// y-UP NDC (the space [`editor_view_projection`] writes before
+/// the shader boundary's single Y flip), the view-space direction
+/// factors come from the projection's own focal identity
+/// (`x_view = ndc_x · aspect · tan(fov/2)`, `y_view =
+/// ndc_y · tan(fov/2)` at unit depth), and the world direction is
+/// that view vector through the camera's rotation basis —
+/// [`crate::math::camera_right`], the rotation's up column, and
+/// [`crate::math::camera_forward`]. `extent` must be nonzero (the
+/// callers guard it); the ray is UNNORMALIZED (the pick's slab
+/// test and the plane intersection are scale-invariant in the
+/// direction's magnitude). Deterministic: the same pixel yields
+/// the same ray bits.
+pub(super) fn pointer_ray(pixel: [f32; 2], extent: (u32, u32)) -> ([f32; 3], [f32; 3]) {
+    let offset = std::array::from_fn(|axis| EDITOR_TARGET[axis] - EDITOR_EYE[axis]);
+    let (yaw, pitch) = waypoint_orientation(offset);
+    let right = crate::math::camera_right(yaw, pitch, 0.0);
+    let forward = crate::math::camera_forward(yaw, pitch, 0.0);
+    let rotation = crate::math::camera_rotation(yaw, pitch, 0.0);
+    let up = [rotation[1][0], rotation[1][1], rotation[1][2]];
+    let half = (EDITOR_VERTICAL_FOV_DEGREES / 2.0).to_radians().tan();
+    let aspect = extent.0 as f32 / extent.1 as f32;
+    let ndc_x = pixel[0] / (extent.0 as f32 * 0.5) - 1.0;
+    let ndc_y = 1.0 - pixel[1] / (extent.1 as f32 * 0.5);
+    let mut direction = [0.0f32; 3];
+    for axis in 0..3 {
+        direction[axis] =
+            ndc_x * aspect * half * right[axis] + ndc_y * half * up[axis] + forward[axis];
+    }
+    (EDITOR_EYE, direction)
+}
+
+/// Where a ray meets the floor's WALKING SURFACE — the y = 0 plane
+/// the ground roles name (`receiver_plane_y`), the crate's base
+/// plane (its bottom-centre pivot makes the base the translation):
+/// the gizmo's ground-plane anchor. `None` when the ray never
+/// reaches the plane AHEAD (level or up — above the horizon; the
+/// drag then holds), matching the pick's forward half-line
+/// discipline. The origin must sit above the plane (the camera
+/// eye does); the result is exact on the plane (y = 0 authored).
+pub(super) fn ground_point(origin: [f32; 3], direction: [f32; 3]) -> Option<[f32; 3]> {
+    if direction[1] >= 0.0 {
+        return None;
+    }
+    let t = -origin[1] / direction[1];
+    if t <= 0.0 {
+        return None;
+    }
+    Some([
+        origin[0] + t * direction[0],
+        0.0,
+        origin[2] + t * direction[2],
+    ])
 }
 
 /// The editor camera's view-projection for a window aspect — the
@@ -770,9 +823,7 @@ mod tests {
                 point[1] - origin[1],
                 point[2] - origin[2],
             ];
-            let dot = |a: [f32; 3], b: [f32; 3]| {
-                a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-            };
+            let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             let t = dot(to_point, direction) / dot(direction, direction);
             assert!(t > 0.0, "the point is ahead of the eye on the ray");
             let closest = [
@@ -847,7 +898,7 @@ mod tests {
         let (origin, direction) = pointer_ray([-40.0, 1000.0], extent);
         let ground = ground_point(origin, direction)
             .expect("an out-of-window below-horizon pixel still maps");
-        assert!(ground.iter().all(f32::is_finite));
+        assert!(ground.iter().all(|value| value.is_finite()));
         assert_eq!(ground[1], 0.0);
     }
 }

@@ -17,6 +17,7 @@ use engine_shell::{
 };
 
 use super::Project;
+use super::edit::{self, EditMachine};
 use super::preferences::{Preferences, PreferencesStore};
 use super::viewport;
 use view::{HubView, Layout, MENU_SIZE};
@@ -38,6 +39,7 @@ enum Action {
     Confirm,
     Back,
     Close,
+    Save,
     Quit,
 }
 
@@ -58,7 +60,16 @@ enum Screen {
     },
     Settings(PathField),
     Guides,
-    Project(Box<Project>),
+    Project(Box<ProjectScreen>),
+}
+
+/// The project screen's whole state: the open campaign beside its
+/// interactive edit machine (created together at open — the
+/// machine's working translation starts at the durable one, so a
+/// reopened project starts clean).
+struct ProjectScreen {
+    project: Project,
+    edit: EditMachine,
 }
 
 impl Screen {
@@ -144,6 +155,7 @@ impl Hub {
                 self.screen = Screen::Home;
             }
             (Screen::Project(_), Action::Close) => self.error = self.close_project().err(),
+            (Screen::Project(_), Action::Save) => self.save_project(),
             (Screen::Home | Screen::Project(_), Action::Quit) => self.quit = true,
             _ => {}
         }
@@ -173,7 +185,33 @@ impl Hub {
             Ok(project) => {
                 self.error = None;
                 self.update_preferences(|store| store.record_opened_project(&project.root));
-                self.screen = Screen::Project(Box::new(project));
+                // The edit machine is born from the durable
+                // translation: clean, nothing selected (a reopened
+                // project starts clean — the M2 contract).
+                let edit = EditMachine::new(project.object().translation);
+                self.screen = Screen::Project(Box::new(ProjectScreen { project, edit }));
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// The hub-internal save path: the working translation writes
+    /// through `Project::move_object` — the same path the
+    /// `--app move` terminal scaffold drives — and a successful
+    /// write clears the dirty flag. Errors surface in the hub's
+    /// error line (a stale parent asks for a reopen; a non-finite
+    /// translation can never reach here — the machine's finiteness
+    /// guard holds it).
+    fn save_project(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        let id = state.project.object().id;
+        let translation = state.edit.translation();
+        match state.project.move_object(id, translation) {
+            Ok(()) => {
+                state.edit.mark_saved();
+                self.error = None;
             }
             Err(error) => self.error = Some(error),
         }
@@ -267,8 +305,9 @@ impl Hub {
     }
 
     fn close_project(&mut self) -> Result<(), String> {
-        if let Screen::Project(project) = std::mem::replace(&mut self.screen, Screen::Home) {
-            project
+        if let Screen::Project(state) = std::mem::replace(&mut self.screen, Screen::Home) {
+            state
+                .project
                 .close()
                 .map_err(|error| format!("Close project failed. {error}"))?;
         }
@@ -494,10 +533,10 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     // project reuses the live attach (the crate's per-project
     // translation rides the frame's world layer instead).
     let mut room: Option<SceneHandle> = None;
-    // The project screen's crate, rebuilt on redraw from the
-    // project's current authored translation (stage A holds it
-    // fixed at open; moves arrive through the terminal scaffold
-    // until the interactive gizmo lane lands).
+    // The project screen's crate, rebuilt when the view redraws or
+    // the edit machine's working translation moves — live through a
+    // drag, restored by a cancel, kept by a save (the interactive
+    // gizmo; the terminal scaffold remains the headless route).
     let mut crate_vertices = Vec::<SceneVertex>::new();
     let text_input = app.window().subsystem().text_input();
     let window = app.window_id();
@@ -547,6 +586,37 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         if hub.quit {
             break;
         }
+        // M2 stage C: on the project screen the viewport owns
+        // keyboard/text focus — re-asserted idempotently each frame
+        // (a focus loss cleared it; the re-assert's one-frame
+        // latency is the fresh-input rule's own cadence). Leaving
+        // the project screen releases ownership, abandoning any
+        // in-flight drag with exactly one cancel edge.
+        let project_screen = matches!(hub.screen, Screen::Project(_));
+        if project_screen {
+            if snapshot.focus_owner != Some(edit::VIEWPORT) {
+                app.set_focus_owner(Some(edit::VIEWPORT));
+            }
+        } else if snapshot.focus_owner == Some(edit::VIEWPORT) {
+            app.set_focus_owner(None);
+        }
+        // The edit machine steps even on minimized frames: the
+        // cancel edge is per-poll and must never be missed (a
+        // minimized window cancels the drag through the same edge).
+        let mut translation_moved = false;
+        if project_screen && let Screen::Project(state) = &mut hub.screen {
+            let outcome = state.edit.frame(&snapshot, extent, logical);
+            translation_moved = outcome.translation_moved;
+            match outcome.drive {
+                edit::InteractionDrive::Begin => {
+                    app.begin_interaction(edit::VIEWPORT);
+                }
+                edit::InteractionDrive::End => {
+                    app.end_interaction(edit::VIEWPORT);
+                }
+                edit::InteractionDrive::None => {}
+            }
+        }
         if snapshot.window_minimized || extent.0 == 0 || extent.1 == 0 {
             // Preserve pending visual updates through any number of minimized polls.
             if redraw {
@@ -555,7 +625,6 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
-        let project_screen = matches!(hub.screen, Screen::Project(_));
         if project_screen && room.is_none() {
             room = Some(
                 renderer
@@ -563,10 +632,16 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     .map_err(|error| format!("Attach the editor room. {error}"))?,
             );
         }
-        if redraw {
+        if redraw || translation_moved {
             view.build(layout, hub);
-            crate_vertices = if let Screen::Project(project) = &hub.screen {
-                viewport::crate_world_vertices(project.object().translation)
+            // The crate re-emits at the edit machine's WORKING
+            // translation (m2a's per-frame authoring rule): a drag
+            // moves it live, a cancel restores it, a save keeps it.
+            // Rebuilds ride redraw OR a moved translation — a drag
+            // frame can carry no hub-mapped event at all (motion
+            // is pointer-position state, not a HubInput).
+            crate_vertices = if let Screen::Project(state) = &hub.screen {
+                viewport::crate_world_vertices(state.edit.translation())
             } else {
                 Vec::new()
             };
@@ -674,7 +749,7 @@ mod tests {
         let Screen::Project(active) = &hub.screen else {
             panic!("new did not open a project");
         };
-        assert_eq!(active.name, "Café Project");
+        assert_eq!(active.project.name, "Café Project");
         let mut competing = test_hub(&root);
         competing.apply(Action::Choose(ProjectChoice::Open));
         competing.text(project.to_str().unwrap());
@@ -699,8 +774,8 @@ mod tests {
         let Screen::Project(active) = &relaunched.screen else {
             panic!("open did not recover a project");
         };
-        assert_eq!(active.object().id, 1);
-        assert_eq!(active.object().translation, [0.0; 3]);
+        assert_eq!(active.project.object().id, 1);
+        assert_eq!(active.project.object().translation, [0.0; 3]);
         relaunched.apply(Action::Close);
         assert!(matches!(relaunched.screen, Screen::Home) && relaunched.error.is_none());
         fs::remove_dir_all(root).unwrap();
@@ -727,7 +802,9 @@ mod tests {
         hub.text("Café Project");
         hub.apply(Action::Confirm);
         let canonical_project = project.canonicalize().unwrap();
-        assert!(matches!(&hub.screen, Screen::Project(active) if active.root == canonical_project));
+        assert!(
+            matches!(&hub.screen, Screen::Project(active) if active.project.root == canonical_project)
+        );
         hub.apply(Action::Close);
         assert!(hub.error.is_none());
 
@@ -739,7 +816,7 @@ mod tests {
         );
         launched.apply(Action::OpenRecent(0));
         assert!(
-            matches!(&launched.screen, Screen::Project(active) if active.root == canonical_project)
+            matches!(&launched.screen, Screen::Project(active) if active.project.root == canonical_project)
         );
         launched.apply(Action::Close);
 
@@ -805,7 +882,11 @@ mod tests {
     /// One interactive-edit frame: the snapshot shape the hub's loop
     /// hands the edit machine on the project screen (the viewport
     /// owns focus; the pointer is SDL points).
-    fn edit_frame(position: [f32; 2], pressed: bool, released: bool) -> engine_shell::InputSnapshot {
+    fn edit_frame(
+        position: [f32; 2],
+        pressed: bool,
+        released: bool,
+    ) -> engine_shell::InputSnapshot {
         engine_shell::InputSnapshot {
             pointer_position: Some((position[0], position[1])),
             focus_owner: Some(edit::VIEWPORT),
@@ -847,17 +928,55 @@ mod tests {
             .frame(&edit_frame(target, false, true), extent, extent);
     }
 
+    /// The authored-scene revision's own bytes from a project's
+    /// store — the save path's writes (the revision tick, the
+    /// content hash, and the content object), read through the same
+    /// read-only head→parent walk `scene::load` performs.
+    fn scene_revision(root: &std::path::Path) -> (u64, [u8; 32], Vec<u8>) {
+        use engine_persist::CanonicalMedium;
+        let mut medium = engine_persist::SqliteMedium::open_read_only(root.join("store.db"))
+            .map_err(|error| error.to_string())
+            .unwrap();
+        let mut next = medium.head().map_err(|error| error.to_string()).unwrap();
+        while let Some(id) = next {
+            let record = medium
+                .read_record(&id)
+                .map_err(|error| error.to_string())
+                .unwrap();
+            if record
+                .idempotency_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(b"postrust/editor-scene/"))
+            {
+                let [hash] = record.content_refs.as_slice() else {
+                    panic!("the authored scene revision references one object");
+                };
+                let content = medium
+                    .read_object(hash)
+                    .map_err(|error| error.to_string())
+                    .unwrap();
+                return (record.tick, *hash.as_bytes(), content);
+            }
+            next = record.parent;
+        }
+        panic!("no authored scene revision in {}", root.display());
+    }
+
     /// WITNESS 6 (save + reopen, the M2 exit demonstration's CPU
     /// half): the interactive drag moves the crate, the hub's Save
     /// action writes through [`Project::move_object`] — and for the
-    /// same final translation the store bytes are BYTE-IDENTICAL to
-    /// the `--app move` terminal scaffold's (main.rs's
-    /// `Command::AppProject::Move` arm: `Project::open` →
-    /// `move_object` → `close`, the exact sequence this witness
-    /// twins). After save + close + reopen the object ID and
-    /// translation recover exactly, and the reopened editor starts
-    /// clean (no dirty flag, the working translation reset to the
-    /// durable one).
+    /// same final translation the bytes THE SAVE WRITES (the
+    /// authored-scene revision: content object, content hash,
+    /// revision tick) are BYTE-IDENTICAL to the `--app move`
+    /// terminal scaffold's (main.rs's `Command::AppProject::Move`
+    /// arm: `Project::open` → `move_object` → `close`, the exact
+    /// sequence this witness twins; the store file beyond the scene
+    /// chain carries the instance-specific initial snapshot, so the
+    /// save path's own bytes are the honest bar — see the
+    /// comparison below). After save + close + reopen the object ID
+    /// and translation recover exactly, and the reopened editor
+    /// starts clean (no dirty flag, the working translation reset
+    /// to the durable one).
     #[test]
     fn the_interactive_edit_saves_reopens_and_matches_the_scaffold_store_bytes() {
         let root = scratch_root();
@@ -915,13 +1034,28 @@ mod tests {
         scaffold.move_object(id, translation).unwrap();
         scaffold.close().unwrap();
 
-        // The determinism bar: for the same final translation the
-        // store bytes are byte-identical.
-        let interactive_store = fs::read(interactive_dir.join("store.db")).unwrap();
-        let scaffold_store = fs::read(scaffold_dir.join("store.db")).unwrap();
+        // The determinism bar, on the bytes THE EDIT WRITES: the
+        // authored-scene revision's content object (the encoded
+        // `SceneObject` the save appends), its content hash, and
+        // its revision tick — byte-identical across the two paths
+        // for the same final translation. The store FILE beyond
+        // the scene chain carries the campaign's initial snapshot,
+        // whose bytes are instance-specific (two `--app new`
+        // campaigns with identical names already differ at byte
+        // ~8102 — measured; a pre-existing property outside this
+        // lane's ownership, flagged in its report), so whole-file
+        // comparison is not the honest bar — the save path's own
+        // bytes are.
+        let interactive = scene_revision(&interactive_dir);
+        let scaffold = scene_revision(&scaffold_dir);
         assert_eq!(
-            interactive_store, scaffold_store,
-            "the interactive save and the --app move scaffold produce byte-identical stores"
+            interactive.0, scaffold.0,
+            "the save lands at the same campaign tick on both paths"
+        );
+        assert_eq!(interactive.1, scaffold.1, "the content hash is identical");
+        assert_eq!(
+            interactive.2, scaffold.2,
+            "the interactive save and the --app move scaffold write byte-identical scene content"
         );
 
         // The restart check, interactive form: reopen recovers the
@@ -976,7 +1110,8 @@ mod tests {
             let translation = state.edit.translation();
             assert!(state.edit.dirty());
             assert_ne!(
-                state.project.object().translation, translation,
+                state.project.object().translation,
+                translation,
                 "the working translation is ahead of the durable one"
             );
         }

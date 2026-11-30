@@ -55,6 +55,205 @@
 //! ([`EditMachine::mark_saved`]); a cancelled drag never sets it
 //! and a reopened project starts clean.
 
+use engine_shell::{FocusOwner, InputSnapshot, MouseButton};
+
+use super::viewport;
+
+/// The viewport's focus-ownership identity — the m2b witness pair's
+/// viewport constant, minted here for production (the shell never
+/// reads the id back; no other consumer mints 1).
+pub(super) const VIEWPORT: FocusOwner = FocusOwner::new(1);
+
+/// What the hub must drive through `ShellApp`'s passthroughs after a
+/// frame — the shell owns the ONE pending interaction, the machine
+/// only decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InteractionDrive {
+    /// Nothing to arbitrate this frame.
+    None,
+    /// A drag began: the viewport claims the pending interaction
+    /// (`ShellApp::begin_interaction`).
+    Begin,
+    /// The drag committed at button-up: the pending interaction
+    /// ends with no cancel edge (`ShellApp::end_interaction`).
+    End,
+}
+
+/// One frame's decisions: the interaction drive plus whether the
+/// working translation moved (the hub rebuilds the world-layer
+/// crate and the view when it did).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct EditOutcome {
+    pub drive: InteractionDrive,
+    pub translation_moved: bool,
+}
+
+/// One ground-plane drag in flight.
+struct Drag {
+    /// The transform a cancel must restore bit-exactly.
+    pre_drag: [f32; 3],
+    /// The walking-surface point under the press — the anchor every
+    /// frame's translation derives from (never accumulated).
+    anchor: [f32; 3],
+}
+
+/// The selection / drag / cancellation / dirty state machine for
+/// the editor room's one authored object. Created at project open
+/// from the durable translation; consumed once per frame with the
+/// polled [`InputSnapshot`] and the window's pixel/logical extents.
+pub(super) struct EditMachine {
+    translation: [f32; 3],
+    dirty: bool,
+    selected: bool,
+    drag: Option<Drag>,
+}
+
+impl EditMachine {
+    /// The editor state for a freshly opened project: the working
+    /// translation IS the durable one — clean, nothing selected, no
+    /// drag in flight.
+    pub(super) fn new(translation: [f32; 3]) -> Self {
+        Self {
+            translation,
+            dirty: false,
+            selected: false,
+            drag: None,
+        }
+    }
+
+    /// The WORKING authored translation — what the crate renders at
+    /// on the world layer and what the hub's save writes through
+    /// `Project::move_object`.
+    pub(super) fn translation(&self) -> [f32; 3] {
+        self.translation
+    }
+
+    /// The dirty flag: a committed edit the save has not written
+    /// (authored state — set at commit, cleared at save).
+    pub(super) fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// The hub's save succeeded: the working translation became
+    /// durable, so the dirty flag clears.
+    pub(super) fn mark_saved(&mut self) {
+        self.dirty = false;
+    }
+
+    /// Steps the machine one frame, fixed-order: the cancel edge
+    /// first (a cancelled frame restores any in-flight drag to its
+    /// exact pre-drag bits and never begins a new interaction),
+    /// then the drag in flight (a release commits it — dirty iff it
+    /// moved; pointer motion re-derives the translation from the
+    /// anchor), then a fresh press (the camera-ray pick selects, and
+    /// under the viewport's ownership begins the drag; a press
+    /// elsewhere displaces the selection).
+    pub(super) fn frame(
+        &mut self,
+        snapshot: &InputSnapshot,
+        extent: (u32, u32),
+        logical: (u32, u32),
+    ) -> EditOutcome {
+        let before = self.translation;
+        let mut drive = InteractionDrive::None;
+        // The cancel edge: the m2b contract delivered exactly one
+        // edge for the aborted interaction — restore and stop. A
+        // cancelled frame never begins a new interaction (the
+        // aborting cause already passed the shell's arbitration;
+        // nothing in flight survives it).
+        if snapshot.cancelled {
+            if let Some(drag) = self.drag.take() {
+                self.translation = drag.pre_drag;
+            }
+            return EditOutcome {
+                drive,
+                translation_moved: self.translation != before,
+            };
+        }
+        // The pointer's renderer pixels; None until a positioned
+        // event or on a zero-sized frame (the machine stays total).
+        let pixel = snapshot
+            .pointer_position
+            .and_then(|position| pointer_pixels(position, extent, logical));
+        if let Some(drag) = self.drag.take() {
+            if snapshot.mouse_released.contains(&MouseButton::Left) {
+                // Commit at button-up: the drag ends with no cancel
+                // edge; it is an edit only if the crate moved.
+                if self.translation != drag.pre_drag {
+                    self.dirty = true;
+                }
+                drive = InteractionDrive::End;
+            } else {
+                if let Some(pixel) = pixel {
+                    let (origin, direction) = viewport::pointer_ray(pixel, extent);
+                    if let Some(point) = viewport::ground_point(origin, direction) {
+                        let candidate = [
+                            drag.pre_drag[0] + (point[0] - drag.anchor[0]),
+                            drag.pre_drag[1],
+                            drag.pre_drag[2] + (point[2] - drag.anchor[2]),
+                        ];
+                        // The one finiteness guard: an unclamped
+                        // pointer can overflow the pinhole
+                        // arithmetic to a non-finite ground point —
+                        // hold the last finite translation rather
+                        // than authoring state no store could hold.
+                        if candidate.iter().all(|coordinate| coordinate.is_finite()) {
+                            self.translation = candidate;
+                        }
+                    }
+                }
+                self.drag = Some(drag);
+            }
+        } else if snapshot.mouse_pressed.contains(&MouseButton::Left)
+            && let Some(pixel) = pixel
+        {
+            let (origin, direction) = viewport::pointer_ray(pixel, extent);
+            if viewport::ray_hits_crate(origin, direction, self.translation) {
+                self.selected = true;
+                // The drag is the shell's ONE pending interaction:
+                // it begins only under the viewport's ownership
+                // (m2b's never-fight contract — the hub re-asserts
+                // ownership each frame on the project screen).
+                // Selection itself is the viewport's own state and
+                // needs no arbitration.
+                if snapshot.focus_owner == Some(VIEWPORT)
+                    && let Some(anchor) = viewport::ground_point(origin, direction)
+                {
+                    self.drag = Some(Drag {
+                        pre_drag: self.translation,
+                        anchor,
+                    });
+                    drive = InteractionDrive::Begin;
+                }
+            } else {
+                self.selected = false;
+            }
+        }
+        EditOutcome {
+            drive,
+            translation_moved: self.translation != before,
+        }
+    }
+}
+
+/// The pointer's renderer-PIXEL position from SDL's window POINTS —
+/// the extent/logical ratio the hub's `button_at` precedent
+/// established (the shell reports points; the consumer converts).
+/// `None` on a zero-sized frame, where no conversion exists.
+fn pointer_pixels(
+    position: (f32, f32),
+    extent: (u32, u32),
+    logical: (u32, u32),
+) -> Option<[f32; 2]> {
+    if extent.0 == 0 || extent.1 == 0 || logical.0 == 0 || logical.1 == 0 {
+        return None;
+    }
+    Some([
+        position.0 * extent.0 as f32 / logical.0 as f32,
+        position.1 * extent.1 as f32 / logical.1 as f32,
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::VIEWPORT;
@@ -153,9 +352,11 @@ mod tests {
     /// (never re-derived differently in two places).
     fn expected_translation(pre: [f32; 3], from: [f32; 2], to: [f32; 2]) -> [f32; 3] {
         let (origin, direction) = viewport::pointer_ray(from, EXTENT);
-        let anchor = viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
         let (origin, direction) = viewport::pointer_ray(to, EXTENT);
-        let now = viewport::ground_point(origin, direction).expect("the drag aims below the horizon");
+        let now =
+            viewport::ground_point(origin, direction).expect("the drag aims below the horizon");
         [
             pre[0] + (now[0] - anchor[0]),
             pre[1],
@@ -173,27 +374,30 @@ mod tests {
         // A press on the wall top (the m2a pick battery's own miss
         // point): selects nothing.
         machine.frame(&press(pointer(pixel_of([0.0, 2.8, -4.1]))), EXTENT, EXTENT);
-        assert!(!machine.selected(), "a press elsewhere selects nothing");
-        assert!(!machine.dragging());
+        assert!(!machine.selected, "a press elsewhere selects nothing");
+        assert!(machine.drag.is_none());
         // The press through the crate's center selects — and with the
         // viewport owning focus, begins the drag (the gizmo form).
         let press_pixel = pixel_of([0.0, 0.5, 0.0]);
         let outcome = machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
-        assert!(machine.selected(), "the ray through the crate selects it");
-        assert!(machine.dragging());
+        assert!(machine.selected, "the ray through the crate selects it");
+        assert!(machine.drag.is_some());
         assert_eq!(outcome.drive, super::InteractionDrive::Begin);
         // A click (release without motion) commits with no move.
         machine.frame(&release(pointer(press_pixel)), EXTENT, EXTENT);
-        assert!(machine.selected(), "selection survives the release");
-        assert!(!machine.dragging());
+        assert!(machine.selected, "selection survives the release");
+        assert!(machine.drag.is_none());
         assert!(!machine.dirty(), "a click is not an edit");
         // Empty frames — no positioned events at all — keep it.
         machine.frame(&InputSnapshot::default(), EXTENT, EXTENT);
         machine.frame(&motion(pointer(press_pixel)), EXTENT, EXTENT);
-        assert!(machine.selected(), "selection survives frames");
+        assert!(machine.selected, "selection survives frames");
         // A later press elsewhere displaces it.
         machine.frame(&press(pointer(pixel_of([0.0, 2.8, -4.1]))), EXTENT, EXTENT);
-        assert!(!machine.selected(), "a press elsewhere displaces the selection");
+        assert!(
+            !machine.selected,
+            "a press elsewhere displaces the selection"
+        );
     }
 
     /// WITNESS 2 (drag): selected + button-held + pointer motion
@@ -209,17 +413,14 @@ mod tests {
         // The layout's framed walkthrough edit as the drag target:
         // the ground point 1.25 m +X, 1.5 m −Z from the press.
         let (origin, direction) = viewport::pointer_ray(press_pixel, EXTENT);
-        let anchor = viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
         let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
         let moved = machine.frame(&motion(pointer(target)), EXTENT, EXTENT);
         assert!(moved.translation_moved, "pointer motion moves the crate");
         let expected = expected_translation([0.0; 3], press_pixel, target);
         assert_eq!(machine.translation(), expected);
-        for (axis, walk) in machine
-            .translation()
-            .iter()
-            .zip([1.25, 0.0, -1.5])
-        {
+        for (axis, walk) in machine.translation().iter().zip([1.25, 0.0, -1.5]) {
             assert!(
                 (axis - walk).abs() < 0.05,
                 "the drag performs the walkthrough edit: {:?}",
@@ -240,18 +441,14 @@ mod tests {
         staged.frame(&motion(pointer(middle)), EXTENT, EXTENT);
         staged.frame(&motion(pointer(target)), EXTENT, EXTENT);
         assert_eq!(
-            staged
-                .translation()
-                .map(f32::to_bits),
-            machine
-                .translation()
-                .map(f32::to_bits),
+            staged.translation().map(f32::to_bits),
+            machine.translation().map(f32::to_bits),
             "the drag derives from the anchor, never accumulated motion"
         );
         // The release commits the move: dirty, no drive left pending.
         let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT);
         assert_eq!(outcome.drive, super::InteractionDrive::End);
-        assert!(!machine.dragging());
+        assert!(machine.drag.is_none());
         assert!(machine.dirty(), "a completed drag sets the dirty flag");
         assert!(!outcome.translation_moved);
     }
@@ -275,33 +472,29 @@ mod tests {
             let press_pixel = pixel_of([pre[0], 0.5, pre[2]]);
             machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
             let (origin, direction) = viewport::pointer_ray(press_pixel, EXTENT);
-            let anchor =
-                viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+            let anchor = viewport::ground_point(origin, direction)
+                .expect("the press aims below the horizon");
             let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
             machine.frame(&motion(pointer(target)), EXTENT, EXTENT);
             assert_ne!(
-                machine
-                    .translation()
-                    .map(f32::to_bits),
+                machine.translation().map(f32::to_bits),
                 pre.map(f32::to_bits),
                 "the drag moved the crate before the cancel"
             );
             let outcome = machine.frame(&cancel, EXTENT, EXTENT);
             assert_eq!(outcome.drive, super::InteractionDrive::None);
-            assert!(!machine.dragging(), "the cancel ends the drag");
+            assert!(machine.drag.is_none(), "the cancel ends the drag");
             assert_eq!(
-                machine
-                    .translation()
-                    .map(f32::to_bits),
+                machine.translation().map(f32::to_bits),
                 pre.map(f32::to_bits),
                 "the cancel returns the EXACT pre-drag transform"
             );
             assert!(!machine.dirty(), "a cancelled drag leaves no dirty flag");
-            assert!(machine.selected(), "the selection survives for the next drag");
+            assert!(machine.selected, "the selection survives for the next drag");
             // A fresh drag begins after the cancellation.
             let outcome = machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
             assert_eq!(outcome.drive, super::InteractionDrive::Begin);
-            assert!(machine.dragging());
+            assert!(machine.drag.is_some());
         }
     }
 
@@ -321,22 +514,21 @@ mod tests {
         // Out of the window, below the horizon: the honest mapping
         // continues (the drag rides the pointer outside the window).
         let outside = machine.frame(&motion((-40.0, 1000.0)), EXTENT, EXTENT);
-        assert!(outside.translation_moved, "the drag continues beyond the viewport");
-        assert!(machine
-            .translation()
-            .iter()
-            .all(f32::is_finite));
-        let followed = machine
-            .translation()
-            .map(f32::to_bits);
+        assert!(
+            outside.translation_moved,
+            "the drag continues beyond the viewport"
+        );
+        assert!(machine.translation().iter().all(|value| value.is_finite()));
+        let followed = machine.translation().map(f32::to_bits);
         // Above the horizon (the ray never meets the ground ahead):
         // the crate holds — no jump, no corruption.
         let held = machine.frame(&motion((390.0, -50.0)), EXTENT, EXTENT);
-        assert!(!held.translation_moved, "an above-horizon ray holds the crate");
+        assert!(
+            !held.translation_moved,
+            "an above-horizon ray holds the crate"
+        );
         assert_eq!(
-            machine
-                .translation()
-                .map(f32::to_bits),
+            machine.translation().map(f32::to_bits),
             followed,
             "the hold is exact"
         );
@@ -345,17 +537,15 @@ mod tests {
         // the last finite translation rather than authoring state
         // no store could hold.
         let guarded = machine.frame(&motion((3.0e38, 300.0)), EXTENT, EXTENT);
-        assert!(!guarded.translation_moved, "a non-finite drag result is held, not authored");
-        assert!(machine
-            .translation()
-            .iter()
-            .all(f32::is_finite));
+        assert!(
+            !guarded.translation_moved,
+            "a non-finite drag result is held, not authored"
+        );
+        assert!(machine.translation().iter().all(|value| value.is_finite()));
         // The cancellation path still holds from these states.
         machine.frame(&esc_cancel(), EXTENT, EXTENT);
         assert_eq!(
-            machine
-                .translation()
-                .map(f32::to_bits),
+            machine.translation().map(f32::to_bits),
             [0.0f32; 3].map(f32::to_bits),
             "cancel restores the exact pre-drag transform from beyond the viewport"
         );
@@ -378,7 +568,10 @@ mod tests {
         machine.frame(&motion(pointer(target)), EXTENT, EXTENT);
         machine.frame(&esc_cancel(), EXTENT, EXTENT);
         machine.frame(&release(pointer(press_pixel)), EXTENT, EXTENT);
-        assert!(!machine.dirty(), "a cancelled drag never sets the dirty flag");
+        assert!(
+            !machine.dirty(),
+            "a cancelled drag never sets the dirty flag"
+        );
         // A completed drag sets it; the save clears it.
         machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
         machine.frame(&motion(pointer(target)), EXTENT, EXTENT);
@@ -406,30 +599,41 @@ mod tests {
                 .expect("the press aims below the horizon");
             machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
             for step in 1..4 {
-                let point = [anchor[0] + 0.4 * step as f32, 0.0, anchor[2] - 0.5 * step as f32];
+                let point = [
+                    anchor[0] + 0.4 * step as f32,
+                    0.0,
+                    anchor[2] - 0.5 * step as f32,
+                ];
                 machine.frame(&motion(pointer(pixel_of(point))), EXTENT, EXTENT);
             }
             machine.frame(&esc_cancel(), EXTENT, EXTENT);
             machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
-            machine.frame(&motion(pointer(pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]))), EXTENT, EXTENT);
-            machine.frame(&release(pointer(pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]))), EXTENT, EXTENT);
+            machine.frame(
+                &motion(pointer(pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]))),
+                EXTENT,
+                EXTENT,
+            );
+            machine.frame(
+                &release(pointer(pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]))),
+                EXTENT,
+                EXTENT,
+            );
         };
         let mut first = super::EditMachine::new([0.0; 3]);
         let mut second = super::EditMachine::new([0.0; 3]);
         drive_all(&mut first);
         drive_all(&mut second);
         assert_eq!(
-            first
-                .translation()
-                .map(f32::to_bits),
-            second
-                .translation()
-                .map(f32::to_bits)
+            first.translation().map(f32::to_bits),
+            second.translation().map(f32::to_bits)
         );
-        assert_eq!((first.selected(), first.dirty(), first.dragging()), (true, true, false));
         assert_eq!(
-            (second.selected(), second.dirty(), second.dragging()),
-            (true, true, false)
+            (first.selected, first.dirty(), first.drag.is_none()),
+            (true, true, true)
+        );
+        assert_eq!(
+            (second.selected, second.dirty(), second.drag.is_none()),
+            (true, true, true)
         );
     }
 
@@ -453,49 +657,36 @@ mod tests {
                 super::InteractionDrive::None,
                 "a non-owner cannot begin the pending interaction"
             );
-            assert!(machine.selected(), "selection is the viewport's own state");
-            assert!(!machine.dragging());
+            assert!(machine.selected, "selection is the viewport's own state");
+            assert!(machine.drag.is_none());
         }
     }
 
     /// The pointer is SDL window POINTS: a HiDPI frame (extent twice
-    /// the logical size) drives the same world ray from half-scale
-    /// point coordinates — the extent/logical conversion the hub's
-    /// `button_at` established, consumed by the machine.
+    /// the logical size) drives the same world ray from the SAME
+    /// point coordinates — points are resolution-independent, so a
+    /// world position's point is its LOGICAL-size pixel, and the
+    /// machine's extent/logical conversion doubles it against the
+    /// 2× framebuffer (the ratio the hub's `button_at`
+    /// established).
     #[test]
     fn hidpi_points_drive_the_same_world_ray() {
         let press_pixel = pixel_of([0.0, 0.5, 0.0]);
         let target_pixel = pixel_of([1.25, 0.0, -1.5]);
         let mut hidpi = super::EditMachine::new([0.0; 3]);
-        // Points at half the pixel coordinates (logical = 780×460,
-        // extent = 1560×920): the machine converts through the
-        // extent/logical ratio before building the ray.
-        hidpi.frame(
-            &press((press_pixel[0] * 0.5, press_pixel[1] * 0.5)),
-            (1560, 920),
-            EXTENT,
-        );
-        hidpi.frame(
-            &motion((target_pixel[0] * 0.5, target_pixel[1] * 0.5)),
-            (1560, 920),
-            EXTENT,
-        );
-        hidpi.frame(
-            &release((target_pixel[0] * 0.5, target_pixel[1] * 0.5)),
-            (1560, 920),
-            EXTENT,
-        );
+        // The same POINTS (the logical-size pixels), against the
+        // doubled renderer extent: the machine converts through
+        // the extent/logical ratio before building the ray.
+        hidpi.frame(&press(pointer(press_pixel)), (1560, 920), EXTENT);
+        hidpi.frame(&motion(pointer(target_pixel)), (1560, 920), EXTENT);
+        hidpi.frame(&release(pointer(target_pixel)), (1560, 920), EXTENT);
         let mut uniform = super::EditMachine::new([0.0; 3]);
         uniform.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
         uniform.frame(&motion(pointer(target_pixel)), EXTENT, EXTENT);
         uniform.frame(&release(pointer(target_pixel)), EXTENT, EXTENT);
         assert_eq!(
-            hidpi
-                .translation()
-                .map(f32::to_bits),
-            uniform
-                .translation()
-                .map(f32::to_bits),
+            hidpi.translation().map(f32::to_bits),
+            uniform.translation().map(f32::to_bits),
             "points convert through the extent/logical ratio to the same world ray"
         );
     }
