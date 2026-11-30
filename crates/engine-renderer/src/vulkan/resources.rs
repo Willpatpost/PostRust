@@ -29,6 +29,9 @@ pub(super) fn find_memory_type(
     type_bits: u32,
     properties: vk::MemoryPropertyFlags,
 ) -> Option<u32> {
+    // SAFETY: ash FFI — an instance-level query on the context's
+    // own live handles (the manifest's Lifetime invariant); the
+    // memory properties are a plain copy this scan reads.
     let memory_properties = unsafe {
         ctx.instance
             .get_physical_device_memory_properties(ctx.physical_device)
@@ -52,6 +55,10 @@ pub(super) fn create_shader_module(
         .map(|word| u32::from_le_bytes(*word))
         .collect();
     let info = vk::ShaderModuleCreateInfo::default().code(&words);
+    // SAFETY: ash FFI — the words vector is alive in scope for the
+    // call; the module is the caller's own from creation (the
+    // callers track it for exactly-once destruction — the pipeline
+    // builder's modules vec, the depth-pipeline builders' local).
     unsafe { ctx.device.create_shader_module(&info, None) }
         .map_err(|error| RendererError::vk(error, "create_shader_module"))
 }
@@ -78,14 +85,28 @@ pub(super) fn with_upload_commands(
     let result = (|| {
         let pool_info =
             vk::CommandPoolCreateInfo::default().queue_family_index(ctx.graphics_family);
+        // SAFETY: ash FFI — a fresh device object tracked in the
+        // `pool` local for the cleanup below (the finding-G
+        // discipline at helper scale); the family is the context's
+        // own graphics family.
         pool = unsafe { ctx.device.create_command_pool(&pool_info, None) }
             .map_err(|error| RendererError::vk(error, "staging command pool"))?;
         let command_info = vk::CommandBufferAllocateInfo::default()
             .command_pool(pool)
             .level(vk::CommandBufferLevel::PRIMARY)
             .command_buffer_count(1);
+        // SAFETY: ash FFI — allocated from the pool just created
+        // (tracked in the local above); exactly one primary buffer
+        // is requested, so the [0] index below is in bounds.
         let command = unsafe { ctx.device.allocate_command_buffers(&command_info) }
             .map_err(|error| RendererError::vk(error, "staging command buffer"))?[0];
+        // SAFETY: the one-shot upload sequence — the command buffer
+        // is freshly allocated (initial state, legal to begin), the
+        // submit carries no waits and signals the fresh fence
+        // tracked in the local, and the blocking wait inside
+        // completes the submission before the cleanup below
+        // destroys the pool (releasing the buffer with it — the fn
+        // doc's release rule).
         unsafe {
             ctx.device
                 .begin_command_buffer(
@@ -150,8 +171,14 @@ pub(super) fn create_device_local_buffer_with_data(
             // pod kit).
             .usage(usage | vk::BufferUsageFlags::TRANSFER_DST)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        // SAFETY: ash FFI — a fresh device object tracked in the
+        // `buffer` local (the finding-G cleanup below releases
+        // exactly what exists, null until created); the create-info
+        // references locals in scope.
         buffer = unsafe { ctx.device.create_buffer(&buffer_info, None) }
             .map_err(|error| RendererError::vk(error, "create_buffer"))?;
+        // SAFETY: ash FFI — the buffer was just created and
+        // tracked; the requirements query is a plain copy.
         let requirements = unsafe { ctx.device.get_buffer_memory_requirements(buffer) };
         let memory_index = find_memory_type(
             ctx,
@@ -162,8 +189,16 @@ pub(super) fn create_device_local_buffer_with_data(
         let memory_info = vk::MemoryAllocateInfo::default()
             .allocation_size(requirements.size)
             .memory_type_index(memory_index);
+        // SAFETY: the unsafe fn's documented contract — the info is
+        // valid for this device (the type index from the
+        // requirements above) and the caller owns the returned
+        // memory (tracked in the `memory` local).
         memory = unsafe { ctx.allocate_memory(&memory_info) }
             .map_err(|error| RendererError::vk(error, "allocate_memory"))?;
+        // SAFETY: the buffer and memory are this helper's own fresh
+        // tracked pair, each never bound before (Vulkan allows
+        // exactly one binding), sized by the requirements the same
+        // pair produced.
         unsafe { ctx.device.bind_buffer_memory(buffer, memory, 0) }
             .map_err(|error| RendererError::vk(error, "bind_buffer_memory"))?;
 
@@ -172,8 +207,12 @@ pub(super) fn create_device_local_buffer_with_data(
             .size(size)
             .usage(vk::BufferUsageFlags::TRANSFER_SRC)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        // SAFETY: ash FFI — a fresh device object tracked in the
+        // `staging` local (the same finding-G cleanup).
         staging = unsafe { ctx.device.create_buffer(&staging_info, None) }
             .map_err(|error| RendererError::vk(error, "create staging"))?;
+        // SAFETY: ash FFI — the staging buffer was just created and
+        // tracked; the requirements query is a plain copy.
         let staging_requirements = unsafe { ctx.device.get_buffer_memory_requirements(staging) };
         let staging_index = find_memory_type(
             ctx,
@@ -184,10 +223,22 @@ pub(super) fn create_device_local_buffer_with_data(
         let staging_memory_info = vk::MemoryAllocateInfo::default()
             .allocation_size(staging_requirements.size)
             .memory_type_index(staging_index);
+        // SAFETY: the unsafe fn's documented contract — the info is
+        // valid for this device and the caller owns the returned
+        // memory (tracked in the `staging_memory` local).
         staging_memory = unsafe { ctx.allocate_memory(&staging_memory_info) }
             .map_err(|error| RendererError::vk(error, "allocate staging memory"))?;
+        // SAFETY: the staging pair is this helper's own fresh
+        // tracked pair, each never bound before (Vulkan allows
+        // exactly one binding).
         unsafe { ctx.device.bind_buffer_memory(staging, staging_memory, 0) }
             .map_err(|error| RendererError::vk(error, "bind staging memory"))?;
+        // SAFETY: the staging memory is this helper's own
+        // HOST_VISIBLE|HOST_COHERENT pair (the type selection
+        // above); the map covers `size` bytes within the
+        // requirements-sized allocation, the copy writes exactly
+        // `data.len()` == `size` bytes, and the unmap closes the
+        // mapping before any failure-path cleanup runs.
         unsafe {
             let mapped = ctx
                 .device
@@ -197,6 +248,11 @@ pub(super) fn create_device_local_buffer_with_data(
             ctx.device.unmap_memory(staging_memory);
         }
 
+        // SAFETY: the closure records into the command buffer the
+        // helper has begun (its own block's contract above); the
+        // staged copy's source and destination are this helper's
+        // own live pair with the same `size`, and the helper's
+        // fence wait completes the copy before either is released.
         with_upload_commands(ctx, |command| unsafe {
             ctx.device.cmd_copy_buffer(
                 command,
@@ -209,6 +265,10 @@ pub(super) fn create_device_local_buffer_with_data(
                 }],
             );
         })?;
+        // SAFETY: the with_upload_commands wait above completed the
+        // copy — no pending submission reads the pair — and each
+        // handle is destroyed exactly once (nulled immediately; the
+        // failure cleanup below then sees dead handles).
         unsafe {
             ctx.device.destroy_buffer(staging, None);
             staging = vk::Buffer::null();
@@ -227,6 +287,11 @@ pub(super) fn create_device_local_buffer_with_data(
             Ok((buffer, memory))
         }
         Err(error) => {
+            // SAFETY: the finding-G cleanup — exactly the tracked
+            // handles, each exactly once (null until created); any
+            // failed submit inside was waited or never happened
+            // (the helper's own discipline), so nothing pending
+            // references them.
             unsafe {
                 if staging != vk::Buffer::null() {
                     ctx.device.destroy_buffer(staging, None);
@@ -307,8 +372,13 @@ pub(super) fn create_device_local_buffer_pair(
             // pod kit).
             .usage(usage | vk::BufferUsageFlags::TRANSFER_DST)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        // SAFETY: ash FFI — a fresh device object tracked in the
+        // `buffer` local (the finding-G cleanup below); the
+        // create-info references locals in scope.
         buffer = unsafe { ctx.device.create_buffer(&buffer_info, None) }
             .map_err(|error| RendererError::vk(error, "create_buffer"))?;
+        // SAFETY: ash FFI — the buffer was just created and
+        // tracked; the requirements query is a plain copy.
         let requirements = unsafe { ctx.device.get_buffer_memory_requirements(buffer) };
         let memory_index = find_memory_type(
             ctx,
@@ -319,8 +389,15 @@ pub(super) fn create_device_local_buffer_pair(
         let memory_info = vk::MemoryAllocateInfo::default()
             .allocation_size(requirements.size)
             .memory_type_index(memory_index);
+        // SAFETY: the unsafe fn's documented contract — the info is
+        // valid for this device and the caller owns the returned
+        // memory (tracked in the `memory` local).
         memory = unsafe { ctx.allocate_memory(&memory_info) }
             .map_err(|error| RendererError::vk(error, "allocate_memory"))?;
+        // SAFETY: the pair is this helper's own fresh tracked pair,
+        // each never bound before (Vulkan allows exactly one
+        // binding), sized by the requirements the same pair
+        // produced.
         unsafe { ctx.device.bind_buffer_memory(buffer, memory, 0) }
             .map_err(|error| RendererError::vk(error, "bind_buffer_memory"))?;
         Ok(())
@@ -328,8 +405,8 @@ pub(super) fn create_device_local_buffer_pair(
     match result {
         Ok(()) => Ok((buffer, memory)),
         Err(error) => {
-            // SAFETY: exactly the handles created above, each exactly
-            // once (null until created).
+            // SAFETY: exactly the handles created above, each
+            // exactly once (null until created).
             unsafe {
                 if buffer != vk::Buffer::null() {
                     ctx.device.destroy_buffer(buffer, None);
@@ -356,8 +433,13 @@ pub(super) fn create_mapped_buffer(
             .size(size)
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
+        // SAFETY: ash FFI — a fresh device object tracked in the
+        // `buffer` local (the finding-G cleanup below); the
+        // create-info references locals in scope.
         buffer = unsafe { ctx.device.create_buffer(&buffer_info, None) }
             .map_err(|error| RendererError::vk(error, "create overlay buffer"))?;
+        // SAFETY: ash FFI — the buffer was just created and
+        // tracked; the requirements query is a plain copy.
         let requirements = unsafe { ctx.device.get_buffer_memory_requirements(buffer) };
         let memory_index = find_memory_type(
             ctx,
@@ -368,10 +450,23 @@ pub(super) fn create_mapped_buffer(
         let memory_info = vk::MemoryAllocateInfo::default()
             .allocation_size(requirements.size)
             .memory_type_index(memory_index);
+        // SAFETY: the unsafe fn's documented contract — the info is
+        // valid for this device and the caller owns the returned
+        // memory (tracked in the `memory` local).
         memory = unsafe { ctx.allocate_memory(&memory_info) }
             .map_err(|error| RendererError::vk(error, "allocate overlay memory"))?;
+        // SAFETY: the pair is this helper's own fresh tracked pair,
+        // each never bound before (Vulkan allows exactly one
+        // binding).
         unsafe { ctx.device.bind_buffer_memory(buffer, memory, 0) }
             .map_err(|error| RendererError::vk(error, "bind overlay memory"))?;
+        // SAFETY: the memory is this helper's own HOST_VISIBLE pair
+        // (the type selection above); the map covers `size` bytes
+        // within the requirements-sized allocation (offset 0) and
+        // the returned pointer is the caller's from creation —
+        // every caller unmaps it in its own destroy (the overlay
+        // slot, the capture state, the scoped guard, the states'
+        // releases).
         let mapped = unsafe {
             ctx.device
                 .map_memory(memory, 0, size, vk::MemoryMapFlags::empty())
@@ -382,6 +477,10 @@ pub(super) fn create_mapped_buffer(
     match result {
         Ok(mapped) => Ok((buffer, memory, mapped)),
         Err(error) => {
+            // SAFETY: the finding-G cleanup — exactly the tracked
+            // handles, each exactly once (null until created; the
+            // map is the last fallible step, so a failure path
+            // never holds a mapping).
             unsafe {
                 if buffer != vk::Buffer::null() {
                     ctx.device.destroy_buffer(buffer, None);
@@ -552,6 +651,15 @@ impl Drop for ScopedMappedBuffer {
             // (see the field's SAFETY note). The releases below run
             // only for a live (non-committed) pair.
             let ctx = unsafe { &*self.ctx };
+            // SAFETY: the releases the note above scopes — a live
+            // (non-committed) pair only (the enclosing check skips
+            // the disarmed null handles), and a non-committed pair
+            // is the never-installed replacement: created but never
+            // bound to any descriptor set or submitted (the CA-11
+            // growth comment's own argument — the commit path
+            // installs the pair and disarms the guard only after
+            // the drain); the mapping guard makes the unmap
+            // exactly-once.
             unsafe {
                 if !self.mapped.is_null() {
                     ctx.device.unmap_memory(self.memory);

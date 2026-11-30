@@ -1178,6 +1178,12 @@ impl ProxyResources {
             kind,
         );
         let base = self.slot_bytes * slot as u64 + range.start * INSTANCE_STRIDE as u64;
+        // SAFETY: the command buffer is recording inside a pass the
+        // caller began; the mesh VBO and instance buffer are this
+        // state's own (the manifest's Ownership invariant); the
+        // binding-0 offset is 0 and the binding-1 offset lands
+        // inside this slot's region of the instance carve (the
+        // range math above, bounded by the validated capacity).
         unsafe {
             ctx.device.cmd_bind_vertex_buffers(cmd, 0, &[vbo], &[0]);
             ctx.device

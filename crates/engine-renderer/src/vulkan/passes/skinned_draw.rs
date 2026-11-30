@@ -172,6 +172,10 @@ pub(crate) struct SkinnedRetained {
 /// SAFETY: querying the live physical device this context was built
 /// on (the corner's own build does the same).
 fn check_slot_alignment(ctx: &VulkanContext, slot_stride: u64) -> Result<(), RendererError> {
+    // SAFETY: the fn doc's contract — an instance-level query on
+    // the context's own live handles (the manifest's Lifetime
+    // invariant); the limits are a plain copy the check below
+    // reads.
     let limits = unsafe {
         ctx.instance
             .get_physical_device_properties(ctx.physical_device)
@@ -235,9 +239,12 @@ impl SkinnedRetained {
     ///
     /// # The growth path's sync discipline (the heaviest of the
     /// three tiers)
-    /// `device_wait_idle` FIRST (the reflection/post targets'
-    /// rebuild-safety proof shape — "only a recreation — already
-    /// device-idle — can change either"): the old buffer is read by
+    /// The frame slots' fences drained FIRST through the shared
+    /// growth window (R10's refinement of the base's device-wide
+    /// `device_wait_idle` — every pending submission that binds
+    /// this buffer is a frame-slot submission, so the slot fences
+    /// are the COMPLETE dependency, no unrelated work waits): the
+    /// old buffer is read by
     /// (a) pending submissions through ANY pipeline generation's
     /// retained sets and (b) the SHADOWED-POPULATED family's sets
     /// (per-generation, binding 5 against this same buffer — their
@@ -318,6 +325,14 @@ impl SkinnedRetained {
                 );
             }
         }
+        // SAFETY: the growth window above drained every frame
+        // slot's fence — the COMPLETE dependency for the old
+        // carve's readers (the fn doc's discipline) — and the sets
+        // were re-pointed at the replacement first, so nothing
+        // pending references the old pair when it dies; the
+        // shadowed-proxy family's stale binding is re-ensured by
+        // the ladder immediately after this call (the fn doc's own
+        // contract); the unmap guard makes the unmap exactly-once.
         unsafe {
             if !self.mapped.is_null() {
                 ctx.device.unmap_memory(self.memory);
@@ -787,6 +802,11 @@ impl SkinnedRetained {
             ProxyVertexForm::Skinned,
             what,
         );
+        // SAFETY: the module was consumed by the pipeline creation
+        // inside (Vulkan allows destroying a shader module once
+        // every pipeline referencing it is created; a failed
+        // creation leaves no pipeline reading it); destroyed
+        // exactly once — this line runs on both arms of `result`.
         unsafe { ctx.device.destroy_shader_module(module, None) };
         result
     }
@@ -813,6 +833,11 @@ impl SkinnedRetained {
             ProxyVertexForm::Plain,
             what,
         );
+        // SAFETY: the module was consumed by the pipeline creation
+        // inside (Vulkan allows destroying a shader module once
+        // every pipeline referencing it is created; a failed
+        // creation leaves no pipeline reading it); destroyed
+        // exactly once — this line runs on both arms of `result`.
         unsafe { ctx.device.destroy_shader_module(module, None) };
         result
     }
@@ -839,6 +864,11 @@ impl SkinnedRetained {
             ProxyVertexForm::Skinned,
             what,
         );
+        // SAFETY: the module was consumed by the pipeline creation
+        // inside (Vulkan allows destroying a shader module once
+        // every pipeline referencing it is created; a failed
+        // creation leaves no pipeline reading it); destroyed
+        // exactly once — this line runs on both arms of `result`.
         unsafe { ctx.device.destroy_shader_module(module, None) };
         result
     }
@@ -864,6 +894,11 @@ impl SkinnedRetained {
             ProxyVertexForm::Plain,
             what,
         );
+        // SAFETY: the module was consumed by the pipeline creation
+        // inside (Vulkan allows destroying a shader module once
+        // every pipeline referencing it is created; a failed
+        // creation leaves no pipeline reading it); destroyed
+        // exactly once — this line runs on both arms of `result`.
         unsafe { ctx.device.destroy_shader_module(module, None) };
         result
     }
@@ -1164,6 +1199,11 @@ impl ShadowedProxyResources {
         self.skinned_depth_pool = pool;
         self.skinned_depth_set_layout = layout;
         self.skinned_depth_set = set;
+        // SAFETY: ash FFI — a fresh device object owned by this
+        // state from installation; the set layout referenced is the
+        // one just created and pushed above (the finding-G
+        // discipline at family scale — `release` unwinds exactly
+        // what exists).
         self.skinned_depth_layout = unsafe {
             ctx.device.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default().set_layouts(&[layout]),
@@ -1278,6 +1318,10 @@ impl ShadowedProxyResources {
         self.skinned_shadowed_pool = skinned_pool;
         self.skinned_shadowed_set_layout = skinned_layout;
         self.skinned_shadowed_sets = skinned_sets;
+        // SAFETY: ash FFI — a fresh device object owned by this
+        // state from installation; the set layout referenced is the
+        // one just created and pushed above (the finding-G
+        // discipline at family scale).
         self.skinned_shadowed_layout = unsafe {
             ctx.device.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default().set_layouts(&[skinned_layout]),
@@ -1366,6 +1410,10 @@ impl ShadowedProxyResources {
         self.plain_shadowed_pool = plain_pool;
         self.plain_shadowed_set_layout = plain_layout;
         self.plain_shadowed_sets = plain_sets;
+        // SAFETY: ash FFI — a fresh device object owned by this
+        // state from installation; the set layout referenced is the
+        // one just created and pushed above (the finding-G
+        // discipline at family scale).
         self.plain_shadowed_layout = unsafe {
             ctx.device.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default().set_layouts(&[plain_layout]),
@@ -1649,6 +1697,14 @@ impl ShadowedProxyResources {
 
         // NPC kind (the skinned depth pipeline)
         if upload.npc_count > 0 {
+            // SAFETY: the command buffer is recording inside the
+            // shadow depth pass (the caller began it); the pipeline,
+            // layout, and set are this state's own (the manifest's
+            // Ownership invariant); the dynamic offsets are this
+            // slot's regions — the shadow uniform's slot stride and
+            // the pose carve's slot stride, both construction-
+            // validated against the device limits (the alignment
+            // check and the CA-12 carve bound).
             unsafe {
                 ctx.device.cmd_bind_pipeline(
                     cmd,
@@ -1676,6 +1732,12 @@ impl ShadowedProxyResources {
                     let base =
                         proxy.slot_bytes() * slot as u64 + range.start * INSTANCE_STRIDE as u64;
                     for index in 0..upload.npc_count as u64 {
+                        // SAFETY: the recording contract continues —
+                        // the instance buffer is the proxy state's
+                        // own mapped carve, and the binding-1 offset
+                        // lands inside this slot's region (the
+                        // range math above, bounded by the validated
+                        // capacity).
                         unsafe {
                             ctx.device.cmd_bind_vertex_buffers(
                                 cmd,
@@ -1684,6 +1746,8 @@ impl ShadowedProxyResources {
                                 &[base + index * INSTANCE_STRIDE as u64],
                             );
                         }
+                        // SAFETY: the same recording contract — a
+                        // one-instance draw against the bound state.
                         unsafe {
                             ctx.device.cmd_draw(cmd, proxy.npc_vertices(), 1, 0, 0);
                         }
@@ -1691,6 +1755,9 @@ impl ShadowedProxyResources {
                     }
                 }
                 crate::ProxyDrawMode::Instanced => {
+                    // SAFETY: the same recording contract — one
+                    // instanced draw for the whole npc kind, the
+                    // count within the region's validated bound.
                     unsafe {
                         ctx.device
                             .cmd_draw(cmd, proxy.npc_vertices(), upload.npc_count, 0, 0);
@@ -1703,6 +1770,11 @@ impl ShadowedProxyResources {
                          command buffer unreachable",
                     );
                     let offset = (slot * crate::proxy_indirect::INDIRECT_SLOT_BYTES) as u64;
+                    // SAFETY: the same recording contract — the
+                    // indirect buffer is the proxy state's own, and
+                    // the offset is this slot's npc command at +0 in
+                    // the fixed 48-byte kind order (the manifest's
+                    // 6-E2 block shape), drawCount 1.
                     unsafe {
                         ctx.device.cmd_draw_indirect(
                             cmd,
@@ -1721,6 +1793,11 @@ impl ShadowedProxyResources {
 
         // Vehicle kind (the plain depth pipeline)
         if upload.vehicle_count > 0 {
+            // SAFETY: the same depth-pass recording contract — the
+            // shadow state's own depth layout and set (the recording
+            // binds the family the state was built for), this slot's
+            // dynamic offset within the construction-validated
+            // stride.
             unsafe {
                 ctx.device.cmd_bind_pipeline(
                     cmd,
@@ -1754,6 +1831,11 @@ impl ShadowedProxyResources {
                     let base =
                         proxy.slot_bytes() * slot as u64 + range.start * INSTANCE_STRIDE as u64;
                     for index in 0..upload.vehicle_count as u64 {
+                        // SAFETY: the recording contract continues —
+                        // the instance buffer is the proxy state's
+                        // own mapped carve, the binding-1 offset
+                        // inside this slot's region (the range math
+                        // above, bounded by the validated capacity).
                         unsafe {
                             ctx.device.cmd_bind_vertex_buffers(
                                 cmd,
@@ -1762,6 +1844,8 @@ impl ShadowedProxyResources {
                                 &[base + index * INSTANCE_STRIDE as u64],
                             );
                         }
+                        // SAFETY: the same recording contract — a
+                        // one-instance draw against the bound state.
                         unsafe {
                             ctx.device.cmd_draw(cmd, proxy.vehicle_vertices(), 1, 0, 0);
                         }
@@ -1769,6 +1853,9 @@ impl ShadowedProxyResources {
                     }
                 }
                 crate::ProxyDrawMode::Instanced => {
+                    // SAFETY: the same recording contract — one
+                    // instanced draw for the whole vehicle kind, the
+                    // count within the region's validated bound.
                     unsafe {
                         ctx.device.cmd_draw(
                             cmd,
@@ -1788,6 +1875,11 @@ impl ShadowedProxyResources {
                     let offset = (slot * crate::proxy_indirect::INDIRECT_SLOT_BYTES
                         + crate::proxy_indirect::INDIRECT_COMMAND_BYTES)
                         as u64;
+                    // SAFETY: the same recording contract — the
+                    // indirect buffer is the proxy state's own, and
+                    // the offset is this slot's vehicle command at
+                    // +16 in the fixed 48-byte kind order (the
+                    // manifest's 6-E2 block shape), drawCount 1.
                     unsafe {
                         ctx.device.cmd_draw_indirect(
                             cmd,

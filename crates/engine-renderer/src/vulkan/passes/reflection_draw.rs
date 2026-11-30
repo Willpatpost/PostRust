@@ -1450,12 +1450,16 @@ impl ReflectionTargets {
                 .tiling(vk::ImageTiling::OPTIMAL)
                 .usage(usage)
                 .sharing_mode(vk::SharingMode::EXCLUSIVE);
-            // SAFETY: fresh object; push it to the partial bundle's
-            // image vector immediately so release() can free it on error.
             // Fault check before image creation (site: Wet, stage: Image)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::Image)?;
+            // SAFETY: fresh object; push it to the partial bundle's
+            // image vector immediately so release() can free it on error.
             let image = unsafe { ctx.create_target_image(&image_info, what) }?;
             images.push(image);
+            // SAFETY: ash FFI — the image was just created and
+            // pushed to the partial bundle (the immediate-
+            // registration discipline); the requirements query is a
+            // plain copy.
             let requirements = unsafe { ctx.device.get_image_memory_requirements(image) };
             // Fault check before memory type lookup (site: Wet, stage: MemoryLookup)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::MemoryLookup)?;
@@ -1468,14 +1472,19 @@ impl ReflectionTargets {
             let memory_info = vk::MemoryAllocateInfo::default()
                 .allocation_size(requirements.size)
                 .memory_type_index(memory_index);
-            // SAFETY: push the memory immediately after allocation
-            // (it's bound to the image we just pushed).
             // Fault check before memory allocation (site: Wet, stage: Memory)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::Memory)?;
+            // SAFETY: push the memory immediately after allocation
+            // (it's bound to the image we just pushed).
             let memory = unsafe { ctx.allocate_target_memory(&memory_info, what) }?;
             memories.push(memory);
             // Fault check before memory binding (site: Wet, stage: Bind)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::Bind)?;
+            // SAFETY: the image and memory are the partial bundle's
+            // own fresh pair (both pushed above, index-aligned),
+            // each never bound before (Vulkan allows exactly one
+            // binding), sized by the requirements the same pair
+            // produced.
             unsafe { ctx.device.bind_image_memory(image, memory, 0) }
                 .map_err(|error| RendererError::vk(error, what))?;
             let subresource = vk::ImageSubresourceRange {
@@ -1489,9 +1498,9 @@ impl ReflectionTargets {
                 .view_type(vk::ImageViewType::TYPE_2D)
                 .format(format)
                 .subresource_range(subresource);
-            // SAFETY: push the view immediately after creation.
             // Fault check before view creation (site: Wet, stage: View)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::View)?;
+            // SAFETY: push the view immediately after creation.
             let view = unsafe { ctx.create_target_image_view(&view_info, what) }?;
             views.push(view);
             Ok(())
@@ -1561,8 +1570,8 @@ impl ReflectionTargets {
                 .layers(1);
             // Fault check before framebuffer creation (site: Wet, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::Framebuffer)?;
-            // SAFETY: fresh object; the partial state owns it.
             let framebuffer =
+                // SAFETY: fresh object; the partial state owns it.
                 unsafe { ctx.create_target_framebuffer(&info, "reflection framebuffer") }?;
             self.framebuffers.push(framebuffer);
         }
