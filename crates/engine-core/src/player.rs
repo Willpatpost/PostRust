@@ -117,8 +117,14 @@
 //! linear path (the oversized-equivalence battery pins the order tie
 //! at K=2; the coarse-level batteries pin it at the audit's K=64
 //! scale, with the K-slope measurement matrix recording the
-//! fan-out's removal).
+//! fan-out's removal). The candidate gather runs into the grid's
+//! REUSABLE scratch buffer (F-1, the `CensusIndexScratch`
+//! caller-owned-reusable-buffer discipline applied to this funnel):
+//! cleared and refilled in place per query, capacity retained — once
+//! warm, a broad-phase query allocates NOTHING (the re-sort + dedup
+//! stay verbatim: the canonical order IS the determinism pin).
 
+use std::cell::{RefCell, RefMut};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
 use std::time::Duration;
@@ -548,6 +554,25 @@ struct StaticGrid {
     /// every collider within the coarse cap (the audit's 400 m slabs
     /// cover 26 coarse cells — coarse-resident, not residual).
     oversized: Vec<(bool, u32)>,
+    /// The REUSABLE candidate scratch (F-1, the bc5 optimality
+    /// finding — the engine's own CensusIndexScratch /
+    /// `scratch_follow_ups` caller-owned-reusable-buffer discipline,
+    /// applied to its hottest funnel): every query's candidate
+    /// gather CLEARS AND REFILLS this one buffer in place, capacity
+    /// retained across queries — once warm, a query allocates
+    /// NOTHING (the GrowthWindow per-query-`Vec` class eliminated
+    /// from the movement tick's broad phase). Interior mutability
+    /// (`RefCell`) because every funnel is `&self` (the public query
+    /// contract is frozen; the allocation census measures exactly
+    /// these signatures): the guard is borrowed for exactly the
+    /// candidate walk of one query, and no narrow phase ever
+    /// re-enters a world query, so the borrow is exclusive by
+    /// construction. No `CollisionWorld` crosses a thread anywhere
+    /// in the workspace (grep-verified; the persist worker and
+    /// soak-writer threads carry engine-persist payloads only), so
+    /// single-threaded access is the only access — the `RefCell` is
+    /// a compile-time `!Sync` declaration of exactly that contract.
+    scratch: RefCell<Vec<(bool, u32)>>,
 }
 
 /// The cell index of one coordinate: floor(coord /
@@ -824,12 +849,22 @@ impl StaticGrid {
     /// holds with oversized colliders present, ties included (the
     /// oversized-equivalence battery pins the order tie explicitly,
     /// and the coarse-level battery extends it to the audit's scale).
+    /// The gather runs into the grid's REUSABLE scratch (F-1, the
+    /// `CensusIndexScratch` discipline): cleared and refilled in
+    /// place, capacity retained — once warm, a query allocates
+    /// nothing — and returned as a borrow guard the caller walks
+    /// while it holds (one query at a time; no narrow phase
+    /// re-enters). The buffer CONTENT is byte-for-byte the sequence
+    /// the per-query `Vec` produced: the same walks, the same
+    /// single re-sort, the same dedup — the determinism pin is the
+    /// ORDER, and the order is untouched.
     fn candidates(
         &self,
         spans: [(i32, i32); 3],
         coarse_spans: [(i32, i32); 3],
-    ) -> Vec<(bool, u32)> {
-        let mut entries: Vec<(bool, u32)> = Vec::new();
+    ) -> RefMut<'_, Vec<(bool, u32)>> {
+        let mut entries = self.scratch.borrow_mut();
+        entries.clear();
         for cx in spans[0].0..=spans[0].1 {
             for cy in spans[1].0..=spans[1].1 {
                 for cz in spans[2].0..=spans[2].1 {
@@ -963,11 +998,16 @@ impl CollisionWorld {
     /// out-of-domain extents, and when the [`GRID_CELL_WASTE_FACTOR`]
     /// crossover guard fires (the cell walk would outcost the linear
     /// narrow phases) — the exact linear path in every `None` case.
+    /// The `Some` arm is the grid's REUSABLE candidate scratch
+    /// (F-1): cleared, refilled, re-sorted, deduped in place and
+    /// returned as a borrow guard — byte-for-byte the sequence the
+    /// per-query `Vec` produced (the same walks, the same re-sort,
+    /// the same dedup), allocated at most while warming.
     fn grid_candidates(
         &self,
         extent_min: [f32; 3],
         extent_max: [f32; 3],
-    ) -> Option<Vec<(bool, u32)>> {
+    ) -> Option<RefMut<'_, Vec<(bool, u32)>>> {
         let BroadPhase::Grid(grid) = &self.grid else {
             return None;
         };
@@ -1014,7 +1054,7 @@ impl CollisionWorld {
         player_max: [f32; 3],
         axis: usize,
         delta: f32,
-    ) -> Option<Vec<(bool, u32)>> {
+    ) -> Option<RefMut<'_, Vec<(bool, u32)>>> {
         if !delta.is_finite() {
             return None;
         }
@@ -1046,7 +1086,7 @@ impl CollisionWorld {
         from: [f32; 3],
         to: [f32; 3],
         margin: f32,
-    ) -> Option<Vec<(bool, u32)>> {
+    ) -> Option<RefMut<'_, Vec<(bool, u32)>>> {
         if !(margin.is_finite() && margin >= 0.0) {
             return None;
         }
@@ -1096,7 +1136,7 @@ impl CollisionWorld {
     /// order — bit-identical results; see the module docs).
     pub fn box_overlaps(&self, min: [f32; 3], max: [f32; 3]) -> bool {
         if let Some(candidates) = self.grid_candidates(min, max) {
-            for (rotated, index) in candidates {
+            for &(rotated, index) in &*candidates {
                 let overlaps = if rotated {
                     self.rotated[index as usize].overlaps_box(min, max)
                 } else {
@@ -1136,7 +1176,7 @@ impl CollisionWorld {
     pub fn segment_hit(&self, from: [f32; 3], to: [f32; 3], margin: f32) -> Option<f32> {
         let mut best: Option<f32> = None;
         if let Some(candidates) = self.grid_candidates_for_segment(from, to, margin) {
-            for (rotated, index) in candidates {
+            for &(rotated, index) in &*candidates {
                 let hit = if rotated {
                     segment_rotated_hit(from, to, &self.rotated[index as usize], margin)
                         .map(|(t, _)| t)
@@ -1201,7 +1241,7 @@ impl CollisionWorld {
         if let Some(candidates) =
             self.grid_candidates_for_sweep(player_min, player_max, axis, delta)
         {
-            for (rotated, index) in candidates {
+            for &(rotated, index) in &*candidates {
                 let face = if rotated {
                     self.rotated[index as usize].sweep_axis_box(player_min, player_max, axis, delta)
                 } else {
@@ -1248,7 +1288,7 @@ impl CollisionWorld {
     pub fn depenetration(&self, player_min: [f32; 3], player_max: [f32; 3]) -> Option<[f32; 3]> {
         let mut best: Option<([f32; 3], f32)> = None;
         if let Some(candidates) = self.grid_candidates(player_min, player_max) {
-            for (rotated, index) in candidates {
+            for &(rotated, index) in &*candidates {
                 let candidate = if rotated {
                     self.rotated[index as usize].push_out_box(player_min, player_max, self.ground_y)
                 } else {
@@ -1649,11 +1689,9 @@ pub fn constrain_camera_pose(
 // no-extrapolation trade (the audit's own observation that ordinary
 // interpolation adds up to a tick of presentation delay; the
 // first-person look channel is exempted by its pending-look
-// choice). At an EXACT tick boundary (accumulator zero — every
-// 60 Hz-render/60 Hz-tick frame, and every headless
-// tick-then-render read) the presented pose is the CURRENT state,
-// so the 1:1 cadence and every tick-then-render caller keep
-// today's zero-lag behavior verbatim.
+// choice). Exact live tick boundaries start at the previous pose,
+// continuing the prior window. Explicit scripted steps present the
+// latest pose and hold it until live advancement executes a tick.
 
 /// Interpolates one angle along the SHORTEST ARC from `from` toward
 /// `to` at fraction `alpha`: the rotation delta is first mapped into
@@ -2067,6 +2105,9 @@ pub struct PlayerDriver {
     /// pose was stepped FROM); never read by the simulation, the
     /// trace, or any fingerprint — presentation only.
     previous_state: PlayerState,
+    /// A scripted step presents its resulting pose immediately. Hold
+    /// that pose until a live tick opens a new interpolation window.
+    hold_scripted_pose: bool,
     config: PlayerConfig,
     world: CollisionWorld,
     dt: f32,
@@ -2119,6 +2160,7 @@ impl PlayerDriver {
             // some pre-construction pose. A reset that rebuilds the
             // driver (the encounter's full-round reset) inherits this.
             previous_state: state,
+            hold_scripted_pose: false,
             config,
             world,
             dt: 1.0 / (rate as f32),
@@ -2281,6 +2323,9 @@ impl PlayerDriver {
             }
         }
         self.accumulator_ns -= executed * self.period_ns;
+        if executed > 0 {
+            self.hold_scripted_pose = false;
+        }
         DriveStep {
             executed_ticks: executed as u32,
             outstanding_ticks: (self.accumulator_ns / self.period_ns) as u64,
@@ -2290,13 +2335,15 @@ impl PlayerDriver {
 
     /// Runs exactly `ticks` fixed ticks with scripted intents — the
     /// headless deterministic path (`intent_at` receives the global
-    /// headless tick index).
+    /// headless tick index). A nonempty run presents the latest
+    /// scripted pose until live advancement executes another tick.
     pub fn run_headless(&mut self, ticks: u64, intent_at: impl Fn(u64) -> MoveIntent) {
         for _ in 0..ticks {
             let intent = intent_at(self.headless_ticks);
             self.headless_ticks += 1;
             self.tick(intent);
         }
+        self.hold_scripted_pose |= ticks > 0;
     }
 
     fn tick(&mut self, intent: MoveIntent) {
@@ -2354,19 +2401,13 @@ impl PlayerDriver {
         (self.accumulator_ns % self.period_ns) as f32 / self.period_ns as f32
     }
 
-    /// E9: the render interpolation alpha — the presentation policy
-    /// over [`Self::interpolation_fraction`]. TWO pin rules: while
-    /// ticks are OUTSTANDING (the bounded catch-up clamp left due
-    /// ticks unexecuted) the alpha is 1.0 — the presentation falls
-    /// back to the current authoritative pose and NEVER extrapolates
-    /// ahead of the simulation; and at an EXACT tick boundary
-    /// (remainder zero) the alpha is likewise 1.0 — the presented
-    /// instant coincides with the just-completed tick, so the pose
-    /// IS the current state (every 60 Hz-render/60 Hz-tick frame and
-    /// every headless tick-then-render read keeps today's zero-lag
-    /// behavior verbatim). Otherwise it is the fractional remainder.
+    /// The fractional remainder for live interpolation, including
+    /// zero at the start of each new tick window. Outstanding ticks
+    /// and explicit scripted steps present the current pose. Leaving
+    /// either hold requires a live tick, so interpolation resumes
+    /// with a new pair of poses.
     pub fn render_alpha(&self) -> f32 {
-        if self.outstanding_ticks() > 0 || self.accumulator_ns.is_multiple_of(self.period_ns) {
+        if self.outstanding_ticks() > 0 || self.hold_scripted_pose {
             1.0
         } else {
             self.interpolation_fraction()
@@ -2393,7 +2434,9 @@ impl PlayerDriver {
     /// takes the plain interpolation (smooth follow, at most one
     /// tick of presentation lag — the accepted camera-follow trade;
     /// pending look is NOT applied ahead of the tick there).
-    /// Non-finite pending-look components are zeroed for the
+    /// An invalid config leaves the first-person orientation at the
+    /// authoritative pose, matching the simulation's refusal to apply
+    /// input. Non-finite pending-look components are zeroed for the
     /// presentation read only — the tick's own sanitation (F5) and
     /// its counters are untouched, and a focus-loss
     /// [`Self::clear_pending_input`] discards the presentation lead
@@ -2403,9 +2446,13 @@ impl PlayerDriver {
         let mut presented =
             interpolate_player_state(&self.previous_state, &self.state, self.render_alpha());
         if presented.camera_mode == CameraMode::FirstPerson {
-            presented.yaw = self.state.yaw + finite_or_zero(self.pending_look.0);
-            presented.pitch = (self.state.pitch + finite_or_zero(self.pending_look.1))
-                .clamp(-self.config.pitch_limit, self.config.pitch_limit);
+            presented.yaw = self.state.yaw;
+            presented.pitch = self.state.pitch;
+            if config_is_valid(&self.config) {
+                presented.yaw += finite_or_zero(self.pending_look.0);
+                presented.pitch = (presented.pitch + finite_or_zero(self.pending_look.1))
+                    .clamp(-self.config.pitch_limit, self.config.pitch_limit);
+            }
         }
         presented
     }
@@ -3610,6 +3657,14 @@ mod tests {
         );
         assert_eq!(driver.state().velocity, [0.0, 0.0, 0.0]);
         assert_eq!(driver.trace().len(), 10, "the frozen state is traced");
+        driver.advance(
+            Duration::from_millis(1),
+            MoveIntent {
+                look: (0.3, 0.3),
+                ..idle()
+            },
+        );
+        assert_eq!(driver.presentation_state(), *driver.state());
     }
 
     fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -5325,6 +5380,11 @@ mod tests {
             "the street-local candidate count is independent of the remote \
              oversized population (the K-slope the audit measured ~45×)"
         );
+        // The scratch borrow guards end here (F-1: the reusable
+        // scratch serves one query at a time — the determinism bar
+        // below re-queries both worlds).
+        drop(remote);
+        drop(local);
 
         // THE DETERMINISM BAR (at scale, K=256): the same world
         // through the grid path vs the forced-linear twin — every

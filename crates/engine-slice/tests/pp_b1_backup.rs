@@ -8,7 +8,7 @@
 //! manifests, tampered journals, truncated databases, mixed-time
 //! pairings, and the never-quiet-overwrite rule.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use engine_core::{Encoder, LodLevel, PresenceSample, Spine};
@@ -133,6 +133,15 @@ fn durable_boundary(
 
 #[test]
 fn quiescent_backup_verifies_and_the_source_stands() {
+    const RESTORE_BARE_NAMES: &str = "POSTRUST_PP_B1_RESTORE_BARE_NAMES_CHILD";
+    if std::env::var_os(RESTORE_BARE_NAMES).is_some() {
+        let db = PathBuf::from("bare.db");
+        let journal = Path::new("bare.t1");
+        restore_backup(Path::new("backup-set"), &db, journal).unwrap();
+        SessionCrossing::recover_at(&StoreLocation::Database(db), journal, "backup-campaign")
+            .expect("ordinary recovery accepts bare restore filenames");
+        return;
+    }
     let near = near_region_4();
     let far = far_from_region_4();
     // THE CAMPAIGN — the graceful-close arc over the SQLite provider;
@@ -179,6 +188,22 @@ fn quiescent_backup_verifies_and_the_source_stands() {
     // The re-verification is idempotent — the set stands.
     let again = verify_backup(&dir.output()).expect("the completed set re-verifies");
     assert_eq!(again, summary_before);
+    check_restore_destinations(&dir);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "quiescent_backup_verifies_and_the_source_stands"])
+        .env(RESTORE_BARE_NAMES, "1")
+        .current_dir(&dir.0)
+        .output()
+        .expect("spawn bare-name restore with an isolated working directory");
+    assert!(
+        child.status.success(),
+        "bare-name restore failed:\n{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    for name in ["bare.db", "bare.t1"] {
+        assert!(dir.0.join(name).is_file());
+    }
     // The source campaign is intact and still recoverable through
     // the real machinery (never a quiet overwrite — only the ratified
     // checkpoint touched it).
@@ -194,6 +219,101 @@ fn quiescent_backup_verifies_and_the_source_stands() {
         backup_campaign(&dir.db(), &dir.journal(), &dir.output()),
         Err(BackupError::Layout { .. })
     ));
+}
+
+fn check_restore_destinations(dir: &TestDir) {
+    let restored_db = dir.0.join("restored.db");
+    let restored_journal = dir.0.join("restored.t1");
+    let no_parent = dir.0.join("missing-parent").join("restored.t1");
+    assert!(matches!(
+        restore_backup(&dir.output(), &restored_db, &no_parent),
+        Err(BackupError::Io {
+            op: "claim the journal destination",
+            source,
+            ..
+        }) if source.kind() == std::io::ErrorKind::NotFound
+    ));
+    assert!(
+        !restored_db.exists(),
+        "a failed second claim releases the first"
+    );
+
+    for (existing, untouched) in [
+        (&restored_db, &restored_journal),
+        (&restored_journal, &restored_db),
+    ] {
+        std::fs::write(existing, b"existing data").unwrap();
+        assert!(matches!(
+            restore_backup(&dir.output(), &restored_db, &restored_journal),
+            Err(BackupError::Layout { .. })
+        ));
+        assert_eq!(std::fs::read(existing).unwrap(), b"existing data");
+        assert!(!untouched.exists());
+        std::fs::remove_file(existing).unwrap();
+    }
+
+    let wal = dir.0.join("restored.db-wal");
+    std::fs::write(&wal, b"existing WAL bytes").unwrap();
+    assert!(matches!(
+        restore_backup(&dir.output(), &restored_db, &restored_journal),
+        Err(BackupError::Layout { .. })
+    ));
+    assert_eq!(std::fs::read(&wal).unwrap(), b"existing WAL bytes");
+    assert!(!restored_db.exists() && !restored_journal.exists());
+    std::fs::remove_file(&wal).unwrap();
+
+    let journal_pointer = dir.0.join(format!(
+        "restored.t1{}",
+        engine_persist::rotation::JOURNAL_ACTIVE_SUFFIX
+    ));
+    assert!(matches!(
+        restore_backup(&dir.output(), &journal_pointer, &restored_journal),
+        Err(BackupError::Layout { .. })
+    ));
+    assert!(!journal_pointer.exists() && !restored_journal.exists());
+    let subdirectory = dir.0.join("subdirectory");
+    std::fs::create_dir(&subdirectory).unwrap();
+    let alias = subdirectory.join("..").join("restored.db");
+    assert!(restore_backup(&dir.output(), &restored_db, &alias).is_err());
+    assert!(!restored_db.exists(), "the first claim is released");
+    #[cfg(windows)]
+    {
+        let case_alias = dir.0.join("RESTORED.DB");
+        std::fs::write(&restored_db, b"case sensitivity probe").unwrap();
+        let case_insensitive = case_alias.exists();
+        std::fs::remove_file(&restored_db).unwrap();
+        if case_insensitive {
+            assert!(restore_backup(&dir.output(), &restored_db, &case_alias).is_err());
+            assert!(
+                !restored_db.exists(),
+                "the case alias leaves no partial restore"
+            );
+        }
+    }
+    restore_backup(&dir.output(), &restored_db, &restored_journal).unwrap();
+    let _restored = SessionCrossing::recover_at(
+        &StoreLocation::Database(restored_db),
+        &restored_journal,
+        "backup-campaign",
+    )
+    .expect("ordinary recovery accepts distinct restore destinations");
+}
+
+#[test]
+fn backup_refuses_unrelated_and_missing_databases_without_initializing_them() {
+    let dir = TestDir::new("backup-refuses-non-campaign");
+    assert!(backup_campaign(&dir.db(), &dir.journal(), &dir.output()).is_err());
+    assert!(!dir.db().exists());
+    assert!(!dir.output().exists());
+
+    let db = rusqlite::Connection::open(dir.db()).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE inventory (id INTEGER);")
+        .unwrap();
+    drop(db);
+    let before = std::fs::read(dir.db()).unwrap();
+    assert!(backup_campaign(&dir.db(), &dir.journal(), &dir.output()).is_err());
+    assert_eq!(std::fs::read(dir.db()).unwrap(), before);
+    assert!(!dir.output().exists());
 }
 
 #[test]

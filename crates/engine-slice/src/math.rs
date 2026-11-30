@@ -295,15 +295,27 @@ impl ExactWindowStats {
 
     /// Materializes the sorted scratch copy if the cache is stale —
     /// the single sort per observed new sample. The copy is written
-    /// oldest→newest (the legacy Vec's order) through the arrival-view
-    /// iterator, into the retained-capacity scratch.
+    /// oldest→newest (the legacy Vec's order) by DIRECT ring-index
+    /// walk into the retained-capacity scratch — no intermediate
+    /// allocation ([`Self::samples_in_arrival_order`] materializes a
+    /// fresh `Vec<f64>` and is reserved for tests and diagnostics;
+    /// routing this copy through it cost one heap allocation per
+    /// materialization, the growth-window class the engine's
+    /// zero-allocation discipline forbids on its own instrument).
     fn ensure_sorted(&self) {
         if self.cache_valid.get() {
             return;
         }
         let mut sorted = self.sorted.borrow_mut();
         sorted.clear();
-        sorted.extend(self.samples_in_arrival_order());
+        // The identical modulo arithmetic the arrival view uses,
+        // walked straight into the retained scratch: `write` is the
+        // NEXT write position, so the oldest sample sits at
+        // `(write + capacity − filled) mod capacity`.
+        let start = (self.write + self.capacity - self.filled) % self.capacity;
+        for offset in 0..self.filled {
+            sorted.push(self.window[(start + offset) % self.capacity]);
+        }
         sorted.sort_by(|a, b| a.total_cmp(b));
         self.sorts.set(self.sorts.get() + 1);
         self.cache_valid.set(true);

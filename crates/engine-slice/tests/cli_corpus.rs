@@ -340,6 +340,82 @@ fn corner_mode_keeps_its_pre_e11_strict_refusals() {
     assert_refusal(&output, "unrecognized corner option");
 }
 
+#[cfg(feature = "sqlite")]
+#[test]
+fn app_creates_and_reopens_a_project_in_separate_processes() {
+    let root = fresh_dir("editor-project");
+    let project = root.join("Test Project");
+    let path = project.to_str().unwrap();
+
+    let refused = run_binary(&["--app", "open", path]);
+    assert_refusal(&refused, "open project directory");
+    assert!(!project.exists());
+
+    for (action, expected) in [("new", "created"), ("open", "opened")] {
+        let output = run_binary(&["--app", action, path]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.starts_with(&format!("{expected} project \"Test Project\"")));
+        assert!(stdout.contains("(tick 0)"));
+        assert!(stdout.contains("object 1 \"Crate\" at [0.0, 0.0, 0.0]"));
+    }
+
+    let duplicate = run_binary(&["--app", "new", path]);
+    assert_refusal(&duplicate, "create project directory");
+
+    let active = engine_slice::app::Project::open(&project).unwrap();
+    let competing = run_binary(&["--app", "open", path]);
+    assert_refusal(&competing, "recover project");
+    active.close().unwrap();
+
+    let invalid = run_binary(&["--app", "move", path, "1", "NaN", "0", "0"]);
+    assert_refusal(&invalid, "finite translation coordinate");
+    let unknown = run_binary(&["--app", "move", path, "2", "3", "4", "5"]);
+    assert_refusal(&unknown, "no object with ID 2");
+
+    // Return to an older payload, then reuse previously saved content again.
+    for (x, y, z) in [("3.5", "4", "-5"), ("0", "0", "0"), ("3.5", "4", "-5")] {
+        let edit = run_binary(&["--app", "move", path, "1", x, y, z]);
+        assert!(
+            edit.status.success(),
+            "{}",
+            String::from_utf8_lossy(&edit.stderr)
+        );
+    }
+    let reopened = run_binary(&["--app", "open", path]);
+    let stdout = String::from_utf8_lossy(&reopened.stdout);
+    assert!(reopened.status.success() && stdout.contains("(tick 0)"));
+    assert!(stdout.contains("object 1 \"Crate\" at [3.5, 4.0, -5.0]"));
+
+    // Authored edits travel through the same backup as the runtime snapshot.
+    use engine_slice::backup::{backup_campaign, restore_backup};
+    let project = project.canonicalize().unwrap();
+    let backup = root.join("backup");
+    backup_campaign(
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+        &backup,
+    )
+    .unwrap();
+    std::fs::rename(&project, root.join("original")).unwrap();
+    std::fs::create_dir(&project).unwrap();
+    restore_backup(
+        &backup,
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+    )
+    .unwrap();
+    let restored = engine_slice::app::Project::open(&project).unwrap();
+    assert_eq!(restored.object().id, 1);
+    assert_eq!(restored.object().translation, [3.5, 4.0, -5.0]);
+    restored.close().unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn demo_persist_headless_historical_smoke_stays_green() {
     // The CI recovery-smoke shape: a bounded headless campaign run

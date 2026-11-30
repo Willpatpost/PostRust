@@ -1630,9 +1630,9 @@ fn run_free_look(
                 size,
             ))
             .map_err(|e| e.to_string())?;
-        if frame.deferred {
-            // The drawable is temporarily unavailable (mid-transition):
-            // poll quietly, present nothing, retry — no recreation storm.
+        if frame.deferred || frame.present_out_of_date {
+            // Poll and retry when the drawable is unavailable or the
+            // present was rejected for an out-of-date swapchain.
             // R04's coherence: this frame's ticks are NOT lost for the
             // crowd. The weather consumed `shares.weather` above the
             // submission (finding 18's order, pinned by the

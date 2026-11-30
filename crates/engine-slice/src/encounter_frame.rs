@@ -488,7 +488,8 @@ mod tests {
         demo.driver.state_mut().position = [-5.5, 0., 1.5];
         demo.driver.state_mut().toggle_camera_mode();
         demo.driver.snap_presentation();
-        demo.tick(
+        demo.advance_frame(
+            Duration::from_nanos(16_666_666),
             MoveIntent {
                 forward: 1,
                 look: (0.2, 0.),

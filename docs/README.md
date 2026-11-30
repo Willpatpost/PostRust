@@ -1,5 +1,8 @@
 # PostRust docs
 
+- [Engine review at `d2e8fdc` (2026-11-29)](ENGINE-REVIEW-2026-11-29.md) records eight findings, their evidence, and proposed regression tests.
+- [Desktop editor development roadmap](EDITOR-ROADMAP.md) sequences project safety, the first durable scene edit, play mode, and an installable alpha.
+
 The engineering program's control plane lives in **`engineering-excellence/`** —
 start at its `README.md`. Everything else from the earlier development eras
 (the stage/cycle/era/PP records, the old status and decision documents) was

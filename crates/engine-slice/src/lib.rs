@@ -3,6 +3,9 @@
 //! The binary is a thin stdin loop; all logic lives here so tests can drive
 //! the same code path without spawning a process.
 
+#[cfg(feature = "sqlite")]
+pub mod app;
+
 // (D-EE-10 item 4) The PP-B1 backup tool captures and verifies the
 // SQLITE campaign database — the module exists only under
 // engine-slice's `sqlite` feature (DEFAULT ON; a

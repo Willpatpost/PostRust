@@ -58,20 +58,15 @@ fn settled_walking_driver() -> PlayerDriver {
         "the player never landed within 600 ticks"
     );
     let forward = MoveIntent { forward: 1, ..idle };
-    driver.run_headless(1, |_| forward);
+    driver.advance(Duration::from_nanos(TICK_PERIOD_NS), forward);
     driver
 }
 
 /// The audit's probe: sample the presented camera pose once per
 /// display frame while the player walks forward, and count DISTINCT
 /// camera positions. One leading display frame brings the loop to
-/// STEADY STATE first (the probe samples a running render loop, not
-/// the launch instant: at an exact tick boundary the accumulator
-/// rule correctly presents the just-completed tick's pose VERBATIM,
-/// and the first post-boundary sample 2 ns later legitimately rounds
-/// to the same f32 pose — a resolution artifact of co-locating those
-/// two instants, not sample repetition), then the initial sample
-/// plus one per advance are counted.
+/// STEADY STATE first, then the initial sample plus one per advance
+/// are counted.
 fn count_distinct_presented_camera_positions(frame_ns: u64, advances: u64) -> (usize, usize) {
     let mut driver = settled_walking_driver();
     let forward = MoveIntent {
@@ -79,8 +74,7 @@ fn count_distinct_presented_camera_positions(frame_ns: u64, advances: u64) -> (u
         ..MoveIntent::default()
     };
     let frame = Duration::from_nanos(frame_ns);
-    // The steady-state leading frame: the accumulator leaves the
-    // exact tick boundary so every sampled fraction is interior.
+    // The steady-state leading frame advances into the live tick window.
     driver.advance(frame, forward);
     let mut samples = 0usize;
     let mut distinct = 0usize;

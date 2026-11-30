@@ -332,12 +332,23 @@ impl SqliteMedium {
     /// read-only connection cannot map) fails closed with the typed
     /// error — never a silent empty view.
     pub fn open_read_only(path: impl Into<PathBuf>) -> Result<Self, MediumError> {
-        let db_path = path.into();
-        let conn = Connection::open_with_flags(
-            &db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )
-        .map_err(|e| sqlite_err("open read-only", e))?;
+        Self::open_existing_with_access(path.into(), true)
+    }
+
+    /// Opens an existing WAL campaign for writing.
+    /// Checks the existing schema and chain without initializing the database.
+    pub fn open_existing(path: impl Into<PathBuf>) -> Result<Self, MediumError> {
+        Self::open_existing_with_access(path.into(), false)
+    }
+
+    fn open_existing_with_access(db_path: PathBuf, read_only: bool) -> Result<Self, MediumError> {
+        let (flags, operation) = if read_only {
+            (OpenFlags::SQLITE_OPEN_READ_ONLY, "open read-only")
+        } else {
+            (OpenFlags::SQLITE_OPEN_READ_WRITE, "open existing database")
+        };
+        let conn = Connection::open_with_flags(&db_path, flags | OpenFlags::SQLITE_OPEN_URI)
+            .map_err(|e| sqlite_err(operation, e))?;
         // journal_mode is persistent in the database header — query
         // (never set) on a read-only connection and verify.
         let mode: String = conn
@@ -361,7 +372,11 @@ impl SqliteMedium {
                 ),
             });
         }
-        Self::finish_open(conn, db_path, true, None)
+        let medium = Self::finish_open(conn, db_path, read_only, None)?;
+        if !read_only {
+            configure_writable(&medium.conn, &SqliteMediumConfig::default())?;
+        }
+        Ok(medium)
     }
 
     /// §6.1's target lifecycle (the review corrective): opens the

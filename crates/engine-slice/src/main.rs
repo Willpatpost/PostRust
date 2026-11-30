@@ -234,6 +234,7 @@ fn mode_keyword(token: &str) -> Option<&str> {
         | "--save-selftest"
         | "--sim"
         | "--demo-persist"
+        | "--app"
         | "--scene"
         | "--corner"
         | "--render"
@@ -355,6 +356,13 @@ struct EncounterArgs {
     hud_scale: f32,
 }
 
+#[cfg(feature = "sqlite")]
+enum ProjectAction {
+    New,
+    Open,
+    Move { id: u64, translation: [f32; 3] },
+}
+
 /// The one parsed command (E11): typed per-mode options, validated
 /// in full before any store, window, or workload initialization.
 enum Command {
@@ -368,6 +376,11 @@ enum Command {
     },
     Sim(SimArgs),
     DemoPersist(Box<DemoPersistArgs>),
+    #[cfg(feature = "sqlite")]
+    AppProject {
+        action: ProjectAction,
+        root: PathBuf,
+    },
     // E10: the interactive/window modes — the payloads are
     // presentation-typed options, so the variants exist only under
     // the default-on `presentation` feature; a headless build
@@ -507,6 +520,10 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         return Ok(Command::Stdin);
     };
     match mode {
+        #[cfg(feature = "sqlite")]
+        "--app" => parse_app(args),
+        #[cfg(not(feature = "sqlite"))]
+        "--app" => Err("--app requires the sqlite feature".to_owned()),
         "--fingerprint-selftest" => no_option_mode(mode, args, Command::FingerprintSelftest),
         "--save-selftest" => no_option_mode(mode, args, Command::SaveSelftest),
         "--benchmark-persistence" => {
@@ -610,6 +627,38 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         "--soak" => Err(presentation_refusal(mode)),
         _ => unreachable!("mode_keyword returned a keyword without a parser arm"),
     }
+}
+
+#[cfg(feature = "sqlite")]
+fn parse_app(args: &[String]) -> Result<Command, String> {
+    let (root, action) = match args {
+        [flag] if flag == "--app" => return Ok(Command::Help),
+        [flag, action, root] if flag == "--app" && action == "new" => (root, ProjectAction::New),
+        [flag, action, root] if flag == "--app" && action == "open" => (root, ProjectAction::Open),
+        [flag, action, root, id, x, y, z] if flag == "--app" && action == "move" => {
+            let coordinate = |text: &str| {
+                text.parse::<f32>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| {
+                        format!("expected a finite translation coordinate, got {text:?}")
+                    })
+            };
+            let id = parse_u64("object ID", id)?;
+            let translation = [coordinate(x)?, coordinate(y)?, coordinate(z)?];
+            (root, ProjectAction::Move { id, translation })
+        }
+        _ => {
+            return Err(
+                "usage: --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z>"
+                    .to_owned(),
+            );
+        }
+    };
+    Ok(Command::AppProject {
+        action,
+        root: root.into(),
+    })
 }
 
 /// `--sim` — the Stage 3 headless simulation options. The old
@@ -1334,6 +1383,12 @@ const HELP: &str = "PostRust engine demos and benchmarks
 Usage: engine-slice [MODE] [OPTIONS]
        engine-slice --help
 
+Project commands
+  --app new <directory>              Create an editor project (SQLite)
+  --app open <directory>             Recover an editor project (SQLite)
+  --app move <directory> <id> <x> <y> <z>
+                                    Save an authored object translation (SQLite)
+
 Interactive modes
   --window [--dummy]                 SDL window and input
   --render [--regions]               Vulkan scene and optional region LOD
@@ -1427,6 +1482,38 @@ fn main() {
         }
     };
     match command {
+        #[cfg(feature = "sqlite")]
+        Command::AppProject { action, root } => {
+            use engine_slice::app::Project;
+            let result = (|| -> Result<(), String> {
+                let (project, status) = match action {
+                    ProjectAction::New => (Project::create(&root)?, "created"),
+                    ProjectAction::Open => (Project::open(&root)?, "opened"),
+                    ProjectAction::Move { id, translation } => {
+                        let mut project = Project::open(&root)?;
+                        project.move_object(id, translation)?;
+                        (project, "saved")
+                    }
+                };
+                let object = project.object();
+                let message = format!(
+                    "{status} project {:?} at {} (tick {})\nobject {} {:?} at {:?}",
+                    project.name,
+                    project.root.display(),
+                    project.spine.clock().0,
+                    object.id,
+                    object.name,
+                    object.translation,
+                );
+                project.close()?;
+                println!("{message}");
+                Ok(())
+            })();
+            if let Err(error) = result {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
         Command::Help => {
             println!("{HELP}");
             // E10: the headless build's own note — appended after the

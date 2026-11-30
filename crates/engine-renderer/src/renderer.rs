@@ -191,6 +191,9 @@ pub struct FrameResult {
     /// capabilities — minimized or mid-transition): nothing happened;
     /// poll and try again next frame.
     pub deferred: bool,
+    /// Rendering was submitted and presentation reported an out-of-date
+    /// swapchain. Retry on the next frame so the renderer can recreate it.
+    pub present_out_of_date: bool,
     pub gpu_render_ms: Option<f64>,
     pub geometry: GeometryStats,
 }
@@ -1825,6 +1828,7 @@ impl Renderer {
             recreated: outcome.recreated,
             suboptimal: outcome.suboptimal,
             deferred: outcome.deferred,
+            present_out_of_date: outcome.present_out_of_date,
             gpu_render_ms: outcome.gpu_render_ms,
             geometry: GeometryStats {
                 scene_drawn: outcome.region.drawn,
