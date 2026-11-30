@@ -1645,6 +1645,43 @@ mod tests {
         );
     }
 
+    /// RENDER-03 (nov29audit): the negotiated depth pick's decision
+    /// over the FULL support matrix of the three probed formats —
+    /// D32_SFLOAT > D24_UNORM_S8_UINT > D16_UNORM, and a device
+    /// supporting NONE of the three is a typed refusal, never a
+    /// format. The pre-fix `pick_depth_format` final arm returned
+    /// D16_UNORM unchecked on that last row, contradicting the
+    /// pick's own "never creates an invalid device state" doc; the
+    /// refusal decision lives here, pure, because a real device
+    /// cannot be made to support none of the three — this battery
+    /// is the only honest witness surface for the edge.
+    #[test]
+    fn negotiated_depth_pick_matrix_refuses_when_nothing_is_supported() {
+        use vk::Format as F;
+        // D32 wins whenever it is supported (four combinations).
+        assert_eq!(negotiate_depth_format(true, true, true), Some(F::D32_SFLOAT));
+        assert_eq!(negotiate_depth_format(true, true, false), Some(F::D32_SFLOAT));
+        assert_eq!(negotiate_depth_format(true, false, true), Some(F::D32_SFLOAT));
+        assert_eq!(negotiate_depth_format(true, false, false), Some(F::D32_SFLOAT));
+        // Else D24_S8 (two remaining combinations).
+        assert_eq!(
+            negotiate_depth_format(false, true, true),
+            Some(F::D24_UNORM_S8_UINT)
+        );
+        assert_eq!(
+            negotiate_depth_format(false, true, false),
+            Some(F::D24_UNORM_S8_UINT)
+        );
+        // Else D16 (the last supported combination).
+        assert_eq!(negotiate_depth_format(false, false, true), Some(F::D16_UNORM));
+        // THE RENDER-03 EDGE: nothing supported — a refusal (`None`),
+        // never the unchecked D16_UNORM the pre-fix final arm
+        // produced. The refusal precedes preference resolution, so
+        // no `DepthFormatPreference` can rescue an unsupported
+        // device into an invalid pick.
+        assert_eq!(negotiate_depth_format(false, false, false), None);
+    }
+
     /// CA-12 (F12): the shared narrowing's representability edges —
     /// the domain ceiling admits, everything above it refuses with
     /// the budget named. These are plain `Result` checks (no

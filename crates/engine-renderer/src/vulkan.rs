@@ -868,6 +868,24 @@ mod policy_tests {
         );
     }
 
+    /// RENDER-03 (nov29audit): the none-supported depth refusal is
+    /// TYPED and names the three probed formats — a device whose
+    /// optimal tiling supports none of D32_SFLOAT /
+    /// D24_UNORM_S8_UINT / D16_UNORM refuses construction with this
+    /// arm (the pre-fix `pick_depth_format` final arm returned an
+    /// unchecked D16_UNORM, contradicting the pick's own "never
+    /// creates an invalid device state" doc). The Display contract
+    /// is pinned so the refusal's diagnostic can never silently
+    /// degrade to a generic failure that hides which formats were
+    /// probed.
+    #[test]
+    fn no_depth_format_refusal_names_the_three_probed_formats() {
+        let text = RendererError::NoDepthFormat.to_string();
+        assert!(text.contains("D32_SFLOAT"), "names D32: {text}");
+        assert!(text.contains("D24_UNORM_S8_UINT"), "names D24_S8: {text}");
+        assert!(text.contains("D16_UNORM"), "names D16: {text}");
+    }
+
     /// CA-13 (F13/A14): the latch's discipline, pure — the first
     /// device loss latches its operation, later observations never
     /// overwrite the first context, non-loss errors never latch, and
