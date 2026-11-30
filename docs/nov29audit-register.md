@@ -226,3 +226,28 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   na10 2 + na9 2, PRs #101/#102/#103/#104/#105/#106 — every one 20/20 green,
   seat-verified w/ teeth, composed-MEASURED pins). The wave-3 runway is recorded
   above.
+
+### P3 wave 3 (dispatched by orchestrator-review-18 ~13:55Z from main `3cbcde6`; landed by orchestrator-review-19)
+
+| Lane | Findings | State |
+|---|---|---|
+| na12 | PERSIST-08 + PERSIST-09 (the persist API residuals) | LANDED (PR #107, `298cdd6`) |
+| na13 | RENDER-03 + RENDER-04 + RENDER-05 + RENDER-08 (the renderer truth pass) | SEAT-VERIFIED (teeth x2, renderer 382/0/9 both legs MEASURED) — landing next behind #107 |
+| na14 | SHELL-02 + SHELL-04 (the shell edge pair) | SEAT-VERIFIED (teeth x2, core 705/2/25 MEASURED) — queued behind na13 (pin-disjoint, freshness pending) |
+
+- **14:40–15:10Z (orchestrator-review-19, the watchdog relief after the epoch-18 seat
+  went silent post-dispatch)** — **na12 LANDED (the P3 wave's seventh landing — wave 3
+  opens)**: PR #107 merged on 20/20 green (`298cdd6`). Lane
+  `ee/na12-persist-api-residuals` @ `3ed8bc5` (witness `0558dda` RED → fixes
+  `4b3cf63`/`3ed8bc5`; base `3cbcde6`, origin/main unmoved — no freshness merge),
+  seat-verified (fix-reverted teeth — the poison witness RED at the same
+  `worker_stats.rs:393` shape; persist **906/0/14** MEASURED, the workflow's own awk;
+  local-only 813/662, both gated literals HOLD; the PERSIST-08 no-production-caller
+  claim grep-verified). **PERSIST-09**: the stats lock recovers poison via
+  `into_inner` — diagnostics never amplifies a reader's failure into the worker's
+  recording path. **PERSIST-08 arm (b)** (the AGENTS.md lightweight-source lean — the
+  map buys K×M-entry residency + admission-site writes for a caller that does not
+  exist today): `#[doc(hidden)]` + the measured O(committed × envelopes) cost note
+  (~46 µs median for ONE query at 256 committed × 16 envelopes, ~139× the indexed
+  lookup — the A/B recorded in the lane report) naming the indexed `TransactionId`
+  family + the earning rule for a future map. **P3 scoreboard: 17 of 33.**
