@@ -232,7 +232,7 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
 | Lane | Findings | State |
 |---|---|---|
 | na12 | PERSIST-08 + PERSIST-09 (the persist API residuals) | LANDED (PR #107, `298cdd6`) |
-| na13 | RENDER-03 + RENDER-04 + RENDER-05 + RENDER-08 (the renderer truth pass) | SEAT-VERIFIED (teeth x2, renderer 382/0/9 both legs MEASURED) — landing next behind #107 |
+| na13 | RENDER-03 + RENDER-04 + RENDER-05 + RENDER-08 (the renderer truth pass) | LANDED (PR #108, `3d87840`, 20/20) |
 | na14 | SHELL-02 + SHELL-04 (the shell edge pair) | SEAT-VERIFIED (teeth x2, core 705/2/25 MEASURED) — queued behind na13 (pin-disjoint, freshness pending) |
 
 - **14:40–15:10Z (orchestrator-review-19, the watchdog relief after the epoch-18 seat
@@ -251,3 +251,18 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   (~46 µs median for ONE query at 256 committed × 16 envelopes, ~139× the indexed
   lookup — the A/B recorded in the lane report) naming the indexed `TransactionId`
   family + the earning rule for a future map. **P3 scoreboard: 17 of 33.**
+- **15:10–15:23Z** — **na13 LANDED (the P3 wave's eighth landing)**: PR #108 merged on
+  20/20 green (`3d87840`). Lane `ee/na13-renderer-truth` @ `99dc5c7` (witnesses
+  `e122bc3`/`bbe4fc6` RED → fixes `79f3cf0`/`e43db92`/`e50365a`/`99dc5c7` → the
+  post-#107 freshness merge `0c8c0c3`), seat-verified (teeth x2: the refusal
+  neutralized to the pre-fix unchecked D16 → the matrix battery RED; the
+  DeviceSelection Display flattened to the NoDevice masquerade → the witness RED;
+  renderer **382/0/9** composed-MEASURED on BOTH the tests-shard and
+  renderer-release legs — the prediction exact through the merge). **The landed
+  fixes**: RENDER-03 the none-supported depth refusal typed
+  (`RendererError::NoDepthFormat`, healthy path byte-identical); RENDER-04 selection
+  fail-closed — a failed query surfaces as `RendererError::DeviceSelection { step,
+  error }`, never masquerading as no-qualifying-device; RENDER-05 the indirect
+  manifest tells the 48-byte/three-kinds truth; RENDER-08 the scoped owners' SAFETY
+  comments name the invariant + the destruction-order guarantor (nonce skipped w/
+  rationale). **P3 scoreboard: 18 of 33.**
