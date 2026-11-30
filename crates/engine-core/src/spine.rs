@@ -1525,13 +1525,18 @@ thread_local! {
     /// per-transition update work; the keyed lanes' sift upkeep rides
     /// `T09_KEYED_ELEMENT_MOVES` beside it).
     static T09_CLASS_MAINTENANCE_EVENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// CORE-03's mechanism witness: one per `min_pending_due`
+    /// consultation of the blocked `(due, seq)` index that FOUND an
+    /// entry — exactly one per query on a non-empty blocked set, zero
+    /// under the pre-index scan arm (the discriminator that bites on
+    /// a scan reintroduction even without entry-visit
+    /// instrumentation; see `note_watermark_index_consult`).
+    static WATERMARK_BLOCKED_INDEX_CONSULTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Records one entry visited by a class-keyed extraction path, a
 /// bulk `extract_if` closure, the held map's full collect/view walk,
-/// a held-side indexed member loop, or the blocked watermark scan
-/// arm (the pre-CORE-03 form — the red-witness instrumentation the
-/// watermark cost battery reads; see
+/// or a held-side indexed member loop (see
 /// `T09_INDEXED_ENTRIES_TOUCHED`).
 /// Test-only; empty in production builds.
 #[inline]
@@ -1556,6 +1561,16 @@ fn note_keyed_element_move() {
 fn note_keyed_rebuild_pass() {
     #[cfg(test)]
     T09_KEYED_REBUILD_PASSES.with(|counter| counter.set(counter.get() + 1));
+}
+
+/// Records one `min_pending_due` consultation of the blocked
+/// `(due, seq)` index that found an entry (see
+/// `WATERMARK_BLOCKED_INDEX_CONSULTS` — CORE-03's mechanism
+/// witness). Test-only; empty in production builds.
+#[inline]
+fn note_watermark_index_consult() {
+    #[cfg(test)]
+    WATERMARK_BLOCKED_INDEX_CONSULTS.with(|counter| counter.set(counter.get() + 1));
 }
 
 /// Records one class-index membership mutation — one track/drop on
@@ -1845,8 +1860,11 @@ fn sift_down_no_map(buffer: &mut [Reverse<Pending>], start: usize) {
 /// extended from the index to the lane buffers, with NO new laziness
 /// rule invented: a spine whose driver never calls a class-keyed API
 /// executes the byte-identical std code path end to end, so the
-/// `spine_allocations` pins (18, 6880) / (9, 3024) hold BY
-/// CONSTRUCTION, not by a growth-policy argument; a restored spine
+/// `spine_allocations` pins hold BY CONSTRUCTION for the LANE FORM,
+/// not by a growth-policy argument (the pins' post-CORE-03 values —
+/// (19, 7072) cold / (9, 3024) warm, unchanged — carry the
+/// `blocked_index` root node at the scenario's first park,
+/// independent of this representation); a restored spine
 /// resumes `Plain` + `None` and re-adopts on its first class-keyed
 /// call (wire-invisible, the retention-policy discipline). One-way,
 /// like the index's materialization. The keyed arm's class-keyed
@@ -2048,6 +2066,33 @@ pub struct Spine<W: World> {
     far_queue: LaneQueue,
     /// Due events waiting on unmet dependencies, keyed by seq.
     blocked: BTreeMap<u64, Event>,
+    /// Incrementally maintained `(due, seq)` index over the blocked
+    /// set — updated at every site the map gains or loses an entry
+    /// (the drain's park, the release unblock, the suspend arms'
+    /// extraction, the resume re-park, the held-reconstruction
+    /// removal, and the restore rebuild), so the watermark's blocked
+    /// contribution is O(log n), never a map walk (CORE-03 — the
+    /// exact cost argument `max_executed_due` was made O(1) and
+    /// `held_index` O(log n) for; the blocked arm was the per-frame
+    /// query's last full scan). Derived state, the `held_index`
+    /// discipline: the blocked map is canonical, the index a pure
+    /// function of it (rebuild-equals-maintained, pinned by the
+    /// watermark differential battery), never serialized, never
+    /// fingerprinted, rebuilt from the map at restore. The key is
+    /// stable by construction — a blocked obligation's due never
+    /// mutates (suspension and resume are identity-preserving, a
+    /// reclassify touches only the lane field) — so no site ever
+    /// rewrites an entry in place, and equal-due ties are harmless:
+    /// the watermark reads only the minimum due VALUE, which the
+    /// `(due, seq)` lexicographic order attains exactly as the
+    /// replaced scan's value fold did. B-tree nodes are the
+    /// `held_index` node class of structural cost on the park path —
+    /// ONE root node at the spine's first park (the
+    /// `spine_allocations` cold window's measured +1 event / +192 B;
+    /// std's B-tree retains the emptied root, so steady-state
+    /// park/release cycles allocate nothing and the warm pin is
+    /// untouched).
+    blocked_index: BTreeSet<(Tick, u64)>,
     /// dependency seq -> dependent seqs currently registered on it.
     waiting_on: BTreeMap<u64, Vec<u64>>,
     /// Derived remaining-dependency counts over BLOCKED events only
@@ -2069,16 +2114,21 @@ pub struct Spine<W: World> {
     /// FNV-1a hasher, pre-reserved at construction. A `BTreeMap`
     /// allocates its root node at the FIRST park, which would move
     /// the spine's pinned main-path allocation counts
-    /// (tests/spine_allocations.rs — 18/6880 cold, 9/3024 warm, an
-    /// investigation-never-silent-repin gate) for every spine that
-    /// ever parks; the pre-reserved hash map keeps every
+    /// (tests/spine_allocations.rs) for every spine that ever parks;
+    /// the pre-reserved hash map keeps THIS map's every
     /// park/release/unblock operation allocation-free in steady
     /// state, the same property the reused handler scratch bought.
-    /// The map is never iterated by production code — keyed `get`,
-    /// `insert`, `remove`, and a key-only `retain` — so unordered
-    /// iteration can never reach an observable (the `fingerprint.rs`
-    /// rule; the L5 static grid's lookup-only hash map is the
-    /// precedent, hasher included).
+    /// (The `blocked_index` B-tree beside it is the one deliberate
+    /// park-side structural allocator — an ordered index has no
+    /// pre-reservable std form — measured into the pins at the
+    /// CORE-03 landing as the `held_index` node class: one root node
+    /// at the spine's first park, cold-window-only, steady state
+    /// untouched.) The map is never
+    /// iterated by production code — keyed `get`, `insert`, `remove`,
+    /// and a key-only `retain` — so unordered iteration can never
+    /// reach an observable (the `fingerprint.rs` rule; the L5 static
+    /// grid's lookup-only hash map is the precedent, hasher
+    /// included).
     remaining_deps: HashMap<u64, u32, RemainingDepsHasherBuilder>,
     /// The unfinished-id index — every identity currently holding an
     /// obligation (queued, blocked, or held). Under the ratified
@@ -2723,6 +2773,7 @@ impl<W: World> Spine<W> {
             near_queue: LaneQueue::default(),
             far_queue: LaneQueue::default(),
             blocked: BTreeMap::new(),
+            blocked_index: BTreeSet::new(),
             waiting_on: BTreeMap::new(),
             remaining_deps: HashMap::with_capacity_and_hasher(
                 REMAINING_DEPS_RESERVE,
@@ -2945,8 +2996,12 @@ impl<W: World> Spine<W> {
     /// Smallest intended due among pending events — queued, blocked, or
     /// held (suspended obligations are authoritative, so suspension can
     /// never let the safe watermark advance past them; Stage 4 reviewer
-    /// clarification B). The held contribution reads the incrementally
-    /// maintained `(due, seq)` index — O(log n), never a scan.
+    /// clarification B). The blocked and held contributions both read
+    /// their incrementally maintained `(due, seq)` indexes — O(log n),
+    /// never a scan (CORE-03 closed the blocked arm's full-map walk,
+    /// the last per-frame scan behind this query; equal-due ties are
+    /// value-irrelevant — the index's lexicographic first attains the
+    /// same minimum due the scan's fold did).
     pub fn min_pending_due(&self) -> Option<Tick> {
         let mut min = self
             .near_queue
@@ -2955,10 +3010,9 @@ impl<W: World> Spine<W> {
             .into_iter()
             .chain(self.far_queue.peek().map(|item| item.0.due))
             .min();
-        for event in self.blocked.values() {
-            note_indexed_entry_touched();
-            let due = event.schedule.due();
-            min = Some(min.map_or(due, |m| m.min(due)));
+        if let Some((due, _)) = self.blocked_index.first() {
+            note_watermark_index_consult();
+            min = Some(min.map_or(*due, |m| m.min(*due)));
         }
         if let Some((due, _)) = self.held_index.first() {
             min = Some(min.map_or(*due, |m| m.min(*due)));
@@ -3410,6 +3464,7 @@ impl<W: World> Spine<W> {
                 class_track_held(index, event.class, seq);
             }
             let pending = Pending::new(event);
+            self.blocked_index.remove(&(pending.due, seq));
             self.held_index.insert((pending.due, pending.seq));
             self.held.insert(pending.seq, pending);
             suspended += 1;
@@ -3562,6 +3617,7 @@ impl<W: World> Spine<W> {
                     class_track_held(index, event.class, id.seq);
                 }
                 let pending = Pending::new(event);
+                self.blocked_index.remove(&(pending.due, id.seq));
                 self.held_index.insert((pending.due, pending.seq));
                 self.held.insert(pending.seq, pending);
                 suspended += 1;
@@ -3755,6 +3811,9 @@ impl<W: World> Spine<W> {
         self.far_queue.rebuild_from(far_retained);
         for seq in blocked_drop {
             if let Some(event) = self.blocked.remove(&seq) {
+                // The watermark's blocked index follows the removal
+                // (CORE-03).
+                self.blocked_index.remove(&(event.schedule.due(), seq));
                 // The suspend path's discipline: leave the
                 // dependency-release path unaware of the removal.
                 for dep in &event.depends_on {
@@ -3969,6 +4028,9 @@ impl<W: World> Spine<W> {
                 // suspension).
                 self.housekeeping_stats.dependency_registrations += u64::from(remaining);
                 self.remaining_deps.insert(seq, remaining);
+                // The re-park: the watermark's blocked index follows
+                // the blocked map's re-entry (CORE-03).
+                self.blocked_index.insert((pending.due, seq));
                 self.blocked.insert(seq, pending.event);
                 if let Some(index) = self.class_index.as_mut() {
                     class_track_blocked(index, event_class, seq);
@@ -4309,6 +4371,7 @@ impl<W: World> Spine<W> {
                     class_track_held(index, event.class, seq);
                 }
                 let pending = Pending::new(event);
+                self.blocked_index.remove(&(pending.due, seq));
                 self.held_index.insert((pending.due, pending.seq));
                 self.held.insert(pending.seq, pending);
                 suspended += 1;
@@ -4454,6 +4517,9 @@ impl<W: World> Spine<W> {
                 );
                 self.housekeeping_stats.dependency_registrations += u64::from(remaining);
                 self.remaining_deps.insert(seq, remaining);
+                // The re-park: the watermark's blocked index follows
+                // the blocked map's re-entry (CORE-03).
+                self.blocked_index.insert((pending.due, seq));
                 self.blocked.insert(seq, pending.event);
                 if let Some(index) = self.class_index.as_mut() {
                     class_track_blocked(index, event_class, seq);
@@ -4564,6 +4630,11 @@ impl<W: World> Spine<W> {
                 reclassified += 1;
             }
         }
+        // A lane change alters neither component of the blocked
+        // index's `(due, seq)` key (CORE-03's stability argument at
+        // the field), so this arm performs no index maintenance at
+        // all — the only blocked mutation that leaves both maps
+        // exactly where they were, membership included.
         if let Some(membership) = self.class_index.as_mut().and_then(|i| i.get_mut(&class)) {
             membership.blocked = blocked_members;
         }
@@ -6094,6 +6165,11 @@ impl<W: World> Spine<W> {
                 let remaining = self.register_waiters_for_unmet(event.id.seq, &event);
                 self.remaining_deps.insert(event.id.seq, remaining);
                 let (parked_class, parked_seq) = (event.class, event.id.seq);
+                let parked_due = event.schedule.due();
+                // The watermark's blocked index follows the park
+                // (CORE-03, the `held_index` discipline at the
+                // suspension sites).
+                self.blocked_index.insert((parked_due, parked_seq));
                 self.blocked.insert(event.id.seq, event);
                 // The class-locality index follows the park (CA-08).
                 if let Some(index) = self.class_index.as_mut() {
@@ -6409,6 +6485,9 @@ impl<W: World> Spine<W> {
             return ReleaseAttempt::Decrement;
         };
         let due = event.schedule.due();
+        // The watermark's blocked index follows the release (CORE-03):
+        // the waiter leaves the blocked set for its lane.
+        self.blocked_index.remove(&(due, seq));
         if self.diag.would_log(Level::Trace) {
             self.diag
                 .log(Level::Trace, format!("unblocked {} (due {due})", event.id));
@@ -6872,6 +6951,10 @@ impl<W: SaveWorld> Spine<W> {
             near_queue: LaneQueue::default(),
             far_queue: LaneQueue::default(),
             blocked: BTreeMap::new(),
+            // Wire-invisible (the `held_index` discipline): the
+            // blocked (due, seq) index rebuilds below, from the
+            // canonical map the blocked section just rebuilt.
+            blocked_index: BTreeSet::new(),
             waiting_on: BTreeMap::new(),
             remaining_deps: HashMap::with_capacity_and_hasher(
                 REMAINING_DEPS_RESERVE,
@@ -6957,6 +7040,9 @@ impl<W: SaveWorld> Spine<W> {
             }
             let remaining = spine.register_waiters_for_unmet(seq, &event);
             spine.remaining_deps.insert(seq, remaining);
+            // The derived (due, seq) index rebuilds with the map (the
+            // `held_index` rebuild directly below — wire-invisible).
+            spine.blocked_index.insert((event.schedule.due(), seq));
             spine.blocked.insert(seq, event);
         }
 
@@ -14449,20 +14535,32 @@ mod tests {
 
     /// CORE-03's cost witness: the watermark query never walks the
     /// blocked map. The park-heavy fixture (one never-executing
-    /// anchor, N dependents with interleaved dues and ties, both
+    /// anchor set, N dependents with interleaved dues and ties, both
     /// lanes), then the T09 entries-touched counter around the
     /// queries — the indexed arm must touch ZERO blocked entries at
-    /// every size. RED at base: the scan arm measures N entries per
-    /// call (the recorded baseline, captured at the witness commit).
+    /// every size. The recorded baseline at the pre-fix tree (the
+    /// witness commit, the scan arm instrumented): 64,000 touches at
+    /// N = 1,000 (64 queries × N entries — N per call, the map's
+    /// size), 102,929 ns median per query at 1k; the indexed tip
+    /// measures 0 touches and a flat ~170 ns at 1k and 10k alike.
     /// The wall-clock row prints beside it (pod-observational, never
     /// gated — the suspension battery's dormant-cost discipline).
     #[test]
     fn watermark_queries_never_walk_the_blocked_map() {
         for &n in &[1_000usize, 10_000] {
             let mut spine = Spine::new(NoopWorld, 100_000);
-            let anchor = spine
-                .schedule(spec(0, Field::Far, 100_000, 0))
-                .expect("anchor scheduling is valid");
+            // The parking-storm shape: the dependents spread across
+            // EIGHT never-executing anchors (round-robin), so the
+            // declared fan-in stays at n/8 — inside the T08 default
+            // cap (4096) at every size, the storms battery's own
+            // discipline.
+            let anchors: Vec<EventId> = (0..8)
+                .map(|a| {
+                    spine
+                        .schedule(spec(0, Field::Far, 100_000, a))
+                        .expect("anchor scheduling is valid")
+                })
+                .collect();
             for i in 0..n as u64 {
                 let due = 5 + (i % 20);
                 let field = if i.is_multiple_of(3) {
@@ -14476,7 +14574,7 @@ mod tests {
                     i,
                 )
                 .in_field(field)
-                .with_dependencies(vec![anchor]);
+                .with_dependencies(vec![anchors[(i % 8) as usize]]);
                 spine
                     .schedule(dependent)
                     .expect("dependent scheduling is valid");
@@ -14494,19 +14592,30 @@ mod tests {
             let per_query = class_median_ns(64, || {
                 let _ = spine.min_pending_due();
             });
-            // The counted probe: 64 queries must touch NOTHING.
+            // The counted probe: 64 queries must touch NOTHING in the
+            // blocked map and must consult the index exactly once
+            // each — the two-sided witness (an instrumented scan
+            // shows entry touches; a reverted uninstrumented scan
+            // stops consulting the index).
             T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.set(0));
+            WATERMARK_BLOCKED_INDEX_CONSULTS.with(|counter| counter.set(0));
             for _ in 0..64 {
                 let _ = spine.min_pending_due();
             }
             let touched = T09_INDEXED_ENTRIES_TOUCHED.with(|counter| counter.get());
+            let consults = WATERMARK_BLOCKED_INDEX_CONSULTS.with(|counter| counter.get());
             println!(
                 "watermark query at {n} parked: {per_query} ns median per query \
-                 (64 queries, {touched} blocked entries touched)"
+                 (64 queries, {touched} blocked entries touched, {consults} index consults)"
             );
             assert_eq!(
                 touched, 0,
                 "size {n}: the watermark query touches no blocked entry (the index arm)"
+            );
+            assert_eq!(
+                consults, 64,
+                "size {n}: every query consults the blocked (due, seq) index exactly once \
+                 (the mechanism witness — a scan arm consults it zero times)"
             );
         }
     }

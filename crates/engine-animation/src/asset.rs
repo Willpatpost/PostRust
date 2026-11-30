@@ -49,7 +49,12 @@
 //! module therefore exposes, per admitted skeleton, the
 //! [`crate::asset::SkeletonAsset::joint_count`], [`crate::asset::SkeletonAsset::pose_block_stride`]
 //! and [`crate::asset::pack_pose_block`] the renderer needs to adopt variable
-//! strides LATER; adopting them is renderer-side palette-layout
+//! strides LATER, plus the `*_into` crowd forms of the evaluation trio
+//! ([`crate::asset::compose_joint_worlds_into`] /
+//! [`crate::asset::skin_matrices_admitted_into`] /
+//! [`crate::asset::pack_pose_block_into`] — CORE-05's caller-owned-buffer
+//! discipline, the `sample_into` precedent) a per-tick crowd loop
+//! composes through; adopting them is renderer-side palette-layout
 //! work that coordinates with the G4/G7 program plan and is
 //! deliberately NOT done here. Until then, skeletons that want to
 //! ride the shipped GPU path must use the 11-joint compatibility
@@ -639,65 +644,132 @@ fn computed_inverse_binds(joints: &[Joint]) -> Vec<[[f32; 4]; 4]> {
 /// asset path's twin of the fixed-11 [`crate::compose_joint_matrices`]
 /// loop — the SAME per-joint primitives in the SAME order, so the
 /// outputs are bit-identical for the same hierarchy; admission, not
-/// a runtime check, guarantees parent < idx here).
-fn compose_worlds_slice(joints: &[Joint], pose: &[JointPose]) -> Vec<[[f32; 4]; 4]> {
+/// a runtime check, guarantees parent < idx here). The `_into` core
+/// writes into the CALLER'S buffer — cleared and refilled to the
+/// joint count, capacity retained (the [`ClipAsset::sample_into`]
+/// discipline) — so a crowd tick's per-character world composition
+/// allocates nothing after the first call (CORE-05).
+fn compose_worlds_slice_into(joints: &[Joint], pose: &[JointPose], out: &mut Vec<[[f32; 4]; 4]>) {
     assert_eq!(
         pose.len(),
         joints.len(),
         "the pose array must match the skeleton's admitted joint count"
     );
-    let mut worlds = Vec::with_capacity(joints.len());
+    out.clear();
+    out.resize(joints.len(), [[0.0; 4]; 4]);
     for (idx, joint) in joints.iter().enumerate() {
         let local = crate::compose_local_matrix(joints, joint, &pose[idx]);
         match joint.parent {
-            Some(parent) => worlds.push(crate::matrix_multiply_4x4(worlds[parent], local)),
-            None => worlds.push(local),
+            // The filler is never read before it is overwritten:
+            // admission guarantees parent < idx, and the root arm
+            // writes the slot outright.
+            Some(parent) => out[idx] = crate::matrix_multiply_4x4(out[parent], local),
+            None => out[idx] = local,
         }
     }
-    worlds
+}
+
+/// The allocating form of [`compose_worlds_slice_into`] — the
+/// admission-time bind computation's one-shot convenience (computed
+/// binds are built once per skeleton, never per tick).
+fn compose_worlds_slice(joints: &[Joint], pose: &[JointPose]) -> Vec<[[f32; 4]; 4]> {
+    let mut out = Vec::with_capacity(joints.len());
+    compose_worlds_slice_into(joints, pose, &mut out);
+    out
+}
+
+/// Composes the joint world matrices for an admitted skeleton's
+/// pose into the CALLER'S buffer — cleared and refilled to the joint
+/// count, capacity retained, zero allocation after the first call
+/// (the [`ClipAsset::sample_into`] discipline): the per-tick crowd
+/// form (CORE-05). Bit-identical to the allocating
+/// [`compose_joint_worlds`] and through it to the compatibility
+/// composer over the same hierarchy.
+pub fn compose_joint_worlds_into(
+    skeleton: &SkeletonAsset,
+    pose: &[JointPose],
+    out: &mut Vec<[[f32; 4]; 4]>,
+) {
+    compose_worlds_slice_into(&skeleton.joints, pose, out);
 }
 
 /// Composes the joint world matrices for an admitted skeleton's
 /// pose (the asset path; bit-identical to the compatibility composer
 /// over the same hierarchy — see the private `compose_worlds_slice`).
+/// The allocating convenience form of [`compose_joint_worlds_into`].
 pub fn compose_joint_worlds(skeleton: &SkeletonAsset, pose: &[JointPose]) -> Vec<[[f32; 4]; 4]> {
     compose_worlds_slice(&skeleton.joints, pose)
 }
 
 /// Computes the skin matrices `M_j = J_j · inv_bind_j` from an
 /// admitted skeleton's RETAINED bind data (computed or imported at
-/// admission — never reconstructed here). Counts one skin
-/// evaluation (the R8 per-character audit seam).
-pub fn skin_matrices_admitted(
+/// admission — never reconstructed here) into the CALLER'S buffer —
+/// cleared and refilled, capacity retained, zero allocation after
+/// the first call (the [`ClipAsset::sample_into`] discipline): the
+/// per-tick crowd form (CORE-05). Counts one skin evaluation (the
+/// R8 per-character audit seam — the twin counts exactly what the
+/// allocating form counted, one per call).
+pub fn skin_matrices_admitted_into(
     joint_worlds: &[[[f32; 4]; 4]],
     skeleton: &SkeletonAsset,
-) -> Vec<[[f32; 4]; 4]> {
+    out: &mut Vec<[[f32; 4]; 4]>,
+) {
     assert_eq!(
         joint_worlds.len(),
         skeleton.joints.len(),
         "the world matrices must match the skeleton's admitted joint count"
     );
     SKIN_EVALUATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    joint_worlds
-        .iter()
-        .zip(skeleton.inv_bind.iter())
-        .map(|(world, inv)| crate::matrix_multiply_4x4(*world, *inv))
-        .collect()
+    out.clear();
+    out.extend(
+        joint_worlds
+            .iter()
+            .zip(skeleton.inv_bind.iter())
+            .map(|(world, inv)| crate::matrix_multiply_4x4(*world, *inv)),
+    );
 }
 
-/// Packs a pose block into bytes: one column-major f32-bits
-/// little-endian matrix per joint, joint order 0..n, the SAME fixed
-/// field order as [`crate::pack_pose_bytes`] (the variable-count
-/// twin — `joint_count · `[`JOINT_MATRIX_BYTES`]` bytes).
-pub fn pack_pose_block(mats: &[[[f32; 4]; 4]]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(mats.len() * JOINT_MATRIX_BYTES);
+/// Computes the skin matrices from an admitted skeleton's RETAINED
+/// bind data through the allocating convenience form of
+/// [`skin_matrices_admitted_into`] (one fresh buffer per call).
+pub fn skin_matrices_admitted(
+    joint_worlds: &[[[f32; 4]; 4]],
+    skeleton: &SkeletonAsset,
+) -> Vec<[[f32; 4]; 4]> {
+    let mut out = Vec::new();
+    skin_matrices_admitted_into(joint_worlds, skeleton, &mut out);
+    out
+}
+
+/// Packs a pose block into the CALLER'S byte buffer — cleared and
+/// refilled, capacity retained, zero allocation after the first
+/// call (the [`ClipAsset::sample_into`] discipline): the per-tick
+/// crowd form (CORE-05).
+///
+/// One column-major f32-bits little-endian matrix per joint, joint
+/// order 0..n, the SAME fixed field order as
+/// [`crate::pack_pose_bytes`] (the variable-count twin —
+/// `joint_count · `[`JOINT_MATRIX_BYTES`]` bytes).
+pub fn pack_pose_block_into(mats: &[[[f32; 4]; 4]], out: &mut Vec<u8>) {
+    out.clear();
     for mat in mats.iter() {
         for col in mat.iter() {
             for &f in col.iter() {
-                bytes.extend_from_slice(&f.to_le_bytes());
+                out.extend_from_slice(&f.to_le_bytes());
             }
         }
     }
+}
+
+/// Packs a pose block into bytes through the allocating convenience
+/// form of [`pack_pose_block_into`] (one fresh buffer per call):
+/// one column-major f32-bits little-endian matrix per joint, joint
+/// order 0..n, the SAME fixed field order as [`crate::pack_pose_bytes`]
+/// (the variable-count twin — `joint_count · `[`JOINT_MATRIX_BYTES`]`
+/// bytes).
+pub fn pack_pose_block(mats: &[[[f32; 4]; 4]]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(mats.len() * JOINT_MATRIX_BYTES);
+    pack_pose_block_into(mats, &mut bytes);
     bytes
 }
 
@@ -1438,12 +1510,15 @@ mod tests {
         let clip = ClipAsset::from_compat(&compat).expect("the walk clip admits");
         let mut hasher = crate::FNV_OFFSET_BASIS;
         let mut pose = Vec::new();
+        let mut worlds = Vec::new();
+        let mut skins = Vec::new();
+        let mut bytes = Vec::new();
         for i in 0..64usize {
             let t = (i as f32) * clip.duration() / 64.0;
             clip.sample_into(t, &mut pose);
-            let worlds = compose_joint_worlds(&skeleton, &pose);
-            let skins = skin_matrices_admitted(&worlds, &skeleton);
-            let bytes = pack_pose_block(&skins);
+            compose_joint_worlds_into(&skeleton, &pose, &mut worlds);
+            skin_matrices_admitted_into(&worlds, &skeleton, &mut skins);
+            pack_pose_block_into(&skins, &mut bytes);
             assert_eq!(
                 bytes.len(),
                 crate::POSE_STRIDE,
@@ -1682,8 +1757,12 @@ mod tests {
     /// walk clip, per-character phase offsets — the corner demo's
     /// crowd shape), 60 presented ticks; the measured window is the
     /// STEADY STATE (frame 2 onward, every buffer's capacity
-    /// retained — the pose buffer already rides the `sample_into`
-    /// discipline the audit names as the landed half). The per-frame
+    /// retained — the pose buffer already rode the `sample_into`
+    /// discipline the audit names as the landed half, the trio's
+    /// buffers are the fix). The recorded baseline at the pre-fix
+    /// tree (the witness commit, the allocating trio per character):
+    /// (192, 135,168) per steady tick — exactly 3 events × N
+    /// characters, the audit's arithmetic. The per-frame
     /// FNV digest over the packed pose blocks proves the loop did
     /// real, moving work. The wall-clock row prints beside
     /// (pod-observational, never gated).
@@ -1699,6 +1778,12 @@ mod tests {
         let mut digests: Vec<u64> = Vec::new();
         let mut steady_ns: Vec<u64> = Vec::new();
         let mut counts: Vec<(usize, (u64, u64))> = Vec::new();
+        // The caller-owned buffers the crowd retains across every
+        // character and tick (the `sample_into` discipline extended
+        // to the whole trio — CORE-05's fix).
+        let mut worlds = Vec::new();
+        let mut skins = Vec::new();
+        let mut bytes = Vec::new();
         for tick in 0..=TICKS {
             let digest_of = |tick: usize, character: usize| {
                 (tick as f32 / 60.0 + character as f32 / 65536.0 * 1.1).rem_euclid(clip.duration())
@@ -1708,9 +1793,9 @@ mod tests {
             let mut digest: u64 = crate::FNV_OFFSET_BASIS;
             for character in 0..CROWD {
                 clip.sample_into(digest_of(tick, character), &mut pose);
-                let worlds = compose_joint_worlds(&skeleton, &pose);
-                let skins = skin_matrices_admitted(&worlds, &skeleton);
-                let bytes = pack_pose_block(&skins);
+                compose_joint_worlds_into(&skeleton, &pose, &mut worlds);
+                skin_matrices_admitted_into(&worlds, &skeleton, &mut skins);
+                pack_pose_block_into(&skins, &mut bytes);
                 for &byte in bytes.iter() {
                     digest ^= u64::from(byte);
                     digest = digest.wrapping_mul(crate::FNV_PRIME);
@@ -1749,6 +1834,91 @@ mod tests {
                 (0, 0),
                 "steady frame {frame}: the crowd tick allocates nothing after the first \
                  frame (the caller-owned-buffer discipline across the whole trio)"
+            );
+        }
+    }
+
+    /// CORE-05's identity pin: the `*_into` twins' outputs are
+    /// bit-identical to the allocating forms' over the same inputs —
+    /// the `sample_into` equivalence discipline extended to the whole
+    /// trio. Covers the 11-joint fixture and the five-joint import
+    /// (a different admitted joint count), rest and posed samples,
+    /// repeated calls into the SAME buffers (the reuse path the
+    /// crowd loop rides), and the packed byte blocks exactly.
+    #[test]
+    fn the_into_twins_match_the_allocating_forms_bit_for_bit() {
+        let cases: Vec<SkeletonAsset> = vec![
+            SkeletonAsset::new(&crate::humanoid_skeleton()).expect("the fixture admits"),
+            SkeletonAsset::new(&five_joint_skeleton()).expect("the five-joint skeleton admits"),
+        ];
+        let clip = ClipAsset::from_compat(&crate::walk_clip()).expect("the walk clip admits");
+        let mut pose = Vec::new();
+        let mut worlds = Vec::new();
+        let mut skins = Vec::new();
+        let mut bytes = Vec::new();
+        for skeleton in &cases {
+            for t in [0.0f32, 0.25, 0.5, 0.77, 1.05, f32::NAN] {
+                clip.sample_into(t, &mut pose);
+                // The joint-count guard: the compat clip's pose only
+                // fits the 11-joint skeleton, so the five-joint case
+                // samples through its own clip below instead.
+                if pose.len() != skeleton.joint_count() {
+                    continue;
+                }
+                let alloc_worlds = compose_joint_worlds(skeleton, &pose);
+                let alloc_skins = skin_matrices_admitted(&alloc_worlds, skeleton);
+                let alloc_bytes = pack_pose_block(&alloc_skins);
+                compose_joint_worlds_into(skeleton, &pose, &mut worlds);
+                skin_matrices_admitted_into(&worlds, skeleton, &mut skins);
+                pack_pose_block_into(&skins, &mut bytes);
+                assert_eq!(&alloc_worlds[..], &worlds[..], "t={t}: the worlds match");
+                assert_eq!(&alloc_skins[..], &skins[..], "t={t}: the skins match");
+                assert_eq!(
+                    &alloc_bytes[..],
+                    &bytes[..],
+                    "t={t}: the packed bytes match"
+                );
+            }
+        }
+        // The five-joint skeleton through its own two-keyframe clip
+        // (the differing joint count's own samples).
+        let five_clip = ClipAsset::new(
+            1.0,
+            vec![
+                AssetKeyframe {
+                    time: 0.0,
+                    pose: vec![rest_joint(); 5],
+                },
+                AssetKeyframe {
+                    time: 0.5,
+                    pose: vec![rest_joint(); 5],
+                },
+            ],
+        )
+        .expect("the five-joint clip admits");
+        let skeleton = &cases[1];
+        for t in [0.0f32, 0.3, 0.9] {
+            five_clip.sample_into(t, &mut pose);
+            let alloc_worlds = compose_joint_worlds(skeleton, &pose);
+            let alloc_skins = skin_matrices_admitted(&alloc_worlds, skeleton);
+            let alloc_bytes = pack_pose_block(&alloc_skins);
+            compose_joint_worlds_into(skeleton, &pose, &mut worlds);
+            skin_matrices_admitted_into(&worlds, skeleton, &mut skins);
+            pack_pose_block_into(&skins, &mut bytes);
+            assert_eq!(
+                &alloc_worlds[..],
+                &worlds[..],
+                "five-joint t={t}: the worlds match"
+            );
+            assert_eq!(
+                &alloc_skins[..],
+                &skins[..],
+                "five-joint t={t}: the skins match"
+            );
+            assert_eq!(
+                &alloc_bytes[..],
+                &bytes[..],
+                "five-joint t={t}: the packed bytes match"
             );
         }
     }
