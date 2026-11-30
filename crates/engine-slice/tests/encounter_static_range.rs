@@ -23,6 +23,7 @@ use std::time::Instant;
 use engine_core::{CameraMode, MoveIntent};
 use engine_renderer::overlay::OverlayVertex;
 use engine_renderer::scene::SceneVertex;
+use engine_renderer::{RegionStatics, VERTICES_PER_TRIANGLE};
 use engine_slice::encounter_demo::{
     ENCOUNTER_BOXES, EncounterConfig, EncounterDemo, EncounterPhase, StaticArchitecture,
     build_encounter_vertices_into, encounter_config,
@@ -289,6 +290,232 @@ fn submission_accounting_reports_bytes_and_structural_draw_calls() {
     assert_eq!(bo.hud_vertices, 0);
     assert_eq!(bo.foreground_vertices, 0);
     assert_eq!(bo.draw_calls, 1, "the arena-only reference workload");
+}
+
+/// §3.1's CONTRACT WITNESS: the encounter's unlit vertex-colored
+/// statics — per-vertex-colored `SceneVertex` geometry through the
+/// region pipeline — ADMIT through the scene contract's typed
+/// unlit-material kind ([`RegionStatics::admit`]), the same
+/// admission discipline every other kind carries (a refusal builds
+/// nothing). At the base the kind did not exist: the contract
+/// admitted lit textured Blinn-Phong `LitVertex` meshes only, so
+/// the encounter's statics were NOT EXPRESSIBLE in the admitted
+/// form (the E8 lane's flag — the reason the statics rode the
+/// per-frame world-layer copy). The witness pins the honest
+/// content's admission AND the refusal teeth on the encounter's own
+/// geometry (the admission validates the kind like every other,
+/// never a bypass).
+#[test]
+fn region_statics_admit_through_the_typed_scene_contract() {
+    let demo = third_person_active(4);
+    let mut frame = EncounterFrame::default();
+    frame.prepare(&demo, EXTENT);
+    let description = frame.static_architecture().region_statics();
+    let admitted = description
+        .admit()
+        .expect("the encounter's authored statics are valid unlit content");
+    assert_eq!(
+        admitted.vertex_count(),
+        AUTHORED_STATIC_VERTICES as u32,
+        "the whole retained architecture: boxes + cover + markings"
+    );
+    assert_eq!(
+        admitted.byte_len(),
+        AUTHORED_STATIC_VERTICES as u64 * std::mem::size_of::<SceneVertex>() as u64,
+        "13,104 bytes at the authored scale — the one-time upload size"
+    );
+    // The admitted range is the architecture's three segments in
+    // their authored batch order (boxes ‖ cover ‖ markings) — the
+    // same vertices the legacy interleaved batch carried, so the
+    // resident route draws the authored geometry, never a
+    // re-derivation.
+    let statics = frame.static_architecture();
+    let mut expected = Vec::new();
+    expected.extend_from_slice(statics.boxes());
+    expected.extend_from_slice(statics.cover());
+    expected.extend_from_slice(statics.markings());
+    assert_eq!(admitted.vertices(), expected.as_slice());
+    assert_eq!(admitted.vertices(), description.vertices());
+    // THE REFUSAL TEETH (the admission validates like every other
+    // kind): a ragged tail refuses (the range draws as ONE
+    // nonindexed triangle-list draw — a count off a primitive
+    // boundary would assemble an incomplete trailing triangle),
+    // and a nonfinite component refuses (the region vertex shader
+    // does view-projection arithmetic on the position; the color
+    // writes the framebuffer).
+    let mut ragged = description.vertices().to_vec();
+    ragged.push(ragged[0]);
+    let ragged_refusal = RegionStatics { vertices: ragged }
+        .admit()
+        .expect_err("a ragged tail refuses admission");
+    assert!(
+        ragged_refusal.to_string().contains("triangle"),
+        "the ragged-tail refusal names the primitive boundary: {ragged_refusal}"
+    );
+    let mut nonfinite = description.vertices().to_vec();
+    nonfinite[0].col[1] = f32::NAN;
+    let nonfinite_refusal = RegionStatics { vertices: nonfinite }
+        .admit()
+        .expect_err("a nonfinite color refuses admission");
+    assert!(
+        nonfinite_refusal.to_string().contains("finite"),
+        "the nonfinite refusal names the domain: {nonfinite_refusal}"
+    );
+    let empty_refusal = RegionStatics { vertices: Vec::new() }
+        .admit()
+        .expect_err("an empty range refuses admission (author no attach)");
+    assert!(
+        empty_refusal.to_string().contains("empty"),
+        "the empty refusal names the unattached case: {empty_refusal}"
+    );
+}
+
+/// §3.1's UPLOAD-COUNT WITNESS: the statics LEAVE the per-frame
+/// world-layer copy ENTIRELY. At the base every presented frame's
+/// world batch carried the whole static architecture — 546 vertices,
+/// 13,104 bytes PER FRAME (measured at the base tree: the
+/// third-person full frame world=3,882 = 546 static + 3,336 dynamic,
+/// bytes=104,112; 60 frames carried 786,240 static bytes) — through
+/// the per-frame mapped-buffer copy `render_layers` performs. Under
+/// the resident route the world batch is DYNAMIC-ONLY, the statics'
+/// byte contribution appears ONCE at attach (the admitted range's
+/// 13,104 bytes — `resident_static_bytes`) and never again in any
+/// frame's submitted bytes, and the structural draw-call count gains
+/// exactly the one resident draw.
+#[test]
+fn statics_leave_the_per_frame_batch_entirely() {
+    let demo = third_person_active(4);
+    let mut frame = EncounterFrame::default();
+    for _ in 0..60 {
+        frame.prepare(&demo, EXTENT);
+    }
+    let accounting = frame.submission_accounting();
+    assert_eq!(
+        accounting.static_vertices, AUTHORED_STATIC_VERTICES,
+        "the resident range carries the whole static architecture"
+    );
+    assert_eq!(
+        accounting.world_vertices,
+        accounting.dynamic_vertices - accounting.foreground_vertices,
+        "the world batch is DYNAMIC-ONLY — zero static vertices ride \
+         the per-frame copy"
+    );
+    assert_eq!(
+        accounting.bytes,
+        (accounting.world_vertices + accounting.foreground_vertices)
+            * std::mem::size_of::<SceneVertex>()
+            + accounting.hud_vertices * std::mem::size_of::<OverlayVertex>(),
+        "the per-frame submitted bytes are the dynamic layers plus the \
+         HUD — the statics' 13,104 appear in NO frame's bytes"
+    );
+    assert_eq!(
+        accounting.resident_static_bytes,
+        AUTHORED_STATIC_VERTICES as u64 * std::mem::size_of::<SceneVertex>() as u64,
+        "the statics' bytes appear ONCE — the resident range's upload \
+         size, never a per-frame term"
+    );
+    // The measured drop: the base tree's third-person full frame
+    // submitted 104,112 bytes (world 3,882); the resident route
+    // submits the dynamic-only 3,336-vertex world — 13,104 bytes
+    // fewer on EVERY frame.
+    assert_eq!(
+        accounting.world_vertices, 3_336,
+        "the dynamic stream the base carried beside the statics"
+    );
+    assert_eq!(
+        accounting.draw_calls, 3,
+        "the resident statics draw + the dynamic world draw + the HUD draw"
+    );
+    // Base-only: the reference workload's world batch is the dynamic
+    // bodies plus the proxy — the statics (markings included) draw
+    // from the resident range, so the arena-only frame's submitted
+    // bytes drop by the statics it carried at the base (12,096 ->
+    // 4,320: world 504 -> 180).
+    let mut base_frame = EncounterFrame::default();
+    base_frame.prepare_base(&demo, EXTENT);
+    let base = base_frame.submission_accounting();
+    assert_eq!(base.world_vertices, 180);
+    assert_eq!(
+        base.bytes,
+        180 * std::mem::size_of::<SceneVertex>(),
+        "the arena-only frame submits ONLY its dynamic geometry"
+    );
+    assert_eq!(
+        base.draw_calls, 2,
+        "the resident statics draw + the dynamic world draw"
+    );
+}
+
+/// §3.1's PIXEL-IDENTITY CPU HALF: the resident route draws the SAME
+/// TRIANGLE SET as the byte-identical batch path. The legacy path
+/// interleaved the static segments with the dynamic bodies (boxes,
+/// bodies, cover, markings); the resident route draws the statics as
+/// one leading range and the dynamics after — a reordering of
+/// TRIANGLE-ALIGNED segments (every segment length is a multiple of
+/// [`VERTICES_PER_TRIANGLE`]), so the triangle multiset is exactly
+/// preserved. Every segment is opaque, depth-tested (LESS) with
+/// depth write and backface-culled, and the only exactly-coplanar
+/// pairs in the authored content are up-facing floor markings
+/// against down-facing box bottoms (never rasterized from an above
+/// camera) — so the depth buffer resolves the same image whatever
+/// the intra-frame order. The device half of the bar is the
+/// encounter framebuffer regression + the rig's fixed-camera compare.
+#[test]
+fn the_resident_route_draws_the_same_triangle_set_as_the_batch_path() {
+    let demo = third_person_active(4);
+    let mut frame = EncounterFrame::default();
+    frame.prepare_base(&demo, EXTENT);
+    // The batch path's oracle: the legacy interleaved assembly (the
+    // unchanged `assemble_world_batch`) plus the trailing markings —
+    // the exact vertex list the base tree submitted per frame.
+    let statics = frame.static_architecture();
+    let mut batch_path = Vec::new();
+    assemble_world_batch(statics, &demo, true, &mut batch_path);
+    batch_path.extend_from_slice(statics.markings());
+    // The resident route: the statics as one range, the dynamics
+    // after — the frame's own dynamic-only world batch plus the
+    // admitted static range.
+    let resident_statics = frame
+        .static_architecture()
+        .region_statics()
+        .admit()
+        .expect("the authored statics admit");
+    let mut resident_route = resident_statics.vertices().to_vec();
+    resident_route.extend_from_slice(frame.world_vertices());
+    // Triangle multisets equal: chunk both into primitives (every
+    // segment boundary is triangle-aligned, so no primitive straddles
+    // the reordering) and compare sorted.
+    let key = |vertices: &[SceneVertex]| {
+        vertices
+            .chunks(VERTICES_PER_TRIANGLE as usize)
+            .map(|triangle| {
+                let mut keys: Vec<[u32; 6]> = triangle
+                    .iter()
+                    .map(|vertex| {
+                        let pos = vertex.pos.map(f32::to_bits);
+                        let col = vertex.col.map(f32::to_bits);
+                        [pos[0], pos[1], pos[2], col[0], col[1], col[2]]
+                    })
+                    .collect();
+                keys.sort();
+                keys
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut from_batch = key(&batch_path);
+    let mut from_resident = key(&resident_route);
+    from_batch.sort();
+    from_resident.sort();
+    assert_eq!(
+        from_batch.len(),
+        (statics.vertices() + frame.world_vertices().len()) / VERTICES_PER_TRIANGLE as usize,
+        "both routes draw the same primitive count"
+    );
+    assert_eq!(
+        from_batch, from_resident,
+        "the resident route's triangle multiset equals the batch \
+         path's — the same geometry, only the segment order"
+    );
 }
 
 /// E8's CPU measurement leg — the audit's recorded measurements:

@@ -395,6 +395,7 @@ mod tests {
     use crate::garage_scene::garage_scene_description;
     use engine_renderer::lit_scene::lit_surface_color;
     use engine_renderer::scene::SceneVertex;
+    use engine_renderer::RegionStatics;
 
     /// The layout contract's four static boxes, in layout order —
     /// the oracle `assets/reference-room/layout.json` pins (the
@@ -729,5 +730,111 @@ mod tests {
         assert_ne!(room.mesh.draws, corner.mesh.draws);
         assert_ne!(room.mesh.vertices, garage.mesh.vertices);
         assert_ne!(room.mesh.draws, garage.mesh.draws);
+    }
+
+    /// §3.1's CONTRACT WITNESS (the M2 half): the room's statics —
+    /// per-vertex-colored `SceneVertex` geometry — ADMIT through the
+    /// scene contract's typed unlit-material kind. At the base the
+    /// kind did not exist (the contract admitted lit textured
+    /// Blinn-Phong `LitVertex` meshes only), so the room rode the
+    /// LIT attach with the unlit-light collapse as a stopgap — the
+    /// stage-A doc's own "re-joining them through a resident
+    /// upload-once scene is the renderer-side unlit-material
+    /// contract another lane owns". This lane is that contract: the
+    /// room's immutable vertices attach through the unlit kind, and
+    /// the 144 static vertices (3,456 bytes) upload ONCE.
+    #[test]
+    fn the_room_statics_admit_through_the_scene_contract() {
+        let statics = room_statics();
+        let admitted = statics
+            .admit()
+            .expect("the reference room's statics are valid unlit content");
+        assert_eq!(
+            admitted.vertex_count(),
+            LAYOUT_BOXES.len() as u32 * BOX_VERTICES as u32,
+            "four full-face boxes: 144 static vertices"
+        );
+        assert_eq!(
+            admitted.byte_len(),
+            3_456,
+            "the one-time upload size — the bytes that would ride every \
+             frame's world-layer copy on the batch path"
+        );
+        assert_eq!(admitted.vertices(), statics.vertices().as_slice());
+        assert_eq!(
+            statics,
+            room_statics(),
+            "two assemblies are byte-identical"
+        );
+        // Own content: the room's statics are neither the crate's
+        // box nor the empty range.
+        assert_ne!(
+            admitted.vertices(),
+            crate_world_vertices([0.0; 3]).as_slice(),
+            "the room is not the crate"
+        );
+    }
+
+    /// §3.1's UPLOAD-COUNT WITNESS (the M2 half): the room LEAVES
+    /// the per-frame world-layer copy ENTIRELY — the project screen's
+    /// submission carries ONLY the crate (36 vertices, 864 bytes per
+    /// frame) on the world layer, the room's 3,456 static bytes ride
+    /// the resident range ONCE at attach, and the frame declares no
+    /// scene half (the layers-only shape: no light, no lit pass —
+    /// the unlit region route needs none).
+    #[test]
+    fn the_resident_room_leaves_the_crate_alone_in_the_per_frame_batch() {
+        let extent = (780, 460);
+        let aspect = 780.0 / 460.0;
+        let world = crate_world_vertices(RESTART_TRANSLATION);
+        let submission = project_submission(aspect, extent, &world, &[]);
+        assert_eq!(
+            submission.layers.world.len(),
+            BOX_VERTICES,
+            "the world layer carries ONLY the crate"
+        );
+        assert_eq!(
+            submission.layers.world.len() * std::mem::size_of::<SceneVertex>(),
+            864,
+            "the per-frame world-layer bytes: the crate alone"
+        );
+        assert!(
+            submission.scene.is_none(),
+            "the layers-only shape — the room rides the resident range, \
+             not a per-frame scene half"
+        );
+        let statics = room_statics();
+        assert_eq!(
+            statics.admit().expect("the room admits").byte_len(),
+            3_456,
+            "the room's bytes appear ONCE at attach, never per frame"
+        );
+    }
+
+    /// §3.1's REFUSAL TEETH (the M2 half): the admission validates
+    /// the room's unlit content like every other kind — a ragged
+    /// tail, a nonfinite component, and an empty range all refuse,
+    /// building nothing.
+    #[test]
+    fn a_malformed_room_refuses_admission() {
+        let mut ragged = room_statics();
+        ragged.vertices.push(ragged.vertices[0]);
+        let refusal = ragged
+            .admit()
+            .expect_err("a ragged tail refuses admission");
+        assert!(refusal.to_string().contains("triangle"), "{refusal}");
+        let mut nonfinite = room_statics();
+        nonfinite.vertices[0].pos[2] = f32::INFINITY;
+        let refusal = nonfinite
+            .admit()
+            .expect_err("a nonfinite position refuses admission");
+        assert!(refusal.to_string().contains("finite"), "{refusal}");
+        let empty = RegionStatics {
+            vertices: Vec::new(),
+        };
+        let refusal = empty
+            .admit()
+            .expect_err("an empty range refuses admission");
+        assert!(refusal.to_string().contains("empty"), "{refusal}");
     }
 }
