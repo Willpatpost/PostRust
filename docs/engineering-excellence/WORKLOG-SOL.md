@@ -191,11 +191,14 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
 **Morning summary (maintained live):**
 - **Landed:** PR #86 — the repo-root `AGENTS.md` priorities law (owner-authored; made
   protection-fresh at `129221c`; merged — main `a76b5ba`). PR #85 — the M2 reference
-  room assets (`a92b28a`; layout + README contract + both tiles). This PR — the PR-2
-  source-validation fix (queue item 1). [maintained as the night proceeds]
-- **In flight at this entry:** PR #87 (the scratch-nonce flake fix, freshness run
-  `46364125791` @ `3078949`); lane `ee/s6-store-open-race` (queue item 2, the
-  `s6_soak` journal_mode store-open race); lane `ee/m2-editor-room` (M2 stage A).
+  room assets (`a92b28a`). PR #87 — the scratch-nonce flake fix (merged on its green
+  freshness run). PR #88 — the PR-2 source-validation fix (queue item 1, `d02e3f1`,
+  with its measured pin companion g1 516→517). This PR — M2 stage A, the editor-room
+  viewport (queue item 3). [maintained as the night proceeds]
+- **In flight at this entry:** lane `ee/s6-store-open-race` (queue item 2, the
+  `s6_soak` journal_mode store-open race — deterministic red witnesses committed);
+  lane `ee/m2-shell-input` (M2 stage B — absolute pointer, text entry, focus
+  ownership, cancellation).
 - **Deliberately not done:** rig-device legs (no GPU here — the M2 physical
   resize/minimize/restore demonstration and every GPU-gated battery stay owner-rig);
   the P5 §4 parked boundaries; scripting/physics (the FUTURE-SCRIPTING-AND-DEPS gates).
@@ -239,3 +242,47 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   aggregate 866→867, selftest literals + header moved and **all selftest cases green**
   (the doctored-sum control bites at 868≠867). This closes the roadmap's "use backup
   on valuable data" release-decision row's last open witness.
+- **06:50Z** — **queue item 3 stage A LANDED (this PR): the M2 editor-room viewport.**
+  Lane `ee/m2-editor-room` @ `fb7ca37` (witness `de8a8f3` compile-RED → impl), seat-verified
+  against the tree: the room = an attach-once `SceneDescription` (four layout-order full
+  boxes = 144 static vertices, one concrete draw range, floor-top ground receiver named
+  honestly for the dry viewport, procedural albedo standing in until the lit-material
+  lane); the crate = a per-frame world layer (`push_box`'s 36-vertex box from local
+  bounds + the current authored translation — rendering and selection share the
+  contract); the camera = the layout pose (eye [5,4,7], target [0,0.5,0], 50° vfov);
+  unlit = `light_color` 0 / `ambient` 1 (the lit equation collapses to exact albedo —
+  test-pinned); dry = light-only `SceneFrame`. NO renderer change needed (consumed via
+  the public `attach_scene`/`submit_frame` API — nothing to flag). Seat teeth: the
+  witness compile-RED reproduced (50 errors at `de8a8f3`), battery 10/10 + lib 206/196+10,
+  fmt/clippy/workspace-check 0, the no-default E10 composition check green. **The M2
+  restart check reproduced by the seat in separate processes**: `--app new` →
+  `--app move 1 1.25 0 -1.5` → `--app open` recovers `object 1 "Crate" at
+  [1.25, 0.0, -1.5]` (stable ID + translation across restart — the exit demo's CPU half;
+  the physical resize/minimize/restore half is the owner-rig remainder, as is any
+  GPU-gated room battery). **Pin companion (this commit): heavy g1 expected 517→527**
+  (the lane measured 526/47/57 at its `a92b28a` base with the workflow awk — log
+  `reports/m2a-heavy-g1-fb7ca37.log`; composed with PR #88's measured +1 on the merged
+  tree; the PR CI run confirms), aggregate 867→877, selftest literals moved, all cases
+  green. Remainders: `crate_world_bounds`/`ray_hits_crate` test-pinned awaiting stage
+  B's pointer ray (`expect(dead_code)` fails the build once used — the honest hand-off);
+  the hub-internal save wiring is stage C.
+- **07:05Z** — **queue item 2 LANDED (this PR): the s6 store-open journal_mode race.**
+  Lane `ee/s6-store-open-race` @ `1fed33e` (witnesses `99c5433` RED → fix), seat-verified
+  against the tree: the mechanism MEASURED (the rollback→WAL transition's EXCLUSIVE-lock
+  acquisition bypasses SQLite's busy handler — the deadlock carve-out — so the founding
+  open lost the race to the s6_soak anchor-poll probe on a fresh database, CI run
+  46350118056); the fix = a deadline-capped retry around the transition in
+  `configure_writable` (per-attempt busy wait ZERO — the asymmetry that resolves two
+  racing founding opens; budget = the configured busy timeout; 10ms cadence, the journal
+  lock handoff's own shape), the session busy timeout restored post-transition, and a
+  lock persisting past the deadline = the TYPED `Contention` refusal — never a hang,
+  never unbounded, never success. Seat teeth: both witnesses RED at `99c5433`
+  (deterministic, 0.00s, the exact CI error shape via a channel-ordered competing
+  `BEGIN IMMEDIATE` connection) → GREEN at the tip (0.42s/0.17s); fmt/clippy 0;
+  s6_soak 34/34 spot (the lane ran 6x consecutive). **Pin companion (this commit):
+  tests-shard persist 887→889 Linux / 884→886 Darwin / 834→836 Windows** (SEAT-measured
+  889/0/14 with the workflow awk verbatim — `logs/s6race-persist-1fed33e.log` in the
+  campaign logs; the +2 witnesses are platform-uniform), the local-only exclusion map
+  149→151 (Linux) / 148→150, the selftest aggregate 1937→1939 with its persist-pin
+  literals moved — all selftest cases green. No fingerprint/save byte moved. The CI
+  run 46350118056's root cause is now closed at the source.
