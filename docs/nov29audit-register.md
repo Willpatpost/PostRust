@@ -449,3 +449,42 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   PERSIST-16 (its own incremental lane — tests/common freed by na22's
   landing). Report reports/na22-08b5a03.md; raw logs
   logs/na22-seat-g*-08b5a03.log.
+
+- **21:33Z** — **na23 LANDED (PR #118, 20/20, main `fbcd1f8`)**: the shell + build/CI
+  P4 batch, 27 findings — SHELL-06..12, 24..27 actioned + the build items
+  SHELL-13/15/16/17/19/20 + DOCS-11..18, with **SHELL-05 SUPERSEDED** (bare
+  `--app` → the AppHub window since `97d8f5e`, pre-base — recorded with
+  commit evidence, no action). The r2 REDISPATCH lane (the original session
+  died silently at birth; deleted 404-verified, nothing to recover).
+  Seat-verified: diff read COMPLETE (28 files; no pin literal touched; the
+  one modified corpus test STRENGTHENED; Cargo.lock untouched by the
+  SHELL-16 resolver 2→3 bump — proven resolution-identical, `cargo tree`
+  zero diff); teeth ×2 seat-executed (the SHELL-07 refusal neutralized →
+  the witness RED at the silent Ok; the SHELL-12 HELP row re-split → the
+  corpus RED on the dangling-pipe assertion; restored 2× GREEN, diff
+  empty); gates fmt 0 / clippy --workspace 0 / check 0 / selftest 82
+  cases / docs gate green; MEASURED core 711/2/25 (engine-shell lib
+  38→40 + input_dispatch 17→18; Darwin 645 UNMOVED — engine-shell is
+  excluded on macOS) + heavy g1 556/47/57 (lib +2 SHELL-10a pins, bins +2
+  SHELL-27 pair) + g2 104/14/14 + g3 254/7/20 (cli_corpus 23→24,
+  SHELL-10b) at `e4e3389`, the workflow's awk, zero failures —
+  predictions exact. SHELL-17: the MEASURED MSRV `rust-version = "1.91"`
+  (probes 1.85-1.90 RED / 1.91-1.93 GREEN, inherited by all six crates).
+  SHELL-15: the animation lints-parity line + the clippy-headless CI
+  step (check count UNCHANGED at 20 — step surface only). DOCS-16: the
+  OS-independent gates conditioned to Linux (fmt 3×→2× per run).
+  Companion `851e884`: core 708→711 / aggregate 2015→2018 / g1 552→556 /
+  g3 253→254 / sum 909→914 + the selftest mirrors + the README pin block
+  + the **P4 SCOREBOARD RECOUNT** (per-finding from the audit's tables:
+  the roster is 64 = persist 8 + slice 12 + core 6 + renderer 10 +
+  shell/build 20 + docs 8; closed through #117 = 36 — the prior chain's
+  "38" carried +2: the na21 SHELL-03 remainder is P3 material and the
+  wave-2 opening arithmetic pre-counted one; **63 of 64** through this
+  PR). FLAGS for the owner: SHELL-10's map-to-Fifo arm (a renderer
+  acceptance-map change both enums must take together per DECISION-E10
+  D-6 — the lane pinned the current historical pair as the documented
+  choice instead); the `[workspace.lints.clippy]` baseline measured
+  green but DEFERRED (its last ripple site was na22's active
+  tests/common/mod.rs — landable as a one-comment sweep after na24; the
+  five-site inventory is in the workspace Cargo.toml note). Report
+  reports/na23-e4e3389.md; raw logs logs/na23-seat-*-e4e3389.log.
