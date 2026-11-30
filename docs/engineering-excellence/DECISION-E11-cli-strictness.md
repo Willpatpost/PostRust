@@ -1,10 +1,21 @@
 # DECISION-E11 — CLI strictness and the typed command line
 
 Status: **IMPLEMENTED** (lane-review-x5, E11 — "Parse each command once and
-make the selected workload observable") — **OWNER-RATIFICATION REQUESTED**
-(this note records a compatibility choice the audit leaves genuinely open;
-it never blocked the lane, and the owner may re-rule any clause below —
-each is a one-line revert with the corpus as the safety net).
+make the selected workload observable") — **OWNER-RATIFIED 2026-11-30**:
+all four sub-decisions accepted on the owner's rig-session review — D-1
+strictness unified everywhere (the compatibility argument accepted in
+full: the lenient contract never existed uniformly, the typo-silently-
+benchmarks-a-different-workload failure concentrates in the measurement
+spells, and the corpus shows no valid historical invocation relied on
+lenience; the one adapted test contract is the change working as
+intended); D-2 the house clamps stay clamps (strictness for unparseable
+text/missing values/unknown options/ambiguous modes only — never the
+pinned clamp contracts); D-3 the minimal resolved-settings print scope;
+D-4 the corpus-verified refusals on previously-silent shapes (the
+exit-code subtleties and the positional-prompt shape preserved
+deliberately). No device legs — fully source-level, corpus-pinned in
+CI. The overrule clause stays available: each is a one-line revert
+with the corpus as the safety net.
 
 The project-review audit (E11) prescribes a typed command enum parsed
 once, shared FPS/validation/present-mode/finite-duration parsers, loud
