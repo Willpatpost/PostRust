@@ -218,12 +218,18 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   PERSIST-06/07 — the rotation batch, the 4096-tx rotation 18.05 s→0.996 s on the
   real disk, 18.1×). TWO OWNER-RATIFICATION items filed on the register
   (PERSIST-03's witness-form waiver + SLICE-05's fold-vs-field paragraph).
-- **Wave 3 (this PR opens it):** na12 — PERSIST-08/09, the persist API residuals
-  (this PR); the returned lanes na13 (RENDER-03/04/05/08, the renderer truth pass) +
-  na14 (SHELL-02/04, the shell edge pair) are seat-verified-queued behind it; the
-  wave-4 runway: RENDER-07 (the per-reuse-frame digest sampling) + RENDER-09 (the
-  SAFETY-comment pass) + SHELL-03 (the citation pass, quiet-lanes only) + the docs
-  batch (DOCS-05/06/07/08/10; DOCS-09 stays owner-confirm-first).
+- **Waves 3–4 (landed through this PR):** #107 (na12: PERSIST-08/09 — the persist
+  API residuals), #108 (na13: RENDER-03/04/05/08 — the renderer truth pass),
+  #109 (na14: SHELL-02/04 — the shell edge pair; **wave 3 complete**), #110
+  (na16: RENDER-09 — the src/vulkan SAFETY pass, comments-only, no pin
+  movement), **this PR** (na15: RENDER-07 the cohort-gated would-reuse digest +
+  the docs batch DOCS-05/06/07/08/10) — every PR 20/20 green, seat-verified w/
+  teeth + composed-MEASURED pins. **P3 scoreboard at this landing: 31 of 33
+  (recounted — see the register); remaining: SHELL-03 (na17, in flight) +
+  DOCS-09 (owner-confirm-first).** TWO OWNER-RATIFICATION items ride this
+  landing's register row (DOCS-05's ENTRY_DOCS inventory edit + DOCS-06's
+  future-side-branch push-CI rule), beside the two filed at wave 2
+  (PERSIST-03's witness-form waiver + SLICE-05's fold-vs-field paragraph).
 - **Deliberately not done:** rig-device legs (no GPU on this workspace — the E8
   fixed-camera compare, M2's physical resize/minimize/restore demonstration, the
   physical focus-loss demos, every GPU-gated battery stay owner-rig); **DOCS-09** (the
@@ -893,3 +899,35 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   commit is the landing record): a comment-only diff moves no count, no
   fingerprint, no literal.** Full report:
   ~/postrust-logs/review-campaign/reports/na16-cd0f1ec.md.
+
+- **17:30–18:0xZ (orchestrator seats 20→21, the watchdog relay) — the P3 wave's
+  eleventh landing (this PR): na15, RENDER-07 the cohort-gated would-reuse
+  digest + the docs batch (DOCS-05/06/07/08/10).** Lane `ee/na15-reuse-digest`
+  @ `72c70e2` (RED witness `44936f1` — the per-reuse-frame digest cost census,
+  MEASURED RED at base `3d87840`: frame-1 instance digest work 9216 B vs the
+  3072 B bound, exit 101 → fix `453ea18` (submission.rs only, +811/-35) → the
+  docs batch `be7250a` → the post-#109 freshness merge `72c70e2` → the
+  post-#110 freshness merge `8b1c791`). **The landed fix**: the missed-bump
+  detector digests its fixed packing-order prefix cohort (32 instances / 4 pose
+  blocks, ~3 KB) on every reuse frame and the full population every 64th (the
+  admission-tick cadence retained in PopulationGenerations — deterministic, no
+  wall-clock/random); fail-safe unchanged (divergence always re-admits, never a
+  stale skip; test/debug builds loud every divergent reuse frame); populations
+  at-or-under the cohort keep exact pre-fix semantics (census corner 26×96,
+  population_sparse 6×96 unmoved). **The docs batch**: DOCS-05 EDITOR-ROADMAP +
+  ENGINE-REVIEW join the docs gate's ENTRY_DOCS; DOCS-06 the push-filter
+  comment restated to the real branch inventory; DOCS-07 the closure-gate
+  runbook rewritten to the five current job ids; DOCS-08 the AUTHORITATIVE
+  STATUS block reconciled; DOCS-10 the selftest's local-only census case
+  documented; DOCS-09 NOT touched (owner-confirm-first). Seat-verified by
+  epoch-20 (teeth x2: the cohort gating + the cadence neutralized → the
+  cost-census + missed-bump witnesses RED, restored clean; the full suite:
+  fmt/clippy/check 0) and re-measured by the epoch-21 relief at BOTH trees:
+  renderer shard **387/0/9** + renderer-release **387/9** (the workflow's own
+  cmd+awk, exit 0) — prediction exact; fingerprint byte-identical at the
+  campaign pins (engine=6504123a47cab66f, state=937bd3b6f56f07e0). **Pin
+  companion (this commit)**: renderer 382→387 BOTH legs, selftest aggregate
+  1993→1998 (all cases green), the README pin block refreshed to the landing
+  state. **P3 scoreboard: 31 of 33 (recounted this wave — see the register);
+  remaining SHELL-03 (na17 in flight) + DOCS-09 (owner-gated).** Full report:
+  ~/postrust-logs/review-campaign/reports/na15-72c70e2.md.
