@@ -48,6 +48,8 @@
 //! no scheduling noise, filesystem variance, or unusually slow
 //! sample can fail the CI).
 
+mod common;
+
 use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
@@ -249,9 +251,7 @@ fn f07_sequential_baseline_throughput_and_latency() {
     // before the join (the worker exits when the channel closes).
     drop(medium);
     worker.join().unwrap();
-    let _ = std::fs::remove_file(&db);
-    let _ = std::fs::remove_file(db.with_extension("db-wal"));
-    let _ = std::fs::remove_file(db.with_extension("db-shm"));
+    common::remove_sqlite_files(&db);
 }
 
 /// (F-07 §2) The direct-provider baseline: the SAME append
@@ -296,9 +296,7 @@ fn f07_direct_provider_baseline_commits() {
         ops
     );
     drop(medium);
-    let _ = std::fs::remove_file(&db);
-    let _ = std::fs::remove_file(db.with_extension("db-wal"));
-    let _ = std::fs::remove_file(db.with_extension("db-shm"));
+    common::remove_sqlite_files(&db);
 }
 
 /// (F-07 §3) The controlled contention: P producers, each with its
@@ -399,9 +397,7 @@ fn f07_controlled_contention_over_one_queue() {
     drop(verify_proxy);
     drop(source);
     worker.join().unwrap();
-    let _ = std::fs::remove_file(&db);
-    let _ = std::fs::remove_file(db.with_extension("db-wal"));
-    let _ = std::fs::remove_file(db.with_extension("db-shm"));
+    common::remove_sqlite_files(&db);
 }
 
 /// (F-07 §4) The WAL growth and the checkpoint pause: the wal
@@ -460,9 +456,7 @@ fn f07_wal_growth_and_checkpoint_pause() {
     assert_eq!(wal_after, 0, "the TRUNCATE checkpoint resets the wal");
     drop(medium);
     worker.join().unwrap();
-    let _ = std::fs::remove_file(&db);
-    let _ = std::fs::remove_file(db.with_extension("db-wal"));
-    let _ = std::fs::remove_file(db.with_extension("db-shm"));
+    common::remove_sqlite_files(&db);
 }
 
 /// (F-07 §5) The cold-reopen recovery: after the load and a clean
@@ -510,7 +504,6 @@ fn f07_cold_reopen_recovery_latency() {
         reopen_micros, head_micros, validate_micros, ops, summary.height
     );
     assert_eq!(summary.height, expected_epoch);
-    let _ = validate_micros;
     drop(fresh);
     worker2.join().unwrap();
     println!(
@@ -518,9 +511,7 @@ fn f07_cold_reopen_recovery_latency() {
         file_len(&db),
         file_len(&db.with_extension("db-wal")),
     );
-    let _ = std::fs::remove_file(&db);
-    let _ = std::fs::remove_file(db.with_extension("db-wal"));
-    let _ = std::fs::remove_file(db.with_extension("db-shm"));
+    common::remove_sqlite_files(&db);
 }
 
 /// (F-07 §6a, the F-11 remediation) The head-of-line queue-ordering
@@ -665,9 +656,7 @@ fn f07_head_of_line_queue_ordering_is_deterministic() {
     assert_eq!(summary.height, load as u64 + 2);
     drop(medium);
     worker.join().unwrap();
-    let _ = std::fs::remove_file(&db);
-    let _ = std::fs::remove_file(db.with_extension("db-wal"));
-    let _ = std::fs::remove_file(db.with_extension("db-shm"));
+    common::remove_sqlite_files(&db);
 }
 
 /// (F-07 §6b, the F-11 remediation) The head-of-line LATENCY —
@@ -772,7 +761,5 @@ fn f07_head_of_line_block_behind_a_slow_operation() {
     assert_eq!(summary.height, epoch);
     drop(medium);
     worker.join().unwrap();
-    let _ = std::fs::remove_file(&db);
-    let _ = std::fs::remove_file(db.with_extension("db-wal"));
-    let _ = std::fs::remove_file(db.with_extension("db-shm"));
+    common::remove_sqlite_files(&db);
 }

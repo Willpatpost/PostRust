@@ -46,15 +46,15 @@ recursive audits.
   `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
   actuals at each integration — the literals live in `engine-ci.yml` and are the
-  verifiable truth at each tree):** at the na15 landing (PR #111) the
-  tests-shard legs are core 705 / persist 906 / renderer 387 (sum **1998**
-  passed / 2 ignored / 48 result lines; the core leg's Darwin variant 642/1/18,
-  persist's case statement 906/903/853); the heavy battery (engine-slice,
+  verifiable truth at each tree):** at the na22 landing (the slice P4 batch) the
+  tests-shard legs are core 708 / persist 913 / renderer 394 (sum **2015**
+  passed / 2 ignored / 48 result lines; the core leg's Darwin variant 645/1/18,
+  persist's case statement 913/910/860); the heavy battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 544 / g2 104 / g3 253 (sum
-  **901 / 68 / 91**); the main-matrix job's renderer-release leg carries
-  **387 / 0 / 9**; the persist local-only battery's exclusion map is **151
-  (150 non-Linux) over 12 result lines**. The five pin-carrying jobs: the main
+  the heavy-shard matrix's THREE groups — g1 552 / g2 104 / g3 253 (sum
+  **909 / 68 / 91**); the main-matrix job's renderer-release leg carries
+  **394 / 0 / 9**; the persist local-only battery's exclusion map is **153
+  (152 non-Linux) over 12 result lines**. The five pin-carrying jobs: the main
   matrix (its renderer-release battery), the tests-shard core/persist/renderer
   legs (the os matrix), and the heavy-shard g1/g2/g3 matrix. Windows values are
   platform-uniform inferences confirmed by exact-head CI runs on every push; the

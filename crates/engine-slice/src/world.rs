@@ -3,6 +3,21 @@
 //! Deliberately simple, deterministic game-side policy illustrating the
 //! engine/game boundary (P5): this code lives *outside* the reusable
 //! engine, in whatever form the game chooses — here, plain code.
+//!
+//! SLICE-11 (the bound trade, priced and recorded): `log`/`counters`
+//! are UNBOUNDED by design. The only unbounded driver is the
+//! interactive stdin REPL (a human — or a piped stdin — enqueueing
+//! events without end); every in-repo workload (the session battery,
+//! the fingerprint selftest) drives a bounded command sequence, and
+//! no non-interactive consumer adopts this world. The same session's
+//! `Spine` retains its own executed-event history for replay on that
+//! same path, so a log ring would not bound the REPL's memory — it
+//! would only move the DemoWorld state fingerprint (the cli_corpus
+//! pin `state=937bd3b6f56f07e0`) through a versioned domain bump
+//! with a folded drop count (the SLICE-05 pattern). The
+//! lightweight-source law prices that as speculative structure with
+//! no second consumer; REVISIT when a non-interactive workload
+//! adopts `DemoWorld`.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +26,8 @@ use engine_core::{Event, EventClass, ExecCtx, Fingerprinter, World};
 pub struct DemoWorld {
     /// payload -> executions
     counters: BTreeMap<u64, u64>,
-    /// execution log: (seq, executed tick)
+    /// execution log: (seq, executed tick) — see the module doc for
+    /// the bound trade.
     log: Vec<(u64, u64)>,
 }
 

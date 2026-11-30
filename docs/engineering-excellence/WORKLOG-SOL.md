@@ -224,12 +224,25 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   (na16: RENDER-09 — the src/vulkan SAFETY pass, comments-only, no pin
   movement), **this PR** (na15: RENDER-07 the cohort-gated would-reuse digest +
   the docs batch DOCS-05/06/07/08/10) — every PR 20/20 green, seat-verified w/
-  teeth + composed-MEASURED pins. **P3 scoreboard at this landing: 31 of 33
-  (recounted — see the register); remaining: SHELL-03 (na17, in flight) +
-  DOCS-09 (owner-confirm-first).** TWO OWNER-RATIFICATION items ride this
-  landing's register row (DOCS-05's ENTRY_DOCS inventory edit + DOCS-06's
-  future-side-branch push-CI rule), beside the two filed at wave 2
-  (PERSIST-03's witness-form waiver + SLICE-05's fold-vs-field paragraph).
+  teeth + composed-MEASURED pins. **P3 scoreboard: 32 of 33 complete (SHELL-03
+  landed #112 — na17, the dangling-citation recoverability pass); remaining:
+  DOCS-09 (owner-confirm-first, never landed unconfirmed).** TWO
+  OWNER-RATIFICATION items ride the na15 landing's register row (DOCS-05's
+  ENTRY_DOCS inventory edit + DOCS-06's future-side-branch push-CI rule),
+  beside the two filed at wave 2 (PERSIST-03's witness-form waiver +
+  SLICE-05's fold-vs-field paragraph).
+- **The nov29audit P4 wave 1 is COMPLETE — 38 of 64 landed through this PR**
+  (every PR 20/20 green, seat-verified w/ teeth + composed-MEASURED pins):
+  #113 (na20: RENDER-10..19, the renderer truth pass — renderer 394 both legs
+  + release 394/9), #114 (na19: CORE-08..13 — core 708/2/25, Darwin 645),
+  #115 (na18: PERSIST-10..15,17 — persist 913/910/860 + local-only
+  820/667/12/153), #116 (na21: the benchmark.rs citation remainder,
+  count-neutral), **this PR** (na22: SLICE-07..18 + SHELL-23, the slice batch
+  — heavy g1 552, sum 909). PERSIST-16 held for its own incremental lane
+  (SLICE-14 owns tests/common); wave 2 in flight (na23-r2: SHELL-05..14,
+  24..27 + the build/CI surface + the DOCS-11..18 riders). After those the
+  engagement is at its owner-gated ceiling: DOCS-09 + the na15 ratification
+  items on the decision list.
 - **Deliberately not done:** rig-device legs (no GPU on this workspace — the E8
   fixed-camera compare, M2's physical resize/minimize/restore demonstration, the
   physical focus-loss demos, every GPU-gated battery stay owner-rig); **DOCS-09** (the
@@ -1024,3 +1037,35 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   disclosed third arm (totality-by-construction); PERSIST-17's mechanical
   follow-up set (wrapper media + out-of-set cores + read_record twin).
   Full report: ~/postrust-logs/review-campaign/reports/na18-a011b69.md.
+
+
+- **20:31Z** — **na22 RETURNED + SEAT-VERIFIED (SLICE-07..18 + SHELL-23, 13
+   findings; the P4 wave 1 complete)**: lane `ee/na22-slice-p4`, witnesses
+   `132a3fd` (RED at base) → fixes `cf57267` (17 files, all engine-slice) →
+   freshness merges `000bce6` (post-#115) + `08b5a03` (post-#116, already
+   through current main at return). Seat verification: diff read COMPLETE
+   (matches the report claim-for-claim — the SLICE-14 hoist preserves every
+   per-site path string verbatim, `audit_f07`'s file-path `temp_db`
+   deliberately not hoisted, no test weakened anywhere); teeth ×3
+   seat-executed (SLICE-08's f64 form restored → the measured k=251,662,741
+   1ns divergence RED; SLICE-10's guards dropped → the NaN fraction RED;
+   SLICE-12's assert dropped → the should_panic RED; restored → 3× GREEN,
+   diff empty); gates fmt 0 / clippy 0 / check 0 at the merged tip; MEASURED
+   heavy g1 552/47/57 + g2 104/14/14 + g3 253/7/20 (sum 909 = base 901 + the
+   8 lib witnesses) at `08b5a03` with the workflow's own awk, zero failures —
+   prediction exact; the fingerprint/digest batteries (cli_corpus 23,
+   sim_determinism 8, crossing_locality byte-identity, the campaign digests,
+   s6_soak 34 incl. both flake-watch names) all green through the run.
+   Dispositions: SLICE-07/13 behavior-identical allocation removals (the
+   pinned batteries are the differential); SLICE-08 integer-nanos drop
+   accounting (the exhaustive ≤2^21 equivalence MEASURED, first divergence
+   k=251,662,741 — the red witness); SLICE-11 the DOCUMENT arm (the bound
+   trade priced in world.rs — the ring arm would move the pinned cli_corpus
+   state literal without bounding the REPL); SLICE-18 counter-not-panicked
+   with the reachability proof (teeth-impossible, recorded honestly).
+   Companion (this PR): heavy g1 544→552 + sum 901→909 + the selftest mirrors
+   in step; the README pin block refreshed to the landing state (it had
+   lagged at the na15 era through the na18-21 companions — core 708 / persist
+   913 / renderer 394 / aggregate 2015 / renderer-release 394/9 / local-only
+   153/152 restated). Full report:
+   ~/postrust-logs/review-campaign/reports/na22-08b5a03.md.

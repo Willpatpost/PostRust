@@ -104,7 +104,14 @@ impl CombatHud {
         let world = demo.spine.world();
         let targets = (0..world.count()).map(|i| {
             let a = world.adversary(i);
-            ((a.health.current / a.health.maximum).clamp(0., 1.), a.state)
+            // SLICE-10: a zero maximum is legal engine-core state
+            // (`health_full(0.0)` — born defeated); the fraction
+            // divides by the GUARDED maximum so it stays finite
+            // (0/anything → 0: the empty bar) instead of NaN.
+            (
+                (a.health.current / a.health.maximum.max(f32::MIN_POSITIVE)).clamp(0., 1.),
+                a.state,
+            )
         });
         if self.last.as_ref() == Some(&key) && self.targets.iter().copied().eq(targets.clone()) {
             return;
@@ -176,10 +183,13 @@ impl CombatHud {
         let _ = write!(self.text, "HP {:.0}/{:.0}", key.health.0, key.health.1);
         canvas.text(15., h - 44., &self.text, if key.hurt { HIT } else { PAPER });
         canvas.rect(15., h - 34., 89., 3., MUTED);
+        // SLICE-10: the same guard on the player bar — a zero-max
+        // player draws the empty bar (width 0), never a NaN width the
+        // overlay would silently drop.
         canvas.rect(
             15.,
             h - 34.,
-            89. * (key.health.0 / key.health.1).clamp(0., 1.),
+            89. * (key.health.0 / key.health.1.max(f32::MIN_POSITIVE)).clamp(0., 1.),
             3.,
             if key.hurt { HIT } else { CYAN },
         );
@@ -279,5 +289,45 @@ impl Canvas<'_> {
         let s = self.scale;
         self.atlas_text
             .push_text_px(self.vertices, self.extent, [x * s, y * s], s, text, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::encounter_demo::encounter_single_config;
+
+    /// SLICE-10's witness: a zero-maximum health config is LEGAL
+    /// engine-core state (`health_full(0.0)` — the born-defeated
+    /// combatant, combat.rs's own contract), so the HUD's health
+    /// fractions must stay finite there: `0.0 / 0.0` is NaN, and a
+    /// NaN fraction both lands in the HUD's cached `targets` readout
+    /// (where NaN != NaN also defeats the visible-readout cache —
+    /// every frame rebuilds) and propagates into NaN bar widths
+    /// (which the overlay's positive-width guard then silently
+    /// drops: the segment fill vanishes instead of rendering).
+    #[test]
+    fn zero_maximum_health_keeps_every_bar_fraction_finite() {
+        let mut config = encounter_single_config();
+        config.player_hp = 0.0;
+        config.adversary_hp = 0.0;
+        let demo = EncounterDemo::new_with_config(config);
+        let mut hud = CombatHud::default();
+        hud.build(&demo, (640, 480));
+        assert!(
+            !hud.targets.is_empty(),
+            "the zero-max adversaries are on the HUD's roster (born defeated, still drawn)"
+        );
+        assert!(
+            hud.targets.iter().all(|(hp, _)| hp.is_finite()),
+            "a zero-max adversary must never cache a NaN health fraction"
+        );
+        assert!(
+            hud.vertices
+                .iter()
+                .flat_map(|vertex| vertex.pos.iter().chain(vertex.uv.iter()))
+                .all(|value| value.is_finite()),
+            "a zero-max health config must never produce NaN bar geometry"
+        );
     }
 }
