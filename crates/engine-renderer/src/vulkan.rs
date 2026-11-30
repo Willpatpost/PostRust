@@ -63,11 +63,17 @@
 //! **Indirect proxy commands (6-E2)** — the proxy state's OPTIONAL indirect
 //! member (one level lazier: created at the first INDIRECT-mode populated
 //! frame only, so the direct path's allocation pins pay nothing) is one
-//! persistently mapped host-visible INDIRECT_BUFFER with one 32-byte command
-//! block per frame slot (npc command at +0, vehicle at +16 — the repack's
-//! fixed kind order; the bytes are the pure `proxy_indirect` packing with
+//! persistently mapped host-visible INDIRECT_BUFFER with one 48-byte command
+//! block per frame slot — THREE commands in the repack's fixed kind order
+//! (npc at +0, vehicle at +16, rain at +32; the Era-2 package C rain kind
+//! appended last). The block's shape is defined by `proxy_indirect`'s
+//! constants — `INDIRECT_COMMAND_BYTES` (16 per command), `INDIRECT_KINDS`
+//! (3), `INDIRECT_SLOT_BYTES` (48), `indirect_kind_offset` (the per-kind
+//! offsets above) — the single source this manifest cites: a layout change
+//! must move those constants and the packing tests that pin them, and this
+//! manifest follows. The bytes are the pure `proxy_indirect` packing with
 //! `firstVertex`/`firstInstance` pinned zero, so no `drawIndirectFirstInstance`
-//! feature is required). The write discipline is the instance buffer's own:
+//! feature is required. The write discipline is the instance buffer's own:
 //! slot S's block is written only inside the frame flow that first waited
 //! slot S's fence, immediately before recording the `vkCmdDrawIndirect`
 //! (drawCount 1 per kind) that reads it; the HOST_COHERENT write is visible
