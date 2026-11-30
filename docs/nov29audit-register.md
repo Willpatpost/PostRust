@@ -236,6 +236,7 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
 | na14 | SHELL-02 + SHELL-04 (the shell edge pair) | LANDED (PR #109, `c51bc04`, 20/20) |
 | na16 | RENDER-09 (the src/vulkan SAFETY pass, comments-only) | LANDED (PR #110, `d419a65`, 20/20) |
 | na15 | RENDER-07 + DOCS-05/06/07/08/10 (the reuse digest + the docs batch) | LANDED (PR #111, `0ef3403`, 20/20) |
+| na17 | SHELL-03 (the citation-recoverability pass, comments-only) | LANDED (PR #112, `3f76940`, 20/20) |
 
 - **14:40–15:10Z (orchestrator-review-19, the watchdog relief after the epoch-18 seat
   went silent post-dispatch)** — **na12 LANDED (the P3 wave's seventh landing — wave 3
@@ -335,3 +336,29 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   stays PR-only (today such a push silently bypasses CI). **P3 scoreboard:
   31 of 33** (the recount above); remaining SHELL-03 (na17 returned verified,
   PR next) + DOCS-09 (owner-gated).
+- **18:12Z** — **na17 LANDED — P3 WAVE 4 COMPLETE**: PR #112 merged on 20/20
+  green (`3f76940`; one flaked leg rerun-green — the audio
+  allocation-under-contention test on a busy ubuntu runner, prior-green on
+  identical content, the s6race flake pattern, watch list). Lane
+  `ee/na17-citation-pass` @ `667382a` (the pass `7004738` + the post-#111
+  freshness merge `1b1d766` + landing records `667382a`), seat-verified
+  against the tree by the epoch-21 relief: **comment-only proof** (the
+  whole 58-file diff's non-comment lines = ZERO, the relief's own `-U0`
+  filter); **the census: 76 dangling citation sites / 58 files BEFORE → 0
+  dangling comment sites AFTER** (the audit's ~15-file list a measured
+  undercount) — 69× `(swept 2026-11-28; recoverable at ba46501)` + 5×
+  `(swept 2026-11-29; recoverable at 8760724)` for the later reconciliation
+  docs, every cited path `git cat-file`-verified (lane + seat spot-re-checks);
+  gates fmt/clippy ×5 crates/check 0 (lane + relief re-run at the merged
+  tip); **core shard 705/2/25 UNCHANGED** (workflow cmd+awk at the lane tip
+  AND the merged tip) — NO pin companion. **Named remainder (owner-visible)**:
+  `benchmark.rs:798/1119` — citations inside println! string literals
+  (runtime output, out of the comment-only bar; both docs verified at
+  `ba46501`) — a micro-lane or owner call; the 8 DECISION-A06 name-form
+  sites excluded (recoverability already carried by the live AGENTS.md
+  historical-artifact note). **P3 WAVE 4 COMPLETE: 32 of 33 — the P3
+  engagement closes at its owner-gated ceiling** (DOCS-09, owner-confirm-first
+  by directive, never lands unconfirmed). The P4 wave (64 findings, batch by
+  crate) is OPEN: na18 (engine-persist PERSIST-10..15,17) dispatched 18:00Z;
+  PERSIST-16 scoped to its own incremental lane (the audit's
+  never-churn-green-pins constraint).
