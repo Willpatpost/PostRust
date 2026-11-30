@@ -181,7 +181,7 @@ demonstrations. The capture-surface comparison remains a separate rig lane.
 [run 46354496462]: https://github.com/Willpatpost/PostRust/actions/runs/46354496462
 [engine review]: ../ENGINE-REVIEW-2026-11-29.md#fixes-and-verification
 
-## 2026-11-30 overnight (UTC) — orchestrator-review-15, the overnight seat (glm-5.3-w4a8, base `a76b5ba`)
+## 2026-11-30 overnight (UTC) — the overnight seat relay: orchestrator-review-15 (glm-5.3-w4a8, base `a76b5ba`) → orchestrator-review-16 (glm-5.3-w4a8, lease epoch 16, from main `0fdf9a7`/`d578750`)
 
 Working the owner's evening sign-off directive (`OVERNIGHT-DIRECTIVE-2026-11-30.md`, the
 campaign logs). Morning summary first; dated entries below; the owner decision list is
@@ -193,12 +193,17 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   protection-fresh at `129221c`; merged — main `a76b5ba`). PR #85 — the M2 reference
   room assets (`a92b28a`). PR #87 — the scratch-nonce flake fix (merged on its green
   freshness run). PR #88 — the PR-2 source-validation fix (queue item 1, `d02e3f1`,
-  with its measured pin companion g1 516→517). This PR — M2 stage A, the editor-room
-  viewport (queue item 3). [maintained as the night proceeds]
-- **In flight at this entry:** lane `ee/s6-store-open-race` (queue item 2, the
-  `s6_soak` journal_mode store-open race — deterministic red witnesses committed);
-  lane `ee/m2-shell-input` (M2 stage B — absolute pointer, text entry, focus
-  ownership, cancellation).
+  with its measured pin companion g1 516→517). PR #89 — M2 stage A, the editor-room
+  viewport (queue item 3). PR #90 — the `s6_soak` store-open journal_mode race closed
+  at the source (queue item 2, `0fdf9a7`, persist shard 889 measured). PR #91 — M2
+  stage B, the shell input extensions (`d578750`, 20/20 green, core shard 687
+  measured). This PR — the nov29audit DOCS-01 rust-cache fix. [maintained as the
+  night proceeds]
+- **In flight at this entry:** lane `ee/s31-unlit-resident` (IDEA-BOARD §3.1, the
+  unlit-material scene-contract kind + the resident upload-once route — red witness
+  committed); lane `ee/m2c-interactive-edit` (M2 stage C: selection, gizmo drag with
+  cancellation, dirty indicator, hub save); lane `ee/na1-durable-input-bounds`
+  (nov29audit order 1: PERSIST-01 + SLICE-01).
 - **Deliberately not done:** rig-device legs (no GPU here — the M2 physical
   resize/minimize/restore demonstration and every GPU-gated battery stay owner-rig);
   the P5 §4 parked boundaries; scripting/physics (the FUTURE-SCRIPTING-AND-DEPS gates).
@@ -309,3 +314,34 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   `set_focus_owner`/`begin_interaction`/`end_interaction` (the READ side is fully
   pump-delivered now); the physical focus-loss/beyond-viewport/resize legs are the
   owner-rig remainder (CPU-side simulations landed).
+
+- **07:21–07:35Z (orchestrator-review-16)** — seat rotated in at the wave-clean
+  boundary (lease epoch 16; the epoch-15 seat's timer retired, one heartbeat re-armed).
+  PR #91 merged by the seat's watcher on 20/20 green (`d578750`); the post-#90 main run
+  `46371512093` verified SUCCESS. Lanes dispatched from the settled main: `ee/
+  m2c-interactive-edit` (M2 stage C) and `ee/na1-durable-input-bounds` (nov29audit
+  order 1, PERSIST-01 + SLICE-01 per the pre-ratifications); the engagement register
+  opened on `docs/nov29audit` (`30aa7c3` — all twelve P2s reconciled against the
+  current tree, none settled by the evening landings). The unexplained failed main run
+  `46366469854` @ `d02e3f1` root-caused: the documented load-flaky spine class (t09
+  slope measurement wobble, macOS core only, rerun-green on the next main run) — no
+  action, recorded.
+- **07:35Z (orchestrator-review-16) — this PR: nov29audit DOCS-01, the rust-cache
+  phantom workspace (P2, order 4, pre-ratified).** CONFIRMED FIRST from the live run
+  log (`46371512093` @ `0fdf9a7`): the macos-15 ARM64 job's Rust build cache step
+  prints `workspaces: engine -> target`, throws the action's cleanup error trace, and
+  "restores" a **778-byte** cache (vs 203–447 MB on the correctly-configured jobs) —
+  `engine/` does not exist at the repo root, so cargo artifacts were never cached or
+  restored on 7 of 20 runners (full dependency rebuild incl. vendored SDL3 cmake each
+  run, and Cargo.lock/Cargo.toml dropped out of those jobs' cache keys). The fix: the
+  `with: workspaces:` input deleted in both affected jobs (macos-15 ARM64 + the
+  heavy-shard matrix) — the default repo-root workspace applies, matching the three
+  healthy jobs; the macos stanza's design comment corrected to the current truth (it
+  claimed "identical configuration as the matrix job" while carrying the divergent
+  input). Count-gate selftest green at the changed tree (all cases). **Before-band
+  recorded for the morning comparison** (run `46371595829`, all-cold as always on
+  these jobs): heavy g1/g2/g3 ubuntu 3m48s/2m35s/2m55s, windows 5m18s/4m45s/3m59s,
+  macos-15 ARM64 (the whole 79-target battery) 9m10s. The fix's own PR run stays cold
+  (as before); the **second** run onward restores warm — the wall-clock drop lands in
+  the runs after the merge and goes to the morning report. No Rust changes, no pin
+  movement (the cache never affects test execution).
