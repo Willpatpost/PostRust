@@ -6,9 +6,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, RenderConfig,
-    Renderer,
+    Renderer, SceneHandle,
 };
 use engine_shell::{
     DriverPreference, Event, InputSnapshot, KeyModifiers, Keycode, MouseButton, ShellApp,
@@ -17,6 +18,7 @@ use engine_shell::{
 
 use super::Project;
 use super::preferences::{Preferences, PreferencesStore};
+use super::viewport;
 use view::{HubView, Layout, MENU_SIZE};
 
 const FRAME_RATE: u32 = 60;
@@ -487,6 +489,16 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     let mut snapshot = InputSnapshot::default();
     let mut events = Vec::new();
     let mut view = HubView::default();
+    // The editor room, attached ONCE at the first project screen —
+    // the same reference content for every project, so a later
+    // project reuses the live attach (the crate's per-project
+    // translation rides the frame's world layer instead).
+    let mut room: Option<SceneHandle> = None;
+    // The project screen's crate, rebuilt on redraw from the
+    // project's current authored translation (stage A holds it
+    // fixed at open; moves arrive through the terminal scaffold
+    // until the interactive gizmo lane lands).
+    let mut crate_vertices = Vec::<SceneVertex>::new();
     let text_input = app.window().subsystem().text_input();
     let window = app.window_id();
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(FRAME_RATE));
@@ -543,11 +555,27 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             std::thread::sleep(Duration::from_millis(50));
             continue;
         }
+        let project_screen = matches!(hub.screen, Screen::Project(_));
+        if project_screen && room.is_none() {
+            room = Some(
+                renderer
+                    .attach_scene(viewport::room_description())
+                    .map_err(|error| format!("Attach the editor room. {error}"))?,
+            );
+        }
         if redraw {
             view.build(layout, hub);
+            crate_vertices = if let Screen::Project(project) = &hub.screen {
+                viewport::crate_world_vertices(project.object().translation)
+            } else {
+                Vec::new()
+            };
         }
-        let frame = renderer
-            .submit_frame(FrameSubmission {
+        let submission = if project_screen {
+            let aspect = extent.0 as f32 / extent.1 as f32;
+            viewport::project_submission(aspect, extent, &crate_vertices, &view.vertices)
+        } else {
+            FrameSubmission {
                 camera: FrameCamera {
                     view_proj: [
                         [1.0, 0.0, 0.0, 0.0],
@@ -565,7 +593,10 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     ..Default::default()
                 },
                 scene: None,
-            })
+            }
+        };
+        let frame = renderer
+            .submit_frame(submission)
             .map_err(|error| format!("Render project hub. {error}"))?;
         if !frame.presented && !frame.deferred && !frame.present_out_of_date {
             return Err(format!("Project hub presentation failed. {frame:?}"));
