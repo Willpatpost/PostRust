@@ -209,3 +209,10 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
 > presentation-stress emissions) reads no event content and composes green. If the
 > owner prefers the separate-field digest shape (accepting the four-pin repin) or a
 > different capacity, the change is one write + four literals + the companion.
+- **13:15–13:25Z** — **na10 LANDED (the P3 wave's fifth landing)**: PR #105 merged on
+  20/20 green (`ae3a5cb`). Lane `ee/na10-demo-battery-residuals` @ `f0b3d68` (witness
+  `b2004a1` RED → fixes `41b8fd9`/`bbfd3c6` → the post-#103 + post-#104 freshness
+  merges), seat-verified (cap-neutralized teeth x2; g3 253/7/20 composed-MEASURED; NO
+  fingerprint repin — the fold is the identity when the cap never bites, all four D5
+  digests at their original literals, the legacy-oracle battery pins it). **P3
+  scoreboard: 14 of 33.**
