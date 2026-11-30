@@ -251,7 +251,7 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   exist today): `#[doc(hidden)]` + the measured O(committed × envelopes) cost note
   (~46 µs median for ONE query at 256 committed × 16 envelopes, ~139× the indexed
   lookup — the A/B recorded in the lane report) naming the indexed `TransactionId`
-  family + the earning rule for a future map. **P3 scoreboard: 17 of 33.**
+  family + the earning rule for a future map. **P3 scoreboard: 18 of 33 (recounted).**
 - **15:10–15:23Z** — **na13 LANDED (the P3 wave's eighth landing)**: PR #108 merged on
   20/20 green (`3d87840`). Lane `ee/na13-renderer-truth` @ `99dc5c7` (witnesses
   `e122bc3`/`bbe4fc6` RED → fixes `79f3cf0`/`e43db92`/`e50365a`/`99dc5c7` → the
@@ -266,7 +266,7 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   error }`, never masquerading as no-qualifying-device; RENDER-05 the indirect
   manifest tells the 48-byte/three-kinds truth; RENDER-08 the scoped owners' SAFETY
   comments name the invariant + the destruction-order guarantor (nonce skipped w/
-  rationale). **P3 scoreboard: 18 of 33.**
+  rationale). **P3 scoreboard: 22 of 33 (recounted).**
 - **15:23–15:40Z** — **na14 LANDED — P3 WAVE 3 COMPLETE**: PR #109 merged on 20/20
   green (`c51bc04`). Lane `ee/na14-shell-edge` @ `0c62467` (witnesses
   `d5416ab`/`0f23c76` RED → fixes `0a8bbc4`/`0c62467` → the post-#107 + post-#108
@@ -279,7 +279,7 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   CI-evidence foundation's dummy path can no longer silently collect real-driver
   evidence; fail-closed, NOT debug_assert — no SDL-rejects-but-honors behavior
   exists); SHELL-04 a quit requested before the loop answers `Requested`/frames 0.
-  **P3 WAVE 3 COMPLETE: 19 of 33** (waves 1-3: PRs #101-#109, every one 20/20 green,
+  **P3 WAVE 3 COMPLETE: 24 of 33 (recounted)** (waves 1-3: PRs #101-#109, every one 20/20 green,
   seat-verified w/ teeth, composed-MEASURED pins). Wave 4 dispatched 15:24Z and
   running: na15 (RENDER-07 + the DOCS-05/06/07/08/10 batch) + na16 (RENDER-09);
   na17 (SHELL-03) staged for the quiet-lane window.
@@ -295,7 +295,12 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   fmt/clippy/check 0; BOTH legs **382/0/9 + 382/9 pins UNCHANGED** (workflow
   cmd+awk, seat-run); fingerprint x2 byte-identical — **NO pin companion**: no
   count, no fingerprint, no literal moved. Comments-only landing (AGENTS law 7,
-  doc truth). **P3 scoreboard: 20 of 33.** Wave 4 continues: na15 (RENDER-07 +
+  doc truth). **P3 scoreboard: 25 of 33 (RECOUNTED by the epoch-21 relief — the
+  wave-3/4 rows counted +1 per PR instead of per finding: na12 PERSIST-08/09
+  +2 → 18, na13 RENDER-03/04/05/08 +4 → 22, na14 SHELL-02/04 +2 → 24, na16
+  RENDER-09 +1 → 25; the wave-2 row's own per-finding sum of 16 confirms the
+  basis; the numbers above are corrected in place, this note is the
+  provenance).** Wave 4 continues: na15 (RENDER-07 +
   the DOCS batch) seat-verified green (387/0/9 + 387/9, fingerprint
   byte-identical, teeth x2 by epoch-20) through the post-#110 freshness merge,
   PR next; na17 (SHELL-03) dispatching into the quiet window.
