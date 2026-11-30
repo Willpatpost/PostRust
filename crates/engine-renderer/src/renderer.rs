@@ -358,12 +358,19 @@ pub struct RenderStats {
     pub frames_presented: u64,
     pub swapchain_recreations: u64,
     pub validation_active: bool,
-    /// Synchronization validation requested-and-accepted on the
-    /// validation instance (finding 9's explicit enablement: the
-    /// VK_EXT_validation_features pNext chained when
-    /// `ValidationPreference::On` and the layer accepted it — a
-    /// failed attempt falls back with this false alongside
-    /// `validation_active`). When true, the `validation_errors`
+    /// Synchronization validation requested and ADVERTISEMENT-
+    /// VERIFIED on the validation instance (finding 9's explicit
+    /// enablement: the VK_EXT_validation_features pNext chained when
+    /// `ValidationPreference::On` AND the validation layer's
+    /// advertised extension list contains VK_EXT_validation_features
+    /// — the layer honors the validation features only when it
+    /// advertises the extension, so the advertisement is the
+    /// strongest CPU-side acceptance signal; instance-creation
+    /// success alone proves nothing about a pNext the layer may have
+    /// silently ignored. A failed attempt or an unadvertising layer
+    /// falls back with this false alongside `validation_active`, the
+    /// run summary naming the gap through the environment
+    /// diagnostics channel). When true, the `validation_errors`
     /// count includes the layer's synchronization-hazard findings
     /// (SYNC-HAZARD-*), so every gate asserting
     /// `validation_errors == 0` now also proves the render passes'
