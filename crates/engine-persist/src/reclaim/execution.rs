@@ -68,17 +68,33 @@ pub fn partition_reclaim(
 /// construction: an oldest-first or unsorted ledger refuses before
 /// any mutation (the interrupted-prefix recovery property depends
 /// on the order).
+///
+/// (PERSIST-03, nov29audit order 6) The unit lookup binary-searches
+/// the checkpoint index — the index is strictly ASCENDING and
+/// duplicate-free BY DECODE (`checkpoint.rs`'s `Order` refusal on
+/// `hash <= prior`), so the search carries EXACTLY the linear
+/// `find`'s found/not-found semantics (unique hashes, no
+/// first-vs-last match ambiguity; a miss is the same
+/// `reclaim/unit-not-indexed` refusal). `discovery.rs` already
+/// binary-searches this same index for the same unit-membership
+/// purpose. The reclaim admission's per-unit cost drops from
+/// O(index) to O(log index) — the 4096×4096 class the audit
+/// priced; the identity differential lives in `tests.rs`.
 pub fn verify_newest_first_order(
     units: &[ReclaimUnit],
     metadata: &crate::checkpoint::CheckpointMetadata,
 ) -> Result<(), MediumError> {
     let mut previous: Option<u64> = None;
     for unit in units {
-        let Some(entry) = metadata.index.iter().find(|e| e.hash == unit.record) else {
+        let Ok(position) = metadata
+            .index
+            .binary_search_by(|entry| entry.hash.cmp(&unit.record))
+        else {
             return Err(MediumError::Chain {
                 rule: "reclaim/unit-not-indexed",
             });
         };
+        let entry = &metadata.index[position];
         if let Some(previous_epoch) = previous
             && entry.epoch >= previous_epoch
         {

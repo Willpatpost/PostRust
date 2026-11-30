@@ -1784,3 +1784,137 @@ fn the_survivor_walk_reads_each_content_object_once_per_record() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// (PERSIST-03, nov29audit order 6 — the seat's identity differential)
+/// The binary-search unit lookup is EXACTLY the linear `find` it
+/// replaced: the checkpoint index is strictly ascending and
+/// duplicate-free BY DECODE, so on every corpus shape — indexed and
+/// unindexed units, every refusal class, and the binary-search
+/// boundary shapes (a miss between two indexed hashes, below the
+/// first, above the last) — the two forms return the same outcome.
+/// The reference side is the VERBATIM legacy construction (the
+/// per-unit linear `find`), carried here in the test so the
+/// production path can never drift from it silently: the na8 W1
+/// oracle pattern (the reference is permanently the legacy form;
+/// the production path flipped underneath it).
+#[test]
+fn the_binary_search_unit_lookup_is_exactly_the_linear_find() {
+    /// The linear form, verbatim from the pre-PERSIST-03 production
+    /// path (per-unit `index.iter().find`).
+    fn linear_form(
+        units: &[ReclaimUnit],
+        metadata: &crate::checkpoint::CheckpointMetadata,
+    ) -> Result<(), MediumError> {
+        let mut previous: Option<u64> = None;
+        for unit in units {
+            let Some(entry) = metadata.index.iter().find(|e| e.hash == unit.record) else {
+                return Err(MediumError::Chain {
+                    rule: "reclaim/unit-not-indexed",
+                });
+            };
+            if let Some(previous_epoch) = previous
+                && entry.epoch >= previous_epoch
+            {
+                return Err(MediumError::Chain {
+                    rule: "reclaim/unit-order-not-newest-first",
+                });
+            }
+            previous = Some(entry.epoch);
+        }
+        Ok(())
+    }
+    /// The comparable outcome: `None` = accepted, `Some(rule)` = the
+    /// typed chain refusal (the only two outcomes this function has).
+    fn outcome(result: Result<(), MediumError>) -> Option<&'static str> {
+        match result {
+            Ok(()) => None,
+            Err(MediumError::Chain { rule }) => Some(rule),
+            Err(other) => panic!("unexpected error class: {other:?}"),
+        }
+    }
+    fn metadata(entries: &[(u64, u64)]) -> crate::checkpoint::CheckpointMetadata {
+        // Ascending-unique hashes (the DECODE invariant the binary
+        // search's equivalence premise rests on): distinct authored
+        // u64s hashed through the house function, then the index
+        // SORTED ASCENDING BY HASH exactly as the constructor and
+        // the decoder normalize it (a tag-ordered build would
+        // violate the invariant — the differential caught exactly
+        // that in its first run).
+        let mut index: Vec<crate::checkpoint::ReclaimedIndexEntry> = entries
+            .iter()
+            .map(|&(tag, epoch)| crate::checkpoint::ReclaimedIndexEntry {
+                key: None,
+                hash: hash_object(&tag.to_le_bytes()),
+                epoch,
+            })
+            .collect();
+        index.sort_unstable_by_key(|a| a.hash);
+        crate::checkpoint::CheckpointMetadata {
+            sk: hash_object(b"differential-sk"),
+            sk_parent: hash_object(b"differential-sk-parent"),
+            skips: Vec::new(),
+            index,
+            range_digest: [7; 32],
+            seed: [9; 32],
+            range_records: entries.len() as u64,
+        }
+    }
+    fn units(tags: &[u64]) -> Vec<ReclaimUnit> {
+        tags.iter()
+            .map(|&tag| ReclaimUnit {
+                record: hash_object(&tag.to_le_bytes()),
+                objects: Vec::new(),
+            })
+            .collect()
+    }
+    // The corpus: an index of 8 ascending-unique entries with
+    // strictly-descending epochs (the persisted newest-first shape),
+    // driven through every outcome class.
+    let tags: [u64; 8] = [10, 20, 30, 40, 50, 60, 70, 80];
+    let entries: Vec<(u64, u64)> = tags
+        .iter()
+        .enumerate()
+        .map(|(i, &tag)| (tag, (tags.len() - i) as u64))
+        .collect();
+    let meta = metadata(&entries);
+    let shapes: Vec<(&str, Vec<u64>)> = vec![
+        ("empty units over a populated index", vec![]),
+        ("all units indexed, epochs descending", vec![10, 30, 50]),
+        ("a subset in the other valid order", vec![20, 70]),
+        ("repeats of one indexed unit (equal epochs)", vec![80, 80]),
+        ("ascending epochs (the order refusal)", vec![50, 10]),
+        ("equal adjacent epochs via distinct hashes", vec![60, 50]),
+        ("one unindexed unit at the head", vec![99, 60]),
+        ("one unindexed unit at the tail", vec![60, 99]),
+        ("the boundary miss: between two indexed hashes", vec![35]),
+        ("the boundary miss: below the first indexed", vec![5]),
+        ("the boundary miss: above the last indexed", vec![95]),
+        ("empty units over an empty index", vec![]),
+    ];
+    for (name, unit_tags) in shapes {
+        let corpus = units(&unit_tags);
+        assert_eq!(
+            outcome(verify_newest_first_order(&corpus, &meta)),
+            outcome(linear_form(&corpus, &meta)),
+            "the binary and linear forms disagree on {name}"
+        );
+    }
+    // The boundary-miss shapes genuinely miss (the differential is
+    // not vacuously green on two agreeing errors of the wrong
+    // class): an unindexed unit refuses with the typed rule.
+    assert_eq!(
+        outcome(verify_newest_first_order(&units(&[35]), &meta)),
+        Some("reclaim/unit-not-indexed")
+    );
+    // The order refusal keeps its rule through the swap.
+    assert_eq!(
+        outcome(verify_newest_first_order(&units(&[50, 10]), &meta)),
+        Some("reclaim/unit-order-not-newest-first")
+    );
+    // The empty index refuses any unit identically.
+    let empty = metadata(&[]);
+    assert_eq!(
+        outcome(verify_newest_first_order(&units(&[10]), &empty)),
+        Some("reclaim/unit-not-indexed")
+    );
+}
