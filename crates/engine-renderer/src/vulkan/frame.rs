@@ -3214,6 +3214,35 @@ mod policy_tests {
         assert_eq!(outcome.proxy_draw_calls, 2);
     }
 
+    /// RENDER-13: a hard present failure (SURFACE_LOST — anything
+    /// outside the deferred out-of-date family) must latch the same
+    /// recovery hints as the out-of-date arm below: the next frame's
+    /// probe-gated consume-and-recreate block then rebuilds once the
+    /// drawable is available again, instead of re-presenting into a
+    /// dead surface forever. The error still surfaces typed — the
+    /// hints are the recovery intent, never a swallow.
+    #[test]
+    fn a_hard_present_failure_latches_the_recovery_hints() {
+        let mut outcome = FrameOutcome::default();
+        let mut needs_recreate = false;
+        let mut surface_probe_pending = false;
+        let refused = record_present_result(
+            Err(vk::Result::ERROR_SURFACE_LOST_KHR),
+            &mut outcome,
+            &mut needs_recreate,
+            &mut surface_probe_pending,
+        );
+        assert!(refused.is_err(), "the hard failure still surfaces typed");
+        assert!(
+            !outcome.presented && !outcome.present_out_of_date,
+            "a hard failure is neither a presentation nor the deferred out-of-date shape"
+        );
+        assert!(
+            needs_recreate && surface_probe_pending,
+            "the recovery hints latch exactly like the out-of-date arm — the next frame probes and recreates"
+        );
+    }
+
     #[test]
     fn semaphore_replacement_retires_only_after_a_successful_allocation() {
         use ash::vk::Handle;
