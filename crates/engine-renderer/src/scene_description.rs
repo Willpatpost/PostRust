@@ -84,7 +84,7 @@ use std::ops::Range;
 use crate::lit_scene::Material;
 use crate::submission::SceneBounds;
 use crate::vulkan::RendererError;
-use crate::vulkan::textures::{TextureRole, TextureUploadPlan, plan_texture_upload};
+use crate::vulkan::textures::{TextureRole, TextureUploadPlan, plan_texture_upload, texel_bytes};
 
 pub use crate::lit_mesh::LitVertex;
 
@@ -1507,7 +1507,9 @@ impl SceneProgram {
     /// R5 domain); the material table's CONTENT (the R5 checks) and
     /// every texture index inside the ASSET set; every asset's
     /// bytes at its OWN typed extent (rectangular shapes
-    /// admissible); the bounds FINITE and ordered (the R02 domain);
+    /// admissible) and its texel size exactly the ROLE's planned
+    /// format (RENDER-02: the upload consumes the role's format —
+    /// RGBA8, 4 B/texel today); the bounds FINITE and ordered (the R02 domain);
     /// R11's indexed extension (see [`Self::admit`]'s
     /// [`admit_indexed_geometry`] step: every stream index inside
     /// the vertex buffer, the index draw table carrying the whole
@@ -1583,8 +1585,11 @@ impl SceneProgram {
         // ---- the material table's content (R5) and the per-asset
         // extents: every texture index inside the ASSET set, every
         // shininess a positive power of two, every specular color
-        // finite, and every asset's bytes at its OWN typed extent
-        // (the per-asset dimensions — rectangular shapes included)
+        // finite, every asset's bytes at its OWN typed extent (the
+        // per-asset dimensions — rectangular shapes included), and
+        // every asset's texel size exactly its ROLE's planned
+        // format (RENDER-02: the upload consumes the role's
+        // format — RGBA8, 4 B/texel today)
         // ----
         for (index, material) in materials.iter().enumerate() {
             if material.texture as usize >= textures.len() {
@@ -1624,6 +1629,31 @@ impl SceneProgram {
                     asset.extent.height,
                     asset.extent.bytes_per_texel,
                     asset.extent.byte_len()
+                )));
+            }
+            // RENDER-02: the per-asset TEXEL-SIZE cross-check. The
+            // byte-count contract above validates the bytes against
+            // the extent's OWN claimed texel size, but the upload
+            // plan's format comes from the ROLE (RGBA8 today) — an
+            // authored extent at another texel size admitted here
+            // and reached the upload path, where a chain-bearing
+            // role hit the mip generator's assert inside
+            // `Renderer::attach_program` (a public safe API — the
+            // crate's contract keeps refusals device-free, whole,
+            // before anything is built) and a single-level role
+            // read the bytes at the wrong stride. The extent must
+            // carry exactly the bytes the ROLE's planned format
+            // packs per texel.
+            let planned_texel_bytes = texel_bytes(
+                plan_texture_upload(asset.role, (asset.extent.width, asset.extent.height)).format,
+            )?;
+            if u64::from(asset.extent.bytes_per_texel) != planned_texel_bytes {
+                return Err(RendererError::Vulkan(format!(
+                    "scene texture asset {index} authors {} B/texel but its \
+                     role {:?} plans {} B/texel (RGBA8) — the upload consumes \
+                     the ROLE's format, so a mismatched texel size reads the \
+                     bytes at the wrong stride (author 4-byte RGBA8 texels)",
+                    asset.extent.bytes_per_texel, asset.role, planned_texel_bytes
                 )));
             }
         }
@@ -3737,6 +3767,43 @@ mod tests {
         );
     }
 
+    /// RENDER-02 (nov29audit, the admission half): the per-asset
+    /// TEXEL-SIZE cross-check against the ROLE's planned format.
+    /// The byte-count contract alone admits a mismatch — an
+    /// authored extent may claim 2 B/texel and carry its matching
+    /// bytes while every role plans RGBA8 (4 B/texel). Red at the
+    /// pre-fix tree: such an asset admitted and reached the upload
+    /// path, where a chain-bearing role (WorldMaterial, mips > 1)
+    /// hit the mip generator's assert INSIDE
+    /// `Renderer::attach_program` — a public safe API, where the
+    /// crate's contract keeps refusals device-free, whole, before
+    /// anything is built — and a single-level role read the bytes
+    /// at the wrong stride. The cross-check refuses at the
+    /// per-asset step, device-free.
+    #[test]
+    fn an_authored_texel_size_off_the_roles_planned_format_refuses() {
+        let mut program = corner_shaped_program(None);
+        program.textures[1] = TextureAsset {
+            bytes: vec![7_u8; 128 * 128 * 2],
+            extent: TextureExtent {
+                width: 128,
+                height: 128,
+                bytes_per_texel: 2,
+            },
+            role: TextureRole::WorldMaterial,
+        };
+        let error = program
+            .admit()
+            .expect_err("a texel size off the role's planned format refuses");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("authors 2 B/texel") && text.contains("plans 4 B/texel"),
+            "the refusal names both sides of the disagreement: {text}"
+        );
+    }
+
     /// R4: the BRIDGE — the legacy description distills into the
     /// admitted form LOSSLESSLY: the same primitives (the draw
     /// table with materials named), the grandfathered texture
@@ -3808,7 +3875,8 @@ mod tests {
                 crate::vulkan::textures::ColorSemantics::Srgb,
                 ash::vk::Extent2D { width, height },
                 &base,
-            );
+            )
+            .expect("the exact-estimate fixture's base is tightly packed RGBA8");
             assert_eq!(
                 planned_chain_storage_bytes(extent, plan.mip_levels),
                 crate::vulkan::textures::mip_chain_storage_bytes(&chain),

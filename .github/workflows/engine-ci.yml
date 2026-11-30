@@ -423,7 +423,10 @@ jobs:
           # passed: the same RegionStatics admission battery rides the
           # release leg — MEASURED 375/0/9 (the workflow's own awk;
           # platform-uniform).
-          expected=375
+          # (nov29audit order 2, the na3 lane) the same +3 rides the
+          # release leg — MEASURED 378/0/9 composed on the post-na1
+          # tree (the workflow's own awk; platform-uniform).
+          expected=378
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2242,7 +2245,15 @@ jobs:
           # MEASURED 375/0/9 on the merged tree with this step's own
           # awk (exit 0, zero failures; platform-uniform: pure CPU
           # tests); the shard sum control moves 1947 -> 1951 in step.
-          expected=375
+          # (nov29audit order 2, 2026-11-30, the na3 lane) +3
+          # platform-uniform passed: the RENDER-01 retain witness
+          # (population_sparse +1) + the RENDER-02 admission witness
+          # (lib +1) + the RENDER-02 chain witness (color_contract
+          # +1) — MEASURED 378/0/9 at the lane tree and composed on
+          # the post-na1 tree (the workflow's own awk, zero
+          # failures); the shard sum control moves 1952 -> 1955 in
+          # step.
+          expected=378
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
