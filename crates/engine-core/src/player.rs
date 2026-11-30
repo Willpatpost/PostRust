@@ -3908,6 +3908,40 @@ mod tests {
         );
     }
 
+    /// CORE-01's player twin (nov29audit): the exact-slab walk
+    /// behind `CollisionWorld::segment_hit` refuses a ±inf
+    /// direction component through the `d == 0.0` branch's
+    /// out-of-slab rule — a segment that steps to ±inf on an axis
+    /// visits only the origin's coordinate there, so a collider
+    /// entirely outside the origin's slab on that axis can never be
+    /// entered. At base the ±0 collapse reported the collider
+    /// BEHIND the origin as `Some(0.0)` — an occluder at distance 0.
+    #[test]
+    fn segment_hit_refuses_an_out_of_slab_origin_at_an_infinite_step() {
+        let world = CollisionWorld::new(0.0).with_collider(StaticCollider {
+            min: [-5.0, -1.0, -1.0],
+            max: [-4.0, 1.0, 1.0],
+        });
+        assert_eq!(
+            world.segment_hit([1.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], 0.0),
+            None,
+            "the collider sits behind the origin on the overflowing axis"
+        );
+        // The in-slab origin keeps the exact arithmetic (the
+        // starts-inside contract, unchanged from base: the ±inf
+        // crossings collapse to ±0 and the entry reports the
+        // origin).
+        let world = CollisionWorld::new(0.0).with_collider(StaticCollider {
+            min: [2.0, -1.0, -1.0],
+            max: [3.0, 1.0, 1.0],
+        });
+        assert_eq!(
+            world.segment_hit([2.5, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], 0.0),
+            Some(0.0),
+            "a segment starting inside the slab still reports the origin"
+        );
+    }
+
     #[test]
     fn camera_obstruction_pulls_in() {
         let config = PlayerConfig::default();

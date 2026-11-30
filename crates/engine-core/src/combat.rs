@@ -1618,6 +1618,74 @@ mod tests {
         ));
     }
 
+    /// CORE-01 WITNESS (nov29audit) — THE CONTRACT (was red at
+    /// base: `Some(0.0)`, a Hit at distance 0): a contract-valid
+    /// huge range (finite, ≥ 0) over a large same-sign origin
+    /// component overflows the plain endpoint `origin + unit·range`
+    /// to ±inf, and a ±inf direction component collapses every slab
+    /// t to ±0 — a target box entirely BEHIND the origin resolved as
+    /// a hit. The saturated endpoint (each overflowed axis toward
+    /// its sign's `f32::MAX`, a near-infinite ray) gives the
+    /// geometrically-correct answer: the behind-origin box is a
+    /// clear miss.
+    #[test]
+    fn huge_range_never_invents_a_hit_behind_the_origin() {
+        let world = CollisionWorld::new(0.0);
+        let targets = [box_at(1, [1e37, -1.0, -1.0], [2e37, 1.0, 1.0])];
+        let resolution = resolve_attack(
+            &world,
+            &request([1e38, 0.0, 0.0], [1.0, 0.0, 0.0], f32::MAX),
+            &targets,
+        );
+        assert_eq!(
+            resolution,
+            HitResolution::Miss {
+                kind: MissKind::Clear
+            },
+            "the target sits entirely behind the origin on the overflowing axis"
+        );
+    }
+
+    /// CORE-01 WITNESS's occlusion corollary (was red at base:
+    /// `Occluded { distance: 0 }` — the wall BEHIND the origin won
+    /// the distance-0 tie and occluded the target AHEAD of it): the
+    /// saturated endpoint keeps the ordering geometric — the
+    /// behind-origin wall is no occluder, and the ahead target is a
+    /// hit at the exact tiny-t·range (the near-infinite-ray
+    /// semantics: entry t = (bound − origin)/(f32::MAX − origin)).
+    #[test]
+    fn huge_range_keeps_the_occlusion_ordering_geometric() {
+        let world = CollisionWorld::new(0.0).with_collider(StaticCollider {
+            min: [1e37, -1.0, -1.0],
+            max: [2e37, 1.0, 1.0],
+        });
+        let targets = [box_at(1, [2e38, -1.0, -1.0], [2.1e38, 1.0, 1.0])];
+        match resolve_attack(
+            &world,
+            &request([1e38, 0.0, 0.0], [1.0, 0.0, 0.0], f32::MAX),
+            &targets,
+        ) {
+            HitResolution::Hit {
+                target,
+                distance,
+                point,
+            } => {
+                assert_eq!(target, 1, "the ahead target is hit, not occluded");
+                assert!(distance.is_finite(), "distance: {distance}");
+                assert!(
+                    distance > 1e38,
+                    "the entry distance is the tiny-t·range of a target ~1e38 \
+                     meters ahead, never 0: {distance}"
+                );
+                assert!(
+                    point.iter().all(|v| v.is_finite()),
+                    "the impact point stays finite: {point:?}"
+                );
+            }
+            other => panic!("expected the ahead hit, got {other:?}"),
+        }
+    }
+
     #[test]
     fn segment_box_hit_matches_the_world_query_on_identical_boxes() {
         // The parity claim (B2's evidence): the public single-box
@@ -1644,6 +1712,41 @@ mod tests {
                 "parity breaks on the segment {from:?} → {to:?}"
             );
         }
+    }
+
+    /// CORE-01's primitive twin (nov29audit): the public single-box
+    /// slab test refuses a ±inf direction component through the
+    /// `d == 0.0` branch's out-of-slab rule — a segment stepping to
+    /// ±inf on an axis visits only the origin's coordinate there,
+    /// never the rest of the slab. At base the ±0 collapse passed
+    /// the final gate and a box entirely BEHIND the origin returned
+    /// `Some(0.0)` — the invented hit the resolver's saturation now
+    /// prevents upstream, closed at the primitive for every direct
+    /// caller.
+    #[test]
+    fn segment_box_hit_refuses_an_out_of_slab_origin_at_an_infinite_step() {
+        let behind = StaticCollider {
+            min: [-5.0, -1.0, -1.0],
+            max: [-4.0, 1.0, 1.0],
+        };
+        assert_eq!(
+            segment_box_hit([1.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], behind),
+            None,
+            "the box sits behind the origin on the overflowing axis"
+        );
+        // The in-slab origin keeps the exact arithmetic — the
+        // starts-inside contract, unchanged from base (the ±inf
+        // crossings collapse to ±0 and the entry reports the
+        // origin).
+        let inside = StaticCollider {
+            min: [2.0, -1.0, -1.0],
+            max: [3.0, 1.0, 1.0],
+        };
+        assert_eq!(
+            segment_box_hit([2.5, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], inside),
+            Some(0.0),
+            "a segment starting inside the slab still reports the origin"
+        );
     }
 
     #[test]

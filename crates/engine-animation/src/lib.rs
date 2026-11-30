@@ -2396,4 +2396,115 @@ mod tests {
             assert!(joint_pose.delta_pos.iter().all(|d| d.is_finite()));
         }
     }
+
+    // ------------------------------------------------ CORE-02 red
+    // witnesses (nov29audit, lane na2 — committed red at base, like
+    // the R8 pair above): the compatibility sampler's totality gap
+    // was in clip CONTENT, not t — a hand-built `Clip` (pub fields)
+    // can carry keyframe times the admission path refuses
+    // (`ClipAdmissionError::NonIncreasingTime` /
+    // `FirstTimeNotZero`) or cannot even name (±inf), and the
+    // unprotected `alpha = (t − t0)/(t1 − t0)` poisoned or
+    // extrapolated the pose. The desired-contract tests below land
+    // green with the fix: the denominator seam routes degenerate
+    // timelines to the rest pose and the clamp holds the bracket's
+    // ends — the `ClipAsset::sample_into` twin's own answers.
+
+    /// CORE-02 WITNESS — THE CONTRACT (was red at base: alpha
+    /// `(t − t0)/0` = −inf, nonfinite translations on every joint —
+    /// the 11-of-11 class R8 was built to prevent, reached through
+    /// clip content): the compatibility sampler stays TOTAL over
+    /// the keyframe timeline. A clip with EQUAL key times drives the
+    /// bracket scan to its default pair, whose denominator is 0.
+    #[test]
+    fn sample_pose_must_stay_total_at_equal_key_times() {
+        let kf = |time: f32, x: f32| {
+            let mut pose = rest_pose();
+            pose[0].delta_pos = [x, 0.0, 0.0];
+            Keyframe { time, pose }
+        };
+        let keyframes: &'static [Keyframe] =
+            Box::leak([kf(0.5, 0.0), kf(0.5, 1.0)].to_vec().into_boxed_slice());
+        let clip = Clip {
+            duration: 1.0,
+            keyframes,
+        };
+        // t below the equal pair: no bracket matches, the default
+        // pair's denominator is 0 — at base this computed −inf.
+        let pose = sample_pose(&clip, 0.3);
+        for (joint, joint_pose) in pose.iter().enumerate() {
+            for axis in 0..3 {
+                assert!(
+                    joint_pose.delta_pos[axis].is_finite(),
+                    "joint {joint} axis {axis}: {} — the equal-key-times hazard",
+                    joint_pose.delta_pos[axis]
+                );
+            }
+        }
+        assert_eq!(pose, rest_pose(), "the degenerate timeline routes to rest");
+    }
+
+    /// CORE-02 WITNESS's extrapolation corollary (was red at base:
+    /// alpha = −1, the pose extrapolated BACKWARDS past keyframe 0):
+    /// a first key after 0 (the admission path's
+    /// `FirstTimeNotZero`) with a t before it clamps to keyframe 0 —
+    /// the binary-search twin `ClipAsset::sample_into`'s identical
+    /// answer, never a negative-alpha extrapolation.
+    #[test]
+    fn sample_pose_clamps_a_t_before_a_late_first_key() {
+        let kf = |time: f32, x: f32| {
+            let mut pose = rest_pose();
+            pose[0].delta_pos = [x, 0.0, 0.0];
+            Keyframe { time, pose }
+        };
+        let keyframes: &'static [Keyframe] =
+            Box::leak([kf(0.5, 0.0), kf(0.8, 1.0)].to_vec().into_boxed_slice());
+        let clip = Clip {
+            duration: 1.0,
+            keyframes,
+        };
+        assert_eq!(
+            sample_pose(&clip, 0.2),
+            keyframes[0].pose,
+            "a t before the first key holds keyframe 0"
+        );
+    }
+
+    /// CORE-02's non-finite timeline corollary: keyframe times the
+    /// admission path cannot even name (±inf) route to the rest
+    /// pose through the same denominator seam, never a NaN or ±inf
+    /// alpha.
+    #[test]
+    fn sample_pose_routes_non_finite_key_times_to_rest() {
+        let kf = |time: f32| {
+            let mut pose = rest_pose();
+            pose[0].delta_pos = [1.0, 0.0, 0.0];
+            Keyframe { time, pose }
+        };
+        let inf_times: &'static [Keyframe] = Box::leak(
+            [kf(f32::INFINITY), kf(f32::INFINITY)]
+                .to_vec()
+                .into_boxed_slice(),
+        );
+        let clip = Clip {
+            duration: 1.0,
+            keyframes: inf_times,
+        };
+        assert_eq!(
+            sample_pose(&clip, 0.3),
+            rest_pose(),
+            "an inf − inf denominator routes to rest"
+        );
+        let neg_inf_bracket: &'static [Keyframe] =
+            Box::leak([kf(f32::NEG_INFINITY), kf(0.5)].to_vec().into_boxed_slice());
+        let clip = Clip {
+            duration: 1.0,
+            keyframes: neg_inf_bracket,
+        };
+        assert_eq!(
+            sample_pose(&clip, 0.3),
+            rest_pose(),
+            "a +inf denominator routes to rest"
+        );
+    }
 }
