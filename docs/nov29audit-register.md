@@ -104,3 +104,30 @@ makes any of them a new audit item.
 **The next runway: the P3 wave (33 findings), severity order per the audit's
 own sections, the same protocol; then the P4s; the IDEA-BOARD §3.2+ entries
 follow the engagement per the overnight directive's queue order.**
+
+## P3 WAVE (opened 2026-11-30 ~11:05Z, epoch-17 seat, board @ main 9cece6d)
+
+The wave follows the audit's own implementation order (the ordering the P2
+phase followed): orders 2-3 first (the animation typed-refusal residual +
+the exact-arithmetic input edges), then order 6 (the cost residuals), then
+orders 4/7 (CI truth + docs truthfulness), then the untabled robustness rows
+in the audit's section order. Genuine design choices get decision docs with
+OWNER-RATIFICATION markers — never silent, never blocking. **DOCS-09 (the
+CI concurrency group) is audit-marked owner-confirm-first: recorded on the
+owner decision list, NOT landed unconfirmed.**
+
+### P3 state
+
+| Lane | Findings | State |
+|---|---|---|
+| na6 | CORE-06 + CORE-04 + CORE-07 + RENDER-06 (orders 2/3, input-edge guards) | DISPATCHED ~11:05Z (`ee/na6-input-edge-guards` @ `9cece6d`, brief `na6-brief-staged.md`) |
+| na7 | PERSIST-03 + PERSIST-04 + PERSIST-05 (order 6, maintenance-walk I/O) | DISPATCHED ~11:05Z (`ee/na7-reclaim-composite-cost` @ `9cece6d`, brief `na7-brief-staged.md`) |
+| na8 | SLICE-02 + SLICE-03 + SLICE-04 (orders 3/6, anchor coverage + slice edges) | DISPATCHED ~11:05Z (`ee/na8-anchor-coverage-cost` @ `9cece6d`, brief `na8-brief-staged.md`) |
+
+Remaining P3s (wave 2+, severity order): PERSIST-06/07 (the rotation batch),
+PERSIST-08/09, SLICE-05/06, CORE-03/05, RENDER-03/04/05/07/08/09,
+SHELL-02/03/04, DOCS-05/06/07/08/10 (+ DOCS-09 owner-confirm-first).
+File-overlap notes for wave 2: SLICE-05/06 own encounter_demo/corner_demo
+(na8's SLICE-04 territory — serialize after na8); CORE-03 spine.rs +
+CORE-05 asset.rs; RENDER-03/04 context.rs; SHELL-03 touches ~15 files across
+crates (dispatch only when code lanes are quiet or scope around them).
