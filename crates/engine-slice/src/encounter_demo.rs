@@ -1397,7 +1397,28 @@ impl EncounterDemo {
             HitResolution::Hit {
                 target, distance, ..
             } => {
-                let index = usize::try_from(*target - ADVERSARY_ID_BASE)
+                // SLICE-04 (nov29audit): the id→index mapping REFUSES
+                // a below-base id — `checked_sub`, never the plain
+                // subtraction (its debug panic / release wrap clamped
+                // onto the LAST adversary's body, silently routing
+                // the fingerprinted damage to the wrong body). The
+                // resolver only ever returns roster ids
+                // (`ADVERSARY_ID_BASE + index`), so a below-base
+                // target is the unreachable shape: the refused
+                // treatment — no ray, the no-damage `blocked`
+                // accounting (the same class as the dormant-body and
+                // cover absorptions), an honest line — never a clamp.
+                let Some(offset) = target.checked_sub(ADVERSARY_ID_BASE) else {
+                    encounter.counters.blocked += 1;
+                    return (
+                        None,
+                        format!(
+                            "{prefix} — refused (target id {target} is below the \
+                             adversary id base {ADVERSARY_ID_BASE}; no body to route)"
+                        ),
+                    );
+                };
+                let index = usize::try_from(offset)
                     .unwrap_or(usize::MAX)
                     .min(spine.world().count().saturating_sub(1));
                 // THE INACTIVE-BODY POLICY (the C4-R2
