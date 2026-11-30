@@ -155,6 +155,7 @@
 
 use crate::checkpoint::{CHECKPOINT_METADATA_DOMAIN, CheckpointMetadata};
 use crate::consequence::ConsequenceId;
+use crate::envelope::ClassifiedSpan;
 use crate::hash::Hash;
 use crate::journal::TransactionId;
 use crate::medium::{AppendOutcome, CanonicalMedium, MediumError, StoredObject};
@@ -1386,6 +1387,11 @@ fn exact_ledger_lookup<M: CanonicalMedium>(
 /// open validation tolerates on this chain) trusts the
 /// chain-verified ledger with the coverage REFUSED. Any other
 /// failure propagates — fail closed, never a silent None.
+///
+/// This is the SINGLE-IDENTITY form (the cold lookup's exact path,
+/// the shed recovery included); the batched pre-restage runs the
+/// same checks grouped by confirming revision —
+/// [`restage_verified_grouped`], the recovery restore's shape.
 fn restage_verified<M: CanonicalMedium>(
     medium: &mut M,
     row: ConfirmedLedgerEntry,
@@ -1459,8 +1465,14 @@ pub(crate) struct ColdAnswerWithId {
 
 /// THE BATCHED RESTAGE — the pre-restage path's one-pass form: the
 /// directory chain walked ONCE for the whole requested set, one
-/// segment read per intersecting range, each found row strictly
-/// point-verified. The requested identities NOT found are sketch
+/// segment read per intersecting range, the found rows then strictly
+/// point-verified GROUPED BY CONFIRMING REVISION — one record read
+/// and one batch-decode pass per distinct revision (the recovery
+/// restore's own cost shape, `restore_covered_for_recovery`; the
+/// nov29audit PERSIST-02 narrow fix: identities confirmed by the
+/// same revision — the normal shape, one revision batches many keys
+/// — pay the read/decode cost once per revision, never once per
+/// identity). The requested identities NOT found are sketch
 /// false positives or absent — the caller treats them as
 /// unconfirmed (the map's completeness below the boundary is the
 /// sketch's own discipline).
@@ -1483,25 +1495,30 @@ pub(crate) fn restage_from_cold<M: CanonicalMedium>(
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    let mut restaged: Vec<ColdAnswerWithId> = Vec::new();
+    // The found rows, in walk order — the emission order the
+    // restaged LRU consumes; the strict point verification runs
+    // grouped by confirming revision over the whole found set.
+    let mut found: Vec<ConfirmedLedgerEntry> = Vec::new();
     restage_generation(
         medium,
         &ledger.directory,
         &mut wanted,
-        &mut restaged,
+        &mut found,
         MAX_LEDGER_DIRECTORY_HOPS,
     )?;
-    Ok(restaged)
+    restage_verified_grouped(medium, found)
 }
 
-/// One generation's restage pass (the recursive directory-chain
-/// walk — the recursion depth is the generation count, bounded by
-/// the hop budget).
+/// One generation's restage collection pass (the recursive
+/// directory-chain walk — the recursion depth is the generation
+/// count, bounded by the hop budget). The found rows COLLECT here in
+/// walk order; the strict point verification runs grouped by
+/// confirming revision over the whole found set (the caller).
 fn restage_generation<M: CanonicalMedium>(
     medium: &mut M,
     directory: &ConfirmedLedgerDirectory,
     wanted: &mut std::collections::BTreeSet<ConsequenceId>,
-    restaged: &mut Vec<ColdAnswerWithId>,
+    found: &mut Vec<ConfirmedLedgerEntry>,
     budget: u64,
 ) -> Result<(), PipelineError> {
     if budget == 0 || wanted.is_empty() {
@@ -1519,8 +1536,7 @@ fn restage_generation<M: CanonicalMedium>(
             if !wanted.remove(&row.id) {
                 continue;
             }
-            let answer = restage_verified(medium, row.clone())?;
-            restaged.push(ColdAnswerWithId { id: row.id, answer });
+            found.push(row);
             if wanted.is_empty() {
                 return Ok(());
             }
@@ -1530,10 +1546,131 @@ fn restage_generation<M: CanonicalMedium>(
         Some(previous) => {
             let bytes = medium.read_object(&previous)?;
             let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
-            restage_generation(medium, &dir, wanted, restaged, budget - 1)
+            restage_generation(medium, &dir, wanted, found, budget - 1)
         }
         None => Ok(()),
     }
+}
+
+/// THE REVISION-GROUPED POINT VERIFICATION — the recovery restore's
+/// shape (`restore_covered_for_recovery`) mirrored onto the
+/// pre-restage: the found rows grouped by confirming revision, ONE
+/// record read and ONE batch-decode pass per distinct revision (a
+/// window of K keys confirmed by R revisions costs R×, never K×),
+/// with the recovery's own verification order and error surfaces —
+/// the epoch check against the group's first row, the per-id claim
+/// index over the revision's decoded batches, the per-row
+/// missing-claim and claim-mismatch refusals, and the
+/// sanctioned-gap coverage refusal. The answers emit in WALK ORDER
+/// (the restaged LRU's input): the grouping moves reads, never the
+/// emission.
+fn restage_verified_grouped<M: CanonicalMedium>(
+    medium: &mut M,
+    found: Vec<ConfirmedLedgerEntry>,
+) -> Result<Vec<ColdAnswerWithId>, PipelineError> {
+    // Group the found rows by confirming revision — the per-revision
+    // verification reads each record and batch exactly once.
+    let mut by_revision: std::collections::BTreeMap<Hash, Vec<ConfirmedLedgerEntry>> =
+        std::collections::BTreeMap::new();
+    for row in &found {
+        by_revision
+            .entry(row.revision)
+            .or_default()
+            .push(row.clone());
+    }
+    let mut verified: std::collections::BTreeMap<ConsequenceId, ColdAnswer> =
+        std::collections::BTreeMap::new();
+    for (revision, rows) in by_revision {
+        match medium.read_record(&revision) {
+            Ok(record) => {
+                if let Some(row) = rows.first()
+                    && row.epoch != record.epoch
+                {
+                    return Err(PipelineError::ColdEvidenceMismatch {
+                        id: row.id,
+                        detail: "the named revision's epoch disagrees with the ledger row".into(),
+                    });
+                }
+                // One decode pass over the revision's content
+                // objects: the per-id claim index.
+                let mut claims: std::collections::BTreeMap<
+                    ConsequenceId,
+                    (TransactionId, Hash, Vec<ClassifiedSpan>),
+                > = std::collections::BTreeMap::new();
+                for content in &record.content_refs {
+                    let bytes = medium.read_object(content)?;
+                    let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
+                    for entry in batch.entries {
+                        claims.insert(entry.id, (entry.transaction, entry.effect, entry.coverage));
+                    }
+                }
+                for row in rows {
+                    let Some((transaction, effect, coverage)) = claims.remove(&row.id) else {
+                        return Err(PipelineError::ColdEvidenceMismatch {
+                            id: row.id,
+                            detail: "the named revision's batches do not claim the identity".into(),
+                        });
+                    };
+                    if transaction != row.transaction || effect != row.effect {
+                        return Err(PipelineError::ColdEvidenceMismatch {
+                            id: row.id,
+                            detail: "the named revision's batch claim disagrees with the \
+                                     ledger row"
+                                .into(),
+                        });
+                    }
+                    verified.insert(
+                        row.id,
+                        ColdAnswer {
+                            entry: ConfirmedEntry {
+                                coverage,
+                                transaction: row.transaction,
+                                effect: row.effect,
+                                revision: row.revision,
+                                epoch: row.epoch,
+                            },
+                            coverage_from_batch: true,
+                        },
+                    );
+                }
+            }
+            // The sanctioned-gap policy (the restage verification's
+            // own): the membership stands on the chain-verified
+            // ledger, the coverage is refused.
+            Err(MediumError::MissingObject { .. }) => {
+                for row in rows {
+                    verified.insert(
+                        row.id,
+                        ColdAnswer {
+                            entry: ConfirmedEntry {
+                                coverage: Vec::new(),
+                                transaction: row.transaction,
+                                effect: row.effect,
+                                revision: row.revision,
+                                epoch: row.epoch,
+                            },
+                            coverage_from_batch: false,
+                        },
+                    );
+                }
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    // The walk-order emission (the grouping is read-order only). The
+    // else-arm is unreachable by construction — the group pass
+    // answers every found row or refuses the whole restage — and
+    // fails closed typed, never a silent partial emission.
+    let mut restaged = Vec::with_capacity(found.len());
+    for row in found {
+        let Some(answer) = verified.remove(&row.id) else {
+            return Err(PipelineError::Medium(MediumError::Chain {
+                rule: "restage/group-coverage-invariant",
+            }));
+        };
+        restaged.push(ColdAnswerWithId { id: row.id, answer });
+    }
+    Ok(restaged)
 }
 
 /// THE RECOVERY RESTORE'S ROW COLLECTION — every row on the whole
