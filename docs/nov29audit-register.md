@@ -235,6 +235,7 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
 | na13 | RENDER-03 + RENDER-04 + RENDER-05 + RENDER-08 (the renderer truth pass) | LANDED (PR #108, `3d87840`, 20/20) |
 | na14 | SHELL-02 + SHELL-04 (the shell edge pair) | LANDED (PR #109, `c51bc04`, 20/20) |
 | na16 | RENDER-09 (the src/vulkan SAFETY pass, comments-only) | LANDED (PR #110, `d419a65`, 20/20) |
+| na15 | RENDER-07 + DOCS-05/06/07/08/10 (the reuse digest + the docs batch) | LANDED (PR #111, `0ef3403`, 20/20) |
 
 - **14:40–15:10Z (orchestrator-review-19, the watchdog relief after the epoch-18 seat
   went silent post-dispatch)** — **na12 LANDED (the P3 wave's seventh landing — wave 3
@@ -304,3 +305,33 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   the DOCS batch) seat-verified green (387/0/9 + 387/9, fingerprint
   byte-identical, teeth x2 by epoch-20) through the post-#110 freshness merge,
   PR next; na17 (SHELL-03) dispatching into the quiet window.
+- **17:36–17:52Z** — **na15 LANDED**: PR #111 merged on 20/20 green (`0ef3403`;
+  the PR's own run `46475070165` success 11m19s). Lane `ee/na15-reuse-digest`
+  @ `b067f88` (RED witness `44936f1` — the per-reuse-frame digest cost census,
+  MEASURED RED at base `3d87840`: frame-1 instance digest work 9216 B vs the
+  3072 B bound → fix `453ea18` (submission.rs only, +811/-35) → the docs batch
+  `be7250a` → freshness merges `72c70e2` (post-#109) + `8b1c791` (post-#110) →
+  companion `b067f88`), seat-verified (teeth x2 by epoch-20: the cohort gating
+  + the cadence neutralized → the cost-census + missed-bump witnesses RED,
+  restored clean; fmt/clippy/check 0) and re-measured by the epoch-21 relief
+  at BOTH trees: renderer shard **387/0/9** + renderer-release **387/9** (the
+  workflow's own cmd+awk, exit 0) — prediction exact; fingerprint
+  byte-identical (engine=6504123a47cab66f, state=937bd3b6f56f07e0; raw logs
+  `logs/na15-*-8b1c791.log`). **The landed fixes**: RENDER-07 the missed-bump
+  detector digests its fixed packing-order prefix cohort (32 instances /
+  4 pose blocks, ~3 KB) every reuse frame + the full population every 64th
+  (the admission-tick cadence in PopulationGenerations — deterministic, no
+  wall-clock; fail-safe unchanged: divergence always re-admits, never a stale
+  skip; populations at-or-under the cohort keep exact pre-fix semantics);
+  DOCS-05/06/07/08/10 the docs batch (ENTRY_DOCS inventory, push-filter
+  truth, closure-gate runbook, AUTHORITATIVE STATUS block, the selftest's
+  local-only census case); DOCS-09 NOT touched (owner-confirm-first).
+  **Pin companion**: renderer 382→387 BOTH legs + selftest aggregate
+  1993→1998 (all cases green) + the README pin block refreshed. **TWO
+  OWNER-RATIFICATION items filed (the owner decision list)**: (1) DOCS-05's
+  ENTRY_DOCS inventory edit — EDITOR-ROADMAP.md + ENGINE-REVIEW-2026-11-29.md
+  join the docs gate's checked set; (2) DOCS-06's future-side-branch push-CI
+  rule — either the push filter gains named branches per campaign or the rule
+  stays PR-only (today such a push silently bypasses CI). **P3 scoreboard:
+  31 of 33** (the recount above); remaining SHELL-03 (na17 returned verified,
+  PR next) + DOCS-09 (owner-gated).
