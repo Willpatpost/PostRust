@@ -29,13 +29,13 @@ pre-ratification's recorded 1937-era numbers); the s6 store-open race
 
 | # | Finding | Direction (pre-ratified) | State |
 |---|---|---|---|
-| 1a | PERSIST-01 (rotation region panic) | typed refusal + the `region < REGION_COUNT` validate gate (feeds SLICE-01's region arm) | QUEUED — lane na1 (PERSIST-01+SLICE-01 coordinated) |
-| 1b | SLICE-01 (recovery npc panic) | typed `InstallIncompatible { detail: "recovery/envelope-npc-bound" }` mirroring the plan's own check | QUEUED — lane na1 |
-| 2a | RENDER-02 (texel size vs role format) | both halves: admission cross-check + `generate_mip_chain` → `Result` | **IN FLIGHT — lane na3** (`ee/na3-public-path-panics` @ base `d578750`, session `ses_dd470dab3ffeZAu4eYdBvO8bjQ`, dispatched 08:25Z; the s31 renderer lane LANDED via #93 — the serialization cleared) |
-| 2b | RENDER-01 (retain skips pose predicate) | the shared pure predicate factored across all three sites | **IN FLIGHT — lane na3** (with RENDER-02) |
+| 1a | PERSIST-01 (rotation region panic) | typed refusal + the `region < REGION_COUNT` validate gate (feeds SLICE-01's region arm) | **LANDED** — PR #95 MERGED 09:18:29Z on 20/20 (`1db6609`; lane `ddc17ec`, seat-verified: teeth x3 at the exact audit panic shapes, persist 890/g1 541 composed measured; the b3_matrix fixture regions moved in-layout — not a weakening) |
+| 1b | SLICE-01 (recovery npc panic) | typed `InstallIncompatible { detail: "recovery/envelope-npc-bound" }` mirroring the plan's own check | **LANDED** — with PERSIST-01 via PR #95 |
+| 2a | RENDER-02 (texel size vs role format) | both halves: admission cross-check + `generate_mip_chain` → `Result` | **LANDED** — PR #96 MERGED 09:31:28Z on 20/20 (`f0ef3de`; lane `2adcbc4`, seat-verified: teeth x3, renderer 378 both shards composed measured) |
+| 2b | RENDER-01 (retain skips pose predicate) | the shared pure predicate factored across all three sites | **LANDED** — with RENDER-02 via PR #96 |
 | 2c | CORE-06/11/12 (typed refusals in animation) | per the audit rows | QUEUED (order 2/3 cluster) |
-| 3a | CORE-01 (overflowing trace endpoint) | the saturation option + the non-finite-`d` guard (player twin) | **IN FLIGHT — lane na2** (`ee/na2-exact-arithmetic-edges` @ base `d578750`, session `ses_dd4914fc7ffeXMIQ0YPSHKn2Pn`, dispatched 07:51Z) |
-| 3b | CORE-02 (sample_pose NaN) | mirror `sample_into`: alpha clamp + degenerate-timeline routing to `zero_pose()` | **IN FLIGHT — lane na2** (with CORE-01) |
+| 3a | CORE-01 (overflowing trace endpoint) | the saturation option + the non-finite-`d` guard (player twin) | **LANDED** — PR #97 MERGED 09:46:04Z on 20/20 (`184c321`; lane `9395b8f`, seat-verified: teeth x7 at the exact defect shapes, core 694 composed measured, digest pins byte-identical) |
+| 3b | CORE-02 (sample_pose NaN) | mirror `sample_into`: alpha clamp + degenerate-timeline routing to `zero_pose()` | **LANDED** — with CORE-01 via PR #97 |
 | 4a | DOCS-01 (rust-cache phantom workspace) | delete the `workspaces:` input in both jobs, CONFIRM FROM A RUN LOG FIRST, record wall-clock before/after | **LANDED** — PR #92 MERGED 07:38:54Z on 20/20 green (`bb89a5a`; seat-executed @ `a3fa14c`, base `d578750`): CONFIRMED from run `46371512093`'s log (macos step printed `engine -> target`, threw the cleanup error, restored a 778-byte cache vs 203–447 MB healthy); before-band recorded (heavy 2m35s–5m18s, macos whole-battery 9m10s @ `46371595829`); **LANDED + MEASURED**: the after-numbers are IN — run `46381166541` (#93's PR run, the first WARM restore after #92's own run saved the real caches: 217–415 MB hits on every previously-no-op job): macos whole-battery **9m10s → 5m04s (−45%)**, windows heavy 5m18s→3m59s / 4m45s→2m35s / 3m59s→2m58s, ubuntu g2 2m35s→1m40s / g3 2m55s→2m11s (g1 ubuntu 3m48s→4m37s — an honest runner-variance outlier; the trend holds on 6 of 7 jobs). Before-band: run `46371595829` (all-cold, the 778-byte no-op era). The morning report carries the table. |
 | 4b | DOCS-04 (test binaries silently skip) | the selftest tree-side enumeration per the E4 precedent | QUEUED (order 4) |
 | 5 | SHELL-01 (soak-flag strictness, E11 residual) | the shared `value_after` helper in both parsers + the two witness argvs; rides ratified E11 (no delegation needed) | QUEUED (order 5) |
@@ -69,3 +69,12 @@ OWNER-RATIFICATION markers — never silent, never blocking.
   by the s31 lane's return (§3.1 verified + landing via PR #93 — not an audit item;
   the renderer serialization it held clears on its merge, when RENDER-01/02
   dispatch). Lanes now: m2c (M2 stage C) + na1 (order 1) + na2 (order 3).
+
+- **09:18–09:46Z** — **orders 1–3 LANDED**: PR #95 (na1, `1db6609`), PR #96 (na3,
+  `f0ef3de`), PR #97 (na2, `184c321`) — every one 20/20 green, seat-verified
+  (teeth at the exact audit defect shapes; every shard count composed-MEASURED on
+  each freshness-merged tree, never arithmetic). The current pin state at `184c321`:
+  tests-shard sum **1962/2/48** (core 694 / persist 890 / renderer 378), heavy
+  **894/68/91** (g1 541 / g2 104 / g3 249), renderer-release **378/0/9** — the
+  DOCS-03 refresh will compose on these (or the era's final actuals if na4/na5
+  add counts). Lanes na4 (SHELL-01) + na5 (PERSIST-02 narrow) DISPATCHED 09:33Z.
