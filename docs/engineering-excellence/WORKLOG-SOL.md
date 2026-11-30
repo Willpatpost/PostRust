@@ -237,12 +237,21 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   + release 394/9), #114 (na19: CORE-08..13 — core 708/2/25, Darwin 645),
   #115 (na18: PERSIST-10..15,17 — persist 913/910/860 + local-only
   820/667/12/153), #116 (na21: the benchmark.rs citation remainder,
-  count-neutral), **this PR** (na22: SLICE-07..18 + SHELL-23, the slice batch
-  — heavy g1 552, sum 909). PERSIST-16 held for its own incremental lane
-  (SLICE-14 owns tests/common); wave 2 in flight (na23-r2: SHELL-05..14,
+  count-neutral), #117 (na22: SLICE-07..18 + SHELL-23, the slice batch —
+  heavy g1 552, sum 909; LANDED). PERSIST-16 held for its own incremental
+  lane (SLICE-14 owns tests/common); wave 2 in flight (na23-r2: SHELL-05..14,
   24..27 + the build/CI surface + the DOCS-11..18 riders). After those the
   engagement is at its owner-gated ceiling: DOCS-09 + the na15 ratification
   items on the decision list.
+- **P4 scoreboard RECOUNTED at this landing (per-finding, from the audit's
+  own tables): the roster is 64 = persist 8 + slice 12 + core 6 + renderer
+  10 + shell/build 20 + docs 8; closed through #117 = 36 (na18 7 + na19 6 +
+  na20 10 + na22 13) — the prior chain's "38 of 64" carried +2 (the na21
+  SHELL-03 remainder is P3 material, and the wave-2 opening arithmetic
+  pre-counted one); THIS PR (na23) closes 27 more (SHELL-05 superseded with
+  commit evidence + 18 actioned shell findings + the 6 build items +
+  DOCS-11..18) → **63 of 64**; na24 (PERSIST-16, returned and verified)
+  completes the roster at 64.**
 - **Deliberately not done:** rig-device legs (no GPU on this workspace — the E8
   fixed-camera compare, M2's physical resize/minimize/restore demonstration, the
   physical focus-loss demos, every GPU-gated battery stay owner-rig); **DOCS-09** (the
@@ -1069,3 +1078,41 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
    913 / renderer 394 / aggregate 2015 / renderer-release 394/9 / local-only
    153/152 restated). Full report:
    ~/postrust-logs/review-campaign/reports/na22-08b5a03.md.
+
+
+- **21:29Z** — **na23-r2 RETURNED + SEAT-VERIFIED (SHELL-05..17, 19, 20, 24..27
+   + the build/CI surface + DOCS-11..18; 27 findings)**: lane
+   `ee/na23-shell-build-p4` (the r2 REDISPATCH — the original session died
+   silently at birth), witnesses `83d8533` (6 RED at base: SHELL-07 Ok-on-zero,
+   SHELL-08 the exact 100.005228 ms paced exit, SHELL-10b present=Auto,
+   SHELL-27 x2 unrecognized) → fixes `01596d8` + `300b1c3` → freshness merge
+   `e4e3389` (post-#117, zero conflicts). Seat verification: diff read
+   COMPLETE (28 files; no pin literal touched; the one modified corpus test
+   STRENGTHENED; Cargo.lock untouched by the resolver bump — proven
+   resolution-identical; the MSRV measured 1.91 red/green at 1.85-1.93);
+   teeth x2 seat-executed (the SHELL-07 refusal neutralized → the witness RED
+   at the silent Ok; the SHELL-12 HELP row re-split → the corpus RED on the
+   dangling-pipe assertion; restored 2x GREEN, diff empty); gates fmt 0 /
+   clippy --workspace 0 / check 0 / selftest 82 cases / docs gate green;
+   MEASURED core 711/2/25 (shell-lib 38→40 + input_dispatch 17→18; Darwin
+   645 unmoved — engine-shell excluded there) + heavy g1 556/47/57 (lib +2
+   SHELL-10a pins, bins +2 SHELL-27 pair) + g2 104/14/14 + g3 254/7/20
+   (cli_corpus 23→24, SHELL-10b) at `e4e3389`, the workflow's own awk, zero
+   failures — predictions exact. Dispositions: SHELL-05 SUPERSEDED (bare
+   `--app` → the AppHub window since `97d8f5e`, pre-base — evidence
+   recorded); SHELL-16 resolver 2→3 lock-neutral; SHELL-17 MSRV
+   rust-version = 1.91 inherited by all six crates; SHELL-15 the animation
+   lints line + the clippy-headless CI step (check count UNCHANGED at 20 —
+   step surface only); DOCS-16 the OS-independent gates conditioned to
+   Linux (fmt 3x→2x). FLAGS for the owner: SHELL-10's map-to-Fifo arm (a
+   renderer acceptance-map change both enums must take together,
+   DECISION-E10 D-6 — the lane pinned the current historical pair instead);
+   the [workspace.lints.clippy] baseline measured green but DEFERRED (its
+   last ripple site was na22's active tests/common/mod.rs — the
+   five-site inventory is in the workspace Cargo.toml note; landable as a
+   one-comment sweep now that na22/na24 have landed). Companion (this PR):
+   core 708→711, aggregate 2015→2018, heavy g1 552→556 + g3 253→254, sum
+   909→914 + the selftest mirrors in step; the README pin block + the P4
+   scoreboard recount (63 of 64 through this PR; the prior chain's 38 was
+   +2 — the recount names the drift). Full report:
+   ~/postrust-logs/review-campaign/reports/na23-e4e3389.md.

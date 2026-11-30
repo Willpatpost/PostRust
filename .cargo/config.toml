@@ -8,7 +8,10 @@
 # The variable is target-suffixed (the underscore form of
 # x86_64-pc-windows-msvc, matching how cmake-rs looks it up), so
 # non-Windows builds never read it, and `relative = true` resolves the
-# path against this workspace root on every machine. Run cargo from
-# engine/ so this config file is discovered.
+# path against this workspace root on every machine. (nov29audit
+# DOCS-13, 2026-11-30: the former "Run cargo from engine/" was the
+# Sektor7-era layout — the workspace has sat at the repository root
+# since the extraction; run cargo from the repository root so this
+# config file is discovered.)
 [env]
 CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc = { value = "build/msvc-sdl3-crt.cmake", relative = true }

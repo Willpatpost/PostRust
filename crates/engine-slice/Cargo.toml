@@ -2,6 +2,7 @@
 name = "engine-slice"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "PostRust — integration and demonstration driver (the demo/test battery)"
 license.workspace = true
 build = "build.rs"

@@ -2,6 +2,7 @@
 name = "engine-persist"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "PostRust — content-addressed revision store, canonical mediums, journal, commit pipeline, and recovery"
 license.workspace = true
 

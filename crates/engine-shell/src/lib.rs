@@ -38,14 +38,16 @@
 //! path real events take. That verifies the state machine and lifecycle —
 //! it does not verify physical hardware input. GUI evidence requires a
 //! graphical session and is documented separately (engine-slice
-//! `--window` mode; manual instructions in the repository README).
+//! `--window` mode; `--help` prints its options and bounds).
 //!
 //! Corrective-pass notes (Stage 1 review): driver selection uses SDL3's
 //! safe hint interface (`SDL_HINT_VIDEO_DRIVER` / `SDL_HINT_AUDIO_DRIVER`,
-//! renamed from the SDL2-era concatenated names) — Stage 1 contains
-//! **zero project-owned unsafe code** — and focus loss/regain are recorded
-//! through engine-core's Diagnostics subsystem (shared L0 logger, no
-//! second diagnostics implementation).
+//! renamed from the SDL2-era concatenated names) — the crate's `src/`
+//! contains **zero project-owned unsafe code** (the integration suites'
+//! test-only counting allocator under `tests/common/host_alloc.rs` is
+//! the documented exception, never shipped; SHELL-25, nov29audit) — and
+//! focus loss/regain are recorded through engine-core's Diagnostics
+//! subsystem (shared L0 logger, no second diagnostics implementation).
 
 pub mod app;
 pub mod audio;

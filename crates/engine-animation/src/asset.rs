@@ -1884,6 +1884,10 @@ mod tests {
             }
         }
 
+        // SAFETY: the impl header's counterpart of the module-doc
+        // rationale above — every method forwards unchanged to
+        // `std::alloc::System` and the counting path allocates
+        // nothing (no reentrancy hazard).
         unsafe impl GlobalAlloc for CrowdAlloc {
             // SAFETY: forwarded unchanged to the system allocator
             // (which satisfies the global allocator contract); the

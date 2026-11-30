@@ -388,6 +388,36 @@ fn paced_loop_stops_on_close_request() {
 }
 
 #[test]
+fn final_frame_is_not_paced_after_the_quit_decision() {
+    // SHELL-08 (nov29audit): the loop paces (sleeps toward the next
+    // frame's absolute target) AFTER the quit decision — a run that
+    // quits on its first frame still sleeps a full frame target for
+    // a frame never presented, so the wall duration and the final
+    // interval include a sleep no consumer observes. The quit
+    // decision must be the loop's last act. Wall-clock evidence, the
+    // same class the paced-loop assertions above use: at a 10 FPS
+    // target (100 ms) the paced exit sleeps to the 100 ms mark while
+    // the unpaced exit ends at the one frame's pump+callback work —
+    // an order-of-magnitude margin, not a threshold race.
+    let _guard = lock();
+    let mut app = ShellApp::new(engine_shell::ShellConfig {
+        title: "shell08-exit-pace".to_string(),
+        width: 640,
+        height: 480,
+        target_fps: 10,
+        driver: engine_shell::DriverPreference::Dummy,
+    })
+    .expect("dummy-driver shell must initialize in headless environments");
+    let summary = app.run(|_, _| engine_shell::LoopControl::Quit);
+    assert_eq!(summary.frames, 1, "the callback quits on the first frame");
+    assert!(
+        summary.wall_duration < Duration::from_millis(100),
+        "the final frame must not be paced after the quit decision: {:?}",
+        summary.wall_duration
+    );
+}
+
+#[test]
 fn close_request_is_reported_as_requested_when_callback_quits() {
     // Stage 1 corrective pass, review finding 3: when the frame callback
     // quits upon observing a close request, the reported cause must be

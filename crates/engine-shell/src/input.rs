@@ -112,7 +112,16 @@ pub struct InputSnapshot {
     pub mouse_pressed: Vec<MouseButton>,
     /// Mouse buttons released in this snapshot.
     pub mouse_released: Vec<MouseButton>,
-    /// Window resize reported in this snapshot.
+    /// Window resize reported in this snapshot. SDL delivers
+    /// `Resized` in POINTS (the window's logical size; the pixel
+    /// twin is `PixelSizeChanged`, unhandled here by design): the
+    /// shell never opts into high-DPI (no
+    /// `SDL_WINDOW_ALLOW_HIGHDPI` on the window it builds), so
+    /// points EQUAL pixels in every configuration this shell can
+    /// create — the measured ground the M2 hub's points/pixels
+    /// ratio witness records (SHELL-06, nov29audit). The pixel
+    /// event becomes load-bearing only if high-DPI is ever opted
+    /// in; handling it then is the documented follow-up.
     pub resized: Option<(u32, u32)>,
     /// Focus regained in this snapshot.
     pub focus_gained: bool,
@@ -194,6 +203,8 @@ pub struct InputState {
     key_repeats: u32,
     mouse_pressed: Vec<MouseButton>,
     mouse_released: Vec<MouseButton>,
+    /// SDL points (== pixels while the shell builds no high-DPI
+    /// window — see [`InputSnapshot::resized`] for the contract).
     resized: Option<(u32, u32)>,
     focus_gained: bool,
     focus_lost: bool,
@@ -414,6 +425,9 @@ impl InputState {
         match win_event {
             WindowEvent::CloseRequested => self.quit_requested = true,
             WindowEvent::Resized(width, height) => {
+                // SDL points — equal to pixels in every window this
+                // shell builds (no high-DPI opt-in; the
+                // [`InputSnapshot::resized`] contract).
                 self.resized = Some((width.max(0) as u32, height.max(0) as u32));
             }
             WindowEvent::FocusGained => self.focus_gained = true,

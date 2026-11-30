@@ -2,6 +2,7 @@
 name = "engine-animation"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "PostRust — the deterministic skeletal pose-evaluation core (A06)"
 license.workspace = true
 
@@ -14,3 +15,11 @@ license.workspace = true
 # unless justified" clause asked for — the boundary IS skin_vertex's
 # parameter type).
 bytemuck = { version = "1", features = ["derive"] }
+
+# (nov29audit SHELL-15, 2026-11-30) Lint parity: the workspace's
+# [lints] table (unsafe_code = "deny" today) applies to every crate
+# that opts in — this crate was the one omission (engine-renderer
+# documents its deliberate exception: the Vulkan FFI surface cannot
+# carry unsafe_code = "deny").
+[lints]
+workspace = true

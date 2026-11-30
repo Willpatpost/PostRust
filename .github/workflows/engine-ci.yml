@@ -68,6 +68,14 @@ on:
       - "docs/PLAYER-INPUT.md"
   workflow_dispatch:
 
+# (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
+# this workflow only reads the repository (checkout + cache restore);
+# the default write-scoped token was an unused grant. Actions' pinned
+# third-party steps (actions/checkout, Swatinem/rust-cache) run under
+# this workflow-level read-only grant.
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     name: ${{ matrix.os }}
@@ -96,7 +104,16 @@ jobs:
       # restored from a cache); caches save from green jobs only.
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # (nov29audit DOCS-16, 2026-11-30) Linux-only: rustfmt output is
+      # OS-independent, so the matrix's Windows leg re-ran an identical
+      # check (with the macos-arm64 job's fmt below, fmt ran 3x per
+      # run). The step conditions to the Linux leg; macOS keeps its
+      # own fmt (owner call — the Apple-runner coverage stays). The
+      # job/check COUNT is unchanged (20 checks — no job added or
+      # removed); the STEP surface shifts: fmt now executes on
+      # ubuntu-latest + macos-15 only.
       - name: Format check
+        if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -109,7 +126,14 @@ jobs:
       # gate parse/assert semantics on synthetic logs AND verifies
       # this workflow's shard echoes and assertions derive from the
       # same centralized expectation variables.
+      # (nov29audit DOCS-16, 2026-11-30) Linux-only: the fixture is
+      # bash/awk/grep over synthetic logs and the checked-in workflow
+      # file — OS-independent by construction, so the Windows leg
+      # re-ran an identical check. The step conditions to the Linux
+      # leg (the job/check count is unchanged; the STEP surface
+      # shifts — this gate now executes exactly once per run).
       - name: CI count-gate self-test (the T01 control-plane fixture)
+        if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/ci-count-gate-selftest.sh
       # E1 (project review, 2026-11-29): the docs gate — every local
@@ -123,7 +147,14 @@ jobs:
       # macOS job mirrors CPU gates only — this gate is
       # OS-independent (text + metadata), so the matrix job's two
       # runners cover it.
+      # (nov29audit DOCS-16, 2026-11-30) Linux-only, the same
+      # OS-independence the comment above already documents: the
+      # Windows leg re-ran the identical text+metadata check. The
+      # step conditions to the Linux leg (job/check count unchanged;
+      # the STEP surface shifts — this gate now executes exactly once
+      # per run).
       - name: Docs gate (E1 entry-document links + README crate inventory)
+        if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/ci-docs-gate.sh
       - name: Build
@@ -961,6 +992,12 @@ jobs:
   # name THE MAIN MATRIX JOB's steps — the cache-safety property it
   # documents, only dependency crates cached / workspace crates
   # always rebuilt from source, holds identically here).
+  # (nov29audit DOCS-12, 2026-11-30) SUPERSESSION: this job runs
+  # NEITHER an activation-isolation gate NOR a Build step — the
+  # carried comment names the main job's steps those references
+  # pointed at, not steps of this job; the cache-safety property it
+  # documents (dependency crates only, workspace crates rebuilt)
+  # is the part that governs here.
   config-batteries:
     name: config-batteries (${{ matrix.os }})
     strategy:
@@ -1107,6 +1144,22 @@ jobs:
             exit 1
           fi
           echo "E10 headless composition: compile + graph + surface + fingerprint parity green"
+      # (nov29audit SHELL-15, 2026-11-30) The headless composition's
+      # CLIPPY gate: the E10 gate above proves the composition
+      # compiles and its surface battery runs, but clippy — the
+      # -D warnings cleanliness gate every OTHER configuration runs
+      # in the matrix job — never saw this feature composition (the
+      # E10 step is check/test-only; a cfg-armed warning class unique
+      # to the not(presentation) arms would land unreviewed). Same
+      # feature set as the E10 gate, all targets (the composition's
+      # test binaries included), MEASURED green at the na23 lane tree
+      # (exit 0, 6.2 s on the dev pod). No count-gate surface: clippy
+      # emits no test-result lines and this step pins none.
+      - name: Clippy on the headless composition (SHELL-15 — presentation off, sqlite on)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings
 
   # (bc9, 2026-11-29 — the owner-directed CI test sharding, the
   # "windows a/b" ask implemented as the per-crate cut) The
@@ -1200,7 +1253,14 @@ jobs:
       # composite_reader), engine-slice excluded here and carrying
       # crash-test-seams only in its own job, where its
       # dev-dependency edge enables engine-persist/composite-test-
-      # fixture (cargo tree -f '{p} {f}' verified both sides). The
+      # fixture (cargo tree -f '{p} {f}' verified both sides).
+      # (nov29audit DOCS-12, 2026-11-30) SUPERSESSION: the
+      # "heavy-tests job" this paragraph names is GONE — bc11 split
+      # it into the heavy-shard matrix (three per-group --test
+      # lists) and the macos-arm64 job carries the whole-battery
+      # command; the package partition this comment documents (the
+      # five non-slice crates here, engine-slice in the heavy
+      # job's successors) is unchanged. The
       # partition is exact at the CYCLE-3 CONSOLIDATED tree (the
       # cycle-2 main 2ea7622, plus Agent A's C5d discovered-range-
       # observation AND Agent B's B-R1a4 witness-degradation matrix,
@@ -2186,7 +2246,20 @@ jobs:
           # leg moves 642 -> 645 the same +3 (pure f32/Vec tests, no
           # cfg gates); the shard sum control moves 2005 -> 2008 in
           # step.
-          expected=708
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +3
+          # platform-uniform passed on the Linux/Windows legs:
+          # engine-shell lib 38 -> 40 (the SHELL-07 SDL-free
+          # target_fps-zero refusal witness + the SHELL-09 CUES
+          # order pin) + tests/input_dispatch 17 -> 18 (the SHELL-08
+          # unpaced-exit witness) — MEASURED 711/2/25 at the merged
+          # tip e4e3389 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2: the SHELL-07 refusal
+          # neutralized -> the witness RED; the SHELL-12 HELP row
+          # re-split -> the corpus RED; restored clean); the Darwin
+          # leg is UNMOVED at 645 (bc10 excludes engine-shell there;
+          # no engine-core/engine-animation change); the shard sum
+          # control moves 2015 -> 2018 in step.
+          expected=711
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
@@ -2796,6 +2869,14 @@ jobs:
   # cache key per OS (first execution cold, then warm restores); no
   # cross-job shared keys, no workspace-crate caching, the pinned
   # action unchanged.
+  # (nov29audit DOCS-12, 2026-11-30) SUPERSESSION: the main job
+  # (build-and-test) carries NO feature-enabled Tests step since
+  # bc9 — the activation-isolation gate still runs there after
+  # Build, but the "before its feature-enabled Tests" ordering the
+  # paragraph above names is pre-bc9 topology; the feature-enabled
+  # battery lives in the tests-shard job's persist leg. The claim
+  # that matters (the isolation gate runs exactly once, in the main
+  # job) is unchanged.
       # (bc11, 2026-11-29, the owner-directed heavy-suite sharding —
       # the owner ask this lane executes) The ONE serial Tests step this
       # job carried (measured 516s at run 46313263182: heavy-win 9m5s —
@@ -4072,7 +4153,15 @@ jobs:
           # failures, seat-verified w/ teeth x3; g2/g3 unmoved at
           # 104/14/14 and 253/7/20); the heavy sum control moves
           # 901 -> 909 in step.
-          expected=552
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +4
+          # platform-uniform passed: engine-slice lib +2 (the
+          # SHELL-10a acceptance-map pair pins) + the engine-slice
+          # bin +2 (the SHELL-27 --frames accept/refuse pair in
+          # main.rs's test module) — MEASURED 556/47/57 at the
+          # merged tip e4e3389 (this step's awk incl. the --doc leg,
+          # exit 0, zero failures, seat-verified w/ teeth x2); the
+          # heavy sum control moves 909 -> 914 in step.
+          expected=556
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -4167,7 +4256,13 @@ jobs:
           # identity when the cap never bites; the legacy-oracle
           # battery pins it permanently); the heavy sum control
           # moves 899 -> 901 in step.
-          expected=253
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +1
+          # platform-uniform passed: the SHELL-10b resolved-present
+          # word witness (cli_corpus 23 -> 24) — MEASURED 254/7/20
+          # at the merged tip e4e3389 (this step's awk, exit 0,
+          # zero failures, seat-verified w/ teeth x2); the heavy sum
+          # control moves 909 -> 914 in step.
+          expected=254
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)

@@ -52,10 +52,14 @@ pub struct ShellConfig {
     pub title: String,
     pub width: u32,
     pub height: u32,
-    /// Target loop rate for frame pacing. Pacing uses OS monotonic time
-    /// exclusively — the authoritative campaign simulation clock belongs
-    /// to engine-core, is not present in Stage 1, and OS time never enters
-    /// simulation logic (Stage 1 authorization, item 2).
+    /// Target loop rate for frame pacing, 1..=1000 — a caller-driven
+    /// house clamp; `0` is REFUSED by [`ShellApp::new`] (it would
+    /// silently pace 1 FPS — the CLI refuses the same shape at parse,
+    /// F-09; an uncapped measurement run drives its own loop and
+    /// never enters the paced one). Pacing uses OS monotonic time
+    /// exclusively — the authoritative campaign simulation clock
+    /// belongs to engine-core, is not present in Stage 1, and OS time
+    /// never enters simulation logic (Stage 1 authorization, item 2).
     pub target_fps: u32,
     pub driver: DriverPreference,
 }
@@ -345,6 +349,18 @@ pub struct ShellApp {
 
 impl ShellApp {
     pub fn new(config: ShellConfig) -> Result<ShellApp, String> {
+        // SHELL-07 (nov29audit): a zero target must refuse typed, not
+        // silently clamp — the former `.max(1)` paced it at 1 FPS (the
+        // exact defect class the CLI's F-09 refusal names). Checked
+        // BEFORE any SDL initialization so the refusal is device-free.
+        if config.target_fps == 0 {
+            return Err(
+                "target_fps = 0 is not a frame-rate target: it would silently pace \
+                 1 FPS (the CLI refuses the same shape — use an explicit rate; an \
+                 uncapped run drives its own loop and never enters the paced one)"
+                    .to_owned(),
+            );
+        }
         let platform = Platform::init(config.driver)?;
         let video = platform.sdl().video().map_err(|e| e.to_string())?;
         let window = video
@@ -355,7 +371,7 @@ impl ShellApp {
             .map_err(|e: WindowBuildError| e.to_string())?;
         let pump = platform.sdl().event_pump().map_err(|e| e.to_string())?;
         let mouse = platform.sdl().mouse();
-        let frame_target = Duration::from_secs_f64(1.0 / f64::from(config.target_fps.max(1)));
+        let frame_target = Duration::from_secs_f64(1.0 / f64::from(config.target_fps));
         Ok(ShellApp {
             platform,
             window,
@@ -374,6 +390,9 @@ impl ShellApp {
         self.window.id()
     }
 
+    /// The window's current size — SDL points, equal to pixels in
+    /// every window this shell builds (no high-DPI opt-in; the
+    /// [`InputSnapshot::resized`] contract, SHELL-06).
     pub fn window_size(&self) -> (u32, u32) {
         self.window.size()
     }
@@ -547,7 +566,15 @@ impl ShellApp {
             }
             let frame_end = Instant::now();
             if next_frame_at > frame_end {
-                pace_until(next_frame_at);
+                // SHELL-08 (nov29audit): pace only when another frame
+                // follows — the quit decision is the loop's last act.
+                // The former unconditional pace slept a full frame
+                // target after the decision to exit, so the wall
+                // duration and the final recorded interval included a
+                // sleep for a frame never presented.
+                if control == LoopControl::Continue && !self.input.quit_requested() {
+                    pace_until(next_frame_at);
+                }
             } else {
                 next_frame_at = frame_end;
             }
@@ -904,5 +931,33 @@ mod tests {
         );
         assert_eq!(summary.frames, 0, "the loop must not enter");
         assert_eq!(summary.frame_stats.count, 0, "no frame was recorded");
+    }
+
+    /// SHELL-07 (nov29audit): `ShellConfig::target_fps = 0` must
+    /// refuse construction typed — the library seam's silent
+    /// `.max(1)` clamp paced a zero target at 1 FPS, the exact shape
+    /// the CLI already refuses at parse (F-09: "`--fps 0` … used to
+    /// silently clamp to 1 FPS"). Every in-tree caller passes a
+    /// literal 60 or `fps.max(1)`; a future caller's 0 must fail
+    /// loudly here, not pace one frame per second. The refusal
+    /// happens BEFORE any SDL initialization, so this witness is
+    /// SDL-free (the lib battery's one-SDL-test-per-process
+    /// discipline holds).
+    #[test]
+    fn target_fps_zero_is_refused_instead_of_silently_pacing_one_fps() {
+        let refusal = match ShellApp::new(ShellConfig {
+            title: "shell07-fps-zero".to_string(),
+            width: 640,
+            height: 480,
+            target_fps: 0,
+            driver: DriverPreference::Dummy,
+        }) {
+            Ok(_) => panic!("target_fps = 0 must refuse construction (it would pace 1 FPS)"),
+            Err(message) => message,
+        };
+        assert!(
+            refusal.contains("target_fps") && refusal.contains("1 FPS"),
+            "the refusal must name the field and the silent clamp it prevents: {refusal}"
+        );
     }
 }
