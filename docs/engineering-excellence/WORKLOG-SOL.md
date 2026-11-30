@@ -25,12 +25,9 @@ The restore and backup production fixes already landed in `189c755` through [PR 
   for checkpoint and capture. The current fixture checks that a distinct missing source
   stays absent, an unrelated WAL database retains its bytes, and neither creates a backup
   output. The valid fixture verifies the captured chain and reopens the source.
-- [ ] **PR 2 follow-up.** Assert the typed refusals and query the unrelated database's
-  populated table, schema, and journal mode after the operation. A source inspection also
-  found a possible shipped boundary defect. With an absent database named `campaign.t1.lock`
-  and journal argument `campaign.t1`, `JournalGuard::try_acquire` can create the database
-  pathname before the read-only open. Reproduce with disposable paths and stop the PR 2
-  lane if confirmed, per the directive.
+- [ ] **PR 2 follow-up — stopped on a shipped defect.** Windows reproduction below.
+  The remaining evidence also needs typed refusals and explicit checks of the unrelated
+  database's populated table, schema, and journal mode.
 - [x] **Unix publication companion.** Backup flushes captured artifacts, renames the
   manifest, then flushes the output directory and its parent on Unix. The existing test
   asserts directory call order and a typed final-sync failure. The [engine review] records
@@ -67,14 +64,37 @@ The restore and backup production fixes already landed in `189c755` through [PR 
   commit. Next, strengthen and rerun the PR 1 witness, run the lane gates and Windows
   release backup battery, then push and open the code-bearing PR. The same existing test
   binary and cases should preserve the heavy g1 and macOS counts. Confirm by measurement.
-- Reproduce the PR 2 path boundary in an isolated disposable fixture before changing its
-  lane. Continue PR 3 on disposable projects. Start the hub with existing shell, overlay,
-  and crossing APIs behind the ratified composition features. Author the small reference
-  room, crate, and textures alongside editor work and retain the rig's rain/ripple note.
+- PR 3 is in flight on `ee/editor-hub` from `79ffeb1`, worktree
+  `C:\Users\Willp\AppData\Local\Temp\opencode\ee\editor-hub`. It uses the existing
+  shell, text overlay, and crossing. The chosen path entry uses SDL text events and paste.
+  The pinned SDL wrapper's safe folder picker retains its callback allocation, and New
+  needs a path that does not exist yet. The branch remains scoped to New/Open and a
+  session that holds one project until Close or Quit. Continue there with disposable
+  projects, leaving the PR 2 safety gate open.
 - After M1, coordinate M2 with the A06 E-S3/E-S4 staged plan where it serves the roadmap,
   then the unlit scene contract and resident upload-once route needed by the room. Keep the
   occluded-vs-exposed capture harness on its own rig PR. The remaining idea-board items
   follow their recorded start conditions and owner boundaries.
+
+### PR 2 stop record — a missing source aliases the journal lock
+
+On Windows, linked a standalone API probe against the existing `engine-slice` debug
+library with `rustc`. In a fresh disposable directory, the database (`campaign.t1.lock`),
+journal (`campaign.t1`), and output (`backup-set`) started absent. `backup_campaign`
+returned `BackupError::Medium(MediumError::Sqlite { op: "open read-only", .. })`. The
+database pathname then existed as a zero-byte regular file. The journal and backup output
+were still absent. The probe removed its own file and directory, then exited 101 on the
+assertion that the database must stay absent. Probe source and transcript are
+`backup-source-lock-alias.rs` and `backup-source-lock-alias-repro.log` in the log directory
+above. This required no concurrent filesystem activity.
+
+`backup::backup_campaign` resolves the active journal and takes its lock before opening
+the source read-only. `JournalGuard::try_acquire` creates the sidecar at the supplied
+database pathname in this case. Dropping the guard unlocks the rendezvous file and keeps
+its name. PR 2 stopped at reproduction. No PR 2 branch or fix exists. Resume from the
+landed `main` with this public-API witness, preserve the held-lock validation and typed
+contention for valid campaigns, and verify the read-only boundary before sidecar creation.
+Until the witness passes, the source-path acceptance row for valuable data remains open.
 
 [PR #75]: https://github.com/Willpatpost/PostRust/pull/75
 [engine review]: ../ENGINE-REVIEW-2026-11-29.md#fixes-and-verification

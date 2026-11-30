@@ -73,7 +73,7 @@ Document a small glTF subset, beginning with a static mesh and material. Give as
 
 | Decision point | Evidence needed |
 |---|---|
-| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. |
+| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. A [reproduced backup source-path alias](engineering-excellence/WORKLOG-SOL.md#pr-2-stop-record--a-missing-source-aliases-the-journal-lock) keeps this gate open. |
 | Expose restore in the product | Bare filenames, existing destinations, and a second-destination failure all produce the expected filesystem state. |
 | Claim Unix power-loss durability | The publication protocol covers the new backup directory’s parent, including failure at the final sync. |
 | Offer project exchange or “import as copy” | Specify how the imported project gets its identity and prove the original and copy can evolve independently. The current bound restore accepts only the original logical root. [Restore contract](../crates/engine-slice/src/backup.rs#L1355) |
