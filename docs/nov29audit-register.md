@@ -37,7 +37,7 @@ pre-ratification's recorded 1937-era numbers); the s6 store-open race
 | 3a | CORE-01 (overflowing trace endpoint) | the saturation option + the non-finite-`d` guard (player twin) | **LANDED** — PR #97 MERGED 09:46:04Z on 20/20 (`184c321`; lane `9395b8f`, seat-verified: teeth x7 at the exact defect shapes, core 694 composed measured, digest pins byte-identical) |
 | 3b | CORE-02 (sample_pose NaN) | mirror `sample_into`: alpha clamp + degenerate-timeline routing to `zero_pose()` | **LANDED** — with CORE-01 via PR #97 |
 | 4a | DOCS-01 (rust-cache phantom workspace) | delete the `workspaces:` input in both jobs, CONFIRM FROM A RUN LOG FIRST, record wall-clock before/after | **LANDED** — PR #92 MERGED 07:38:54Z on 20/20 green (`bb89a5a`; seat-executed @ `a3fa14c`, base `d578750`): CONFIRMED from run `46371512093`'s log (macos step printed `engine -> target`, threw the cleanup error, restored a 778-byte cache vs 203–447 MB healthy); before-band recorded (heavy 2m35s–5m18s, macos whole-battery 9m10s @ `46371595829`); **LANDED + MEASURED**: the after-numbers are IN — run `46381166541` (#93's PR run, the first WARM restore after #92's own run saved the real caches: 217–415 MB hits on every previously-no-op job): macos whole-battery **9m10s → 5m04s (−45%)**, windows heavy 5m18s→3m59s / 4m45s→2m35s / 3m59s→2m58s, ubuntu g2 2m35s→1m40s / g3 2m55s→2m11s (g1 ubuntu 3m48s→4m37s — an honest runner-variance outlier; the trend holds on 6 of 7 jobs). Before-band: run `46371595829` (all-cold, the 778-byte no-op era). The morning report carries the table. |
-| 4b | DOCS-04 (test binaries silently skip) | the selftest tree-side enumeration per the E4 precedent | QUEUED (order 4) |
+| 4b | DOCS-04 (test binaries silently skip) | the selftest tree-side enumeration per the E4 precedent | **IN FLIGHT — PR #98** (seat-executed @ `b1a912e`: the cargo-free ls-glob enumeration diffed against the groups' union BOTH ways, 79=79, the omission + phantom controls negative-tested; the inventory-guard comment corrected) |
 | 5 | SHELL-01 (soak-flag strictness, E11 residual) | the shared `value_after` helper in both parsers + the two witness argvs; rides ratified E11 (no delegation needed) | QUEUED (order 5) |
 | 6 | PERSIST-02 (restage re-reads per identity) | NARROW ONLY: the revision-grouping fix mirroring the landed recovery path, equivalence-pinned; the broader redesign stays PARKED per P5 §4 | QUEUED (order 6) |
 | 7a | DOCS-03 (stale CI-pin snapshot) | refresh to the CURRENT per-crate main/heavy/renderer-release actuals at the fix's tree | QUEUED (order 7; compose with that era's pins) |
@@ -78,3 +78,7 @@ OWNER-RATIFICATION markers — never silent, never blocking.
   **894/68/91** (g1 541 / g2 104 / g3 249), renderer-release **378/0/9** — the
   DOCS-03 refresh will compose on these (or the era's final actuals if na4/na5
   add counts). Lanes na4 (SHELL-01) + na5 (PERSIST-02 narrow) DISPATCHED 09:33Z.
+
+- **09:48Z** — **DOCS-04 IN FLIGHT via PR #98** (seat-executed — workflow + selftest
+  are seat ownership, the DOCS-01 precedent): the tree-side enumeration both ways
+  with negative controls; all selftest cases green at the changed tree.
