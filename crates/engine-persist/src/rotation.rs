@@ -579,6 +579,8 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
         } else if settled {
             retired_subsumed.push(transaction.id);
         } else {
+            #[cfg(test)]
+            RETAINED_CLASSIFICATION_COPIES.with(|count| count.set(count.get() + 1));
             retained.push(transaction.clone());
         }
     }
@@ -779,11 +781,34 @@ fn ledger_authorship_error(error: crate::pipeline::PipelineError) -> SessionRota
     }
 }
 
+/// (nov29audit PERSIST-14, test-build-only) The rotation's
+/// retained-history deep-copy census: one increment per site a
+/// retained transaction is deep-copied. `RETAINED_REANCHOR_COPIES`
+/// counts the re-append input construction (`reanchor_input`'s
+/// envelope/dependencies/frontier/plan clones — the audit's SECOND
+/// copy, eliminated by taking the retained vec BY VALUE into the
+/// mechanism and moving each transaction's fields into the input).
+/// `RETAINED_CLASSIFICATION_COPIES` counts the classification's
+/// clone out of the live journal (rotate_session_journal's retained
+/// vec construction — the journal remains the live authoritative
+/// handle until the flip, so that copy is the classification's
+/// documented cost, not the mechanism's). Thread-attributed: each
+/// test's thread counts only its own rotations.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RETAINED_CLASSIFICATION_COPIES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static RETAINED_REANCHOR_COPIES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// (nov29audit PERSIST-07) The retained record's re-append input —
 /// the complete transactional material the re-anchoring re-encodes
 /// (the identity is content-derived, so the re-append reproduces
 /// the same identity and payload — the dedup semantics survive).
 pub(crate) fn reanchor_input(transaction: &CommittedTransaction) -> TransactionInput {
+    #[cfg(test)]
+    RETAINED_REANCHOR_COPIES.with(|count| count.set(count.get() + 1));
     TransactionInput {
         envelopes: transaction.envelopes.clone(),
         position: transaction.position,
@@ -1145,6 +1170,56 @@ mod tests {
         assert_eq!(rotation.retired, vec![second.id]);
         assert_eq!(rotation.retained_cancellations, 0);
         assert_eq!(rotation.legacy_path, legacy);
+    }
+
+    /// (nov29audit PERSIST-14) The rotation's retained-history
+    /// deep-copy census: re-anchoring N retained transactions must
+    /// deep-copy NONE of them — the audit's finding had every
+    /// retained transaction copied a SECOND time per rotation
+    /// (`reanchor_input`'s envelope/dependencies/frontier/plan
+    /// clones building the re-append input); the prescribed shape
+    /// takes the retained vec BY VALUE and moves each transaction's
+    /// fields into the input. The census is COUNTED (deep-copy calls
+    /// per rotation), never timed. RED at the audited tree: the
+    /// re-anchor counter fired once per retained transaction (here
+    /// 4). The classification's clone out of the live journal (the
+    /// FIRST copy) is not this mechanism's — the caller's retained
+    /// vec is already owned here, so that counter must read 0 too.
+    #[test]
+    fn the_reanchor_deep_copies_no_retained_history() {
+        let dir = TestDir::new("p14-copy-census");
+        let legacy = dir.journal();
+        let mut journal = T1Journal::open(&legacy).unwrap();
+        for index in 1..=4u64 {
+            journal.append_transaction(&tx_input(index)).unwrap();
+        }
+        let survivors: Vec<CommittedTransaction> = journal.transactions().to_vec();
+        assert_eq!(survivors.len(), 4);
+        let legacy_bytes = fs::read(&legacy).unwrap();
+        drop(journal);
+        RETAINED_CLASSIFICATION_COPIES.with(|count| count.set(0));
+        RETAINED_REANCHOR_COPIES.with(|count| count.set(0));
+        let rotation = rotate_journal_with(&legacy, &survivors, &[], &[], None).unwrap();
+        let classification =
+            RETAINED_CLASSIFICATION_COPIES.with(|count| count.get());
+        let reanchor = RETAINED_REANCHOR_COPIES.with(|count| count.get());
+        assert_eq!(
+            (classification, reanchor),
+            (0, 0),
+            "the retained history moves through the re-anchor — no site \
+             may deep-copy it"
+        );
+        // The rotation itself stays exactly correct: all four
+        // survivors re-anchored under the new chain, the legacy
+        // byte-identical, the pointer flipped.
+        let scan = T1Journal::scan_file(&rotation.new_path).unwrap();
+        assert_eq!(scan.committed.len(), 4);
+        for (expected, observed) in survivors.iter().zip(&scan.committed) {
+            assert_eq!(expected.id, observed.id);
+            assert_eq!(expected.envelopes, observed.envelopes);
+        }
+        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
+        assert_eq!(rotation.retained.len(), 4);
     }
 
     #[test]
