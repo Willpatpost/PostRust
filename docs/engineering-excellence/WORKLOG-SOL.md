@@ -931,3 +931,30 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   state. **P3 scoreboard: 31 of 33 (recounted this wave — see the register);
   remaining SHELL-03 (na17 in flight) + DOCS-09 (owner-gated).** Full report:
   ~/postrust-logs/review-campaign/reports/na15-72c70e2.md.
+
+- **17:36–18:0xZ (orchestrator seat 21) — the P3 wave's thirteenth landing
+  (this PR): na17, SHELL-03 the citation-recoverability pass (COMMENTS
+  ONLY).** Lane `ee/na17-citation-pass` @ `7004738` (base `d419a65` + the
+  post-#111 freshness merge `1b1d766`), seat-verified against the tree:
+  **comment-only proof** — the whole 58-file diff's non-comment lines =
+  ZERO (the relief's own `-U0` filter, re-run). **The census (the audit's
+  ~15-file list was a measured undercount): 76 dangling citation sites /
+  58 files BEFORE → 0 dangling comment sites AFTER** — 74 fixed: 69×
+  "(swept 2026-11-28; recoverable at `ba46501`)" for the 11-28 sweep
+  (`9012f4a`; `ba46501` = its parent, every cited path `git cat-file`
+  verified by the lane AND spot-re-checked by the seat) + 5× "(swept
+  2026-11-29; recoverable at `8760724`)" for the docs removed by the later
+  11-29 reconciliation `b2e8b3d` (`8760724` = `b2e8b3d^`, the
+  last-carrying tree; all three paths resolve —
+  designs/P2-simulation-spatial, designs/P5-resource-residency,
+  INVESTIGATION-R07). **Excluded, recorded**: `benchmark.rs:798/1119`
+  (println STRING LITERALS — runtime output, out of the comment-only bar;
+  THE NAMED REMAINDER for the owner/micro-lane) + the 8 DECISION-A06
+  name-form sites (recoverability already carried by the live AGENTS.md
+  historical-artifact note). Gates fmt 0 / clippy (shell+core+renderer, +
+  persist+slice supplementary) 0 / workspace check 0 — lane-run AND
+  relief-re-run. **Measurements — core shard 705/2/25 UNCHANGED** (the
+  workflow's own cmd+awk over the lane's tests-shard-core.log, relief-awked:
+  705/2/25 exact): pins UNCHANGED as predicted; **no pin companion: no
+  count, no fingerprint, no literal moved.** Full report:
+  ~/postrust-logs/review-campaign/reports/na17-7004738.md.
