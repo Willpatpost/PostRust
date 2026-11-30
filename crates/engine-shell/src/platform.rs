@@ -36,6 +36,19 @@ impl Platform {
     /// unsafe environment-variable write; with the correct names the
     /// project-owned unsafe code is removed entirely).
     ///
+    /// Fail-closed hint discipline (nov29audit SHELL-02): both hint
+    /// sets are CHECKED. `SDL_SetHint` returns false when an
+    /// `SDL_VIDEODRIVER`/`SDL_AUDIODRIVER` environment variable or an
+    /// already-set higher-priority hint owns the hint — a rejection
+    /// means the dummy drivers were NOT forced, and proceeding would
+    /// silently collect real-driver evidence under the dummy path's
+    /// name (the CI-evidence foundation). A rejected hint therefore
+    /// fails `init` typed, naming the hint key and the rejected
+    /// value. The healthy path is unchanged: with no competing
+    /// environment or hint, both sets succeed (including across
+    /// repeated init/quit cycles — an equal-priority re-set of the
+    /// same value also returns true).
+    ///
     /// Process-wide limitation: hints are global while SDL is initialized,
     /// and SDL clears them on quit. Every `Platform::init` (re-)sets the
     /// hints it needs, and dropping a `Platform` (SDL quit) clears them,
@@ -43,8 +56,24 @@ impl Platform {
     /// live shells must share one driver choice.
     pub fn init(driver: DriverPreference) -> Result<Platform, String> {
         if driver == DriverPreference::Dummy {
-            sdl3::hint::set("SDL_VIDEO_DRIVER", "dummy");
-            sdl3::hint::set("SDL_AUDIO_DRIVER", "dummy");
+            for (name, value) in [("SDL_VIDEO_DRIVER", "dummy"), ("SDL_AUDIO_DRIVER", "dummy")] {
+                // The SHELL-02 witness seam joins the check in test
+                // builds only (the seam's own doc tells what it
+                // simulates); production builds carry exactly the real
+                // `SDL_SetHint` return.
+                #[cfg(test)]
+                let rejected =
+                    !sdl3::hint::set(name, value) || tests::hint_rejection_armed_for(name);
+                #[cfg(not(test))]
+                let rejected = !sdl3::hint::set(name, value);
+                if rejected {
+                    return Err(format!(
+                        "SDL rejected the {name}={value} hint (an environment \
+                         variable or a higher-priority hint owns it) — the \
+                         dummy-driver path cannot be established"
+                    ));
+                }
+            }
         }
         let sdl = sdl3::init().map_err(|e| e.to_string())?;
         Ok(Platform { sdl })
@@ -113,6 +142,15 @@ mod tests {
         fn drop(&mut self) {
             *REJECTED_HINT.lock().unwrap_or_else(|p| p.into_inner()) = None;
         }
+    }
+
+    /// Whether the seam rejects `name` — the consult
+    /// [`Platform::init`]'s dummy path makes in test builds.
+    pub(super) fn hint_rejection_armed_for(name: &str) -> bool {
+        REJECTED_HINT
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some_and(|armed| armed == name)
     }
 
     /// SHELL-02 (nov29audit): a rejected dummy-driver hint must fail
