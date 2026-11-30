@@ -34,9 +34,9 @@ pre-ratification's recorded 1937-era numbers); the s6 store-open race
 | 2a | RENDER-02 (texel size vs role format) | both halves: admission cross-check + `generate_mip_chain` → `Result` | QUEUED (order 2; after the s31 renderer lane lands — renderer files serialize) |
 | 2b | RENDER-01 (retain skips pose predicate) | the shared pure predicate factored across all three sites | QUEUED (order 2; with RENDER-02) |
 | 2c | CORE-06/11/12 (typed refusals in animation) | per the audit rows | QUEUED (order 2/3 cluster) |
-| 3a | CORE-01 (overflowing trace endpoint) | the saturation option + the non-finite-`d` guard (player twin) | QUEUED (order 3) |
-| 3b | CORE-02 (sample_pose NaN) | mirror `sample_into`: alpha clamp + degenerate-timeline routing to `zero_pose()` | QUEUED (order 3) |
-| 4a | DOCS-01 (rust-cache phantom workspace) | delete the `workspaces:` input in both jobs, CONFIRM FROM A RUN LOG FIRST, record wall-clock before/after | IN FLIGHT — **PR #92** (seat-executed @ `a3fa14c`, base `d578750`): CONFIRMED from run `46371512093`'s log (macos step printed `engine -> target`, threw the cleanup error, restored a 778-byte cache vs 203–447 MB healthy); before-band recorded (heavy 2m35s–5m18s, macos whole-battery 9m10s @ `46371595829`); the warm-restore after-numbers land in post-merge runs |
+| 3a | CORE-01 (overflowing trace endpoint) | the saturation option + the non-finite-`d` guard (player twin) | **IN FLIGHT — lane na2** (`ee/na2-exact-arithmetic-edges` @ base `d578750`, session `ses_dd4914fc7ffeXMIQ0YPSHKn2Pn`, dispatched 07:51Z) |
+| 3b | CORE-02 (sample_pose NaN) | mirror `sample_into`: alpha clamp + degenerate-timeline routing to `zero_pose()` | **IN FLIGHT — lane na2** (with CORE-01) |
+| 4a | DOCS-01 (rust-cache phantom workspace) | delete the `workspaces:` input in both jobs, CONFIRM FROM A RUN LOG FIRST, record wall-clock before/after | **LANDED** — PR #92 MERGED 07:38:54Z on 20/20 green (`bb89a5a`; seat-executed @ `a3fa14c`, base `d578750`): CONFIRMED from run `46371512093`'s log (macos step printed `engine -> target`, threw the cleanup error, restored a 778-byte cache vs 203–447 MB healthy); before-band recorded (heavy 2m35s–5m18s, macos whole-battery 9m10s @ `46371595829`); the after-numbers land in post-merge runs — THE MORNING REPORT'S WALL-CLOCK COMPARISON IS OWED from the next main runs |
 | 4b | DOCS-04 (test binaries silently skip) | the selftest tree-side enumeration per the E4 precedent | QUEUED (order 4) |
 | 5 | SHELL-01 (soak-flag strictness, E11 residual) | the shared `value_after` helper in both parsers + the two witness argvs; rides ratified E11 (no delegation needed) | QUEUED (order 5) |
 | 6 | PERSIST-02 (restage re-reads per identity) | NARROW ONLY: the revision-grouping fix mirroring the landed recovery path, equivalence-pinned; the broader redesign stays PARKED per P5 §4 | QUEUED (order 6) |
@@ -60,3 +60,12 @@ OWNER-RATIFICATION markers — never silent, never blocking.
   WORKLOG-SOL; count-gate selftest green at the changed tree; merge on 20/20 green
   under the seat's watcher. The renderer P2s (RENDER-01/02) remain queued behind the
   s31 lane (renderer files serialize).
+- **07:38:54Z** — **DOCS-01 LANDED**: PR #92 merged on 20/20 green (`bb89a5a`). The
+  wall-clock after-numbers are owed from subsequent main runs (the morning report's
+  comparison; the fix's own PR run was cold as before — the SECOND run restores
+  warm).
+- **07:51Z** — **lane na2 dispatched** (order 3: CORE-01 + CORE-02, the exact-
+  arithmetic edges; `ee/na2-exact-arithmetic-edges` @ `d578750`) into the slot freed
+  by the s31 lane's return (§3.1 verified + landing via PR #93 — not an audit item;
+  the renderer serialization it held clears on its merge, when RENDER-01/02
+  dispatch). Lanes now: m2c (M2 stage C) + na1 (order 1) + na2 (order 3).
