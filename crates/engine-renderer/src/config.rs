@@ -394,6 +394,36 @@ pub(crate) fn resolve_depth_format(
     }
 }
 
+/// The negotiated depth-format pick over the three formats the
+/// renderer probes: the first whose optimal tiling supports
+/// DEPTH_STENCIL_ATTACHMENT (D32_SFLOAT > D24_UNORM_S8_UINT >
+/// D16_UNORM). `None` means the device supports NONE of the three —
+/// the RENDER-03 fail-closed refusal (the pre-fix `pick_depth_format`
+/// final arm returned D16_UNORM unchecked on that row, contradicting
+/// the pick's own "never creates an invalid device state" doc); the
+/// refusal precedes preference resolution, so no
+/// [`DepthFormatPreference`] can rescue an unsupported device into an
+/// invalid pick. Pure function — unit-testable without a GPU (a real
+/// device cannot be made to support none of the three; the matrix
+/// battery in this module is the only honest witness surface for the
+/// edge).
+pub(crate) fn negotiate_depth_format(
+    supports_d32: bool,
+    supports_d24_s8: bool,
+    supports_d16: bool,
+) -> Option<vk::Format> {
+    use vk::Format as F;
+    if supports_d32 {
+        Some(F::D32_SFLOAT)
+    } else if supports_d24_s8 {
+        Some(F::D24_UNORM_S8_UINT)
+    } else if supports_d16 {
+        Some(F::D16_UNORM)
+    } else {
+        None
+    }
+}
+
 /// Resolves the present mode against the device's supported set. `FIFO`
 /// is guaranteed by the Vulkan spec, so every fallback lands on a valid
 /// mode. Pure function — unit-testable without a GPU.

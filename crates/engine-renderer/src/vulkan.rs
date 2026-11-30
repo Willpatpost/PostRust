@@ -216,6 +216,16 @@ pub enum RendererError {
     NoLoader(String),
     /// No physical device exposes the required queue + swapchain support.
     NoDevice(String),
+    /// RENDER-03 (nov29audit): the device's optimal tiling supports
+    /// NONE of the three probed depth formats (D32_SFLOAT,
+    /// D24_UNORM_S8_UINT, D16_UNORM) — renderer construction refuses
+    /// typed instead of the pre-fix unchecked D16_UNORM final arm,
+    /// which contradicted the depth pick's own "never creates an
+    /// invalid device state" doc. The refusal decision is
+    /// `config::negotiate_depth_format` (pure — a real device cannot
+    /// be made to support none of the three, so the matrix battery in
+    /// `config` is the witness surface for this edge).
+    NoDepthFormat,
     /// A Vulkan call failed at runtime.
     Vulkan(String),
     /// SDL could not provide the window's Vulkan surface.
@@ -663,6 +673,11 @@ impl std::fmt::Display for RendererError {
             RendererError::NoDevice(message) => {
                 write!(f, "no suitable Vulkan device ({message})")
             }
+            RendererError::NoDepthFormat => write!(
+                f,
+                "no supported depth format: the device's optimal tiling supports none of the \
+                 probed formats (D32_SFLOAT / D24_UNORM_S8_UINT / D16_UNORM)"
+            ),
             RendererError::Vulkan(message) => write!(f, "Vulkan error: {message}"),
             RendererError::Surface(message) => {
                 write!(f, "SDL could not create the Vulkan surface: {message}")

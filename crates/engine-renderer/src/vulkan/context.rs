@@ -1892,12 +1892,17 @@ mod depth_format_tests {
 ///
 /// Uses the preference to override the negotiated pick only if the device's
 /// optimal tiling supports the forced format; otherwise falls back to the
-/// negotiated pick. Never creates an invalid device state.
+/// negotiated pick. Never creates an invalid device state — including the
+/// none-supported edge (RENDER-03, nov29audit): a device whose optimal
+/// tiling supports none of the three probed formats refuses typed
+/// ([`RendererError::NoDepthFormat`]) instead of the pre-fix unchecked
+/// D16_UNORM final arm. The refusal decision itself is
+/// `config::negotiate_depth_format` (pure, unit-witnessed without a GPU).
 pub(crate) fn pick_depth_format(
     instance: &Instance,
     physical_device: vk::PhysicalDevice,
     preference: DepthFormatPreference,
-) -> vk::Format {
+) -> Result<vk::Format, RendererError> {
     // Query support for each format once for the fallback logic.
     let supports_d32 = unsafe {
         instance
@@ -1918,17 +1923,20 @@ pub(crate) fn pick_depth_format(
             .contains(vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT)
     };
 
+    // The negotiated pick (D32 > D24_S8 > D16), REFUSED typed when the
+    // device supports none of the three — the pure decision in
+    // `config::negotiate_depth_format` (RENDER-03; the pre-fix final
+    // arm returned D16_UNORM unchecked on this edge).
+    let negotiated =
+        crate::config::negotiate_depth_format(supports_d32, supports_d24_s8, supports_d16)
+            .ok_or(RendererError::NoDepthFormat)?;
     // Resolve the preference: use the forced format only if supported.
-    crate::config::resolve_depth_format(preference, supports_d24_s8, supports_d16, {
-        // The default negotiated pick (D32 > D24_S8 > D16).
-        if supports_d32 {
-            vk::Format::D32_SFLOAT
-        } else if supports_d24_s8 {
-            vk::Format::D24_UNORM_S8_UINT
-        } else {
-            vk::Format::D16_UNORM
-        }
-    })
+    Ok(crate::config::resolve_depth_format(
+        preference,
+        supports_d24_s8,
+        supports_d16,
+        negotiated,
+    ))
 }
 
 /// Safe-to-call device idle used by the renderer's ordered teardown.
