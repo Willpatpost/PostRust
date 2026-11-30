@@ -46,8 +46,8 @@ use engine_core::adversary::{AdversaryConfig, AdversaryState, AdversaryWorld};
 use engine_core::{
     Arsenal, AttackProfile, CameraMode, CollisionWorld, Combatant, DamageOutcome, Fingerprinter,
     FireContext, FireOutcome, FireRefusal, FiringPattern, Health, HitResolution, MissKind,
-    MoveIntent, PlayerDriver, PlayerState, RotatedCollider, Spine, StaticCollider, Tick, WeaponId,
-    WeaponSet, WeaponSpec, camera_pose_obstructed, health_full, look_direction, try_fire,
+    MoveIntent, PlayerDriver, PlayerState, RotatedCollider, Shot, Spine, StaticCollider, Tick,
+    WeaponId, WeaponSet, WeaponSpec, camera_pose_obstructed, health_full, look_direction, try_fire,
 };
 // E10: the interactive courtyard's presentation imports — the four
 // deterministic HEADLESS scenarios below (winnable, failure, wave
@@ -1320,122 +1320,9 @@ impl EncounterDemo {
                     } else {
                         format!("fire {fire_index} ray {ray}")
                     };
-                    let impact;
-                    let line = match &shot.resolution {
-                        HitResolution::Hit {
-                            target, distance, ..
-                        } => {
-                            let index = usize::try_from(*target - ADVERSARY_ID_BASE)
-                                .unwrap_or(usize::MAX)
-                                .min(spine.world().count().saturating_sub(1));
-                            // THE INACTIVE-BODY POLICY (the C4-R2
-                            // corrective): a DORMANT, not-yet-activated
-                            // adversary's body is a NON-DAMAGEABLE
-                            // PHYSICAL OBSTRUCTION — it intercepts the
-                            // ray (collide-what-you-see: the visible
-                            // body is physically present) but the
-                            // encounter's damage policy refuses to
-                            // route weapon damage to it before ITS
-                            // activation event, with honest feedback.
-                            // The engine's dormant-damage capability
-                            // (`apply_player_hit` on a dormant
-                            // adversary) is PRESERVED for scenarios
-                            // that intentionally attack inactive
-                            // characters — this is the two-wave
-                            // encounter-composition layer's policy.
-                            if spine.world().adversary(index).state == AdversaryState::Dormant {
-                                encounter.counters.blocked += 1;
-                                impact = Some(RayImpact::Dormant { target: *target });
-                                format!(
-                                    "{prefix} — the DORMANT body of adversary {index} \
-                                     absorbs the shot (no damage before its activation)"
-                                )
-                            } else {
-                                encounter.counters.hits += 1;
-                                encounter.last_hit_tick = Some(tick);
-                                let applied = spine.world_mut().apply_player_hit(index, damage);
-                                impact = Some(RayImpact::Adversary {
-                                    target: *target,
-                                    damaged: matches!(
-                                        applied,
-                                        Some(Ok(DamageOutcome::Wounded { .. }
-                                            | DamageOutcome::Defeated { .. }))
-                                    ),
-                                    defeated: matches!(
-                                        applied,
-                                        Some(Ok(DamageOutcome::Defeated { .. }))
-                                    ),
-                                });
-                                match applied {
-                                    Some(Ok(DamageOutcome::Wounded { remaining, .. })) => {
-                                        format!(
-                                            "{prefix} — HIT adversary {index} at {distance:.1} m \
-                                             ({remaining:.0} hp left)"
-                                        )
-                                    }
-                                    Some(Ok(DamageOutcome::Defeated { .. })) => format!(
-                                        "{prefix} — HIT adversary {index} at {distance:.1} m \
-                                         (DEFEATED)"
-                                    ),
-                                    Some(Ok(DamageOutcome::Graze)) => format!(
-                                        "{prefix} — HIT adversary {index} at {distance:.1} m \
-                                         (a graze)"
-                                    ),
-                                    Some(Err(error)) => format!(
-                                        "{prefix} — HIT adversary {index} but the damage \
-                                         refused ({error:?})"
-                                    ),
-                                    None => format!(
-                                        "{prefix} — HIT adversary {index} at {distance:.1} m \
-                                         (already defeated)"
-                                    ),
-                                }
-                            }
-                        }
-                        HitResolution::Miss {
-                            kind: MissKind::Occluded { .. },
-                        } => {
-                            encounter.counters.blocked += 1;
-                            impact = Some(RayImpact::Cover);
-                            format!("{prefix} — BLOCKED by cover")
-                        }
-                        HitResolution::Miss {
-                            kind: MissKind::Clear,
-                        } => {
-                            // The honest out-of-range distinction (the
-                            // accepted demo's feedback policy): an
-                            // unobstructed ray that WOULD have reached a
-                            // live target beyond the range says so;
-                            // otherwise the shot was simply wide.
-                            let mut reachable = false;
-                            for target in &targets {
-                                if ray_box_entry(
-                                    &origin,
-                                    &shot.direction,
-                                    &target.hit_box.min,
-                                    &target.hit_box.max,
-                                )
-                                .is_some()
-                                {
-                                    reachable = true;
-                                    break;
-                                }
-                            }
-                            if reachable {
-                                encounter.counters.out_of_range += 1;
-                                impact = Some(RayImpact::OutOfRange);
-                                format!("{prefix} — out of range")
-                            } else {
-                                encounter.counters.misses += 1;
-                                impact = Some(RayImpact::Miss);
-                                format!("{prefix} — wide (no target on the line)")
-                            }
-                        }
-                        HitResolution::Refused(reason) => {
-                            impact = None;
-                            format!("{prefix} — refused ({reason:?})")
-                        }
-                    };
+                    let (impact, line) = Self::route_shot(
+                        encounter, spine, &targets, &origin, &prefix, damage, tick, shot,
+                    );
                     if let (Some(impact), Some(endpoint)) = (
                         impact,
                         shot.resolution.endpoint(
@@ -1479,6 +1366,173 @@ impl EncounterDemo {
                 encounter.last_fire_line = Some(line.clone());
                 Self::log(encounter, tick, line);
             }
+        }
+    }
+
+    /// Routes ONE resolved ray of a volley (the per-shot policy —
+    /// the SLICE-04 seam, nov29audit): the hit's id→index mapping,
+    /// the inactive-body refusal, the damage application, and the
+    /// miss/refused feedback — returning the ray's impact (`None` =
+    /// no ray: the refused shape) and the log line. The fire loop
+    /// (`fire_weapon`) keeps the volley accounting — the `fires`
+    /// counter, the ray buffer, the endpoint/ray emission, and the
+    /// event log — and calls this per shot; the encounter battery
+    /// drives it directly with hand-crafted resolutions (the
+    /// below-base hit the real resolver can never produce — it
+    /// returns roster ids). Pure code motion from the fire loop:
+    /// the accepted volley's behavior is unchanged, line for line
+    /// and counter for counter.
+    #[allow(clippy::too_many_arguments)]
+    pub fn route_shot(
+        encounter: &mut EncounterState,
+        spine: &mut Spine<AdversaryWorld>,
+        targets: &[Combatant],
+        origin: &[f32; 3],
+        prefix: &str,
+        damage: f32,
+        tick: u64,
+        shot: &Shot,
+    ) -> (Option<RayImpact>, String) {
+        match &shot.resolution {
+            HitResolution::Hit {
+                target, distance, ..
+            } => {
+                // SLICE-04 (nov29audit): the id→index mapping REFUSES
+                // a below-base id — `checked_sub`, never the plain
+                // subtraction (its debug panic / release wrap clamped
+                // onto the LAST adversary's body, silently routing
+                // the fingerprinted damage to the wrong body). The
+                // resolver only ever returns roster ids
+                // (`ADVERSARY_ID_BASE + index`), so a below-base
+                // target is the unreachable shape: the refused
+                // treatment — no ray, the no-damage `blocked`
+                // accounting (the same class as the dormant-body and
+                // cover absorptions), an honest line — never a clamp.
+                let Some(offset) = target.checked_sub(ADVERSARY_ID_BASE) else {
+                    encounter.counters.blocked += 1;
+                    return (
+                        None,
+                        format!(
+                            "{prefix} — refused (target id {target} is below the \
+                             adversary id base {ADVERSARY_ID_BASE}; no body to route)"
+                        ),
+                    );
+                };
+                let index = usize::try_from(offset)
+                    .unwrap_or(usize::MAX)
+                    .min(spine.world().count().saturating_sub(1));
+                // THE INACTIVE-BODY POLICY (the C4-R2
+                // corrective): a DORMANT, not-yet-activated
+                // adversary's body is a NON-DAMAGEABLE
+                // PHYSICAL OBSTRUCTION — it intercepts the
+                // ray (collide-what-you-see: the visible
+                // body is physically present) but the
+                // encounter's damage policy refuses to
+                // route weapon damage to it before ITS
+                // activation event, with honest feedback.
+                // The engine's dormant-damage capability
+                // (`apply_player_hit` on a dormant
+                // adversary) is PRESERVED for scenarios
+                // that intentionally attack inactive
+                // characters — this is the two-wave
+                // encounter-composition layer's policy.
+                if spine.world().adversary(index).state == AdversaryState::Dormant {
+                    encounter.counters.blocked += 1;
+                    (
+                        Some(RayImpact::Dormant { target: *target }),
+                        format!(
+                            "{prefix} — the DORMANT body of adversary {index} \
+                             absorbs the shot (no damage before its activation)"
+                        ),
+                    )
+                } else {
+                    encounter.counters.hits += 1;
+                    encounter.last_hit_tick = Some(tick);
+                    let applied = spine.world_mut().apply_player_hit(index, damage);
+                    (
+                        Some(RayImpact::Adversary {
+                            target: *target,
+                            damaged: matches!(
+                                applied,
+                                Some(Ok(
+                                    DamageOutcome::Wounded { .. } | DamageOutcome::Defeated { .. }
+                                ))
+                            ),
+                            defeated: matches!(applied, Some(Ok(DamageOutcome::Defeated { .. }))),
+                        }),
+                        match applied {
+                            Some(Ok(DamageOutcome::Wounded { remaining, .. })) => {
+                                format!(
+                                    "{prefix} — HIT adversary {index} at {distance:.1} m \
+                                     ({remaining:.0} hp left)"
+                                )
+                            }
+                            Some(Ok(DamageOutcome::Defeated { .. })) => format!(
+                                "{prefix} — HIT adversary {index} at {distance:.1} m \
+                                 (DEFEATED)"
+                            ),
+                            Some(Ok(DamageOutcome::Graze)) => format!(
+                                "{prefix} — HIT adversary {index} at {distance:.1} m \
+                                 (a graze)"
+                            ),
+                            Some(Err(error)) => format!(
+                                "{prefix} — HIT adversary {index} but the damage \
+                                 refused ({error:?})"
+                            ),
+                            None => format!(
+                                "{prefix} — HIT adversary {index} at {distance:.1} m \
+                                 (already defeated)"
+                            ),
+                        },
+                    )
+                }
+            }
+            HitResolution::Miss {
+                kind: MissKind::Occluded { .. },
+            } => {
+                encounter.counters.blocked += 1;
+                (
+                    Some(RayImpact::Cover),
+                    format!("{prefix} — BLOCKED by cover"),
+                )
+            }
+            HitResolution::Miss {
+                kind: MissKind::Clear,
+            } => {
+                // The honest out-of-range distinction (the
+                // accepted demo's feedback policy): an
+                // unobstructed ray that WOULD have reached a
+                // live target beyond the range says so;
+                // otherwise the shot was simply wide.
+                let mut reachable = false;
+                for target in targets {
+                    if ray_box_entry(
+                        origin,
+                        &shot.direction,
+                        &target.hit_box.min,
+                        &target.hit_box.max,
+                    )
+                    .is_some()
+                    {
+                        reachable = true;
+                        break;
+                    }
+                }
+                if reachable {
+                    encounter.counters.out_of_range += 1;
+                    (
+                        Some(RayImpact::OutOfRange),
+                        format!("{prefix} — out of range"),
+                    )
+                } else {
+                    encounter.counters.misses += 1;
+                    (
+                        Some(RayImpact::Miss),
+                        format!("{prefix} — wide (no target on the line)"),
+                    )
+                }
+            }
+            HitResolution::Refused(reason) => (None, format!("{prefix} — refused ({reason:?})")),
         }
     }
 
