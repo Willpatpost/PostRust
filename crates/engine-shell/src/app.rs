@@ -14,7 +14,7 @@ use sdl3::event::{Event, WindowEvent};
 use sdl3::mouse::MouseUtil;
 use sdl3::video::{Window, WindowBuildError};
 
-use crate::input::{InputSnapshot, InputState};
+use crate::input::{FocusOwner, InputSnapshot, InputState};
 use crate::platform::{DriverPreference, Platform};
 
 /// The hybrid pacing spin margin: sleep until `target - SPIN_MARGIN`,
@@ -390,6 +390,30 @@ impl ShellApp {
     pub fn set_relative_mouse(&mut self, on: bool) {
         self.mouse.set_relative_mouse_mode(&self.window, on);
         self.input.set_relative_capture(on);
+    }
+
+    /// Sets the keyboard/text focus owner (M2 focus ownership) —
+    /// the drive side of [`InputState::set_focus_owner`], the same
+    /// one-line passthrough shape as [`Self::set_relative_mouse`].
+    /// The hub's project screen asserts the viewport's ownership
+    /// each frame; ownership transfers and releases cancel the
+    /// previous owner's pending interaction (exactly one edge).
+    pub fn set_focus_owner(&mut self, owner: Option<FocusOwner>) {
+        self.input.set_focus_owner(owner);
+    }
+
+    /// The current focus owner marks its interaction PENDING (M2) —
+    /// the drive side of [`InputState::begin_interaction`]. The
+    /// gizmo's drag begins here.
+    pub fn begin_interaction(&mut self, owner: FocusOwner) -> bool {
+        self.input.begin_interaction(owner)
+    }
+
+    /// The owner of the pending interaction ends it as COMMITTED
+    /// (M2) — the drive side of [`InputState::end_interaction`].
+    /// The drag's button-up lands here.
+    pub fn end_interaction(&mut self, owner: FocusOwner) -> bool {
+        self.input.end_interaction(owner)
     }
 
     /// The relative-mouse mode SDL reports for this window.

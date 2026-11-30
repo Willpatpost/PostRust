@@ -32,7 +32,9 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (877/68/91 after the PR-2 witness + the M2 viewport battery), and the three
+#      (892/68/91 after the §3.1 resident route + M2 stage C: the g3 +3 witnesses + the g1 lib +12;
+#      the A/B device phase merged into the existing framebuffer
+#      test — the ignored count unchanged), and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
@@ -185,7 +187,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=1947
+aggregate_passed=1951
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -372,7 +374,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 877 ] && note "the three heavy-group passed pins sum to the current aggregate (877)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 877"
+[ "$heavy_sum_p" -eq 892 ] && note "the three heavy-group passed pins sum to the current aggregate (892)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 892"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
@@ -422,8 +424,8 @@ for g in g1 g2 g3; do
   dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   dsum=$((dsum + dp))
 done
-if [ "$dsum" -eq 877 ]; then
-  failed "a moved group pin still summed to 877 (the sum control cannot bite)"
+if [ "$dsum" -eq 892 ]; then
+  failed "a moved group pin still summed to 892 (the sum control cannot bite)"
 else
   note "a moved group pin breaks the sum control (doctored sum $dsum)"
 fi

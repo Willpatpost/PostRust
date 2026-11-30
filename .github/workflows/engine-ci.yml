@@ -419,7 +419,11 @@ jobs:
           # confirmed by the exact-head CI run.
           # Out-of-date presentation and semaphore ownership add two
           # platform-independent tests to the renderer unit-test binary.
-          expected=371
+          # (§3.1, 2026-11-30, the s31 lane) +4 platform-independent
+          # passed: the same RegionStatics admission battery rides the
+          # release leg — MEASURED 375/0/9 (the workflow's own awk;
+          # platform-uniform).
+          expected=375
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2225,7 +2229,13 @@ jobs:
           # the main job renderer-release battery carries the same
           # +2 in its own merge edit); the bc9 shard sum control
           # moves 1935 -> 1937 in step.
-          expected=371
+          # (§3.1, 2026-11-30, the s31 lane) +4 platform-independent
+          # passed: the RegionStatics admission battery (valid admit,
+          # empty/ragged/nonfinite refusals ×2) in the renderer lib —
+          # MEASURED 375/0/9 on the merged tree with this step's own
+          # awk (exit 0, zero failures; platform-uniform: pure CPU
+          # tests); the shard sum control moves 1947 -> 1951 in step.
+          expected=375
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
@@ -2257,16 +2267,15 @@ jobs:
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       # (CI-C1) Rust dependency/build cache, the identical pinned
-      # v2.9.3 configuration as the matrix job (engine -> target,
-      # dependency crates only, save on success), after the pinned
+      # v2.9.3 configuration as the matrix job (the repository-root
+      # workspace and its default target directory, dependency
+      # crates only, save on success), after the pinned
       # toolchain install so the key derives from the active
       # rustc/cargo pair. The per-test-process SDL strategy and every
       # gate below are untouched — the cache only removes dependency
       # recompilation, never test execution.
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "engine -> target"
       - name: Confirm ARM64 runner and Rust host
         shell: bash
         run: |
@@ -2619,8 +2628,6 @@ jobs:
         run: rustup toolchain install
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "engine -> target"
       # (CI-C2 §6) The workspace-membership guard: the sharding
       # partition is package-exact, so the package set itself is the
       # coverage contract. Exactly the six authorized members — a
@@ -3801,7 +3808,26 @@ jobs:
           # tree: 517 + 10 = 527 MEASURED-shape expectation (the
           # lane measured 526 at its a92b28a base + the workflow awk;
           # the PR CI run confirms), aggregate 867 -> 877.
-          expected=527
+          # (§3.1, 2026-11-30, the s31 lane) the NEW resident-statics
+          # A/B pixel-identity phase MERGED into the existing
+          # encounter framebuffer test (SDL's one-initializing-test-
+          # per-binary rule — the render_orientation precedent; the
+          # separate-test form race-failed on CI run 46376751265,
+          # corrected in the same PR) — the binary's ignored count is
+          # UNCHANGED (one device test, two phases); passed/result
+          # lines unchanged (the viewport battery re-shaped at the
+          # same 10-test count) — MEASURED 527/47/57 on the merged
+          # tree.
+          # (M2 stage C, 2026-11-30, the m2c lane) +12
+          # platform-independent passed: the engine-slice lib only
+          # (206 -> 218 — 8 edit-machine + 2 viewport ray/ground + 2
+          # hub interactive-save/dirty witnesses; no new binaries, no
+          # doc-test code blocks) — MEASURED 539/47/57 at the lane
+          # tree AND re-measured exact on the freshness-merged
+          # post-s31 tree (the workflow's own awk, exit 0, zero
+          # failures, platform-uniform); the heavy sum control moves
+          # 880 -> 892 in step.
+          expected=539
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -3865,7 +3891,14 @@ jobs:
           # cli_corpus CLI project lifecycle test (189c755,
           # platform-independent) rides this group - 245 -> 246; the
           # heavy sum control moves 858 -> 860 in step.
-          expected=246
+          # (§3.1, 2026-11-30, the s31 lane) +3 platform-independent
+          # passed: the three §3.1 witnesses in encounter_static_range
+          # (the contract admission, the upload-count, the
+          # triangle-set differential) — MEASURED 249/7/20 on the
+          # merged tree with this step's own awk (exit 0, zero
+          # failures; platform-uniform); the heavy sum control moves
+          # 877 -> 880 in step.
+          expected=249
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)

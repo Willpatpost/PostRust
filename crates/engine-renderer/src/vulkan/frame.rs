@@ -2481,6 +2481,26 @@ fn record_command_buffer(
                         0,
                         bytemuck::bytes_of(view_proj),
                     );
+                    // §3.1 (IDEA-BOARD): the RESIDENT unlit static
+                    // range — the context-held device-local buffer an
+                    // `attach_region_statics` call uploaded ONCE,
+                    // drawn through the SAME scene pipeline, depth
+                    // attachment, and camera push-constant as the
+                    // dynamic layers below (the comparison path; the
+                    // statics LEAD the world layer). The buffer is
+                    // bound by handle — swapchain recreations and
+                    // pipeline replacements rebind it without ever
+                    // re-uploading the bytes (the retention), and no
+                    // per-frame write touches it (the statics left
+                    // the mapped world-layer copy entirely).
+                    // SAFETY: the buffer is owned by the context and
+                    // outlives every pipeline state; the count is the
+                    // admitted range's triangle-aligned vertex count.
+                    if let Some(statics) = &ctx.region_statics {
+                        ctx.device
+                            .cmd_bind_vertex_buffers(command, 0, &[statics.buffer], &[0]);
+                        ctx.device.cmd_draw(command, statics.vertex_count, 1, 0, 0);
+                    }
                     // The static demonstration scene draws only when the explicit
                     // opt-in uploaded it (`scene_index_count > 0`, P3) — an
                     // omitted renderer binds nothing and draws nothing here; the

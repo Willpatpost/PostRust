@@ -181,7 +181,7 @@ demonstrations. The capture-surface comparison remains a separate rig lane.
 [run 46354496462]: https://github.com/Willpatpost/PostRust/actions/runs/46354496462
 [engine review]: ../ENGINE-REVIEW-2026-11-29.md#fixes-and-verification
 
-## 2026-11-30 overnight (UTC) — orchestrator-review-15, the overnight seat (glm-5.3-w4a8, base `a76b5ba`)
+## 2026-11-30 overnight (UTC) — the overnight seat relay: orchestrator-review-15 (glm-5.3-w4a8, base `a76b5ba`) → orchestrator-review-16 (glm-5.3-w4a8, lease epoch 16, from main `0fdf9a7`/`d578750`)
 
 Working the owner's evening sign-off directive (`OVERNIGHT-DIRECTIVE-2026-11-30.md`, the
 campaign logs). Morning summary first; dated entries below; the owner decision list is
@@ -193,12 +193,16 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   protection-fresh at `129221c`; merged — main `a76b5ba`). PR #85 — the M2 reference
   room assets (`a92b28a`). PR #87 — the scratch-nonce flake fix (merged on its green
   freshness run). PR #88 — the PR-2 source-validation fix (queue item 1, `d02e3f1`,
-  with its measured pin companion g1 516→517). This PR — M2 stage A, the editor-room
-  viewport (queue item 3). [maintained as the night proceeds]
-- **In flight at this entry:** lane `ee/s6-store-open-race` (queue item 2, the
-  `s6_soak` journal_mode store-open race — deterministic red witnesses committed);
-  lane `ee/m2-shell-input` (M2 stage B — absolute pointer, text entry, focus
-  ownership, cancellation).
+  with its measured pin companion g1 516→517). PR #89 — M2 stage A, the editor-room
+  viewport (queue item 3). PR #90 — the `s6_soak` store-open journal_mode race closed
+  at the source (queue item 2, `0fdf9a7`, persist shard 889 measured). PR #91 — M2
+  stage B, the shell input extensions (`d578750`, 20/20 green, core shard 687
+  measured). This PR — the nov29audit DOCS-01 rust-cache fix. [maintained as the
+  night proceeds]
+- **In flight at this entry:** lane `ee/m2c-interactive-edit` (M2 stage C: selection,
+  gizmo drag with cancellation, dirty indicator, hub save); lane
+  `ee/na1-durable-input-bounds` (nov29audit order 1: PERSIST-01 + SLICE-01). Lane
+  `ee/s31-unlit-resident` (IDEA-BOARD §3.1) VERIFIED + landing via this PR.
 - **Deliberately not done:** rig-device legs (no GPU here — the M2 physical
   resize/minimize/restore demonstration and every GPU-gated battery stay owner-rig);
   the P5 §4 parked boundaries; scripting/physics (the FUTURE-SCRIPTING-AND-DEPS gates).
@@ -309,3 +313,120 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   `set_focus_owner`/`begin_interaction`/`end_interaction` (the READ side is fully
   pump-delivered now); the physical focus-loss/beyond-viewport/resize legs are the
   owner-rig remainder (CPU-side simulations landed).
+
+- **07:21–07:35Z (orchestrator-review-16)** — seat rotated in at the wave-clean
+  boundary (lease epoch 16; the epoch-15 seat's timer retired, one heartbeat re-armed).
+  PR #91 merged by the seat's watcher on 20/20 green (`d578750`); the post-#90 main run
+  `46371512093` verified SUCCESS. Lanes dispatched from the settled main: `ee/
+  m2c-interactive-edit` (M2 stage C) and `ee/na1-durable-input-bounds` (nov29audit
+  order 1, PERSIST-01 + SLICE-01 per the pre-ratifications); the engagement register
+  opened on `docs/nov29audit` (`30aa7c3` — all twelve P2s reconciled against the
+  current tree, none settled by the evening landings). The unexplained failed main run
+  `46366469854` @ `d02e3f1` root-caused: the documented load-flaky spine class (t09
+  slope measurement wobble, macOS core only, rerun-green on the next main run) — no
+  action, recorded.
+- **07:35Z (orchestrator-review-16) — this PR: nov29audit DOCS-01, the rust-cache
+  phantom workspace (P2, order 4, pre-ratified).** CONFIRMED FIRST from the live run
+  log (`46371512093` @ `0fdf9a7`): the macos-15 ARM64 job's Rust build cache step
+  prints `workspaces: engine -> target`, throws the action's cleanup error trace, and
+  "restores" a **778-byte** cache (vs 203–447 MB on the correctly-configured jobs) —
+  `engine/` does not exist at the repo root, so cargo artifacts were never cached or
+  restored on 7 of 20 runners (full dependency rebuild incl. vendored SDL3 cmake each
+  run, and Cargo.lock/Cargo.toml dropped out of those jobs' cache keys). The fix: the
+  `with: workspaces:` input deleted in both affected jobs (macos-15 ARM64 + the
+  heavy-shard matrix) — the default repo-root workspace applies, matching the three
+  healthy jobs; the macos stanza's design comment corrected to the current truth (it
+  claimed "identical configuration as the matrix job" while carrying the divergent
+  input). Count-gate selftest green at the changed tree (all cases). **Before-band
+  recorded for the morning comparison** (run `46371595829`, all-cold as always on
+  these jobs): heavy g1/g2/g3 ubuntu 3m48s/2m35s/2m55s, windows 5m18s/4m45s/3m59s,
+  macos-15 ARM64 (the whole 79-target battery) 9m10s. The fix's own PR run stays cold
+  (as before); the **second** run onward restores warm — the wall-clock drop lands in
+  the runs after the merge and goes to the morning report. No Rust changes, no pin
+  movement (the cache never affects test execution).
+
+- **07:25–07:49Z (orchestrator-review-16) — queue item 5 LANDED (this PR): IDEA-BOARD
+  §3.1, the unlit-material scene-contract kind + the E8 resident upload-once route.**
+  Lane `ee/s31-unlit-resident` @ `870738e` (witness `80c1bb5` compile-RED → impl),
+  base `ba08daf`, freshness-merged with main through `bb89a5a` (#90/#91/#92 — clean
+  auto-merge, no overlap). Seat verification against the tree: **diff read complete**
+  (12 files +1340/−451: the `RegionStatics` kind with the full typed admission beside
+  every other kind; the context-held device-local route — the corner/skinned retention
+  precedent, atomic install, fence-drained replacement, teardown release; the resident
+  draw in the region branch; both consumers switched; the deleted stage-A lit route's
+  four tests each carried into stronger region forms — the battery holds 10/10, the
+  layout-oracle drift gate now EXPLICIT; `hub.rs`/`render_encounter.rs` beyond the
+  brief's named files = the named consumers' own wiring, scrutinized). **Teeth x2
+  seat-run**: the route neutralized (legacy interleaved assembly restored) → the
+  upload-count witness RED at exactly `left: 3660, right: 3336`; the admission's
+  alignment check neutralized → BOTH ragged-refusal tests RED; restored green.
+  **Gates seat-run**: fmt 0, clippy 0, the fingerprint selftest double-run
+  byte-identical (pinned values), save pins green in g1. **Measurements seat-run with
+  the workflow's own awk (every one exact)**: renderer debug 375/0/9 + release
+  375/0/9 (371+4, platform-uniform, BOTH shards per AUDIT-5), heavy g1 527/47/57
+  (the A/B device phase MERGED into the existing framebuffer test — see the
+  corrective below; passed/results unchanged), heavy g3 249/7/20 (encounter_static_range
+  4→7). **The measured prize**: the encounter's statics 13,104 bytes/frame → 0 (uploaded
+  once at attach; full frame 104,112 → 91,008; base-only 12,096 → 4,320), the M2 room
+  3,456 once (the stage-A latent defect — the crate never drew on the corner path —
+  fixed by the unification). **Pin companion (this commit)**: tests-shard renderer
+  371→375 + renderer-release 371→375 + heavy g3 246→249; the selftest aggregate
+  1947→1951, the heavy sum 877→880 / ignored 68 unchanged — all selftest cases green.
+  **Remainders (owner)**: the E8 fixed-camera pixel
+  compare + GPU frame-time percentiles (§1 row 16 — the rig half; the CI half = the
+  A/B lavapipe phase on this PR's run); the lit-material integration's route choice
+  (facet-shaded concrete stand-in today); base-only reference frames now draw the
+  markings (recorded, the resident range attaches whole).
+
+- **08:05–08:20Z (orchestrator-review-16) — the PR #93 CI corrective (this commit):
+  the A/B device gate's SDL thread race.** The first PR run `46376751265` failed
+  19/20 (the `ubuntu-latest` job's enforced Linux Vulkan step):
+  `the_resident_statics_render_pixel_identical_to_the_batch_path` panicked at SDL
+  initialization — `Cannot initialize Sdl from a thread other than the main thread`.
+  Root cause (from the vendored sdl3 0.20.0 wrapper's source, `sdl.rs:71-84`): the
+  FIRST `Sdl::init()` in a process declares ITS thread "main" via a thread-local +
+  a global flag; every OTHER thread's init errors. The lane had added a SECOND
+  SDL-initializing test to the `render_encounter` binary — on CI's default
+  multi-threaded harness the two tests race and the loser fails — violating the
+  repo's own documented rule ("ONE `#[ignore]d Vulkan framebuffer regression" per
+  binary; the render_orientation precedent merged the H4/H5 proof into the existing
+  test for exactly this reason). The lane could not have caught it locally (no
+  Vulkan ICD on the pod — the A/B never ran there; the seat's local verification
+  shared that blind spot). **The corrective**: the A/B merged into
+  `encounter_camera_weapons_cover_and_resize_reach_pixels` as its final phase
+  (`resident_statics_ab_compare(&mut app)` — the caller's window, one SDL init per
+  process thread, every A/B assertion kept verbatim); the g1 ignored pin reverts to
+  47 (one device test, two phases) with the g1 RE-MEASURED 527/47/57 exact at the
+  corrected tree; selftest + fmt + clippy green.
+- **08:05–08:20Z (orchestrator-review-16) — queue item 3 COMPLETE (this PR): M2 stage C,
+  the interactive durable edit.** Lane `ee/m2c-interactive-edit` @ `60c6ff7` (witness
+  `1bb06a2` compile-RED, 60 errors → impl), base `d578750`. Seat verification against
+  the tree: **diff read complete** (7 files +1324/−41: `app/edit.rs` NEW 693 — the
+  selection/drag/cancel/dirty machine, pure CPU, fixed-order, the anchor-derived
+  ground-plane drag with the finiteness guard; `viewport.rs` the pointer→ray
+  unprojection through the projection's own basis + the `expect(dead_code)` hand-offs
+  REMOVED (consumed); `hub.rs` the ProjectScreen{project,edit}, `Action::Save` through
+  `Project::move_object`, the m2b ownership drive + the machine stepping before the
+  minimized guard; `view.rs` the Save button + dirty indicator; engine-shell's three
+  named passthroughs + the `FocusOwner` re-export). **Teeth x2 seat-run**: the cancel
+  restore neutralized → 4/8 edit witnesses RED; the anchor derivation swapped for
+  accumulation → the no-drift witness RED (A→B→C ≠ A→C); restored green. **Gates
+  seat-run**: fmt/clippy 0, lib 218/0, the fingerprint + save selftests byte-identical
+  (pinned values), m2b unregressed (36 + 17). **The byte-identity bar's witness
+  correction verified seat-side**: two identical `--app new` campaigns differ at
+  ~651 bytes from byte ~8101 (per-process iteration order in the create snapshot —
+  PRE-EXISTING, invisible to every pin; a candidate nov29-audit item for the morning
+  list) — the honest deterministic surface is the scene revision's content object,
+  which the witness compares byte-identically across the interactive path vs the
+  scaffold twin. **Measurement seat-run with the workflow's own awk — exact**:
+  heavy g1 **539/47/57** (527 + 12 = the lib line 206→218 only; platform-uniform;
+  tests-shard core UNMOVED — no engine-shell tests). **Pin companion (this commit)**:
+  heavy g1 527→539, the heavy sum 880→892 in step (the tests-shard aggregate
+  UNMOVED — engine-slice lib tests ride the heavy shard); all selftest cases green,
+  MEASURED 539/47/57 again on the freshness-merged tree (the s31 landing moved no
+  g1 passed count; the merge's two conflicts — the viewport module doc and the
+  hub room declaration — resolved to the region-route truth + the edit-machine
+  semantics, verified by the full re-run). **M2's remaining legs (owner)**: the rig session's physical
+  focus-loss/beyond-viewport demonstrations + the Windows resize/minimize/restore
+  exit-demo leg; the gizmo form (ground-plane XZ) + close-discards-unsaved + the
+  M3 selection visual are the morning list's recorded choices.
