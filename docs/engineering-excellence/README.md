@@ -99,6 +99,14 @@ production ≈ 126k / test ≈ 205k lines; the bonus cleanup wave re-measures.
 
 ## Standing constraints (every lane brief inherits)
 
+**0. The ENGINEERING PRIORITIES ([AGENTS.md at the repo root](../../AGENTS.md),
+owner-ratified 2026-11-30) govern everything below and everything a lane touches:
+cleanliness · modularity · scalability · maintainability · speed/performance ·
+efficiency/optimality · documentation · lightweight source · deterministic ·
+dependency-free — with the tie-break law (determinism and correctness outrank speed;
+no test weakened for any priority; measurement before claim). Every agent reads it
+before developing.**
+
 1. Determinism: fingerprints/digests byte-identical unless a package brief
    explicitly defines a migration; libm-free fixed-order arithmetic on
    byte-packed paths stays libm-free.
