@@ -2230,13 +2230,24 @@ jobs:
           # merge (this step's awk, exit 0, zero failures,
           # seat-verified w/ teeth x2 + the differential's own
           # comparator teeth); all three platform pins move in step.
-          expected=895
+          # (nov29audit P3 wave 2, 2026-11-30, the na9 lane) +10
+          # platform-uniform passed: the PERSIST-06 descent witness
+          # + the PERSIST-07 barrier witness + differential +
+          # child_entry + the three kill/resume crash-matrix twins +
+          # the three seam tests — MEASURED 905/0/14 at the lane tip
+          # cac4385 and composed on the post-#103 + post-#105
+          # freshness merges (this step's awk, exit 0, zero
+          # failures, seat-verified w/ the batched-skip-revert
+          # teeth; the flagged v2w_f4 first-run flake NOT
+          # reproduced — 18/18 clean seat-run, the load-flake
+          # class); all three platform pins move in step.
+          expected=905
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=892 ;;
-            *) expected=842 ;;
+            Darwin) expected=902 ;;
+            *) expected=852 ;;
           esac
           expected_ignored=0
           expected_results=14
