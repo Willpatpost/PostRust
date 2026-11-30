@@ -233,7 +233,7 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
 |---|---|---|
 | na12 | PERSIST-08 + PERSIST-09 (the persist API residuals) | LANDED (PR #107, `298cdd6`) |
 | na13 | RENDER-03 + RENDER-04 + RENDER-05 + RENDER-08 (the renderer truth pass) | LANDED (PR #108, `3d87840`, 20/20) |
-| na14 | SHELL-02 + SHELL-04 (the shell edge pair) | SEAT-VERIFIED (teeth x2, core 705/2/25 MEASURED) — queued behind na13 (pin-disjoint, freshness pending) |
+| na14 | SHELL-02 + SHELL-04 (the shell edge pair) | LANDED (PR #109, `c51bc04`, 20/20) |
 
 - **14:40–15:10Z (orchestrator-review-19, the watchdog relief after the epoch-18 seat
   went silent post-dispatch)** — **na12 LANDED (the P3 wave's seventh landing — wave 3
@@ -266,3 +266,19 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   manifest tells the 48-byte/three-kinds truth; RENDER-08 the scoped owners' SAFETY
   comments name the invariant + the destruction-order guarantor (nonce skipped w/
   rationale). **P3 scoreboard: 18 of 33.**
+- **15:23–15:40Z** — **na14 LANDED — P3 WAVE 3 COMPLETE**: PR #109 merged on 20/20
+  green (`c51bc04`). Lane `ee/na14-shell-edge` @ `0c62467` (witnesses
+  `d5416ab`/`0f23c76` RED → fixes `0a8bbc4`/`0c62467` → the post-#107 + post-#108
+  freshness merge `5584ad2`), seat-verified (teeth x2: the init reverted to
+  `Callback` → the witness RED; the seam consult inverted to swallow the rejection →
+  the witness RED "returned Ok"; core **705/2/25** composed-MEASURED — Darwin 642
+  UNMOVED per bc10, the +2 riding the macos-arm64 shell-lib step whose stale
+  SDL-free comment the companion corrects). **The landed fixes**: SHELL-02 a
+  rejected dummy-driver hint fails `Platform::init` typed naming key+value (the
+  CI-evidence foundation's dummy path can no longer silently collect real-driver
+  evidence; fail-closed, NOT debug_assert — no SDL-rejects-but-honors behavior
+  exists); SHELL-04 a quit requested before the loop answers `Requested`/frames 0.
+  **P3 WAVE 3 COMPLETE: 19 of 33** (waves 1-3: PRs #101-#109, every one 20/20 green,
+  seat-verified w/ teeth, composed-MEASURED pins). Wave 4 dispatched 15:24Z and
+  running: na15 (RENDER-07 + the DOCS-05/06/07/08/10 batch) + na16 (RENDER-09);
+  na17 (SHELL-03) staged for the quiet-lane window.
