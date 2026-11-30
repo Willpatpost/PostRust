@@ -543,3 +543,29 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   Two deliberate text unifications recorded (the missing-value refusals onto the
   plain house shape — no test pinned the rich parentheticals; D-1 "strictness
   unified everywhere").
+- **10:25–10:45Z (orchestrator-review-16) — the nov29audit engagement's PERSIST-02
+  landing (this PR): order 6 NARROW, the revision-grouped restage; plus the
+  engagement's LAST two P2s, DOCS-03 + DOCS-02 (batched here — the last code PR).
+  Lane `ee/na5-restage-grouping` @ `0f85e3c` (witness `d4b3508` RED → fix `8221aa6`
+  → two mid-lane freshness merges through #97 and #98, both clean), per the
+  pre-ratified NARROW direction (the broader redesign stays PARKED per P5 §4).
+  Seat verification against the tree: **diff read complete** (residency.rs only —
+  `restage_verified_grouped`, the recovery restore's exact shape: BTreeMap grouping
+  by confirming revision, one record read + one decode pass per distinct revision,
+  the recovery's epoch/claim/refusal semantics, emission in WALK ORDER — the
+  grouping moves reads, never the bytes; the three equivalence subtleties each the
+  recovery's own semantics on unreachable-by-honest-writers shapes, recorded);
+  **teeth seat-run** (the per-row form restored at the call site → the cost witness
+  RED at exactly `left: 160, right: 4`); gates fmt/clippy 0 + the selftest green
+  (DOCS-04's enumeration included). **Measurements seat-run with the workflow's own
+  awk — exact at the final tip**: persist shard **891/0/14** (890 + 1: the lib
+  771→772); `residency_cold_differential` **21/21 green** (the equivalence oracle,
+  172s); the measured prize: **K=160 identities over R=4 revisions — 4 record
+  reads + 5 object reads, was 160 + 161** (the K× → R× collapse the audit priced).
+  **Pin companion (this commit)**: persist 890→891 / Darwin 887→888 / Windows
+  837→838 + the aggregate in step. **DOCS-03 + DOCS-02 (this commit, the seat's)**:
+  the control-plane README's pin snapshot refreshed to the current three-per-crate
+  + three-heavy-group + renderer-release topology (1963 / 895 / 378 at this tree,
+  naming the five pin-carrying jobs and the macOS legs' own pins) and the
+  contributor README's local-run recipe updated to the three per-crate shard
+  commands + the heavy-groups note — closing the engagement's last two P2s.

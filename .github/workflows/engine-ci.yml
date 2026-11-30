@@ -2189,13 +2189,18 @@ jobs:
           # AND the freshness-merged post-m2c tree (the workflow's
           # own awk, exit 0, zero failures); all three platform pins
           # move in step.
-          expected=890
+          # (nov29audit order 6, 2026-11-30, the na5 lane) +1
+          # platform-uniform passed: the PERSIST-02 K-vs-R cost
+          # witness (the lib 771 -> 772) — MEASURED 891/0/14 at the
+          # final freshness-merged tip (the workflow's own awk, exit
+          # 0, zero failures); all three platform pins move in step.
+          expected=891
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=887 ;;
-            *) expected=837 ;;
+            Darwin) expected=888 ;;
+            *) expected=838 ;;
           esac
           expected_ignored=0
           expected_results=14
