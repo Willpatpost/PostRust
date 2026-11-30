@@ -886,6 +886,35 @@ mod policy_tests {
         assert!(text.contains("D16_UNORM"), "names D16: {text}");
     }
 
+    /// RENDER-04 (nov29audit): a physical-device enumeration/query
+    /// failure is typed SEPARATELY from `NoDevice` (which stays the
+    /// true no-qualifying-device case) — a driver-level failure must
+    /// never masquerade as a headless machine. The Display names the
+    /// failed step (the verbatim Vulkan call) and the Vulkan result,
+    /// and must NOT read as the no-suitable-device case: flattening
+    /// this arm into `NoDevice`'s string would reintroduce exactly
+    /// the masquerade this finding is about.
+    #[test]
+    fn device_selection_failure_names_step_and_vk_error() {
+        let text = RendererError::DeviceSelection {
+            step: "enumerate_physical_devices",
+            error: vk::Result::ERROR_INITIALIZATION_FAILED,
+        }
+        .to_string();
+        assert!(
+            text.contains("enumerate_physical_devices"),
+            "names the failed step: {text}"
+        );
+        assert!(
+            text.contains("ERROR_INITIALIZATION_FAILED"),
+            "names the vk error: {text}"
+        );
+        assert!(
+            !text.contains("no suitable Vulkan device"),
+            "a query failure must not read as the no-device case: {text}"
+        );
+    }
+
     /// CA-13 (F13/A14): the latch's discipline, pure — the first
     /// device loss latches its operation, later observations never
     /// overwrite the first context, non-loss errors never latch, and
