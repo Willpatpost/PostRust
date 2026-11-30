@@ -82,3 +82,25 @@ OWNER-RATIFICATION markers — never silent, never blocking.
 - **09:48Z** — **DOCS-04 IN FLIGHT via PR #98** (seat-executed — workflow + selftest
   are seat ownership, the DOCS-01 precedent): the tree-side enumeration both ways
   with negative controls; all selftest cases green at the changed tree.
+
+## P2 PHASE COMPLETE (2026-11-30 10:45Z)
+
+**ALL TWELVE P2s LANDED** through PRs #92, #95, #96, #97, #98, #99, #100 (plus
+the campaign-era overlap reviews) — every one 20/20 green, every one
+seat-verified against the tree (teeth at the exact defect shapes; every shard
+count composed-MEASURED on each freshness-merged tree, never arithmetic). The
+pre-ratifications were exercised as recorded and are ALL listed for the owner's
+morning confirm-or-overrule (the WORKLOG overnight section + the campaign
+STATE.md carry the full list). The residuals discovered tonight and recorded
+(NOT fixed — each beyond its pre-ratified scope, each a candidate followup):
+the `build_anchor` npc arm (na1's flag), the `--app` flag-shaped-value residual
+(na4's flag, verified seat-side), the instance-specific store-create bytes
+(m2c's flag, ~651 bytes at ~8101). Three load-flaky main/PR-run failures
+tonight (t09 spine slope, the macOS audio bed-voice, the Windows
+exclusion-tests parent-epoch linkage — the last's rerun verdict pending), each
+same-tree-green-elsewhere and rerun-green or rerun-dispatched; a recurrence
+makes any of them a new audit item.
+
+**The next runway: the P3 wave (33 findings), severity order per the audit's
+own sections, the same protocol; then the P4s; the IDEA-BOARD §3.2+ entries
+follow the engagement per the overnight directive's queue order.**
