@@ -161,3 +161,19 @@ Wave-3 runway: PERSIST-08/09 (AFTER na9 — the journal.rs seam), RENDER-03/04
 comments), SHELL-02/04; then RENDER-07 (M) + RENDER-09 (the SAFETY pass) +
 SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
 (DOCS-05/06/07/08/10); DOCS-09 stays owner-confirm-first.
+- **12:12–12:14Z** — **na7 LANDED (the P3 wave's third landing)**: PR #103 merged on
+  20/20 green (`4f25dd7`). Lane `ee/na7-reclaim-composite-cost` @ `1229258` (RED
+  `eb55bb7` → fix) + the seat's PERSIST-03 amendment `78c10c1`, freshness-merged
+  through post-#102 main; seat-verified (teeth x2 + the comparator teeth; persist
+  895/0/14 composed-MEASURED; the read-count witness 38→18, the alloc census
+  12,194,137→0/2,640, PERSIST-03 77×). **OWNER-RATIFICATION ITEM (the witness-form
+  waiver, PERSIST-03)**: the lane's brief required a RED cost witness; a pure
+  function has no honest countable observable (the lane's STOP was correct — no
+  seam exists without restructuring production for the test). The seat landed the
+  fix under AGENTS.md priority 5's own bar instead: the identity differential
+  (test-side verbatim linear reference — which caught its own corpus bug: the
+  index must be hash-sorted, the decode invariant) + the recorded wall-clock
+  (135.076 ms → 1.753 ms at 4096×4096). Confirm-or-overrule at the morning
+  review. Also in this PR: the #102 stray-log cleanup (the seat's `git add -A`
+  had caught the workflow's tee outputs — removed + .gitignore coverage).
+  **P3 scoreboard: 10 of 33.**
