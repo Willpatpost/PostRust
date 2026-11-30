@@ -488,3 +488,72 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   tests/common/mod.rs — landable as a one-comment sweep after na24; the
   five-site inventory is in the workspace Cargo.toml note). Report
   reports/na23-e4e3389.md; raw logs logs/na23-seat-*-e4e3389.log.
+
+- **23:56Z** — **na24 LANDED (PR #119, 20/20 after two root-caused incident
+  correctives, main `3509d95`) — THE P4 ROSTER COMPLETE: 64 of 64**:
+  PERSIST-16, the temp-path harness migration — lane `ee/na24-persist16`
+  from `843a0a9`, one commit `491e22a` (33 files: tests/common/mod.rs + 32
+  test binaries, +126/−317; `temp_path` non-creating form with `temp_root`
+  delegating — one stamp, two forms; prefixes composed at call sites; the
+  counter statics deleted; npc_memory_lane's provably-dead pre-clean
+  dropped; FORCED_SCRATCH_NAME untouched) → freshness `c7d05eb` (post-#118,
+  clean, both lanes' content verified in the overlap files) → landing
+  records `fd3eca1` → **two incident correctives**: `b27cb48` (run
+  46524009949, persist shard: the PERSIST-11 racing-seam seam was
+  PROCESS-GLOBAL — the witness's arm sabotaged any PARALLEL cutover test's
+  write_tombstone; the seam is now THREAD-LOCAL + the isolation witness
+  `the_racing_seal_seam_stays_on_the_arming_thread`; teeth: the
+  transitional global-form witness RED at the exact incident shape, the
+  fix GREEN ×3; companion: persist 913→914 / Darwin 910→911 / Windows
+  860→861, local-only excluded 153→154 / 152→153, aggregate 2018→2019 —
+  MEASURED 914/0/14 + 821/667/154 at `b27cb48`) and `62882b6` (run
+  46533783158, heavy g1: 56≠57 result lines with passed/ignored green —
+  two CHILD-PROCESS result summaries merged onto one physical line, byte
+  evidence in the run log; ALL 8 result-line gates hardened to OCCURRENCE
+  counting `grep -o | wc -l`, merge-robust like the awk; the selftest's
+  parse_counts mirrors + Case 5 pins the merged-line shape, old parse RED
+  at 1 / new GREEN at 2; NO pin moves). Seat verification: diff read at
+  both trees; count-neutral MEASURED at `491e22a` (552/104/253 vs the
+  #117 base) AND at `c7d05eb` (556/104/254 — exactly the #118 pins); gates
+  fmt/clippy/check 0 at both; no honest red (PERSIST-12 — the batteries
+  are the differential). **THE ENGAGEMENT'S FINDING WORK IS COMPLETE:
+  P2 12/12, P3 32/33 (DOCS-09 owner-approved this evening — dispatched),
+  P4 64/64.** Report reports/na24-491e22a.md; raw logs
+  logs/na24-seat-*.log.
+
+- **23:58Z** — **THE OWNER'S EVENING RATIFICATION PASS** (provenance:
+  `OWNER-DIRECTIVE-2026-11-30-evening.md` in the campaign logs — the owner
+  reviewed the evening owner-items report + the Category-A decision brief
+  on the rig machine and ruled "I agree with all 8"; this row is the
+  durable record of the rulings; RECORD ONLY, no code):
+  **(a)** the twelve P2 pre-ratifications **CONFIRMED as executed**
+  (PERSIST-01/02, SLICE-01, CORE-01/02, RENDER-01/02, DOCS-01/02/03/04,
+  SHELL-01) — the landing records match the ledger; the delegated
+  directions stand owner-ratified, including CORE-01's saturation arm
+  (saturation preserves the geometric contract where Miss::Clear would
+  discard legitimate excludable geometry) and PERSIST-02's narrow scope
+  (the P5 §4 parked boundaries stay parked in full). **(b)** SHELL-10's
+  documented-pair choice **CONFIRMED** (CLI lowercase / renderer
+  PascalCase, pinned with teeth, the as_str print); the fifo→Fifo
+  unification **REJECTED for now** — if ever wanted it folds into an
+  M3-era presentation-options cleanup, never a standalone lane. **(c)**
+  PERSIST-03's witness-form waiver **CONFIRMED** (rationale: a test seam
+  that restructures production for the test is the tail wagging the dog;
+  the substitute evidence — the verbatim linear-reference identity
+  differential + the recorded 77× wall-clock — exceeds the requested
+  form; precedent: briefs specify evidence GOALS, not evidence FORMS).
+  **(d)** SLICE-05's fold **CONFIRMED** (the counter folds into the
+  fingerprinted length; capacity 128 stands; the D5 pins are the
+  tripwire). **(e)** the M2 design rulings: the gizmo KEEPS the
+  anchor-derived ground-plane drag through M3 (a 3-axis gizmo earns
+  itself only when vertical placement editing demands it, and it must
+  remain presentation-layer over the same edit machine); close behavior
+  DISCARDS unsaved edits (the confirm dialog is deferred to the
+  valuable-data release gate, not MVP); the room's lit material composes
+  on the ADMITTED LIT-TEXTURED LitVertex pipeline (RegionStatics stays
+  the unlit/static specialist — no second lighting contract; the lit
+  pipeline is the teeth-proven route with shadow/skinning composition
+  and is where M5's imported glTF meshes ride, so the room integrated
+  through it survives asset import unchanged). The m2c/s31 landing
+  records + IDEA-BOARD §3.1's lit-material sentence carry the decided
+  notes (the docs records commit).
