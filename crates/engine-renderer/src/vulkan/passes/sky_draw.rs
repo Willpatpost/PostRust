@@ -325,3 +325,47 @@ impl SkyResources {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RENDER-06 WITNESS (nov29audit, committed red at base):
+    /// [`SkyFrameParams::new`] normalized `disc_dir` guarding only
+    /// `length == 0` — an inf or NaN component (or finite components
+    /// whose squares overflow the finite range) produced a garbage
+    /// unit (NaN lanes, or a collapsed zero unit) that propagated
+    /// straight into the GPU uniform: a garbage sky with no
+    /// diagnostic. Non-finite length now takes the SAME documented
+    /// fallback as the zero vector — `[0.0, 1.0, 0.0]`, straight up —
+    /// so the pass always uploads a finite unit (the overlay's
+    /// nonfinite-refusal discipline, in this pass's always-draws
+    /// form), and the finite path normalizes exactly as before.
+    #[test]
+    fn sky_disc_dir_nonfinite_falls_back_like_the_zero_vector() {
+        let palette = crate::sky::day_sky();
+        let view_proj_inv = [[0.0f32; 4]; 4];
+        // Zero (the pre-existing arm) and every non-finite class (the
+        // extended arm) take the same documented unit.
+        for disc_dir in [
+            [0.0, 0.0, 0.0],
+            [f32::INFINITY, 0.0, 0.0],
+            [f32::NEG_INFINITY, 3.0, 4.0],
+            [f32::NAN, 1.0, 0.0],
+            [0.0, f32::NAN, f32::NAN],
+            [1e30, 0.0, 0.0], // finite components, squares overflow to inf
+        ] {
+            let params = SkyFrameParams::new(view_proj_inv, palette, disc_dir);
+            assert_eq!(
+                params.disc_dir,
+                [0.0, 1.0, 0.0, 0.0],
+                "disc_dir {disc_dir:?} must fall back to the documented unit"
+            );
+        }
+        // The valid path is unchanged: finite directions normalize.
+        let params = SkyFrameParams::new(view_proj_inv, palette, [0.0, 2.0, 0.0]);
+        assert_eq!(params.disc_dir, [0.0, 1.0, 0.0, 0.0]);
+        let params = SkyFrameParams::new(view_proj_inv, palette, [3.0, 4.0, 0.0]);
+        assert_eq!(params.disc_dir, [0.6, 0.8, 0.0, 0.0]);
+    }
+}

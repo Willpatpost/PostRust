@@ -2967,6 +2967,65 @@ mod tests {
         assert!(state.on_ground);
     }
 
+    /// CORE-07 WITNESS (nov29audit, the NaN half — committed red at
+    /// base): `with_bounds` was the one player input surface with no
+    /// validation, and NaN bounds failed OPEN — every clamp
+    /// comparison against a NaN face is false, clamping was silently
+    /// disabled, and the player walked out of the world. The
+    /// admission now refuses non-finite bounds (never installed) and
+    /// every step against the refused-bounds world is itself refused
+    /// BEFORE any state mutation — fail-closed, never an escape.
+    #[test]
+    fn nan_movement_bounds_fail_closed_not_open() {
+        let config = PlayerConfig::default();
+        let world =
+            CollisionWorld::new(0.0).with_bounds([f32::NAN, 0.0, -10.0], [f32::NAN, 50.0, 10.0]);
+        let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+        let sprint_west = MoveIntent {
+            strafe: -1,
+            sprint: true,
+            ..idle()
+        };
+        for _ in 0..300 {
+            step_player(&mut state, &config, &world, &sprint_west, DT);
+        }
+        // At base the x clamp was silently disabled and 300 sprint
+        // steps (12 m/s for 5 s) carried the player ~60 m past the
+        // authored −10 m face; at tip every step was refused and the
+        // player never left spawn.
+        assert_eq!(
+            state.position[0],
+            0.0,
+            "NaN bounds must fail closed — the player cannot walk out of the world"
+        );
+    }
+
+    /// CORE-07 WITNESS (nov29audit, the inverted half — committed
+    /// red at base): inverted bounds (min > max on an axis)
+    /// double-clamped into a phantom wall — a position below
+    /// `min + radius` clamps UP to it, then clamps DOWN to
+    /// `max − radius` past it, teleporting the player OUT of the
+    /// authored region and gluing it to the far face every step. The
+    /// admission refuses the degenerate region the same fail-closed
+    /// way (the bounds analog of `RotatedCollider::new`'s
+    /// non-positive half-extent refusal).
+    #[test]
+    fn inverted_movement_bounds_refuse_instead_of_phantom_walling() {
+        let config = PlayerConfig::default();
+        let world =
+            CollisionWorld::new(0.0).with_bounds([10.0, 0.0, -10.0], [-10.0, 50.0, 10.0]);
+        let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+        step_player(&mut state, &config, &world, &idle(), DT);
+        // At base the phantom wall teleported the player to
+        // max.x − radius = −10.35 in one step; at tip the step was
+        // refused and the player never moved.
+        assert_eq!(
+            state.position[0],
+            0.0,
+            "inverted bounds must refuse, not double-clamp into a phantom wall"
+        );
+    }
+
     #[test]
     fn nonfinite_intent_sanitized() {
         let config = PlayerConfig::default();
@@ -3003,6 +3062,49 @@ mod tests {
         );
         assert_eq!(bits(corrupt.position), position_before);
         assert_eq!(bits(corrupt.velocity), velocity_before);
+    }
+
+    /// CORE-04 WITNESS (nov29audit, committed red at base): the
+    /// driver's `pending_look` buffer accumulated RAW look deltas —
+    /// one NaN look poisoned the buffer (NaN + anything = NaN), and
+    /// every finite look buffered after it was zeroed by the tick
+    /// consumer's own sanitation until a tick consumed the buffer.
+    /// The accumulation now sanitizes exactly as the two consumers
+    /// already do (`finite_or_zero`): the buffer itself stays
+    /// finite, and the consumers' own sanitization is unchanged.
+    #[test]
+    fn nan_look_delta_does_not_poison_the_pending_look_buffer() {
+        let mut driver = PlayerDriver::new(
+            PlayerState::spawn([0.0, 0.0, 0.0]),
+            PlayerConfig::default(),
+            CollisionWorld::new(0.0),
+            100,
+        );
+        // A frame with NO tick due buffers the NaN look (at base the
+        // buffer itself goes non-finite here).
+        driver.advance(
+            Duration::from_nanos(0),
+            MoveIntent {
+                look: (f32::NAN, 0.0),
+                ..idle()
+            },
+        );
+        // The next frame buffers a finite look and executes exactly
+        // one tick (10 ms at 100 Hz).
+        driver.advance(
+            Duration::from_millis(10),
+            MoveIntent {
+                look: (0.5, 0.0),
+                ..idle()
+            },
+        );
+        // At base the poisoned buffer sanitized to zero at the tick
+        // and the 0.5 radian delta was lost; at tip it is applied.
+        assert_eq!(
+            (driver.state().yaw.to_bits(), driver.state().pitch.to_bits()),
+            (0.5f32.to_bits(), 0.0f32.to_bits()),
+            "a NaN look buffered earlier must not zero the finite looks behind it"
+        );
     }
 
     #[test]

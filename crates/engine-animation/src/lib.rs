@@ -2103,6 +2103,67 @@ mod tests {
         assert!(pb[2] >= p7[2].min(p8[2]) - 1e-6 && pb[2] <= p7[2].max(p8[2]) + 1e-6);
     }
 
+    /// CORE-06 WITNESS (nov29audit, committed red at base): the
+    /// fixed-11 compat form indexed the palette with raw Pod-cast
+    /// joint ids — a byte-boundary [`SkinnedVertex`] (`#[repr(C)]`,
+    /// `bytemuck::Pod`) carries arbitrary u32s, and `joints[i] =
+    /// u32::MAX` with weight > 0 panicked as a bare slice index.
+    /// The wrapper now refuses weighted out-of-bounds ids
+    /// informatively — the same check the admitted wrapper
+    /// (`crate::asset::skin_vertex_on_palette`) already carries at
+    /// its own palette bound (the bounded-palette contract, R8).
+    #[test]
+    #[should_panic(expected = "outside the fixed palette bound")]
+    fn skin_vertex_refuses_weighted_out_of_bounds_joint_ids() {
+        let skeleton = humanoid_skeleton();
+        let joint_worlds = compose_joint_matrices(&skeleton, &rest_pose());
+        let skin_mats = skin_matrices(&joint_worlds, &skeleton);
+        let vertex = SkinnedVertex {
+            pos: [-0.02, 0.60, 0.03],
+            normal: [0.0, -1.0, 0.0],
+            uv: [0.0; 2],
+            joints: [u32::MAX, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let _ = skin_vertex(&vertex, &skin_mats);
+    }
+
+    /// The contract's other half, pinned so the refusal above can
+    /// never "strengthen" into consulting zero-weight slots: indices
+    /// at weight 0 are not consulted (the core's IEEE-exact skip,
+    /// zero-weight terms vanish), matching the admitted wrapper's
+    /// contract — a garbage id in an unused lane leaves the output
+    /// bit-identical.
+    #[test]
+    fn skin_vertex_zero_weight_joint_ids_are_not_consulted() {
+        let skeleton = humanoid_skeleton();
+        let mut pose = rest_pose();
+        pose[7].delta_turns = [16384, 0, 0]; // one hip pitched — joint 7 is not identity
+        let joint_worlds = compose_joint_matrices(&skeleton, &pose);
+        let skin_mats = skin_matrices(&joint_worlds, &skeleton);
+        let rigid_hip = SkinnedVertex {
+            pos: [-0.02, 0.60, 0.03],
+            normal: [0.0, -1.0, 0.0],
+            uv: [0.0; 2],
+            joints: [7, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let garbage_tail = SkinnedVertex {
+            joints: [7, u32::MAX, u32::MAX, u32::MAX],
+            ..rigid_hip
+        };
+        let (clean, _) = skin_vertex(&rigid_hip, &skin_mats);
+        let (garbage, _) = skin_vertex(&garbage_tail, &skin_mats);
+        assert_eq!(
+            clean.map(f32::to_bits),
+            garbage.map(f32::to_bits),
+            "zero-weight joint ids are never consulted"
+        );
+        // The pin is non-vacuous: the pitched hip moves the vertex
+        // off its rest-pose position (rest skin matrices are identity).
+        assert_ne!(clean.map(f32::to_bits), rigid_hip.pos.map(f32::to_bits));
+    }
+
     /// posed_box_bounds: at rest, every box's bounds equal its
     /// authored HUMANOID_BOXES entry; under a quarter pelvis yaw the
     /// torso box's world bounds SWAP its x and z extents (the yaw
