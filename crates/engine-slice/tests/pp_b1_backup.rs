@@ -323,19 +323,94 @@ fn check_restore_destinations(dir: &TestDir) {
 
 #[test]
 fn backup_refuses_unrelated_and_missing_databases_without_initializing_them() {
+    // PR-2's source-path acceptance: a missing source and an
+    // unrelated database both refuse TYPED, neither is initialized
+    // or captured, and neither even creates the journal's lock
+    // sidecar — the source validates before the boundary
+    // manufactures anything (the stop record's fix).
     let dir = TestDir::new("backup-refuses-non-campaign");
-    assert!(backup_campaign(&dir.db(), &dir.journal(), &dir.output()).is_err());
+    let refusal = backup_campaign(&dir.db(), &dir.journal(), &dir.output()).unwrap_err();
+    assert!(
+        matches!(
+            &refusal,
+            BackupError::Medium(MediumError::Sqlite {
+                op: "open read-only",
+                ..
+            })
+        ),
+        "the missing source refuses at the read-only open, typed: {refusal:?}"
+    );
     assert!(!dir.db().exists());
     assert!(!dir.output().exists());
+    assert!(
+        !journal_lock_sidecar(&dir.journal()).exists(),
+        "the refused backup creates no lock sidecar"
+    );
 
+    // AN UNRELATED DATABASE — a populated WAL database that is no
+    // campaign (the PR-2 checklist's explicit checks): its bytes,
+    // schema, populated table, and journal mode all stand untouched,
+    // and no backup output appears.
     let db = rusqlite::Connection::open(dir.db()).unwrap();
-    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE inventory (id INTEGER);")
-        .unwrap();
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL;\
+         CREATE TABLE inventory (id INTEGER PRIMARY KEY, item TEXT);\
+         INSERT INTO inventory (item) VALUES ('crate'), ('barrel'), ('anchor');",
+    )
+    .unwrap();
     drop(db);
     let before = std::fs::read(dir.db()).unwrap();
-    assert!(backup_campaign(&dir.db(), &dir.journal(), &dir.output()).is_err());
-    assert_eq!(std::fs::read(dir.db()).unwrap(), before);
+    // The database's own semantic state, read back through SQLite:
+    // the journal mode, the schema text, and the populated table.
+    let read_state = || {
+        let db = rusqlite::Connection::open(dir.db()).unwrap();
+        let mode: String = db
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        let schema: String = db
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'inventory'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let rows: Vec<(i64, String)> = db
+            .prepare("SELECT id, item FROM inventory ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        (mode, schema, rows)
+    };
+    let (mode_before, schema_before, rows_before) = read_state();
+    assert_eq!(mode_before, "wal", "the fixture stands up a WAL database");
+    assert_eq!(rows_before.len(), 3, "the fixture populates the table");
+    let refusal = backup_campaign(&dir.db(), &dir.journal(), &dir.output()).unwrap_err();
+    assert!(
+        matches!(
+            &refusal,
+            BackupError::Medium(MediumError::Sqlite {
+                op: "read meta row",
+                ..
+            })
+        ),
+        "the unrelated database refuses typed (it is no campaign): {refusal:?}"
+    );
+    assert_eq!(
+        std::fs::read(dir.db()).unwrap(),
+        before,
+        "the unrelated database's bytes are untouched"
+    );
+    let (mode_after, schema_after, rows_after) = read_state();
+    assert_eq!(mode_after, "wal", "the WAL journal mode stands");
+    assert_eq!(schema_after, schema_before, "the schema stands");
+    assert_eq!(rows_after, rows_before, "the populated table stands");
     assert!(!dir.output().exists());
+    assert!(
+        !journal_lock_sidecar(&dir.journal()).exists(),
+        "the refused backup creates no lock sidecar"
+    );
 }
 
 /// The journal's sidecar lock path — `<journal>.lock`, the same
