@@ -1101,8 +1101,13 @@ jobs:
           # plain build only): MEASURED plain 820 / local-only 667 /
           # 12 result lines / excluded 153 Linux (the step's own
           # awk; non-Linux 152 the same +2); zero FAILED lines.
-          expected_excluded=153
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=152; fi
+          # (the #119 CI incident corrective, 2026-11-30) +1
+          # excluded: the racing-seam isolation witness is
+          # sqlite-gated (it rides the plain build only) — MEASURED
+          # plain 821 / local-only 667 / 12 result lines / excluded
+          # 154 Linux (non-Linux 153 the same +1); zero FAILED lines.
+          expected_excluded=154
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=153; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -2401,13 +2406,26 @@ jobs:
           # re-locked -> the walk witness RED at 4 locking reads;
           # restored clean); all three platform pins move in step;
           # the shard sum control moves 2008 -> 2015 in step.
-          expected=913
+          # (the #119 CI incident corrective, 2026-11-30) +1
+          # platform-uniform: the racing-seam isolation witness
+          # (the_racing_seal_seam_stays_on_the_arming_thread) — run
+          # 46524009949 root-caused the PERSIST-11 racing-seal seam's
+          # PROCESS-GLOBAL form sabotaging any parallel cutover test
+          # (contradictory_archive_provenance_is_refused read its own
+          # early publication as AlreadySealed); the seam is now
+          # thread-local and the witness pins the isolation —
+          # MEASURED 914/0/14 (this step's awk, exit 0, zero
+          # failures; seat teeth: the transitional global-form
+          # witness RED at the exact incident shape, the fix GREEN
+          # x3); all three platform pins move in step; the shard sum
+          # control moves 2018 -> 2019 in step.
+          expected=914
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=910 ;;
-            *) expected=860 ;;
+            Darwin) expected=911 ;;
+            *) expected=861 ;;
           esac
           expected_ignored=0
           expected_results=14
