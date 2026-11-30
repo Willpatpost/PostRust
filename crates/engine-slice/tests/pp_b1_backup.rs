@@ -338,6 +338,77 @@ fn backup_refuses_unrelated_and_missing_databases_without_initializing_them() {
     assert!(!dir.output().exists());
 }
 
+/// The journal's sidecar lock path — `<journal>.lock`, the same
+/// construction the backup boundary's guard uses. The PR-2 witness
+/// caller supplies THIS path as its database pathname (the archived
+/// Windows probe's shape), which is exactly how the ordering defect
+/// surfaced: the guard manufactured the "database" before the source
+/// was ever opened.
+fn journal_lock_sidecar(journal: &Path) -> PathBuf {
+    let mut name = journal.file_name().unwrap().to_os_string();
+    name.push(".lock");
+    journal.with_file_name(name)
+}
+
+#[test]
+fn a_missing_source_never_aliases_the_journal_lock_sidecar() {
+    // THE PR-2 STOP RECORD'S WITNESS (WORKLOG-SOL.md, "a missing
+    // source aliases the journal lock" — reproduced from the archived
+    // Windows probe's record): the caller's database pathname IS the
+    // journal's lock sidecar. In a fresh disposable directory
+    // (database, journal, and backup output all absent) the unfixed
+    // tool resolved the journal and took its sidecar lock BEFORE
+    // opening the source read-only — and the guard's `create(true)`
+    // MANUFACTURED a zero-byte file at the database pathname, which
+    // the read-only open then read as the "source". No concurrent
+    // filesystem activity is required; it is pure ordering. The
+    // contract under test: the source is proven a valid readable
+    // database BEFORE any sidecar exists, so a missing source
+    // refuses typed at the read-only open with NO filesystem effect
+    // — nothing at the database pathname (no zero-byte alias),
+    // nothing at the journal, no backup output.
+    let dir = TestDir::new("missing-source-alias");
+    let journal = dir.journal();
+    let db = journal_lock_sidecar(&journal);
+    let output = dir.output();
+    assert!(
+        !db.exists() && !journal.exists() && !output.exists(),
+        "the fresh disposable directory starts with no database, no journal, no output"
+    );
+    let refusal = backup_campaign(&db, &journal, &output).unwrap_err();
+    // (a) THE TYPED READ-ONLY REFUSAL — the archived probe's
+    // `MediumError::Sqlite { op: "open read-only", .. }`: a missing
+    // source fails the read-only open itself, never a later probe
+    // over the tool's own manufactured artifact.
+    assert!(
+        matches!(
+            &refusal,
+            BackupError::Medium(MediumError::Sqlite {
+                op: "open read-only",
+                ..
+            })
+        ),
+        "the missing source refuses at the read-only open, typed: {refusal:?}"
+    );
+    // (b) THE DATABASE PATHNAME STAYS ABSENT — the zero-byte lock
+    // alias was the defect (RED before the fix: the guard created it
+    // and the refusal then came from the artifact, not the source).
+    assert!(
+        !db.exists(),
+        "the journal-lock sidecar must never alias the database pathname — a refused \
+         backup manufactures nothing (observed {:?})",
+        std::fs::metadata(&db)
+    );
+    // The journal itself and the backup output stay absent, and the
+    // refused backup leaves the fresh directory exactly as it was.
+    assert!(!journal.exists(), "no journal appears");
+    assert!(!output.exists(), "no backup output appears");
+    assert!(
+        dir.0.read_dir().unwrap().next().is_none(),
+        "the refused backup leaves no filesystem effect at all"
+    );
+}
+
 #[test]
 fn backup_with_unconfirmed_journal_replays_and_redrives_in_scratch() {
     let near = near_region_4();
