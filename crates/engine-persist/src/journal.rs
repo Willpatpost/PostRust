@@ -963,6 +963,28 @@ impl JournalFaultControl {
 pub(crate) static SYNC_CENSUS: std::sync::Mutex<Vec<(PathBuf, u64)>> =
     std::sync::Mutex::new(Vec::new());
 
+/// (nov29audit PERSIST-10, test-build-only) The capture path's
+/// envelope-batch deep-clone census: one increment at EACH site the
+/// staged batch is deep-copied — the pipeline's staged clone that
+/// builds the append input (`STAGED_BATCH_CLONES`) and the journal's
+/// committed-state clone that retains the envelopes after the append
+/// (`COMMITTED_BATCH_CLONES`). Counted per capture (a batch clone,
+/// whatever the envelope count; the deep cost is one clone times the
+/// batch's envelopes — sub-spans and dependencies included). The
+/// audit's fixed path (the append takes `&mut` and DRAINS the batch
+/// into the committed state; the capture moves `mem::take`) carries
+/// ZERO at both sites — the pinned invariant the pipeline witness
+/// asserts. Thread-attributed (the na11 census precedent): each
+/// test's thread counts only its own captures, never a parallel
+/// test's.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static STAGED_BATCH_CLONES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static COMMITTED_BATCH_CLONES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
 // ------------------------------------------------------------ wire forms
 
 fn durability_discriminant(class: DurabilityClass) -> u8 {
@@ -3320,6 +3342,8 @@ impl T1Journal {
         self.state.tail_resolved = true;
         self.needs_reconciliation = false;
 
+        #[cfg(test)]
+        COMMITTED_BATCH_CLONES.with(|count| count.set(count.get() + 1));
         let transaction = CommittedTransaction {
             id,
             sequence,

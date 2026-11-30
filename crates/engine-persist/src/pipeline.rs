@@ -1194,6 +1194,8 @@ impl CommitAuthority {
         frontier: Vec<FrontierEntry>,
         plan: Vec<u8>,
     ) -> Result<CaptureReceipt, PipelineError> {
+        #[cfg(test)]
+        crate::journal::STAGED_BATCH_CLONES.with(|count| count.set(count.get() + 1));
         let input = TransactionInput {
             envelopes: self.staged.clone(),
             position,
@@ -3461,6 +3463,59 @@ mod tests {
     }
 
     // ------------------------------------------------------------ the flow
+
+    /// (nov29audit PERSIST-10) The capture path's clone census: one
+    /// capture of a staged batch must deep-clone the envelope batch
+    /// ZERO times — the audit's finding had the staged batch cloned
+    /// TWICE per capture (the pipeline's `staged.clone()` building
+    /// the append input, then the journal's
+    /// `input.envelopes.clone()` retaining the committed state); the
+    /// prescribed shape moves the batch (the append takes `&mut` and
+    /// drains into the committed state, the capture moves
+    /// `mem::take`), so neither site may copy it. The census is
+    /// COUNTED (clone calls per capture), never timed — the RENDER-07
+    /// discipline. RED at the audited tree: both counters fired once
+    /// per capture.
+    #[test]
+    fn capture_deep_clones_the_staged_batch_zero_times() {
+        let dir = TestDir::new("p10-clone-census");
+        let mut pipeline = fresh_pipeline(&dir);
+        for index in 1..=8u64 {
+            pipeline.stage(staged_envelope(index)).unwrap();
+        }
+        crate::journal::STAGED_BATCH_CLONES.with(|count| count.set(0));
+        crate::journal::COMMITTED_BATCH_CLONES.with(|count| count.set(0));
+        let boundary_input = boundary(1);
+        let receipt = pipeline
+            .capture(
+                boundary_input.position,
+                boundary_input.classification,
+                boundary_input.dependencies,
+                boundary_input.frontier,
+                boundary_input.plan,
+            )
+            .unwrap();
+        assert!(!receipt.reconciled);
+        let staged_clones =
+            crate::journal::STAGED_BATCH_CLONES.with(|count| count.get());
+        let committed_clones =
+            crate::journal::COMMITTED_BATCH_CLONES.with(|count| count.get());
+        assert_eq!(
+            (staged_clones, committed_clones),
+            (0, 0),
+            "the staged envelope batch moves through the capture boundary — \
+             no site may deep-clone it"
+        );
+        // The capture itself stays exactly correct: every staged key
+        // is journaled under the receipt's transaction.
+        for index in 1..=8u64 {
+            let status = pipeline
+                .status(ConsequenceId::new(1, index, 1))
+                .unwrap();
+            assert_eq!(status.phase, KeyPhase::JournaledT1);
+            assert_eq!(status.transaction, Some(receipt.journal.id));
+        }
+    }
 
     #[test]
     fn stage_capture_commit_confirms_end_to_end() {
