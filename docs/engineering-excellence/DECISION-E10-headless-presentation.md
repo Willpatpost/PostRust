@@ -1,10 +1,21 @@
 # DECISION-E10 — The headless presentation feature
 
 Status: **IMPLEMENTED** (lane-review-x6, E10 — "Make headless application
-consumers able to omit the graphics toolchain") — **OWNER-RATIFICATION
-REQUESTED** (this note records feature-boundary choices the audit leaves
-genuinely open; none blocked the lane, and each is a localized revert with
-the witness corpus and the pinned batteries as the safety net).
+consumers able to omit the graphics toolchain") — **OWNER-RATIFIED
+2026-11-30**: all seven sub-decisions accepted on the owner's rig-session
+review — D-1 both graphics edges behind the one `presentation` feature
+(the audio-only-consumer split named as its two-line exit if such a
+consumer ever appears); D-2 the always-compiled `*-headless` twins; D-3
+the crowd-spine split (plain `CrowdAppearance` data, values verbatim,
+byte-identical by construction — the layering inversion fixed, not
+gated); D-4 the renderer-measuring diagnostics as presentation; D-5 the
+parse-time typed refusal (presentation keywords recognized, never
+falling through to the stdin prompt); D-6 the drift-pinned preference
+mirror; D-7 the headless-replay soak definition. No device legs — the
+feature is entirely source-level and the E10 composition gate runs in
+CI's config-batteries job. The overrule clause stays available: each is
+a localized revert with the witness corpus and the pinned batteries as
+the safety net.
 
 The project-review audit (E10) prescribes: "identify the smallest runnable
 headless composition (simulation, persistence, replay) and put the
