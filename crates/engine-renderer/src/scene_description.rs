@@ -3586,6 +3586,43 @@ mod tests {
         );
     }
 
+    /// RENDER-02 (nov29audit, the admission half): the per-asset
+    /// TEXEL-SIZE cross-check against the ROLE's planned format.
+    /// The byte-count contract alone admits a mismatch — an
+    /// authored extent may claim 2 B/texel and carry its matching
+    /// bytes while every role plans RGBA8 (4 B/texel). Red at the
+    /// pre-fix tree: such an asset admitted and reached the upload
+    /// path, where a chain-bearing role (WorldMaterial, mips > 1)
+    /// hit the mip generator's assert INSIDE
+    /// `Renderer::attach_program` — a public safe API, where the
+    /// crate's contract keeps refusals device-free, whole, before
+    /// anything is built — and a single-level role read the bytes
+    /// at the wrong stride. The cross-check refuses at the
+    /// per-asset step, device-free.
+    #[test]
+    fn an_authored_texel_size_off_the_roles_planned_format_refuses() {
+        let mut program = corner_shaped_program(None);
+        program.textures[1] = TextureAsset {
+            bytes: vec![7_u8; 128 * 128 * 2],
+            extent: TextureExtent {
+                width: 128,
+                height: 128,
+                bytes_per_texel: 2,
+            },
+            role: TextureRole::WorldMaterial,
+        };
+        let error = program
+            .admit()
+            .expect_err("a texel size off the role's planned format refuses");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("authors 2 B/texel") && text.contains("plans 4 B/texel"),
+            "the refusal names both sides of the disagreement: {text}"
+        );
+    }
+
     /// R4: the BRIDGE — the legacy description distills into the
     /// admitted form LOSSLESSLY: the same primitives (the draw
     /// table with materials named), the grandfathered texture

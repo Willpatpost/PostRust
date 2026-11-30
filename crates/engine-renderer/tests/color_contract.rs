@@ -21,6 +21,13 @@
 //!   pre-fix answer (`vulkan_format` returns UNORM for both semantics —
 //!   today's behavior) so it is red at this commit and turns green when
 //!   the fix applies the per-texture semantics decode.
+//! - `a_malformed_base_refuses_typed_rather_than_panicking`
+//!   (nov29audit RENDER-02's chain half) is red at the pre-nov29audit
+//!   tree — the generator's assert_eq PANICKED on a base whose bytes
+//!   match their own 2-B/texel extent but not the RGBA8 plan a
+//!   chain-bearing role carries — and holds the fix's contract: the
+//!   malformed base refuses TYPED, never an assert-panic on the
+//!   public attach path.
 //! - The remaining tests are the contract's REFERENCE pins (the sRGB
 //!   transfer math, the display-transfer accounting, the swatch table
 //!   on both presentation paths, the surface ladder, the sampler-policy
@@ -445,6 +452,33 @@ fn mip_chains_cost_the_documented_third_of_base_storage() {
             (2, 2),
             (1, 1)
         ]
+    );
+}
+
+/// RENDER-02 (nov29audit, the chain half): a malformed base
+/// refuses TYPED — no assert-panic on the public attach path (the
+/// crate's contract: refusals happen device-free, whole, before
+/// anything is built). The malformed shape is the admission gap's
+/// own: a 128×128 base authored 2 B/texel (32,768 bytes — bytes
+/// that match their OWN extent but not the RGBA8 plan a
+/// chain-bearing role carries). Red at the pre-fix tree: the call
+/// PANICKED on the generator's assert_eq — the panic
+/// `Renderer::attach_program` reached on a WorldMaterial role —
+/// so the witness runs the pure function directly under
+/// `catch_unwind` and holds the no-panic property permanently.
+#[test]
+fn a_malformed_base_refuses_typed_rather_than_panicking() {
+    use engine_renderer::textures::generate_mip_chain;
+    let base = vec![7_u8; 128 * 128 * 2];
+    let extent = vk::Extent2D {
+        width: 128,
+        height: 128,
+    };
+    let outcome =
+        std::panic::catch_unwind(|| generate_mip_chain(ColorSemantics::Srgb, extent, &base));
+    outcome.expect(
+        "the malformed base must refuse typed, not panic — no \
+         assert-panic on a public path (RENDER-02)",
     );
 }
 
