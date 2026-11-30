@@ -11,6 +11,8 @@ use crate::npc::{NpcConfig, NpcWorld, install_initial_schedules};
 use crate::region::{RegionConfig, RegionDirector};
 use crate::store::StoreLocation;
 
+#[cfg(feature = "presentation")]
+mod preferences;
 mod scene;
 pub use scene::SceneObject;
 #[cfg(feature = "presentation")]

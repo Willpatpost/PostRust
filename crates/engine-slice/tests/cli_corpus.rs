@@ -370,6 +370,22 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
     let active = engine_slice::app::Project::open(&project).unwrap();
     let competing = run_binary(&["--app", "open", path]);
     assert_refusal(&competing, "recover project");
+
+    // A writer for the first project must not lock out an independent
+    // project. Create and reopen it in separate child processes.
+    let second = root.join("Second Café Project");
+    let second_path = second.to_str().unwrap();
+    for (action, expected) in [("new", "created"), ("open", "opened")] {
+        let output = run_binary(&["--app", action, second_path]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.starts_with(&format!("{expected} project \"Second Café Project\"")));
+        assert!(stdout.contains("object 1 \"Crate\" at [0.0, 0.0, 0.0]"));
+    }
     active.close().unwrap();
 
     let invalid = run_binary(&["--app", "move", path, "1", "NaN", "0", "0"]);

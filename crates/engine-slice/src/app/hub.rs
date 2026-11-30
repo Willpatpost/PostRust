@@ -2,7 +2,8 @@
 
 mod view;
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use engine_renderer::{
@@ -15,13 +16,23 @@ use engine_shell::{
 };
 
 use super::Project;
+use super::preferences::{Preferences, PreferencesStore};
 use view::{HubView, Layout, MENU_SIZE};
 
 const FRAME_RATE: u32 = 60;
+const RECENT_PAGE_SIZE: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Choose(ProjectChoice),
+    ShowRecent,
+    ShowSettings,
+    ShowGuides,
+    OpenRecent(usize),
+    RemoveRecent(usize),
+    PreviousRecentPage,
+    NextRecentPage,
+    ResetProjectDirectory,
     Confirm,
     Back,
     Close,
@@ -40,24 +51,46 @@ enum Screen {
         choice: ProjectChoice,
         field: PathField,
     },
+    Recent {
+        page: usize,
+    },
+    Settings(PathField),
+    Guides,
     Project(Box<Project>),
+}
+
+impl Screen {
+    fn text_field(&mut self) -> Option<&mut PathField> {
+        match self {
+            Self::Path { field, .. } | Self::Settings(field) => Some(field),
+            _ => None,
+        }
+    }
 }
 
 struct Hub {
     screen: Screen,
     error: Option<String>,
+    store: Result<PreferencesStore, String>,
+    preferences: Preferences,
+    preferences_error: Option<String>,
     pressed: Option<Action>,
     quit: bool,
 }
 
 impl Hub {
-    fn new() -> Self {
-        Self {
+    fn new(store: io::Result<PreferencesStore>) -> Self {
+        let mut hub = Self {
             screen: Screen::Home,
             error: None,
+            store: store.map_err(|error| error.to_string()),
+            preferences: Preferences::default(),
+            preferences_error: None,
             pressed: None,
             quit: false,
-        }
+        };
+        hub.update_preferences(PreferencesStore::load);
+        hub
     }
 
     fn apply(&mut self, action: Action) {
@@ -65,13 +98,46 @@ impl Hub {
         match (&self.screen, action) {
             (Screen::Home, Action::Choose(choice)) => {
                 self.error = None;
+                if choice == ProjectChoice::New {
+                    self.update_preferences(PreferencesStore::load);
+                }
                 self.screen = Screen::Path {
                     choice,
                     field: PathField::default(),
                 };
             }
+            (Screen::Home, Action::ShowRecent) => {
+                self.error = None;
+                self.update_preferences(PreferencesStore::load);
+                self.screen = Screen::Recent { page: 0 };
+            }
+            (Screen::Home, Action::ShowSettings) => {
+                self.error = None;
+                self.update_preferences(PreferencesStore::load);
+                self.screen = Screen::Settings(PathField::default());
+            }
+            (Screen::Home, Action::ShowGuides) => {
+                self.error = None;
+                self.screen = Screen::Guides;
+            }
             (Screen::Path { .. }, Action::Confirm) => self.confirm_path(),
-            (Screen::Path { .. }, Action::Back) => {
+            (Screen::Recent { .. }, Action::OpenRecent(slot)) => {
+                if let Some(path) = self.visible_recents().get(slot) {
+                    let result = Project::open(path);
+                    self.opened_project(result);
+                }
+            }
+            (Screen::Recent { .. }, Action::RemoveRecent(slot)) => self.remove_recent(slot),
+            (Screen::Recent { .. }, Action::PreviousRecentPage) => self.recent_page(false),
+            (Screen::Recent { .. }, Action::NextRecentPage) => self.recent_page(true),
+            (Screen::Settings(_), Action::Confirm) => self.save_project_directory(),
+            (Screen::Settings(_), Action::ResetProjectDirectory) => {
+                self.set_project_directory(None)
+            }
+            (
+                Screen::Path { .. } | Screen::Recent { .. } | Screen::Settings(_) | Screen::Guides,
+                Action::Back,
+            ) => {
                 self.error = None;
                 self.screen = Screen::Home;
             }
@@ -91,15 +157,110 @@ impl Hub {
         }
         let path = Path::new(&field.value);
         let result = match choice {
-            ProjectChoice::New => Project::create(path),
+            ProjectChoice::New => match self.preferences.project_directory() {
+                Some(directory) if !path.is_absolute() => Project::create(&directory.join(path)),
+                _ => Project::create(path),
+            },
             ProjectChoice::Open => Project::open(path),
         };
+        self.opened_project(result);
+    }
+
+    fn opened_project(&mut self, result: Result<Project, String>) {
         match result {
             Ok(project) => {
                 self.error = None;
+                self.update_preferences(|store| store.record_opened_project(&project.root));
                 self.screen = Screen::Project(Box::new(project));
             }
             Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn visible_recents(&self) -> &[PathBuf] {
+        let Screen::Recent { page } = self.screen else {
+            return &[];
+        };
+        self.preferences
+            .recent_projects()
+            .chunks(RECENT_PAGE_SIZE)
+            .nth(page)
+            .unwrap_or_default()
+    }
+
+    fn recent_last_page(&self) -> usize {
+        self.preferences
+            .recent_projects()
+            .len()
+            .div_ceil(RECENT_PAGE_SIZE)
+            .saturating_sub(1)
+    }
+
+    fn recent_page(&mut self, next: bool) {
+        let last = self.recent_last_page();
+        if let Screen::Recent { page } = &mut self.screen {
+            *page = if next {
+                (*page + 1).min(last)
+            } else {
+                page.saturating_sub(1)
+            };
+            self.error = None;
+        }
+    }
+
+    fn remove_recent(&mut self, slot: usize) {
+        let Some(path) = self.visible_recents().get(slot).cloned() else {
+            return;
+        };
+        self.error = None;
+        if !self.update_preferences(|store| store.forget_recent_project(&path)) {
+            return;
+        }
+        let last = self.recent_last_page();
+        if let Screen::Recent { page } = &mut self.screen {
+            *page = (*page).min(last);
+        }
+    }
+
+    fn save_project_directory(&mut self) {
+        let Screen::Settings(field) = &self.screen else {
+            return;
+        };
+        if field.value.is_empty() {
+            self.error = Some("Enter an existing folder or select Reset.".to_owned());
+            return;
+        }
+        self.set_project_directory(Some(PathBuf::from(&field.value)));
+    }
+
+    fn set_project_directory(&mut self, directory: Option<PathBuf>) {
+        self.error = None;
+        if self.update_preferences(|store| store.set_project_directory(directory.as_deref()))
+            && let Screen::Settings(field) = &mut self.screen
+        {
+            *field = PathField::default();
+        }
+    }
+
+    fn update_preferences(
+        &mut self,
+        operation: impl FnOnce(&PreferencesStore) -> io::Result<Preferences>,
+    ) -> bool {
+        let result = self
+            .store
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|store| operation(store).map_err(|error| error.to_string()));
+        match result {
+            Ok(preferences) => {
+                self.preferences = preferences;
+                self.preferences_error = None;
+                true
+            }
+            Err(error) => {
+                self.preferences_error = Some(format!("Local preferences. {error}"));
+                false
+            }
         }
     }
 
@@ -113,26 +274,26 @@ impl Hub {
     }
 
     fn text(&mut self, text: &str) {
-        if let Screen::Path { field, .. } = &mut self.screen {
+        if let Some(field) = self.screen.text_field() {
             self.error = field.insert(text).err().map(str::to_owned);
         }
     }
 
     fn key(&mut self, key: Keycode, shortcut: bool, repeat: bool, app: &ShellApp) {
-        if !repeat
-            && let Some(action) = self
-                .screen
-                .buttons()
-                .iter()
+        let action = if repeat {
+            None
+        } else {
+            self.buttons()
                 .find(|button| {
                     button.key == key || button.key == Keycode::Return && key == Keycode::KpEnter
                 })
                 .map(|button| button.action)
-        {
+        };
+        if let Some(action) = action {
             self.apply(action);
             return;
         }
-        let Screen::Path { field, .. } = &mut self.screen else {
+        let Some(field) = self.screen.text_field() else {
             return;
         };
         match (key, shortcut) {
@@ -316,7 +477,7 @@ pub fn run_hub() -> Result<(), String> {
         },
     )
     .map_err(|error| format!("Open project hub renderer. {error}"))?;
-    let mut hub = Hub::new();
+    let mut hub = Hub::new(PreferencesStore::local());
     let result = run_window(&mut app, &mut renderer, &mut hub);
     let close = hub.close_project();
     result.and(close)
@@ -351,7 +512,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 HubInput::Text(text) => hub.text(&text),
                 HubInput::FocusLost => hub.pressed = None,
                 HubInput::Pointer { down, position } => {
-                    let button = layout.button_at(&hub.screen, logical, position);
+                    let button = layout.button_at(hub, logical, position);
                     if down {
                         hub.pressed = button;
                     } else if let Some(pressed) = hub.pressed.take()
@@ -364,9 +525,10 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             if hub.quit {
                 break;
             }
-            match (&hub.screen, text_input.is_active(app.window())) {
-                (Screen::Path { .. }, false) => text_input.start(app.window()),
-                (Screen::Home | Screen::Project(_), true) => text_input.stop(app.window()),
+            let has_text_field = matches!(hub.screen, Screen::Path { .. } | Screen::Settings(_));
+            match (has_text_field, text_input.is_active(app.window())) {
+                (true, false) => text_input.start(app.window()),
+                (false, true) => text_input.stop(app.window()),
                 _ => {}
             }
         }
@@ -419,9 +581,8 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    #[test]
-    fn hub_keeps_a_refused_path_editable_and_reopens_after_close() {
-        let root = std::env::temp_dir().join(format!(
+    fn scratch_root() -> PathBuf {
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "postrust-hub-{}-{}",
             std::process::id(),
             SystemTime::now()
@@ -430,8 +591,18 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir(&root).unwrap();
+        root
+    }
+
+    fn test_hub(root: &Path) -> Hub {
+        Hub::new(Ok(PreferencesStore::in_directory(root.join("preferences"))))
+    }
+
+    #[test]
+    fn hub_keeps_a_refused_path_editable_and_reopens_after_close() {
+        let root = scratch_root();
         let project = root.join("Café Project");
-        let mut hub = Hub::new();
+        let mut hub = test_hub(&root);
 
         hub.apply(Action::Choose(ProjectChoice::Open));
         hub.text(project.to_str().unwrap());
@@ -461,7 +632,7 @@ mod tests {
             panic!("new did not open a project");
         };
         assert_eq!(active.name, "Café Project");
-        let mut competing = Hub::new();
+        let mut competing = test_hub(&root);
         competing.apply(Action::Choose(ProjectChoice::Open));
         competing.text(project.to_str().unwrap());
         competing.apply(Action::Confirm);
@@ -477,7 +648,7 @@ mod tests {
         assert!(hub.quit);
         hub.close_project().unwrap();
 
-        let mut relaunched = Hub::new();
+        let mut relaunched = test_hub(&root);
         relaunched.apply(Action::Choose(ProjectChoice::Open));
         relaunched.text(project.to_str().unwrap());
         relaunched.apply(Action::Confirm);
@@ -489,6 +660,80 @@ mod tests {
         assert_eq!(active.object().translation, [0.0; 3]);
         relaunched.apply(Action::Close);
         assert!(matches!(relaunched.screen, Screen::Home) && relaunched.error.is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hub_reopens_recents_and_can_remove_a_missing_project() {
+        let root = scratch_root();
+        let directory = root.join("Préfèrred");
+        let project = directory.join("Café Project");
+        fs::create_dir(&directory).unwrap();
+
+        let mut hub = test_hub(&root);
+        hub.apply(Action::ShowSettings);
+        hub.text(directory.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        let canonical_directory = directory.canonicalize().unwrap();
+        assert_eq!(
+            hub.preferences.project_directory(),
+            Some(canonical_directory.as_path())
+        );
+        hub.apply(Action::Back);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text("Café Project");
+        hub.apply(Action::Confirm);
+        let canonical_project = project.canonicalize().unwrap();
+        assert!(matches!(&hub.screen, Screen::Project(active) if active.root == canonical_project));
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none());
+
+        let mut launched = test_hub(&root);
+        launched.apply(Action::ShowRecent);
+        assert_eq!(
+            launched.visible_recents(),
+            std::slice::from_ref(&canonical_project)
+        );
+        launched.apply(Action::OpenRecent(0));
+        assert!(
+            matches!(&launched.screen, Screen::Project(active) if active.root == canonical_project)
+        );
+        launched.apply(Action::Close);
+
+        let mut without_settings = Hub::new(Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "settings unavailable",
+        )));
+        without_settings.apply(Action::Choose(ProjectChoice::Open));
+        without_settings.text(project.to_str().unwrap());
+        without_settings.apply(Action::Confirm);
+        assert!(matches!(without_settings.screen, Screen::Project(_)));
+        assert!(without_settings.preferences_error.is_some());
+        without_settings.apply(Action::Close);
+
+        fs::rename(project, directory.join("Moved campaign")).unwrap();
+        launched.apply(Action::ShowRecent);
+        launched.apply(Action::OpenRecent(0));
+        assert!(matches!(launched.screen, Screen::Recent { page: 0 }));
+        assert!(
+            launched
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("open project directory")
+        );
+        assert_eq!(launched.visible_recents(), &[canonical_project]);
+        launched.apply(Action::RemoveRecent(0));
+        assert!(launched.visible_recents().is_empty());
+        assert!(launched.error.is_none());
+        launched.apply(Action::Back);
+        launched.apply(Action::ShowGuides);
+        assert!(matches!(launched.screen, Screen::Guides));
+        launched.apply(Action::Back);
+        assert!(matches!(launched.screen, Screen::Home));
+        let mut reopened = test_hub(&root);
+        reopened.apply(Action::ShowRecent);
+        assert!(reopened.visible_recents().is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 }
