@@ -1785,8 +1785,7 @@ fn pick_physical_device(
         for (index, family) in families.iter().enumerate() {
             if family.queue_flags.contains(vk::QueueFlags::GRAPHICS) {
                 let presents = unsafe {
-                    surface_ext
-                        .get_physical_device_surface_support(device, index as u32, surface)
+                    surface_ext.get_physical_device_surface_support(device, index as u32, surface)
                 }
                 .map_err(|error| {
                     device_query_failed("get_physical_device_surface_support", error)
@@ -1819,7 +1818,9 @@ fn pick_physical_device(
             continue;
         }
         let formats = unsafe { surface_ext.get_physical_device_surface_formats(device, surface) }
-            .map_err(|error| device_query_failed("get_physical_device_surface_formats", error))?;
+            .map_err(|error| {
+            device_query_failed("get_physical_device_surface_formats", error)
+        })?;
         if formats.is_empty() {
             continue;
         }
@@ -1827,9 +1828,7 @@ fn pick_physical_device(
             best = Some((score, device, family, capabilities.portability_subset));
         }
     }
-    Ok(
-        best.map(|(_, device, family, portability_subset)| (device, family, portability_subset)),
-    )
+    Ok(best.map(|(_, device, family, portability_subset)| (device, family, portability_subset)))
 }
 
 /// RENDER-04: the fail-closed mapping for a failed selection query —

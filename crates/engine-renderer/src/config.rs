@@ -1689,10 +1689,22 @@ mod tests {
     fn negotiated_depth_pick_matrix_refuses_when_nothing_is_supported() {
         use vk::Format as F;
         // D32 wins whenever it is supported (four combinations).
-        assert_eq!(negotiate_depth_format(true, true, true), Some(F::D32_SFLOAT));
-        assert_eq!(negotiate_depth_format(true, true, false), Some(F::D32_SFLOAT));
-        assert_eq!(negotiate_depth_format(true, false, true), Some(F::D32_SFLOAT));
-        assert_eq!(negotiate_depth_format(true, false, false), Some(F::D32_SFLOAT));
+        assert_eq!(
+            negotiate_depth_format(true, true, true),
+            Some(F::D32_SFLOAT)
+        );
+        assert_eq!(
+            negotiate_depth_format(true, true, false),
+            Some(F::D32_SFLOAT)
+        );
+        assert_eq!(
+            negotiate_depth_format(true, false, true),
+            Some(F::D32_SFLOAT)
+        );
+        assert_eq!(
+            negotiate_depth_format(true, false, false),
+            Some(F::D32_SFLOAT)
+        );
         // Else D24_S8 (two remaining combinations).
         assert_eq!(
             negotiate_depth_format(false, true, true),
@@ -1703,7 +1715,10 @@ mod tests {
             Some(F::D24_UNORM_S8_UINT)
         );
         // Else D16 (the last supported combination).
-        assert_eq!(negotiate_depth_format(false, false, true), Some(F::D16_UNORM));
+        assert_eq!(
+            negotiate_depth_format(false, false, true),
+            Some(F::D16_UNORM)
+        );
         // THE RENDER-03 EDGE: nothing supported — a refusal (`None`),
         // never the unchecked D16_UNORM the pre-fix final arm
         // produced. The refusal precedes preference resolution, so
