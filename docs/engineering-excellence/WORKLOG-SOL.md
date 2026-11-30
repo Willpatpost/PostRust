@@ -717,3 +717,30 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
   pinned FNV digest riding the twins bit-for-bit (the strongest end-to-end identity
   proof) + the direct bit-identity differential. **Pin companion (this commit)**:
   core 699→703 / Darwin 638→642, selftest aggregate 1973→1977 (all cases green).
+
+- **12:30–13:15Z (orchestrator-review-17) — the P3 wave's fifth landing (this PR):
+  na10, the demo-battery residuals (SLICE-05 + SLICE-06).** Lane
+  `ee/na10-demo-battery-residuals` @ `f0b3d68` (witness `b2004a1` RED → fix
+  `41b8fd9` SLICE-05 → fix `bbfd3c6` SLICE-06 → the post-#103 freshness merge → the
+  post-#104 freshness merge), seat-verified against the tree: **diff read complete**
+  (the cap + the counter + the ONE `log_event` writer behind both push sites; the
+  fold `write_usize(len + dropped)`; the SLICE-06 deletion compiler-witnessed + the
+  stale-doc cluster closed at all three sites); **teeth seat-run** (the cap
+  neutralized → BOTH SLICE-05 witnesses RED; restored green, tree clean); gates
+  fmt/clippy/check 0. **Measurements seat-run with the workflow's own awk — exact,
+  composed at the post-#104 merge**: heavy g3 **253/7/20** (251+2:
+  `encounter_world` 31→33), g1 544 + g2 104 unmoved. **SLICE-05's arm (the audit's
+  primary, ONE owner-ratification item)**: `EVENT_LOG_CAPACITY = 128` (the measured
+  corpus max 61 → the next power of two; the D5 pins are the cap's tripwire), the
+  NEWEST-window retention (the presentation stream's own end), the saturating
+  `dropped_events` counter FOLDED into the fingerprinted length — **measured NO
+  repin**: all four pinned D5 scenario digests green at their ORIGINAL literals
+  (the fold is the identity when the cap never bites; a test-local verbatim legacy
+  oracle pins it permanently); the stalled-consumer battery (4,098 emissions
+  through the cap) green. The full decision paragraph (the fold-vs-field trade +
+  the capacity arithmetic + both rejected alternatives) is filed verbatim on the
+  register for the owner's morning confirm-or-overrule. **SLICE-06**: the dead
+  `step_accumulator` + `#[allow(dead_code)]` + both inits deleted; the doc
+  substance moved onto the free-look local; the same stale story corrected at
+  `step()`'s doc + the scripted-run comment. **Pin companion (this commit)**: g3
+  251→253, heavy sum 899→901 in step (selftest all green).
