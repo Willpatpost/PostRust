@@ -252,7 +252,10 @@ fn preference_mirror_matches_the_renderer_enums_exactly() {
         assert_eq!(
             format!("{preference:?}"),
             format!("{renderer:?}"),
-            "the Debug formatting (the resolved-settings prints) must match"
+            "the Debug formatting must match (the resolved-settings \
+             prints ride as_str — the SHELL-10 correction — whose parity \
+             the assert above pins; the Debug parity keeps the two enums' \
+             whole observable surface identical)"
         );
     }
     for preference in [

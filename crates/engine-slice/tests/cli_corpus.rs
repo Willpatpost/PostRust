@@ -394,6 +394,14 @@ fn help_wins_from_any_position_and_lists_the_modes() {
         assert!(stdout.contains("PostRust engine demos and benchmarks"));
         assert!(stdout.contains("--hud-scale"));
         assert!(!stdout.contains("Type 'help'"));
+        // SHELL-12 (nov29audit): no dangling-pipe row in the mode
+        // tables — the former stray `\| --benchmark-ripple-
+        // visibility` line rendered a broken row; the joined row is
+        // pinned so a re-split cannot regress silently.
+        assert!(stdout.contains(
+            "--benchmark-locomotion | --benchmark-behavior | --benchmark-ripple-visibility"
+        ));
+        assert!(!stdout.contains("\n| --"));
     }
 }
 

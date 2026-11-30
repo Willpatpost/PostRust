@@ -1,5 +1,18 @@
 //! Counts Rust allocations and requested bytes on the measuring thread.
 //! Const-initialized, destructor-free cells keep the allocator hook allocation-free.
+//!
+//! SINGLE-SCOPE CONTRACT (SHELL-26, nov29audit): scopes must not
+//! NEST — `Drop` clears MEASURING unconditionally, so an inner scope
+//! that ends while an outer scope still counts silences the outer
+//! one's counting for the rest of its window (a depth counter is
+//! the documented follow-up if a real nested consumer ever appears;
+//! none exists — lightweight source, no speculative generality).
+//! SEQUENTIAL scopes are fine, including the shadowing shape the
+//! audio tests use (`let scope = HostAllocScope::new();` three
+//! times in one test): each `new` re-arms MEASURING and resets the
+//! totals, the shadowed bindings drop only at the test's end where
+//! the extra clears are no-ops, and every measurement reads the
+//! innermost live scope.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

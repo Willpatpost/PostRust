@@ -183,13 +183,12 @@ mod cue_order_pin {
     /// other fails here.
     #[test]
     fn cue_index_pins_the_cues_table_order() {
-        for i in 0..CUES.len() {
+        for (i, cue) in CUES.iter().enumerate() {
             assert_eq!(
-                CUES[i].index(),
+                cue.index(),
                 i,
-                "{:?} sits at CUES[{i}] but answers index() = {}",
-                CUES[i],
-                CUES[i].index()
+                "{cue:?} sits at CUES[{i}] but answers index() = {}",
+                cue.index()
             );
         }
     }
@@ -846,13 +845,17 @@ impl Default for Listener {
 /// and `NoDevice` is the deviceless-machine path the CI pod runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AudioError {
-    /// No playback device exists (SDL enumerates zero, or the audio
-    /// subsystem refuses to start — the deviceless pod's shape). The
-    /// caller's answer is typed silence: print it, keep the frame.
+    /// No playback device exists (SDL enumerates zero — the
+    /// deviceless pod's shape). The caller's answer is typed
+    /// silence: print it, keep the frame.
     NoDevice,
-    /// A device exists but the callback stream could not be opened or
+    /// The audio subsystem refused to initialize, or a device
+    /// exists but the callback stream could not be opened or
     /// started (SDL's reason carried — a rig/configuration failure
-    /// worth seeing; degrades identically).
+    /// worth seeing; degrades identically). SHELL-24 (nov29audit):
+    /// the subsystem-init arm formerly folded into `NoDevice` and
+    /// discarded SDL's reason string; it rides here so the reason
+    /// is always carried.
     StreamOpen(String),
 }
 
@@ -860,7 +863,9 @@ impl fmt::Display for AudioError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AudioError::NoDevice => write!(f, "no audio playback device"),
-            AudioError::StreamOpen(reason) => write!(f, "the audio stream: {reason}"),
+            AudioError::StreamOpen(reason) => {
+                write!(f, "the audio subsystem or stream: {reason}")
+            }
         }
     }
 }
@@ -1462,13 +1467,17 @@ impl AudioDevice {
     /// callback model — see the module header's part-2 section for
     /// why the callback shape was chosen over the push shape). The
     /// typed refusals: [`AudioError::NoDevice`] when the machine has
-    /// no playback device (or the audio subsystem refuses to start —
-    /// the deviceless pod's path: typed silence, the frame
-    /// unaffected), [`AudioError::StreamOpen`] when a device exists
-    /// but the callback stream refuses to open or start. Never
-    /// blocks, never crashes — the degradation gate.
+    /// no playback device (the deviceless pod's path: typed silence,
+    /// the frame unaffected), [`AudioError::StreamOpen`] when the
+    /// audio subsystem refuses to initialize (SDL's reason carried,
+    /// SHELL-24) or a device exists but the callback stream refuses
+    /// to open or start. Never blocks, never crashes — the
+    /// degradation gate.
     pub fn try_new(platform: &Platform) -> Result<AudioDevice, AudioError> {
-        let subsystem = platform.sdl().audio().map_err(|_| AudioError::NoDevice)?;
+        let subsystem = platform
+            .sdl()
+            .audio()
+            .map_err(|error| AudioError::StreamOpen(error.to_string()))?;
         // The deviceless refusal: zero enumerated playback devices —
         // checked BEFORE the open, so absence (the pod) is NoDevice,
         // distinct from a stream failure on a present device (the
