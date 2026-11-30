@@ -32,7 +32,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine_core::{Decoder, Encoder, REGION_COUNT, SaveError};
@@ -237,6 +237,45 @@ pub static GENERATIONS_IO_FAULT: AtomicBool = AtomicBool::new(false);
 #[doc(hidden)]
 pub static POINTER_DIR_SYNC_FAULT: AtomicBool = AtomicBool::new(false);
 
+/// Test-only (nov29audit PERSIST-07 — the batched re-anchor's
+/// crash-window seam, the kill/resume twin precedent): when armed
+/// with a mode, the NEXT rotation's re-anchor batch dies by hard
+/// process abort at that mode's boundary inside the
+/// writes-to-flip window the audit's correctness argument names:
+/// mode 1 between two re-appended records (a partial batch — some
+/// complete re-anchored transactions, the pointer still naming the
+/// legacy journal); mode 2 after the batch's single pre-flip
+/// barrier, before the verification scan and the flip (a complete,
+/// durable, but INERT successor); mode 3 mid-frame inside the
+/// batched re-append (the legacy-arm successor is constructed with
+/// the journal's own crash-window seam armed at the capture phase —
+/// the truncated-tail shape the scan refuses). The arming
+/// process dies at the seam, so the arm never outlives its
+/// rotation; engine code never arms this; the static is
+/// process-local.
+#[doc(hidden)]
+pub static ROTATION_REANCHOR_FAULT: AtomicU8 = AtomicU8::new(0);
+
+/// (nov29audit PERSIST-07 crash matrix) The re-anchor successor's
+/// fault-control bridge for mode 3 (test-only, read once per
+/// rotation): every mode other than 3 — and the always-disarmed
+/// production state — constructs the legacy-arm successor exactly
+/// as production (no fault control). The bound arm's successor
+/// creation has no fault-control constructor (adding one is not
+/// the batched-append seam); the mid-frame window is frame-level
+/// and arm-independent — the legacy arm's witness covers the window
+/// class.
+fn reanchor_fault_control() -> Option<crate::journal::JournalFaultControl> {
+    if ROTATION_REANCHOR_FAULT.load(Ordering::SeqCst) == 3 {
+        Some(crate::journal::JournalFaultControl::new().arm(
+            crate::journal::JournalFaultPoint::MidCaptureWrite,
+            crate::fault::FaultAction::Abort,
+        ))
+    } else {
+        None
+    }
+}
+
 /// THE CAMPAIGN'S JOURNAL-GENERATION OWNERSHIP RECORD (the review
 /// corrective R3): the generation names THIS campaign's rotations
 /// have created or rotated away from — the retirement authority the
@@ -423,12 +462,19 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
         .restage_active_journal()
         .map_err(ledger_authorship_error)?;
     // (F4-R1/R11-B) THE BOUND-IDENTITY PROBE — in-crate, through the
-    // pipeline's own medium (never caller-supplied).
+    // pipeline's own medium (never caller-supplied). (nov29audit
+    // PERSIST-06) The probe's decoded answer — founding, root_id,
+    // AND the installed location — is REUSED everywhere below: the
+    // walk runs ONCE (the founding descent + the single
+    // installed-binding find); no site re-derives the binding over a
+    // second full chain descent (a concurrent-writer-visible re-read
+    // that could only duplicate the cost or diverge from the probed
+    // answer).
     let bound_identities = {
         let medium = pipeline.medium_mut();
         let founding = crate::reclaim::founding_identity_medium(medium)?;
         crate::reclaim::find_installed_journal_root_binding(medium, &founding)?
-            .map(|(_id, binding)| (binding.founding, binding.root_id))
+            .map(|(_id, binding)| (binding.founding, binding.root_id, binding.location))
     };
     // (R11-B) THE JOURNAL/ROOT AGREEMENT — before any successor is
     // created: the pipeline's journal must BE the authoritative
@@ -448,16 +494,19 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
                 .into(),
         }));
     }
-    if let Some((founding, root_id)) = bound_identities.as_ref() {
+    if let Some((founding, root_id, installed_location)) = bound_identities.as_ref() {
         // (R11-B) THE BOUND AGREEMENTS: the canonical binding's
-        // location agrees with the requested root, and the pipeline's
-        // journal carries the EXACT installed bound identities (the
-        // active is the bound journal this binding names).
+        // location agrees with the requested root (compared against
+        // the probe's OWN decoded binding — the nov29audit
+        // PERSIST-06 reuse: the second chain descent and its
+        // `.expect` over a re-derived read are gone; the binding
+        // under the founding's one-per-campaign idempotency key is
+        // immutable once installed, so the probed answer IS the
+        // installed truth), and the pipeline's journal carries the
+        // EXACT installed bound identities (the active is the bound
+        // journal this binding names).
         let location = crate::reclaim::JournalRootBinding::normalize_location(root);
-        let medium = pipeline.medium_mut();
-        let installed = crate::reclaim::find_installed_journal_root_binding(medium, founding)?
-            .expect("the probe above found the binding");
-        if installed.1.location != location {
+        if *installed_location != location {
             return Err(SessionRotationError::Medium(
                 crate::medium::MediumError::Chain {
                     rule: "journal-root/location-mismatch",
@@ -599,7 +648,9 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
         &retained,
         &retained_cancellations,
         &retired,
-        bound_identities.as_ref().map(|(f, r)| (f, r)),
+        bound_identities
+            .as_ref()
+            .map(|(founding, root_id, _location)| (founding, root_id)),
     )?;
     // The classified retirement evidence (the driver-populated
     // report fields — the mechanism cannot classify).
@@ -728,6 +779,21 @@ fn ledger_authorship_error(error: crate::pipeline::PipelineError) -> SessionRota
     }
 }
 
+/// (nov29audit PERSIST-07) The retained record's re-append input —
+/// the complete transactional material the re-anchoring re-encodes
+/// (the identity is content-derived, so the re-append reproduces
+/// the same identity and payload — the dedup semantics survive).
+pub(crate) fn reanchor_input(transaction: &CommittedTransaction) -> TransactionInput {
+    TransactionInput {
+        envelopes: transaction.envelopes.clone(),
+        position: transaction.position,
+        classification: transaction.classification,
+        dependencies: transaction.dependencies.clone(),
+        frontier: transaction.frontier.clone(),
+        plan: transaction.plan.clone(),
+    }
+}
+
 /// (V2-W F4) The rotation with the optional bound identity: when
 /// present, the fresh generation carries the SAME canonical founding
 /// hash and stable journal-root ID (the identities inherit across
@@ -768,17 +834,32 @@ pub(crate) fn rotate_journal_with(
                 // evidence.
                 T1Journal::create_bound_generation(&new_path, founding, root_id)?
             }
-            None => T1Journal::open(&new_path)?,
+            // (nov29audit PERSIST-07 crash matrix) mode 3 threads
+            // the journal's capture-phase crash seam into the
+            // legacy-arm successor; every other state constructs
+            // exactly as production.
+            None => T1Journal::open_with(&new_path, reanchor_fault_control())?,
         };
-        for transaction in retained {
-            let input = TransactionInput {
-                envelopes: transaction.envelopes.clone(),
-                position: transaction.position,
-                classification: transaction.classification,
-                dependencies: transaction.dependencies.clone(),
-                frontier: transaction.frontier.clone(),
-                plan: transaction.plan.clone(),
-            };
+        // (nov29audit PERSIST-07) THE BATCHED RE-ANCHOR: the
+        // retained records re-append through the SAME append
+        // framing with the per-record durability barrier DEFERRED —
+        // the whole batch carries ONE pre-flip barrier. The audit's
+        // finding: one fsync per re-appended transaction (thousands
+        // at the 4096-tx rotation cadence) bought nothing — the
+        // write-verify-flip ordering already provides the
+        // correctness (the successor is inert until the flip; a
+        // death inside the batch leaves the pointer naming the
+        // legacy journal and a partial or inert successor the scan
+        // refuses or recovers correctly, never a silent corruption),
+        // and the flip never names an un-barriered file.
+        journal.begin_batched_reanchor();
+        for (index, transaction) in retained.iter().enumerate() {
+            // (nov29audit PERSIST-07 crash matrix) mode 1: the hard
+            // death BETWEEN two re-appended records.
+            if index == 1 && ROTATION_REANCHOR_FAULT.load(Ordering::SeqCst) == 1 {
+                std::process::abort();
+            }
+            let input = reanchor_input(transaction);
             journal.append_transaction(&input)?;
         }
         for cancellation in retained_cancellations {
@@ -788,8 +869,17 @@ pub(crate) fn rotate_journal_with(
                 &cancellation.detail,
             )?;
         }
+        // THE ONE PRE-FLIP BARRIER — the batch's single fsync,
+        // before the verification scan and the flip may proceed.
+        journal.finish_batched_reanchor()?;
         // The instance drops here — the new journal's sidecar lock
         // releases before the caller may reopen it.
+    }
+    // (nov29audit PERSIST-07 crash matrix) mode 2: the hard death
+    // after the batch's barrier, before the verification scan and
+    // the flip.
+    if ROTATION_REANCHOR_FAULT.load(Ordering::SeqCst) == 2 {
+        std::process::abort();
     }
     // (3) The verification — a full read-only scan of the new file
     // BEFORE any flip: exactly the retained identities in order with
@@ -1352,8 +1442,7 @@ mod tests {
             .filter(|transaction| transaction.id == first.id || transaction.id == third.id)
             .cloned()
             .collect();
-        let retained_cancellations: Vec<RecordedCancellation> =
-            journal.cancellations().iter().cloned().collect();
+        let retained_cancellations: Vec<RecordedCancellation> = journal.cancellations().to_vec();
         let retired = vec![second.id, fourth.id];
         drop(journal);
 
@@ -1377,5 +1466,386 @@ mod tests {
             survivors.len(),
             retained_cancellations.len()
         );
+    }
+
+    #[test]
+    fn the_batched_re_anchor_bytes_are_the_per_record_barrier_path_bytes() {
+        // (nov29audit PERSIST-07) THE DETERMINISM PIN — the
+        // tie-break law's bit-identity proof: the batched re-anchor
+        // changes the fsync POLICY and nothing else. The successor
+        // a rotation produces is byte-identical to the file the
+        // per-record-barrier path (append_transaction +
+        // append_cancellation, one fsync each — the base tree's
+        // rotation shape) writes over the same inputs in the same
+        // order. No pin, fingerprint, or save byte may move.
+        let dir = TestDir::new("p7-byte-identity");
+        let legacy = dir.journal();
+        let mut journal = T1Journal::open(&legacy).unwrap();
+        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        let second = journal.append_transaction(&tx_input(2)).unwrap();
+        let third = journal.append_transaction(&tx_input(3)).unwrap();
+        journal
+            .append_cancellation(third.id, CancellationReason::ApplicationPolicy, b"witness")
+            .unwrap();
+        let survivors: Vec<CommittedTransaction> = journal
+            .transactions()
+            .iter()
+            .filter(|transaction| transaction.id == first.id || transaction.id == third.id)
+            .cloned()
+            .collect();
+        let retained_cancellations: Vec<RecordedCancellation> = journal.cancellations().to_vec();
+        let retired = vec![second.id];
+        drop(journal);
+
+        let rotation =
+            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+                .unwrap();
+
+        // The per-record-barrier path over the same inputs, same
+        // order — the base tree's re-anchor shape.
+        let manual = dir.0.join("manual.t1");
+        {
+            let mut reference = T1Journal::open(&manual).unwrap();
+            for transaction in &survivors {
+                reference
+                    .append_transaction(&reanchor_input(transaction))
+                    .unwrap();
+            }
+            for cancellation in &retained_cancellations {
+                reference
+                    .append_cancellation(
+                        cancellation.target,
+                        cancellation.reason,
+                        &cancellation.detail,
+                    )
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            fs::read(&rotation.new_path).unwrap(),
+            fs::read(&manual).unwrap(),
+            "the batched re-anchor's successor is byte-identical to the per-record-barrier \
+             path's — only the fsync policy changed"
+        );
+    }
+
+    // ---------------------- the PERSIST-07 crash matrix (kill/resume
+    // twins — real child-process deaths inside the writes-to-flip
+    // window, the journal_process harness pattern)
+
+    use std::process::{Child, Command, ExitStatus, Stdio};
+    use std::time::{Duration, Instant};
+
+    const NA9_ROLE_ENV: &str = "S7_NA9_ROLE";
+    const NA9_PATH_ENV: &str = "S7_NA9_PATH";
+    const NA9_MODE_ENV: &str = "S7_NA9_MODE";
+    const NA9_GO_ENV: &str = "S7_NA9_GO";
+    const NA9_RESULT_ENV: &str = "S7_NA9_RESULT";
+    const NA9_WAIT: Duration = Duration::from_secs(30);
+    const NA9_POLL: Duration = Duration::from_millis(10);
+
+    /// The child entry (a no-op in a normal test run — the Batch 2
+    /// pattern): the parent spawns this same test binary with
+    /// `--exact rotation::tests::child_entry` and the role
+    /// environment set.
+    #[test]
+    fn child_entry() {
+        let Some(role) = std::env::var(NA9_ROLE_ENV).ok() else {
+            return;
+        };
+        match role.as_str() {
+            "rot-crasher" => child_rot_crasher(),
+            other => panic!("unknown role: {other}"),
+        }
+    }
+
+    /// The driver's classification both sides of the process
+    /// boundary share (deterministic by construction — the journal
+    /// order): retain the first and third transactions (the third
+    /// carrying the retained cancellation), retire the second and
+    /// fourth.
+    fn crasher_classification(
+        legacy: &Path,
+    ) -> (
+        Vec<CommittedTransaction>,
+        Vec<RecordedCancellation>,
+        Vec<TransactionId>,
+    ) {
+        let journal = T1Journal::open(legacy).expect("classification open");
+        let transactions = journal.transactions();
+        let survivors = [0usize, 2]
+            .iter()
+            .map(|&index| transactions[index].clone())
+            .collect();
+        let retired = [1usize, 3]
+            .iter()
+            .map(|&index| transactions[index].id)
+            .collect();
+        let retained_cancellations = journal.cancellations().to_vec();
+        drop(journal);
+        (survivors, retained_cancellations, retired)
+    }
+
+    /// Drives the rotation with the armed death mode and dies by
+    /// hard abort inside the writes-to-flip window. A return is the
+    /// harness failure the parent detects (the child surviving the
+    /// armed seam is the regression signal).
+    fn child_rot_crasher() {
+        wait_for_go();
+        let legacy = PathBuf::from(std::env::var(NA9_PATH_ENV).expect("path env"));
+        let mode: u8 = std::env::var(NA9_MODE_ENV)
+            .expect("mode env")
+            .parse()
+            .expect("numeric mode");
+        ROTATION_REANCHOR_FAULT.store(mode, Ordering::SeqCst);
+        let (survivors, retained_cancellations, retired) = crasher_classification(&legacy);
+        let _ = rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None);
+        std::fs::write(
+            std::env::var(NA9_RESULT_ENV).expect("result env"),
+            b"survived",
+        )
+        .expect("write result");
+    }
+
+    fn wait_for_go() {
+        let go = std::env::var(NA9_GO_ENV).expect("go env");
+        let deadline = Instant::now() + NA9_WAIT;
+        while !Path::new(&go).exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the go barrier deadline was exceeded"
+            );
+            std::thread::sleep(NA9_POLL);
+        }
+    }
+
+    fn spawn_na9_child(legacy: &Path, mode: u8) -> Child {
+        let harness = legacy.parent().expect("the legacy's directory");
+        let mut command = Command::new(std::env::current_exe().expect("current exe"));
+        command
+            .arg("--exact")
+            .arg("rotation::tests::child_entry")
+            .env(NA9_ROLE_ENV, "rot-crasher")
+            .env(NA9_PATH_ENV, legacy.display().to_string())
+            .env(NA9_MODE_ENV, mode.to_string())
+            .env(NA9_GO_ENV, harness.join("go").display().to_string())
+            .env(NA9_RESULT_ENV, harness.join("result").display().to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command.spawn().expect("spawn child")
+    }
+
+    fn release_na9_barrier(legacy: &Path) {
+        fs::write(legacy.parent().expect("dir").join("go"), b"go").expect("release barrier");
+    }
+
+    fn wait_bounded(child: &mut Child, label: &str) -> ExitStatus {
+        let deadline = Instant::now() + NA9_WAIT;
+        loop {
+            if let Some(status) = child.try_wait().expect("try wait") {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{label} exceeded the {NA9_WAIT:?} bounded wait — no hang is accepted");
+            }
+            std::thread::sleep(NA9_POLL);
+        }
+    }
+
+    /// The successor generations beside the legacy (the
+    /// `journal-*.t1` files the rotation names — never the legacy
+    /// itself, the pointer, or the ownership manifest).
+    fn successor_generations(legacy: &Path) -> Vec<PathBuf> {
+        let mut names: Vec<PathBuf> = fs::read_dir(legacy.parent().expect("dir"))
+            .expect("read the journal directory")
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("journal-") && name.ends_with(".t1"))
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_death_between_batch_records_leaves_the_pointer_unflipped_and_recovers() {
+        // (nov29audit PERSIST-07 crash matrix, mode 1) A death
+        // BETWEEN two re-appended records: the pointer never moved
+        // (the authority is still the legacy — a superset), the
+        // legacy is byte-untouched, no ownership record was
+        // written, and the partial successor is a VALID PREFIX —
+        // exactly the first re-anchored record, inert because the
+        // pointer never named it. The resume (the kill/resume
+        // twin) converges: a fresh rotation re-anchors from the
+        // legacy and flips; never a silent corruption.
+        let dir = TestDir::new("p7-death-between-records");
+        let legacy = dir.journal();
+        let mut journal = T1Journal::open(&legacy).unwrap();
+        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&tx_input(3)).unwrap();
+        journal.append_transaction(&tx_input(4)).unwrap();
+        let third = journal.transactions()[2].id;
+        journal
+            .append_cancellation(third, CancellationReason::ApplicationPolicy, b"witness")
+            .unwrap();
+        drop(journal);
+        let legacy_bytes = fs::read(&legacy).unwrap();
+
+        let mut child = spawn_na9_child(&legacy, 1);
+        release_na9_barrier(&legacy);
+        let status = wait_bounded(&mut child, "between-records crasher");
+        assert!(
+            !status.success(),
+            "the child dies between the batch's records: {status:?}"
+        );
+
+        // THE AUTHORITY NEVER MOVED.
+        assert_eq!(active_journal_path(&legacy).unwrap(), legacy);
+        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
+        assert!(
+            read_journal_generations(&legacy).unwrap().is_empty(),
+            "the death preceded the ownership record"
+        );
+        // The partial successor: a valid one-record prefix, inert.
+        let orphans = successor_generations(&legacy);
+        assert_eq!(orphans.len(), 1, "exactly the crashed successor exists");
+        let scan = T1Journal::scan_file(&orphans[0]).unwrap();
+        assert_eq!(scan.committed.len(), 1);
+        assert_eq!(scan.committed[0].id, first.id);
+        assert_eq!(scan.tail, TailState::Clean);
+        // THE RESUME CONVERGES: a fresh rotation re-anchors from the
+        // legacy and flips onto its own fresh generation.
+        let (survivors, retained_cancellations, retired) = crasher_classification(&legacy);
+        let rotation =
+            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+                .unwrap();
+        assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
+        assert_ne!(rotation.new_path, orphans[0], "a fresh nanos generation");
+        let scan = T1Journal::scan_file(&rotation.new_path).unwrap();
+        assert_eq!(scan.committed.len(), 2);
+        assert_eq!(scan.cancellations.len(), 1);
+        assert_eq!(scan.tail, TailState::Clean);
+    }
+
+    #[test]
+    fn a_death_after_the_batch_barrier_leaves_a_durable_inert_successor() {
+        // (nov29audit PERSIST-07 crash matrix, mode 2) A death AFTER
+        // the batch's single pre-flip barrier, BEFORE the
+        // verification scan and the flip: the successor is complete
+        // and durable but INERT — the pointer still names the
+        // legacy, no ownership record exists, and the resume
+        // converges on its own fresh generation. The complete
+        // orphan is harmless precisely because nothing
+        // authoritative names it.
+        let dir = TestDir::new("p7-death-after-barrier");
+        let legacy = dir.journal();
+        let mut journal = T1Journal::open(&legacy).unwrap();
+        journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&tx_input(3)).unwrap();
+        journal.append_transaction(&tx_input(4)).unwrap();
+        let third = journal.transactions()[2].id;
+        journal
+            .append_cancellation(third, CancellationReason::ApplicationPolicy, b"witness")
+            .unwrap();
+        drop(journal);
+        let legacy_bytes = fs::read(&legacy).unwrap();
+
+        let mut child = spawn_na9_child(&legacy, 2);
+        release_na9_barrier(&legacy);
+        let status = wait_bounded(&mut child, "after-barrier crasher");
+        assert!(
+            !status.success(),
+            "the child dies after the batch barrier, before the flip: {status:?}"
+        );
+
+        // THE AUTHORITY NEVER MOVED — the successor is complete but
+        // unnamed.
+        assert_eq!(active_journal_path(&legacy).unwrap(), legacy);
+        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
+        assert!(read_journal_generations(&legacy).unwrap().is_empty());
+        let orphans = successor_generations(&legacy);
+        assert_eq!(orphans.len(), 1);
+        let scan = T1Journal::scan_file(&orphans[0]).unwrap();
+        assert_eq!(
+            scan.committed.len(),
+            2,
+            "the complete re-anchored survivors"
+        );
+        assert_eq!(scan.cancellations.len(), 1);
+        assert_eq!(scan.tail, TailState::Clean);
+        // THE RESUME CONVERGES.
+        let (survivors, retained_cancellations, retired) = crasher_classification(&legacy);
+        let rotation =
+            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+                .unwrap();
+        assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
+        assert_ne!(rotation.new_path, orphans[0]);
+        let scan = T1Journal::scan_file(&rotation.new_path).unwrap();
+        assert_eq!(scan.committed.len(), 2);
+        assert_eq!(scan.cancellations.len(), 1);
+        assert_eq!(scan.tail, TailState::Clean);
+    }
+
+    #[test]
+    fn a_mid_frame_death_inside_the_batch_leaves_a_refused_inert_tail() {
+        // (nov29audit PERSIST-07 crash matrix, mode 3) A death
+        // MID-FRAME inside the batched re-append (the journal's own
+        // capture-phase seam threaded through the legacy-arm
+        // successor): the successor carries an inert tail the scan
+        // REFUSES — the audit's exact claim (a death mid-batch
+        // never a silent corruption) — and the resume converges.
+        let dir = TestDir::new("p7-death-mid-frame");
+        let legacy = dir.journal();
+        let mut journal = T1Journal::open(&legacy).unwrap();
+        journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&tx_input(3)).unwrap();
+        journal.append_transaction(&tx_input(4)).unwrap();
+        let third = journal.transactions()[2].id;
+        journal
+            .append_cancellation(third, CancellationReason::ApplicationPolicy, b"witness")
+            .unwrap();
+        drop(journal);
+        let legacy_bytes = fs::read(&legacy).unwrap();
+
+        let mut child = spawn_na9_child(&legacy, 3);
+        release_na9_barrier(&legacy);
+        let status = wait_bounded(&mut child, "mid-frame crasher");
+        assert!(
+            !status.success(),
+            "the child dies mid-frame inside the batch: {status:?}"
+        );
+
+        // THE AUTHORITY NEVER MOVED.
+        assert_eq!(active_journal_path(&legacy).unwrap(), legacy);
+        assert_eq!(fs::read(&legacy).unwrap(), legacy_bytes);
+        assert!(read_journal_generations(&legacy).unwrap().is_empty());
+        // The partial successor: nothing actionable, an inert tail
+        // the scan refuses.
+        let orphans = successor_generations(&legacy);
+        assert_eq!(orphans.len(), 1);
+        let scan = T1Journal::scan_file(&orphans[0]).unwrap();
+        assert!(scan.committed.is_empty());
+        assert!(
+            matches!(scan.tail, TailState::Inert { .. }),
+            "the truncated tail the scan refuses: {:?}",
+            scan.tail
+        );
+        // THE RESUME CONVERGES.
+        let (survivors, retained_cancellations, retired) = crasher_classification(&legacy);
+        let rotation =
+            rotate_journal_with(&legacy, &survivors, &retained_cancellations, &retired, None)
+                .unwrap();
+        assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
+        let scan = T1Journal::scan_file(&rotation.new_path).unwrap();
+        assert_eq!(scan.committed.len(), 2);
+        assert_eq!(scan.cancellations.len(), 1);
+        assert_eq!(scan.tail, TailState::Clean);
     }
 }
