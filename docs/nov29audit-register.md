@@ -216,3 +216,13 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   fingerprint repin — the fold is the identity when the cap never bites, all four D5
   digests at their original literals, the legacy-oracle battery pins it). **P3
   scoreboard: 14 of 33.**
+- **13:35–13:44Z** — **na9 LANDED — P3 WAVE 2 COMPLETE**: PR #106 merged on 20/20
+  green (`3cbcde6`). Lane `ee/na9-rotation-batch` @ `cac4385` (witness `cda8d5f` RED
+  x2 → fix `66dce5e` → the post-#103 + post-#105 freshness merges), seat-verified
+  (batched-skip-revert teeth; persist 905/0/14 composed-MEASURED at both merges; the
+  crash matrix's three kill/resume twins; the byte-identity differential — no format
+  change). The prize: the 4096-tx rotation **18.05 s → 0.996 s on the real disk
+  (18.1×)**. **P3 WAVE 2 COMPLETE: 16 of 33** (na6 4 + na8 3 + na7 3 + na11 2 +
+  na10 2 + na9 2, PRs #101/#102/#103/#104/#105/#106 — every one 20/20 green,
+  seat-verified w/ teeth, composed-MEASURED pins). The wave-3 runway is recorded
+  above.
