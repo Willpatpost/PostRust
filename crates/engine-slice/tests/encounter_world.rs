@@ -1874,3 +1874,31 @@ fn a_below_base_hit_target_refuses_rather_than_clamping() {
         "no wrong-body damage was routed"
     );
 }
+
+/// (SLICE-05, nov29audit) The round-scoped event log is BOUNDED
+/// within a round: it retains a fixed capacity of the NEWEST events
+/// (the presentation stream's own retention discipline, mirrored),
+/// never the unbounded accumulation that only a full-round `reset()`
+/// clears at the unfixed tree. The capacity this battery pins (128)
+/// is measured against the corpus: a complete scripted round — the
+/// pinned four-adversary two-wave scenario, the family's maximum —
+/// emits 61 events, so the bound holds every deterministic
+/// scenario's complete evidence with headroom while an interactive
+/// soak retains only the newest window (the follow-up commit adds
+/// the evicted-oldest `dropped_events` accounting and folds it into
+/// the fingerprinted length).
+#[test]
+fn event_log_is_bounded_within_a_round() {
+    let mut demo = EncounterDemo::new();
+    let emissions = 165; // 128 (the pinned capacity) + 37 overflow
+    for index in 1..=emissions {
+        demo.log_public(index, format!("soak marker {index}"));
+    }
+    assert!(
+        demo.encounter.events.len() <= 128,
+        "SLICE-05 — the round-scoped event log is unbounded: {} events \
+         retained after {emissions} emissions (only a full-round reset \
+         clears it)",
+        demo.encounter.events.len()
+    );
+}
