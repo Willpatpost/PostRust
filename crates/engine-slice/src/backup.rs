@@ -18,7 +18,13 @@
 //!   backup. The boundary covers both artifacts; the caller's
 //!   remaining contract is the absence of a raw out-of-discipline
 //!   writer between the reads, which the stability verification
-//!   catches after the fact.
+//!   catches after the fact). The source is proven BEFORE the
+//!   boundary creates anything: the read-only chain validation
+//!   precedes the sidecar lock's creation, so a missing or
+//!   unreadable source is refused typed with no filesystem effect —
+//!   the lock's `create(true)` can never manufacture a zero-byte
+//!   alias at a caller's database pathname (the PR-2 stop record's
+//!   defect).
 //! * **The manifest binds the set** — the complete ratified §6.2
 //!   bindings (the review corrective): the canonical head, the
 //!   journal's SHA-256, the record count, the campaign id, the last
@@ -848,12 +854,23 @@ pub fn backup_campaign(
         &active_journal_path(journal_path).map_err(|error| BackupError::Incoherent {
             detail: format!("the active-journal pointer does not resolve: {error}"),
         })?;
-    let journal_guard = JournalGuard::try_acquire(journal_path)?;
-    // (1) The source must validate — the actual chain validation; a
-    // corrupt source is refused before anything is captured.
+    // (1) THE SOURCE VALIDATES BEFORE THE BOUNDARY CREATES ANYTHING
+    // (the PR-2 stop record's fix): the read-only open and the actual
+    // chain validation run BEFORE the journal's sidecar lock exists,
+    // so a missing or unreadable source is refused typed at the
+    // read-only open with NO filesystem effect — the guard's
+    // `create(true)` can never manufacture the caller's database
+    // pathname as a zero-byte lock alias (the archived Windows probe:
+    // db `campaign.t1.lock`, journal `campaign.t1`, fresh directory —
+    // the guard produced the zero-byte "database" the open then read;
+    // pure ordering, no concurrency required). The boundary's order
+    // is otherwise unchanged: a VALID campaign's held lock still
+    // refuses typed below, and the capture still runs entirely under
+    // the guard.
     let summary = SqliteMedium::open_read_only(db_path)
         .and_then(|mut audit| audit.validate())
         .map_err(BackupError::Medium)?;
+    let journal_guard = JournalGuard::try_acquire(journal_path)?;
     let mut source = SqliteMedium::open_existing(db_path).map_err(BackupError::Medium)?;
     fs::create_dir(output_dir).map_err(|e| io_err("create the backup directory", output_dir, e))?;
     // (2) THE CAPTURE with the head-stability verification (the

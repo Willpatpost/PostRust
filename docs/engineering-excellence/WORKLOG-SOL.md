@@ -180,3 +180,62 @@ demonstrations. The capture-surface comparison remains a separate rig lane.
 [PR #82]: https://github.com/Willpatpost/PostRust/pull/82
 [run 46354496462]: https://github.com/Willpatpost/PostRust/actions/runs/46354496462
 [engine review]: ../ENGINE-REVIEW-2026-11-29.md#fixes-and-verification
+
+## 2026-11-30 overnight (UTC) — orchestrator-review-15, the overnight seat (glm-5.3-w4a8, base `a76b5ba`)
+
+Working the owner's evening sign-off directive (`OVERNIGHT-DIRECTIVE-2026-11-30.md`, the
+campaign logs). Morning summary first; dated entries below; the owner decision list is
+the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
+`nov29audit-pre-rat` @ `05d98e7`) plus the named rig legs.
+
+**Morning summary (maintained live):**
+- **Landed:** PR #86 — the repo-root `AGENTS.md` priorities law (owner-authored; made
+  protection-fresh at `129221c`; merged — main `a76b5ba`). PR #85 — the M2 reference
+  room assets (`a92b28a`; layout + README contract + both tiles). This PR — the PR-2
+  source-validation fix (queue item 1). [maintained as the night proceeds]
+- **In flight at this entry:** PR #87 (the scratch-nonce flake fix, freshness run
+  `46364125791` @ `3078949`); lane `ee/s6-store-open-race` (queue item 2, the
+  `s6_soak` journal_mode store-open race); lane `ee/m2-editor-room` (M2 stage A).
+- **Deliberately not done:** rig-device legs (no GPU here — the M2 physical
+  resize/minimize/restore demonstration and every GPU-gated battery stay owner-rig);
+  the P5 §4 parked boundaries; scripting/physics (the FUTURE-SCRIPTING-AND-DEPS gates).
+- **Owner decision list:** every nov29audit P2 fix tonight cites the pre-ratification
+  file for its direction — each exercised item appears in the dated entries for
+  morning confirm-or-overrule; the rig legs due are recorded per lane.
+
+### Dated entries
+
+- **05:31Z** — seat opened per the directive; STEP 0 reconcile: lease → OVERNIGHT SEAT;
+  the AGENTS.md law read + internalized; WORKLOG-SOL / EDITOR-ROADMAP / NEXT-STEPS /
+  the seven RATIFIED decision blocks read.
+- **05:41–05:53Z** — PR #86 made protection-fresh (`129221c`) and merged (main
+  `a76b5ba`); #85/#87 freshness-merged; **PR #85 merged on 20/20** (`a92b28a` — the
+  reference room: layout.json's four static boxes + crate + camera, both 64×64 sRGB
+  tiles, the regeneration script; textures defer to the lit-material integration).
+- **06:00Z** — **queue item 4 (A06 remainder) VERIFIED + SKIPPED**: E-S3 `fcecedd`
+  (public shim removal) and E-S4 `915e09c` (B15 re-measure) are ancestors of main;
+  `engine-renderer/src/animation.rs` retains the GPU pose packing
+  (`repack_poses*`/`ensure_pose_capacity`/`verify_pose_generation`); `engine-animation`
+  38/38 incl. the pose digest pin green in every CI tests-shard core leg tonight. No
+  remainder; nothing for M2 to want.
+- **06:15Z** — **queue item 1 LANDED (this PR): the PR-2 source-validation fix.**
+  Lane `ee/pr2-source-validation` @ `439a489` (witness `ad0efb8` RED → fix `bbe6b2d` →
+  evidence `439a489`), seat-verified against the tree: the stop record's witness
+  reproduced public-API (the database pathname = the journal's `<journal>.lock`
+  sidecar — RED at the base on both arms: the refusal came from the guard's own
+  zero-byte alias, `op "verify journal_mode"` on Linux vs the probe's
+  `op "open read-only"` on Windows, the same ordering defect); the fix moves the
+  read-only open + chain validation BEFORE `JournalGuard::try_acquire` (no sidecar
+  until the source is proven; held-lock Quiescence contention, pointer refusals, and
+  the racing-writer oracle preserved; the valid path byte-identical — store.db
+  1,003,520 B + journal.t1 55,127 B, 0 differing bytes, only `captured_at_nanos`
+  differs in the MANIFEST). Evidence: the unrelated populated WAL database refuses
+  TYPED (`op "read meta row"`) with its bytes, schema text, 3-row table, and journal
+  mode read back through SQLite and standing untouched, no sidecar, no output. Gates
+  seat-rerun: fmt 0, clippy `-D warnings` 0, pp_b1_backup **17/17** (16+1), pp_b3_rotation
+  14/14, cli_corpus 22/22 (lane), workspace all-targets check 0. **Pin companion (this
+  commit): heavy g1 expected 516→517** (MEASURED at `439a489`, the workflow awk
+  verbatim, zero failures — `reports/pr2-heavy-g1-439a489.log` in the campaign logs),
+  aggregate 866→867, selftest literals + header moved and **all selftest cases green**
+  (the doctored-sum control bites at 868≠867). This closes the roadmap's "use backup
+  on valuable data" release-decision row's last open witness.
