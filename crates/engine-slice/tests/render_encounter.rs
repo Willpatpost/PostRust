@@ -458,13 +458,26 @@ fn encounter_camera_weapons_cover_and_resize_reach_pixels() {
          pixels) — the live-path zeros are proven absence"
     );
     assert_eq!(renderer.stats().validation_errors, 0);
+    // The caller's renderer must RETIRE before the §3.1 A/B phase:
+    // the phase creates its own route-A renderer on this window, and
+    // Win32 refuses a second swapchain on a live HWND
+    // (ERROR_NATIVE_WINDOW_IN_USE_KHR, the 2026-12-01 rig session) —
+    // the headless/lavapipe surface permits the overlap, the real
+    // driver does not. The drop-then-create cycle on one window is
+    // the render_scene_separation precedent (its second renderer,
+    // CI-green on the offscreen route and rig-green on the real
+    // driver). The validation assert above is this renderer's final
+    // one: the A/B phase never touches it (the phase's own renderers
+    // carry their checks), so the trailing post-phase assert the
+    // first form carried read a counter nothing could have moved —
+    // it is dropped with the renderer, not weakened.
+    drop(renderer);
     // §3.1's A/B phase rides THIS test (SDL's one-initializing-test-
     // per-binary rule — the render_orientation precedent; the
     // sdl3 wrapper's thread-local main-thread declaration makes a
     // second SDL-initializing test in the same binary race-fail on
     // the multi-threaded CI harness, run 46376751265).
     resident_statics_ab_compare(&mut app);
-    assert_eq!(renderer.stats().validation_errors, 0);
 }
 
 /// §3.1's PIXEL-IDENTITY DEVICE GATE: the resident upload-once route
