@@ -1,5 +1,5 @@
 PostRust editor alpha — first-run guide
-=======================================
+========================================
 
 This is a portable alpha: a plain directory you copied. There is no
 installer and nothing was written anywhere on the machine by the copy
