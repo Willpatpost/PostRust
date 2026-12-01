@@ -537,7 +537,20 @@ jobs:
           # nonfinite light at a migrated site surfaces the typed
           # refusal, never the silent placeholder); the shard sum
           # control moves 2029 -> 2028 in step.
-          expected=393
+          # (2026-12-01 §2a riding list, the r2s lane — the pooled
+          # per-level mip copies + the sRGB post generation) +5
+          # passed: 3 lib tests (the mip_chain_pool_oracle module —
+          # the plan-matches oracle, the per-level bit-compare, the
+          # one-record census + the wiring pins) + 2 color_contract
+          # witnesses (the sRGB-attachment compose narrowing, RED
+          # first at a546f08; the no-encode generation's existence +
+          # difference) — MEASURED 398/9 at the lane tip 38d8d0e
+          # (this step's awk, exit 0, zero failures, seat-verified
+          # w/ teeth x3 + the byte-identity proof: post.spv
+          # sha256-identical to base in BOTH profiles, the composed
+          # source round-trips the base monolith byte-for-byte); the
+          # shard sum control moves 2028 -> 2033 in step.
+          expected=398
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2599,7 +2612,18 @@ jobs:
           # freshness-merged tree through #128 (this step's awk,
           # exit 0, zero failures, seat-verified); the shard sum
           # control moves 2029 -> 2028 in step.
-          expected=393
+          # (2026-12-01 §2a riding list, the r2s lane) +5 passed:
+          # the mip_chain_pool_oracle module (3) + the two
+          # color_contract witnesses (the sRGB-attachment compose
+          # narrowing, RED first at a546f08; the no-encode
+          # generation's existence + difference) — MEASURED 398/0/9
+          # at the lane tip 38d8d0e (this step's awk, exit 0, zero
+          # failures, seat-verified w/ teeth x3); the ladder
+          # witness's sRGB pin MOVED to the narrowed composition
+          # with rationale (every still-unsupported shape keeps its
+          # refusal + a new out-of-both-tiers refusal case); the
+          # shard sum control moves 2028 -> 2033 in step.
+          expected=398
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
