@@ -1226,3 +1226,36 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
    ripple — exactly the measured candidate). Explicitly NOT authorized:
    M3 kickoff, PERSIST-17's mechanical follow-ups, the combat-twin scratch
    arm, IDEA-BOARD §3.2+ — all stop at the owner's door.
+
+## 2026-12-01 (UTC) — the rig session's device-bar closures, PR #123, and the M3→M4→M5 chain kickoff
+
+The owner ran the 2026-12-01 rig session on the Windows rig (RTX 5070 Ti,
+release, serial GPU discipline, tree `ae6c6bf`, agent-assisted) and ruled
+"I agree with all of your recommendations" on the decision brief —
+provenance `OWNER-DIRECTIVE-2026-12-01-evening.md` +
+`OWNER-DIRECTIVE-2026-12-01-M4M5.md` (the campaign logs, verbatim); the
+full session record with every measured row is
+[ENGINEERING-EXCELLENCE/RIG-SESSION-2026-12-01.md](engineering-excellence/RIG-SESSION-2026-12-01.md).
+IDEA-BOARD §1's device bars closed: rows 12 (P4 capture latency FLAT
+on-device), 14 (S4 smoke + Windows count), 17 (X2 git-worktree), 19
+(instanced_draws syncval — the pod artifact confirmed), and 16 (E8 — with
+**PR #123**, the same-session WIN32 fix for the A/B gate's
+`ERROR_NATIVE_WINDOW_IN_USE_KHR`: drop-then-create, merged 20/20 at main
+`da5b27d`, run 46575792270; the resident upload-once route byte-equal to
+the batch path on device, 0 differing bytes of 1,920,000); row 5's
+`try_cascade_for` is DEVICE-PROVEN (byte-identical captures), which meets
+the owner's pre-authorization condition for the legacy `cascade_for`
+wrapper retirement. The environment fact recorded on the board's §1
+preamble: the rig's NVIDIA Win32 driver does not implement
+VK_EXT_headless_surface — offscreen is lavapipe/CI-only; the rig route is
+SDL_VIDEODRIVER=windows. The directives then returned the relay to ACTIVE
+MODE: the M3 kickoff (the pitch-limit fix first; the in-memory
+reversible-op stack per the owner's rulings; outliner; inspector; the
+lit-material integration as the first renderer task), the §2 dispatches
+(this landing's `--app` flag-shaped-root refusal + the build_anchor
+identity bound among them), and the chained M4/M5 authorization (M4 play
+= the player scenario; journal-as-undo = inverse transactions through the
+existing commit pipeline; M5 = the hand-rolled glTF subset importer, zero
+new deps, assets as content-hash-addressed files, the alpha as a
+self-contained portable directory). The engagement register carries the
+full row set on `docs/nov29audit` @ `6aa413e`.
