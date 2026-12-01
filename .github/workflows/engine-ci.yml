@@ -4415,7 +4415,26 @@ jobs:
           # version check dropped -> the container witness RED); the
           # heavy sum control moves 967 -> 986 in step (ignored 47,
           # result lines 58, the census 80: all unmoved).
-          expected=627
+          # (2026-12-01, the m5c lane — the import/place flow + the
+          # crate-mesh replacement, the M5 chain's composition lane)
+          # +6 platform-uniform passed: the engine-slice lib 293 ->
+          # 299 (the 6-witness battery — the journal pair-diff
+          # fix's asset-only leg RED first at 7096ee3 [the phantom
+          # undo step], the import/place flow w/ the hand-computed
+          # merge oracle, the M2-authoring-session repeat incl.
+          # undo through the m4b adapter + the un-replaced twin
+          # control, the failed-reimport leg, the missing/corrupt/
+          # heal legs, the never-fight routing; presentation-gated —
+          # the headless lib stays 134), no new binaries — MEASURED
+          # 633/47/58 at the lane tip bafbd55 (this step's awk incl.
+          # the --doc leg, exit 0, zero failures, seat-verified w/
+          # teeth x3 — the pairing skip neutralized -> the pair-diff
+          # witness RED at depth 1 vs 0; the fail-early order
+          # swapped -> the store received the corrupt bytes, 2 vs 1;
+          # the box never clearing -> the replacement witness RED);
+          # the heavy sum control moves 986 -> 992 in step (ignored
+          # 47, result lines 58, the census 80: all unmoved).
+          expected=633
           expected_ignored=47
           expected_results=58
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
