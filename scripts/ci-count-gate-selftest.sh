@@ -32,7 +32,7 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (928/68/91 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
+#      (930/68/91 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
 #      + na23: g3 +3 +1 + g1 lib +12 + g1 +2, then g1 +3 + g3 +1,
 #      then g3 +2 (the SLICE-05 witnesses), then g1 lib +8 (the na22
 #      slice-batch witnesses), then na23 g1 +4 + g3 +1 (the SHELL-10
@@ -216,7 +216,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=2021
+aggregate_passed=2029
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -296,13 +296,13 @@ done
 # here fails. (nov29audit na1, 2026-11-30: all three moved +1 — the
 # PERSIST-01 envelope witness is platform-uniform.)
 blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
-if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=911'; then
-  note "persist Darwin pin 911 present (914 minus the linux-gated trio, na18 +7 + the na24 corrective +1)"
+if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=919'; then
+  note "persist Darwin pin 919 present (922 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated)"
 else
   failed "persist Darwin pin 887 missing"
 fi
-if printf '%s\n' "$blk" | grep -qF '*) expected=861'; then
-  note "persist Windows pin 861 retained in the case statement (na18 +7 + the na24 corrective +1)"
+if printf '%s\n' "$blk" | grep -qF '*) expected=868'; then
+  note "persist Windows pin 868 retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated)"
 else
   failed "persist Windows pin 860 lost from the case statement"
 fi
@@ -454,7 +454,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 928 ] && note "the three heavy-group passed pins sum to the current aggregate (928)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 928"
+[ "$heavy_sum_p" -eq 930 ] && note "the three heavy-group passed pins sum to the current aggregate (930)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 930"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
@@ -504,8 +504,8 @@ for g in g1 g2 g3; do
   dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   dsum=$((dsum + dp))
 done
-if [ "$dsum" -eq 928 ]; then
-  failed "a moved group pin still summed to 928 (the sum control cannot bite)"
+if [ "$dsum" -eq 930 ]; then
+  failed "a moved group pin still summed to 930 (the sum control cannot bite)"
 else
   note "a moved group pin breaks the sum control (doctored sum $dsum)"
 fi
