@@ -163,7 +163,12 @@ pub fn latest_session_anchor(
         }
         let record = medium.read_record(&current)?;
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            // (PERSIST-17, the p17 follow-up lane) The walk-core
+            // lock-free read: the anchor descent is a medium CLIENT
+            // (head and read_record each coordinate themselves;
+            // nothing is held across this read), and the probed
+            // objects are chain-published content.
+            let bytes = medium.read_object_unlocked(&object)?;
             if is_session_object(&bytes) {
                 // THE NEWEST authoritative session snapshot: the
                 // domain must be EXACTLY the supported version (a

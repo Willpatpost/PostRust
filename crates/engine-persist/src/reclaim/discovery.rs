@@ -41,8 +41,16 @@ impl BeginReads for MediumReads<'_> {
     fn read_record_bytes(&mut self, id: &Hash) -> Result<Vec<u8>, MediumError> {
         Ok(self.medium.read_record(id)?.canonical_bytes())
     }
+    // (PERSIST-17, the p17 follow-up lane) The walk-core lock-free
+    // read: this adapter is the GENERIC-MEDIUM reader — every
+    // production consumer is a lock-free client context (the
+    // accounting and the range observation's discovery stage walk
+    // through public calls that coordinate themselves; the
+    // providers' own locked paths use their INTERNAL readers —
+    // LocalLockedReads/SqliteBeginReads — never this adapter), so
+    // the object arm reaches the provider's lock-free form.
     fn read_object_bytes(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
-        self.medium.read_object(hash)
+        self.medium.read_object_unlocked(hash)
     }
 }
 
@@ -1147,7 +1155,7 @@ pub fn founding_identity_medium(medium: &mut dyn CanonicalMedium) -> Result<Hash
         }
         let record = medium.read_record(&current)?;
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            let bytes = medium.read_object_unlocked(&object)?;
             if StoredObject::new(bytes.clone())?.domain()
                 == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
             {
@@ -1912,7 +1920,7 @@ pub fn verify_canonical_v1_audit(
         let record = medium.read_record(&current)?;
         let parent = record.parent;
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            let bytes = medium.read_object_unlocked(&object)?;
             let domain = StoredObject::new(bytes.clone())?.domain().to_owned();
             if domain == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN {
                 let decoded = crate::checkpoint::CheckpointMetadata::decode(&bytes)
@@ -2079,7 +2087,7 @@ pub fn verify_installed_v1_audit(
         let record = medium.read_record(&current)?;
         let parent = record.parent;
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            let bytes = medium.read_object_unlocked(&object)?;
             let domain = StoredObject::new(bytes.clone())?.domain().to_owned();
             if domain == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN {
                 let decoded = crate::checkpoint::CheckpointMetadata::decode(&bytes)
@@ -2259,7 +2267,7 @@ pub fn verify_completion_state(
     let survivors = survivor_objects(medium, &exclusion)?;
     let partition = partition_reclaim(&ledger.units, &survivors)?;
     for identity in &partition.mandatory {
-        match medium.read_object(identity) {
+        match medium.read_object_unlocked(identity) {
             Err(MediumError::MissingObject { .. }) => {}
             Ok(_) => {
                 return Err(MediumError::Chain {
@@ -2273,7 +2281,7 @@ pub fn verify_completion_state(
         // A deferred identity is a required surviving object: its
         // absence is a postcondition violation (the shared evidence
         // the marker certifies as preserved).
-        medium.read_object(identity)?;
+        medium.read_object_unlocked(identity)?;
     }
     Ok((
         partition.mandatory.len() as u64,
@@ -2304,7 +2312,7 @@ pub fn find_installed_completion(
                     rule: "reclamation-complete/marker-malformed",
                 });
             };
-            let bytes = medium.read_object(&object)?;
+            let bytes = medium.read_object_unlocked(&object)?;
             let marker = ReclamationComplete::decode(&bytes).map_err(MediumError::Format)?;
             if marker.mk != *mk {
                 return Err(MediumError::Chain {
@@ -2314,7 +2322,7 @@ pub fn find_installed_completion(
             return Ok(Some((current, marker)));
         }
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            let bytes = medium.read_object_unlocked(&object)?;
             if StoredObject::new(bytes.clone())?.domain()
                 == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
             {
@@ -2400,7 +2408,7 @@ pub fn verify_reclamation_complete(
         }
         let record = medium.read_record(&current)?;
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            let bytes = medium.read_object_unlocked(&object)?;
             let domain = StoredObject::new(bytes.clone())?.domain().to_owned();
             if domain == RECLAMATION_COMPLETE_DOMAIN {
                 // A completion marker ABOVE the requested one: a
@@ -2463,7 +2471,7 @@ pub fn verify_reclamation_complete(
             rule: "reclamation-complete/marker-malformed",
         });
     };
-    let bytes = medium.read_object(&object)?;
+    let bytes = medium.read_object_unlocked(&object)?;
     let marker = ReclamationComplete::decode(&bytes).map_err(MediumError::Format)?;
     if marker.mk != *mk {
         return Err(MediumError::Chain {
@@ -2519,7 +2527,7 @@ pub fn verify_reclamation_complete(
     let survivors = survivor_objects(medium, &exclusion)?;
     let partition = partition_reclaim(&ledger.units, &survivors)?;
     for identity in &partition.mandatory {
-        match medium.read_object(identity) {
+        match medium.read_object_unlocked(identity) {
             Err(MediumError::MissingObject { .. }) => {}
             Ok(_) => {
                 return Err(MediumError::Chain {
@@ -2573,7 +2581,7 @@ pub fn verify_reclamation_complete(
         let later_survivors = survivor_objects(medium, &later_exclusion)?;
         let later_partition = partition_reclaim(&later_ledger.units, &later_survivors)?;
         for identity in &later_partition.mandatory {
-            match medium.read_object(identity) {
+            match medium.read_object_unlocked(identity) {
                 Err(MediumError::MissingObject { .. }) => {}
                 Ok(_) => {
                     return Err(MediumError::Chain {
@@ -2596,7 +2604,7 @@ pub fn verify_reclamation_complete(
                 if later_covered.contains(&identity)
                     && later_partition.mandatory.contains(&identity)
                 {
-                    match medium.read_object(&identity) {
+                    match medium.read_object_unlocked(&identity) {
                         Err(MediumError::MissingObject { .. }) => {
                             later_accounted.insert(identity);
                         }
@@ -2631,7 +2639,7 @@ pub fn verify_reclamation_complete(
             });
         }
         for identity in &later_partition.deferred {
-            medium.read_object(identity)?;
+            medium.read_object_unlocked(identity)?;
         }
         // Verified: its manifest joins the attribution coverage.
         for unit in &later_ledger.units {
@@ -2657,7 +2665,7 @@ pub fn verify_reclamation_complete(
                 && !accounted.contains(&identity)
                 && partition.mandatory.contains(&identity)
             {
-                match medium.read_object(&identity) {
+                match medium.read_object_unlocked(&identity) {
                     Err(MediumError::MissingObject { .. }) => {
                         accounted.insert(identity);
                     }
@@ -2700,7 +2708,7 @@ pub fn verify_reclamation_complete(
     // the accounted ones are absent BY the later verified
     // retirement's certified deletion.
     for identity in &partition.deferred {
-        medium.read_object(identity)?;
+        medium.read_object_unlocked(identity)?;
     }
     Ok(marker)
 }

@@ -191,7 +191,13 @@ fn find_witness_record_by_key(
         let record = medium.read_record(&current)?;
         let mut first_object: Option<Vec<u8>> = None;
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            // (PERSIST-17, the p17 follow-up lane) The walk-core
+            // lock-free read: the witness walks are medium CLIENTS
+            // (each public call — head, verify_begin_authority_v2,
+            // read_record — coordinates itself; none is held across
+            // this read), and the objects are chain-published
+            // witness/metadata content.
+            let bytes = medium.read_object_unlocked(&object)?;
             if StoredObject::new(bytes.clone())?.domain()
                 == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
             {
@@ -1247,7 +1253,7 @@ pub fn verify_installed_ancestry_witness(
         });
     }
     let metadata_object = mk_record.content_refs[0];
-    let meta_bytes = medium.read_object(&metadata_object)?;
+    let meta_bytes = medium.read_object_unlocked(&metadata_object)?;
     let metadata =
         crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).map_err(MediumError::Format)?;
     // (C1) The index-shape parity with the A0 composite: the
@@ -1322,7 +1328,7 @@ fn witness_key_occupied(
         // content, and the record-level walk below remains
         // fail-closed on its own facts.
         if let Some(object) = record.content_refs.first().copied()
-            && let Ok(bytes) = medium.read_object(&object)
+            && let Ok(bytes) = medium.read_object_unlocked(&object)
             && let Ok(stored) = StoredObject::new(bytes.clone())
             && stored.domain() == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
             && let Ok(metadata) = crate::checkpoint::CheckpointMetadata::decode(&bytes)
@@ -1511,7 +1517,7 @@ fn find_installed_witness_family_bounded(
             let record = medium.read_record(&current)?;
             let mut first_object: Option<Vec<u8>> = None;
             if let Some(object) = record.content_refs.first().copied() {
-                let bytes = medium.read_object(&object)?;
+                let bytes = medium.read_object_unlocked(&object)?;
                 if StoredObject::new(bytes.clone())?.domain()
                     == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
                 {
@@ -1643,7 +1649,7 @@ fn verify_installed_witness_streaming(
                 rule: "ancestry-witness/installed-state-integrity",
             });
         };
-        let bytes = medium.read_object(&object)?;
+        let bytes = medium.read_object_unlocked(&object)?;
         let shard = AncestryWitnessShard::decode(&bytes).map_err(MediumError::Format)?;
         if shard.mk != manifest.mk
             || shard.shard_index != shard_index
@@ -1842,7 +1848,7 @@ pub fn publish_ancestry_witness(
         });
     }
     let metadata_object = mk_record.content_refs[0];
-    let meta_bytes = medium.read_object(&metadata_object)?;
+    let meta_bytes = medium.read_object_unlocked(&metadata_object)?;
     let metadata =
         crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).map_err(MediumError::Format)?;
     // (0c) The index shape: unique member identities and epochs.

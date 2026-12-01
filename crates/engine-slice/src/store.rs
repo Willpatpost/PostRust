@@ -201,6 +201,28 @@ impl CanonicalMedium for SessionStore {
         }
     }
 
+    /// (PERSIST-17, the p17 follow-up lane) The walk-core form's
+    /// dispatch through the store: the pure delegation to the
+    /// selected provider's `read_object_unlocked` — the production
+    /// commit-path walks reach the lock-free form ONLY through this
+    /// override (the trait's default would route them back through
+    /// the locking `read_object`). The wrapper holds no coordination
+    /// of its own; the unlocked form's legality is the caller's
+    /// (the generic walk cores' single-writer discipline) and the
+    /// provider's override (the local file medium's lock-free load;
+    /// the SQLite provider's reads carry no per-object coordination,
+    /// so its inherited default keeps exactly its behavior).
+    fn read_object_unlocked(
+        &mut self,
+        hash: &engine_persist::Hash,
+    ) -> Result<Vec<u8>, MediumError> {
+        match self {
+            SessionStore::Local(medium) => medium.read_object_unlocked(hash),
+            #[cfg(feature = "sqlite")]
+            SessionStore::Sqlite(medium) => medium.read_object_unlocked(hash),
+        }
+    }
+
     fn validate(&mut self) -> Result<ChainSummary, MediumError> {
         match self {
             SessionStore::Local(medium) => medium.validate(),
@@ -559,9 +581,9 @@ pub(crate) mod unlock_dispatch_tests {
             other => panic!("the fixture founding must be accepted: {other:?}"),
         };
         for (epoch, index) in (1u64..=3).enumerate() {
-            let record = census_regular(head, epoch as u64, index as u64);
+            let record = census_regular(head, epoch as u64, index);
             head = match medium
-                .append(&record, &[census_object(index as u64)], Some(head))
+                .append(&record, &[census_object(index)], Some(head))
                 .unwrap()
             {
                 AppendOutcome::Accepted { id, .. } => id,

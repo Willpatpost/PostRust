@@ -451,10 +451,10 @@ impl CanonicalMedium for DelegatingWrapper {
     }
 
     /// The WRAPPER SHAPE the engine-slice media land: the pure
-    /// delegation to the provider's lock-free form (the wrapper
-    /// holds no coordination of its own; the unlocked form's
-    /// legality is the caller's — the walk cores' single-writer
-    /// discipline — and the provider's override).
+    /// one-line delegation to the provider's lock-free form (the
+    /// wrapper holds no coordination of its own; the unlocked
+    /// form's legality is the caller's — the walk cores'
+    /// single-writer discipline — and the provider's override).
     fn read_object_unlocked(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
         self.inner.read_object_unlocked(hash)
     }

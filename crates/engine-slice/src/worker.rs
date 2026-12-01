@@ -88,6 +88,16 @@ pub enum MediumOp {
     ReadObject {
         hash: Hash,
     },
+    /// (PERSIST-17, the p17 follow-up lane) The walk-core object
+    /// read through the queue: the SAME hash-verified load as
+    /// [`MediumOp::ReadObject`] WITHOUT the provider's per-object
+    /// coordination — the walked cores' lock-free form (safe under
+    /// the single-writer discipline; the worker executes jobs
+    /// serially, so the read never overlaps the worker's own
+    /// publications).
+    ReadObjectUnlocked {
+        hash: Hash,
+    },
     /// The verified classification of a stored content object (the
     /// S6-C4 read-path corrective): the worker performs the SAME
     /// full-object hash verification as `ReadObject` and returns only
@@ -249,6 +259,10 @@ fn class_of(op: &MediumOp) -> WorkerOpClass {
         MediumOp::Append { .. } | MediumOp::AdmittedAppend { .. } => WorkerOpClass::Append,
         MediumOp::ReadRecord { .. }
         | MediumOp::ReadObject { .. }
+        // (PERSIST-17, the p17 follow-up lane) the walk-core
+        // unlocked read: the same transport class as the locking
+        // read (a read job — the rig's tables stay comparable).
+        | MediumOp::ReadObjectUnlocked { .. }
         | MediumOp::ClassifyObject { .. } => WorkerOpClass::Read,
         MediumOp::Validate => WorkerOpClass::Validate,
         MediumOp::ReconcileUnknown { .. } => WorkerOpClass::Reconcile,
@@ -671,6 +685,12 @@ fn execute(store: &mut SessionStore, op: MediumOp) -> Result<WorkerReply, Medium
             .map(WorkerReply::Append),
         MediumOp::ReadRecord { id } => store.read_record(&id).map(WorkerReply::ReadRecord),
         MediumOp::ReadObject { hash } => store.read_object(&hash).map(WorkerReply::ReadObject),
+        // (PERSIST-17, the p17 follow-up lane) The walk-core form:
+        // the store's own unlocked dispatch (the SessionStore
+        // override) — never the worker re-deriving anything.
+        MediumOp::ReadObjectUnlocked { hash } => store
+            .read_object_unlocked(&hash)
+            .map(WorkerReply::ReadObject),
         MediumOp::ClassifyObject { hash } => store
             .classify_object(&hash)
             .map(WorkerReply::ClassifyObject),
@@ -706,7 +726,9 @@ fn job_kind(op: &MediumOp) -> Option<JobKind> {
     match op {
         MediumOp::Append { .. } | MediumOp::AdmittedAppend { .. } => Some(JobKind::Append),
         MediumOp::ReconcileUnknown { .. } => Some(JobKind::Reconcile),
-        MediumOp::ReadObject { .. } => Some(JobKind::ReadObject),
+        MediumOp::ReadObject { .. } | MediumOp::ReadObjectUnlocked { .. } => {
+            Some(JobKind::ReadObject)
+        }
         MediumOp::ClassifyObject { .. } => Some(JobKind::ReadObject),
         _ => None,
     }
@@ -1036,6 +1058,23 @@ impl CanonicalMedium for WorkerMedium {
         match self.request(MediumOp::ReadObject { hash: *hash })? {
             WorkerReply::ReadObject(bytes) => Ok(bytes),
             other => unreachable!("the read-object request returned {other:?}"),
+        }
+    }
+
+    /// (PERSIST-17, the p17 follow-up lane) The walk-core form
+    /// through the queue: the unlocked read rides the same
+    /// admission, health, and reply discipline as every read job —
+    /// the worker executes it against the store's own unlocked
+    /// dispatch (the SessionStore override → the provider's
+    /// lock-free load). The proxy holds no coordination of its own;
+    /// the unlocked form's legality is the caller's (the generic
+    /// walk cores' single-writer discipline), and the worker's
+    /// serial execution means the read never overlaps the worker's
+    /// own publications.
+    fn read_object_unlocked(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+        match self.request(MediumOp::ReadObjectUnlocked { hash: *hash })? {
+            WorkerReply::ReadObject(bytes) => Ok(bytes),
+            other => unreachable!("the unlocked read-object request returned {other:?}"),
         }
     }
 
