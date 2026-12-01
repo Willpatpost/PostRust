@@ -4226,7 +4226,15 @@ jobs:
           # merged tip e4e3389 (this step's awk incl. the --doc leg,
           # exit 0, zero failures, seat-verified w/ teeth x2); the
           # heavy sum control moves 909 -> 914 in step.
-          expected=556
+          # (2026-12-01 §2d, the res lane) +1 platform-uniform
+          # passed: the build_anchor identity-bound lib witness
+          # (na1's recorded residual, closed by the owner's evening
+          # directive) — MEASURED 557/47/57 at the lane tip 08e0a53
+          # (this step's awk incl. the --doc leg, exit 0, zero
+          # failures, seat-verified w/ teeth x3 + the committed-RED
+          # re-run at 49c3290); the heavy sum control moves
+          # 914 -> 916 in step.
+          expected=557
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -4327,7 +4335,15 @@ jobs:
           # at the merged tip e4e3389 (this step's awk, exit 0,
           # zero failures, seat-verified w/ teeth x2); the heavy sum
           # control moves 909 -> 914 in step.
-          expected=254
+          # (2026-12-01 §2d, the res lane) +1 platform-uniform
+          # passed: the --app flag-shaped-root corpus witness
+          # (na4's recorded residual — `--app new --no-overlay`
+          # created a project named `--no-overlay` at the base;
+          # cli_corpus 24 -> 25) — MEASURED 255/7/20 at the lane
+          # tip 08e0a53 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x3 + the committed-RED re-run at
+          # 49c3290); the heavy sum control moves 914 -> 916 in step.
+          expected=255
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)
