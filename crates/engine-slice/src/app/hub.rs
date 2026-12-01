@@ -2,6 +2,7 @@
 
 mod view;
 
+use std::f32::consts::FRAC_PI_3;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, RenderConfig,
-    Renderer,
+    Renderer, SceneFrame,
 };
 use engine_shell::{
     DriverPreference, Event, InputSnapshot, KeyModifiers, Keycode, MouseButton, ShellApp,
@@ -21,6 +22,7 @@ use super::edit::{self, EditMachine, EditOutcome};
 use super::inspector::{self, AXIS_NAMES, Inspector};
 use super::ops::{OpStack, SceneField, SceneOp};
 use super::outliner::Outliner;
+use super::play::PlaySession;
 use super::preferences::{Preferences, PreferencesStore};
 use super::viewport;
 use view::{HubView, Layout, MENU_SIZE};
@@ -43,6 +45,17 @@ enum Action {
     Back,
     Close,
     Save,
+    /// M4: start the play session (the runtime instance derived from
+    /// the authored scene — the PLAYER scenario).
+    Play,
+    /// M4: toggle the play pause (the movement clock's freeze).
+    Pause,
+    /// M4: request the single-tick step (the paused debugging
+    /// gesture; consumed by the next paused frame).
+    Step,
+    /// M4: stop the play session — the authored room returns with
+    /// its original state.
+    Stop,
     Quit,
 }
 
@@ -72,13 +85,24 @@ enum Screen {
 /// together at open (the machine's working translation starts at
 /// the durable one and the op history starts EMPTY, so a reopened
 /// project starts clean with NO undo history: it does not survive
-/// restart at M3, the owner's ruling).
+/// restart at M3, the owner's ruling) — plus the M4 play session
+/// (`None` while editing): while a session is live the EDITOR
+/// surfaces freeze (the edit machine stops stepping, the panels and
+/// their shortcuts suspend — the never-fight contract's play half)
+/// and hold their whole state verbatim, so stopping returns the
+/// authored room exactly as it was.
 struct ProjectScreen {
     project: Project,
     edit: EditMachine,
     ops: OpStack,
     outliner: Outliner,
     inspector: Inspector,
+    /// The M4 play session — the runtime instance derived at
+    /// play-start from the authored scene. Structurally isolated:
+    /// the session owns its derived world and player and holds no
+    /// reference to any field above, so no runtime change can reach
+    /// the authored data.
+    play: Option<PlaySession>,
 }
 
 impl ProjectScreen {
@@ -252,6 +276,10 @@ impl Hub {
             }
             (Screen::Project(_), Action::Close) => self.error = self.close_project().err(),
             (Screen::Project(_), Action::Save) => self.save_project(),
+            (Screen::Project(_), Action::Play) => self.start_play(),
+            (Screen::Project(_), Action::Pause) => self.toggle_play_pause(),
+            (Screen::Project(_), Action::Step) => self.request_play_step(),
+            (Screen::Project(_), Action::Stop) => self.stop_play(),
             (Screen::Home | Screen::Project(_), Action::Quit) => self.quit = true,
             _ => {}
         }
@@ -295,6 +323,7 @@ impl Hub {
                     ops: OpStack::new(),
                     outliner: Outliner::new(),
                     inspector: Inspector::new(),
+                    play: None,
                 }));
             }
             Err(error) => self.error = Some(error),
@@ -320,6 +349,71 @@ impl Hub {
                 self.error = None;
             }
             Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// Whether a play session is live on the project screen.
+    fn playing(&self) -> bool {
+        matches!(&self.screen, Screen::Project(state) if state.play.is_some())
+    }
+
+    /// M4: starts the play session — the runtime instance derived at
+    /// play-start from the authored scene (the PLAYER scenario, the
+    /// reference room's player spawn). The never-fight contract
+    /// gates the start exactly as undo/redo are gated: an in-flight
+    /// drag owns the working translation and a live inspector entry
+    /// owns the keyboard, so play REFUSES until the interaction ends
+    /// (the refusal names the correction path in the error line).
+    /// The session derives from the WORKING translation — the room
+    /// the author sees is the room that plays.
+    fn start_play(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if state.edit.drag_in_flight() {
+            self.error = Some("Release the drag before playing.".to_owned());
+            return;
+        }
+        if state.inspector.is_active() {
+            self.error = Some("Commit or cancel the entry before playing.".to_owned());
+            return;
+        }
+        self.error = None;
+        state.play = Some(PlaySession::start(state.edit.translation()));
+    }
+
+    /// M4: toggles the play pause (the movement clock's freeze —
+    /// paused frames advance nothing and discard their input; the
+    /// freeze edge clears the driver's pending buffer).
+    fn toggle_play_pause(&mut self) {
+        if let Screen::Project(state) = &mut self.screen
+            && let Some(play) = state.play.as_mut()
+        {
+            play.pause();
+        }
+    }
+
+    /// M4: records the single-tick step request (the T key's
+    /// decision half — the paused frame consumes it with the frame's
+    /// intent; a running frame drops it, the live clock owns
+    /// advancement).
+    fn request_play_step(&mut self) {
+        if let Screen::Project(state) = &mut self.screen
+            && let Some(play) = state.play.as_mut()
+        {
+            play.request_step();
+        }
+    }
+
+    /// M4: stops the play session. Dropping the instance IS the
+    /// stop: the session held no authored state (the isolation is
+    /// structural), so the authored room returns with its original
+    /// state — the frozen editor surfaces resume exactly where they
+    /// suspended.
+    fn stop_play(&mut self) {
+        if let Screen::Project(state) = &mut self.screen {
+            state.play = None;
+            self.error = None;
         }
     }
 
@@ -486,8 +580,11 @@ impl Hub {
         // while a drag is in flight (the interaction in progress
         // owns the working translation); an empty history or a
         // cleared branch is a silent no-op, like every other
-        // keyless gesture.
-        if shortcut && matches!(self.screen, Screen::Project(_)) {
+        // keyless gesture. M4: the history is FROZEN while a play
+        // session is live (the play surface owns the keyboard —
+        // undo through a frozen edit machine would be a never-fight
+        // violation), so the arm gates on the session too.
+        if shortcut && matches!(self.screen, Screen::Project(_)) && !self.playing() {
             match key {
                 Keycode::Z if !repeat => return KeyRoute::Undo,
                 Keycode::Y if !repeat => return KeyRoute::Redo,
@@ -612,6 +709,13 @@ impl Hub {
         let Screen::Project(state) = &mut self.screen else {
             unreachable!("project_press runs only on the project screen");
         };
+        // M4: the play surface owns the pointer while a session is
+        // live — the editor panels are inert (no entry begins, no
+        // row selects; the press is consumed exactly as a HUD press
+        // is). The never-fight contract's play half.
+        if state.play.is_some() {
+            return ProjectPress::Hud;
+        }
         // The active entry first: a press inside its own rect keeps
         // it (consumed); a press anywhere else ends it (the draft
         // discards — never a surprise commit) and the press routes
@@ -894,12 +998,29 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     // the edit machine's working translation moves — live through a
     // drag, restored by a cancel, kept by a save (the interactive
     // gizmo; the terminal scaffold remains the headless route).
+    // During play the crate is CONSTANT (the session derives from
+    // the working translation at play-start and the machine is
+    // frozen — authored data is immutable during play), so the
+    // playing frame's rebuilds below reuse these bytes untouched.
     let mut crate_vertices = Vec::<SceneVertex>::new();
+    // The M4 playing frame's world layer — the constant crate plus
+    // the per-frame third-person player proxy, composed into ONE
+    // retained buffer (the F-02 capacity-reuse discipline; cleared
+    // and refilled every playing frame, never grown warm).
+    let mut play_world = Vec::<SceneVertex>::new();
+    // The play session's frame timing: the fixed-step movement clock
+    // advances on the full raw frame interval (the demos' discipline
+    // — rendering never gates the tick; minimized periods accrue).
+    let mut timing = crate::frame_timing::FrameTiming::new();
+    // The relative-mouse capture follows the play session (mouse
+    // look while playing; the editor's pointer when not).
+    let mut playing_before = false;
     let text_input = app.window().subsystem().text_input();
     let window = app.window_id();
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(FRAME_RATE));
     while !hub.quit {
         let target = Instant::now() + frame_interval;
+        let frame_start = Instant::now();
         app.frame_into_with_events(&mut snapshot, |event| {
             events.extend(HubInput::from_event(event, window));
         });
@@ -933,8 +1054,15 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     // cancelled the pending interaction and cleared
                     // ownership; the state entry dies with it —
                     // nothing in flight survives a focus change).
+                    // M4: a live play session discards its
+                    // unconsumed input with the same discipline (the
+                    // driver's pending look/jump never bursts on
+                    // refocus).
                     if let Screen::Project(state) = &mut hub.screen {
                         state.inspector.end();
+                        if let Some(play) = state.play.as_mut() {
+                            play.clear_pending_input();
+                        }
                     }
                 }
                 HubInput::Pointer { down, position } => {
@@ -1016,6 +1144,10 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         // minimized window cancels the drag through the same edge).
         // A HUD-consumed press is dropped from the machine's view
         // of the snapshot (the pointer arbitration above).
+        // M4: while a play session is live the machine is FROZEN —
+        // the play surface owns the frame (the loop's play branch
+        // below), and the machine's whole state holds verbatim until
+        // the session stops.
         let mut translation_moved = false;
         let owned_view;
         let machine_snapshot = if hud_press {
@@ -1028,18 +1160,48 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         } else {
             &snapshot
         };
+        let playing = hub.playing();
+        let split = timing.begin_frame(frame_start, !snapshot.window_minimized);
         if project_screen && let Screen::Project(state) = &mut hub.screen {
-            let outcome = state.step_edit(machine_snapshot, extent, logical);
-            translation_moved = outcome.translation_moved;
-            match outcome.drive {
-                edit::InteractionDrive::Begin => {
-                    app.begin_interaction(edit::VIEWPORT);
+            if let Some(play) = state.play.as_mut() {
+                // M4 — one playing frame, the demos' own discipline:
+                // the shell snapshot maps onto the movement intent
+                // (focus loss and minimization neutralize it), the
+                // camera toggle takes E9's snap rule, focus loss and
+                // the persistent minimized state discard unconsumed
+                // input, and the fixed-step clock advances on the
+                // FULL raw interval — minimized playing frames keep
+                // their tick obligation exactly like the demos'.
+                let mapped =
+                    crate::player_demo::map_intent(&snapshot, app.is_held(Keycode::LShift));
+                if snapshot.focus_lost || snapshot.window_minimized {
+                    play.clear_pending_input();
                 }
-                edit::InteractionDrive::End => {
-                    app.end_interaction(edit::VIEWPORT);
+                if mapped.toggle_camera {
+                    play.toggle_camera();
                 }
-                edit::InteractionDrive::None => {}
+                play.frame(split.sim_advance, mapped.intent);
+            } else {
+                let outcome = state.step_edit(machine_snapshot, extent, logical);
+                translation_moved = outcome.translation_moved;
+                match outcome.drive {
+                    edit::InteractionDrive::Begin => {
+                        app.begin_interaction(edit::VIEWPORT);
+                    }
+                    edit::InteractionDrive::End => {
+                        app.end_interaction(edit::VIEWPORT);
+                    }
+                    edit::InteractionDrive::None => {}
+                }
             }
+        }
+        // The relative-mouse capture follows the play session's
+        // transitions (mouse look while playing; the editor's
+        // pointer when not — the shell's look deltas are collected
+        // only while captured).
+        if playing != playing_before {
+            app.set_relative_mouse(playing);
+            playing_before = playing;
         }
         if snapshot.window_minimized || extent.0 == 0 || extent.1 == 0 {
             // Preserve pending visual updates through any number of minimized polls.
@@ -1056,21 +1218,60 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     .map_err(|error| format!("Attach the editor room. {error}"))?,
             );
         }
-        if redraw || translation_moved {
+        if redraw || translation_moved || playing {
             view.build(layout, hub);
+            // M4: the readout is LIVE while playing — the tick
+            // counter and the player state change every frame, so
+            // playing frames always rebuild the HUD (the crate's
+            // own layer is constant during play — see below).
+        }
+        if redraw || translation_moved {
             // The crate re-emits at the edit machine's WORKING
             // translation (m2a's per-frame authoring rule): a drag
             // moves it live, a cancel restores it, a save keeps it.
             // Rebuilds ride redraw OR a moved translation — a drag
             // frame can carry no hub-mapped event at all (motion
-            // is pointer-position state, not a HubInput).
+            // is pointer-position state, not a HubInput). During
+            // play neither fires (the machine is frozen), so the
+            // crate's layer keeps the bytes it had at play-start —
+            // the derived translation, exactly what the session
+            // collides.
             crate_vertices = if let Screen::Project(state) = &hub.screen {
                 viewport::crate_world_vertices(state.edit.translation())
             } else {
                 Vec::new()
             };
         }
-        let submission = if project_screen {
+        let submission = if playing {
+            // M4 — one playing frame's submission: the world layer
+            // composes the constant crate plus the per-frame
+            // third-person player proxy (from the SAME presented
+            // read as the camera, E9's body-proxy rule) into the
+            // one retained buffer.
+            let Screen::Project(state) = &hub.screen else {
+                unreachable!("playing implies the project screen")
+            };
+            let play = state.play.as_ref().expect("playing implies the session");
+            play_world.clear();
+            play_world.extend_from_slice(&crate_vertices);
+            if play.third_person() {
+                let presented = play.presented();
+                let config = play.config();
+                engine_renderer::scene::push_box(
+                    &mut play_world,
+                    [
+                        presented.position[0] - config.radius,
+                        presented.position[1],
+                        presented.position[2] - config.radius,
+                    ],
+                    config.radius * 2.0,
+                    config.height,
+                    PLAYER_PROXY_COLOR,
+                );
+            }
+            let aspect = extent.0 as f32 / extent.1 as f32;
+            play_submission(aspect, extent, &play_world, &view.vertices, play)
+        } else if project_screen {
             let aspect = extent.0 as f32 / extent.1 as f32;
             viewport::project_submission(aspect, extent, &crate_vertices, &view.vertices)
         } else {
@@ -1105,9 +1306,60 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     Ok(())
 }
 
+/// The playing frame's player-proxy color — the demos' own
+/// player-proxy convention (`player_demo`'s third-person body box).
+const PLAYER_PROXY_COLOR: [f32; 3] = [0.20, 0.80, 0.35];
+
+/// One playing frame's submission — the M4 play mode's presentation
+/// shape: the PRESENTED player camera
+/// ([`PlaySession::camera_pose`] — the E9 interpolated read, never
+/// the raw tick pose), the projection through the shared Stage-2
+/// numeric helpers at the demos' own constants (60° vertical FOV,
+/// the 0.1/200 depth range), the world layer (the constant crate
+/// plus the per-frame third-person proxy), the HUD, and the room's
+/// DRY lit scene half — the SAME day-preset light and pass set the
+/// editor frame declares, so the attached room renders under play
+/// exactly as under editing (the authored room's own bytes; the
+/// battery pins the scene halves equal).
+fn play_submission<'a>(
+    aspect: f32,
+    extent: (u32, u32),
+    world: &'a [SceneVertex],
+    hud: &'a [engine_renderer::overlay::OverlayVertex],
+    session: &PlaySession,
+) -> FrameSubmission<'a> {
+    let pose = session.camera_pose();
+    let view = crate::math::camera_view(pose.position, pose.yaw, pose.pitch, pose.roll);
+    let projection = crate::math::perspective(FRAC_PI_3, aspect, 0.1, 200.0);
+    FrameSubmission {
+        camera: FrameCamera {
+            view_proj: crate::math::mul(&projection, &view),
+            eye: pose.position,
+        },
+        output: OutputTarget {
+            window_size: extent,
+        },
+        layers: DynamicLayers {
+            world,
+            hud,
+            ..Default::default()
+        },
+        scene: Some(SceneFrame {
+            light: viewport::editor_light(),
+            shadows: None,
+            population: None,
+            population_snapshot: None,
+            sky: None,
+            post: false,
+            wet: None,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::play::PlayPhase;
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1987,6 +2239,561 @@ mod tests {
             assert!(!state.edit.dirty());
             assert_eq!(state.project.object().translation, state.edit.translation());
         }
+        hub.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A walking intent for the play-frame drives (the same intent
+    /// the loop's mapping produces for a held W).
+    fn play_forward() -> engine_core::MoveIntent {
+        engine_core::MoveIntent {
+            forward: 1,
+            ..engine_core::MoveIntent::default()
+        }
+    }
+
+    /// M4 WITNESS (the exit demonstration's play legs, headless —
+    /// EDITOR-ROADMAP M4's own line): edit the room, play, pause,
+    /// advance exactly one tick, stop — the authored room returns
+    /// with its original state. The isolation contract is proven at
+    /// every leg: the store's authored-scene revision (tick, content
+    /// hash, content bytes) and the editor's WHOLE state (working
+    /// translation, dirty flag, op depth, selection) hold through
+    /// the session — MID-SESSION, while the runtime player has
+    /// demonstrably diverged from the spawn — and return identically
+    /// after the stop. The keyboard routes name the never-fight
+    /// contract at each transition.
+    #[test]
+    fn the_m4_play_legs_edit_play_pause_step_stop_and_the_authored_room_returns() {
+        let root = scratch_root();
+        fs::create_dir(root.join("edited")).unwrap();
+        let project_dir = root.join("edited/project");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(project_dir.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // EDIT the room — the M3 exit demonstration's own drag (the
+        // loop's own per-frame drive).
+        let (working, dirty, ops, selected) = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            let working = drag_the_crate_stepwise(state);
+            assert!(state.edit.dirty());
+            (
+                working,
+                state.edit.dirty(),
+                state.ops.depth(),
+                state.outliner.selected(),
+            )
+        };
+        assert_eq!(ops, 1, "the completed drag minted its one op");
+        let revision_before = scene_revision(&project_dir);
+
+        // PLAY: the P route (the keyboard contract) starts the
+        // session — the runtime instance derives from the authored
+        // scene at play-start.
+        assert_eq!(
+            hub.key_route(Keycode::P, false, false),
+            KeyRoute::Action(Action::Play)
+        );
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The §1a PLAYER scenario: the reference room's player spawn
+        // (the layout's feet, facing into the room), and the runtime
+        // DIVERGES while the authored room holds — frames with a
+        // walking intent move the player (the loop's own frame
+        // drive: the same `play.frame` call).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("play left the project screen");
+            };
+            let play = state.play.as_mut().expect("the play session");
+            let readout = play.readout();
+            assert_eq!(readout.player.position, [0.0, 0.0, 2.5], "the §1a spawn");
+            assert_eq!(readout.player.yaw, 0.0);
+            assert_eq!(readout.phase, PlayPhase::Running);
+            for _ in 0..30 {
+                play.frame(Duration::from_millis(16), play_forward());
+            }
+            let readout = play.readout();
+            assert!(readout.tick >= 25, "the live clock executed its ticks");
+            assert!(
+                readout.player.position[2] < 2.4,
+                "the player walked into the room (the runtime diverges): {:?}",
+                readout.player.position
+            );
+        }
+        // The isolation contract, MID-SESSION: no save happened and
+        // the editor state held.
+        assert_eq!(
+            scene_revision(&project_dir),
+            revision_before,
+            "the authored-scene revision is untouched while playing"
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the mid-session check left the project screen");
+            };
+            assert_eq!(state.edit.translation(), working);
+            assert_eq!(state.edit.dirty(), dirty);
+            assert_eq!(state.ops.depth(), ops);
+            assert_eq!(state.outliner.selected(), selected);
+        }
+
+        // A step request while RUNNING is the silent no-op (the live
+        // clock owns advancement — the request never queues).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the step check left the project screen");
+            };
+            let play = state.play.as_mut().unwrap();
+            let ticks = play.readout().tick;
+            play.request_step();
+            play.frame(Duration::ZERO, engine_core::MoveIntent::default());
+            assert_eq!(play.readout().tick, ticks);
+        }
+
+        // PAUSE: the P route toggles the freeze; frozen frames with
+        // a walking intent change NOTHING.
+        assert_eq!(
+            hub.key_route(Keycode::P, false, false),
+            KeyRoute::Action(Action::Pause)
+        );
+        hub.apply(Action::Pause);
+        let frozen = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("pause left the project screen");
+            };
+            let play = state.play.as_mut().unwrap();
+            assert_eq!(play.phase(), PlayPhase::Paused);
+            let frozen = play.readout();
+            for _ in 0..10 {
+                play.frame(Duration::from_millis(16), play_forward());
+            }
+            assert_eq!(play.readout(), frozen, "the freeze holds");
+            frozen
+        };
+
+        // STEP: exactly one tick — the T route's request, consumed
+        // by the frame's drive with the frame's intent.
+        assert_eq!(
+            hub.key_route(Keycode::T, false, false),
+            KeyRoute::Action(Action::Step)
+        );
+        hub.apply(Action::Step);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the step left the project screen");
+            };
+            let play = state.play.as_mut().unwrap();
+            play.frame(Duration::ZERO, play_forward());
+            assert_eq!(
+                play.readout().tick,
+                frozen.tick + 1,
+                "the step advanced EXACTLY one tick"
+            );
+            assert!(
+                play.readout().player.position[2] < frozen.player.position[2],
+                "the stepped tick walked the player one tick's walk"
+            );
+        }
+
+        // STOP: the Esc route ends the session — the authored room
+        // returns with its original state (the isolation contract's
+        // own bar: the store's revision bytes AND the editor's whole
+        // state).
+        assert_eq!(
+            hub.key_route(Keycode::Escape, false, false),
+            KeyRoute::Action(Action::Stop)
+        );
+        hub.apply(Action::Stop);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("stop left the project screen");
+            };
+            assert!(state.play.is_none(), "the session ended");
+            assert_eq!(
+                state.edit.translation(),
+                working,
+                "the working translation returns"
+            );
+            assert_eq!(state.edit.dirty(), dirty, "the dirty flag returns");
+            assert_eq!(state.ops.depth(), ops, "the op history returns");
+            assert_eq!(state.outliner.selected(), selected, "the selection returns");
+            assert!(!state.inspector.is_active());
+        }
+        assert_eq!(
+            scene_revision(&project_dir),
+            revision_before,
+            "the authored-scene revision is byte-identical through the \
+             whole play session"
+        );
+        // The editor routing returns: S saves again.
+        assert_eq!(
+            hub.key_route(Keycode::S, false, false),
+            KeyRoute::Action(Action::Save)
+        );
+
+        // The session replays from the same authored state: a second
+        // play derives again (and stops clean).
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert!(hub.playing());
+        hub.apply(Action::Stop);
+        assert_eq!(
+            scene_revision(&project_dir),
+            revision_before,
+            "the second session changed nothing either"
+        );
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M4 WITNESS (the never-fight contract's play half): play
+    /// REFUSES to start while a drag is in flight or an inspector
+    /// entry is live (the interaction owns the working translation /
+    /// the keyboard — the same refusal shape undo/redo take), and
+    /// while playing the editor shortcuts SUSPEND (Save, Close,
+    /// undo, redo — the play surface owns the keyboard; Quit stays,
+    /// the player is never trapped), panel presses are consumed (no
+    /// entry begins, no row selects), and text routes nowhere. After
+    /// the stop the editor routing returns EXACTLY.
+    #[test]
+    fn play_suspends_the_editor_surface_and_refuses_to_start_mid_interaction() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("routing").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // Refused while a DRAG is in flight: the press aims at the
+        // crate and holds (the m2c in-flight form).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            let current = state.edit.translation();
+            let press = pointer_pixel([current[0], 0.5, current[2]]);
+            state.step_edit(&edit_frame(press, true, false), MENU_SIZE, MENU_SIZE);
+            assert!(state.edit.drag_in_flight(), "the drag is in flight");
+        }
+        hub.apply(Action::Play);
+        assert!(
+            hub.error.as_deref().unwrap().contains("drag"),
+            "the refusal names the drag: {:?}",
+            hub.error
+        );
+        assert!(!hub.playing(), "the refusal started no session");
+        {
+            // Release at the grab point: the drag ends (a click —
+            // selection only, no op).
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the release left the project screen");
+            };
+            let current = state.edit.translation();
+            let press = pointer_pixel([current[0], 0.5, current[2]]);
+            state.step_edit(&edit_frame(press, false, true), MENU_SIZE, MENU_SIZE);
+            assert!(!state.edit.drag_in_flight());
+        }
+
+        // Refused while an INSPECTOR ENTRY is live (the selection
+        // from the click lets the field press begin one).
+        let layout = Layout::new(MENU_SIZE);
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
+        match hub.project_press(field, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.apply(Action::Play);
+        assert!(
+            hub.error.as_deref().unwrap().contains("entry"),
+            "the refusal names the entry: {:?}",
+            hub.error
+        );
+        assert!(!hub.playing());
+        hub.cancel_inspector_entry();
+
+        // Playing: the editor shortcuts suspend; the play actions
+        // route; Quit stays.
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert_eq!(
+            hub.key_route(Keycode::S, false, false),
+            KeyRoute::None,
+            "Save suspends while playing"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::C, false, false),
+            KeyRoute::None,
+            "Close suspends while playing"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Z, true, false),
+            KeyRoute::None,
+            "undo suspends while playing (the history is frozen)"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Y, true, false),
+            KeyRoute::None,
+            "redo suspends while playing"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::P, false, false),
+            KeyRoute::Action(Action::Pause)
+        );
+        assert_eq!(
+            hub.key_route(Keycode::T, false, false),
+            KeyRoute::Action(Action::Step)
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Escape, false, false),
+            KeyRoute::Action(Action::Stop)
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Q, false, false),
+            KeyRoute::Action(Action::Quit),
+            "Quit stays while playing — the player is never trapped"
+        );
+
+        // The pointer: panel presses are consumed while playing (no
+        // entry begins; the frozen editor state — including the
+        // outliner's pre-play selection — holds unchanged).
+        let selected_before = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the pointer check left the project screen");
+            };
+            state.outliner.selected()
+        };
+        match hub.project_press(field, None) {
+            ProjectPress::Hud => {}
+            other => panic!("a field press while playing is consumed, not {other:?}"),
+        }
+        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
+        match hub.project_press(None, row) {
+            ProjectPress::Hud => {}
+            other => panic!("a row press while playing is consumed, not {other:?}"),
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the pointer check left the project screen");
+            };
+            assert!(!state.inspector.is_active(), "no entry began");
+            assert_eq!(
+                state.outliner.selected(),
+                selected_before,
+                "the frozen selection holds — a row press while playing \
+                 selects nothing"
+            );
+        }
+        // Text routes nowhere while playing.
+        hub.text("garbage");
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // Stop: the editor routing returns EXACTLY.
+        hub.apply(Action::Stop);
+        assert_eq!(
+            hub.key_route(Keycode::S, false, false),
+            KeyRoute::Action(Action::Save)
+        );
+        assert_eq!(hub.key_route(Keycode::Z, true, false), KeyRoute::Undo);
+        assert_eq!(hub.key_route(Keycode::Y, true, false), KeyRoute::Redo);
+        hub.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M4 WITNESS (the readout, view half): the playing surface
+    /// renders the phase, the tick, and the player state (a distinct
+    /// surface from the editor's project screen), the PAUSED phase
+    /// redraws its own surface (the phase word and the pause
+    /// toggle's label change), and the stop returns the editor's
+    /// surface.
+    #[test]
+    fn the_play_readout_renders_the_phase_tick_and_player_state() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        // The project name is deliberately LONG AND FIXED: the editor
+        // surface renders the project path (clipped to 77) and the
+        // project name (clipped to 51), and a SHORT name lets the
+        // scratch root's run-to-run length (pid digits, the
+        // scheduling-dependent scratch seq) leak into the compared
+        // vertex counts — on one CI run the shift landed the editor
+        // surface exactly ON the playing surface's count and the
+        // distinctness assert failed (run 46610261074: 1248 == 1248).
+        // A name past BOTH clip windows pins both lines to their
+        // fixed-length truncated forms — the surfaces are compared
+        // as CONSTANTS, environment-independent (the determinism
+        // pillar's own bar for a witness).
+        hub.text(
+            root.join("readout-surface-witness-name-fixed-long-past-both-clip-windows")
+                .to_str()
+                .unwrap(),
+        );
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        let extent = MENU_SIZE;
+        let layout = Layout::new(extent);
+        let mut view = HubView::default();
+        view.build(layout, &hub);
+        let editor_surface = view.vertices.len();
+
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The playing frame advances (the readout is live).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("play left the project screen");
+            };
+            let play = state.play.as_mut().unwrap();
+            for _ in 0..5 {
+                play.frame(Duration::from_millis(16), play_forward());
+            }
+        }
+        view.build(layout, &hub);
+        let playing_surface = view.vertices.len();
+        assert_ne!(
+            playing_surface, editor_surface,
+            "the play readout replaces the editor panels on the surface"
+        );
+
+        hub.apply(Action::Pause);
+        view.build(layout, &hub);
+        let paused_surface = view.vertices.len();
+        assert_ne!(
+            paused_surface, playing_surface,
+            "the PAUSED phase and the Resume label change the surface"
+        );
+
+        hub.apply(Action::Stop);
+        view.build(layout, &hub);
+        assert_eq!(
+            view.vertices.len(),
+            editor_surface,
+            "the stop returns the editor's surface exactly"
+        );
+        hub.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M4 WITNESS (the playing frame's submission): the camera is
+    /// the PRESENTED pose's own product (the E9 interpolated read —
+    /// computed independently here through the same Stage-2 helpers,
+    /// never re-derived differently in two places), the eye is the
+    /// presented camera position, the layers carry the composed
+    /// world and the HUD, and the scene half is EXACTLY the editor
+    /// frame's dry lit room (the same attached scene renders under
+    /// play as under editing — the authored room's own bytes).
+    #[test]
+    fn the_play_submission_presents_the_interpolated_camera_over_the_authored_room() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("submission").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // Settle the spawn and pre-walk one moving tick, then read
+        // the submission MID-FRACTION (three quarters into the tick
+        // window, no tick due — the interpolated pose differs from
+        // the authoritative one).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("play left the project screen");
+            };
+            let play = state.play.as_mut().unwrap();
+            let period = Duration::from_nanos(16_666_666);
+            for _ in 0..10 {
+                play.frame(period, engine_core::MoveIntent::default());
+            }
+            play.frame(period, play_forward());
+            play.frame(
+                Duration::from_nanos(3 * 16_666_666 / 4),
+                engine_core::MoveIntent::default(),
+            );
+        }
+        let world;
+        let submission = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("play left the project screen");
+            };
+            let play = state.play.as_ref().unwrap();
+            let aspect = MENU_SIZE.0 as f32 / MENU_SIZE.1 as f32;
+            world = viewport::crate_world_vertices(state.edit.translation());
+            play_submission(aspect, MENU_SIZE, &world, &[], play)
+        };
+
+        // The camera: the presented pose's own product.
+        let Screen::Project(state) = &hub.screen else {
+            panic!("the submission check left the project screen");
+        };
+        let play = state.play.as_ref().unwrap();
+        let pose = play.camera_pose();
+        let authoritative = play.readout().player;
+        assert!(
+            pose.position[2] > authoritative.position[2],
+            "mid-fraction the presented camera lags the authoritative \
+             pose by the interpolation window ({} vs {})",
+            pose.position[2],
+            authoritative.position[2]
+        );
+        let view = crate::math::camera_view(pose.position, pose.yaw, pose.pitch, pose.roll);
+        let projection = crate::math::perspective(
+            FRAC_PI_3,
+            MENU_SIZE.0 as f32 / MENU_SIZE.1 as f32,
+            0.1,
+            200.0,
+        );
+        assert_eq!(
+            submission.camera.view_proj,
+            crate::math::mul(&projection, &view),
+            "the camera is the presented pose's own product"
+        );
+        assert_eq!(submission.camera.eye, pose.position);
+        assert_eq!(submission.output.window_size, MENU_SIZE);
+
+        // The scene half: EXACTLY the editor frame's dry lit room
+        // (field-for-field — the same day-preset light, the same
+        // off passes; `SceneFrame` carries non-PartialEq layers).
+        let editor = viewport::project_submission(
+            MENU_SIZE.0 as f32 / MENU_SIZE.1 as f32,
+            MENU_SIZE,
+            &[],
+            &[],
+        );
+        let scene = submission
+            .scene
+            .as_ref()
+            .expect("the play frame declares the room");
+        let editor_scene = editor
+            .scene
+            .as_ref()
+            .expect("the editor frame declares the room");
+        assert_eq!(scene.light, editor_scene.light, "the same day-preset light");
+        assert!(scene.shadows.is_none() && editor_scene.shadows.is_none());
+        assert!(scene.population.is_none() && editor_scene.population.is_none());
+        assert!(scene.population_snapshot.is_none() && editor_scene.population_snapshot.is_none());
+        assert!(scene.sky.is_none() && editor_scene.sky.is_none());
+        assert!(!scene.post && !editor_scene.post);
+        assert!(scene.wet.is_none() && editor_scene.wet.is_none());
+        assert_eq!(scene.light, viewport::editor_light());
+        assert!(
+            !submission.layers.world.is_empty(),
+            "the crate rides the world layer"
+        );
+        assert!(submission.layers.hud.is_empty(), "the passed HUD rides");
+        hub.apply(Action::Stop);
         hub.apply(Action::Close);
         fs::remove_dir_all(root).unwrap();
     }

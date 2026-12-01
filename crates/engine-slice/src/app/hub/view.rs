@@ -6,6 +6,7 @@ use engine_renderer::overlay::{AtlasText, OverlayVertex, push_rect_px};
 use engine_shell::Keycode;
 
 use crate::app::inspector::{AXIS_NAMES, format_axis};
+use crate::app::play::{PlayPhase, PlaySession};
 
 use super::{Action, Hub, PathField, ProjectChoice, RECENT_PAGE_SIZE, Screen};
 
@@ -227,21 +228,93 @@ const PROJECT_BUTTONS: &[Button] = &[
         key: Keycode::S,
         label: "Save",
         shortcut: "S",
-        rect: [38.0, 336.0, 182.0, 44.0],
+        rect: [38.0, 336.0, 160.0, 44.0],
     },
     Button {
         action: Action::Close,
         key: Keycode::C,
         label: "Close Project",
         shortcut: "C",
-        rect: [234.0, 336.0, 234.0, 44.0],
+        rect: [206.0, 336.0, 160.0, 44.0],
+    },
+    Button {
+        action: Action::Play,
+        key: Keycode::P,
+        label: "Play",
+        shortcut: "P",
+        rect: [374.0, 336.0, 160.0, 44.0],
     },
     Button {
         action: Action::Quit,
         key: Keycode::Q,
         label: "Quit",
         shortcut: "Q",
-        rect: [486.0, 336.0, 134.0, 44.0],
+        rect: [542.0, 336.0, 134.0, 44.0],
+    },
+];
+/// M4: the playing surface's buttons — the editor shortcuts (Save,
+/// Close) SUSPEND while a session is live (the play surface owns
+/// the keyboard, the never-fight contract's play half); Quit stays
+/// (the player is never trapped). The running and paused tables
+/// share their rects and differ only in the pause toggle's label.
+const PLAY_RUNNING_BUTTONS: &[Button] = &[
+    Button {
+        action: Action::Pause,
+        key: Keycode::P,
+        label: "Pause",
+        shortcut: "P",
+        rect: [38.0, 336.0, 182.0, 44.0],
+    },
+    Button {
+        action: Action::Step,
+        key: Keycode::T,
+        label: "Step One Tick",
+        shortcut: "T",
+        rect: [234.0, 336.0, 182.0, 44.0],
+    },
+    Button {
+        action: Action::Stop,
+        key: Keycode::Escape,
+        label: "Stop",
+        shortcut: "Esc",
+        rect: [410.0, 336.0, 160.0, 44.0],
+    },
+    Button {
+        action: Action::Quit,
+        key: Keycode::Q,
+        label: "Quit",
+        shortcut: "Q",
+        rect: [576.0, 336.0, 134.0, 44.0],
+    },
+];
+const PLAY_PAUSED_BUTTONS: &[Button] = &[
+    Button {
+        action: Action::Pause,
+        key: Keycode::P,
+        label: "Resume",
+        shortcut: "P",
+        rect: [38.0, 336.0, 182.0, 44.0],
+    },
+    Button {
+        action: Action::Step,
+        key: Keycode::T,
+        label: "Step One Tick",
+        shortcut: "T",
+        rect: [234.0, 336.0, 182.0, 44.0],
+    },
+    Button {
+        action: Action::Stop,
+        key: Keycode::Escape,
+        label: "Stop",
+        shortcut: "Esc",
+        rect: [410.0, 336.0, 160.0, 44.0],
+    },
+    Button {
+        action: Action::Quit,
+        key: Keycode::Q,
+        label: "Quit",
+        shortcut: "Q",
+        rect: [576.0, 336.0, 134.0, 44.0],
     },
 ];
 
@@ -257,7 +330,14 @@ impl Screen {
             Self::Recent { .. } => RECENT_BUTTONS,
             Self::Settings(_) => SETTINGS_BUTTONS,
             Self::Guides => GUIDE_BUTTONS,
-            Self::Project(_) => PROJECT_BUTTONS,
+            // M4: the playing surface owns the button row while a
+            // session is live (the phase picks the table — the pause
+            // toggle's label reads the current phase).
+            Self::Project(state) => match state.play.as_ref().map(PlaySession::phase) {
+                Some(PlayPhase::Running) => PLAY_RUNNING_BUTTONS,
+                Some(PlayPhase::Paused) => PLAY_PAUSED_BUTTONS,
+                None => PROJECT_BUTTONS,
+            },
         }
     }
 }
@@ -513,144 +593,13 @@ impl HubView {
                 }
             }
             Screen::Project(state) => {
-                self.text(layout, [38.0, 79.0], 2.5, "Project open", PAPER);
-                let name = display_text(&state.project.name);
-                self.text(layout, [38.0, 127.0], 1.5, &clipped(&name, 51), PAPER);
-                let path = display_text(&state.project.root.to_string_lossy());
-                self.text(layout, [38.0, 167.0], 1.0, &clipped(&path, 77), MUTED);
-                // The summary carries the WORKING translation (the
-                // current authored state — live through a drag,
-                // kept by a save, restored by an undo) and the
-                // dirty flag's own color; the dirty line names
-                // itself inside the band (M3 tightened the band's
-                // content to make room for the panels below).
-                let object = state.project.object();
-                let summary = format!(
-                    "Object {}  {}  {:?}",
-                    object.id,
-                    display_text(&object.name),
-                    state.edit.translation()
-                );
-                self.text(
-                    layout,
-                    [38.0, 195.0],
-                    1.25,
-                    &clipped(&summary, 61),
-                    if state.edit.dirty() { ERROR } else { ACCENT },
-                );
-                // The dirty indicator: an unsaved committed edit
-                // names itself until the save clears it (a
-                // cancelled drag never shows; an undo returning to
-                // the saved translation clears it honestly).
-                if state.edit.dirty() {
-                    self.text(
-                        layout,
-                        [38.0, 214.0],
-                        1.0,
-                        "Unsaved changes - save with S",
-                        ERROR,
-                    );
-                }
-                // The M3 outliner panel: the project's authored
-                // objects with their stable IDs, the selected row
-                // highlighted (the viewport's pick and a row click
-                // write the same slot).
-                self.rect(layout, OUTLINER_PANEL, PANEL);
-                self.text(layout, [50.0, 240.0], 1.0, "Outliner", PAPER);
-                let selected = state.outliner.selected();
-                for slot in 0..OUTLINER_ROW_COUNT {
-                    let row = outliner_row_rect(slot);
-                    let row_selected = selected == Some(object.id);
-                    if row_selected {
-                        // The selected row's marker bar.
-                        self.rect(layout, [row[0] - 4.0, row[1], 3.0, row[3]], ACCENT);
-                    }
-                    self.text(
-                        layout,
-                        [row[0] + 8.0, row[1] + 6.0],
-                        1.0,
-                        &clipped(
-                            &format!("{}  {}", object.id, display_text(&object.name)),
-                            17,
-                        ),
-                        if row_selected { ACCENT } else { PAPER },
-                    );
-                }
-                // The M3 inspector panel: the selected object's
-                // numeric transform fields (X/Y/Z). Player
-                // configuration is deliberately NOT exposed at M3
-                // (the roadmap's line — the pitch-limit fix landed
-                // first in engine-core).
-                self.rect(layout, INSPECTOR_PANEL, PANEL);
-                self.text(layout, [572.0, 240.0], 1.0, "Inspector", PAPER);
-                // The undo hint carries the live depth (how many
-                // committed ops the in-session history holds —
-                // empty after a reopen: undo does not survive
-                // restart at M3).
-                let hint = format!("Ctrl+Z/Y {}", state.ops.depth());
-                self.text(
-                    layout,
-                    [
-                        INSPECTOR_PANEL[0] + INSPECTOR_PANEL[2]
-                            - 12.0
-                            - GLYPH_ADVANCE * hint.len() as f32,
-                        240.0,
-                    ],
-                    1.0,
-                    &hint,
-                    MUTED,
-                );
-                if selected.is_some() {
-                    for (axis, name) in AXIS_NAMES.iter().enumerate() {
-                        let field = inspector_field_rect(axis);
-                        let active = state.inspector.is_active() && state.inspector.axis() == axis;
-                        self.rect(
-                            layout,
-                            field,
-                            if active && state.inspector.select_all() {
-                                PRESSED
-                            } else {
-                                FIELD
-                            },
-                        );
-                        self.text(layout, [field[0] - 16.0, field[1] + 4.0], 1.0, name, MUTED);
-                        if active {
-                            let draft = display_text(state.inspector.draft());
-                            self.text(
-                                layout,
-                                [field[0] + 6.0, field[1] + 4.0],
-                                1.0,
-                                &clipped(&draft, 14),
-                                PAPER,
-                            );
-                            if !state.inspector.select_all() {
-                                // The caret after the characters that
-                                // precede it, clamped to the field's
-                                // clip and right edge.
-                                let x = (field[0]
-                                    + 6.0
-                                    + GLYPH_ADVANCE * state.inspector.caret_chars().min(14) as f32)
-                                    .min(field[0] + field[2] - 4.0);
-                                self.rect(layout, [x, field[1] + 2.0, 1.0, 16.0], ACCENT);
-                            }
-                        } else {
-                            self.text(
-                                layout,
-                                [field[0] + 6.0, field[1] + 4.0],
-                                1.0,
-                                &clipped(&format_axis(state.edit.translation()[axis]), 14),
-                                PAPER,
-                            );
-                        }
-                    }
+                if let Some(play) = state.play.as_ref() {
+                    // M4: the play readout owns the project screen's
+                    // HUD while a session is live (the editor panels
+                    // suspend — the play surface owns the screen).
+                    self.play_readout(layout, play);
                 } else {
-                    self.text(
-                        layout,
-                        [572.0, 262.0],
-                        1.0,
-                        "Select an object to edit.",
-                        MUTED,
-                    );
+                    self.project_panels(layout, state);
                 }
             }
         }
@@ -681,6 +630,219 @@ impl HubView {
                     ERROR,
                 );
             }
+        }
+    }
+
+    /// The M4 play readout — the roadmap's own surface ("a readout
+    /// of tick and player state"): the phase, the executed tick,
+    /// the outstanding obligation, and the player's AUTHORITATIVE
+    /// state over the same translucent band the editor summary
+    /// uses. The editor panels (outliner, inspector) do not render
+    /// while playing — the play surface owns the screen; the
+    /// control hints name the never-fight routing.
+    fn play_readout(&mut self, layout: Layout, play: &PlaySession) {
+        let readout = play.readout();
+        self.text(layout, [38.0, 79.0], 2.5, "Playing", PAPER);
+        let phase = match readout.phase {
+            PlayPhase::Running => "running",
+            PlayPhase::Paused => "PAUSED",
+        };
+        let tick_line = format!(
+            "{phase} · tick {} · out {}",
+            readout.tick, readout.outstanding
+        );
+        self.text(
+            layout,
+            [38.0, 127.0],
+            1.5,
+            &clipped(&tick_line, 51),
+            if readout.phase == PlayPhase::Paused {
+                ERROR
+            } else {
+                ACCENT
+            },
+        );
+        let player = readout.player;
+        let player_line = format!(
+            "player ({:.2}, {:.2}, {:.2}) vel ({:.2}, {:.2}, {:.2}) ground {}",
+            player.position[0],
+            player.position[1],
+            player.position[2],
+            player.velocity[0],
+            player.velocity[1],
+            player.velocity[2],
+            if player.on_ground { "on" } else { "air" },
+        );
+        self.text(
+            layout,
+            [38.0, 167.0],
+            1.25,
+            &clipped(&player_line, 61),
+            PAPER,
+        );
+        let camera = if play.third_person() {
+            "third"
+        } else {
+            "first"
+        };
+        let hints = format!(
+            "cam {camera} (C) · WASD move · Space jump · Shift sprint · \
+             P pause · T step one tick (paused) · Esc stop"
+        );
+        self.text(layout, [38.0, 195.0], 1.0, &clipped(&hints, 77), MUTED);
+        // The paused state explains its own gesture (the step is the
+        // paused debugging advance — the surface names it).
+        if readout.phase == PlayPhase::Paused {
+            self.text(
+                layout,
+                [38.0, 214.0],
+                1.0,
+                "paused - T advances exactly one tick, P resumes, Esc stops",
+                ERROR,
+            );
+        }
+    }
+
+    /// The editor's project-screen panels — the M3 outliner and
+    /// inspector over the summary band (rendered while NOT playing;
+    /// the play surface replaces them while a session is live).
+    fn project_panels(&mut self, layout: Layout, state: &super::ProjectScreen) {
+        self.text(layout, [38.0, 79.0], 2.5, "Project open", PAPER);
+        let name = display_text(&state.project.name);
+        self.text(layout, [38.0, 127.0], 1.5, &clipped(&name, 51), PAPER);
+        let path = display_text(&state.project.root.to_string_lossy());
+        self.text(layout, [38.0, 167.0], 1.0, &clipped(&path, 77), MUTED);
+        // The summary carries the WORKING translation (the
+        // current authored state — live through a drag,
+        // kept by a save, restored by an undo) and the
+        // dirty flag's own color; the dirty line names
+        // itself inside the band (M3 tightened the band's
+        // content to make room for the panels below).
+        let object = state.project.object();
+        let summary = format!(
+            "Object {}  {}  {:?}",
+            object.id,
+            display_text(&object.name),
+            state.edit.translation()
+        );
+        self.text(
+            layout,
+            [38.0, 195.0],
+            1.25,
+            &clipped(&summary, 61),
+            if state.edit.dirty() { ERROR } else { ACCENT },
+        );
+        // The dirty indicator: an unsaved committed edit
+        // names itself until the save clears it (a
+        // cancelled drag never shows; an undo returning to
+        // the saved translation clears it honestly).
+        if state.edit.dirty() {
+            self.text(
+                layout,
+                [38.0, 214.0],
+                1.0,
+                "Unsaved changes - save with S",
+                ERROR,
+            );
+        }
+        // The M3 outliner panel: the project's authored
+        // objects with their stable IDs, the selected row
+        // highlighted (the viewport's pick and a row click
+        // write the same slot).
+        self.rect(layout, OUTLINER_PANEL, PANEL);
+        self.text(layout, [50.0, 240.0], 1.0, "Outliner", PAPER);
+        let selected = state.outliner.selected();
+        for slot in 0..OUTLINER_ROW_COUNT {
+            let row = outliner_row_rect(slot);
+            let row_selected = selected == Some(object.id);
+            if row_selected {
+                // The selected row's marker bar.
+                self.rect(layout, [row[0] - 4.0, row[1], 3.0, row[3]], ACCENT);
+            }
+            self.text(
+                layout,
+                [row[0] + 8.0, row[1] + 6.0],
+                1.0,
+                &clipped(
+                    &format!("{}  {}", object.id, display_text(&object.name)),
+                    17,
+                ),
+                if row_selected { ACCENT } else { PAPER },
+            );
+        }
+        // The M3 inspector panel: the selected object's
+        // numeric transform fields (X/Y/Z). Player
+        // configuration is deliberately NOT exposed at M3
+        // (the roadmap's line — the pitch-limit fix landed
+        // first in engine-core).
+        self.rect(layout, INSPECTOR_PANEL, PANEL);
+        self.text(layout, [572.0, 240.0], 1.0, "Inspector", PAPER);
+        // The undo hint carries the live depth (how many
+        // committed ops the in-session history holds —
+        // empty after a reopen: undo does not survive
+        // restart at M3).
+        let hint = format!("Ctrl+Z/Y {}", state.ops.depth());
+        self.text(
+            layout,
+            [
+                INSPECTOR_PANEL[0] + INSPECTOR_PANEL[2] - 12.0 - GLYPH_ADVANCE * hint.len() as f32,
+                240.0,
+            ],
+            1.0,
+            &hint,
+            MUTED,
+        );
+        if selected.is_some() {
+            for (axis, name) in AXIS_NAMES.iter().enumerate() {
+                let field = inspector_field_rect(axis);
+                let active = state.inspector.is_active() && state.inspector.axis() == axis;
+                self.rect(
+                    layout,
+                    field,
+                    if active && state.inspector.select_all() {
+                        PRESSED
+                    } else {
+                        FIELD
+                    },
+                );
+                self.text(layout, [field[0] - 16.0, field[1] + 4.0], 1.0, name, MUTED);
+                if active {
+                    let draft = display_text(state.inspector.draft());
+                    self.text(
+                        layout,
+                        [field[0] + 6.0, field[1] + 4.0],
+                        1.0,
+                        &clipped(&draft, 14),
+                        PAPER,
+                    );
+                    if !state.inspector.select_all() {
+                        // The caret after the characters that
+                        // precede it, clamped to the field's
+                        // clip and right edge.
+                        let x = (field[0]
+                            + 6.0
+                            + GLYPH_ADVANCE * state.inspector.caret_chars().min(14) as f32)
+                            .min(field[0] + field[2] - 4.0);
+                        self.rect(layout, [x, field[1] + 2.0, 1.0, 16.0], ACCENT);
+                    }
+                } else {
+                    self.text(
+                        layout,
+                        [field[0] + 6.0, field[1] + 4.0],
+                        1.0,
+                        &clipped(&format_axis(state.edit.translation()[axis]), 14),
+                        PAPER,
+                    );
+                }
+            }
+        } else {
+            self.text(
+                layout,
+                [572.0, 262.0],
+                1.0,
+                "Select an object to edit.",
+                MUTED,
+            );
         }
     }
 

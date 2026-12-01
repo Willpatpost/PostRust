@@ -13,6 +13,12 @@ use crate::store::StoreLocation;
 
 #[cfg(feature = "presentation")]
 mod preferences;
+// The M4 play mode core: pure CPU (engine-core surfaces only), so it
+// stays in the E10 headless composition — the hub's window/renderer
+// wiring behind `presentation` is its only interactive consumer, and
+// the m4c replay fixture reaches the scripted input surface
+// headlessly.
+pub mod play;
 mod scene;
 pub use scene::SceneObject;
 #[cfg(feature = "presentation")]
