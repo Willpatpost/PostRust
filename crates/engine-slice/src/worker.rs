@@ -1368,3 +1368,57 @@ impl IoWorker {
         self.fault.clone()
     }
 }
+
+/// (PERSIST-17's p17 follow-up lane, test-build-only) The
+/// queue-proxy dispatch witness: the production commit path's
+/// walked cores reach the lock-free object-read form through the
+/// [`WorkerMedium`] proxy — the counting proxy (the same wrapper
+/// the store-dispatch witness uses, over a REAL spawned worker)
+/// must observe the walk issuing its object reads through the
+/// unlocked form, never the locking one. RED at the pre-override
+/// tree: the walk's object reads ride the queue as `ReadObject`
+/// jobs (the provider's per-object locking form).
+#[cfg(test)]
+mod unlock_dispatch_tests {
+    use super::IoWorker;
+    use crate::store::unlock_dispatch_tests::{
+        CountingProxy, census_founding, census_root, seed_campaign,
+    };
+    use crate::store::{MediumSource, StoreLocation};
+
+    #[test]
+    fn the_worker_proxy_dispatches_walk_object_reads_unlocked() {
+        let root = census_root("worker");
+        let worker = IoWorker::spawn(&StoreLocation::Directory(root.join("store"))).unwrap();
+        // The seeding rides the queue itself — the production
+        // publication shape (every append one admitted job).
+        {
+            let mut seeding = worker.source().unwrap().open_medium().unwrap();
+            seed_campaign(&mut seeding, "p17-worker-census");
+        }
+        let expected_founding = census_founding("p17-worker-census").id();
+        // A fresh queue-proxy handle (the crossing's per-operation
+        // medium shape), wrapped by the counting proxy.
+        let medium = worker.source().unwrap().open_medium().unwrap();
+        let mut proxy = CountingProxy::over(medium);
+        let founding = engine_persist::reclaim::founding_identity_medium(&mut proxy).unwrap();
+        assert_eq!(
+            founding, expected_founding,
+            "the wrapped descent finds the chain's founding through the queue"
+        );
+        assert_eq!(
+            proxy.locking_reads, 0,
+            "the walk through the worker proxy issues ZERO locking-form \
+             object reads — the production commit path reaches the lock-free \
+             form through the queue transport"
+        );
+        assert_eq!(
+            proxy.unlocked_reads, 4,
+            "one unlocked object read per walked record (the founding plus \
+             three regulars)"
+        );
+        drop(proxy);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
