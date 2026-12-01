@@ -1,27 +1,278 @@
-//! M5 §1d (OWNER-RATIFIED) — the assets-as-files battery's format
-//! leg, witness-first: the three hard format bars of the scene's
-//! asset-reference extension, witnessed BEFORE the extension exists
-//! (the m4b f69c1c4 precedent — the witnesses compile against BASE
-//! surfaces alone, so the base's own behavior is the RED control).
+//! The project-root asset store (M5 §1d, OWNER-RATIFIED): "assets
+//! are FILES under the project root (an assets directory — the
+//! editor convention users expect); identity = the existing
+//! content Hash recorded in the versioned authored scene's asset
+//! references; dedup and reimport detection by hash comparison; a
+//! failed reimport preserves the last working asset. Large binary
+//! never routes through the journal."
 //!
-//! The bars (the determinism law, AGENTS.md priority 9):
+//! WHAT THIS MODULE OWNS: the store's files-under-the-project-root
+//! management and the [`Project`] surface the import flow (the m5c
+//! lane) drives — declared from inside the scene module so
+//! `app.rs` keeps its single writer. Pure CPU + the project
+//! directory: no window, no renderer, no wall clock, no network —
+//! the module compiles in the E10 headless composition.
 //!
-//! 1. **Assetless byte-identity** — a project with NO assets saves
-//!    BYTE-IDENTICAL to the current form: the reference section is
-//!    ABSENT, never empty. The pinned bytes below were MEASURED at
-//!    the base tree 1e9e721 (the post-#133 main, before this lane):
-//!    both the born scene's content and a moved scene's content —
-//!    every existing pin must hold through the extension.
-//! 2. **Old-form readability** — a project created BEFORE this
-//!    change reopens clean: the base wire form (no trailing
-//!    section) decodes, and a real assetless project round-trips.
-//! 3. **The asset-bearing form decodes** — the extended form (the
-//!    base fields plus a trailing subset-scoped asset-reference
-//!    section) decodes. RED at the base tree by construction: the
-//!    base decoder is fail-closed on trailing bytes, so this
-//!    witness's Ok is exactly the behavior the extension adds —
-//!    and its hand-encoded bytes are the format specification the
-//!    implementation must match.
+//! THE ADMITTED-ASSET TYPE (the minimal typed shape the scene
+//! reference names): a reference is
+//! `{kind: [`AssetKind`], hash: [`Hash`]}` — the kind names the
+//! admitted pipeline the bytes feed (M5 owns one: the §1c
+//! static-mesh subset), the hash is the identity. The BYTES are
+//! any canonical form that begins with a well-formed
+//! length-prefixed domain tag — exactly the admission the
+//! persistence store's own [`StoredObject::new`] enforces, REUSED
+//! here (the existing content-hash form, never re-derived). The
+//! store is DOMAIN-AGNOSTIC beyond that tag (the persistence
+//! store's own stance: integrity, not interpretation): m5a's glTF
+//! parser output maps onto the admitted static-mesh byte form at
+//! m5c, and a second admitted pipeline earns its
+//! [`AssetKind`] variant then.
+//!
+//! THE LAYOUT: one file per identity, `assets/<64-char lowercase
+//! hex>` under the project root — the identity IS the name (the
+//! store's canonical display form), no extension (the bytes carry
+//! their own domain tag; the kind lives in the scene reference).
+//! The directory is created LAZILY by the first registration: an
+//! assetless project's on-disk form is exactly the pre-asset
+//! form's. The store addresses files BY IDENTITY and never
+//! enumerates the directory, so the flat layout's only cost — a
+//! listing tool's readdir on a very large store — touches no
+//! engine path; a sharded layout earns itself when a real listing
+//! consumer exists (AGENTS.md priority 8).
+//!
+//! THE RULES (each witnessed in the battery below):
+//!
+//! - **Dedup / reimport detection** (§1d): the same bytes
+//!   registered twice are ONE asset — the identity is the content
+//!   hash, so the second registration finds the file present and
+//!   verified and returns the same reference. Different bytes are
+//!   a new identity (a new file; the old file stays — the journal
+//!   may still reference it).
+//! - **The preservation rule** (§1d): ADMISSION BEFORE ANY WRITE —
+//!   bytes that are not an admitted form refuse typed
+//!   ([`AssetError::Inadmissible`]) having touched nothing; the
+//!   last working asset — a different identity, a different file —
+//!   remains usable, and the project remains usable.
+//! - **The missing asset refuses cleanly** (the na3 lesson: typed
+//!   refusals, never panics): a scene reference whose file is gone
+//!   refuses AT READ with [`AssetError::Missing`]; the project
+//!   itself stays usable (open, edit, save — the scene keeps the
+//!   reference, so restoring the file heals). A file whose bytes
+//!   do not hash to its name is [`AssetError::Corrupt`] — never
+//!   repaired, never deleted (the fail-closed discipline).
+//! - **Journal flatness** (§1d, AGENTS.md priority 3):
+//!   registration writes ONLY the asset file; attaching records
+//!   only the fixed-size reference in the scene revision — the
+//!   asset BYTES live only in the assets dir, so persistence
+//!   growth is flat in art volume.
+//!
+//! DETERMINISM: identity is byte-derived (the existing SHA-256
+//! form), the path form is platform-uniform hex, and identical
+//! bytes produce identical identity and file bytes on every
+//! platform.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use engine_persist::hash::{Hash, hash_object};
+use engine_persist::{MediumError, StoredObject};
+
+use super::super::Project;
+use super::{AssetKind, AssetRef};
+
+/// The store's directory name under the project root (the editor
+/// convention §1d ratifies).
+const ASSET_DIR: &str = "assets";
+
+/// A typed asset-store refusal (the na3 lesson — never a panic,
+/// never a stringly error on the store's paths).
+#[derive(Debug)]
+pub enum AssetError {
+    /// The offered bytes are not an admitted asset form (no
+    /// well-formed leading domain tag — the persistence store's
+    /// own admission refusal, carried through). Nothing was
+    /// written: the preservation rule holds.
+    Inadmissible { refusal: MediumError },
+    /// A referenced asset's file is absent from the store. The
+    /// project remains usable; restoring the file heals the
+    /// reference (content addressing).
+    Missing { hash: Hash },
+    /// A file in the store does not hash to the identity its name
+    /// claims — fail-closed, evidence preserved (never repaired,
+    /// never deleted).
+    Corrupt { hash: Hash },
+    /// Filesystem I/O, with the operation and path for context.
+    Io {
+        op: &'static str,
+        path: String,
+        source: io::Error,
+    },
+}
+
+impl fmt::Display for AssetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AssetError::Inadmissible { refusal } => {
+                write!(f, "the bytes are not an admitted asset form ({refusal})")
+            }
+            AssetError::Missing { hash } => {
+                write!(
+                    f,
+                    "the asset {hash} is missing from the project's assets store"
+                )
+            }
+            AssetError::Corrupt { hash } => {
+                write!(f, "the asset file for {hash} does not match its identity")
+            }
+            AssetError::Io { op, path, source } => {
+                write!(f, "{op} at {path}: {source}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for AssetError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            AssetError::Inadmissible { refusal } => Some(refusal),
+            AssetError::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// The store's path form for one identity:
+/// `<project root>/assets/<identity hex>` (the layout the module
+/// doc records).
+fn asset_path(root: &Path, hash: &Hash) -> PathBuf {
+    root.join(ASSET_DIR).join(hash.hex())
+}
+
+// The import flow (the m5c lane, dispatched after this one lands)
+// is the production consumer of this Project surface; the battery
+// below is its first. The allow silences the not-yet-wired methods
+// in the non-test build only (an allowed item stays a live root,
+// so the store's own helpers below it stay covered with it).
+#[allow(dead_code)]
+impl Project {
+    /// Registers admitted asset bytes into the project's asset
+    /// store and returns their reference (the identity + the kind
+    /// naming the pipeline the bytes feed). ADMISSION BEFORE ANY
+    /// WRITE (the preservation rule): bytes that are not an
+    /// admitted form refuse typed having touched nothing. The same
+    /// bytes registered twice are ONE asset — the identity is the
+    /// content hash the persistence store already mints (reused,
+    /// never re-derived), so a re-registration finds the file
+    /// present and hash-verified and returns the same reference
+    /// (dedup and reimport detection by hash comparison, §1d).
+    pub(in crate::app) fn register_asset(
+        &self,
+        kind: AssetKind,
+        bytes: Vec<u8>,
+    ) -> Result<AssetRef, AssetError> {
+        let object =
+            StoredObject::new(bytes).map_err(|refusal| AssetError::Inadmissible { refusal })?;
+        let hash = object.hash();
+        let path = asset_path(&self.root, &hash);
+        if path.exists() {
+            // The identity is already stored: verify it (a file
+            // that does not hash to its name is corruption —
+            // fail-closed, never repaired) and dedup onto it.
+            let stored = fs::read(&path).map_err(|source| AssetError::Io {
+                op: "read the registered asset",
+                path: path.display().to_string(),
+                source,
+            })?;
+            if hash_object(&stored) != hash {
+                return Err(AssetError::Corrupt { hash });
+            }
+            return Ok(AssetRef { kind, hash });
+        }
+        // The first registration creates the store's directory
+        // (lazily — an assetless project's on-disk form is the
+        // pre-asset form's) and writes the bytes under their
+        // identity. The write touches ONLY this file: the journal
+        // and the store database are unchanged (priority 3).
+        let dir = self.root.join(ASSET_DIR);
+        fs::create_dir_all(&dir).map_err(|source| AssetError::Io {
+            op: "create the assets directory",
+            path: dir.display().to_string(),
+            source,
+        })?;
+        fs::write(&path, object.into_bytes()).map_err(|source| AssetError::Io {
+            op: "write the registered asset",
+            path: path.display().to_string(),
+            source,
+        })?;
+        Ok(AssetRef { kind, hash })
+    }
+
+    /// Records an asset reference in the versioned authored scene,
+    /// through the same append path every scene edit takes (the
+    /// one durability surface — no second journal). The reference
+    /// list stays canonical (ascending by hash, one reference per
+    /// identity); re-attaching a recorded reference is a no-op
+    /// (the pipeline's own no-op rule), and the same identity
+    /// under a different kind refuses — the reference's kind is
+    /// the recorded naming, never silently reinterpreted.
+    pub(in crate::app) fn attach_asset(&mut self, reference: AssetRef) -> Result<(), String> {
+        if let Some(existing) = self
+            .object
+            .assets
+            .iter()
+            .find(|recorded| recorded.hash == reference.hash)
+        {
+            if *existing == reference {
+                return Ok(());
+            }
+            return Err(format!(
+                "the asset {} is already referenced as a different kind",
+                reference.hash
+            ));
+        }
+        let mut edited = self.object.clone();
+        let at = edited
+            .assets
+            .partition_point(|recorded| recorded.hash < reference.hash);
+        edited.assets.insert(at, reference);
+        self.save_object(&edited)?;
+        self.object = edited;
+        Ok(())
+    }
+
+    /// The scene's recorded asset references (canonical order).
+    pub(in crate::app) fn asset_references(&self) -> &[AssetRef] {
+        &self.object.assets
+    }
+
+    /// Reads an asset's bytes back from the store, verifying them
+    /// against the reference's identity (integrity — the store's
+    /// only claim). A missing file refuses typed
+    /// ([`AssetError::Missing`]) with the project unaffected; a
+    /// file that does not hash to its name refuses typed
+    /// ([`AssetError::Corrupt`]) — never repaired.
+    pub(in crate::app) fn read_asset(&self, reference: &AssetRef) -> Result<Vec<u8>, AssetError> {
+        let path = asset_path(&self.root, &reference.hash);
+        let bytes = fs::read(&path).map_err(|source| match source.kind() {
+            io::ErrorKind::NotFound => AssetError::Missing {
+                hash: reference.hash,
+            },
+            _ => AssetError::Io {
+                op: "read the asset",
+                path: path.display().to_string(),
+                source,
+            },
+        })?;
+        if hash_object(&bytes) != reference.hash {
+            return Err(AssetError::Corrupt {
+                hash: reference.hash,
+            });
+        }
+        Ok(bytes)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -35,7 +286,8 @@ mod tests {
     use engine_persist::{CanonicalMedium, SqliteMedium};
 
     use super::super::super::Project;
-    use super::super::{SCENE_FAMILY, SceneObject};
+    use super::super::{AssetKind, AssetRef, SCENE_FAMILY, SceneObject};
+    use super::*;
 
     /// The base form's born-scene content bytes — the default
     /// `SceneObject` exactly as the base tree encodes it (MEASURED
@@ -71,6 +323,26 @@ mod tests {
     /// for the born scene revision is exactly this hash).
     const PINNED_BASE_BORN_HASH: &str =
         "1aef432ed1022949b385249f46250788237471f595477d48389c7150a2055284";
+
+    /// The monotonic per-process scratch counter — the journal
+    /// battery's own nonce discipline (the hub battery's pattern:
+    /// parallel threads can draw the same nanosecond on coarse
+    /// clocks; the counter + pid cannot collide).
+    static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch_root() -> PathBuf {
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "postrust-m5b-{}-{seq}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        root
+    }
 
     /// Parses a lowercase hex string into bytes (the pin form).
     fn bytes_from_hex(text: &str) -> Vec<u8> {
@@ -118,26 +390,6 @@ mod tests {
         panic!("no authored scene revision in {}", dir.display());
     }
 
-    /// The monotonic per-process scratch counter — the journal
-    /// battery's own nonce discipline (the hub battery's pattern:
-    /// parallel threads can draw the same nanosecond on coarse
-    /// clocks; the counter + pid cannot collide).
-    static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    fn scratch_root() -> PathBuf {
-        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "postrust-m5b-{}-{seq}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&root).unwrap();
-        root
-    }
-
     /// The base wire form written by hand — the exact fields the
     /// base tree's saves write (the domain tag, the id, the name,
     /// the three translation bit-patterns), with NO trailing
@@ -153,6 +405,58 @@ mod tests {
             encoder.write_u32(coordinate.to_bits());
         }
         encoder.into_bytes()
+    }
+
+    /// Hand-constructs one asset-bearing scene content: the base
+    /// form's fields plus the asset-reference section carrying the
+    /// given references (the section's exact wire shape — the
+    /// specification the decoder must match).
+    fn asset_bearing_form_bytes(translation: [f32; 3], references: &[AssetRef]) -> Vec<u8> {
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/1");
+        encoder.write_u64(1);
+        encoder.write_str("Crate");
+        for coordinate in translation {
+            encoder.write_u32(coordinate.to_bits());
+        }
+        encoder.write_str("postrust/editor-scene/assets/1");
+        encoder.write_count(references.len());
+        for reference in references {
+            encoder.write_u64(reference.kind.discriminant());
+            encoder.write_bytes(reference.hash.as_bytes());
+        }
+        encoder.into_bytes()
+    }
+
+    /// Hand-constructs admitted asset bytes: a well-formed
+    /// length-prefixed domain tag (the admission requirement — any
+    /// tag admits; the store is domain-agnostic) followed by the
+    /// marker pattern repeated to the payload length. The battery
+    /// never parses glTF (m5a's lane); these are the admitted bytes
+    /// the store's rules are driven with.
+    fn admitted_bytes(marker: &[u8], payload_len: usize) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(payload_len);
+        while payload.len() < payload_len {
+            payload.extend_from_slice(marker);
+        }
+        payload.truncate(payload_len);
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/admitted-mesh/1");
+        encoder.write_bytes(&payload);
+        encoder.into_bytes()
+    }
+
+    /// Whether `haystack` contains `needle` (the byte-presence
+    /// check the journal-flatness witness rides).
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+    }
+
+    /// A file's size in bytes.
+    fn size(path: &Path) -> u64 {
+        fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
     }
 
     /// WITNESS (assetless byte-identity, the first hard bar): a
@@ -189,7 +493,7 @@ mod tests {
             "the pure encode of the default object is the pinned base form"
         );
         assert!(
-            !dir.join("assets").exists(),
+            !dir.join(ASSET_DIR).exists(),
             "an assetless project carries no assets directory"
         );
 
@@ -223,6 +527,7 @@ mod tests {
         assert_eq!(object.id, 1);
         assert_eq!(object.name, "Crate");
         assert_eq!(object.translation, [1.25, 0.0, -1.5]);
+        assert!(object.assets.is_empty(), "the old form holds no references");
 
         let root = scratch_root();
         let dir = root.join("project");
@@ -241,38 +546,113 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// WITNESS (the asset-bearing form decodes, the third hard
-    /// bar's RED half): the extended form — the base fields plus a
-    /// trailing subset-scoped asset-reference section — decodes.
-    /// The section's hand-encoded shape below IS the specification:
-    /// the versioned section domain tag, the reference count, then
-    /// per reference the kind discriminant and the 32 identity
-    /// bytes. RED at the base tree by construction (the base
-    /// decoder is fail-closed on trailing bytes — the refusal is
-    /// the typed `Trailing` error, never a misread); the extension
-    /// lands exactly this decode.
+    /// WITNESS (the asset-bearing form, the third hard bar): the
+    /// extended form decodes with its references recovered — and
+    /// the section is versioned and fail-closed, exactly the wire
+    /// discipline every section carries: a wrong version tag, an
+    /// unknown kind discriminant, a duplicate identity, a
+    /// noncanonical (descending) order, and an EMPTY section (the
+    /// encoder never emits one — assetless is ABSENT, not empty)
+    /// each refuse typed, never guessed across and never repaired.
+    /// The section's shape is the one the RED-commit witness
+    /// hand-encoded (the specification the decoder landed).
     #[test]
-    fn the_asset_bearing_scene_form_decodes() {
+    fn the_asset_bearing_form_is_versioned_and_fail_closed() {
+        let hash = Hash::from_bytes(&[0xa5u8; 32]).unwrap();
+        let reference = AssetRef {
+            kind: AssetKind::StaticMesh,
+            hash,
+        };
+        let bytes = asset_bearing_form_bytes([1.25, 0.0, -1.5], &[reference]);
+        let object = SceneObject::decode(&bytes).expect("the asset-bearing form decodes");
+        assert_eq!(object.id, 1);
+        assert_eq!(object.name, "Crate");
+        assert_eq!(object.translation, [1.25, 0.0, -1.5]);
+        assert_eq!(object.assets, vec![reference]);
+
+        // The round-trip: the decoded object re-encodes to the same
+        // bytes (canonical — one form per value).
+        assert_eq!(object.encode(), bytes);
+
+        // A wrong version tag refuses typed (never a guess across
+        // versions).
+        let mut future = base_form_bytes([1.25, 0.0, -1.5]);
         let mut encoder = Encoder::new();
-        encoder.write_str("postrust/editor-scene/1");
-        encoder.write_u64(1);
-        encoder.write_str("Crate");
-        encoder.write_u32(1.25f32.to_bits());
-        encoder.write_u32(0.0f32.to_bits());
-        encoder.write_u32((-1.5f32).to_bits());
-        encoder.write_str("postrust/editor-scene/assets/1");
+        encoder.write_str("postrust/editor-scene/assets/2");
         encoder.write_count(1);
         encoder.write_u64(0);
         encoder.write_bytes(&[0xa5u8; 32]);
-        let bytes = encoder.into_bytes();
-        match SceneObject::decode(&bytes) {
-            Ok(object) => {
-                assert_eq!(object.id, 1);
-                assert_eq!(object.name, "Crate");
-                assert_eq!(object.translation, [1.25, 0.0, -1.5]);
-            }
-            Err(error) => panic!("the asset-bearing scene form must decode: {error}"),
-        }
+        future.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneObject::decode(&future).unwrap_err(),
+            engine_core::SaveError::Domain {
+                expected: "postrust/editor-scene/assets/1",
+                observed: "postrust/editor-scene/assets/2".to_owned(),
+            },
+            "a future section version refuses typed"
+        );
+
+        // An unknown kind discriminant refuses typed.
+        let mut unknown = base_form_bytes([1.25, 0.0, -1.5]);
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/assets/1");
+        encoder.write_count(1);
+        encoder.write_u64(7);
+        encoder.write_bytes(&[0xa5u8; 32]);
+        unknown.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneObject::decode(&unknown).unwrap_err(),
+            engine_core::SaveError::Enum {
+                section: "postrust/editor-scene/assets/1",
+                discriminant: 7,
+            },
+            "an unknown kind discriminant refuses typed"
+        );
+
+        // A duplicate identity refuses typed (one asset, one
+        // reference).
+        assert_eq!(
+            SceneObject::decode(&asset_bearing_form_bytes(
+                [1.25, 0.0, -1.5],
+                &[reference, reference]
+            ))
+            .unwrap_err(),
+            engine_core::SaveError::Duplicate {
+                section: "postrust/editor-scene/assets/1",
+                seq: 1,
+            },
+            "a duplicate identity refuses typed"
+        );
+
+        // A noncanonical (descending) order refuses typed.
+        let lower = AssetRef {
+            kind: AssetKind::StaticMesh,
+            hash: Hash::from_bytes(&[0x14u8; 32]).unwrap(),
+        };
+        assert_eq!(
+            SceneObject::decode(&asset_bearing_form_bytes(
+                [1.25, 0.0, -1.5],
+                &[reference, lower]
+            ))
+            .unwrap_err(),
+            engine_core::SaveError::Order {
+                section: "postrust/editor-scene/assets/1",
+            },
+            "a descending reference order refuses typed"
+        );
+
+        // An EMPTY section refuses typed: the encoder never emits
+        // one (assetless is ABSENT), so it is a noncanonical form.
+        let mut empty = base_form_bytes([1.25, 0.0, -1.5]);
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/assets/1");
+        encoder.write_count(0);
+        empty.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneObject::decode(&empty).unwrap_err(),
+            engine_core::SaveError::Integrity("editor-scene/empty-asset-section"),
+            "an empty asset section refuses typed"
+        );
     }
 
     /// Confirms the helper round-trips a moved scene against the
@@ -288,5 +668,345 @@ mod tests {
             moved.encode(),
             "the hand-built old form and the base encode agree"
         );
+    }
+
+    /// WITNESS (dedup, §1d): the same admitted bytes registered
+    /// twice are ONE asset — one identity, one file in the store,
+    /// named by the identity, holding exactly the offered bytes —
+    /// and the identity is stable across projects and runs (the
+    /// existing content-hash form is deterministic: identical bytes
+    /// produce identical identity and file bytes, the
+    /// platform-uniform path form).
+    #[test]
+    fn the_same_admitted_bytes_register_one_asset_with_one_identity() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = Project::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"m5b-dedup-payload", 512);
+        let first = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        let second = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        assert_eq!(
+            first, second,
+            "the same bytes register one asset with one identity"
+        );
+
+        let store = dir.join(ASSET_DIR);
+        let mut names: Vec<String> = fs::read_dir(&store)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 1, "one file for one identity");
+        assert_eq!(
+            names[0],
+            first.hash.hex(),
+            "the file is named by the identity (the canonical display form)"
+        );
+        assert_eq!(
+            fs::read(store.join(&names[0])).unwrap(),
+            bytes,
+            "the stored file holds exactly the offered bytes"
+        );
+        assert_eq!(
+            project.read_asset(&first).unwrap(),
+            bytes,
+            "the read path returns the same bytes"
+        );
+
+        // The double-run identity: a second fresh project fed the
+        // same bytes derives the same identity and the same file
+        // bytes (deterministic, platform-uniform).
+        let twin_dir = root.join("twin");
+        let twin = Project::create(&twin_dir).unwrap();
+        let again = twin
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        assert_eq!(again, first, "the identity is stable across projects");
+        assert_eq!(
+            fs::read(twin_dir.join(ASSET_DIR).join(first.hash.hex())).unwrap(),
+            bytes,
+            "the twin's file holds the same bytes under the same name"
+        );
+        // The close-before-cleanup discipline.
+        project.close().unwrap();
+        twin.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (reimport detection, §1d): different bytes are a NEW
+    /// identity — a new file beside the old (the journal may still
+    /// reference it), and the scene holds BOTH references after
+    /// both are attached, in the canonical order, recovered exactly
+    /// through save/quit/reopen.
+    #[test]
+    fn different_admitted_bytes_are_a_new_identity() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = Project::create(&dir).unwrap();
+        let first = project
+            .register_asset(AssetKind::StaticMesh, admitted_bytes(b"m5b-asset-a", 256))
+            .unwrap();
+        let second = project
+            .register_asset(AssetKind::StaticMesh, admitted_bytes(b"m5b-asset-b", 256))
+            .unwrap();
+        assert_ne!(
+            first.hash, second.hash,
+            "different bytes are a new identity"
+        );
+        assert_eq!(
+            fs::read_dir(dir.join(ASSET_DIR)).unwrap().count(),
+            2,
+            "one file per identity, the old file preserved"
+        );
+
+        project.attach_asset(first).unwrap();
+        project.attach_asset(second).unwrap();
+        project.close().unwrap();
+
+        let reopened = Project::open(&dir).unwrap();
+        let mut expected = vec![first, second];
+        expected.sort_by_key(|reference| reference.hash);
+        assert_eq!(
+            reopened.asset_references(),
+            expected.as_slice(),
+            "both references survive the round-trip in canonical order"
+        );
+        assert!(
+            reopened.read_asset(&first).is_ok() && reopened.read_asset(&second).is_ok(),
+            "both assets remain readable"
+        );
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the preservation rule, §1d — the M5 exit
+    /// demonstration's failed-reimport leg): a failed reimport
+    /// preserves the last working asset. The new bytes are
+    /// inadmissible (no well-formed leading domain tag): the
+    /// registration refuses TYPED, having touched nothing — the
+    /// store still holds exactly the working asset, the working
+    /// asset remains readable with its bytes unchanged, and the
+    /// project remains usable (the scene keeps the reference, an
+    /// edit still saves, the round-trip recovers the reference and
+    /// the asset).
+    #[test]
+    fn a_failed_reimport_preserves_the_last_working_asset() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = Project::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"m5b-working-asset", 512);
+        let reference = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        project.attach_asset(reference).unwrap();
+        project.close().unwrap();
+
+        let mut project = Project::open(&dir).unwrap();
+        let refused = project.register_asset(
+            AssetKind::StaticMesh,
+            b"not an admitted asset form".to_vec(),
+        );
+        assert!(
+            matches!(refused, Err(AssetError::Inadmissible { .. })),
+            "the refusal is typed: {refused:?}"
+        );
+
+        // The last working asset remains usable, its file intact.
+        assert_eq!(
+            project.read_asset(&reference).unwrap(),
+            bytes,
+            "the working asset's bytes are unchanged"
+        );
+        assert_eq!(
+            fs::read_dir(dir.join(ASSET_DIR)).unwrap().count(),
+            1,
+            "the refused registration wrote nothing"
+        );
+
+        // The project remains usable: the scene keeps the
+        // reference, an edit still saves, and the round-trip
+        // recovers both.
+        project
+            .move_object(project.object().id, [2.0, 0.0, -1.0])
+            .unwrap();
+        project.close().unwrap();
+        let reopened = Project::open(&dir).unwrap();
+        assert_eq!(
+            reopened.asset_references(),
+            &[reference],
+            "the scene still records the working asset"
+        );
+        assert_eq!(
+            reopened.read_asset(&reference).unwrap(),
+            bytes,
+            "the working asset round-trips"
+        );
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the missing/corrupt refusals, §3's clear refusals
+    /// — the M5 exit demonstration's missing-asset leg): a scene
+    /// reference whose file is gone refuses AT READ with a TYPED
+    /// error while the project stays usable — reopen is clean, the
+    /// scene keeps the reference, edits still save — and restoring
+    /// the file HEALS (content addressing: any copy of the right
+    /// bytes). A file tampered at the identity path refuses typed
+    /// as corrupt — never repaired, never a panic (the na3
+    /// lesson).
+    #[test]
+    fn a_missing_or_corrupt_asset_refuses_cleanly_with_the_project_usable() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = Project::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"m5b-missing-asset", 256);
+        let reference = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        project.attach_asset(reference).unwrap();
+        project.close().unwrap();
+
+        // The missing asset: the file is gone, the project reopens
+        // clean and stays usable, the read refuses typed.
+        fs::remove_file(dir.join(ASSET_DIR).join(reference.hash.hex())).unwrap();
+        let mut project = Project::open(&dir).unwrap();
+        assert!(
+            matches!(
+                project.read_asset(&reference),
+                Err(AssetError::Missing { .. })
+            ),
+            "the missing asset refuses typed"
+        );
+        assert_eq!(
+            project.asset_references(),
+            &[reference],
+            "the scene keeps the reference (the project is usable without the bytes)"
+        );
+        project
+            .move_object(project.object().id, [3.0, 0.0, -1.0])
+            .unwrap();
+        project.close().unwrap();
+
+        // Restoring the file heals the reference.
+        fs::write(dir.join(ASSET_DIR).join(reference.hash.hex()), &bytes).unwrap();
+        let mut reopened = Project::open(&dir).unwrap();
+        assert_eq!(
+            reopened.read_asset(&reference).unwrap(),
+            bytes,
+            "restoring the file heals the reference"
+        );
+
+        // The corrupt asset: garbage at the identity path refuses
+        // typed — never repaired — and the project still works.
+        fs::write(dir.join(ASSET_DIR).join(reference.hash.hex()), b"tampered").unwrap();
+        assert!(
+            matches!(
+                reopened.read_asset(&reference),
+                Err(AssetError::Corrupt { .. })
+            ),
+            "a file that does not hash to its name refuses typed"
+        );
+        reopened
+            .move_object(reopened.object().id, [4.0, 0.0, -1.0])
+            .unwrap();
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (journal flatness, §1d / AGENTS.md priority 3 — the
+    /// K-slope pattern): registering an asset adds NO persistence
+    /// growth whatever its size (the registration writes only the
+    /// asset file), and the scene revision that records the
+    /// reference grows by the FIXED reference cost, not by the
+    /// asset's volume — a small asset and a large asset attached
+    /// through identical twin histories leave the persistence files
+    /// (the journal and the store database) at IDENTICAL sizes, and
+    /// the large asset's bytes appear in NEITHER file: the bytes
+    /// live only in the assets dir.
+    #[test]
+    fn journal_growth_is_flat_in_asset_volume() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        Project::create(&dir).unwrap().close().unwrap();
+        let twin_dir = root.join("twin");
+        Project::create(&twin_dir).unwrap().close().unwrap();
+        // The twin control: identical histories start identical.
+        assert_eq!(
+            (size(&dir.join("journal.t1")), size(&dir.join("store.db"))),
+            (
+                size(&twin_dir.join("journal.t1")),
+                size(&twin_dir.join("store.db"))
+            ),
+            "the twin projects start byte-size identical"
+        );
+
+        // The large asset (a MiB, a unique marker inside).
+        let large_marker = b"m5b-large-asset";
+        let large = admitted_bytes(large_marker, 1024 * 1024);
+        let mut project = Project::open(&dir).unwrap();
+        let before = (size(&dir.join("journal.t1")), size(&dir.join("store.db")));
+        let reference = project
+            .register_asset(AssetKind::StaticMesh, large.clone())
+            .unwrap();
+        let after_register = (size(&dir.join("journal.t1")), size(&dir.join("store.db")));
+        assert_eq!(
+            after_register, before,
+            "registering a MiB asset adds no journal or store growth"
+        );
+        project.attach_asset(reference).unwrap();
+        project.close().unwrap();
+        let after_large = (size(&dir.join("journal.t1")), size(&dir.join("store.db")));
+
+        // The small asset (a KiB) through the identical twin
+        // history.
+        let small_marker = b"m5b-small-asset";
+        let small = admitted_bytes(small_marker, 1024);
+        let mut twin = Project::open(&twin_dir).unwrap();
+        let twin_before = (
+            size(&twin_dir.join("journal.t1")),
+            size(&twin_dir.join("store.db")),
+        );
+        let small_reference = twin.register_asset(AssetKind::StaticMesh, small).unwrap();
+        let twin_after_register = (
+            size(&twin_dir.join("journal.t1")),
+            size(&twin_dir.join("store.db")),
+        );
+        assert_eq!(
+            twin_after_register, twin_before,
+            "registering a KiB asset adds no journal or store growth"
+        );
+        twin.attach_asset(small_reference).unwrap();
+        twin.close().unwrap();
+        let after_small = (
+            size(&twin_dir.join("journal.t1")),
+            size(&twin_dir.join("store.db")),
+        );
+
+        // The K-slope: the attach's persistence growth is IDENTICAL
+        // for the KiB and the MiB asset — the reference is
+        // fixed-size, the bytes never route through.
+        assert_eq!(
+            (after_large.0 - before.0, after_large.1 - before.1),
+            (after_small.0 - twin_before.0, after_small.1 - twin_before.1),
+            "persistence growth is flat in asset volume (the small and large attaches grow the files identically)"
+        );
+
+        // The direct proof the bytes never routed: the large
+        // asset's marker appears in neither persistence file of
+        // either twin.
+        for project_dir in [&dir, &twin_dir] {
+            for file in ["journal.t1", "store.db"] {
+                let persisted = fs::read(project_dir.join(file)).unwrap();
+                assert!(
+                    !contains(&persisted, large_marker),
+                    "the large asset's bytes live only in the assets dir ({file})"
+                );
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }
