@@ -46,8 +46,9 @@ recursive audits.
   `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
   actuals at each integration — the literals live in `engine-ci.yml` and are the
-  verifiable truth at each tree):** at the 2026-12-01 r2s landing (the pooled
-  per-level mip copies + the sRGB post generation, the §2a riding list) the
+  verifiable truth at each tree):** at the 2026-12-01 m4a landing (the M4 play
+  mode core — the M4M5 chain's first lane; the tests-shard legs unmoved through
+  #130) the
   tests-shard legs are core 713 / persist 922
   / renderer 398 (sum **2033** passed / 2 ignored / 48 result lines; the core
   leg's Darwin variant 647/1/18 — engine-shell is excluded on Darwin, the
@@ -55,8 +56,8 @@ recursive audits.
   922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
   battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 572 / g2 104 / g3 255 (sum
-  **931 / 68 / 91**); the main-matrix job's renderer-release leg carries
+  the heavy-shard matrix's THREE groups — g1 588 / g2 104 / g3 255 (sum
+  **947 / 68 / 91**); the main-matrix job's renderer-release leg carries
   **398 / 0 / 9** (+5 from measured actuals — the mip_chain_pool_oracle battery +
   the two sRGB-generation witnesses, red-first at a546f08; every existing battery
   unregressed, post.spv byte-identical to base in both profiles);
