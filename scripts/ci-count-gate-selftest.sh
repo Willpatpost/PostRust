@@ -32,7 +32,7 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (951/68/92 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
+#      (958/68/92 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
 #      + na23: g3 +3 +1 + g1 lib +12 + g1 +2, then g1 +3 + g3 +1,
 #      then g3 +2 (the SLICE-05 witnesses), then g1 lib +8 (the na22
 #      slice-batch witnesses), then na23 g1 +4 + g3 +1 (the SHELL-10
@@ -51,7 +51,12 @@
 #      lane (the replay fixture, the M4M5 §2 replay leg): g1 +4
 #      passed +1 result line (the replay_fixture binary joins the
 #      g1 list, the census 79 -> 80; four pure-CPU witnesses incl.
-#      the sqlite-gated restart leg) — 592/951/68/92), and the three
+#      the sqlite-gated restart leg) — 592/951/68/92; then the
+#      2026-12-01 m4b lane (the journal-as-undo adapter, the §1b
+#      OWNER-RATIFIED ruling): g1 lib +7 (3 hub witnesses — the
+#      restart survival, the exit-demo undo/redo legs, the
+#      unjournaled boundary; 2 journal + 2 ops witnesses; RED
+#      first at f69c1c4) — 599/958/68/92), and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
@@ -461,7 +466,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 951 ] && note "the three heavy-group passed pins sum to the current aggregate (951)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 951"
+[ "$heavy_sum_p" -eq 958 ] && note "the three heavy-group passed pins sum to the current aggregate (958)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 958"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 92 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (92)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 92"
 

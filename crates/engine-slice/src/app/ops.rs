@@ -1,4 +1,4 @@
-//! The M3 undo op-stack (EDITOR-ROADMAP M3): the in-memory
+//! The M3 undo op-stack (EDITOR-ROADMAP M3, extended at M4): the
 //! reversible-op history behind undo/redo.
 //!
 //! WHAT THIS MODULE OWNS: the reversible-op record and its two
@@ -6,13 +6,17 @@
 //! clock — the same discipline as [`super::edit`]. The record's
 //! shape is the owner's 2026-12-01 evening ruling VERBATIM: one op
 //! names `{object id, field, before-value, after-value}` — the
-//! four-part shape an M4 journal adapter can serialize verbatim
-//! (replay is its second consumer; THE WEDGE STAYS OPEN). M3 keeps
-//! the log IN-MEMORY ONLY: no persistence, no speculative
-//! serialization — the stack is born empty at project open and
-//! dies at close, so undo history does NOT survive restart and
-//! project-level undo is not advertised until the journal form
-//! lands.
+//! four-part shape the M4 journal-as-undo adapter
+//! ([`super::journal`]) now consumes: the stack MINTS the ops, the
+//! adapter journals each undo/redo as an inverse/forward
+//! transaction and recovers the restart-surviving history back
+//! into the same shape. The stack itself stays IN-MEMORY ONLY (no
+//! persistence, no serialization of its own — no second journal,
+//! the owner's §1b constraint): it is BORN EMPTY at project open
+//! and dies at close (the m3e exit demonstration asserts it), so
+//! the IN-SESSION minting surface never survives restart — the
+//! surviving history is the journal's, recovered at open into the
+//! adapter's tail beside this stack.
 //!
 //! THE COMMIT RULES (the owner's rulings, binding): a COMPLETED
 //! drag creates one entry (a drag that ends at a different
@@ -22,7 +26,11 @@
 //! already restored the exact pre-drag bits — the op-stack rides
 //! the commit, never the cancel); numeric edits commit through the
 //! SAME op type ([`super::Inspector`]'s fields route through
-//! [`OpStack::commit`]); and a new edit CLEARS the redo history.
+//! [`OpStack::commit`]); and a new edit CLEARS the redo history —
+//! including the journal-recovered pairs the adapter served onto
+//! the branch (ONE branch, ONE rule: the re-applied states are no
+//! longer reachable; the journal owns history, not the redo
+//! stack).
 //!
 //! THE DEPTH BOUND (priority 3, costs bounded in history): the
 //! undo stack holds at most [`OP_HISTORY_DEPTH`] ops — beyond the
@@ -31,8 +39,10 @@
 //! before/after pair, so undoing the oldest retained op still
 //! restores a state that really existed. The bound only limits how
 //! far back undo reaches; the durable journal owns the real
-//! history. Redo is bounded by construction: it can never exceed
-//! the undo depth it branched from.
+//! history (the adapter's recovery walk carries the SAME cap, so
+//! the combined offer stays bounded — see [`super::journal`]). Redo
+//! is bounded by construction: it can never exceed the undo depth
+//! it branched from, plus the journal-recovered tail it served.
 
 /// The authored field one op edits — the journal-nameable half of
 /// the op record's shape. M3 owns exactly one field; the M4 journal
@@ -47,9 +57,10 @@ pub(super) enum SceneField {
 }
 
 /// One reversible authored-scene edit: the object, the field, the
-/// before-value, and the after-value. In-memory only at M3 (see the
-/// module doc — the M4 journal adapter is the wedge this shape
-/// stays open for).
+/// before-value, and the after-value. The M4 journal-as-undo
+/// adapter ([`super::journal`]) consumes this shape — the ops the
+/// stack mints journal as inverse/forward transactions, and the
+/// restart-surviving history recovers back into it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SceneOp {
     /// The authored object's stable ID (the outliner's row identity).
@@ -129,6 +140,33 @@ impl OpStack {
         let op = self.redo.pop()?;
         self.undo.push(op);
         Some(op)
+    }
+
+    /// Peeks the undo step [`Self::undo`] would pop — the M4
+    /// journal-facing seam: the caller JOURNALS the inverse
+    /// transaction first ([`super::Project::move_object`]) and pops
+    /// only on success, so a refused append leaves the op retained
+    /// (the history unchanged, the typed refusal surfaced).
+    pub(super) fn next_undo(&self) -> Option<SceneOp> {
+        self.undo.last().copied()
+    }
+
+    /// Peeks the redo step [`Self::redo`] would pop — the
+    /// journal-facing peek's redo half (the forward transaction
+    /// journals before the pop, same retention rule).
+    pub(super) fn next_redo(&self) -> Option<SceneOp> {
+        self.redo.last().copied()
+    }
+
+    /// Places a JOURNAL-RECOVERED op onto the redo branch — the M4
+    /// adapter's serve path: a pair the recovery walk offered
+    /// (below the in-session history) moves onto the ONE redo
+    /// branch as its undo consumes it, so redo re-applies it
+    /// through the same pop and a new edit's
+    /// [`Self::commit`]-clear kills it under the same rule as every
+    /// other redo (the owner's ruling, one branch).
+    pub(super) fn offer_redo(&mut self, op: SceneOp) {
+        self.redo.push(op);
     }
 }
 
@@ -256,5 +294,61 @@ mod tests {
             "redo replays exactly the retained history"
         );
         assert!(!ops.can_redo());
+    }
+
+    /// WITNESS (the journal-facing peeks, M4): `next_undo` and
+    /// `next_redo` READ the step without moving it — the journaled
+    /// transaction applies before the pop, so a refused append
+    /// leaves the op retained — and the pops return the SAME op the
+    /// peeks promised.
+    #[test]
+    fn the_journal_peeks_read_without_popping() {
+        let mut ops = OpStack::new();
+        assert_eq!(ops.next_undo(), None, "an empty history peeks nothing");
+        assert_eq!(ops.next_redo(), None, "an empty branch peeks nothing");
+        ops.commit(op([0.0; 3], [1.0; 3]));
+        ops.commit(op([1.0; 3], [2.0; 3]));
+        assert_eq!(ops.next_undo(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.depth(), 2, "the undo peek moved nothing");
+        ops.undo();
+        assert_eq!(ops.next_redo(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.depth(), 1, "the redo peek moved nothing");
+        assert!(ops.can_redo(), "the branch still holds the step");
+        // The pops return the peeked op — the peek is the pop's
+        // promise.
+        assert_eq!(ops.redo(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.undo(), Some(op([1.0; 3], [2.0; 3])));
+        assert_eq!(ops.next_undo(), Some(op([0.0; 3], [1.0; 3])));
+    }
+
+    /// WITNESS (the recovered pair's branch membership, M4): a
+    /// journal-recovered op offered onto the redo branch is
+    /// redoable through the ordinary pop, and a NEW EDIT clears it
+    /// under the owner's one-branch rule — the re-applied state it
+    /// held is no longer reachable (the journal owns history, not
+    /// the redo stack).
+    #[test]
+    fn a_recovered_op_offered_to_the_branch_redoes_and_clears_on_edit() {
+        let mut ops = OpStack::new();
+        let recovered = op([3.0; 3], [4.0; 3]);
+        ops.offer_redo(recovered);
+        assert!(ops.can_redo(), "the offered pair joins the branch");
+        assert!(!ops.can_undo(), "the offer touches only the redo branch");
+        assert_eq!(
+            ops.redo(),
+            Some(recovered),
+            "the ordinary pop re-applies it"
+        );
+        assert!(ops.can_undo(), "the redone pair joined the undo history");
+        // Walk back and offer again, then a NEW EDIT clears it.
+        ops.undo();
+        ops.offer_redo(recovered);
+        assert!(ops.can_redo());
+        ops.commit(op([9.0; 3], [10.0; 3]));
+        assert!(
+            !ops.can_redo(),
+            "the new edit cleared the recovered pair with the whole branch"
+        );
+        assert_eq!(ops.redo(), None, "the branch stays cleared");
     }
 }

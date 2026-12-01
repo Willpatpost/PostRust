@@ -777,11 +777,12 @@ impl HubView {
         // first in engine-core).
         self.rect(layout, INSPECTOR_PANEL, PANEL);
         self.text(layout, [572.0, 240.0], 1.0, "Inspector", PAPER);
-        // The undo hint carries the live depth (how many
-        // committed ops the in-session history holds —
-        // empty after a reopen: undo does not survive
-        // restart at M3).
-        let hint = format!("Ctrl+Z/Y {}", state.ops.depth());
+        // The undo hint carries the live offerable depth — the
+        // in-session minted ops PLUS the journal-recovered tail
+        // the M4 adapter holds (the m3e stack alone reads empty
+        // after a reopen; the surviving history is the journal's,
+        // and the hint must never lie about what Ctrl+Z offers).
+        let hint = format!("Ctrl+Z/Y {}", state.undo_depth());
         self.text(
             layout,
             [

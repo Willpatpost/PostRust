@@ -28,6 +28,8 @@ mod hub;
 #[cfg(feature = "presentation")]
 mod inspector;
 #[cfg(feature = "presentation")]
+mod journal;
+#[cfg(feature = "presentation")]
 mod ops;
 #[cfg(feature = "presentation")]
 mod outliner;
