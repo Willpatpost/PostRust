@@ -4361,7 +4361,23 @@ jobs:
           # and the result-line sum 91 -> 92 in step. The macOS
           # whole-battery leg runs the fixture automatically (that
           # leg carries no count literals; 0 ignored contributed).
-          expected=592
+          # (2026-12-01, the m4b lane — the journal-as-undo
+          # adapter, the M4M5 chain §1b OWNER-RATIFIED) +7
+          # platform-uniform passed: the engine-slice lib 258 -> 265
+          # (3 hub witnesses — the restart survival, the exit-demo
+          # undo/redo legs, the unjournaled boundary; 2 journal
+          # witnesses — the walk pairs + the cap bound; 2 ops
+          # witnesses — the peeks + the offered-branch rule), no
+          # new binaries, RED first at f69c1c4 — MEASURED 595/47/57
+          # at the lane tip a3e1848 and composed 599/47/58 at the
+          # freshness-merged tree through #132 (this step's awk
+          # incl. the --doc leg, exit 0, zero failures, seat-verified
+          # w/ teeth x2 — the recovery walk cleared -> BOTH survival
+          # witnesses RED; the journaled inverse skipped -> the
+          # survival witness RED at the base defect's exact numbers);
+          # the heavy sum control moves 951 -> 958 in step (the
+          # result-line sum stays 92: no new binary).
+          expected=599
           expected_ignored=47
           expected_results=58
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
