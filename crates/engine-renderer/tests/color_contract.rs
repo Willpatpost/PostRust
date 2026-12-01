@@ -44,6 +44,16 @@ fn source(relative: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {path}: {error}"))
 }
 
+/// One COMPOSED shader source (§3.3: post.wgsl and post_srgb.wgsl are
+/// S5 composed variants — shells + shared cores spliced at build
+/// time). The dump under `OUT_DIR/composed/` is always inspectable,
+/// greppable, diffable; reading THE COMPOSED artifact (not the shell)
+/// is what makes the wiring witnesses truthful about what compiles.
+fn composed(variant: &str) -> String {
+    let path = format!("{}/composed/{}", env!("OUT_DIR"), variant);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {path}: {error}"))
+}
+
 // ═══════════════════ the RED witnesses (wiring) ═══════════════════
 
 /// WITNESS (missing display transfer, the UNORM path — audit
@@ -51,12 +61,15 @@ fn source(relative: &str) -> String {
 /// display-referred linear values before the store — the one transfer
 /// a plain UNORM attachment under SRGB_NONLINEAR presentation requires.
 /// Red at base: the shader writes tone-mapped values directly.
+/// §3.3: post.wgsl is now an S5 COMPOSED variant (the shell + the
+/// shared cores), so the witness reads the composed artifact the
+/// build actually compiles.
 #[test]
 fn the_post_shader_applies_the_presentation_encode() {
-    let shader = source("shaders/post.wgsl");
+    let shader = composed("post.wgsl");
     assert!(
         shader.contains("fn presentation_encode"),
-        "post.wgsl defines the presentation transfer"
+        "the composed encode generation defines the presentation transfer"
     );
     assert!(
         shader.contains("presentation_encode(tonemap("),
@@ -274,9 +287,16 @@ fn known_swatches_present_identically_on_both_presentation_paths() {
 }
 
 /// The surface ladder: the supported UNORM pairs in preference order
-/// (list position never overrides the ladder), and fail-visible
-/// refusals for sRGB-attachment-only, exotic-color-space-only and empty
-/// offerings (replacing "take the first available format").
+/// (list position never overrides the ladder), the §3.3 sRGB tier
+/// composing through the no-encode generation (the narrowed refusal —
+/// see `an_srgb_attachment_only_surface_composes_through_the_ladder`
+/// for the red-first witness of that narrowing), and fail-visible
+/// refusals for exotic-color-space-only and empty offerings (replacing
+/// "take the first available format"). Before §3.3 this test pinned
+/// the sRGB-attachment-only REFUSAL the ladder carried while the
+/// no-encode generation did not exist (D-G5-3's recorded condition);
+/// the narrowing moves exactly that pin — every still-unsupported
+/// shape keeps its refusal.
 #[test]
 fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs() {
     use engine_renderer::textures::surface_format_decision;
@@ -302,15 +322,18 @@ fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs()
     let offered = [(vk::Format::A8B8G8R8_UNORM_PACK32, srgb)];
     let (format, _, _) = surface_format_decision(&offered).expect("the third supported pair");
     assert_eq!(format, vk::Format::A8B8G8R8_UNORM_PACK32);
-    // An sRGB-attachment-only surface is REFUSED (its transfer needs
-    // the no-encode post generation — see D-G5-3), never silently
-    // double-encoded or first-available-guessed.
+    // §3.3: an sRGB-attachment-only surface COMPOSES through the
+    // ladder's second tier (the hardware-write transfer, the
+    // no-encode post generation serving it) — the narrowed refusal.
     let offered = [(vk::Format::B8G8R8A8_SRGB, srgb)];
-    let error = surface_format_decision(&offered).expect_err("sRGB-attachment-only refuses");
-    let text = format!("{error:?}");
-    assert!(text.contains("no supported surface pair"), "{text}");
+    let (format, _, transfer) = surface_format_decision(&offered).expect("the sRGB tier");
+    assert_eq!(format, vk::Format::B8G8R8A8_SRGB);
+    assert_eq!(transfer, DisplayTransfer::HardwareSrgbWrite);
     // An exotic color space is refused the same way.
     let offered = [(vk::Format::B8G8R8A8_UNORM, pass_through)];
+    assert!(surface_format_decision(&offered).is_err());
+    // A format outside BOTH tiers is refused (never guessed).
+    let offered = [(vk::Format::R5G6B5_UNORM_PACK16, srgb)];
     assert!(surface_format_decision(&offered).is_err());
     // Empty is the existing refusal shape.
     let error = surface_format_decision(&[]).expect_err("empty refuses");
@@ -343,7 +366,8 @@ fn an_srgb_attachment_only_surface_composes_through_the_ladder() {
             surface_format_decision(&offered).expect("the sRGB-attachment pair composes");
         assert_eq!((picked, space), (format, srgb));
         assert_eq!(
-            transfer, DisplayTransfer::HardwareSrgbWrite,
+            transfer,
+            DisplayTransfer::HardwareSrgbWrite,
             "the pair's ONE transfer is the hardware write"
         );
     }
@@ -355,6 +379,66 @@ fn an_srgb_attachment_only_surface_composes_through_the_ladder() {
     ];
     let (picked, _, _) = surface_format_decision(&offered).expect("two sRGB pairs offered");
     assert_eq!(picked, vk::Format::R8G8B8A8_SRGB, "the sRGB tier's order");
+}
+
+/// WITNESS (§3.3, the no-encode generation): the SECOND post
+/// generation exists, differs from the encode generation exactly at
+/// the transfer, and keeps the shared stage + the uniform contract.
+/// The composed sources carry the SAME `presentation_encode(tonemap(`
+/// routing (the fullscreen stage is the shared core — only the
+/// transfer BODIES differ: the OETF curve vs the identity the
+/// hardware-write path wants), and the two compiled SPIR-V blobs
+/// differ. The PostParams layout pin (the p4-s5 mechanism extended to
+/// the post pair) asserts the uniform contract at BUILD time — both
+/// generations' PostParams must pin-identically or the build fails.
+#[test]
+fn the_no_encode_post_generation_exists_and_differs() {
+    let encode = composed("post.wgsl");
+    let no_encode = composed("post_srgb.wgsl");
+    for (label, shader) in [("post", &encode), ("post_srgb", &no_encode)] {
+        assert!(
+            shader.contains("fn presentation_encode"),
+            "{label}: the transfer function exists"
+        );
+        assert!(
+            shader.contains("presentation_encode(tonemap("),
+            "{label}: the shared stage routes the store through the transfer"
+        );
+    }
+    assert!(
+        encode.contains("1.055 * pow(c, 1.0 / 2.4) - 0.055"),
+        "the encode generation carries the OETF curve"
+    );
+    assert!(
+        !no_encode.contains("pow("),
+        "the no-encode generation stays LINEAR (the hardware encodes on write — \
+         an in-shader encode here is the double-encode the ladder used to refuse)"
+    );
+    // The two compiled generations genuinely differ (a shell that
+    // accidentally spliced the encode transfer would collapse them).
+    let encode_spv: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"));
+    let no_encode_spv: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post_srgb.spv"));
+    assert_ne!(
+        encode_spv, no_encode_spv,
+        "the two post generations are distinct compiles"
+    );
+    // The wiring: the pipeline build selects the generation through
+    // the display-transfer accounting, and the build composes the
+    // second generation under its own out_name.
+    let post_draw = source("src/vulkan/passes/post_draw.rs");
+    assert!(
+        post_draw.contains("display_transfer_for("),
+        "post_draw selects the post generation by the display transfer"
+    );
+    assert!(
+        post_draw.contains("post_srgb.spv"),
+        "the no-encode generation's module is bound at pipeline build"
+    );
+    let build = source("build.rs");
+    assert!(
+        build.contains("\"post_srgb.wgsl\", \"post_srgb.spv\""),
+        "build.rs composes the no-encode generation"
+    );
 }
 
 /// The sampler-policy table (the audit's asset policy): world materials

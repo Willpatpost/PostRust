@@ -121,7 +121,21 @@ fn main() {
     // swept 2026-11-28, recoverable at `ba46501`):
     // the sky (equation-mirroring sky.rs) and the post pass (post.rs).
     compile_wgsl("sky.wgsl", "sky.spv");
-    compile_wgsl("post.wgsl", "post.spv");
+    // §3.3 (IDEA-BOARD, D-G5-3's flagged follow-up): the post PAIR —
+    // the ENCODE generation (the plain-UNORM presentation path; its
+    // shell + cores are the byte-exact restructure of the former
+    // monolithic shaders/post.wgsl, so the emitted post.spv is
+    // byte-identical) and the NO-ENCODE generation (`*_SRGB`
+    // attachments: the hardware encodes on write, the shader must
+    // stay linear). ONE shared body — the bindings/equations prelude
+    // and the fullscreen stage, the P4 S5 composition discipline —
+    // and TWO transfer functions; post_draw.rs selects the
+    // generation at pipeline build through the display-transfer
+    // accounting. The PostParams pin below asserts the uniform
+    // contract agrees across BOTH generations (the p4-s5
+    // cross-variant `agreed` discipline).
+    compile_wgsl_composed("post.wgsl", "post.spv", &mut pins);
+    compile_wgsl_composed("post_srgb.wgsl", "post_srgb.spv", &mut pins);
     // The Era-1 package 6 bloom chain (see docs/CYCLE6-ERA1-BRIEF.md,
     // swept 2026-11-28, recoverable at `ba46501`):
     // the bright-passed 1/4 downsample + the separable blur feeding
@@ -350,6 +364,11 @@ struct LayoutPins {
     frame_params_shadowed: Vec<(&'static str, StructPin)>,
     material_params: Vec<(&'static str, StructPin)>,
     light_matrix: Vec<(&'static str, StructPin)>,
+    /// §3.3 (the sRGB post generation): the post pair's PostParams —
+    /// the uniform block BOTH generations bind (the shared body), so
+    /// the two shells' pins must agree exactly (the cross-generation
+    /// form of the cross-variant `agreed` check).
+    post_params: Vec<(&'static str, StructPin)>,
 }
 
 impl LayoutPins {
@@ -372,6 +391,9 @@ impl LayoutPins {
         if let Some(pin) = struct_pin(module, "LightMatrix") {
             self.light_matrix.push((variant, pin));
         }
+        if let Some(pin) = struct_pin(module, "PostParams") {
+            self.post_params.push((variant, pin));
+        }
     }
 
     /// Asserts the cross-variant agreement (and the plain/shadowed
@@ -385,6 +407,11 @@ impl LayoutPins {
         );
         let material = agreed(&self.material_params, "MaterialParams", 6);
         let light = agreed(&self.light_matrix, "LightMatrix", 3);
+        // §3.3: the post pair's PostParams — exactly the two post
+        // generations, and their layouts identical (the shared
+        // uniform contract; the host mirror in post_draw.rs asserts
+        // against the emitted constants).
+        let post = agreed(&self.post_params, "PostParams", 2);
         // The prefix invariant (the design's "the unshadowed shader
         // reads only the block's 112-byte prefix"): the shadowed
         // block's base members must pin-identically to the plain
@@ -472,6 +499,22 @@ impl LayoutPins {
         for (name, offset) in &light.members {
             file.push_str(&format!(
                 "pub const LIGHT_MATRIX_{}_OFFSET: usize = {};\n",
+                name.to_uppercase(),
+                offset
+            ));
+        }
+        file.push_str(&format!(
+            "// PostParams (the post pair's binding 3 — the shared uniform contract,\n\
+             // §3.3: both generations pin-identically) — agreed across: {}.\n",
+            variants(&self.post_params)
+        ));
+        file.push_str(&format!(
+            "pub const POST_PARAMS_SIZE: usize = {};\n",
+            post.size
+        ));
+        for (name, offset) in &post.members {
+            file.push_str(&format!(
+                "pub const POST_PARAMS_{}_OFFSET: usize = {};\n",
                 name.to_uppercase(),
                 offset
             ));
