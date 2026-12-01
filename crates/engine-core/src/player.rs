@@ -3641,7 +3641,10 @@ mod tests {
     /// class only, never honest near-vertical aiming.
     #[test]
     fn pitch_limit_below_the_vertical_stays_valid() {
-        for limit in [1.54, 1.570_796_3_f32] {
+        // The adjacent float below FRAC_PI_2 (the ulp at 1.57 is
+        // exactly f32::EPSILON, so the subtraction lands on it).
+        let last_below = std::f32::consts::FRAC_PI_2 - f32::EPSILON;
+        for limit in [1.54, last_below] {
             let config = PlayerConfig {
                 pitch_limit: limit,
                 ..PlayerConfig::default()
