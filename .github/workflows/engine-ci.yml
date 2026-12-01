@@ -2458,13 +2458,23 @@ jobs:
           # witness RED at the exact incident shape, the fix GREEN
           # x3); all three platform pins move in step; the shard sum
           # control moves 2018 -> 2019 in step.
-          expected=914
+          # (2026-12-01 §2b, the p17 lane — PERSIST-17's mechanical
+          # follow-ups) +8 unix passed: the 7 walk_lock_census
+          # witnesses + the a12 witness-layer flow witness (the
+          # lib line 793 -> 801; every integration binary unmoved)
+          # — MEASURED 922/0/14 at the lane tip 1051e68 and
+          # re-measured at the freshness-merged tree through #125
+          # (this step's awk, exit 0, zero failures, seat-verified
+          # w/ teeth — the call-site revert -> the census RED at 4);
+          # the a12 witness is unix-gated (Windows +7); the shard
+          # sum control moves 2021 -> 2029 in step.
+          expected=922
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=911 ;;
-            *) expected=861 ;;
+            Darwin) expected=919 ;;
+            *) expected=868 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -4253,7 +4263,15 @@ jobs:
           # failures, seat-verified w/ teeth x2 by the seat + x3 by
           # the lane); the heavy sum control moves 916 -> 928 in
           # step.
-          expected=569
+          # (2026-12-01 §2b, the p17 lane) +2 platform-uniform
+          # passed: the two engine-slice wrapper-dispatch witnesses
+          # (store + worker; the lib line -> 246 at the composed
+          # tree) — MEASURED 558/47/57 at the lane tip 1051e68 and
+          # composed 571/47/57 at the freshness-merged tree through
+          # #125 (this step's awk incl. the --doc leg, exit 0, zero
+          # failures, seat-verified w/ teeth); the heavy sum control
+          # moves 928 -> 930 in step.
+          expected=571
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

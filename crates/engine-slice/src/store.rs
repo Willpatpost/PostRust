@@ -201,6 +201,28 @@ impl CanonicalMedium for SessionStore {
         }
     }
 
+    /// (PERSIST-17, the p17 follow-up lane) The walk-core form's
+    /// dispatch through the store: the pure delegation to the
+    /// selected provider's `read_object_unlocked` — the production
+    /// commit-path walks reach the lock-free form ONLY through this
+    /// override (the trait's default would route them back through
+    /// the locking `read_object`). The wrapper holds no coordination
+    /// of its own; the unlocked form's legality is the caller's
+    /// (the generic walk cores' single-writer discipline) and the
+    /// provider's override (the local file medium's lock-free load;
+    /// the SQLite provider's reads carry no per-object coordination,
+    /// so its inherited default keeps exactly its behavior).
+    fn read_object_unlocked(
+        &mut self,
+        hash: &engine_persist::Hash,
+    ) -> Result<Vec<u8>, MediumError> {
+        match self {
+            SessionStore::Local(medium) => medium.read_object_unlocked(hash),
+            #[cfg(feature = "sqlite")]
+            SessionStore::Sqlite(medium) => medium.read_object_unlocked(hash),
+        }
+    }
+
     fn validate(&mut self) -> Result<ChainSummary, MediumError> {
         match self {
             SessionStore::Local(medium) => medium.validate(),
@@ -392,5 +414,224 @@ mod store_selection_tests {
         // And nothing was opened: the typed refusal is the
         // fail-closed outcome (no store handle, no side effect).
         assert!(!database.exists());
+    }
+}
+
+/// (PERSIST-17's p17 follow-up lane, test-build-only) The
+/// wrapper-media dispatch witness's counting proxy: a medium that
+/// wraps another and counts which object-read FORM the walked cores
+/// issue — the locking `read_object` (the audit's per-object
+/// HEAD.lock shape) versus `read_object_unlocked` (the walk-core
+/// lock-free form). The proxy's own `read_object_unlocked` is the
+/// WRAPPER SHAPE the engine-slice media land: a pure one-line
+/// delegation to the wrapped medium's unlocked form. The
+/// provider-side lock-freedom below that delegation is pinned
+/// engine-persist-side (the cfg(test) census counter on
+/// `LocalFileMedium` — not visible cross-crate); what this proxy
+/// witnesses is the ROUTING: a walk driven through the wrapper
+/// must issue its object reads through the unlocked form, never
+/// the locking one.
+#[cfg(test)]
+pub(crate) mod unlock_dispatch_tests {
+    use super::*;
+    use engine_persist::medium::AdmittedAppend;
+    use engine_persist::range_completion::RangeCompletionContext;
+    use engine_persist::range_installation::{CoordinatedObservation, RangeInstallationLimits};
+    use engine_persist::reclaim::{
+        BeginAuthority, BeginPublicationOutcome, ReclaimDirective, ReclaimOutcome,
+    };
+    use engine_persist::{AuthorityMode, Hash, StoredObject};
+
+    /// The counting wrapper (see the module doc): every operation
+    /// delegates; the two object-read forms are counted.
+    pub(crate) struct CountingProxy<M> {
+        pub(crate) inner: M,
+        pub(crate) locking_reads: u64,
+        pub(crate) unlocked_reads: u64,
+    }
+
+    impl<M: CanonicalMedium> CountingProxy<M> {
+        pub(crate) fn over(inner: M) -> Self {
+            CountingProxy {
+                inner,
+                locking_reads: 0,
+                unlocked_reads: 0,
+            }
+        }
+    }
+
+    impl<M: CanonicalMedium> CanonicalMedium for CountingProxy<M> {
+        fn head(&mut self) -> Result<Option<Hash>, MediumError> {
+            self.inner.head()
+        }
+
+        fn append_admitted(
+            &mut self,
+            admitted: AdmittedAppend,
+            expected_parent: Option<Hash>,
+        ) -> Result<AppendOutcome, MediumError> {
+            self.inner.append_admitted(admitted, expected_parent)
+        }
+
+        fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+            self.inner.read_record(id)
+        }
+
+        fn read_object(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+            self.locking_reads += 1;
+            self.inner.read_object(hash)
+        }
+
+        /// The WRAPPER SHAPE the engine-slice media land: the pure
+        /// one-line delegation to the wrapped medium's lock-free
+        /// form (the wrapper holds no coordination of its own).
+        fn read_object_unlocked(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+            self.unlocked_reads += 1;
+            self.inner.read_object_unlocked(hash)
+        }
+
+        fn validate(&mut self) -> Result<ChainSummary, MediumError> {
+            self.inner.validate()
+        }
+
+        fn reconcile_unknown(&mut self, candidate: &Hash) -> Result<Reconciliation, MediumError> {
+            self.inner.reconcile_unknown(candidate)
+        }
+
+        fn durability_tier(&self) -> SyncTier {
+            self.inner.durability_tier()
+        }
+
+        fn reclaim(&mut self, directive: &ReclaimDirective) -> Result<ReclaimOutcome, MediumError> {
+            self.inner.reclaim(directive)
+        }
+
+        fn reclaim_pending(&mut self, directive: &ReclaimDirective) -> Result<bool, MediumError> {
+            self.inner.reclaim_pending(directive)
+        }
+
+        fn begin_reclamation(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation(audit, mk, tick)
+        }
+
+        fn verify_begin_authority(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+        ) -> Result<BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority(audit, mk)
+        }
+
+        fn begin_reclamation_v2(
+            &mut self,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation_v2(mk, tick)
+        }
+
+        fn verify_begin_authority_v2(&mut self, mk: &Hash) -> Result<BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority_v2(mk)
+        }
+
+        fn observe_range_terminal_under_coordination(
+            &mut self,
+            expected: &RangeCompletionContext,
+            limits: &RangeInstallationLimits,
+        ) -> Result<CoordinatedObservation, MediumError> {
+            self.inner
+                .observe_range_terminal_under_coordination(expected, limits)
+        }
+    }
+
+    /// One deterministic content object (the fixture payload).
+    pub(crate) fn census_object(index: u64) -> StoredObject {
+        let domain = format!("engine-persist/p17-census-{index}/1");
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(domain.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(domain.as_bytes());
+        bytes.extend_from_slice(b"a deterministic payload");
+        StoredObject::new(bytes).unwrap()
+    }
+
+    pub(crate) fn census_founding(campaign: &str) -> RevisionRecord {
+        RevisionRecord::founding(AuthorityMode::Standalone, campaign, 0)
+            .with_idempotency_key(b"p17-census-founding".to_vec())
+            .with_content_refs(vec![census_object(0).hash()])
+    }
+
+    pub(crate) fn census_regular(parent: Hash, parent_epoch: u64, index: u64) -> RevisionRecord {
+        RevisionRecord::regular(parent, parent_epoch, index)
+            .with_idempotency_key(format!("p17-census-record-{index}").into_bytes())
+            .with_content_refs(vec![census_object(index).hash()])
+    }
+
+    /// Seeds a store with a founding plus three regulars THROUGH the
+    /// supplied medium (the wrapper's own publication surface — the
+    /// production commit path's shape).
+    pub(crate) fn seed_campaign<M: CanonicalMedium>(medium: &mut M, campaign: &str) -> Hash {
+        let founding = census_founding(campaign);
+        let mut head = match medium.append(&founding, &[census_object(0)], None).unwrap() {
+            AppendOutcome::Accepted { id, .. } => id,
+            other => panic!("the fixture founding must be accepted: {other:?}"),
+        };
+        for (epoch, index) in (1u64..=3).enumerate() {
+            let record = census_regular(head, epoch as u64, index);
+            head = match medium
+                .append(&record, &[census_object(index)], Some(head))
+                .unwrap()
+            {
+                AppendOutcome::Accepted { id, .. } => id,
+                other => panic!("the fixture append must be accepted: {other:?}"),
+            };
+        }
+        head
+    }
+
+    pub(crate) fn census_root(label: &str) -> PathBuf {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path =
+            std::env::temp_dir().join(format!("p17-store-{label}-{}-{seq}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create the census store root");
+        path
+    }
+
+    /// The store-dispatch witness: a walked core driven through the
+    /// REAL [`SessionStore`] (the production commit-path medium)
+    /// must issue its object reads through the unlocked form — the
+    /// locking-form count at the wrapper boundary stays ZERO. RED
+    /// at the pre-override tree: the walk's object reads route
+    /// through `read_object` (the audit's per-object lock).
+    #[test]
+    fn the_store_dispatches_walk_object_reads_unlocked() {
+        let root = census_root("store");
+        let mut store = SessionStore::open(&StoreLocation::Directory(root.join("store"))).unwrap();
+        seed_campaign(&mut store, "p17-store-census");
+        let expected_founding = census_founding("p17-store-census").id();
+        let mut proxy = CountingProxy::over(store);
+        let founding = engine_persist::reclaim::founding_identity_medium(&mut proxy).unwrap();
+        assert_eq!(
+            founding, expected_founding,
+            "the wrapped descent finds the chain's founding"
+        );
+        assert_eq!(
+            proxy.locking_reads, 0,
+            "the walk through the store dispatch issues ZERO locking-form \
+             object reads — the production commit path reaches the lock-free \
+             form through the wrapper"
+        );
+        assert_eq!(
+            proxy.unlocked_reads, 4,
+            "one unlocked object read per walked record (the founding plus \
+             three regulars)"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
