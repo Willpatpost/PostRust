@@ -170,6 +170,19 @@ thread_local! {
     pub(crate) static LOCKING_OBJECT_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+// (PERSIST-17's read_record twin, test-build-only) The per-record
+// locking census: one increment per record read that acquires
+// HEAD.lock — `read_record`'s own lock/unlock pair, the SAME
+// per-call coordination shape the audit named on `read_object`
+// and did not name here. The walk cores' record reads still route
+// through this coordinated form (the unlocked record-read surface
+// does not exist — the p17 flag; this census is the measured
+// record the flag carries).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static LOCKING_RECORD_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl CanonicalMedium for LocalFileMedium {
     fn begin_reclamation_v2(
         &mut self,
@@ -296,6 +309,8 @@ impl CanonicalMedium for LocalFileMedium {
     }
 
     fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+        #[cfg(test)]
+        LOCKING_RECORD_READS.with(|count| count.set(count.get() + 1));
         self.lock()?;
         let decoded = self
             .load_object(id)

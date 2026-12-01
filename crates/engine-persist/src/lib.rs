@@ -110,6 +110,13 @@ pub mod worker_stats;
 
 #[cfg(test)]
 mod tests;
+// (PERSIST-17's p17 follow-up lane) The walk lock census battery:
+// every converted walk core's OBJECT reads pinned at ZERO
+// per-object HEAD.lock acquisitions (the na18 witness pattern
+// extended to this lane's cores) + the read_record twin's measured
+// record. Runs in BOTH configurations (the local medium only).
+#[cfg(test)]
+mod walk_lock_census;
 // The sqlite-touching test batteries (D-EE-10 item 4): the sqlite
 // parity battery, the migration battery, and the local-vs-sqlite
 // walk differential all require the provider; the crate-root test

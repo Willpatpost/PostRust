@@ -138,7 +138,14 @@ pub(super) fn founding_of(medium: &mut dyn CanonicalMedium) -> Result<Hash, Medi
     for _ in 0..MAX_DESCENT {
         let record = medium.read_record(&current)?;
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            // (PERSIST-17, the p17 follow-up lane) The walk-core
+            // lock-free read: the completion-side walks in this
+            // module (the founding descent, the survivor object
+            // buffer, the residue probes) are medium CLIENTS — the
+            // destructive boundary (`reclaim`) runs inside the
+            // provider over its INTERNAL readers and never through
+            // these functions.
+            let bytes = medium.read_object_unlocked(&object)?;
             if StoredObject::new(bytes.clone())?.domain()
                 == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
             {
@@ -214,7 +221,7 @@ impl<'m> RecordObjects<'m> {
         if let Some(position) = self.loaded.iter().position(|(h, _)| h == hash) {
             return Ok(&self.loaded[position].1);
         }
-        let bytes = self.medium.read_object(hash)?;
+        let bytes = self.medium.read_object_unlocked(hash)?;
         let position = self.loaded.len();
         self.loaded.push((*hash, StoredObject::new(bytes)?));
         Ok(&self.loaded[position].1)
@@ -224,7 +231,7 @@ impl<'m> RecordObjects<'m> {
     /// reads (the ledger segments and previous directories, the
     /// composite chunks): hash-verified, never retained.
     fn read_once(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
-        self.medium.read_object(hash)
+        self.medium.read_object_unlocked(hash)
     }
 }
 

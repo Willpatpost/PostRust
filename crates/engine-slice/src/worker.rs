@@ -88,6 +88,16 @@ pub enum MediumOp {
     ReadObject {
         hash: Hash,
     },
+    /// (PERSIST-17, the p17 follow-up lane) The walk-core object
+    /// read through the queue: the SAME hash-verified load as
+    /// [`MediumOp::ReadObject`] WITHOUT the provider's per-object
+    /// coordination — the walked cores' lock-free form (safe under
+    /// the single-writer discipline; the worker executes jobs
+    /// serially, so the read never overlaps the worker's own
+    /// publications).
+    ReadObjectUnlocked {
+        hash: Hash,
+    },
     /// The verified classification of a stored content object (the
     /// S6-C4 read-path corrective): the worker performs the SAME
     /// full-object hash verification as `ReadObject` and returns only
@@ -249,6 +259,10 @@ fn class_of(op: &MediumOp) -> WorkerOpClass {
         MediumOp::Append { .. } | MediumOp::AdmittedAppend { .. } => WorkerOpClass::Append,
         MediumOp::ReadRecord { .. }
         | MediumOp::ReadObject { .. }
+        // (PERSIST-17, the p17 follow-up lane) the walk-core
+        // unlocked read: the same transport class as the locking
+        // read (a read job — the rig's tables stay comparable).
+        | MediumOp::ReadObjectUnlocked { .. }
         | MediumOp::ClassifyObject { .. } => WorkerOpClass::Read,
         MediumOp::Validate => WorkerOpClass::Validate,
         MediumOp::ReconcileUnknown { .. } => WorkerOpClass::Reconcile,
@@ -671,6 +685,12 @@ fn execute(store: &mut SessionStore, op: MediumOp) -> Result<WorkerReply, Medium
             .map(WorkerReply::Append),
         MediumOp::ReadRecord { id } => store.read_record(&id).map(WorkerReply::ReadRecord),
         MediumOp::ReadObject { hash } => store.read_object(&hash).map(WorkerReply::ReadObject),
+        // (PERSIST-17, the p17 follow-up lane) The walk-core form:
+        // the store's own unlocked dispatch (the SessionStore
+        // override) — never the worker re-deriving anything.
+        MediumOp::ReadObjectUnlocked { hash } => store
+            .read_object_unlocked(&hash)
+            .map(WorkerReply::ReadObject),
         MediumOp::ClassifyObject { hash } => store
             .classify_object(&hash)
             .map(WorkerReply::ClassifyObject),
@@ -706,7 +726,9 @@ fn job_kind(op: &MediumOp) -> Option<JobKind> {
     match op {
         MediumOp::Append { .. } | MediumOp::AdmittedAppend { .. } => Some(JobKind::Append),
         MediumOp::ReconcileUnknown { .. } => Some(JobKind::Reconcile),
-        MediumOp::ReadObject { .. } => Some(JobKind::ReadObject),
+        MediumOp::ReadObject { .. } | MediumOp::ReadObjectUnlocked { .. } => {
+            Some(JobKind::ReadObject)
+        }
         MediumOp::ClassifyObject { .. } => Some(JobKind::ReadObject),
         _ => None,
     }
@@ -1039,6 +1061,23 @@ impl CanonicalMedium for WorkerMedium {
         }
     }
 
+    /// (PERSIST-17, the p17 follow-up lane) The walk-core form
+    /// through the queue: the unlocked read rides the same
+    /// admission, health, and reply discipline as every read job —
+    /// the worker executes it against the store's own unlocked
+    /// dispatch (the SessionStore override → the provider's
+    /// lock-free load). The proxy holds no coordination of its own;
+    /// the unlocked form's legality is the caller's (the generic
+    /// walk cores' single-writer discipline), and the worker's
+    /// serial execution means the read never overlaps the worker's
+    /// own publications.
+    fn read_object_unlocked(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+        match self.request(MediumOp::ReadObjectUnlocked { hash: *hash })? {
+            WorkerReply::ReadObject(bytes) => Ok(bytes),
+            other => unreachable!("the unlocked read-object request returned {other:?}"),
+        }
+    }
+
     fn classify_object(&mut self, hash: &Hash) -> Result<ObjectClass, MediumError> {
         match self.request(MediumOp::ClassifyObject { hash: *hash })? {
             WorkerReply::ClassifyObject(class) => Ok(class),
@@ -1366,5 +1405,59 @@ impl IoWorker {
     #[doc(hidden)]
     pub fn fault_control(&self) -> WorkerFaultControl {
         self.fault.clone()
+    }
+}
+
+/// (PERSIST-17's p17 follow-up lane, test-build-only) The
+/// queue-proxy dispatch witness: the production commit path's
+/// walked cores reach the lock-free object-read form through the
+/// [`WorkerMedium`] proxy — the counting proxy (the same wrapper
+/// the store-dispatch witness uses, over a REAL spawned worker)
+/// must observe the walk issuing its object reads through the
+/// unlocked form, never the locking one. RED at the pre-override
+/// tree: the walk's object reads ride the queue as `ReadObject`
+/// jobs (the provider's per-object locking form).
+#[cfg(test)]
+mod unlock_dispatch_tests {
+    use super::IoWorker;
+    use crate::store::unlock_dispatch_tests::{
+        CountingProxy, census_founding, census_root, seed_campaign,
+    };
+    use crate::store::{MediumSource, StoreLocation};
+
+    #[test]
+    fn the_worker_proxy_dispatches_walk_object_reads_unlocked() {
+        let root = census_root("worker");
+        let worker = IoWorker::spawn(&StoreLocation::Directory(root.join("store"))).unwrap();
+        // The seeding rides the queue itself — the production
+        // publication shape (every append one admitted job).
+        {
+            let mut seeding = worker.source().unwrap().open_medium().unwrap();
+            seed_campaign(&mut seeding, "p17-worker-census");
+        }
+        let expected_founding = census_founding("p17-worker-census").id();
+        // A fresh queue-proxy handle (the crossing's per-operation
+        // medium shape), wrapped by the counting proxy.
+        let medium = worker.source().unwrap().open_medium().unwrap();
+        let mut proxy = CountingProxy::over(medium);
+        let founding = engine_persist::reclaim::founding_identity_medium(&mut proxy).unwrap();
+        assert_eq!(
+            founding, expected_founding,
+            "the wrapped descent finds the chain's founding through the queue"
+        );
+        assert_eq!(
+            proxy.locking_reads, 0,
+            "the walk through the worker proxy issues ZERO locking-form \
+             object reads — the production commit path reaches the lock-free \
+             form through the queue transport"
+        );
+        assert_eq!(
+            proxy.unlocked_reads, 4,
+            "one unlocked object read per walked record (the founding plus \
+             three regulars)"
+        );
+        drop(proxy);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

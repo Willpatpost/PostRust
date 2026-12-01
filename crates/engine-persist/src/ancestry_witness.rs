@@ -191,7 +191,13 @@ fn find_witness_record_by_key(
         let record = medium.read_record(&current)?;
         let mut first_object: Option<Vec<u8>> = None;
         if let Some(object) = record.content_refs.first().copied() {
-            let bytes = medium.read_object(&object)?;
+            // (PERSIST-17, the p17 follow-up lane) The walk-core
+            // lock-free read: the witness walks are medium CLIENTS
+            // (each public call — head, verify_begin_authority_v2,
+            // read_record — coordinates itself; none is held across
+            // this read), and the objects are chain-published
+            // witness/metadata content.
+            let bytes = medium.read_object_unlocked(&object)?;
             if StoredObject::new(bytes.clone())?.domain()
                 == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
             {
@@ -1247,7 +1253,7 @@ pub fn verify_installed_ancestry_witness(
         });
     }
     let metadata_object = mk_record.content_refs[0];
-    let meta_bytes = medium.read_object(&metadata_object)?;
+    let meta_bytes = medium.read_object_unlocked(&metadata_object)?;
     let metadata =
         crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).map_err(MediumError::Format)?;
     // (C1) The index-shape parity with the A0 composite: the
@@ -1322,7 +1328,7 @@ fn witness_key_occupied(
         // content, and the record-level walk below remains
         // fail-closed on its own facts.
         if let Some(object) = record.content_refs.first().copied()
-            && let Ok(bytes) = medium.read_object(&object)
+            && let Ok(bytes) = medium.read_object_unlocked(&object)
             && let Ok(stored) = StoredObject::new(bytes.clone())
             && stored.domain() == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
             && let Ok(metadata) = crate::checkpoint::CheckpointMetadata::decode(&bytes)
@@ -1511,7 +1517,7 @@ fn find_installed_witness_family_bounded(
             let record = medium.read_record(&current)?;
             let mut first_object: Option<Vec<u8>> = None;
             if let Some(object) = record.content_refs.first().copied() {
-                let bytes = medium.read_object(&object)?;
+                let bytes = medium.read_object_unlocked(&object)?;
                 if StoredObject::new(bytes.clone())?.domain()
                     == crate::checkpoint::CHECKPOINT_METADATA_DOMAIN
                 {
@@ -1643,7 +1649,7 @@ fn verify_installed_witness_streaming(
                 rule: "ancestry-witness/installed-state-integrity",
             });
         };
-        let bytes = medium.read_object(&object)?;
+        let bytes = medium.read_object_unlocked(&object)?;
         let shard = AncestryWitnessShard::decode(&bytes).map_err(MediumError::Format)?;
         if shard.mk != manifest.mk
             || shard.shard_index != shard_index
@@ -1842,7 +1848,7 @@ pub fn publish_ancestry_witness(
         });
     }
     let metadata_object = mk_record.content_refs[0];
-    let meta_bytes = medium.read_object(&metadata_object)?;
+    let meta_bytes = medium.read_object_unlocked(&metadata_object)?;
     let metadata =
         crate::checkpoint::CheckpointMetadata::decode(&meta_bytes).map_err(MediumError::Format)?;
     // (0c) The index shape: unique member identities and epochs.
@@ -4582,6 +4588,59 @@ pub(crate) mod a12_tests {
         let mut reopened = crate::LocalFileMedium::open(root.clone()).unwrap();
         verify_installed_ancestry_witness(&mut reopened, &campaign.mk).unwrap();
         drop(reopened);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&journal);
+    }
+
+    /// (PERSIST-17's p17 follow-up lane) The witness layer's FLOW
+    /// lock census: the CP2 campaign publication (the journal-root
+    /// binding's founding descent, the reclamation plan's evidence
+    /// verification, the unit-object collection — the reclaim-core
+    /// walks this lane converted), the ancestry-witness publication
+    /// (the MK metadata read-back, the member re-reads, the
+    /// duplicate resolution), and the installed-state verification
+    /// in BOTH the live and the fresh-handle restart forms (the
+    /// keyed discovery descent, the key-occupancy probe, the
+    /// bounded streaming shard re-reads) run with the object-read
+    /// census at ZERO — every content object these flows read back
+    /// goes through the walk-core lock-free form. COUNTED (locking
+    /// reads per flow), never timed. RED at the audited tree: each
+    /// walked object read acquired HEAD.lock per object.
+    #[cfg(unix)]
+    #[test]
+    fn the_witness_layer_flow_takes_no_object_locks() {
+        let (root, mut medium) = a12_local_store("lf-lock-census");
+        let journal = a12_journal_root("lf-lock-census");
+        let members = a12_small_members("lf-lock-census");
+        crate::local::LOCKING_OBJECT_READS.with(|count| count.set(0));
+        let campaign = a12_campaign(&mut medium, "lf-lock-census", &journal, &members, 10_000);
+        medium.begin_reclamation_v2(&campaign.mk, 8).unwrap();
+        let publication = publish_ancestry_witness(&mut medium, &campaign.mk, 9).unwrap();
+        assert_eq!(publication.manifest.member_count, 3);
+        let verification = verify_installed_ancestry_witness(&mut medium, &campaign.mk).unwrap();
+        assert!(
+            matches!(verification, InstalledWitnessVerification::Verified { .. }),
+            "the live-medium verification is the positive arm: {verification:?}"
+        );
+        drop(medium);
+        let mut reopened = crate::LocalFileMedium::open(root.clone()).unwrap();
+        let reopened_verification =
+            verify_installed_ancestry_witness(&mut reopened, &campaign.mk).unwrap();
+        assert!(
+            matches!(
+                reopened_verification,
+                InstalledWitnessVerification::Verified { .. }
+            ),
+            "the fresh-handle verification is the discovery arm: {reopened_verification:?}"
+        );
+        drop(reopened);
+        let locks = crate::local::LOCKING_OBJECT_READS.with(|count| count.get());
+        assert_eq!(
+            locks, 0,
+            "the witness layer's whole flow — campaign publication, witness \
+             publication, live and fresh-handle verification — reads its \
+             objects without a single per-object HEAD.lock acquisition"
+        );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&journal);
     }
