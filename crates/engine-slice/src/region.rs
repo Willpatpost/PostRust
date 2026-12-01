@@ -2013,6 +2013,16 @@ mod tests {
     /// `ConsequenceId::pack_stage4` refuses the same identity
     /// strictly). The legacy expression must fail visibly at the
     /// development boundary instead of silently wrapping.
+    ///
+    /// DEBUG-ONLY BY DESIGN (the 2026-12-02 audit note, recorded
+    /// here per the riding-minors brief): the guard is the
+    /// `debug_assert!`, so this `should_panic` witness fires in
+    /// debug builds only — in release the assert compiles out and
+    /// the oracle expression runs untouched (kept byte-exact so the
+    /// `pack_stage4` equality proof stays valid). Intended, zero
+    /// product impact: the production path is `pack_stage4`'s strict
+    /// refusal, and the crossing constructs only domain-bounded
+    /// identities (`pack_crossing`'s documented bound).
     #[test]
     #[should_panic(expected = "episode")]
     fn consequence_key_refuses_episodes_past_the_packable_domain() {

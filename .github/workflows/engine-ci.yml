@@ -4482,7 +4482,30 @@ jobs:
           # computed from its survey-time 643 prediction — the true
           # 644-measured sum is 1003; the epoch-28 run-the-selftest
           # lesson's exact class, corrected here from actuals).
-          expected=644
+          # (imp1, 2026-12-01) The importer slice-bounds hardening —
+          # the owner's external-audit MATERIAL defect: the unchecked
+          # count × element at the accessor slice bounds multiplied
+          # past the usize domain (a crafted 2^62 count over a
+          # 12-byte element wrapped in release past BOTH bounds
+          # checks into the decode's Vec::with_capacity capacity
+          # overflow; debug panicked at the multiply — CI's debug
+          # legs and the 19 m5a witnesses never fed counts near the
+          # domain, the na3 never-panic law admits no exception):
+          # every user-declared magnitude feeding a bound is now
+          # checked (count.checked_mul(element) → typed Subset, the
+          # offset adds closed, the messages reuse the checked
+          # values) — g1 lib +1: the count-domain witness (RED first
+          # at 76d367a — the crafted 2^62 count panicking the
+          # multiply at the base; GREEN typed refusal, the 2^60
+          # boundary neighbor keeping the honest runs-past message);
+          # MEASURED 645/48/59 at the lane tip 4323017 with this
+          # step's own awk incl. the --doc leg, exit 0, zero
+          # failures, seat-verified w/ teeth (the checked multiply
+          # neutralized -> the witness RED at the exact panic shape,
+          # restored byte-identical); the heavy sum control moves
+          # 1003 -> 1004 in step (the ignored sum 69, the result-line
+          # sum 93, the g2/g3 pins, the census 81: all unmoved).
+          expected=645
           expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

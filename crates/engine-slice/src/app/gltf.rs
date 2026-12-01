@@ -581,6 +581,10 @@ impl JsonReader<'_> {
             }
             self.skip_whitespace();
             let value = self.read_value(depth + 1)?;
+            // The duplicate scan is O(n²) in this one object's member
+            // count — bounded by the input's own bytes (every member
+            // costs at least a quoted name), and the parse runs once
+            // per import, never per frame.
             if members.iter().any(|(taken, _)| *taken == name) {
                 return Err(format!(
                     "the object declares the member '{name}' twice (duplicate members \
@@ -1345,14 +1349,19 @@ fn build_program(bytes: &[u8]) -> Result<SceneProgram, ImportRefusal> {
             })?,
             "byteLength",
         )?;
-        if byte_offset
-            .checked_add(byte_length)
-            .is_none_or(|end| end > data.len())
-        {
+        // The checked end is reused in the refusal's message — an
+        // overflow refuses here rather than recomputing the sum
+        // unchecked to print it.
+        let view_end = byte_offset.checked_add(byte_length).ok_or_else(|| {
+            ImportRefusal::Subset(format!(
+                "bufferView {index}'s bytes (offset {byte_offset} + length \
+                 {byte_length}) overflows the address domain"
+            ))
+        })?;
+        if view_end > data.len() {
             return Err(ImportRefusal::Subset(format!(
-                "bufferView {index}'s bytes ([{byte_offset}, {}) run past the \
+                "bufferView {index}'s bytes ([{byte_offset}, {view_end}) run past the \
                  buffer's {} bytes",
-                byte_offset + byte_length,
                 data.len()
             )));
         }
@@ -1818,8 +1827,25 @@ fn read_accessor(
         }
     }
     // The slice: the accessor's rows must sit inside the buffer.
-    let data_at = view.byte_offset + byte_offset;
-    let end = data_at.checked_add(count * element).ok_or_else(|| {
+    // Every magnitude feeding a bound here is user-declared, so every
+    // combination is checked before a bound consumes it: an
+    // unchecked count × element wraps in release (at 2^62 × 12 it
+    // wraps to 0, slipping past both bounds checks into the decode's
+    // capacity overflow) and panics in debug.
+    let data_at = view.byte_offset.checked_add(byte_offset).ok_or_else(|| {
+        ImportRefusal::Subset(format!(
+            "accessor {index}'s data offset (bufferView offset {} + byteOffset \
+             {byte_offset}) overflows the address domain",
+            view.byte_offset
+        ))
+    })?;
+    let span = count.checked_mul(element).ok_or_else(|| {
+        ImportRefusal::Subset(format!(
+            "accessor {index}'s data ({count} × {element} bytes) overflows the \
+             address domain"
+        ))
+    })?;
+    let end = data_at.checked_add(span).ok_or_else(|| {
         ImportRefusal::Subset(format!(
             "accessor {index}'s data ({count} × {element} bytes at offset {data_at}) \
              overflows the address domain"
@@ -1833,12 +1859,21 @@ fn read_accessor(
         )));
     }
     // The view must carry the accessor's rows (a view shorter than
-    // its accessor's read is a malformed pairing).
-    if byte_offset + count * element > view.byte_length {
+    // its accessor's read is a malformed pairing). The read's own
+    // extent is checked too — the plain sum is provably bounded on
+    // this target (byteOffset is i64-domain, span is buffer-bounded
+    // by the end check above), but the never-panic contract is
+    // enforced locally, not coupled to that proof.
+    let read_end = byte_offset.checked_add(span).ok_or_else(|| {
+        ImportRefusal::Subset(format!(
+            "accessor {index}'s read (byteOffset {byte_offset} + {span} bytes) \
+             overflows the address domain"
+        ))
+    })?;
+    if read_end > view.byte_length {
         return Err(ImportRefusal::Subset(format!(
-            "accessor {index} reads {} bytes past its byteOffset {byte_offset} but \
+            "accessor {index} reads {span} bytes past its byteOffset {byte_offset} but \
              bufferView {view_index} carries only {}",
-            count * element,
             view.byte_length
         )));
     }
@@ -3216,6 +3251,46 @@ mod tests {
             refuse(
                 &glb(&out_of_table, &quad_payload()),
                 "the primitive's NORMAL names accessor 9 but the table carries 4"
+            ),
+            ImportRefusal::Subset(_)
+        ));
+    }
+
+    /// The count domain's overflow boundary (the owner's 2026-12-01
+    /// external-audit defect): an accessor count near 2^62 over a
+    /// 12-byte element multiplies past the usize domain — the
+    /// unchecked product WRAPPED in release (at exactly 2^62 × 12 it
+    /// wraps to 0, slipping past the buffer check and the view
+    /// pairing into the decode's capacity overflow) and panicked in
+    /// debug. The product is now checked and refuses typed; the
+    /// count one wrap below (2^60 — the largest admitted count whose
+    /// product still fits the domain) keeps the honest
+    /// runs-past-the-buffer refusal, message-exact.
+    #[test]
+    fn accessor_counts_past_the_address_domain_refuse_typed() {
+        let wrap = edited(
+            QUAD_GLB_JSON,
+            "\"bufferView\": 0, \"componentType\": 5126, \"count\": 4",
+            "\"bufferView\": 0, \"componentType\": 5126, \"count\": 4611686018427387904",
+        );
+        assert!(matches!(
+            refuse(
+                &glb(&wrap, &quad_payload()),
+                "accessor 0's data (4611686018427387904 × 12 bytes) overflows the \
+                 address domain"
+            ),
+            ImportRefusal::Subset(_)
+        ));
+        let below = edited(
+            QUAD_GLB_JSON,
+            "\"bufferView\": 0, \"componentType\": 5126, \"count\": 4",
+            "\"bufferView\": 0, \"componentType\": 5126, \"count\": 1152921504606846976",
+        );
+        assert!(matches!(
+            refuse(
+                &glb(&below, &quad_payload()),
+                "accessor 0's data (1152921504606846976 × 12 bytes at offset 0) runs \
+                 past the buffer's 140 bytes"
             ),
             ImportRefusal::Subset(_)
         ));
