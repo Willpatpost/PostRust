@@ -211,8 +211,8 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use engine_core::Encoder;
     use super::super::scene::AssetKind;
+    use engine_core::Encoder;
 
     /// The monotonic per-process scratch counter — the hub
     /// battery's own nonce discipline (parallel threads can draw
@@ -418,7 +418,7 @@ mod tests {
         project.attach_asset(reference).unwrap();
         project.close().unwrap();
         let project = reopened(&single);
-        let mut history = JournalUndo::recover(&project);
+        let history = JournalUndo::recover(&project);
         assert_eq!(
             history.depth(),
             0,
@@ -458,6 +458,16 @@ mod tests {
             history.depth(),
             2,
             "two journaled moves recover; the asset-only pair between them does not"
+        );
+        assert_eq!(
+            history.next_tail(),
+            Some(SceneOp {
+                object: project.object().id,
+                field: SceneField::Translation,
+                before: first,
+                after: second,
+            }),
+            "the newest recovered pair is the second move"
         );
         assert_eq!(
             history.take_tail(),

@@ -3,14 +3,16 @@
 mod view;
 
 use std::f32::consts::FRAC_PI_3;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use engine_core::{Decoder, Encoder};
 use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DemoScenePreference, DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, RenderConfig,
-    Renderer, SceneFrame,
+    Renderer, SceneFrame, SceneProgram,
 };
 use engine_shell::{
     DriverPreference, Event, InputSnapshot, KeyModifiers, Keycode, MouseButton, ShellApp,
@@ -19,17 +21,79 @@ use engine_shell::{
 
 use super::Project;
 use super::edit::{self, EditMachine, EditOutcome};
+use super::gltf;
 use super::inspector::{self, AXIS_NAMES, Inspector};
 use super::journal::JournalUndo;
 use super::ops::{OpStack, SceneField, SceneOp};
 use super::outliner::Outliner;
 use super::play::PlaySession;
 use super::preferences::{Preferences, PreferencesStore};
+use super::scene::{AssetKind, AssetRef};
 use super::viewport;
 use view::{HubView, Layout, MENU_SIZE};
 
 const FRAME_RATE: u32 = 60;
 const RECENT_PAGE_SIZE: usize = 4;
+
+// ═══════════════ the M5 admitted-mesh envelope (the m5c lane) ═══════════════
+
+/// The admitted-mesh envelope's domain tag (M5 §1c + §1d): the
+/// byte form the import flow registers for an imported static
+/// mesh — the length-prefixed domain tag, then the glTF SOURCE
+/// bytes verbatim under their own length prefix. RECORDED DESIGN
+/// DECISION (the m5b report's flag 5 named this lane as the
+/// owner of the real form its test-only tag stood in for): the
+/// store is DOMAIN-AGNOSTIC (its admission is the well-formed
+/// leading domain tag `StoredObject::new` enforces — integrity,
+/// not interpretation), so the INTERPRETER
+/// of the admitted-mesh domain is the import flow, here in the
+/// hub. The identity the store mints therefore names the SOURCE
+/// FILE — the envelope is a fixed tag over the source, so dedup
+/// and reimport detection ARE source-file hash comparison, §1d's
+/// ruling verbatim. Alternatives considered and rejected: storing
+/// the RAW glTF bytes (refused at the store's own admission — a
+/// glTF file carries no domain tag); storing the importer's
+/// DECODED program (the identity would name a derived form — a
+/// reimport of the same file through a newer importer could mint
+/// a new identity, breaking §1d's source-hash reimport
+/// detection, and the journal's flatness bar wants the asset
+/// bytes to be the source, not a decomposition of it).
+const ADMITTED_MESH_DOMAIN: &str = "postrust/admitted-mesh/1";
+
+/// The admitted-mesh envelope's source-byte ceiling (the wire
+/// discipline's checked maxima — every length a decoder trusts is
+/// bounded and documented). Far above the M5 subset's honest
+/// single-mesh art scale; the import action refuses a larger file
+/// BEFORE any write (fail-early), so the strip below never meets
+/// an oversized payload through the flow.
+const MAX_MESH_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Mints the admitted-mesh envelope: the domain tag + the glTF
+/// source bytes. Deterministic — the fixed tag over the same
+/// source yields the same envelope on every platform, so the
+/// store's content hash (the asset's identity) is stable across
+/// projects and runs.
+fn admitted_mesh_envelope(source: &[u8]) -> Vec<u8> {
+    let mut encoder = Encoder::new();
+    encoder.write_str(ADMITTED_MESH_DOMAIN);
+    encoder.write_bytes(source);
+    encoder.into_bytes()
+}
+
+/// Strips the admitted-mesh envelope back to the glTF source
+/// bytes. Typed refusals, never repaired: a foreign domain tag
+/// (the scene's reference names a static mesh but the stored bytes
+/// are not the admitted-mesh form), a truncated or trailing form,
+/// or an oversized payload.
+fn admitted_mesh_source(envelope: &[u8]) -> Result<Vec<u8>, engine_core::SaveError> {
+    let mut decoder = Decoder::new(envelope);
+    decoder.read_domain(ADMITTED_MESH_DOMAIN)?;
+    let source = decoder
+        .read_bytes(MAX_MESH_BYTES, ADMITTED_MESH_DOMAIN)?
+        .to_vec();
+    decoder.finish()?;
+    Ok(source)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -57,6 +121,16 @@ enum Action {
     /// M4: stop the play session — the authored room returns with
     /// its original state.
     Stop,
+    /// M5: open the import form — the glTF file's path entry (the
+    /// import/place flow; the form is the project screen's modal
+    /// sub-state).
+    Import,
+    /// M5: confirm the live import form (Enter, or the form's own
+    /// Import button).
+    ConfirmImport,
+    /// M5: cancel the live import form (Esc, or the form's own
+    /// Cancel button).
+    CancelImport,
     Quit,
 }
 
@@ -80,6 +154,41 @@ enum Screen {
     Project(Box<ProjectScreen>),
 }
 
+/// The M5 placed-mesh composition state (the crate-mesh
+/// replacement): what the screen's last successful compose
+/// produced, and whether the authored state has moved past it.
+/// The hub loop attaches exactly the programs
+/// [`ProjectScreen::composed_program`] produces (deduplicating
+/// against what the renderer already holds), so this state drives
+/// two decisions: the ATTACH (staleness) and the crate box's
+/// GIZMO condition (the placed form + the composition's
+/// translation base).
+struct Composition {
+    /// The last SUCCESSFUL placed composition — the reference room
+    /// MERGED with every static mesh the scene references. `None`
+    /// while the scene references no assets (the un-placed form:
+    /// the crate mesh is the object's screen presence, the loop's
+    /// room-only attach owns the scene) and while a compose
+    /// refused (the crate-mesh FALLBACK renders — the object stays
+    /// visible and editable; the typed refusal waits in the
+    /// screen's refusal slot).
+    produced: Option<SceneProgram>,
+    /// The working translation `produced` was built at — the
+    /// gizmo's comparison base: the crate box renders while the
+    /// working translation is AHEAD of the composition (the live
+    /// edit's visible, pickable target), and clears at the commit
+    /// (the compose runs the same frame, when the condition
+    /// closes). Meaningless while `produced` is `None`.
+    at: [f32; 3],
+    /// Whether the authored state moved past the composition —
+    /// set at open, by the import action, and by every gesture
+    /// that moves the working translation (a committed edit, an
+    /// undo/redo restore); cleared by the compose attempt itself
+    /// (success, refusal, or the un-placed form — one surface, so
+    /// a refusal surfaces ONCE per staleness, never per frame).
+    stale: bool,
+}
+
 /// The project screen's whole state: the open campaign beside its
 /// interactive edit machine, the M3 undo op-stack, the M4
 /// journal-as-undo adapter's recovered history tail, the
@@ -95,7 +204,10 @@ enum Screen {
 /// EDITOR surfaces freeze (the edit machine stops stepping, the
 /// panels and their shortcuts suspend — the never-fight
 /// contract's play half) and hold their whole state verbatim, so
-/// stopping returns the authored room exactly as it was.
+/// stopping returns the authored room exactly as it was — plus
+/// the M5 import/place state: the modal import form's path entry
+/// while live, and the placed-mesh composition (see
+/// [`Composition`]).
 struct ProjectScreen {
     project: Project,
     edit: EditMachine,
@@ -104,12 +216,15 @@ struct ProjectScreen {
     /// restart-surviving history (see [`super::journal`]'s module
     /// doc): the undo walk consults the op-stack first, then this.
     history: JournalUndo,
-    /// The journaled undo/redo's typed refusal, if the last
-    /// gesture's transaction refused (the append path's error —
-    /// the op retained, the history unchanged). The hub surfaces
+    /// The journaled undo/redo's or the placed-scene compose's
+    /// typed refusal, if the last gesture's transaction or
+    /// composition refused (the append path's error, or the
+    /// missing/corrupt/unparseable asset — the op retained, the
+    /// history and the composition unchanged). The hub surfaces
     /// it in the error line; practically unreachable while the
     /// project holds the crossing lock (the store cannot move
-    /// under the session).
+    /// under the session), the asset refusals are the M5 exit
+    /// demonstration's own legs.
     refusal: Option<String>,
     outliner: Outliner,
     inspector: Inspector,
@@ -119,6 +234,14 @@ struct ProjectScreen {
     /// reference to any field above, so no runtime change can reach
     /// the authored data.
     play: Option<PlaySession>,
+    /// M5: the import form's live path entry — the project
+    /// screen's MODAL sub-state (the m4a play-surface pattern:
+    /// while live the form owns the keyboard and consumes presses;
+    /// Enter imports, Esc cancels, every other gesture waits).
+    import: Option<PathField>,
+    /// M5: the placed-mesh composition (the crate-mesh
+    /// replacement) — see [`Composition`].
+    composition: Composition,
 }
 
 impl ProjectScreen {
@@ -145,10 +268,77 @@ impl ProjectScreen {
                 before,
                 after: self.edit.translation(),
             });
+            // M5: a committed edit moves the working translation
+            // past the placed composition — the next hub frame
+            // re-attaches the mesh at the commit (the crate-box
+            // gizmo covered the drag's live motion; see
+            // `crate_gizmo`).
+            self.composition.stale = true;
         }
         let picked = self.edit.selected().then_some(self.project.object().id);
         self.outliner.sync_from_viewport(picked);
         outcome
+    }
+
+    /// M5: the composed scene program when the composition is
+    /// stale — the reference room MERGED with every static mesh
+    /// the scene references, each translated to the object's
+    /// current working translation (the crate-mesh replacement:
+    /// the imported mesh renders IN PLACE of the crate's
+    /// world-layer box, resident in the one attached scene — one
+    /// scene per renderer, the m3r reference-room precedent
+    /// composed through `Renderer::attach_program`). `None` when
+    /// the composition is current (the live attach holds it). The
+    /// un-placed form returns the ROOM program (the hub loop
+    /// deduplicates it against the live attach — the m3r
+    /// once-per-renderer reuse holds, and a project opened after a
+    /// placed one correctly re-attaches the room when its
+    /// composition differs). A typed refusal — a missing or
+    /// corrupt asset file, a source that no longer parses — leaves
+    /// the composition unproduced with the refusal in
+    /// [`Self::take_refusal`]: the crate-mesh fallback renders,
+    /// the project stays usable, and the next staleness (the next
+    /// committed edit, the next open) retries — restoring the
+    /// asset file heals.
+    fn composed_program(&mut self) -> Option<SceneProgram> {
+        if !self.composition.stale {
+            return None;
+        }
+        self.composition.stale = false;
+        let references = &self.project.object().assets;
+        if references.is_empty() {
+            return Some(viewport::room_description().into_program());
+        }
+        let translation = self.edit.translation();
+        match composed_scene(&self.project, references, translation) {
+            Ok(program) => {
+                self.composition.produced = Some(program.clone());
+                self.composition.at = translation;
+                Some(program)
+            }
+            Err(refusal) => {
+                self.refusal = Some(refusal);
+                self.composition.produced = None;
+                None
+            }
+        }
+    }
+
+    /// M5: whether the crate's world-layer box renders this frame
+    /// — the object's screen presence while NO placed composition
+    /// holds (the un-replaced crate-mesh path, byte-identical to
+    /// the pre-M5 form; or the FALLBACK while a compose refused —
+    /// the object stays visible, pickable, and editable), and the
+    /// live edit GIZMO while placed and the working translation
+    /// moved past the composition (the box is the drag's visible,
+    /// pickable target — the pick math tests the crate box
+    /// regardless of the rendered mesh — and the mesh re-attaches
+    /// at the commit, the same frame this condition closes).
+    fn crate_gizmo(&self) -> bool {
+        match self.composition.produced.as_ref() {
+            None => true,
+            Some(_) => self.composition.at != self.edit.translation(),
+        }
     }
 
     /// The offerable undo depth — the op-stack's minted history
@@ -194,6 +384,10 @@ impl ProjectScreen {
                     self.ops.offer_redo(pair);
                 }
                 self.edit.restore(op.before);
+                // M5: the journaled inverse moved the working (and
+                // durable) translation — the placed mesh re-attaches
+                // at the restored pose.
+                self.composition.stale = true;
                 true
             }
             Err(error) => {
@@ -222,6 +416,10 @@ impl ProjectScreen {
             Ok(()) => {
                 let _ = self.ops.redo();
                 self.edit.restore(op.after);
+                // M5: the journaled forward transaction moved the
+                // working (and durable) translation — the placed
+                // mesh re-attaches at the re-applied pose.
+                self.composition.stale = true;
                 true
             }
             Err(error) => {
@@ -258,7 +456,125 @@ impl ProjectScreen {
             before,
             after,
         });
+        // M5: the committed numeric edit moves the working
+        // translation past the placed composition (the same
+        // staleness a committed drag sets).
+        self.composition.stale = true;
     }
+}
+
+// ═══════════════ the M5 placed-scene composition (the m5c lane) ═══════════════
+
+/// M5: composes the placed scene — the reference room's program
+/// MERGED with every referenced static mesh's imported program,
+/// each translated to the object's current working translation.
+/// The merge (per mesh): the mesh's vertices append TRANSLATED (a
+/// translation is the one transform the authored object owns —
+/// normals and UVs pass through untouched, pure f32 adds in fixed
+/// axis order); its materials append with their texture indices
+/// re-based past the room's table; its draw ranges append over
+/// the expanded vertices; the bounds UNION; the room's draw
+/// table, ground plan, and light-facing content pass through
+/// VERBATIM (the floor is still the floor; the room's materials
+/// keep their indices).
+///
+/// RECORDED CHOICE — the mesh's INDEXED form (R11, the importer's
+/// own output when the file carries indices) is DE-INDEXED into
+/// the vertex-space draw table: the same triangles in the same
+/// order as the stream draws them, emitted as vertex-order
+/// triangles. The rejected alternative — merging the index stream
+/// (the room re-expressed as identity indices, the mesh's indices
+/// offset past the room's vertices, the stream's width renegotiated
+/// when the sum passes 65 536) — renders nothing different (the
+/// de-indexed expansion draws identical triangles in identical
+/// order) and buys only the index buffer's vertex deduplication on
+/// a composition that already holds the room's 144 vertex-space
+/// draws; the importer's own indexed output stays the m5a-pinned
+/// contract, and an all-indexed composition is a future consumer's
+/// question (the lightweight-source law). Fixed-order and
+/// deterministic: the same inputs produce the same program on
+/// every platform (the battery's double-run identity).
+fn composed_scene(
+    project: &Project,
+    references: &[AssetRef],
+    translation: [f32; 3],
+) -> Result<SceneProgram, String> {
+    let mut composed = viewport::room_description().into_program();
+    for reference in references {
+        let envelope = project
+            .read_asset(reference)
+            .map_err(|error| format!("The placed mesh is unusable. {error}"))?;
+        let source = admitted_mesh_source(&envelope)
+            .map_err(|error| format!("The placed mesh {} is unusable. {error}", reference.hash))?;
+        let mesh = gltf::import(&source)
+            .map_err(|error| format!("The placed mesh {} is unusable. {error}", reference.hash))?;
+        merge_program(&mut composed, &mesh, translation);
+    }
+    Ok(composed)
+}
+
+/// Merges one imported mesh program into the composed program at
+/// the translation — [`composed_scene`]'s per-mesh step (see its
+/// doc for the recorded de-indexing choice). The mesh's triangles
+/// emit in DRAW ORDER: the index stream's fetch order when the
+/// program carries the R11 extension, the vertex order when it is
+/// already flat — either way the same triangles the mesh's own
+/// draw table would draw, as vertex-order triangles.
+fn merge_program(composed: &mut SceneProgram, mesh: &SceneProgram, translation: [f32; 3]) {
+    let base = composed.mesh.vertices.len() as u32;
+    // The mesh's draw table in its own space — index space for the
+    // indexed form (the expansion is the stream's fetch order), the
+    // vertex space for the flat form (the expansion is the vertex
+    // order; the draws map by accumulation).
+    let (expansion, draws) = match mesh.indexed.as_ref() {
+        Some(indexed) => {
+            let fetch: Vec<u32> = (0..indexed.stream.len())
+                .map(|position| indexed.stream.index(position))
+                .collect();
+            (fetch, indexed.draws.clone())
+        }
+        None => (
+            (0..mesh.mesh.vertices.len() as u32).collect(),
+            mesh.mesh.draws.clone(),
+        ),
+    };
+    for index in expansion {
+        // The importer admitted the program (admit runs inside
+        // `import`), so every index is in-bounds — the admission
+        // is the guarantee, the renderer's own stance over
+        // admitted data.
+        let mut vertex = mesh.mesh.vertices[index as usize];
+        for (position, offset) in vertex.pos.iter_mut().zip(translation) {
+            *position += offset;
+        }
+        composed.mesh.vertices.push(vertex);
+    }
+    // The mesh's materials, their texture indices re-based past
+    // the composed table's current tail, then its textures — the
+    // re-base happens before the append so the new indices address
+    // the merged table.
+    let texture_base = composed.textures.len() as u32;
+    for material in &mesh.materials {
+        let mut material = *material;
+        material.texture += texture_base;
+        composed.materials.push(material);
+    }
+    composed.textures.extend(mesh.textures.iter().cloned());
+    for range in draws {
+        composed
+            .mesh
+            .draws
+            .push(base + range.start..base + range.end);
+    }
+    // The bounds union — the fixed-order per-axis min/max fold.
+    let min = std::array::from_fn(|axis| {
+        composed.bounds.min[axis].min(mesh.bounds.min[axis] + translation[axis])
+    });
+    let max = std::array::from_fn(|axis| {
+        composed.bounds.max[axis].max(mesh.bounds.max[axis] + translation[axis])
+    });
+    composed.bounds.min = min;
+    composed.bounds.max = max;
 }
 
 impl Screen {
@@ -349,6 +665,9 @@ impl Hub {
             (Screen::Project(_), Action::Pause) => self.toggle_play_pause(),
             (Screen::Project(_), Action::Step) => self.request_play_step(),
             (Screen::Project(_), Action::Stop) => self.stop_play(),
+            (Screen::Project(_), Action::Import) => self.open_import_form(),
+            (Screen::Project(_), Action::ConfirmImport) => self.confirm_import(),
+            (Screen::Project(_), Action::CancelImport) => self.cancel_import(),
             (Screen::Home | Screen::Project(_), Action::Quit) => self.quit = true,
             _ => {}
         }
@@ -389,7 +708,12 @@ impl Hub {
                 // m4 witnesses pin the survival; the m3e exit
                 // demonstration pins the stack's own death). The
                 // outliner selects nothing, no numeric entry in
-                // flight.
+                // flight. The M5 placed-mesh composition starts
+                // STALE: the first hub frame composes the scene
+                // the references name (a referenced project's mesh
+                // attaches; an assetless project's compose produces
+                // the room form the loop deduplicates against its
+                // live attach).
                 let edit = EditMachine::new(project.object().translation);
                 let history = JournalUndo::recover(&project);
                 self.screen = Screen::Project(Box::new(ProjectScreen {
@@ -401,6 +725,12 @@ impl Hub {
                     outliner: Outliner::new(),
                     inspector: Inspector::new(),
                     play: None,
+                    import: None,
+                    composition: Composition {
+                        produced: None,
+                        at: [0.0; 3],
+                        stale: true,
+                    },
                 }));
             }
             Err(error) => self.error = Some(error),
@@ -492,6 +822,116 @@ impl Hub {
             state.play = None;
             self.error = None;
         }
+    }
+
+    /// M5: opens the import form — the modal path entry for the
+    /// glTF file. The never-fight contract gates the open exactly
+    /// as play is gated: an in-flight drag owns the working
+    /// translation and a live inspector entry owns the keyboard,
+    /// so the form REFUSES until the interaction ends (the refusal
+    /// names the correction path in the error line). Unreachable
+    /// while playing (the play surface's button row offers no
+    /// Import), guarded anyway.
+    fn open_import_form(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        if state.play.is_some() {
+            return;
+        }
+        if state.edit.drag_in_flight() {
+            self.error = Some("Release the drag before importing.".to_owned());
+            return;
+        }
+        if state.inspector.is_active() {
+            self.error = Some("Commit or cancel the entry before importing.".to_owned());
+            return;
+        }
+        self.error = None;
+        state.import = Some(PathField::default());
+    }
+
+    /// M5: cancels the live import form — the draft discards (never
+    /// a surprise import) and the editor routing returns.
+    fn cancel_import(&mut self) {
+        if let Screen::Project(state) = &mut self.screen {
+            state.import = None;
+            self.error = None;
+        }
+    }
+
+    /// M5: confirms the import form — the import/place flow. The
+    /// order is the fail-early contract (m5a's documented seam):
+    /// read the file's bytes (a missing or unreadable file refuses
+    /// typed into the error line, the form stays live — the
+    /// correction path), IMPORT THE SOURCE FIRST (the pure,
+    /// admit-verified parse refuses every out-of-subset input
+    /// BEFORE anything is written — the store never receives
+    /// bytes whose source cannot parse), then register the
+    /// admitted-mesh envelope (the store's own
+    /// admission-before-write; a reimport of the same file dedups
+    /// onto the same identity — §1d's source-hash reimport
+    /// detection), then attach the reference (the journaled scene
+    /// append — an asset-only transition, not an undoable move),
+    /// then place: the composition goes stale and the next hub
+    /// frame attaches the room-plus-mesh scene in place of the
+    /// crate mesh. Every refusal surfaces TYPED, never repaired:
+    /// the last working asset and the placed composition are
+    /// exactly what they were (the failed-reimport leg the M5 exit
+    /// demonstration names).
+    fn confirm_import(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        let Some(field) = state.import.as_ref() else {
+            return;
+        };
+        if field.value.is_empty() {
+            self.error = Some("Enter the glTF file's path.".to_owned());
+            return;
+        }
+        let path = PathBuf::from(&field.value);
+        let source = match fs::read(&path) {
+            Ok(source) => source,
+            Err(error) => {
+                self.error = Some(format!("read the mesh file {}: {error}", path.display()));
+                return;
+            }
+        };
+        if source.len() as u64 > MAX_MESH_BYTES {
+            self.error = Some(format!(
+                "the mesh file {} is larger than the M5 import ceiling",
+                path.display()
+            ));
+            return;
+        }
+        if let Err(refusal) = gltf::import(&source) {
+            self.error = Some(format!("Import the mesh. {refusal}"));
+            return;
+        }
+        let envelope = admitted_mesh_envelope(&source);
+        let reference = match state
+            .project
+            .register_asset(AssetKind::StaticMesh, envelope)
+        {
+            Ok(reference) => reference,
+            Err(error) => {
+                self.error = Some(format!("Register the mesh. {error}"));
+                return;
+            }
+        };
+        if let Err(error) = state.project.attach_asset(reference) {
+            self.error = Some(format!("Attach the mesh reference. {error}"));
+            return;
+        }
+        // Placed: the form ends on success, the composition goes
+        // stale (the next hub frame merges the room with the
+        // mesh), and the store's readback is the compose's own
+        // source — the decoded program derives from the STORED
+        // bytes, never from a stale in-memory copy.
+        state.import = None;
+        state.composition.stale = true;
+        self.error = None;
     }
 
     fn visible_recents(&self) -> &[PathBuf] {
@@ -602,6 +1042,14 @@ impl Hub {
             self.error = state.inspector.type_text(text).err().map(str::to_owned);
             return;
         }
+        // M5: the live import form takes it next (the same
+        // raw-event path).
+        if let Screen::Project(state) = &mut self.screen
+            && let Some(field) = state.import.as_mut()
+        {
+            self.error = field.insert(text).err().map(str::to_owned);
+            return;
+        }
         if let Some(field) = self.screen.text_field() {
             self.error = field.insert(text).err().map(str::to_owned);
         }
@@ -638,6 +1086,34 @@ impl Hub {
                     KeyRoute::Entry
                 }
                 _ => KeyRoute::Entry,
+            };
+        }
+        // M5: the live import form owns the keyboard — the modal
+        // sub-state (the same never-fight shape a live inspector
+        // entry takes): Enter confirms and Esc cancels through the
+        // form's own button table, Ctrl+V pastes a path, the
+        // editing keys work, and every other key routes into the
+        // draft (button shortcuts, undo/redo, and play all
+        // suspend — the form is the screen).
+        if let Screen::Project(state) = &mut self.screen
+            && let Some(field) = state.import.as_mut()
+        {
+            return match (key, shortcut) {
+                (Keycode::Return | Keycode::KpEnter, _) if !repeat => {
+                    KeyRoute::Action(Action::ConfirmImport)
+                }
+                (Keycode::Escape, _) => KeyRoute::Action(Action::CancelImport),
+                (Keycode::V, true) if !repeat => KeyRoute::PastePath,
+                (Keycode::Backspace | Keycode::Delete, _) => {
+                    field.delete(key == Keycode::Backspace);
+                    self.error = None;
+                    KeyRoute::ImportEntry
+                }
+                (Keycode::Left | Keycode::Right | Keycode::Home | Keycode::End, _) => {
+                    field.move_caret(key);
+                    KeyRoute::ImportEntry
+                }
+                _ => KeyRoute::ImportEntry,
             };
         }
         let action = if repeat {
@@ -748,7 +1224,7 @@ impl Hub {
                     self.error = Some(error);
                 }
             }
-            KeyRoute::Entry | KeyRoute::None => {}
+            KeyRoute::Entry | KeyRoute::ImportEntry | KeyRoute::None => {}
         }
     }
 
@@ -805,6 +1281,14 @@ impl Hub {
         // row selects; the press is consumed exactly as a HUD press
         // is). The never-fight contract's play half.
         if state.play.is_some() {
+            return ProjectPress::Hud;
+        }
+        // M5: the live import form owns the pointer too — the modal
+        // sub-state (the play surface's own shape): no entry begins,
+        // no row selects, the press is consumed. The form ends
+        // through its keys (Enter imports, Esc cancels), never a
+        // surprise.
+        if state.import.is_some() {
             return ProjectPress::Hud;
         }
         // The active entry first: a press inside its own rect keeps
@@ -973,6 +1457,11 @@ enum KeyRoute {
     /// button shortcuts and undo/redo are SUSPENDED — the
     /// never-fight contract's key half.
     Entry,
+    /// M5: the live import form consumed the key (a draft edit):
+    /// button shortcuts, undo/redo, and play all SUSPEND — the
+    /// never-fight contract's import half (the form owns the
+    /// keyboard exactly as a live inspector entry does).
+    ImportEntry,
     /// Nothing to do.
     None,
 }
@@ -1070,11 +1559,11 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     let mut view = HubView::default();
     // The editor room, attached ONCE at the first project screen —
     // the same reference content for every project, so a later
-    // project reuses the live attach (the crate's per-project
-    // translation rides the frame's world layer instead). The m3r
-    // lit-material integration (the owner's §3.1 decided ruling,
-    // the 2026-12-01 directive §2a): the room attaches as its
-    // [`engine_renderer::SceneDescription`] through
+    // assetless project reuses the live attach (the crate's
+    // per-project translation rides the frame's world layer
+    // instead). The m3r lit-material integration (the owner's
+    // §3.1 decided ruling, the 2026-12-01 directive §2a): the room
+    // attaches as its [`engine_renderer::SceneDescription`] through
     // `attach_scene` — the ADMITTED LIT-TEXTURED `LitVertex` route
     // — and every project-screen frame declares the dry lit scene
     // half (the day-preset light; see `viewport::project_submission`).
@@ -1083,8 +1572,20 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     // crate still rides the per-frame world layer — BOTH halves
     // draw on the one frame (the frame recorder's dynamic-region
     // draw on scene-backed frames, `engine_renderer`'s
-    // `vulkan::frame`).
+    // `vulkan::frame`). M5 (the m5c lane): when a project's scene
+    // references imported static meshes, the handle below moves to
+    // the PLACED COMPOSITION — the room merged with the meshes,
+    // attached through `attach_program` (one scene per renderer;
+    // the editor's dry frame runs none of the scene-binding
+    // families, so the swappable replacement shape holds) — and
+    // the crate's world layer empties (the crate-mesh replacement).
     let mut room: Option<engine_renderer::SceneHandle> = None;
+    // M5: the program form the live attach holds — the dedup base
+    // for the screen's compositions (an assetless project's room
+    // form is byte-equal across projects, so the m3r
+    // once-per-renderer reuse holds through the equality; a placed
+    // composition attaches at its staleness events only).
+    let mut attached: Option<SceneProgram> = None;
     // The project screen's crate, rebuilt when the view redraws or
     // the edit machine's working translation moves — live through a
     // drag, restored by a cancel, kept by a save (the interactive
@@ -1181,12 +1682,18 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     let button = layout.button_at(hub, logical, position);
                     if down {
                         hub.pressed = button;
-                        // A press over a button or one of the
-                        // project screen's panels is HUD-consumed
+                        // A press over a button, one of the
+                        // project screen's panels, or the live
+                        // import form (the modal sub-state — the
+                        // form owns the screen) is HUD-consumed
                         // (the summary band is NOT a panel — the
                         // crate behind it stays directly
                         // draggable, the m2c form).
                         hud_press = button.is_some()
+                            || matches!(
+                                &hub.screen,
+                                Screen::Project(state) if state.import.is_some()
+                            )
                             || (matches!(hub.screen, Screen::Project(_))
                                 && layout.over_project_panels(logical, position));
                     } else if let Some(pressed) = hub.pressed.take()
@@ -1200,7 +1707,11 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 break;
             }
             let has_text_field = matches!(hub.screen, Screen::Path { .. } | Screen::Settings(_))
-                || matches!(&hub.screen, Screen::Project(state) if state.inspector.is_active());
+                || matches!(
+                    &hub.screen,
+                    Screen::Project(state)
+                        if state.inspector.is_active() || state.import.is_some()
+                );
             match (has_text_field, text_input.is_active(app.window())) {
                 (true, false) => text_input.start(app.window()),
                 (false, true) => text_input.stop(app.window()),
@@ -1308,6 +1819,31 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     .attach_scene(viewport::room_description())
                     .map_err(|error| format!("Attach the editor room. {error}"))?,
             );
+            attached = Some(viewport::room_description().into_program());
+        }
+        // M5: the placed composition — the screen offers a program
+        // exactly when its composition moved past the live attach
+        // (open, import, a committed edit, an undo/redo restore):
+        // event frequency, never per frame (the resident
+        // upload-once discipline holds — the mesh's bytes ride the
+        // attach, and the per-frame world layer drops to empty
+        // while placed). A compose refusal (a missing or corrupt
+        // asset, a source that no longer parses) surfaces through
+        // the error line with the crate-mesh fallback rendered.
+        if project_screen && let Screen::Project(state) = &mut hub.screen {
+            if let Some(program) = state.composed_program()
+                && attached.as_ref() != Some(&program)
+            {
+                room = Some(
+                    renderer
+                        .attach_program(program.clone())
+                        .map_err(|error| format!("Attach the placed mesh. {error}"))?,
+                );
+                attached = Some(program);
+            }
+            if let Some(error) = state.take_refusal() {
+                hub.error = Some(error);
+            }
         }
         if redraw || translation_moved || playing {
             view.build(layout, hub);
@@ -1326,9 +1862,21 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             // play neither fires (the machine is frozen), so the
             // crate's layer keeps the bytes it had at play-start —
             // the derived translation, exactly what the session
-            // collides.
+            // collides. M5 (the crate-mesh replacement): while a
+            // placed composition holds at the working translation
+            // the layer EMPTIES (the imported mesh renders in the
+            // attached scene instead); the box returns as the
+            // live edit GIZMO while the working translation is
+            // ahead of the composition (the drag's visible, pickable
+            // target — the mesh re-attaches at the commit) and as
+            // the FALLBACK while no composition holds (the
+            // un-replaced crate-mesh path, or a refused compose).
             crate_vertices = if let Screen::Project(state) = &hub.screen {
-                viewport::crate_world_vertices(state.edit.translation())
+                if state.crate_gizmo() {
+                    viewport::crate_world_vertices(state.edit.translation())
+                } else {
+                    Vec::new()
+                }
             } else {
                 Vec::new()
             };
@@ -1454,6 +2002,10 @@ mod tests {
     use std::fs;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    use engine_renderer::lit_scene::Material;
+    use engine_renderer::textures::TextureRole;
+    use engine_renderer::{LitVertex, TextureAsset, TextureExtent};
 
     /// The monotonic per-process scratch counter. The lib battery's
     /// parallel test threads can draw the SAME nanosecond timestamp
@@ -3278,6 +3830,1051 @@ mod tests {
         }
         relaunched.apply(Action::Close);
         assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // ═══════════════ the M5 import/place battery (the m5c lane) ═══════════════
+
+    /// The admitted glTF fixture — a NONINDEXED triangle (the
+    /// m5a subset's flat form): three vertices carrying
+    /// POSITION/NORMAL/TEXCOORD_0, one dielectric material
+    /// (metallic 0 — the F0 is exactly [0.04; 3], hand-provable),
+    /// roughness 0.5 (the ladder's 16 rung). Every component is
+    /// exactly representable; the payload is 96 bytes (36 + 36 +
+    /// 24), built from the literals below — the same construction
+    /// discipline as m5a's hermetic fixtures, committed as the
+    /// document text plus a byte builder over exact f32 patterns.
+    const TRIANGLE_GLB_JSON: &str = r#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"material":0,"mode":4}]}],"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.25,0.5,0.75,1.0],"metallicFactor":0.0,"roughnessFactor":0.5}}],"buffers":[{"byteLength":96}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":36,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":72,"byteLength":24,"target":34962}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1.0,1.0,0.0],"min":[0.0,0.0,0.0]},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}]}"#;
+
+    /// The fixture's BIN payload: the triangle's positions, then
+    /// its normals (all +Z), then its UVs — little-endian f32
+    /// bits, the m5a payload-builder discipline.
+    fn triangle_payload() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for position in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for component in position {
+                bytes.extend_from_slice(&component.to_le_bytes());
+            }
+        }
+        for _ in 0..3 {
+            for component in [0.0f32, 0.0, 1.0] {
+                bytes.extend_from_slice(&component.to_le_bytes());
+            }
+        }
+        for uv in [[0.0f32, 0.0], [1.0, 0.0], [0.0, 1.0]] {
+            for component in uv {
+                bytes.extend_from_slice(&component.to_le_bytes());
+            }
+        }
+        assert_eq!(bytes.len(), 96, "the document's declared buffer length");
+        bytes
+    }
+
+    /// The fixture's GLB container (m5a's own construction shape:
+    /// space-padded JSON chunk, zero-padded BIN chunk, 4-byte
+    /// alignment everywhere; the chunk-type markers are "JSON" and
+    /// "BIN\0" as the little-endian u32 the header carries).
+    fn triangle_glb() -> Vec<u8> {
+        let mut json = TRIANGLE_GLB_JSON.as_bytes().to_vec();
+        while !json.len().is_multiple_of(4) {
+            json.push(b' ');
+        }
+        let mut bin = triangle_payload();
+        while !bin.len().is_multiple_of(4) {
+            bin.push(0);
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(12 + 8 + json.len() as u32 + 8 + bin.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+        out.extend_from_slice(&json);
+        out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+        out.extend_from_slice(&0x004E_4942u32.to_le_bytes());
+        out.extend_from_slice(&bin);
+        out
+    }
+
+    /// Writes the fixture to a scratch file — the import flow's
+    /// own fs discipline (the hub reads a PATH).
+    fn write_triangle(root: &Path, name: &str) -> PathBuf {
+        let path = root.join(name);
+        fs::write(&path, triangle_glb()).unwrap();
+        path
+    }
+
+    /// Drives the import action through the hub's own decisions:
+    /// the I route opens the form, the typed path confirms it.
+    fn import_through_the_hub(hub: &mut Hub, path: &Path) {
+        assert_eq!(
+            hub.key_route(Keycode::I, false, false),
+            KeyRoute::Action(Action::Import),
+            "the I shortcut opens the import form"
+        );
+        hub.apply(Action::Import);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.text(path.to_str().unwrap());
+        hub.apply(Action::ConfirmImport);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+    }
+
+    /// The hand-composed placed scene — the ORACLE, independent of
+    /// `merge_program`'s code path: the reference room's own
+    /// program with the fixture's triangle merged by hand (three
+    /// translated vertices, the re-based material, the quantized
+    /// albedo, the appended draw, the bounds union). The room's
+    /// 144-vertex mesh is the m3r battery's pinned fact.
+    fn expected_composition(translation: [f32; 3]) -> SceneProgram {
+        let mut composed = viewport::room_description().into_program();
+        // The triangle's own vertex table (position, uv) — the
+        // fixture's literals, translated by the object's.
+        for (position, uv) in [
+            ([0.0f32, 0.0, 0.0], [0.0f32, 0.0]),
+            ([1.0, 0.0, 0.0], [1.0, 0.0]),
+            ([0.0, 1.0, 0.0], [0.0, 1.0]),
+        ] {
+            composed.mesh.vertices.push(LitVertex {
+                pos: [
+                    position[0] + translation[0],
+                    position[1] + translation[1],
+                    position[2] + translation[2],
+                ],
+                normal: [0.0, 0.0, 1.0],
+                uv,
+            });
+        }
+        // The triangle's local AABB (the bounds union's mesh term).
+        let local_min = [0.0f32, 0.0, 0.0];
+        let local_max = [1.0f32, 1.0, 0.0];
+        let min = std::array::from_fn(|axis| {
+            composed.bounds.min[axis].min(local_min[axis] + translation[axis])
+        });
+        let max = std::array::from_fn(|axis| {
+            composed.bounds.max[axis].max(local_max[axis] + translation[axis])
+        });
+        composed.bounds.min = min;
+        composed.bounds.max = max;
+        composed.mesh.draws.push(144..147);
+        composed.materials.push(Material {
+            texture: 1,
+            specular: [0.04; 3],
+            shininess: 16,
+        });
+        composed.textures.push(TextureAsset {
+            bytes: vec![64, 128, 191, 255],
+            extent: TextureExtent {
+                width: 1,
+                height: 1,
+                bytes_per_texel: 4,
+            },
+            role: TextureRole::ProceduralSceneAlbedo,
+        });
+        composed
+    }
+
+    /// M5 WITNESS (the import/place flow, the crate-mesh
+    /// replacement): the import action registers the source under
+    /// the admitted-mesh envelope, records the reference through
+    /// the journaled append, and PLACES the mesh — the composition
+    /// offers the room MERGED with the imported program (every
+    /// field hand-computed, the whole program compared), and the
+    /// crate's world-layer box is REPLACED (the gizmo condition
+    /// closes). The un-placed control pins the room form and the
+    /// crate mesh's own path; the same file reimports as the SAME
+    /// identity (§1d's source-hash reimport detection); the
+    /// readout carries the placed state.
+    #[test]
+    fn the_import_action_places_the_mesh_and_replaces_the_crate() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("placed").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The readout before the placement (the un-placed surface).
+        let layout = Layout::new(MENU_SIZE);
+        let mut view = HubView::default();
+        view.build(layout, &hub);
+        let unplaced_surface = view.vertices.len();
+
+        // THE UN-PLACED CONTROL: the open's staleness composes the
+        // ROOM form (the hub loop deduplicates it against its live
+        // attach) and the crate mesh IS the object's screen
+        // presence — the pre-M5 path, unregressed.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            assert!(
+                state.crate_gizmo(),
+                "the crate mesh renders while un-placed"
+            );
+            let room_form = state
+                .composed_program()
+                .expect("the open's staleness composes");
+            assert_eq!(
+                room_form,
+                viewport::room_description().into_program(),
+                "the un-placed composition is the room form"
+            );
+            assert!(
+                state.composed_program().is_none(),
+                "the composition is current — no per-frame re-compose"
+            );
+            assert!(state.crate_gizmo(), "the room form keeps the crate mesh");
+        }
+
+        // THE IMPORT.
+        import_through_the_hub(&mut hub, &mesh_path);
+        let reference = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the import left the project screen");
+            };
+            assert!(state.import.is_none(), "the form ended on success");
+            let references = state.project.asset_references();
+            assert_eq!(references.len(), 1, "one reference recorded");
+            let reference = references[0];
+            assert_eq!(reference.kind, AssetKind::StaticMesh);
+
+            // THE PLACED COMPOSITION — every field hand-computed.
+            let program = state
+                .composed_program()
+                .expect("the import's staleness composes the placed scene");
+            assert_eq!(
+                program,
+                expected_composition([0.0; 3]),
+                "the placed scene is the room merged with the imported \
+                 triangle at the born translation"
+            );
+            assert!(
+                !state.crate_gizmo(),
+                "the crate mesh is REPLACED — the box's world layer empties"
+            );
+            assert!(
+                state.composed_program().is_none(),
+                "the composition is current again"
+            );
+            reference
+        };
+
+        // The registered identity names the SOURCE FILE: the
+        // store's file holds the envelope, readback verifies it,
+        // and the assets directory holds exactly one file named by
+        // the identity.
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the readback left the project screen");
+            };
+            assert_eq!(
+                state.project.read_asset(&reference).unwrap(),
+                admitted_mesh_envelope(&triangle_glb()),
+                "the stored bytes are the admitted-mesh envelope over the source"
+            );
+            let store = root.join("placed/assets");
+            let names: Vec<String> = fs::read_dir(&store)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            assert_eq!(
+                names,
+                [reference.hash.hex()],
+                "one file, named by the identity"
+            );
+        }
+
+        // The readout: the placed surface carries the asset line.
+        view.build(layout, &hub);
+        let placed_surface = view.vertices.len();
+        assert!(
+            placed_surface > unplaced_surface,
+            "the readout adds the imported-asset line ({placed_surface} vs \
+             {unplaced_surface})"
+        );
+        // The line names the fixed-width identity, so it is a
+        // constant quad count of its own — the surface's only
+        // translation dependence is the summary line's working
+        // translation text (the pre-M3 behavior, not this lane's).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the readout check left the project screen");
+            };
+            drag_the_crate_stepwise(state);
+            let _ = state
+                .composed_program()
+                .expect("the commit recomposes the placed scene");
+        }
+
+        // THE REIMPORT DETECTION: the same file imports again as
+        // the SAME identity (the envelope is the fixed tag over
+        // the same source), the attach is the pipeline's own
+        // no-op, and the composition offers the same program (the
+        // hub loop's dedup base — no re-attach).
+        import_through_the_hub(&mut hub, &mesh_path);
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the reimport left the project screen");
+            };
+            assert_eq!(
+                state.project.asset_references(),
+                &[reference],
+                "the same file reimports as the same reference"
+            );
+            assert_eq!(
+                fs::read_dir(root.join("placed/assets")).unwrap().count(),
+                1,
+                "still one asset file"
+            );
+            assert_eq!(
+                state
+                    .composed_program()
+                    .expect("the reimport's staleness composes"),
+                expected_composition(state.edit.translation()),
+                "the recomposed placed scene is the same program"
+            );
+        }
+
+        // THE TWIN: a second project fed the same file composes the
+        // SAME program (the platform-uniform identity and the
+        // deterministic merge — the double-run identity).
+        {
+            let mut twin = test_hub(&root);
+            twin.apply(Action::Choose(ProjectChoice::New));
+            twin.text(root.join("twin").to_str().unwrap());
+            twin.apply(Action::Confirm);
+            assert!(twin.error.is_none(), "{:?}", twin.error);
+            import_through_the_hub(&mut twin, &mesh_path);
+            let Screen::Project(state) = &mut twin.screen else {
+                panic!("the twin's import left the project screen");
+            };
+            let twin_reference = state.project.asset_references()[0];
+            assert_eq!(
+                twin_reference, reference,
+                "the identity is stable across projects"
+            );
+            assert_eq!(
+                state
+                    .composed_program()
+                    .expect("the twin's import composes"),
+                expected_composition([0.0; 3]),
+                "the twin composes the same placed scene"
+            );
+            twin.apply(Action::Close);
+            assert!(twin.error.is_none(), "{:?}", twin.error);
+        }
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M5 WITNESS (the M2-authoring-session repeat — EDITOR-ROADMAP
+    /// M5's own line: "replace the crate mesh with an imported
+    /// asset and repeat the same authoring session"): select,
+    /// move, undo/redo, save, quit, reopen, undo through the m4b
+    /// adapter — the imported mesh and its reference SURVIVING
+    /// every leg, the placed composition following the authored
+    /// translation at each committed state (every program
+    /// hand-computed), the byte-identity of the recomposed scene
+    /// across the restart, and the pick still selecting (the
+    /// crate box remains the pick target while placed). The same
+    /// session against the CRATE MESH stays green — the
+    /// un-replaced twin control pins the boundary.
+    #[test]
+    fn the_m2_authoring_session_repeats_against_the_imported_asset() {
+        let root = scratch_root();
+        fs::create_dir(root.join("edited")).unwrap();
+        fs::create_dir(root.join("crate")).unwrap();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+
+        // THE IMPORTED SESSION.
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("edited/project").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        import_through_the_hub(&mut hub, &mesh_path);
+        let reference = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the import left the project screen");
+            };
+            state.project.asset_references()[0]
+        };
+
+        // SELECT + MOVE — the drag: the press aims at the crate
+        // box (the pick target the pick math tests regardless of
+        // the rendered mesh), the machine picks, the commit fires,
+        // and the composition follows the COMMITTED translation
+        // (the same frame the gizmo condition closes).
+        let dragged = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the drag left the project screen");
+            };
+            assert!(state.crate_gizmo(), "the mesh placed at the born pose");
+            assert_eq!(
+                state.outliner.selected(),
+                None,
+                "reopen/import select nothing"
+            );
+            let dragged = drag_the_crate_stepwise(state);
+            assert_eq!(state.ops.depth(), 1, "the completed drag minted its one op");
+            assert_eq!(
+                state.outliner.selected(),
+                Some(1),
+                "the drag's press selected the object — the pick still works"
+            );
+            assert!(
+                state
+                    .composed_program()
+                    .is_some_and(|program| program == expected_composition(dragged)),
+                "the commit recomposed the placed scene at the dragged pose"
+            );
+            assert!(
+                !state.crate_gizmo(),
+                "the mesh renders at the committed pose — the box's gizmo cleared"
+            );
+            dragged
+        };
+
+        // THE NUMERIC EDIT — X 10.5: the bounds union pokes OUTSIDE
+        // the room (the composed max X 11.5 vs the room's 4.2), the
+        // one merge fact a translation inside the room cannot show.
+        let layout = Layout::new(MENU_SIZE);
+        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
+        match hub.project_press(None, row) {
+            ProjectPress::Hud => {}
+            other => panic!("a row click is a HUD press, not {other:?}"),
+        }
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
+        match hub.project_press(field, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("10.5");
+        hub.commit_inspector_entry();
+        let numeric = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the commit left the project screen");
+            };
+            let numeric = [10.5, dragged[1], dragged[2]];
+            assert_eq!(state.edit.translation(), numeric);
+            assert_eq!(state.ops.depth(), 2, "the numeric edit committed an op");
+            let program = state
+                .composed_program()
+                .expect("the numeric commit recomposes the placed scene");
+            assert_eq!(program, expected_composition(numeric));
+            assert_eq!(
+                program.bounds.max[0], 11.5,
+                "the bounds union pokes outside the room (the room's own max X is 4.2)"
+            );
+            numeric
+        };
+
+        // UNDO TWICE, REDO TWICE — each a journaled transaction; the
+        // composition follows every restore (the second undo returns
+        // the working translation to the born one, so the dirty flag
+        // honestly clears — the m3e line).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("undo left the project screen");
+            };
+            assert!(state.undo());
+            assert_eq!(state.edit.translation(), dragged);
+            assert!(
+                state
+                    .composed_program()
+                    .is_some_and(|program| program == expected_composition(dragged)),
+                "the inverse recomposed the placed scene at the restored pose"
+            );
+            assert!(state.undo());
+            assert_eq!(state.edit.translation(), [0.0; 3]);
+            assert!(
+                !state.edit.dirty(),
+                "undo to the saved pose clears the flag"
+            );
+            assert!(
+                state
+                    .composed_program()
+                    .is_some_and(|program| program == expected_composition([0.0; 3])),
+                "the second inverse recomposed the born pose"
+            );
+            assert!(state.redo());
+            assert!(state.redo());
+            assert_eq!(state.edit.translation(), numeric);
+            assert!(
+                state
+                    .composed_program()
+                    .is_some_and(|program| program == expected_composition(numeric)),
+                "the redos recomposed the authored pose"
+            );
+        }
+
+        // SAVE, QUIT.
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("save left the project screen");
+            };
+            assert!(!state.edit.dirty());
+            assert_eq!(state.project.object().translation, numeric);
+        }
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // REOPEN — the reference and the mesh SURVIVE: the
+        // composition reproduces the pre-close program
+        // byte-identically (the determinism bar composed through
+        // the restart), the box stays replaced, and UNDO through
+        // the m4b adapter restores the pre-edit pose with the
+        // composition following.
+        let mut relaunched = test_hub(&root);
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(root.join("edited/project").to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        {
+            let Screen::Project(state) = &mut relaunched.screen else {
+                panic!("open did not recover a project");
+            };
+            assert_eq!(
+                state.project.asset_references(),
+                &[reference],
+                "the reference survived the restart"
+            );
+            assert_eq!(state.project.object().translation, numeric);
+            assert_eq!(
+                state.ops.depth(),
+                0,
+                "the m3e contract: the stack died at close"
+            );
+            let program = state
+                .composed_program()
+                .expect("the open composes the placed scene");
+            assert_eq!(
+                program,
+                expected_composition(numeric),
+                "the reopened composition is byte-identical to the pre-close one"
+            );
+            assert!(
+                !state.crate_gizmo(),
+                "the box stays replaced after the reopen"
+            );
+            assert!(
+                state.undo(),
+                "the undo history survived the restart — the m4b adapter's recovered tail"
+            );
+            assert_eq!(state.edit.translation(), dragged);
+            assert!(
+                state
+                    .composed_program()
+                    .is_some_and(|program| program == expected_composition(dragged)),
+                "the recovered undo recomposed the restored pose"
+            );
+        }
+        relaunched.apply(Action::Close);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+
+        // THE UN-REPLACED TWIN — the same session against the crate
+        // mesh stays green (the un-regression control at the
+        // replacement boundary): the crate box is the object's
+        // presence at every leg and the composition stays the room
+        // form.
+        let mut twin = test_hub(&root);
+        twin.apply(Action::Choose(ProjectChoice::New));
+        twin.text(root.join("crate/project").to_str().unwrap());
+        twin.apply(Action::Confirm);
+        assert!(twin.error.is_none(), "{:?}", twin.error);
+        {
+            let Screen::Project(state) = &mut twin.screen else {
+                panic!("new did not open the twin");
+            };
+            let room_form = viewport::room_description().into_program();
+            let dragged = drag_the_crate_stepwise(state);
+            assert!(state.crate_gizmo(), "the crate mesh renders — un-replaced");
+            assert_eq!(
+                state.composed_program(),
+                Some(room_form.clone()),
+                "the crate-mesh session's composition stays the room form"
+            );
+            let numeric = [10.5, dragged[1], dragged[2]];
+            state.commit_numeric(0, 10.5);
+            assert_eq!(state.edit.translation(), numeric);
+            assert_eq!(
+                state.composed_program(),
+                Some(room_form),
+                "the numeric edit's composition stays the room form"
+            );
+            assert!(state.crate_gizmo(), "the crate mesh renders at every leg");
+            assert!(state.undo() && state.undo());
+            assert_eq!(state.edit.translation(), [0.0; 3]);
+            assert!(state.crate_gizmo());
+        }
+        twin.apply(Action::Save);
+        twin.apply(Action::Close);
+        assert!(twin.error.is_none(), "{:?}", twin.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M5 WITNESS (the failed-reimport leg, the M5 exit
+    /// demonstration's own refusal — hub-level): a corrupt file
+    /// reimported over a working placed mesh refuses TYPED at the
+    /// import (fail-early: the parse runs before the store is
+    /// touched), the form stays live (the correction path), the
+    /// last working asset and the placed composition are EXACTLY
+    /// what they were (the store never received the corrupt
+    /// bytes — the m5b preservation witness composed through the
+    /// hub), and the project stays usable.
+    #[test]
+    fn a_failed_reimport_refuses_typed_with_the_project_usable() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let corrupt_path = root.join("corrupt.glb");
+        fs::write(&corrupt_path, b"not a glTF file at all").unwrap();
+
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("project").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        import_through_the_hub(&mut hub, &mesh_path);
+        let reference = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the import left the project screen");
+            };
+            let reference = state.project.asset_references()[0];
+            let _ = state
+                .composed_program()
+                .expect("the working import composed the placed scene");
+            assert!(!state.crate_gizmo());
+            reference
+        };
+
+        // THE FAILED REIMPORT: the corrupt source refuses at the
+        // import, with the importer's own typed message.
+        hub.apply(Action::Import);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.text(corrupt_path.to_str().unwrap());
+        hub.apply(Action::ConfirmImport);
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap()
+                .contains("neither a GLB container nor a JSON text document"),
+            "the refusal is the importer's typed message: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the failed reimport left the project screen");
+            };
+            assert!(
+                state.import.is_some(),
+                "the form stays live — the correction path"
+            );
+            assert!(
+                state.composed_program().is_none(),
+                "the refusal cleared the staleness without touching the composition"
+            );
+            assert!(
+                state.composition.produced.is_some(),
+                "the placed composition is exactly what it was"
+            );
+            assert!(!state.crate_gizmo(), "the placed mesh still renders");
+            assert_eq!(
+                state.project.asset_references(),
+                &[reference],
+                "the scene keeps the working reference"
+            );
+            assert_eq!(
+                state.project.read_asset(&reference).unwrap(),
+                admitted_mesh_envelope(&triangle_glb()),
+                "the working asset's bytes are unchanged"
+            );
+            assert_eq!(
+                fs::read_dir(root.join("project/assets")).unwrap().count(),
+                1,
+                "the corrupt file was never registered — the store is untouched"
+            );
+        }
+        // The correction path ends; the project stays usable: an
+        // edit commits, saves, and the round trip recovers the
+        // reference and the asset.
+        hub.apply(Action::CancelImport);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert_eq!(
+            hub.key_route(Keycode::S, false, false),
+            KeyRoute::Action(Action::Save),
+            "the editor routing returned with the cancel"
+        );
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the correction left the project screen");
+            };
+            drag_the_crate_stepwise(state);
+        }
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let mut relaunched = test_hub(&root);
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(root.join("project").to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        {
+            let Screen::Project(state) = &mut relaunched.screen else {
+                panic!("open did not recover a project");
+            };
+            assert_eq!(state.project.asset_references(), &[reference]);
+            assert!(
+                state.project.read_asset(&reference).is_ok(),
+                "the working asset round-trips"
+            );
+        }
+        relaunched.apply(Action::Close);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M5 WITNESS (the missing-asset leg, the M5 exit
+    /// demonstration's other refusal — hub-level): a scene
+    /// reference whose asset file is gone refuses TYPED AT USE (the
+    /// compose's read), once per staleness, with the project
+    /// usable — the open is clean, the crate-mesh FALLBACK renders
+    /// (the object stays visible, pickable, and editable), the
+    /// reference stays recorded, edits still save — and restoring
+    /// the file HEALS at the next composition (content
+    /// addressing). A tampered file at the identity path refuses
+    /// typed as corrupt, never repaired.
+    #[test]
+    fn a_missing_asset_refuses_at_use_with_the_project_usable() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("project").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        import_through_the_hub(&mut hub, &mesh_path);
+        let reference = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the import left the project screen");
+            };
+            state.project.asset_references()[0]
+        };
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // THE MISSING ASSET: the file is gone; the reopen is CLEAN.
+        let asset_path = root.join("project/assets").join(reference.hash.hex());
+        fs::remove_file(&asset_path).unwrap();
+        let mut relaunched = test_hub(&root);
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(root.join("project").to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(
+            relaunched.error.is_none(),
+            "the open is clean — the missing asset refuses at USE, not at open: {:?}",
+            relaunched.error
+        );
+        {
+            let Screen::Project(state) = &mut relaunched.screen else {
+                panic!("open did not recover a project");
+            };
+            assert_eq!(
+                state.project.asset_references(),
+                &[reference],
+                "the scene keeps the reference"
+            );
+            // The compose refuses TYPED — the store's own Missing,
+            // surfaced through the screen's refusal slot.
+            assert!(
+                state.composed_program().is_none(),
+                "the compose refused — nothing to attach"
+            );
+            let refusal = state.take_refusal().unwrap();
+            assert!(
+                refusal.contains("is missing from the project's assets store"),
+                "the refusal is the store's typed Missing: {refusal}"
+            );
+            assert!(
+                state.crate_gizmo(),
+                "the crate-mesh FALLBACK renders — the object stays visible and editable"
+            );
+            assert!(
+                state.composition.produced.is_none(),
+                "no composition holds while the asset is unusable"
+            );
+            // The project stays usable: an edit commits and saves
+            // (the compose retries at the commit and refuses again —
+            // once per staleness).
+            drag_the_crate_stepwise(state);
+            assert!(state.composed_program().is_none());
+            assert!(
+                state
+                    .take_refusal()
+                    .unwrap()
+                    .contains("is missing from the project's assets store"),
+                "the retried compose refused again, once per staleness"
+            );
+        }
+        relaunched.apply(Action::Save);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        relaunched.apply(Action::Close);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+
+        // THE CORRUPT ASSET: garbage at the identity path refuses
+        // typed as corrupt — never repaired, the fallback renders.
+        fs::write(&asset_path, b"tampered").unwrap();
+        let mut again = test_hub(&root);
+        again.apply(Action::Choose(ProjectChoice::Open));
+        again.text(root.join("project").to_str().unwrap());
+        again.apply(Action::Confirm);
+        assert!(again.error.is_none(), "{:?}", again.error);
+        {
+            let Screen::Project(state) = &mut again.screen else {
+                panic!("open did not recover a project");
+            };
+            assert!(state.composed_program().is_none());
+            assert!(
+                state
+                    .take_refusal()
+                    .unwrap()
+                    .contains("does not match its identity"),
+                "the refusal is the store's typed Corrupt"
+            );
+            assert!(state.crate_gizmo(), "the fallback renders");
+        }
+        again.apply(Action::Close);
+        assert!(again.error.is_none(), "{:?}", again.error);
+
+        // THE HEAL: restoring the file (any copy of the right
+        // bytes) heals at the next composition — an edit's commit.
+        fs::write(&asset_path, admitted_mesh_envelope(&triangle_glb())).unwrap();
+        let mut healed = test_hub(&root);
+        healed.apply(Action::Choose(ProjectChoice::Open));
+        healed.text(root.join("project").to_str().unwrap());
+        healed.apply(Action::Confirm);
+        assert!(healed.error.is_none(), "{:?}", healed.error);
+        {
+            let Screen::Project(state) = &mut healed.screen else {
+                panic!("open did not recover a project");
+            };
+            drag_the_crate_stepwise(state);
+            let program = state
+                .composed_program()
+                .expect("the restored file heals — the commit's compose succeeds");
+            assert_eq!(
+                program,
+                expected_composition(state.edit.translation()),
+                "the healed composition is the placed scene at the committed pose"
+            );
+            assert!(!state.crate_gizmo(), "the mesh renders again");
+        }
+        healed.apply(Action::Close);
+        assert!(healed.error.is_none(), "{:?}", healed.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M5 WITNESS (the import form's never-fight contract): the I
+    /// shortcut opens the form; the open REFUSES while a drag is
+    /// in flight or an inspector entry is live (the correction
+    /// path named in the error line); while the form is live it
+    /// OWNS the keyboard (button shortcuts, undo/redo all suspend;
+    /// Enter confirms, Esc cancels, Ctrl+V pastes a path, the
+    /// editing keys work) and the pointer (presses are consumed —
+    /// no entry begins, no row selects); a missing file refuses
+    /// with the form STILL live (the correction path); the cancel
+    /// returns the editor routing exactly; and while playing the
+    /// I route is nowhere (the play surface's button row offers no
+    /// Import).
+    #[test]
+    fn the_import_form_routes_through_the_never_fight_contract() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("routing").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The open refuses while a DRAG is in flight.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            let current = state.edit.translation();
+            let press = pointer_pixel([current[0], 0.5, current[2]]);
+            state.step_edit(&edit_frame(press, true, false), MENU_SIZE, MENU_SIZE);
+            assert!(state.edit.drag_in_flight(), "the drag is in flight");
+        }
+        hub.apply(Action::Import);
+        assert!(
+            hub.error.as_deref().unwrap().contains("drag"),
+            "the refusal names the drag: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the release left the project screen");
+            };
+            let current = state.edit.translation();
+            let press = pointer_pixel([current[0], 0.5, current[2]]);
+            state.step_edit(&edit_frame(press, false, true), MENU_SIZE, MENU_SIZE);
+            assert!(!state.edit.drag_in_flight());
+        }
+
+        // The open refuses while an INSPECTOR ENTRY is live.
+        let layout = Layout::new(MENU_SIZE);
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
+        match hub.project_press(field, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.apply(Action::Import);
+        assert!(
+            hub.error.as_deref().unwrap().contains("entry"),
+            "the refusal names the entry: {:?}",
+            hub.error
+        );
+        hub.cancel_inspector_entry();
+
+        // The form opens and owns the keyboard: the editor
+        // shortcuts and undo/redo suspend, the form's own keys
+        // route, and the draft edits work.
+        hub.apply(Action::Import);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        for key in [Keycode::S, Keycode::C, Keycode::P, Keycode::Q] {
+            assert_eq!(
+                hub.key_route(key, false, false),
+                KeyRoute::ImportEntry,
+                "{key:?} typed into the form must not fire its button"
+            );
+        }
+        assert_eq!(
+            hub.key_route(Keycode::Z, true, false),
+            KeyRoute::ImportEntry,
+            "undo suspends while the form owns the keyboard"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Y, true, false),
+            KeyRoute::ImportEntry,
+            "redo suspends while the form owns the keyboard"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Return, false, false),
+            KeyRoute::Action(Action::ConfirmImport),
+            "Enter confirms the form"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::KpEnter, false, false),
+            KeyRoute::Action(Action::ConfirmImport)
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Escape, false, false),
+            KeyRoute::Action(Action::CancelImport),
+            "Esc cancels the form"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::V, true, false),
+            KeyRoute::PastePath,
+            "Ctrl+V pastes a path into the form"
+        );
+        hub.text("/mesh");
+        assert_eq!(
+            hub.key_route(Keycode::Backspace, false, false),
+            KeyRoute::ImportEntry,
+            "the editing keys route into the draft"
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the form left the project screen");
+            };
+            assert_eq!(
+                state.import.as_ref().unwrap().value,
+                "/mes",
+                "the text routed into the draft and the key edited it"
+            );
+        }
+
+        // The form owns the pointer: presses are consumed (no entry
+        // begins, no row selects). The pre-form selection holds —
+        // the frozen editor state (the m4a play-surface witness's
+        // own shape: a row press while a modal surface owns the
+        // screen selects nothing).
+        let selected_before = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the pointer check left the project screen");
+            };
+            state.outliner.selected()
+        };
+        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
+        match hub.project_press(field, None) {
+            ProjectPress::Hud => {}
+            other => panic!("a field press while the form is live is consumed, not {other:?}"),
+        }
+        match hub.project_press(None, row) {
+            ProjectPress::Hud => {}
+            other => panic!("a row press while the form is live is consumed, not {other:?}"),
+        }
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the pointer check left the project screen");
+            };
+            assert!(!state.inspector.is_active(), "no entry began");
+            assert_eq!(
+                state.outliner.selected(),
+                selected_before,
+                "the pre-form selection holds — a row press while the form is \
+                 live selects nothing"
+            );
+        }
+
+        // A missing file refuses with the form STILL live (the
+        // correction path — the hub's own fs discipline).
+        hub.text(root.join("no-such-mesh.glb").to_str().unwrap());
+        hub.apply(Action::ConfirmImport);
+        assert!(
+            hub.error.as_deref().unwrap().contains("read the mesh file"),
+            "the refusal names the read: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the refusal left the project screen");
+            };
+            assert!(state.import.is_some(), "the form stays live");
+        }
+
+        // The cancel returns the editor routing exactly.
+        hub.apply(Action::CancelImport);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert_eq!(
+            hub.key_route(Keycode::S, false, false),
+            KeyRoute::Action(Action::Save)
+        );
+        assert_eq!(hub.key_route(Keycode::Z, true, false), KeyRoute::Undo);
+
+        // While playing, the I route is nowhere (the play surface's
+        // button row offers no Import — the form cannot open over a
+        // session).
+        hub.apply(Action::Play);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        assert_eq!(
+            hub.key_route(Keycode::I, false, false),
+            KeyRoute::None,
+            "the play surface owns the keyboard — no Import route"
+        );
+        hub.apply(Action::Stop);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
         fs::remove_dir_all(root).unwrap();
     }
 }

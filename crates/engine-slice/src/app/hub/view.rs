@@ -228,28 +228,55 @@ const PROJECT_BUTTONS: &[Button] = &[
         key: Keycode::S,
         label: "Save",
         shortcut: "S",
-        rect: [38.0, 336.0, 160.0, 44.0],
+        rect: [38.0, 336.0, 90.0, 44.0],
     },
     Button {
         action: Action::Close,
         key: Keycode::C,
         label: "Close Project",
         shortcut: "C",
-        rect: [206.0, 336.0, 160.0, 44.0],
+        rect: [136.0, 336.0, 200.0, 44.0],
     },
     Button {
         action: Action::Play,
         key: Keycode::P,
         label: "Play",
         shortcut: "P",
-        rect: [374.0, 336.0, 160.0, 44.0],
+        rect: [344.0, 336.0, 90.0, 44.0],
+    },
+    Button {
+        action: Action::Import,
+        key: Keycode::I,
+        label: "Import",
+        shortcut: "I",
+        rect: [442.0, 336.0, 130.0, 44.0],
     },
     Button {
         action: Action::Quit,
         key: Keycode::Q,
         label: "Quit",
         shortcut: "Q",
-        rect: [542.0, 336.0, 134.0, 44.0],
+        rect: [580.0, 336.0, 96.0, 44.0],
+    },
+];
+/// M5: the import form's own button row — the modal's visible
+/// affordances (the project row's shortcuts are SUSPENDED while
+/// the form owns the keyboard; Enter and Esc route to these two
+/// through the form's own key arms).
+const IMPORT_BUTTONS: &[Button] = &[
+    Button {
+        action: Action::ConfirmImport,
+        key: Keycode::Return,
+        label: "Import",
+        shortcut: "Enter",
+        rect: [38.0, 336.0, 182.0, 44.0],
+    },
+    Button {
+        action: Action::CancelImport,
+        key: Keycode::Escape,
+        label: "Cancel",
+        shortcut: "Esc",
+        rect: [234.0, 336.0, 160.0, 44.0],
     },
 ];
 /// M4: the playing surface's buttons — the editor shortcuts (Save,
@@ -332,12 +359,18 @@ impl Screen {
             Self::Guides => GUIDE_BUTTONS,
             // M4: the playing surface owns the button row while a
             // session is live (the phase picks the table — the pause
-            // toggle's label reads the current phase).
-            Self::Project(state) => match state.play.as_ref().map(PlaySession::phase) {
-                Some(PlayPhase::Running) => PLAY_RUNNING_BUTTONS,
-                Some(PlayPhase::Paused) => PLAY_PAUSED_BUTTONS,
-                None => PROJECT_BUTTONS,
-            },
+            // toggle's label reads the current phase). M5: the live
+            // import form owns it likewise (the modal's own row;
+            // the form and a session are mutually exclusive — the
+            // form opens only through the project row).
+            Self::Project(state) => {
+                match (&state.import, state.play.as_ref().map(PlaySession::phase)) {
+                    (Some(_), _) => IMPORT_BUTTONS,
+                    (None, Some(PlayPhase::Running)) => PLAY_RUNNING_BUTTONS,
+                    (None, Some(PlayPhase::Paused)) => PLAY_PAUSED_BUTTONS,
+                    (None, None) => PROJECT_BUTTONS,
+                }
+            }
         }
     }
 }
@@ -598,6 +631,11 @@ impl HubView {
                     // HUD while a session is live (the editor panels
                     // suspend — the play surface owns the screen).
                     self.play_readout(layout, play);
+                } else if let Some(field) = state.import.as_ref() {
+                    // M5: the live import form owns it likewise (the
+                    // modal sub-state — the same replacement
+                    // pattern).
+                    self.import_form(layout, field);
                 } else {
                     self.project_panels(layout, state);
                 }
@@ -703,11 +741,48 @@ impl HubView {
         }
     }
 
+    /// M5: the import form — the modal path entry over the summary
+    /// band's area (the play readout's own replacement pattern; the
+    /// panels suspend while the form owns the screen).
+    fn import_form(&mut self, layout: Layout, field: &PathField) {
+        self.text(layout, [38.0, 79.0], 2.5, "Import Mesh", PAPER);
+        self.text(
+            layout,
+            [38.0, 127.0],
+            1.25,
+            "Enter a glTF file's path (one static mesh, the M5 subset).",
+            MUTED,
+        );
+        self.text(layout, [38.0, 170.0], 1.0, "Asset file", PAPER);
+        self.path_field(layout, field);
+        self.text(
+            layout,
+            [38.0, 249.0],
+            1.0,
+            "Type a path or paste with Ctrl+V / Cmd+V.",
+            MUTED,
+        );
+    }
+
     /// The editor's project-screen panels — the M3 outliner and
     /// inspector over the summary band (rendered while NOT playing;
     /// the play surface replaces them while a session is live).
     fn project_panels(&mut self, layout: Layout, state: &super::ProjectScreen) {
         self.text(layout, [38.0, 79.0], 2.5, "Project open", PAPER);
+        // M5: the imported-asset state rides beside the title (the
+        // m4a readout pattern — the summary names what the viewport
+        // renders): the placed mesh's identity whenever the scene
+        // references static meshes (the fixed-width identity keeps
+        // the line translation-independent, a constant surface).
+        let references = state.project.asset_references();
+        if !references.is_empty() {
+            let line = if references.len() == 1 {
+                format!("Imported mesh  {}", &references[0].hash.hex()[..16])
+            } else {
+                format!("Imported meshes  {}", references.len())
+            };
+            self.text(layout, [316.0, 84.0], 1.0, &line, ACCENT);
+        }
         let name = display_text(&state.project.name);
         self.text(layout, [38.0, 127.0], 1.5, &clipped(&name, 51), PAPER);
         let path = display_text(&state.project.root.to_string_lossy());
