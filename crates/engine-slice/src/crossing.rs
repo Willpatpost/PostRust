@@ -4561,6 +4561,33 @@ fn build_anchor(
     if let Some(summary) = director.ledger().summarized() {
         let mut synthesized_totals = vec![0u64; NPC_COUNT];
         for (id, evidence) in confirmed {
+            // (na1's recorded residual, closed by the 2026-12-01 §2d
+            // dispatch) THE typed bounds at the anchor's two indexing
+            // sites — the same mirror na1 landed at the
+            // envelope_milestones projection: the confirmed
+            // identity's region and npc are raw u32s from the journal
+            // decode, and a PLAN-LESS confirmed claim skips the
+            // replay loop's own envelope bound (the `plan.is_empty()`
+            // continue), so THIS is where the application's layout
+            // meets the durable bytes on the compacted-lane path —
+            // the typed refusal, never the index panic (or the
+            // release-mode unchecked read). The npc arm is the
+            // reachable one (the plan-less-confirmed shape na1
+            // recorded); the region arm is defense-in-depth exactly
+            // like na1's rotation mirror — the envelope decode gate
+            // refuses region >= REGION_COUNT first.
+            if id.region as usize >= REGION_COUNT {
+                return Err(TransitionError::InstallIncompatible {
+                    region: id.region as usize % REGION_COUNT,
+                    detail: "recovery/anchor-region-bound",
+                });
+            }
+            if id.npc as usize >= NPC_COUNT {
+                return Err(TransitionError::InstallIncompatible {
+                    region: id.npc as usize % REGION_COUNT,
+                    detail: "recovery/anchor-npc-bound",
+                });
+            }
             if id.episode <= summary.boundary[id.region as usize] {
                 let amount = evidence
                     .coverage
@@ -7252,5 +7279,58 @@ mod nov29audit_anchor_tests {
             ),
             "the unrepresentable applied lane refuses typed: {error:?}"
         );
+    }
+
+    /// (na1's recorded residual — the 2026-12-01 §2d dispatch) THE
+    /// build_anchor identity bound's witness: a confirmed identity
+    /// whose region or npc lies outside the application's layout —
+    /// exactly the hand-crafted input the real capture flow cannot
+    /// produce, and the durable shape na1 recorded as reachable
+    /// through a PLAN-LESS confirmed claim riding a compacted lane
+    /// summary (the replay loop's own envelope bound skips it at
+    /// the `plan.is_empty()` continue; the envelope decode gate
+    /// bounds the region but never the npc). At the defect base
+    /// this PANICS at the indexing sites — the npc arm at
+    /// `synthesized_totals[npc]` (index 1000 into the len-1000
+    /// lane, or the raw u32::MAX), the region arm at
+    /// `summary.boundary[region]` (index 8 into the len-8
+    /// boundary) — the red this test pins; at the tip the typed
+    /// `InstallIncompatible` refusal surfaces, never a silent
+    /// clamp: the anchor refuses, the recovery halts fail-closed.
+    #[test]
+    fn an_out_of_domain_confirmed_identity_refuses_the_anchor_typed() {
+        for (region, npc) in [
+            (4, NPC_COUNT as u32),
+            (4, u32::MAX),
+            (REGION_COUNT as u32, 0),
+            (u32::MAX, 0),
+        ] {
+            let boundary = [0u64; REGION_COUNT];
+            let totals = [0u64; NPC_COUNT];
+            let director = crafted_director(0, &[], &[], Some((&boundary, &totals)));
+            let spine = oracle_spine();
+            let evidence = Hash::from_bytes(&[0x11; 32]).unwrap();
+            let mut confirmed = BTreeMap::new();
+            confirmed.insert(
+                ConsequenceId::new(region, 0, npc),
+                ConfirmedEvidence {
+                    coverage: vec![ClassifiedSpan::new(
+                        OccurrenceSpan { lo: 0, hi: 2 },
+                        DurabilityClass::DurableEligible,
+                    )],
+                    transaction: TransactionId(evidence),
+                    effect: evidence,
+                },
+            );
+            let error = build_anchor(&spine, &director, &confirmed).unwrap_err();
+            let detail = match &error {
+                TransitionError::InstallIncompatible { detail, .. } => *detail,
+                other => panic!("the out-of-domain identity must refuse typed: {other:?}"),
+            };
+            assert!(
+                detail == "recovery/anchor-npc-bound" || detail == "recovery/anchor-region-bound",
+                "the refusal names the bound it fired ({region}/{npc}): {detail}"
+            );
+        }
     }
 }
