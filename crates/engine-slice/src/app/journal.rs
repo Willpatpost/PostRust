@@ -184,6 +184,9 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use engine_core::Encoder;
+    use super::super::scene::AssetKind;
+
     /// The monotonic per-process scratch counter — the hub
     /// battery's own nonce discipline (parallel threads can draw
     /// the same nanosecond on coarse clocks; the counter + pid
@@ -351,6 +354,105 @@ mod tests {
         // Same Windows close-before-cleanup discipline as the walk
         // witness above (run 46625293184, the sharing-violation
         // corrective).
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the pair-diff's asset-only leg, M5 — both M5 lanes
+    /// flagged the defect, the m5c brief owns the fix): an
+    /// asset-only scene append — [`Project::attach_asset`], the
+    /// SAME translation, a NEW reference — is NOT an undoable
+    /// move, so the recovery walk's pair-diff must offer NO step
+    /// for it. The pre-fix walk diffed consecutive revisions by
+    /// TRANSLATION ONLY, so the append minted a phantom pair: an
+    /// undo step that "restores" an already-current translation
+    /// (it consumes history and changes nothing — the honest
+    /// boundary's no-op rule would make the journal append
+    /// nothing, stranding the step). RED at base: the minimal
+    /// chain (born → attach) offered ONE phantom step, and the
+    /// interleaved chain offered the phantom BESIDE the real
+    /// moves. The fix skips the translation-no-op pair at the
+    /// pairing step — see [`JournalUndo::recover`]'s doc for the
+    /// recorded choice and its rejected alternative.
+    #[test]
+    fn an_asset_only_append_is_not_an_undoable_move() {
+        let root = scratch_root();
+        // The minimal chain: born → attach (the brief's own RED
+        // shape — attach, quit, reopen: the tail offers a no-op
+        // step at base).
+        let single = root.join("single");
+        let mut project = Project::create(&single).unwrap();
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/admitted-mesh/1");
+        encoder.write_bytes(b"m5c-pair-diff-single");
+        let reference = project
+            .register_asset(AssetKind::StaticMesh, encoder.into_bytes())
+            .unwrap();
+        project.attach_asset(reference).unwrap();
+        project.close().unwrap();
+        let project = reopened(&single);
+        let mut history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            0,
+            "the asset-only append is not an undoable move — no step for it"
+        );
+        assert!(!history.has_tail());
+        assert_eq!(history.next_tail(), None);
+        // The scene still records the reference (the append was
+        // durable; only its undoability is refused).
+        assert_eq!(project.asset_references(), &[reference]);
+        project.close().unwrap();
+
+        // The interleaved chain: born → attach → move → move. The
+        // honest pairs are the TWO moves (the attach pair is
+        // skipped, and the first move's before-value is the state
+        // the chain really held before it — the born translation,
+        // unchanged by the append between them).
+        let moved_dir = root.join("moved");
+        let mut project = Project::create(&moved_dir).unwrap();
+        let born = project.object().translation;
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/admitted-mesh/1");
+        encoder.write_bytes(b"m5c-pair-diff-moved");
+        let reference = project
+            .register_asset(AssetKind::StaticMesh, encoder.into_bytes())
+            .unwrap();
+        project.attach_asset(reference).unwrap();
+        let first = [1.25, 0.0, -1.5];
+        let second = [2.5, 0.0, -1.5];
+        moved(&mut project, first);
+        moved(&mut project, second);
+        project.close().unwrap();
+
+        let project = reopened(&moved_dir);
+        let mut history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            2,
+            "two journaled moves recover; the asset-only pair between them does not"
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp {
+                object: project.object().id,
+                field: SceneField::Translation,
+                before: first,
+                after: second,
+            }
+        );
+        assert_eq!(
+            history.take_tail(),
+            SceneOp {
+                object: project.object().id,
+                field: SceneField::Translation,
+                before: born,
+                after: first,
+            },
+            "the first move's pair spans the append honestly — the \
+             translation the chain held before it is the born one"
+        );
+        assert!(!history.has_tail(), "the tail drained exactly");
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
