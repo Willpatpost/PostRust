@@ -57,9 +57,9 @@ recursive audits.
   922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
   battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 627 / g2 104 / g3 255 (sum
-  **986 / 68 / 92**; g1 +19 from measured actuals at the composed tree — the m5a
-  glTF importer battery, red-first at ff59112, every existing battery unregressed);
+  the heavy-shard matrix's THREE groups — g1 633 / g2 104 / g3 255 (sum
+  **992 / 68 / 92**; g1 +6 from measured actuals at the lane tree bafbd55 — the m5c
+  import/place flow battery, red-first at 7096ee3, every existing battery unregressed);
   the main-matrix job's renderer-release leg carries
   **398 / 0 / 9** (+5 from measured actuals — the mip_chain_pool_oracle battery +
   the two sRGB-generation witnesses, red-first at a546f08; every existing battery
