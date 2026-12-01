@@ -69,7 +69,11 @@
 #      crate-mesh replacement, the M5 chain's composition lane):
 #      g1 lib +6 (the 6-witness flow battery incl. the journal
 #      pair-diff fix, presentation-gated; RED first at 7096ee3) —
-#      633/992/68/92),
+#      633/992/68/92; then the 2026-12-01 m5d lane (the portable
+#      alpha's sample content, the M4M5 chain §1e): the NEW
+#      tests/sample_alpha.rs binary joins the g1 --test list
+#      (+4 passed, +1 result line; RED first at 203f1e1) —
+#      637/996/68/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -480,13 +484,13 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 992 ] && note "the three heavy-group passed pins sum to the current aggregate (992)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 992"
+[ "$heavy_sum_p" -eq 996 ] && note "the three heavy-group passed pins sum to the current aggregate (996)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 996"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
-[ "$heavy_sum_r" -eq 92 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (92)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 92"
+[ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
-# group, 80 in total (the cargo-metadata enumeration at the bc11
+# group, 81 in total (the cargo-metadata enumeration at the bc11
 # base a7fbbb0, name-sorted; a new engine-slice test target
 # requires re-deriving the groups and updating this census in the
 # same change — the documented maintenance obligation), and the
@@ -496,7 +500,7 @@ listed=$(for g in g1 g2 g3; do
   sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$wf"
 done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort)
 n=$(printf '%s\n' "$listed" | grep -c .)
-[ "$n" -eq 80 ] && note "the three groups list 80 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 80)"
+[ "$n" -eq 81 ] && note "the three groups list 81 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 81)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
