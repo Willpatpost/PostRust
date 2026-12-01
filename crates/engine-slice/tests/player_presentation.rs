@@ -329,6 +329,32 @@ fn playable_camera_positions_all_distinct_at_240hz() {
     );
 }
 
+/// M4 WITNESS (the unregression proof for the SDL render gates,
+/// made headless): the render gates read the seam at SCRIPTED-SETTLED
+/// states (`PlayableDemo::tick` loops, as `render_scene_separation`
+/// settles its playable view) — and the E9 present-and-hold rule
+/// makes the presented read EQUAL the authoritative tick pose there,
+/// bit-for-bit, so the fix cannot disturb those captures (this pod
+/// carries no Vulkan loader; the leg's own gate runs in CI).
+#[test]
+fn the_scripted_settled_playable_seam_read_is_pose_identical_to_the_raw_read() {
+    let mut demo = PlayableDemo::new();
+    for _ in 0..200 {
+        demo.tick(MoveIntent::default(), false);
+        if demo.driver.state().on_ground {
+            break;
+        }
+    }
+    let raw = *demo.driver.state();
+    let pose = demo.camera_pose();
+    let expected =
+        engine_core::camera_pose_obstructed(&raw, demo.driver.config(), demo.driver.world());
+    assert_eq!(pose.position, expected.position);
+    assert_eq!(pose.yaw, expected.yaw);
+    assert_eq!(pose.pitch, expected.pitch);
+    assert_eq!(pose.roll, expected.roll);
+}
+
 /// The combat seam's cadence probe: the same 240 Hz distinctness
 /// over `CombatDemo::camera_pose`, walking the arena's clear
 /// centerline.
