@@ -1,0 +1,110 @@
+PostRust editor alpha — first-run guide
+========================================
+
+This is a portable alpha: a plain directory you copied. There is no
+installer and nothing was written anywhere on the machine by the copy
+itself. To remove it, delete the directory.
+
+What you need
+-------------
+
+- Windows 10 or 11 with a Vulkan-capable graphics driver. The editor
+  loads the Vulkan loader from the system (the component a GPU driver
+  installs); it ships no graphics libraries of its own.
+- Nothing else. The window layer, the database, and every shader are
+  built into the single executable.
+
+What is in this directory
+-------------------------
+
+    engine-slice.exe        the editor (run it)
+    README.txt              this guide
+    crate-mesh.glb          a glTF mesh for the import walkthrough
+    sample-project\         a ready project: the reference room with
+                            that mesh already imported and placed
+
+First run
+---------
+
+1. Run `engine-slice.exe` (double-click, or from a terminal). The
+   project hub opens: New, Open, Recent, Settings, Guides, Quit.
+
+2. Choose Open and select the `sample-project` folder. The editor
+   room appears: a concrete room with a timber crate — the crate is
+   the imported `crate-mesh.glb`, standing exactly where the built-in
+   crate mesh was.
+
+The authoring loop (the full walkthrough)
+------------------------------------------
+
+With the sample project open (the button shortcuts: S Save,
+C Close Project, P Play, I Import, Q Quit):
+
+- Select and move the crate: click it, drag along the floor, release.
+  The move sets the dirty indicator; press S (Save) to commit it to
+  the project. Ctrl+Z undoes, Ctrl+Y redoes — each undo and redo is
+  itself journaled, so it commits immediately.
+- Click the crate, type a number into the inspector's X field, press
+  Enter: the same edit through the numeric path (Esc cancels the
+  entry).
+- Press P (Play): the player spawns at the room's spawn point. Move
+  with WASD, jump with Space, sprint with Shift, look with the mouse;
+  C toggles first/third person. The readout carries the tick count
+  and the player state.
+- Press P again to pause. Press T (Step One Tick): exactly one
+  simulation tick advances.
+- Press Esc (Stop): the authored room returns with its original
+  state. Nothing done while playing changed the authored data.
+- Save, then quit with Q (or close the window — the journal makes
+  even a crash quit safe). Reopen the project from the hub: the
+  crate has the same identity and the same transform.
+- The undo history survives the restart: after reopening, Ctrl+Z
+  still steps back through the moves saved before quitting.
+
+Importing the mesh yourself
+---------------------------
+
+To repeat the import from scratch: choose New, create a project
+folder, press I (Import), type the path to `crate-mesh.glb`, press
+Enter. The mesh is placed where the built-in crate was. Importing
+the same file again changes nothing (it is recognized as the same
+asset).
+
+Expected refusals (both leave the project usable)
+--------------------------------------------------
+
+- Missing asset: delete the file inside `sample-project\assets\`,
+  then reopen the project. The project opens, the room renders, and
+  the crate falls back to the built-in box while a typed error line
+  names the missing asset. Edits still save. Restore the file and
+  make one more move (or reopen): the mesh returns.
+- Failed reimport: corrupt `crate-mesh.glb` (open it in an editor,
+  change some bytes, save), then import it in a project. The import
+  refuses with a typed message, the import form stays open so you
+  can fix the path, and any previously imported working asset is
+  exactly what it was.
+
+Where data lives
+----------------
+
+- A project is a folder: `store.db` (the versioned database),
+  `journal.t1` (the transaction journal), and `assets\` (imported
+  files, named by their content hash). Copy the folder to back it
+  up; the editor works on any copy you open.
+- Editor preferences (the recent-projects list and the default
+  projects directory) live in `%LOCALAPPDATA%\PostRust`, separate
+  from any project.
+
+Honest limits of this alpha
+---------------------------
+
+- The glTF importer reads a strict subset: one static mesh with
+  positions, normals, and UVs, one material, triangles. Files with
+  skins, animations, cameras, images, or scene graphs refuse with a
+  typed message naming what was refused. This is by design at this
+  stage.
+- Do not use the backup/restore tools on valuable data yet; that
+  release gate is still open.
+- While a mesh is placed, its file must stay in the project's
+  `assets\` folder (the missing-asset behavior above is the honest
+  refusal, not data loss).

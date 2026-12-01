@@ -59,11 +59,11 @@ use engine_core::Encoder;
 use engine_persist::hash::hash_object;
 
 #[cfg(feature = "presentation")]
-use engine_renderer::textures::TextureRole;
-#[cfg(feature = "presentation")]
 use engine_renderer::IndexStream;
 #[cfg(feature = "presentation")]
-use engine_slice::app::gltf::{import, ImportRefusal};
+use engine_renderer::textures::TextureRole;
+#[cfg(feature = "presentation")]
+use engine_slice::app::gltf::{ImportRefusal, import};
 
 /// The sample crate mesh's committed location (compile-time
 /// absolute — the engine-renderer batteries' own `CARGO_MANIFEST_DIR`
@@ -166,8 +166,8 @@ fn sample_bytes() -> Vec<u8> {
 #[cfg(feature = "presentation")]
 #[test]
 fn the_sample_crate_mesh_imports_to_the_admitted_program() {
-    let program = import(&sample_bytes())
-        .expect("the sample crate mesh imports through the M5 subset");
+    let program =
+        import(&sample_bytes()).expect("the sample crate mesh imports through the M5 subset");
 
     // The vertex table, face by face — the oracle is the mesh's own
     // definition, independent of the importer's code path.
@@ -236,10 +236,7 @@ fn the_sample_crate_mesh_imports_to_the_admitted_program() {
     assert_eq!(albedo.extent.width, 1);
     assert_eq!(albedo.extent.height, 1);
     assert_eq!(albedo.extent.bytes_per_texel, 4);
-    assert_eq!(
-        albedo.role,
-        TextureRole::ProceduralSceneAlbedo
-    );
+    assert_eq!(albedo.role, TextureRole::ProceduralSceneAlbedo);
 
     // The walked bounds are the crate's local box — the replacement
     // is dimension-honest (the pick target and the mesh agree).
