@@ -76,6 +76,31 @@ on:
 permissions:
   contents: read
 
+# (nov29audit DOCS-09, 2026-11-30 — approved by the evening owner
+# directive §2, which IS the "owner confirm first" the finding
+# required; campaign record OWNER-DIRECTIVE-2026-11-30-evening.md)
+# Top-level concurrency control: without it, superseded runs on the
+# same ref each ran the full ~20-runner matrix — wasted runner
+# minutes, queueing pressure against exact-head verification runs,
+# and racing cache writes. The group is EVENT-DISCRIMINATED and the
+# cancel clause spares manual runs (the directive's non-negotiable
+# carve-out, satisfied by construction on both clauses): a
+# workflow_dispatch run's group (…-workflow_dispatch) is DISTINCT
+# from any push/PR run's (…-push / …-pull_request), so a push can
+# NEVER cancel a manual verification run; and cancel-in-progress
+# evaluates FALSE for workflow_dispatch, so two dispatch runs on
+# the same ref queue rather than cancel each other. Superseded
+# push/PR runs cancel — the newer head's run supersedes them, so a
+# cancelled run loses no evidence. A scheduling control only: the
+# job/check count is UNCHANGED (20; no job or step added or
+# removed). The closing evidence — run logs showing a superseded
+# push run cancelled while a dispatch run runs on — can only exist
+# post-merge on real main runs; the collection plan is on the lane
+# record (postrust-logs review-campaign report na25).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
 jobs:
   build-and-test:
     name: ${{ matrix.os }}
@@ -104,14 +129,18 @@ jobs:
       # restored from a cache); caches save from green jobs only.
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # (nov29audit DOCS-16, 2026-11-30) Linux-only: rustfmt output is
-      # OS-independent, so the matrix's Windows leg re-ran an identical
-      # check (with the macos-arm64 job's fmt below, fmt ran 3x per
-      # run). The step conditions to the Linux leg; macOS keeps its
-      # own fmt (owner call — the Apple-runner coverage stays). The
-      # job/check COUNT is unchanged (20 checks — no job added or
-      # removed); the STEP surface shifts: fmt now executes on
-      # ubuntu-latest + macos-15 only.
+      # (nov29audit DOCS-16, 2026-11-30; the macOS remainder ruled by
+      # the evening owner directive §3) Linux-only: rustfmt output is
+      # OS-independent, so every other leg re-ran an identical check
+      # (fmt originally ran 3x per run: this matrix's Windows leg +
+      # the macos-arm64 job). The Windows leg was conditioned out
+      # first (the landed DOCS-16 half); the directive's §3 ruling
+      # now drops the macOS leg too — rustfmt is platform-
+      # deterministic for the same source and this Linux leg gates
+      # it on every run, so the macos-arm64 job carries NO fmt step.
+      # The job/check COUNT is unchanged (20 checks — no job added
+      # or removed); the STEP surface shifts: fmt now executes on
+      # ubuntu-latest ONLY.
       - name: Format check
         if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
@@ -2584,8 +2613,13 @@ jobs:
           # is compared exactly, so partial matches are rejected as well.
           rustc_host=$(grep "^host:" <<< "$rustc_vv")
           [ "$rustc_host" = "host: aarch64-apple-darwin" ] || { echo "Rust host is not aarch64-apple-darwin (got: $rustc_host)"; exit 1; }
-      - name: Format check
-        run: cargo fmt --all -- --check
+      # (nov29audit DOCS-16 remainder, 2026-11-30 — the evening owner
+      # directive §3) The macOS fmt leg is DROPPED: rustfmt output is
+      # platform-deterministic for the same source, and the
+      # build-and-test job's Linux leg gates it on every run — the
+      # same redundancy class as the landed Windows conditioning.
+      # Step-surface only: no job or check changes, and this job's
+      # remaining steps are untouched.
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build
