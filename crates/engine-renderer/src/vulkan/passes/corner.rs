@@ -333,7 +333,21 @@ impl CornerResources {
             } else {
                 None
             };
-        let chain_slots: &[Option<Vec<MipLevel>>] = chains.as_deref().unwrap_or(&[]);
+        // §3.2: the per-texture chain slot, by INDEX. `chains` is
+        // `None` when no plan is chain-bearing (a single-level
+        // attach allocates nothing for chains) — and an absent
+        // `chains` is an EMPTY slot list, so the texture loops must
+        // NEVER zip against it: zipping an empty iterator TRUNCATES
+        // the loop to zero iterations, dropping every texture from
+        // the attach (the CI corrective — the lavapipe gate caught
+        // the empty-textures attach panicking at the descriptor
+        // write, run 46605756221, corner.rs's
+        // `self.textures[mat.texture as usize]` with len 0). Indexed
+        // access yields `None` per texture instead, exactly the
+        // single-level grandfather's shape.
+        let chain_at = |index: usize| -> Option<&[MipLevel]> {
+            chains.as_ref().and_then(|slots| slots[index].as_deref())
+        };
         let mut staging_batch = ctx.begin_staging_batch()?;
         // The POOLED demand: the mesh, the R11 index buffer, and every
         // texture's STAGED bytes — a single-level plan's own bytes, a
@@ -345,8 +359,8 @@ impl CornerResources {
             .textures
             .iter()
             .zip(&upload_plans)
-            .zip(chain_slots)
-            .map(|((asset, plan), chain)| match chain {
+            .enumerate()
+            .map(|(index, (asset, plan))| match chain_at(index) {
                 Some(chain) => super::textures::mip_chain_staged_bytes(plan.format, chain),
                 None => Ok(asset.bytes.len() as u64),
             })
@@ -388,13 +402,7 @@ impl CornerResources {
                 });
                 targets.push(ChunkTarget::Indices);
             }
-            for (index, ((asset, plan), chain)) in program
-                .textures
-                .iter()
-                .zip(&upload_plans)
-                .zip(chain_slots)
-                .enumerate()
-            {
+            for (index, (asset, plan)) in program.textures.iter().zip(&upload_plans).enumerate() {
                 if plan.mip_levels > 1 {
                     // §3.2 boundary: the chunked attach's chain-bearing
                     // textures keep the RETAINED per-object arm — the
@@ -404,9 +412,7 @@ impl CornerResources {
                     // through `upload_mip_chain`'s own submit exactly
                     // as before (recorded; no consumer composes this
                     // shape today).
-                    let chain = chain
-                        .as_ref()
-                        .expect("a chain-bearing plan generated its chain");
+                    let chain = chain_at(index).expect("a chain-bearing plan generated its chain");
                     staged[index] = Some(Texture::upload_mip_chain(ctx, plan.format, chain)?);
                     continue;
                 }
@@ -669,9 +675,7 @@ impl CornerResources {
                 // index pair exists beside the mesh pair).
                 ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
             }
-            for ((asset, plan), chain) in
-                program.textures.iter().zip(&upload_plans).zip(chain_slots)
-            {
+            for (index, (asset, plan)) in program.textures.iter().zip(&upload_plans).enumerate() {
                 // G5/§3.2: the plan's DEPTH selects the upload form — a
                 // single-level plan (the grandfathered procedural role,
                 // pixel art, the glyph atlas) rides the existing pooled
@@ -687,7 +691,7 @@ impl CornerResources {
                     width: asset.extent.width,
                     height: asset.extent.height,
                 };
-                let texture = if let Some(chain) = chain {
+                let texture = if let Some(chain) = chain_at(index) {
                     match &mut staging_batch {
                         Some(batch) => Texture::upload_mip_chain_in(batch, ctx, plan.format, chain),
                         None => Texture::upload_mip_chain(ctx, plan.format, chain),
