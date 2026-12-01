@@ -61,7 +61,10 @@
 #      ruling): g1 lib +9 (the 9-witness asset battery —
 #      byte-identity, old-form reopen, the versioned fail-closed
 #      section, dedup, reimport, preservation, missing/corrupt,
-#      journal flatness; RED first at 421d99e) — 608/967/68/92),
+#      journal flatness; RED first at 421d99e) — 608/967/68/92;
+#      then the 2026-12-01 m5a lane (the glTF subset importer, the
+#      §1c LAW ruling): g1 lib +19 (the 19-witness importer battery,
+#      presentation-gated; RED first at ff59112) — 627/986/68/92),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -472,7 +475,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 967 ] && note "the three heavy-group passed pins sum to the current aggregate (967)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 967"
+[ "$heavy_sum_p" -eq 986 ] && note "the three heavy-group passed pins sum to the current aggregate (986)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 986"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 92 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (92)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 92"
 

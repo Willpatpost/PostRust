@@ -46,11 +46,10 @@ recursive audits.
   `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
   actuals at each integration — the literals live in `engine-ci.yml` and are the
-  verifiable truth at each tree):** at the 2026-12-01 m5b landing (assets-as-files —
-  the M4M5 chain §1d OWNER-RATIFIED: the project-root asset store +
-  the versioned scene asset references, the assetless save form
-  byte-identical to the pre-asset form; the tests-shard legs
-  unmoved through #133) the
+  verifiable truth at each tree):** at the 2026-12-01 m5a landing (the glTF SUBSET
+  importer — the M4M5 chain §1c LAW: hand-rolled JSON/GLB/base64 readers, zero
+  dependencies, fail-closed typed refusals, admit-at-import into the SceneProgram
+  tier; the tests-shard legs unmoved through #134) the
   tests-shard legs are core 713 / persist 922
   / renderer 398 (sum **2033** passed / 2 ignored / 48 result lines; the core
   leg's Darwin variant 647/1/18 — engine-shell is excluded on Darwin, the
@@ -58,10 +57,10 @@ recursive audits.
   922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
   battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 608 / g2 104 / g3 255 (sum
-  **967 / 68 / 92**; g1 +9 from measured actuals — the m5b assets battery,
-  red-first at 421d99e, every existing battery unregressed); the
-  main-matrix job's renderer-release leg carries
+  the heavy-shard matrix's THREE groups — g1 627 / g2 104 / g3 255 (sum
+  **986 / 68 / 92**; g1 +19 from measured actuals at the composed tree — the m5a
+  glTF importer battery, red-first at ff59112, every existing battery unregressed);
+  the main-matrix job's renderer-release leg carries
   **398 / 0 / 9** (+5 from measured actuals — the mip_chain_pool_oracle battery +
   the two sRGB-generation witnesses, red-first at a546f08; every existing battery
   unregressed, post.spv byte-identical to base in both profiles);

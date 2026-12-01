@@ -4393,7 +4393,29 @@ jobs:
           # Missing {6862e19c}); the heavy sum control moves
           # 958 -> 967 in step (ignored 47, result lines 58, the
           # census 80: all unmoved).
-          expected=608
+          # (2026-12-01, the m5a lane — the glTF SUBSET importer,
+          # the M4M5 chain §1c LAW) +19 platform-uniform passed:
+          # the engine-slice lib 274 -> 293 at the composed tree
+          # (the 19-witness importer battery — both container forms
+          # to one program, the double-run identity, the nonindexed
+          # flat shape, the index widths, the default material, the
+          # factor domains, the scene-graph/skins/animations/morphs/
+          # cameras/extensions/images/textures refusals, one mesh/
+          # primitive/material, TRIANGLES + the three attributes,
+          # the accessor/view shapes, the index domain + alignment,
+          # malformed JSON, malformed containers, the data-URI
+          # boundaries, the admission boundary; presentation-gated —
+          # the headless lib stays 134), no new binaries, RED first
+          # at ff59112 — MEASURED 618/47/58 at the lane tip 41f9cd3
+          # and composed 627/47/58 at ecb3820 through #134 (this
+          # step's awk incl. the --doc leg, exit 0, zero failures,
+          # seat-verified w/ teeth x3 — the skins refusal dropped ->
+          # the witness RED end-to-end; the F0 lerp -> raw base ->
+          # BOTH mapping witnesses RED at the pinned bits; the GLB
+          # version check dropped -> the container witness RED); the
+          # heavy sum control moves 967 -> 986 in step (ignored 47,
+          # result lines 58, the census 80: all unmoved).
+          expected=627
           expected_ignored=47
           expected_results=58
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
