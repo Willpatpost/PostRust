@@ -4453,8 +4453,37 @@ jobs:
           # sum 92 -> 93 in step (ignored 47, the g2/g3 pins: all
           # unmoved); the census moves 80 -> 81 (the partition
           # control's own maintenance obligation).
-          expected=637
-          expected_ignored=47
+          # 47, result lines 58, the census 80: all unmoved).
+          # (2026-12-01, the m5e lane — the sample-project generator,
+          # Route A of the m5d stop-and-record) +7 passed / +1
+          # ignored, NO new binary (the census stays 81): the
+          # engine-slice lib 299 -> 306+1i — the in-crate
+          # test-tier module app/sample.rs (cfg(all(test,
+          # presentation)) — nothing compiles into the release exe
+          # or the headless composition) carries the generator
+          # battery (the identity gate, the fail-early corrupt
+          # refusal w/ the store untouched, the repo-target guard,
+          # the two-run byte-identity over the honest surfaces w/
+          # the frozen scene-content pin 0d37828e..., the reopen
+          # round-trip born+moved w/ the m4b tail, the missing/
+          # corrupt/heal legs, the relocated-copy location-binding
+          # refusal) + the #[ignore]d assembly entry reading
+          # POSTRUST_SAMPLE_PROJECT (the lavapipe invocation
+          # precedent) — RED first at 20b803c (the compile-RED
+          # absent-surface form) — MEASURED 644/48/59 at the lane
+          # tip be3170c with this step's own awk incl. the --doc
+          # leg, exit 0, zero failures, seat-verified w/ teeth x2
+          # (the identity gate neutralized -> the diverged-mesh
+          # witness RED; the repo-target guard neutralized -> the
+          # repo-tree witness RED); the heavy sum control moves
+          # 996 -> 1003 and the ignored sum 68 -> 69 in step (the
+          # result-line sum 93 and the g2/g3 pins: all unmoved);
+          # NOTE the lane's return carried a stale sum slip (1002,
+          # computed from its survey-time 643 prediction — the true
+          # 644-measured sum is 1003; the epoch-28 run-the-selftest
+          # lesson's exact class, corrected here from actuals).
+          expected=644
+          expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)

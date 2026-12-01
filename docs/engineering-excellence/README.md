@@ -57,10 +57,10 @@ recursive audits.
   922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
   battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 637 / g2 104 / g3 255 (sum
-  **996 / 68 / 93**; g1 +4 + one new binary from measured actuals at the lane tree
-  7afa875 — the m5d sample-alpha battery over the committed sample/crate-mesh.glb,
-  red-first at 203f1e1, every existing battery unregressed);
+  the heavy-shard matrix's THREE groups — g1 644 / g2 104 / g3 255 (sum
+  **1003 / 69 / 93**; g1 +7 passed +1 ignored from measured actuals at the lane tree
+  be3170c — the m5e sample-project generator battery, red-first at 20b803c, the
+  in-crate test-tier module; no new binary, the census stays 81);
   the main-matrix job's renderer-release leg carries
   **398 / 0 / 9** (+5 from measured actuals — the mip_chain_pool_oracle battery +
   the two sRGB-generation witnesses, red-first at a546f08; every existing battery
