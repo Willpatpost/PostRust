@@ -293,6 +293,14 @@ mod tests {
         let empty = JournalUndo::recover(&fresh);
         assert!(!empty.has_tail(), "the born revision pairs with nothing");
         assert_eq!(empty.depth(), 0);
+        // Close every opened project BEFORE the cleanup: an open
+        // Project holds store.db for its whole life (the crossing
+        // lock), and Windows refuses to delete a file an open
+        // handle backs (Linux unlinks open files, so the pod stayed
+        // green — CI's Windows leg caught it, run 46625293184). The
+        // hub batteries' own close-then-cleanup discipline.
+        project.close().unwrap();
+        fresh.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -340,6 +348,10 @@ mod tests {
             }),
             "the deepest retained pair reaches past the evicted oldest"
         );
+        // Same Windows close-before-cleanup discipline as the walk
+        // witness above (run 46625293184, the sharing-violation
+        // corrective).
+        project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 }
