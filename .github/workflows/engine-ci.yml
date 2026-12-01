@@ -4166,7 +4166,7 @@ jobs:
       # doctest). The echo and this assertion now share
       # $expected_results by construction.
       # (bc11) GROUP g1 — the lib/bins group: the engine-slice lib +
-      # bin unittests + the doc-tests + 48 of the 80 integration
+      # bin unittests + the doc-tests + 49 of the 81 integration
       # binaries (the near-free #[ignore]d lavapipe-gated render_*
       # binaries land here — measured ~0.00s each in the archived
       # heavy logs; the child-twin pp_b3_rotation battery rides here:
@@ -4176,7 +4176,7 @@ jobs:
       # target selectors (measured: "error: can't mix --doc with
       # other target selecting options"), and the aggregate's
       # Doc-tests result line (0 tests) must stay in exactly one
-      # group's log for the 92-line sum control.
+      # group's log for the 93-line sum control.
       # Measured group test-time 136.96s (LPT-balanced against the
       # archived per-binary durations). Pin MEASURED at the base
       # a7fbbb0 (Linux, --locked --offline, this step's own awk,
@@ -4192,12 +4192,12 @@ jobs:
       # Windows pin is the same 510 (the astra merge adds the +1 platform-independent pp_b1_backup backup-source refusal test to this group). To be confirmed by this
       # candidate's own CI run; a mismatch is corrected from
       # actuals, never by weakening a test.
-      - name: Tests (heavy shard g1 — lib/bins/doc-tests + 48 integration binaries)
+      - name: Tests (heavy shard g1 — lib/bins/doc-tests + 49 integration binaries)
         if: matrix.group == 'g1'
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_sky --test replay_fixture --test session --test sim_determinism --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_sky --test replay_fixture --test sample_alpha --test session --test sim_determinism --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
           cargo test -p engine-slice --features engine-slice/crash-test-seams --doc 2>&1 | tee -a tests-heavy-g1.log
           # (the astra integration merge, 2026-11-29) +1 passed: the
           # pp_b1_backup backup-source refusal test (189c755,
@@ -4434,9 +4434,28 @@ jobs:
           # the box never clearing -> the replacement witness RED);
           # the heavy sum control moves 986 -> 992 in step (ignored
           # 47, result lines 58, the census 80: all unmoved).
-          expected=633
+          # (2026-12-01, the m5d lane — the portable alpha's sample
+          # content, the M4M5 chain §1e) +4 passed + 1 result line:
+          # the NEW tests/sample_alpha.rs binary joins this group's
+          # target list (the m4c replay_fixture precedent, name-
+          # sorted) — 4 witnesses over the COMMITTED sample/crate-
+          # mesh.glb (the import oracle hand-computed from the mesh's
+          # own definition, the double-run identity, the headless-
+          # clean file+identity pins ddc12a3b.../0f1fdfa6..., the
+          # failed-reimport refusals message-exact; RED first at
+          # 203f1e1 — the absent-content form) — MEASURED 637/47/59
+          # at the lane tip 7afa875 with this step's own awk incl.
+          # the --doc leg, exit 0, zero failures, seat-verified w/
+          # teeth x2 (the committed file's first byte flipped -> ALL
+          # FOUR witnesses RED; the F0 lerp neutralized -> the
+          # import oracle RED at [0.6, 0.4, 0.2] vs [0.04; 3]); the
+          # heavy sum control moves 992 -> 996 and the result-line
+          # sum 92 -> 93 in step (ignored 47, the g2/g3 pins: all
+          # unmoved); the census moves 80 -> 81 (the partition
+          # control's own maintenance obligation).
+          expected=637
           expected_ignored=47
-          expected_results=58
+          expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           results=$(grep -o 'test result:' tests-heavy-g1.log | wc -l)
@@ -4445,7 +4464,7 @@ jobs:
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G1 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
           [ "$results" -eq "$expected_results" ] || { echo "HEAVY SHARD G1 RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
       # (bc11) GROUP g2 — the second measured-duration third: 14 of the
-      # 80 integration binaries, measured group test-time 136.96s
+      # 81 integration binaries, measured group test-time 136.96s
       # (LPT-balanced; the slow history_retention battery — 86.34s
       # measured — rides here, with audit_f07_persistence). Pin
       # MEASURED at the base a7fbbb0 (Linux, --locked --offline,
@@ -4474,7 +4493,7 @@ jobs:
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G2 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
           [ "$results" -eq "$expected_results" ] || { echo "HEAVY SHARD G2 RESULT-LINE MISMATCH: $results != $expected_results"; exit 1; }
       # (bc11) GROUP g3 — the third measured-duration third: 18 of the
-      # 80 integration binaries, measured group test-time 136.96s
+      # 81 integration binaries, measured group test-time 136.96s
       # (LPT-balanced; the slow s6_soak battery — 76.01s measured —
       # and the child-twin pp_b3_reclaim battery ride here: 3
       # result lines = 1 parent + 2 counted crash-seam children).
