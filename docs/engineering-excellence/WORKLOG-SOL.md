@@ -1365,3 +1365,73 @@ working on the seat itself, both recorded in the register rows).
 The relay is in SUPPORT MODE from here: the board is clean at `c8fd15c`
 (the post-#138 main run's verdict is the standing watch), the register is
 current, your word governs anything further.
+
+## 2026-12-01/02 (UTC) — the external audit of the overnight chain, the imp1 hardening, and the two audit rulings
+
+**The verification event.** The owner's personal-machine opencode session
+audited the overnight chain (2026-12-02 morning, his-local; the record and
+the rulings live in the campaign logs as
+`OWNER-DIRECTIVE-2026-12-02-audit-rulings.md` and the forwarded audit
+dispatch). Verdict: **TRUTHFUL** — every load-bearing claim of the M3→M4→M5
+chain verified adversarially, including the auditor's own Windows runs of
+the landed tree. ONE MATERIAL DEFECT found, plus minors, plus the m5e
+recommendation held at the owner's door. This is the AUDIT-1..11 /
+rig-session class of independent verification event, recorded here per
+house style.
+
+**The material defect — closed before the owner's walkthrough.** The glTF
+importer's accessor slice-bounds check multiplied `count × element`
+unchecked (`app/gltf.rs` :1822 inside `data_at.checked_add(...)`, and
+:1837/:1841 in the view-pairing comparison and its message): a crafted GLB
+declaring an accessor count near 2^62 over a 12-byte element wraps the
+product to 0 in release builds, passes both bounds checks, and panics the
+release editor at `Vec::with_capacity` (capacity overflow). Debug builds
+panic at the multiply itself — which is why CI's debug legs and the 19
+m5a witnesses never saw it: no test had ever fed counts near the domain.
+With user-chosen file bytes this violated the importer's own never-panic
+contract (the na3 law), which admits no exception.
+
+**The fix (PR #139, 20/20, run 46690447277, main `768a97b`).** Lane imp1,
+fast-dispatched on the owner's word: `span = count.checked_mul(element)`
+→ typed `ImportRefusal::Subset`, computed once and reused at both
+consuming sites and in every message; the offset adds and the view check
+closed with the same checked treatment; bounded-upstream proofs recorded
+for every other magnitude site. RED-first witness (the crafted 2^62
+count-domain GLB, hermetic in-test), the 2^60 boundary neighbor keeping
+the honest runs-past-buffer refusal, seat teeth digit-for-digit at the
+exact panic shape, all gates separate-and-green, the E10 headless gate
+verbatim (headless lib 134 unmoved, parity byte-identical), and the
+seat's own workflow-verbatim measurement: heavy g1 **645/48/59** (was
+644; the heavy sum 1003→1004; ignored, result lines, census, headless
+counts all unmoved). The count-gate selftest caught one seat slip
+pre-commit (the aggregate mirror) — the third recorded instance of the
+designed catch firing on the seat itself. Full record: the imp1 register
+row; lane report `reports/imp1-4323017.md` (campaign logs).
+
+**The two audit rulings (record-only, both OWNER-RATIFIED).**
+1. **The m5e location-binding question:** (a) ship no pre-generated
+   project — in force for the alpha (status quo; FIRST-RUN.txt's
+   import-from-scratch path carries the first run); (b) the first-run
+   bootstrap — ruled a post-alpha product feature, added to the
+   EDITOR-ROADMAP later-work table (queued behind the distribute gate);
+   (c) rebind — REFUSED until project exchange between machines becomes
+   a real product requirement (the write-once binding's trusted-admission
+   guarantees are not traded for alpha convenience; the legitimate copy
+   case stays the backup tool's isolated-provenance join). ALPHA-PORTABLE's
+   shipped-project section now records the ruling where the options stood.
+2. **The journal/ops presentation-gating question:** ruled a post-alpha
+   cleanup lane, queued not dispatched — un-gate `app/journal.rs` and
+   `app/ops.rs` (the `play.rs` always-compiled class), keep
+   inspector/outliner/hub screen-tier gated; the E10 headless gate
+   re-pins from measured actuals at that lane. The considered choice and
+   the audit-named asymmetry (commit-side eviction capped, redo-side
+   combined cap 256) are recorded alongside, unchanged, in
+   DECISION-M4-journal-as-undo.md.
+
+**The board after the landing.** Main `768a97b` (post-#139), every pin
+green: heavy g1 645 / g2 104 / g3 255 (sum 1004 / 69 / 93), census 81,
+shard sum 2033, renderer 398/0/9 both legs. The relay remains in support
+mode — the owner's word governs anything further; his clean-machine
+walkthrough (ALPHA-PORTABLE.md's checklist) proceeds on the FIXED exe.
+Queued behind the distribute gate per the rulings: the first-run
+bootstrap feature and the journal/ops un-gating cleanup lane.
