@@ -89,8 +89,10 @@ Where data lives
 
 - A project is a folder: `store.db` (the versioned database),
   `journal.t1` (the transaction journal), and `assets\` (imported
-  files, named by their content hash). Copy the folder to back it
-  up; the editor works on any copy you open.
+  files, named by their content hash). A project is also bound to
+  its folder's location: a copy of the folder made anywhere else
+  refuses to open, with a typed error naming the mismatch. Moving a
+  project between paths or machines is not supported in this alpha.
 - Editor preferences (the recent-projects list and the default
   projects directory) live in `%LOCALAPPDATA%\PostRust`, separate
   from any project.

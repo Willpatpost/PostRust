@@ -44,6 +44,17 @@ mod journal;
 mod ops;
 #[cfg(feature = "presentation")]
 mod outliner;
+// The M5 sample-project generator (the m5e lane — Route A of the
+// m5d stop-and-record, resolved per the ratified route: in-crate,
+// NO public API change). TEST-TIER ONLY: the alpha's assembly step
+// (ALPHA-PORTABLE.md's recipe step 3), not a product surface — the
+// generator runs through the module's `#[ignore]`d entry test, so
+// nothing here compiles into the release exe. Presentation-gated
+// with the flow it drives (the glTF importer is the flow's
+// admission gate), so the E10 headless composition carries none of
+// it.
+#[cfg(all(test, feature = "presentation"))]
+mod sample;
 #[cfg(feature = "presentation")]
 mod viewport;
 #[cfg(feature = "presentation")]

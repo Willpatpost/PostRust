@@ -73,7 +73,12 @@
 #      alpha's sample content, the M4M5 chain §1e): the NEW
 #      tests/sample_alpha.rs binary joins the g1 --test list
 #      (+4 passed, +1 result line; RED first at 203f1e1) —
-#      637/996/68/93),
+#      637/996/68/93; then the 2026-12-01 m5e lane (the sample-
+#      project generator, Route A of the m5d stop-and-record):
+#      the in-crate test-tier module app/sample.rs (+7 lib
+#      passed, +1 ignored — the #[ignore]d assembly entry; NO
+#      new binary, the census stays 81; RED first at 20b803c) —
+#      644/1003/69/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -484,8 +489,8 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 996 ] && note "the three heavy-group passed pins sum to the current aggregate (996)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 996"
-[ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
+[ "$heavy_sum_p" -eq 1003 ] && note "the three heavy-group passed pins sum to the current aggregate (1003)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1003"
+[ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 
 # The mechanical partition control: the three groups' --test lists
