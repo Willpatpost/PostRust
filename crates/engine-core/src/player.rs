@@ -79,8 +79,13 @@
 //! disabled clamping silently (the player walked out of the world)
 //! and the inverted class double-clamped into a phantom wall. The
 //! R4b semantic minimums
-//! (positive `pitch_limit` — a negative one inverts the pitch clamp
-//! and panics — and positive `height`/`radius` extents) and exact
+//! (positive `pitch_limit` below the vertical
+//! [`PITCH_LIMIT_VERTICAL`] — a negative one inverts the pitch clamp
+//! and panics, and one at or above the vertical lets the clamped
+//! pitch reach where [`look_direction`]'s horizontal factor
+//! collapses and flips, the M3 pitch-limit fix landed before any
+//! inspector exposes player configuration — and positive
+//! `height`/`radius` extents) and exact
 //! u64 tick accounting across the whole tick-rate range: a 2³²-tick
 //! obligation at the 1 GHz bound accounts exactly, and the driver's
 //! total logical advancement is bounded to [`MAX_TOTAL_ADVANCE_NS`]
@@ -144,6 +149,20 @@ use crate::fingerprint::Fingerprinter;
 /// as a perpendicular-axis block and the nonpenetration invariant has a
 /// strict margin to rest on.
 pub const SKIN: f32 = 1e-4;
+
+/// The pitch clamp's upper bound (radians): the VERTICAL, π/2. A
+/// `pitch_limit` at or above it is refused at the config seam —
+/// the clamped pitch would reach exact vertical, where
+/// [`look_direction`]'s horizontal factor `cos(pitch)` collapses
+/// to zero (the yaw axis degenerates: every yaw aims the same
+/// direction) and beyond it flips sign (the view points behind
+/// the head). The nearest-f32 subtlety: `FRAC_PI_2` itself
+/// (1.5707964) sits slightly ABOVE the real vertical, and the
+/// adjacent float below (1.5707963) sits slightly under it, so
+/// the strict `<` comparison admits exactly the floats below the
+/// real vertical — honest near-vertical aiming stays valid. The
+/// demos and [`PlayerConfig::default`] author 1.54 by convention.
+pub const PITCH_LIMIT_VERTICAL: f32 = std::f32::consts::FRAC_PI_2;
 
 /// The tick-rate policy's lower bound (the sim driver's own
 /// `.max(1)` precedent): rates below one tick per second are
@@ -375,7 +394,9 @@ pub struct PlayerConfig {
     /// never draws in (C2-P1; a documented residual: at the floor the
     /// camera may still sit inside geometry wedged against the eye).
     pub tp_min_distance: f32,
-    /// Pitch clamp (radians, symmetric).
+    /// Pitch clamp (radians, symmetric). Must be positive and
+    /// strictly below [`PITCH_LIMIT_VERTICAL`] — the config seam
+    /// refuses anything else before any state mutation.
     pub pitch_limit: f32,
     /// The grounded step-up height (m): obstacles at or below this
     /// height are climbed without jumping (C2-P1). Zero (the default)
@@ -1604,9 +1625,11 @@ fn finite_or_zero(value: f32) -> f32 {
 
 /// The config side of the R4/R4b input-validity contract: every
 /// parameter finite, plus the semantic minimums the kinematic
-/// implementation depends on — a POSITIVE `pitch_limit` (a negative
-/// one inverts the pitch clamp's bounds, which panics; zero locks
-/// pitch and is refused by the same positive-only policy) and
+/// implementation depends on — a POSITIVE `pitch_limit` BELOW the
+/// vertical (a negative one inverts the pitch clamp's bounds, which
+/// panics; zero locks pitch and is refused by the same positive-only
+/// policy; one at or above [`PITCH_LIMIT_VERTICAL`] lets the clamped
+/// pitch reach the vertical, where the camera math degenerates) and
 /// POSITIVE `height`/`radius` extents (nonpositive values invert or
 /// degenerate the player box).
 fn config_is_valid(config: &PlayerConfig) -> bool {
@@ -1622,6 +1645,7 @@ fn config_is_valid(config: &PlayerConfig) -> bool {
         && config.tp_lift.is_finite()
         && config.pitch_limit.is_finite()
         && config.pitch_limit > 0.0
+        && config.pitch_limit < PITCH_LIMIT_VERTICAL
         && config.height > 0.0
         && config.radius > 0.0
         && config.tp_min_distance.is_finite()
@@ -3561,6 +3585,97 @@ mod tests {
         assert!(outcome.refused_invalid_inputs);
         assert_eq!(state.yaw.to_bits(), 0.0f32.to_bits());
         assert_eq!(state.pitch.to_bits(), 0.0f32.to_bits());
+    }
+
+    /// The pitch-limit upper bound (M3, the inspector's config
+    /// soundness fix): a `pitch_limit` AT OR ABOVE the vertical is
+    /// refused at the config seam. The clamp
+    /// (`clamp(-limit, limit)`) would otherwise let the clamped
+    /// pitch reach exact vertical, where `look_direction`'s
+    /// horizontal factor `cos(pitch)` collapses to zero — the yaw
+    /// axis degenerates, every yaw looks the same direction — and
+    /// beyond it flips sign (the view points behind the head). The
+    /// demos author 1.54 < π/2 by convention only; this witness
+    /// pins the seam's refusal so any config a later inspector
+    /// exposes is sound. (RED at the pre-fix tree: positive-only
+    /// validation passed all three configs.)
+    #[test]
+    fn pitch_limit_at_or_above_the_vertical_is_refused() {
+        let world = CollisionWorld::new(0.0);
+        for config in [
+            PlayerConfig {
+                pitch_limit: std::f32::consts::FRAC_PI_2,
+                ..PlayerConfig::default()
+            },
+            PlayerConfig {
+                pitch_limit: 1.6,
+                ..PlayerConfig::default()
+            },
+            PlayerConfig {
+                pitch_limit: f32::MAX,
+                ..PlayerConfig::default()
+            },
+        ] {
+            assert!(
+                !config_is_valid(&config),
+                "config {config:?} must fail validation at the seam"
+            );
+            let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+            let position = bits(state.position);
+            let outcome = step_player(&mut state, &config, &world, &idle(), DT);
+            assert!(
+                outcome.refused_invalid_inputs,
+                "config {config:?} must be refused before any mutation"
+            );
+            assert_eq!(
+                bits(state.position),
+                position,
+                "refusal leaves the state untouched"
+            );
+        }
+    }
+
+    /// The upper bound's other side: the convention limit (1.54, the
+    /// demos' own and the config default) and the last float BELOW
+    /// the vertical stay VALID — the bound refuses the degenerate
+    /// class only, never honest near-vertical aiming.
+    #[test]
+    fn pitch_limit_below_the_vertical_stays_valid() {
+        // The adjacent float below FRAC_PI_2 (the ulp at 1.57 is
+        // exactly f32::EPSILON, so the subtraction lands on it).
+        let last_below = std::f32::consts::FRAC_PI_2 - f32::EPSILON;
+        for limit in [1.54, last_below] {
+            let config = PlayerConfig {
+                pitch_limit: limit,
+                ..PlayerConfig::default()
+            };
+            assert!(
+                config_is_valid(&config),
+                "limit {limit} is below the vertical and must stay valid"
+            );
+        }
+        // The clamp at a valid limit keeps the presented pitch finite
+        // and strictly inside the vertical on both clamped arms.
+        let config = PlayerConfig {
+            pitch_limit: 1.54,
+            ..PlayerConfig::default()
+        };
+        let world = CollisionWorld::new(0.0);
+        for look in [-10.0, 10.0] {
+            let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+            step_player(
+                &mut state,
+                &config,
+                &world,
+                &MoveIntent {
+                    look: (0.0, look),
+                    ..idle()
+                },
+                DT,
+            );
+            assert_eq!(state.pitch, config.pitch_limit * look.signum());
+            assert!(state.pitch.abs() < std::f32::consts::FRAC_PI_2);
+        }
     }
 
     #[test]

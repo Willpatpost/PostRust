@@ -32,7 +32,7 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (916/68/91 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
+#      (928/68/91 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
 #      + na23: g3 +3 +1 + g1 lib +12 + g1 +2, then g1 +3 + g3 +1,
 #      then g3 +2 (the SLICE-05 witnesses), then g1 lib +8 (the na22
 #      slice-batch witnesses), then na23 g1 +4 + g3 +1 (the SHELL-10
@@ -41,8 +41,10 @@
 #      test — the ignored count unchanged; then the 2026-12-01 §2d
 #      res lane: g1 lib +1 (the build_anchor identity-bound
 #      witness, na1's recorded residual) + g3 +1 (the --app
-#      flag-shaped-root corpus witness, na4's recorded residual) —
-#      916/68/91), and the three
+#      flag-shaped-root corpus witness, na4's recorded residual);
+#      then the 2026-12-01 m3e lane (the M3 editor core): g1 lib
+#      +12 (the op-stack/outliner/inspector/edit/hub witnesses) —
+#      928/68/91), and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
@@ -214,7 +216,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=2019
+aggregate_passed=2021
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -283,10 +285,10 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=645' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=647' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 645/1/18 present (the measured core+animation battery, na19 +3)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 647/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
@@ -452,7 +454,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 916 ] && note "the three heavy-group passed pins sum to the current aggregate (916)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 916"
+[ "$heavy_sum_p" -eq 928 ] && note "the three heavy-group passed pins sum to the current aggregate (928)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 928"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
@@ -502,8 +504,8 @@ for g in g1 g2 g3; do
   dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   dsum=$((dsum + dp))
 done
-if [ "$dsum" -eq 916 ]; then
-  failed "a moved group pin still summed to 916 (the sum control cannot bite)"
+if [ "$dsum" -eq 928 ]; then
+  failed "a moved group pin still summed to 928 (the sum control cannot bite)"
 else
   note "a moved group pin breaks the sum control (doctored sum $dsum)"
 fi
