@@ -557,3 +557,51 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   through it survives asset import unchanged). The m2c/s31 landing
   records + IDEA-BOARD §3.1's lit-material sentence carry the decided
   notes (the docs records commit).
+
+- **00:52Z** — **na25 LANDED (PR #121, 20/20, main `0bb0780`) — DOCS-09 + the
+  DOCS-16 remainder closed: P3 COMPLETE 33/33**: owner-approved by the evening
+  directive §2/§3 (for DOCS-09 the directive IS the "owner confirm first" the
+  finding required). Lane `ee/na25-docs09-concurrency` from `3509d95`:
+  `f7a3188` (top-level concurrency — group `workflow-ref-event_name`,
+  cancel-in-progress `event_name != workflow_dispatch`; the non-negotiable
+  carve-out holds by construction on both clauses: a dispatch run's group is
+  event-distinct from any push/PR run's, and cancel evaluates FALSE for
+  dispatch so manual runs queue rather than cancel each other; the
+  macos-arm64 `Format check` step dropped — step-surface only, job/check
+  count unchanged at 20; selftest censuses + 3 embedded negative-control
+  teeth, 84 → 89 ok) + the seat's records fold `d47f7f7` (WORKLOG-SOL +
+  IDEA-BOARD deltas, byte-identical checkout from `cd7f05c` — the PR #120
+  docs-only-block workaround; #120 closed with a pointer). Seat verification:
+  gates selftest/docs-gate/fmt/YAML all 0; teeth x2 in-place (cancel made
+  unconditional → the DOCS-09 census RED; an fmt step re-added to
+  macos-arm64 → the fmt census RED; restored byte-identical, final selftest
+  green); NO pin movement (no Rust changes, every pin census green before
+  and after). DOCS-09 run-log evidence: the dispatch-carve-out clause
+  collected live at the closure dispatch (run `46553139772`, workflow_dispatch,
+  ran alongside the push run `46553074776` without cancellation); the
+  superseded-push-cancels half had no natural window in the closing sequence
+  (the #122 staleness block cost the overlap) — mechanism proven by
+  construction + census teeth; the forced-pair collection plan stays on the
+  owner's morning list. Report reports/na25-f7a3188.md.
+
+- **01:24Z** — **na26 LANDED (PR #122, 20/20 on the freshness head, main
+  `ae6c6bf`) — the owner-approved clippy baseline (evening directive §4)**:
+  `[workspace.lints.clippy] undocumented_unsafe_blocks = "warn"` — a
+  warn-level lint still fatal under the standing `-D warnings` gates; the
+  five lints-inheriting crates under it; engine-renderer keeps its
+  pre-existing crate-root regime (the Stage-2 containment, disclosed in the
+  manifest note); the last ripple site engine-slice tests/common/mod.rs (12
+  comment lines, zero behavior, the landed sibling shapes); the Cargo.toml
+  deferred-baseline note truthed-up (the further-lints clause verbatim).
+  Witness: workspace clippy RED at exit 101 naming exactly the 5 predicted
+  sites (`mod.rs:72/79/83/100/109`) before the comments. Count-neutral
+  MEASURED: the heavy g1 group, workflow-verbatim command + awk, 556/47/57
+  EXACT — no pin companion. History: returned `0ed1af4`; the first merge
+  attempt hit the staleness block after #121 landed → freshness `f79a0b5`
+  (merge of `0bb0780` clean, zero Rust-file overlap, gates re-verified 0 at
+  the merged tip) → 20/20 → merged. Seat verification: gates
+  fmt/clippy-workspace/clippy-headless/check/selftest/docs-gate all 0 at
+  both trees; teeth: the impl-header SAFETY comment removed in place →
+  clippy RED 101 (`unsafe impl missing a safety comment`) → restored GREEN,
+  tree byte-identical; g1 re-measured by the seat 556/47/57 EXACT. Report
+  reports/na26-0ed1af4.md; raw logs logs/na26-*.log.
