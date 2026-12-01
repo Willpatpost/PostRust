@@ -4377,7 +4377,23 @@ jobs:
           # survival witness RED at the base defect's exact numbers);
           # the heavy sum control moves 951 -> 958 in step (the
           # result-line sum stays 92: no new binary).
-          expected=599
+          # (2026-12-01, the m5b lane — assets-as-files, the M4M5
+          # chain §1d OWNER-RATIFIED) +9 platform-uniform passed:
+          # the engine-slice lib 265 -> 274 (the 9-witness asset
+          # battery — the assetless byte-identity pin, old-form
+          # decode/reopen, the versioned fail-closed asset section,
+          # dedup + double-run identity, reimport detection, the
+          # failed-reimport preservation, missing/corrupt + heal,
+          # the journal-flatness twin K-slope), no new binaries,
+          # RED first at 421d99e — MEASURED 608/47/58 at the lane
+          # tip c9fee7f (this step's awk incl. the --doc leg, exit
+          # 0, zero failures, seat-verified w/ teeth x2 — the
+          # empty-section encoding -> the born-bytes pin RED; the
+          # too-broad rollback -> the preservation witness RED at
+          # Missing {6862e19c}); the heavy sum control moves
+          # 958 -> 967 in step (ignored 47, result lines 58, the
+          # census 80: all unmoved).
+          expected=608
           expected_ignored=47
           expected_results=58
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
