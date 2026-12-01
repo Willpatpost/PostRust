@@ -23,6 +23,17 @@ mod scene;
 pub use scene::SceneObject;
 #[cfg(feature = "presentation")]
 mod edit;
+// The M5 glTF subset importer (the M4M5 chain §1c): pure CPU over
+// the input bytes, but its OUTPUT is the renderer's authoring shape
+// (SceneProgram — the R4 tier with R11's indexed extension), and
+// engine-renderer resolves only through `presentation` — so the
+// module rides the same gate as the viewport (the E10 headless
+// composition compiles without it). PUBLIC like `play`: the seam is
+// the m5c contract (a pure, headless-callable public function), and
+// the import flow is the module's consumer — the hub wiring lands
+// with m5c, so the surface publishes here.
+#[cfg(feature = "presentation")]
+pub mod gltf;
 #[cfg(feature = "presentation")]
 mod hub;
 #[cfg(feature = "presentation")]
