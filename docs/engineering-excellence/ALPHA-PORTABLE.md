@@ -1,7 +1,10 @@
 # ALPHA-PORTABLE — the self-contained portable directory (M4M5 §1e, LAW)
 
 **Status:** the M5 chain's packaging record (lane m5d, base `a027061`,
-2026-12-01). §1e is LAW (the repo-root AGENTS.md priority 10): the
+2026-12-01; the sample-project generator and the recipe's step 3
+completed by lane m5e at `77a2761` — see "The sample-project
+generator" below, including the measured location binding). §1e is
+LAW (the repo-root AGENTS.md priority 10): the
 alpha is a SELF-CONTAINED PORTABLE DIRECTORY — the exe, its runtime
 pieces, and the sample project as the first-run guide. No installer
 tooling, no packaging dependencies, no CI packaging surface; the
@@ -21,7 +24,10 @@ PostRustAlpha/
   engine-slice.exe        the release editor (Linux: `engine-slice`)
   README.txt              the first-run guide (copied from sample/FIRST-RUN.txt)
   crate-mesh.glb          the walkthrough's import mesh (copied from sample/)
-  sample-project/         the sample project: store.db, journal.t1, assets/<hash>
+  sample-project/         the sample project — GENERATED IN PLACE at this
+                          path by the recipe's step 3 (store.db, journal.t1,
+                          journal.t1.lock, assets/<hash>); location-bound,
+                          see the generator section below
 ```
 
 The copy list is EXACTLY those four entries — see "The verified
@@ -114,15 +120,30 @@ flag, no workspace-wide build needed. The exe lands at
    `target/release/engine-slice.exe` into the alpha directory.
 2. Copy `sample/crate-mesh.glb` and `sample/FIRST-RUN.txt` (as
    `README.txt`) from the repo.
-3. **Generate `sample-project/`** — the hermetic, deterministic
-   generator running the public product flow (`Project::create` →
-   the hub's import form over `crate-mesh.glb` → place → save), two
-   runs byte-compared on the save family. **PENDING the stop-and-record
-   below** — the generator is the one assembly step this lane could
-   not land; until it lands, the alpha is assembled without
-   `sample-project/` and the first-run guide's "Open the sample
-   project" step starts at "Choose New" instead (the guide's import
-   section already walks that path).
+3. **Generate `sample-project/` IN PLACE at the alpha directory's
+   own path** (the project is location-bound — see the generator
+   section below; the command refuses a target inside the repo
+   checkout by construction):
+
+   ```text
+   POSTRUST_SAMPLE_PROJECT=<the alpha directory>/sample-project \
+     cargo test --release -p engine-slice --lib -- \
+     --ignored --nocapture generate_the_sample_project
+   ```
+
+   The generator (landed, in-crate — see the section below) drives
+   the product flow itself and is its own witness: the scene must
+   record exactly the pinned admitted-mesh identity `0f1fdfa6…`,
+   and the directory must be the exact generated shape. The
+   reproducibility bar is the battery's two-run byte-identity
+   witness (the m5b bar composed through the sample: the scene
+   revision's content + identity + tick and the asset file are
+   byte-identical across runs; the whole-file store bytes carry
+   per-instance snapshot order — the m2c finding — and the
+   journal's bound header carries the location-derived root ID, so
+   only the honest surfaces are compared). Re-assembly: remove the
+   old `sample-project/` first (`Project::create` refuses an
+   existing directory — the fail-closed re-assembly discipline).
 
 No script is required or provided: the recipe is a documented copy
 list (the §1e default; a tiny assembly script would be packaging
@@ -147,9 +168,13 @@ tooling — the owner's line, not a lane's convenience).
   the current format and costs nothing extra (assembly already
   requires cargo for the release build). Byte-reproducibility is
   witnessed at both levels: the battery pins the mesh's file hash
-  and its admitted-mesh identity now; the generator's own two-run
-  comparison (the m5b byte-identity bar composed through the sample)
-  lands with the generator.
+  and its admitted-mesh identity; the generator's own two-run
+  comparison (the m5b byte-identity bar composed through the
+  sample — the scene revision's content + identity + tick and the
+  asset file) landed with it, and its scene-content identity is a
+  frozen pin. The m5e measurement adds the binding consequence:
+  a generated project is LOCATION-BOUND (see the generator
+  section) — generate it in place, never elsewhere-then-copy.
 - **The mesh is a dimension-honest crate**: the 1×1×1 box at the
   reference room's crate local bounds, so the placed mesh occupies
   exactly the volume the built-in crate box rendered — the pick
@@ -172,11 +197,22 @@ passes and the owner rules.**
 2. **First run**: run `engine-slice.exe`. The hub opens (this also
    proves the CRT/loader baseline above — a missing component fails
    here, visibly).
-3. **The sample legs** (the first-run guide's walkthrough, in order):
-   open `sample-project`; select and move the crate (drag + numeric);
-   Save; Play / Pause / Step one tick / Stop (the authored room
-   returns); Save, Quit, reopen (identity + transform); Ctrl+Z after
-   the reopen (the undo history survived the restart).
+3. **The sample legs** (the first-run guide's walkthrough, in
+    order): open `sample-project`; select and move the crate (drag +
+    numeric); Save; Play / Pause / Step one tick / Stop (the
+    authored room returns); Save, Quit, reopen (identity +
+    transform); Ctrl+Z after the reopen (the undo history survived
+    the restart). **The location-binding caveat (the m5e measured
+    finding — see the generator section):** this step requires the
+    alpha directory to sit at the SAME absolute path the sample
+    project was generated at; an alpha relocated after assembly
+    refuses here with the typed `journal-root/location-mismatch`.
+    If the walkthrough machine's path differs, either regenerate
+    in place (needs cargo — not the clean machine) or start at
+    step 4 (the import leg creates its own project on the machine
+    — the exit demonstration's own legs, unaffected); the shipped-
+    project question is the owner's flag recorded in the generator
+    section.
 4. **The import leg**: New project → Import (`I`) → `crate-mesh.glb`
    → placed; move, save, reopen.
 5. **The refusal legs**: delete `sample-project\assets\<hash>` →
@@ -185,9 +221,11 @@ passes and the owner rules.**
    import → the typed refusal, the form stays live, the working
    asset untouched.
 6. **Headless deterministic checks green** (the relay's standing
-   gates on the tree the alpha was built from): the replay fixture
-   and the sample-alpha battery —
-   `cargo test -p engine-slice --test replay_fixture --test sample_alpha`.
+   gates on the tree the alpha was built from): the replay fixture,
+   the sample-alpha battery, and the generator's own battery —
+   `cargo test -p engine-slice --test replay_fixture --test
+   sample_alpha` and `cargo test -p engine-slice --lib
+   app::sample`.
 7. **The semaphore-replacement validation, BOTH branches — owner rig
    (GPU work is the owner's per the standing rule; the pod has no
    Vulkan loader)**: the frame-slot recovery's two replacement arms —
@@ -205,49 +243,87 @@ passes and the owner rules.**
    owner-gated. Everything above PREPARES it; nothing in this repo
    or its CI distributes anything.
 
-## The pending generator (the m5d stop-and-record)
+## The sample-project generator (landed — the m5d stop-and-record resolved)
 
-The sample PROJECT directory could not be authored by this lane, and
-the cause is a visibility boundary, not a missing feature: the
-import/place flow landed (m5c, green, battery-witnessed), but its
-seams are crate-internal —
+The m5d lane could not author the sample project because the
+import/place flow's seams are crate-internal
+(`register_asset`/`attach_asset`/`asset_references`/`read_asset`
+are `pub(in crate::app)`; the hub's import-form state machine,
+envelope mint, and composition are private to `app/hub.rs`). The
+m5e lane took **Route A** (ratified in its brief): the generator as
+a TEST-TIER module inside the crate —
+`crates/engine-slice/src/app/sample.rs` behind one
+`#[cfg(all(test, feature = "presentation"))] mod sample;`
+declaration in `app.rs` — adding NO public API (Route B,
+publishing the seam, stays the owner's call, never taken; the m5a
+`pub mod gltf` declaration precedent). The owner invokes it as an
+`#[ignore]`d test reading `POSTRUST_SAMPLE_PROJECT` (the lavapipe
+invocation precedent — the recipe's step 3 above); nothing beyond
+cargo, and nothing compiles into the release exe.
 
-- `Project::register_asset` / `attach_asset` / `asset_references` /
-  `read_asset` are `pub(in crate::app)`
-  (`crates/engine-slice/src/app/scene/assets.rs` — m5b's recorded
-  choice, made so m5c's hub reached the store "without app.rs
-  gaining a second writer");
-- the hub's import-form state machine (`Hub`, `Action::Import` →
-  `ConfirmImport`), the envelope mint (`admitted_mesh_envelope`), and
-  the composition (`composed_scene`) are private to
-  `app/hub.rs` (m5c's file).
+The generator drives the hub's own DURABLE decision sequence
+through the identical landed functions, never a hand-assembled
+store: read the file (typed), `gltf::import` FIRST (fail-early —
+the store never receives bytes whose source cannot parse), the
+admitted-mesh envelope (re-derived through the public `Encoder`
+per its documented wire form — the identity pin makes any drift
+loud), `register_asset`, `attach_asset`, the Save gesture at the
+born translation, and the graceful close. The screen-tier
+decisions around them (the never-fight gates, the form routing,
+the composition's staleness and production) write no durable bytes
+and are the m5c battery's own witnesses. Two assembly-only gates
+ride beside the flow, both fail-closed: the IDENTITY gate (the
+mesh must be the committed sample, so the scene records exactly
+`0f1fdfa6…`) and the repo-target guard (never a target inside the
+checkout — the mesh is COMMITTED, the project is GENERATED AT
+ASSEMBLY). Its battery (in the engine-slice lib, gated with the
+importer) witnesses the two-run byte-identity, the reopen
+round-trip, the missing-asset refusal through the generated
+project, and the location binding below.
 
-A NEW `tests/` binary — the only test surface this lane owns —
-compiles outside the crate and cannot reach any of them, so a
-hermetic generator driving "Project::create → the hub's import form
-→ place → save" needs a declaration in files this brief fences
-read-only. Two completion routes, both small, both the seat's
-single-writer hands (the m5a `pub mod gltf` declaration precedent):
+### The location binding (measured — the shipped-project question, an owner decision)
 
-- **Route A (in-crate, no public API change — recommended):** the
-  generator as a test module inside the crate. Either a new
-  `app/sample.rs` behind one `mod sample;` declaration in `app.rs`
-  (~4 authored lines of declaration + the module's own doc-gated
-  `#[cfg(test)]` generator, driving the same `Hub` decisions the m5c
-  battery drives and writing the project into `sample/`), or the
-  same test appended to `app/hub.rs`'s existing battery. Adds no
-  public API; the m5b/m5c batteries already drive these seams
-  in-crate.
-- **Route B (publish the seam):** widen the four store methods to
-  `pub` and re-export `AssetRef`/`AssetKind` from `app.rs` (~6
-  one-word edits), making the generator a `tests/` binary. This
-  creates new public crate API — §4 fences "public API commitments
-  beyond the versioned subset-scoped ratified shapes", so it is the
-  owner's call, not a lane's.
+A project directory is BOUND to the absolute path it was created
+at: `Project::create` publishes the campaign's write-once
+journal-root binding naming the journal's location, and the
+ordinary recovery refuses a foreign or relocated root (the typed
+`journal-root/location-mismatch`). Measured through the landed CLI
+(`--app new` → `cp -r` → `--app open` at the copy: refused) and
+witnessed in the battery over the generated project. Consequences:
 
-Either route completes the recipe's step 3, and with it the
-battery's pending project-level legs (the headless open/replay over
-the sample, the missing-asset refusal through the store). The
-landed legs (the mesh's import contract, the identity pin, the
-failed-reimport refusals) are green now in
-`crates/engine-slice/tests/sample_alpha.rs`.
+- **The generated project opens ONLY at the path it was generated
+  at** — hence the recipe's "generate IN PLACE at the alpha
+  directory's own path". An alpha assembled in place (the alpha
+  directory at its final resting path, generation run inside it)
+  works as designed.
+- **A pre-generated project shipped inside a MOVED directory does
+  NOT open** — a portable alpha unzipped at a different path than
+  the assembly machine's refuses at the sample-project step. The
+  M5 exit demonstration itself is unaffected (its legs create a
+  project on the clean machine); the exposure is the first-run
+  guide's "open the sample project" step. THE OWNER'S DECISION
+  (this lane flags, never decides): (a) ship no pre-generated
+  project and let the guide's import-from-scratch path (which
+  FIRST-RUN.txt already documents) carry the first run; (b) a
+  first-run bootstrap in the hub (the editor authors the sample
+  project at the installed path on first run — a product feature);
+  (c) a relocation/rebind feature (a change to the write-once
+  binding contract — PERSIST territory). Until ruled, an alpha
+  that will be moved should assemble WITHOUT `sample-project/`
+  (the m5d interim: the guide's import section walks the
+  from-scratch path).
+- `sample/FIRST-RUN.txt`'s "Copy the folder to back it up; the
+  editor works on any copy you open" is FALSE at the ordinary open
+  for bound campaigns (measured; every campaign created through
+  the product flow is bound). The file is m5d's committed content
+  and this lane's fence — flagged for the seat/owner, never edited
+  here. Backup copies verify through the pp_b1 backup tool's
+  isolated-provenance join, which recovers and never rebinds.
+
+The in-tree boundary the m5d stop-and-record named remains as
+recorded: a NEW `tests/` binary still cannot reach the
+`pub(in crate::app)` seam, so the project-level legs landed in the
+in-crate module's battery
+(`cargo test -p engine-slice --lib app::sample`), not in
+`tests/sample_alpha.rs` — which keeps the mesh-side legs and
+points here.

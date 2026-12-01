@@ -37,20 +37,28 @@
 //!   [`ImportRefusal::Container`] messages are pinned here over the
 //!   sample's own bytes (the magic-flipped and truncated forms).
 //!
-//! PENDING (the m5d stop-and-record, filed for the seat/owner): the
-//! project-level legs — the sample PROJECT directory (born through
-//! `Project::create`, the mesh placed through the hub's import
-//! form, saved) and with it the headless open/replay/missing-asset
-//! legs — cannot be authored from this side of the crate boundary:
-//! the import/place flow's store seam
-//! (`Project::register_asset`/`attach_asset`) is
-//! `pub(in crate::app)` and the hub's import-form state machine is
-//! private, so a hermetic generator needs a declaration in a
-//! single-writer file the m5d brief fences read-only. The recipe
-//! and the exact asks live in
-//! `docs/engineering-excellence/ALPHA-PORTABLE.md`. No `Project` is
-//! opened by this battery, so the close-before-cleanup discipline
-//! has no surface here yet.
+//! The project-level legs LANDED in-crate (the m5e lane, Route A
+//! of the m5d stop-and-record, ratified): the sample-project
+//! generator and its battery live in
+//! [`engine_slice::app::sample`](../src/app/sample.rs) — a
+//! test-tier module behind one `app.rs` declaration — because the
+//! authoring seam (`Project::register_asset`/`attach_asset`) is
+//! `pub(in crate::app)` and Route A keeps it exactly that way (no
+//! public API change; Route B stays the owner's call). The
+//! generator drives the hub's own durable decision sequence (the
+//! import-first order, the envelope, register, attach, the save
+//! gesture, the close) and writes the project to a target path;
+//! its battery — in the engine-slice lib, presentation-gated with
+//! the importer — witnesses the two-run byte-identity over the
+//! honest save surfaces, the reopen round-trip, the missing-asset
+//! refusal through the generated project, and the location
+//! binding; the exact assembly command and the constraints live in
+//! `docs/engineering-excellence/ALPHA-PORTABLE.md`'s assembly
+//! recipe. This battery keeps the mesh-side legs (the import
+//! contract, the double-run identity, the headless-clean identity
+//! pins, the failed-reimport refusals); no `Project` is opened
+//! here, so the close-before-cleanup discipline has no surface in
+//! this binary.
 
 use std::fs;
 use std::path::PathBuf;

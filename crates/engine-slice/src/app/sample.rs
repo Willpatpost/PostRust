@@ -112,6 +112,17 @@ const MAX_MESH_BYTES: u64 = 64 * 1024 * 1024;
 /// detection). A pin move here is a migration, never silent.
 const PINNED_IDENTITY: &str = "0f1fdfa6a73cd7cc073b8c9acc9b4e343a39166cb5e7155a684faba6bd5d8051";
 
+/// The generated project's authored-scene CONTENT identity — the
+/// hash of [`expected_scene_content`] (the born object plus the
+/// asset-reference section carrying the pinned identity), MEASURED
+/// from a live generation (the m5b pin-from-actuals discipline).
+/// This is the sample project's frozen scene form: the two-run
+/// identity's deterministic surface, pinned so any change to the
+/// scene wire form — or to what the generator authors — moves it
+/// loudly. A pin move here is a migration, never silent.
+const PINNED_SCENE_CONTENT: &str =
+    "0d37828e1d838fdc0497823ecb13bc4129ddf2e51a38b20a97c28a5ed617ff3c";
+
 /// The sample crate mesh's committed location (compile-time
 /// absolute — the m5d battery's own `CARGO_MANIFEST_DIR` pattern;
 /// assembly runs from the repo, so the committed file is the
@@ -149,6 +160,81 @@ fn admitted_mesh_source(envelope: &[u8]) -> Vec<u8> {
         .finish()
         .expect("the registered envelope has no trailing bytes");
     source
+}
+
+/// The never-committed law's mechanical half: refuse a target inside
+/// this checkout. The sample project is a DERIVED form generated at
+/// assembly into the alpha directory; a copy inside the repo would
+/// freeze the m5b scene format at commit time (the m5d recorded
+/// choice). Best-effort for the owning tree: the compile-time
+/// manifest path names this checkout, and a parent that does not
+/// exist (or cannot be canonicalized) is `Project::create`'s own
+/// typed refusal, not this guard's.
+fn refuse_repo_target(target: &Path) -> Result<(), String> {
+    let absolute = std::path::absolute(target).map_err(|error| error.to_string())?;
+    if let Some(parent) = absolute.parent()
+        && let Ok(parent) = parent.canonicalize()
+        && let Ok(checkout) = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        && parent.starts_with(&checkout)
+    {
+        return Err(format!(
+            "the sample project is generated at assembly into the alpha directory, never \
+             committed into the repo (a committed copy would freeze the scene format) — {} \
+             is inside the checkout {}",
+            absolute.display(),
+            checkout.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Authors the alpha's sample project at `target` from `mesh` and
+/// returns the asset reference its scene records. THE PRODUCT FLOW
+/// IS THE AUTHORING (never a hand-assembled store): the hub's own
+/// durable decision sequence from `confirm_import`, through the
+/// identical landed functions — read (typed), `gltf::import` FIRST
+/// (fail-early: the store never receives bytes whose source cannot
+/// parse), the envelope, `register_asset`, `attach_asset` — then the
+/// Save gesture at the born translation (the hub's `move_object`
+/// path; the pipeline's own no-op rule — nothing is dirty at the
+/// born pose) and the graceful close. Two assembly-only gates ride
+/// beside the flow: the IDENTITY gate (the mesh must be the
+/// committed sample, so the scene records exactly the pinned
+/// identity) and the repo-target guard above. The target directory
+/// must not exist (`Project::create` refuses it — the re-assembly
+/// discipline is to remove the old `sample-project/` first).
+fn generate_sample_project(target: &Path, mesh: &Path) -> Result<AssetRef, String> {
+    refuse_repo_target(target)?;
+    let source =
+        fs::read(mesh).map_err(|error| format!("read the mesh {}: {error}", mesh.display()))?;
+    gltf::import(&source).map_err(|refusal| format!("Import the mesh. {refusal}"))?;
+    let envelope = admitted_mesh_envelope(&source);
+    let identity = hash_object(&envelope);
+    if identity.hex() != PINNED_IDENTITY {
+        return Err(format!(
+            "the mesh {} is not the pinned sample crate mesh: its admitted-mesh identity is \
+             {} but the sample project must record {} — the committed bytes diverged \
+             (regenerate with sample/generate_crate_mesh.py) or the pin moved without a \
+             migration",
+            mesh.display(),
+            identity.hex(),
+            PINNED_IDENTITY
+        ));
+    }
+    let mut project = Project::create(target)?;
+    let reference = project
+        .register_asset(AssetKind::StaticMesh, envelope)
+        .map_err(|error| format!("Register the mesh. {error}"))?;
+    project
+        .attach_asset(reference)
+        .map_err(|error| format!("Attach the mesh reference. {error}"))?;
+    let (id, translation) = {
+        let object = project.object();
+        (object.id, object.translation)
+    };
+    project.move_object(id, translation)?;
+    project.close()?;
+    Ok(reference)
 }
 
 /// The assembly entry point (ALPHA-PORTABLE.md's recipe step 3) —
@@ -468,6 +554,11 @@ fn the_generated_project_is_deterministic_the_two_run_identity() {
         hash_one.hex(),
         hash_object(&expected_scene_content()).hex(),
         "the store's content ref is the hash of the expected form"
+    );
+    assert_eq!(
+        hash_one.hex(),
+        PINNED_SCENE_CONTENT,
+        "the generated scene's content identity is the frozen pin"
     );
     assert_eq!(tick_one, tick_two, "the revision tick is stable");
     fs::remove_dir_all(root).unwrap();
