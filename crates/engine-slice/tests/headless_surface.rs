@@ -9,7 +9,10 @@
 //!   persistence self-tests" — and every presentation mode refuses
 //!   with the SAME typed feature message (nonzero exit, the mode and
 //!   the missing feature named, never an SDL/Vulkan environment
-//!   error).
+//!   error). The 2026-12-02 front-door ruling adds its headless
+//!   half here: a NO-MODE launch refuses the same way (the project
+//!   hub is a presentation surface) instead of silently falling
+//!   back to the stdin prompt.
 //! * The DEFAULT build (presentation ON): the interactive modes keep
 //!   their E11 option contracts byte-identically (the malformed-FPS
 //!   refusal fires from the parser, not a feature gate), and the
@@ -184,6 +187,42 @@ fn headless_build_refuses_every_presentation_mode_with_the_feature_message() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("unrecognized argument --rendr"), "{stderr}");
+}
+
+/// The 2026-12-02 front-door ruling's headless half: zero arguments
+/// selects the project hub — a presentation surface — so the
+/// headless build refuses typed (the E10 discipline), NEVER
+/// silently falling back to the stdin prompt the historical default
+/// was. The refusal names the feature, the modes that remain, and
+/// --stdin (the prompt is pure CPU and stays headless-reachable
+/// through the explicit flag).
+#[cfg(not(feature = "presentation"))]
+#[test]
+fn headless_zero_arguments_refuse_typed_pointing_at_the_headless_modes() {
+    let output = run_binary(&[]);
+    assert!(
+        !output.status.success(),
+        "the headless build must refuse a no-mode launch nonzero (stdout: {})",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("no mode selected: the project hub requires the `presentation` feature"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("simulation, persistence, replay, and selftest modes remain available"),
+        "the refusal must name the headless modes:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("--stdin opens the interactive workbench prompt"),
+        "the refusal must point at the prompt's explicit flag:\n{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !stdout.contains("workbench prompt"),
+        "the refused launch must not open the prompt:\n{stdout}"
+    );
 }
 
 // ------------------------------------------------------------------

@@ -23,7 +23,10 @@
 //!   same class's `--app` twin (na4's recorded residual, closed by
 //!   the 2026-12-01 §2d dispatch) took the project root the same
 //!   way: `--app new --no-overlay` created a project literally
-//!   named `--no-overlay`.
+//!   named `--no-overlay`. The 2026-12-02 front-door ruling adds
+//!   its own RED witnesses (the owner's walkthrough finding #1):
+//!   `--stdin` opens the workbench prompt behind its explicit flag,
+//!   and the help text states the no-mode → project-hub contract.
 //! * COMPATIBILITY (green before AND after): the valid historical
 //!   invocations CI pins — the selftest outputs, the `--sim` digest
 //!   report, the presence scenarios, help precedence, the
@@ -378,6 +381,71 @@ fn demo_persist_prints_the_resolved_present_word_for_an_explicit_fifo() {
         "the coerced variant's Debug word must not stand in for the choice:\n{stdout}"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+// ------------------------------------------------------------------
+// The 2026-12-02 front-door ruling (the owner's walkthrough finding
+// #1, OWNER-RATIFIED): zero arguments opens the project hub; the
+// workbench stdin prompt moves behind its explicit --stdin flag; a
+// headless build refuses a no-mode launch typed. These witnesses pin
+// the NEW contract from measured actuals — a deliberate,
+// owner-authorized CLI contract change, never a silent repin (the
+// historical no-args → prompt contract is gone; main.rs's own
+// parse-level witnesses pin the hub selection and the headless
+// refusal's exact message).
+// ------------------------------------------------------------------
+
+#[test]
+fn stdin_flag_opens_the_workbench_prompt_and_exits_cleanly_on_eof() {
+    // The prompt is reachable ONLY through the explicit flag now.
+    // Spawned with closed stdin (Command::output), the prompt prints
+    // the banner and shuts down cleanly on EOF — the same
+    // window-free shape the historical no-args launch had, behind
+    // the flag. The banner is a user-facing product surface: it
+    // names the product (PostRust), never the workbench identity
+    // (Sektor7) the walkthrough found stale.
+    let output = run_binary(&["--stdin"]);
+    assert!(
+        output.status.success(),
+        "--stdin must exit cleanly on EOF:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("PostRust — interactive workbench prompt"),
+        "the banner must name the product and the surface:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("clean shutdown"),
+        "EOF must remain the clean shutdown:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("Sektor7"),
+        "the user-facing banner carries no workbench identity:\n{stdout}"
+    );
+}
+
+#[test]
+fn help_states_the_no_mode_front_door_contract() {
+    // The help text is the other user-facing product surface: the
+    // usage block and the closing line must state the NEW contract
+    // (no mode → the project hub; --stdin → the prompt), and the
+    // pre-front-door closing line must be gone.
+    let output = run_binary(&["--help"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("--stdin"),
+        "the prompt's explicit flag must be listed:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("no mode: the project hub"),
+        "the usage line must state the front door:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("Run without a mode for the interactive stdin prompt"),
+        "the pre-front-door closing line is gone:\n{stdout}"
+    );
 }
 
 // ------------------------------------------------------------------

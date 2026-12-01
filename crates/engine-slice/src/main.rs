@@ -2203,6 +2203,54 @@ mod tests {
         );
     }
 
+    /// The owner's 2026-12-02 walkthrough ruling (finding #1): ZERO
+    /// ARGUMENTS OPENS THE HUB — the no-mode default becomes the
+    /// editor product's project hub; the workbench stdin prompt is
+    /// reachable only through its explicit --stdin flag (the witness
+    /// below). Positional junk falls through to the same destination
+    /// (the considered minimal change — the flag-shaped refusal
+    /// ahead of it is unchanged, an ignored junk token stays
+    /// ignored).
+    #[test]
+    #[cfg(all(feature = "sqlite", feature = "presentation"))]
+    fn zero_arguments_open_the_project_hub() {
+        assert!(matches!(parse(&[]), Ok(Command::AppHub)));
+        assert!(matches!(parse(&["extra"]), Ok(Command::AppHub)));
+    }
+
+    /// --stdin carries the interactive workbench prompt the no-mode
+    /// default used to be (the same ruling): an option-less mode, so
+    /// a typo'd option is refused loudly — never a silent ignore
+    /// (the selftest precedent).
+    #[test]
+    fn stdin_flag_selects_the_interactive_workbench_prompt() {
+        assert!(matches!(parse(&["--stdin"]), Ok(Command::Stdin)));
+        let refusal = refusal(&["--stdin", "--bogus"]);
+        assert!(
+            refusal.contains("unrecognized option --bogus for --stdin"),
+            "{refusal}"
+        );
+    }
+
+    /// The headless composition's front door (the same ruling): zero
+    /// arguments refuses TYPED — the E10 presentation_refusal
+    /// discipline, never a silent fall-back to the prompt — naming
+    /// the build, the modes that REMAIN available, and --stdin (the
+    /// prompt is pure CPU and stays headless-reachable). The exact
+    /// message is pinned: the refusal is a product surface.
+    #[test]
+    #[cfg(not(feature = "presentation"))]
+    fn headless_zero_arguments_refuse_typed_naming_the_headless_modes() {
+        assert_eq!(
+            refusal(&[]),
+            "no mode selected: the project hub requires the `presentation` \
+             feature (this engine-slice build is headless: simulation, \
+             persistence, replay, and selftest modes remain available, and \
+             --stdin opens the interactive workbench prompt; rebuild with \
+             the presentation feature for the project hub)"
+        );
+    }
+
     #[test]
     fn ambiguous_mode_selection_is_refused() {
         // The cascade silently resolved these by precedence order
