@@ -46,10 +46,10 @@ recursive audits.
   `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
   actuals at each integration — the literals live in `engine-ci.yml` and are the
-  verifiable truth at each tree):** at the 2026-12-01 cfr landing (the
-  cascade_for retirement, §2e — row 5's device proof) the
+  verifiable truth at each tree):** at the 2026-12-01 r2s landing (the pooled
+  per-level mip copies + the sRGB post generation, the §2a riding list) the
   tests-shard legs are core 713 / persist 922
-  / renderer 393 (sum **2028** passed / 2 ignored / 48 result lines; the core
+  / renderer 398 (sum **2033** passed / 2 ignored / 48 result lines; the core
   leg's Darwin variant 647/1/18 — engine-shell is excluded on Darwin, the
   engine-core witnesses are platform-uniform; persist's case statement
   922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
@@ -57,8 +57,9 @@ recursive audits.
   crash-test-seams) is
   the heavy-shard matrix's THREE groups — g1 572 / g2 104 / g3 255 (sum
   **931 / 68 / 91**); the main-matrix job's renderer-release leg carries
-  **393 / 0 / 9** (the retired form's own contract test, −1 from measured
-  actuals with the rationale — every invariant retains a dedicated battery);
+  **398 / 0 / 9** (+5 from measured actuals — the mip_chain_pool_oracle battery +
+  the two sRGB-generation witnesses, red-first at a546f08; every existing battery
+  unregressed, post.spv byte-identical to base in both profiles);
   the persist local-only battery's exclusion map is **154
   (153 non-Linux) over 12 result lines**. The five pin-carrying jobs: the main
   matrix (its renderer-release battery), the tests-shard core/persist/renderer
