@@ -4328,7 +4328,24 @@ jobs:
           # seat-verified w/ teeth — the scene->None neutralization
           # -> witnesses 3+4 RED -> restore 13/13); the heavy sum
           # control moves 930 -> 931 in step.
-          expected=572
+          # (2026-12-01, the m4a lane — the M4 play mode core, the
+          # M4M5 chain §1a) +16 platform-uniform passed: the engine-
+          # slice lib 247 -> 258 (7 play-module + 4 hub witnesses —
+          # the M4 exit demonstration's play legs headless: edit ->
+          # play -> the mid-session isolation -> pause -> step
+          # EXACTLY one tick -> stop returns the authored room
+          # byte-identical) + 5 player_presentation witnesses (the
+          # translation-interpolation fix, RED-first at ce06022 —
+          # the playable/combat camera seams adopt the E9 presented
+          # read; 25-distinct-in-25 at 240 Hz) — MEASURED 588/47/57
+          # at the lane tip 69da1eb and composed at the
+          # freshness-merged tree through #130 (this step's awk
+          # incl. the --doc leg, exit 0, zero failures,
+          # seat-verified w/ teeth x2 — the seam reverted -> the
+          # 240 Hz probe RED; the step doubled -> both exactly-one-
+          # tick witnesses RED); the heavy sum control moves
+          # 931 -> 947 in step.
+          expected=588
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

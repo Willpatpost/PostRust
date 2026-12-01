@@ -646,11 +646,22 @@ impl PlayableDemo {
         ]
     }
 
-    /// The camera pose with obstruction handling (the interactive and
-    /// headless paths both use this).
+    /// The camera pose with obstruction handling, PRESENTED (E9, the
+    /// M4 translation-interpolation fix): the derivation consumes
+    /// the driver's interpolated presentation read — the same seam
+    /// `player_demo::presented_player_state` and
+    /// `EncounterFrame::camera` adopted — so the live camera
+    /// translates smoothly between authoritative ticks at any
+    /// display rate (the interactive loop's per-frame read). The
+    /// desired pose, the mode check, and the obstruction pull-in's
+    /// eye anchor all derive from the ONE presented instant — a
+    /// coherent eye→camera boom. The headless scenario's own
+    /// `camera_sample` evidence stays tick-tied by reading the
+    /// authoritative state directly (where a scripted step's
+    /// presented read equals the tick pose anyway).
     pub fn camera_pose(&self) -> CameraPose {
         camera_pose_obstructed(
-            self.driver.state(),
+            &self.driver.presentation_state(),
             self.driver.config(),
             self.driver.world(),
         )

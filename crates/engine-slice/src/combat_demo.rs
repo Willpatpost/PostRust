@@ -1158,10 +1158,20 @@ impl CombatDemo {
         ]
     }
 
-    /// The camera pose with obstruction handling (both paths).
+    /// The camera pose with obstruction handling, PRESENTED (E9, the
+    /// M4 translation-interpolation fix): the derivation consumes
+    /// the driver's interpolated presentation read — the same seam
+    /// `player_demo::presented_player_state` and
+    /// `EncounterFrame::camera` adopted — so the live camera
+    /// translates smoothly between authoritative ticks at any
+    /// display rate (the interactive loop's per-frame read). The
+    /// desired pose, the mode check, and the obstruction pull-in's
+    /// eye anchor all derive from the ONE presented instant — a
+    /// coherent eye→camera boom. The defeat vignette composes on the
+    /// returned pose exactly as before.
     pub fn camera_pose(&self) -> engine_core::CameraPose {
         camera_pose_obstructed(
-            self.driver.state(),
+            &self.driver.presentation_state(),
             self.driver.config(),
             self.driver.world(),
         )
