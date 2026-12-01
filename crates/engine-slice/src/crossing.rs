@@ -4561,6 +4561,33 @@ fn build_anchor(
     if let Some(summary) = director.ledger().summarized() {
         let mut synthesized_totals = vec![0u64; NPC_COUNT];
         for (id, evidence) in confirmed {
+            // (na1's recorded residual, closed by the 2026-12-01 §2d
+            // dispatch) THE typed bounds at the anchor's two indexing
+            // sites — the same mirror na1 landed at the
+            // envelope_milestones projection: the confirmed
+            // identity's region and npc are raw u32s from the journal
+            // decode, and a PLAN-LESS confirmed claim skips the
+            // replay loop's own envelope bound (the `plan.is_empty()`
+            // continue), so THIS is where the application's layout
+            // meets the durable bytes on the compacted-lane path —
+            // the typed refusal, never the index panic (or the
+            // release-mode unchecked read). The npc arm is the
+            // reachable one (the plan-less-confirmed shape na1
+            // recorded); the region arm is defense-in-depth exactly
+            // like na1's rotation mirror — the envelope decode gate
+            // refuses region >= REGION_COUNT first.
+            if id.region as usize >= REGION_COUNT {
+                return Err(TransitionError::InstallIncompatible {
+                    region: id.region as usize % REGION_COUNT,
+                    detail: "recovery/anchor-region-bound",
+                });
+            }
+            if id.npc as usize >= NPC_COUNT {
+                return Err(TransitionError::InstallIncompatible {
+                    region: id.npc as usize % REGION_COUNT,
+                    detail: "recovery/anchor-npc-bound",
+                });
+            }
             if id.episode <= summary.boundary[id.region as usize] {
                 let amount = evidence
                     .coverage
