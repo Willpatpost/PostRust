@@ -876,11 +876,20 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     // The editor room, attached ONCE at the first project screen —
     // the same reference content for every project, so a later
     // project reuses the live attach (the crate's per-project
-    // translation rides the frame's world layer instead). §3.1: the
-    // resident unlit static range (upload-once, device-local,
-    // retained through swapchain/pipeline replacement) — the frame
-    // submits layers-only.
-    let mut room: Option<engine_renderer::RegionStaticsHandle> = None;
+    // translation rides the frame's world layer instead). The m3r
+    // lit-material integration (the owner's §3.1 decided ruling,
+    // the 2026-12-01 directive §2a): the room attaches as its
+    // [`engine_renderer::SceneDescription`] through
+    // `attach_scene` — the ADMITTED LIT-TEXTURED `LitVertex` route
+    // — and every project-screen frame declares the dry lit scene
+    // half (the day-preset light; see `viewport::project_submission`).
+    // The mesh and the concrete albedo upload ONCE at this attach,
+    // retained through swapchain/pipeline replacement, and the
+    // crate still rides the per-frame world layer — BOTH halves
+    // draw on the one frame (the frame recorder's dynamic-region
+    // draw on scene-backed frames, `engine_renderer`'s
+    // `vulkan::frame`).
+    let mut room: Option<engine_renderer::SceneHandle> = None;
     // The project screen's crate, rebuilt when the view redraws or
     // the edit machine's working translation moves — live through a
     // drag, restored by a cancel, kept by a save (the interactive
@@ -1043,7 +1052,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         if project_screen && room.is_none() {
             room = Some(
                 renderer
-                    .attach_region_statics(viewport::room_statics())
+                    .attach_scene(viewport::room_description())
                     .map_err(|error| format!("Attach the editor room. {error}"))?,
             );
         }
