@@ -2621,7 +2621,23 @@ mod tests {
         let root = scratch_root();
         let mut hub = test_hub(&root);
         hub.apply(Action::Choose(ProjectChoice::New));
-        hub.text(root.join("readout").to_str().unwrap());
+        // The project name is deliberately LONG AND FIXED: the editor
+        // surface renders the project path (clipped to 77) and the
+        // project name (clipped to 51), and a SHORT name lets the
+        // scratch root's run-to-run length (pid digits, the
+        // scheduling-dependent scratch seq) leak into the compared
+        // vertex counts — on one CI run the shift landed the editor
+        // surface exactly ON the playing surface's count and the
+        // distinctness assert failed (run 46610261074: 1248 == 1248).
+        // A name past BOTH clip windows pins both lines to their
+        // fixed-length truncated forms — the surfaces are compared
+        // as CONSTANTS, environment-independent (the determinism
+        // pillar's own bar for a witness).
+        hub.text(
+            root.join("readout-surface-witness-name-fixed-long-past-both-clip-windows")
+                .to_str()
+                .unwrap(),
+        );
         hub.apply(Action::Confirm);
         assert!(hub.error.is_none(), "{:?}", hub.error);
 
