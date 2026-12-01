@@ -32,7 +32,7 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (947/68/91 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
+#      (951/68/92 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
 #      + na23: g3 +3 +1 + g1 lib +12 + g1 +2, then g1 +3 + g3 +1,
 #      then g3 +2 (the SLICE-05 witnesses), then g1 lib +8 (the na22
 #      slice-batch witnesses), then na23 g1 +4 + g3 +1 (the SHELL-10
@@ -47,7 +47,11 @@
 #      then p17 +2 and m3r +1 — 572/931; then the 2026-12-01 m4a
 #      lane (the M4 play mode core): g1 +16 (7 play-module + 4 hub
 #      witnesses + 5 player_presentation interpolation witnesses,
-#      RED-first) — 588/947/68/91), and the three
+#      RED-first) — 588/947/68/91; then the 2026-12-01 m4c
+#      lane (the replay fixture, the M4M5 §2 replay leg): g1 +4
+#      passed +1 result line (the replay_fixture binary joins the
+#      g1 list, the census 79 -> 80; four pure-CPU witnesses incl.
+#      the sqlite-gated restart leg) — 592/951/68/92), and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
@@ -457,13 +461,13 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 947 ] && note "the three heavy-group passed pins sum to the current aggregate (947)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 947"
+[ "$heavy_sum_p" -eq 951 ] && note "the three heavy-group passed pins sum to the current aggregate (951)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 951"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
-[ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
+[ "$heavy_sum_r" -eq 92 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (92)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 92"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
-# group, 79 in total (the cargo-metadata enumeration at the bc11
+# group, 80 in total (the cargo-metadata enumeration at the bc11
 # base a7fbbb0, name-sorted; a new engine-slice test target
 # requires re-deriving the groups and updating this census in the
 # same change — the documented maintenance obligation), and the
@@ -473,7 +477,7 @@ listed=$(for g in g1 g2 g3; do
   sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$wf"
 done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort)
 n=$(printf '%s\n' "$listed" | grep -c .)
-[ "$n" -eq 79 ] && note "the three groups list 79 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 79)"
+[ "$n" -eq 80 ] && note "the three groups list 80 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 80)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
