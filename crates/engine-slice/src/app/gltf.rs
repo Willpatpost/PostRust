@@ -3221,6 +3221,46 @@ mod tests {
         ));
     }
 
+    /// The count domain's overflow boundary (the owner's 2026-12-01
+    /// external-audit defect): an accessor count near 2^62 over a
+    /// 12-byte element multiplies past the usize domain — the
+    /// unchecked product WRAPPED in release (at exactly 2^62 × 12 it
+    /// wraps to 0, slipping past the buffer check and the view
+    /// pairing into the decode's capacity overflow) and panicked in
+    /// debug. The product is now checked and refuses typed; the
+    /// count one wrap below (2^60 — the largest admitted count whose
+    /// product still fits the domain) keeps the honest
+    /// runs-past-the-buffer refusal, message-exact.
+    #[test]
+    fn accessor_counts_past_the_address_domain_refuse_typed() {
+        let wrap = edited(
+            QUAD_GLB_JSON,
+            "\"bufferView\": 0, \"componentType\": 5126, \"count\": 4",
+            "\"bufferView\": 0, \"componentType\": 5126, \"count\": 4611686018427387904",
+        );
+        assert!(matches!(
+            refuse(
+                &glb(&wrap, &quad_payload()),
+                "accessor 0's data (4611686018427387904 × 12 bytes) overflows the \
+                 address domain"
+            ),
+            ImportRefusal::Subset(_)
+        ));
+        let below = edited(
+            QUAD_GLB_JSON,
+            "\"bufferView\": 0, \"componentType\": 5126, \"count\": 4",
+            "\"bufferView\": 0, \"componentType\": 5126, \"count\": 1152921504606846976",
+        );
+        assert!(matches!(
+            refuse(
+                &glb(&below, &quad_payload()),
+                "accessor 0's data (1152921504606846976 × 12 bytes at offset 0) runs \
+                 past the buffer's 140 bytes"
+            ),
+            ImportRefusal::Subset(_)
+        ));
+    }
+
     /// Unsupported bufferView shapes refuse: interleaving, the
     /// misaligned offsets, the mismatched target, a second buffer, a
     /// truncated buffer, an unused view, an unused accessor, and a
