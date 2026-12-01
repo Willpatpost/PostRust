@@ -2797,4 +2797,386 @@ mod tests {
         hub.apply(Action::Close);
         fs::remove_dir_all(root).unwrap();
     }
+
+    /// M4 WITNESS (the exit demonstration's undo legs — the
+    /// journal-as-undo adapter, the M4M5 chain directive §1b,
+    /// OWNER-RATIFIED): the m3e authoring session, ONE undo, save,
+    /// quit, and reopen. The undo is the JOURNALED INVERSE — the
+    /// op's before-value commits as a new authored-scene revision
+    /// through the same append path [`Project::move_object`]
+    /// drives — so the journal holds the transition the restart
+    /// recovers the history from: the in-memory op-stack still
+    /// dies at the close (the m3e contract, asserted by the m3e
+    /// exit demonstration), but the reopened project OFFERS the
+    /// history again — a further undo restores the PRE-EDIT value
+    /// (the born pose) through a second journaled inverse, redo
+    /// re-applies it, and the recovered depth is exactly the
+    /// journaled transitions (one pair here; the next undo
+    /// refuses). The byte-identity bar: the undo-mediated session's
+    /// head scene revision is byte-identical to the `--app move`
+    /// scaffold's at the same final translation. RED at base:
+    /// before the adapter, the history died with the close — the
+    /// reopened undo refused (m3e's own module doc said so).
+    #[test]
+    fn the_m4_undo_history_survives_the_restart() {
+        let root = scratch_root();
+        fs::create_dir(root.join("edited")).unwrap();
+        fs::create_dir(root.join("scaffold")).unwrap();
+        let edited_dir = root.join("edited/project");
+        let scaffold_dir = root.join("scaffold/project");
+
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(edited_dir.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The m3e authoring session: drag the crate (edit 1), then
+        // change the transform numerically (edit 2) through the
+        // loop's own pointer and commit decisions.
+        let dragged = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            let dragged = drag_the_crate_stepwise(state);
+            assert_eq!(state.ops.depth(), 1, "the drag minted its one op");
+            dragged
+        };
+        {
+            let layout = Layout::new(MENU_SIZE);
+            let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+            assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
+            match hub.project_press(None, row) {
+                ProjectPress::Hud => {}
+                other => panic!("a row click is a HUD press, not {other:?}"),
+            }
+            let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+            assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
+            match hub.project_press(field, None) {
+                ProjectPress::BeginEntry => {}
+                other => panic!("a field press begins the entry, not {other:?}"),
+            }
+            hub.text("2.5");
+            hub.commit_inspector_entry();
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the commit left the project screen");
+            };
+            assert_eq!(state.ops.depth(), 2, "the numeric edit committed an op");
+        }
+
+        // UNDO — the journaled inverse: the op's before-value (the
+        // drag's result) commits as a new authored-scene revision,
+        // so the durable scene holds it BEFORE any save gesture.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("undo left the project screen");
+            };
+            assert!(state.undo());
+            assert_eq!(
+                state.edit.translation(),
+                dragged,
+                "undo restores the numeric edit's before"
+            );
+            assert_eq!(
+                state.project.object().translation, dragged,
+                "the inverse transaction committed the before-value durably"
+            );
+            assert!(
+                state.edit.dirty(),
+                "the dirty flag tracks the SAVE gesture — the journaled \
+                 inverse made the state durable, the gesture has not happened"
+            );
+        }
+
+        // SAVE: the working translation is already durable (the
+        // inverse committed it); the gesture writes nothing new and
+        // clears the flag.
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("save left the project screen");
+            };
+            assert!(!state.edit.dirty());
+            assert_eq!(state.project.object().translation, dragged);
+            assert_eq!(
+                state.ops.depth(),
+                1,
+                "the in-session stack keeps the surviving edit (the undo \
+                 popped the numeric one onto its redo branch)"
+            );
+        }
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The scaffold twin at the SAME final translation — the
+        // byte-identity bar: the undo-mediated session's head scene
+        // revision (the inverse's append) is byte-identical to the
+        // direct scaffold's save.
+        let mut scaffold = Project::create(&scaffold_dir).unwrap();
+        scaffold.move_object(1, dragged).unwrap();
+        scaffold.close().unwrap();
+        let edited = scene_revision(&edited_dir);
+        let twin = scene_revision(&scaffold_dir);
+        assert_eq!(edited.0, twin.0, "the save lands at the same campaign tick");
+        assert_eq!(edited.1, twin.1, "the content hash is identical");
+        assert_eq!(
+            edited.2, twin.2,
+            "the undo-mediated session and the --app move scaffold write \
+             byte-identical scene content"
+        );
+
+        // REOPEN: the translation recovers exactly; the in-memory
+        // stack is born empty (the m3e contract); the history is
+        // OFFERABLE again — recovered from the journal's chain
+        // [born, dragged]: one before/after pair.
+        let mut relaunched = test_hub(&root);
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(edited_dir.to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        {
+            let Screen::Project(state) = &mut relaunched.screen else {
+                panic!("open did not recover a project");
+            };
+            assert_eq!(state.project.object().translation, dragged);
+            assert_eq!(state.edit.translation(), dragged);
+            assert!(!state.edit.dirty(), "reopen starts clean");
+            assert_eq!(
+                state.ops.depth(),
+                0,
+                "the in-memory op-stack dies at the close (the m3e contract)"
+            );
+            // The further undo — the survival: it restores the
+            // PRE-EDIT (born) value through a second journaled
+            // inverse.
+            assert!(
+                state.undo(),
+                "the undo history survived the restart — the journal's \
+                 transition is offerable again"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                [0.0; 3],
+                "the further undo restores the pre-edit value"
+            );
+            assert_eq!(state.project.object().translation, [0.0; 3]);
+            assert!(
+                state.edit.dirty(),
+                "the second inverse made the born pose durable; the save \
+                 gesture has not happened"
+            );
+            // The recovered depth was exactly the journaled
+            // transitions — one pair: the next undo refuses.
+            assert!(
+                !state.undo(),
+                "nothing beyond the journaled transition is offerable"
+            );
+            // REDO re-applies it — the forward transaction.
+            assert!(state.redo());
+            assert_eq!(state.edit.translation(), dragged);
+            assert_eq!(state.project.object().translation, dragged);
+        }
+        relaunched.apply(Action::Close);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M4 WITNESS (the exit demonstration's own undo legs,
+    /// EDITOR-ROADMAP M4's line): undo twice, redo twice, save,
+    /// quit, reopen — the undo history SURVIVES the restart. The
+    /// in-session legs are the m3e exit demonstration's own (its
+    /// witness asserts them — the second undo returns the working
+    /// translation to the saved one so the dirty flag honestly
+    /// clears, the redos re-apply, the save's bytes byte-identical
+    /// to the scaffold twin); each undo/redo is a journaled
+    /// inverse/forward transaction, so the restart's chain holds
+    /// every transition — the two edits plus the four undo/redo
+    /// appends — and the reopened project walks the recovered
+    /// history: two undos restore the PRE-EDIT (born) pose, two
+    /// redos re-apply the authored one. RED at base: the reopened
+    /// undo refused.
+    #[test]
+    fn the_m4_exit_demonstration_undo_redo_save_quit_and_reopen() {
+        let root = scratch_root();
+        fs::create_dir(root.join("edited")).unwrap();
+        let edited_dir = root.join("edited/project");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(edited_dir.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The m3e authoring session: drag, then the numeric edit.
+        let (dragged, numeric) = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            let dragged = drag_the_crate_stepwise(state);
+            (dragged, [2.5, dragged[1], dragged[2]])
+        };
+        let layout = Layout::new(MENU_SIZE);
+        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        match hub.project_press(None, row) {
+            ProjectPress::Hud => {}
+            other => panic!("a row click is a HUD press, not {other:?}"),
+        }
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        match hub.project_press(field, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("2.5");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the commit left the project screen");
+            };
+            assert_eq!(state.edit.translation(), numeric);
+        }
+
+        // UNDO TWICE, REDO TWICE — each a journaled transaction.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("undo left the project screen");
+            };
+            assert!(state.undo());
+            assert_eq!(state.edit.translation(), dragged);
+            assert!(state.undo());
+            assert_eq!(
+                state.edit.translation(),
+                [0.0; 3],
+                "the second undo returns the working translation to the \
+                 saved one — the dirty flag honestly clears"
+            );
+            assert!(!state.edit.dirty());
+            assert!(state.redo());
+            assert_eq!(state.edit.translation(), dragged);
+            assert!(state.redo());
+            assert_eq!(state.edit.translation(), numeric);
+        }
+
+        // SAVE, QUIT.
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // REOPEN — the history survived: the recovered walk restores
+        // the pre-edit pose in two undos and re-applies the authored
+        // one in two redos.
+        let mut relaunched = test_hub(&root);
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(edited_dir.to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        {
+            let Screen::Project(state) = &mut relaunched.screen else {
+                panic!("open did not recover a project");
+            };
+            assert_eq!(state.project.object().translation, numeric);
+            assert_eq!(state.ops.depth(), 0, "the in-memory stack died at the close");
+            assert!(state.undo(), "the undo history survived the restart");
+            assert_eq!(state.edit.translation(), dragged);
+            assert!(
+                state.undo(),
+                "the recovered walk reaches the pre-edit pose"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                [0.0; 3],
+                "two undos restore the born pose — the pre-edit value"
+            );
+            assert!(state.redo());
+            assert_eq!(state.edit.translation(), dragged);
+            assert!(state.redo());
+            assert_eq!(
+                state.edit.translation(),
+                numeric,
+                "two redos re-apply the authored pose"
+            );
+        }
+        relaunched.apply(Action::Close);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M4 WITNESS (the survival's honest boundary — NO second
+    /// journal, the owner's §1b constraint): the history survives
+    /// ONLY through transitions the journal actually stored. An
+    /// edit whose undo never journaled — the working translation
+    /// returned to the durable one, so the inverse commits nothing
+    /// — leaves the chain at the born revision: the reopened
+    /// project offers NO history. GREEN at base too (the boundary's
+    /// other side, recorded as such, never faked red): it pins that
+    /// the adapter recovers the JOURNAL's transitions, never a
+    /// persisted op-stack.
+    #[test]
+    fn an_unjournaled_undo_leaves_no_history_to_survive() {
+        let root = scratch_root();
+        fs::create_dir(root.join("edited")).unwrap();
+        fs::create_dir(root.join("scaffold")).unwrap();
+        let edited_dir = root.join("edited/project");
+        let scaffold_dir = root.join("scaffold/project");
+
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(edited_dir.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // One edit, never saved: the journal holds only the born
+        // revision.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            drag_the_crate_stepwise(state);
+            assert!(state.edit.dirty());
+            // The undo returns the working translation to the
+            // durable one — the inverse commits NOTHING (the append
+            // path refuses the no-op transition).
+            assert!(state.undo());
+            assert_eq!(state.edit.translation(), [0.0; 3]);
+            assert!(!state.edit.dirty());
+        }
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The chain never grew: the edited project's head scene
+        // revision is byte-identical to a fresh scaffold's born one.
+        let scaffold = Project::create(&scaffold_dir).unwrap();
+        scaffold.close().unwrap();
+        assert_eq!(
+            scene_revision(&edited_dir),
+            scene_revision(&scaffold_dir),
+            "the unjournaled undo appended nothing — the born revision \
+             is still the head"
+        );
+
+        // REOPEN: no transition was ever journaled, so no history
+        // is offerable.
+        let mut relaunched = test_hub(&root);
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(edited_dir.to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        {
+            let Screen::Project(state) = &mut relaunched.screen else {
+                panic!("open did not recover a project");
+            };
+            assert_eq!(state.project.object().translation, [0.0; 3]);
+            assert_eq!(state.ops.depth(), 0);
+            assert!(
+                !state.undo(),
+                "an edit whose inverse never journaled leaves no history \
+                 to survive"
+            );
+            assert_eq!(state.edit.translation(), [0.0; 3]);
+        }
+        relaunched.apply(Action::Close);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        fs::remove_dir_all(root).unwrap();
+    }
 }
