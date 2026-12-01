@@ -10,6 +10,10 @@ use engine_persist::{AppendOutcome, CanonicalMedium, RevisionRecord, StoredObjec
 pub(super) const SCENE_FAMILY: &str = "postrust/editor-scene/";
 const SCENE_DOMAIN: &str = "postrust/editor-scene/1";
 
+// M5 §1d: the assets-as-files battery (the store itself lands with
+// the format extension this module's witnesses specify).
+mod assets;
+
 /// The first scene format contains a single built-in crate with a stable ID.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneObject {
