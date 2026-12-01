@@ -1,18 +1,26 @@
 //! E9 — render motion smoothly between authoritative ticks: the
-//! application-level witnesses over the demo's presentation seam
-//! (`player_demo::presented_player_state`). Pure CPU, no shell or
-//! renderer: the `PlayerDriver` advances on its fixed 60 Hz movement
-//! tick while the probe samples the PRESENTED camera pose at display
-//! frame spacing — the audit's sample-repetition observation, made a
-//! test.
+//! application-level witnesses over the demos' presentation seams.
+//! Pure CPU, no shell or renderer: the `PlayerDriver` advances on
+//! its fixed 60 Hz movement tick while the probes sample the
+//! PRESENTED camera pose at display frame spacing — the audit's
+//! sample-repetition observation, made a test.
 //!
 //! The probes are feature-independent (the E10 headless
-//! configuration builds and runs them too): only the seam function
+//! configuration builds and runs them too): only the seam functions
 //! and the public engine-core surfaces are exercised.
+//!
+//! M4 (the roadmap's translation-interpolation fix): the battery
+//! extends to the two seams the E9 landing left unadopted — S7's
+//! flag #4 (reports/review-s7-857e2f9.md): the playable and combat
+//! demos' live camera reads, `PlayableDemo::camera_pose` and
+//! `CombatDemo::camera_pose`, the poses their interactive loops
+//! submit every frame.
 
 use std::time::Duration;
 
 use engine_core::{MoveIntent, PlayerDriver, PlayerState, camera_pose};
+use engine_slice::combat_demo::CombatDemo;
+use engine_slice::playable_demo::PlayableDemo;
 use engine_slice::player_demo::{
     DEMO_TICK_HZ, demo_collision_world, demo_player_config, presented_player_state,
 };
@@ -147,4 +155,218 @@ fn probe_spacing_matches_the_movement_tick_arithmetic() {
         "24 evenly spaced 240 Hz advances span six movement ticks"
     );
     assert_eq!(24 * FRAME_240HZ_NS % TICK_PERIOD_NS, 12);
+}
+
+// ======== M4: the playable and combat seams (the translation
+// interpolation fix) ========
+//
+// The two seams the E9 landing left unadopted (lane-review-s7's
+// flag #4): the playable and combat demos' live camera reads. The
+// witnesses below pin the SAME contract the player_demo probes
+// above pin — a DISTINCT sub-tick camera pose per displayed frame —
+// at the exact methods the interactive loops submit every frame.
+
+/// Settles the playable demo's spawn fall and pre-walks ONE moving
+/// tick, so the interpolation window is moving when the witnesses
+/// sample (the player_demo probe's own settle shape — a resting
+/// window's two endpoints are equal).
+fn settled_walking_playable() -> PlayableDemo {
+    let mut demo = PlayableDemo::new();
+    let idle = MoveIntent::default();
+    for _ in 0..600 {
+        demo.tick(idle, false);
+        if demo.driver.state().on_ground {
+            break;
+        }
+    }
+    assert!(
+        demo.driver.state().on_ground,
+        "the player never landed within 600 ticks"
+    );
+    let forward = MoveIntent {
+        forward: 1,
+        ..idle
+    };
+    demo.advance_frame(Duration::from_nanos(TICK_PERIOD_NS), forward, false);
+    demo
+}
+
+/// Settles the combat demo's spawn fall and pre-walks ONE moving
+/// tick (the same shape, on the arena's clear centerline).
+fn settled_walking_combat() -> CombatDemo {
+    let mut demo = CombatDemo::new();
+    let idle = MoveIntent::default();
+    for _ in 0..600 {
+        demo.tick(idle, false);
+        if demo.driver.state().on_ground {
+            break;
+        }
+    }
+    assert!(
+        demo.driver.state().on_ground,
+        "the player never landed within 600 ticks"
+    );
+    let forward = MoveIntent {
+        forward: 1,
+        ..idle
+    };
+    demo.advance_frame(Duration::from_nanos(TICK_PERIOD_NS), forward, false);
+    demo
+}
+
+/// M4 WITNESS (the playable seam): mid-fraction — three quarters of
+/// a tick after the pre-walk, no tick due — the LIVE camera read
+/// (`PlayableDemo::camera_pose`, the pose the interactive loop
+/// submits every frame) presents a pose STRICTLY BETWEEN the two
+/// tick poses on the walking axis, never the tick-quantized current
+/// pose. First person (the spawn mode), so the read is the presented
+/// eye: position + eye height, obstruction-free by construction.
+#[test]
+fn the_playable_camera_presents_sub_tick_between_tick_poses() {
+    let mut demo = settled_walking_playable();
+    let previous = *demo.driver.previous_state();
+    let current = *demo.driver.state();
+    assert!(
+        current.position[2] < previous.position[2],
+        "the pre-walk tick moved forward (−z) — the window is moving"
+    );
+    let ticks_before = demo.driver.executed_ticks_total();
+
+    demo.advance_frame(
+        Duration::from_nanos(3 * (TICK_PERIOD_NS / 4)),
+        MoveIntent::default(),
+        false,
+    );
+    assert_eq!(
+        demo.driver.executed_ticks_total(),
+        ticks_before,
+        "the fractional advance fired no tick"
+    );
+    let pose = demo.camera_pose();
+    assert!(
+        pose.position[2] < previous.position[2],
+        "the presented camera moved past the previous tick pose (got \
+         {}, the window walks from {} toward {})",
+        pose.position[2],
+        previous.position[2],
+        current.position[2]
+    );
+    assert!(
+        pose.position[2] > current.position[2],
+        "the presented camera sits strictly between the two tick poses \
+         — a tick-quantized read would sit exactly at the current one \
+         ({} vs {})",
+        pose.position[2],
+        current.position[2]
+    );
+}
+
+/// M4 WITNESS (the combat seam): the same contract at the combat
+/// demo's live camera read (`CombatDemo::camera_pose`) — mid-fraction
+/// the pose walks strictly between the two tick poses.
+#[test]
+fn the_combat_camera_presents_sub_tick_between_tick_poses() {
+    let mut demo = settled_walking_combat();
+    let previous = *demo.driver.previous_state();
+    let current = *demo.driver.state();
+    assert!(current.position[2] < previous.position[2]);
+    let ticks_before = demo.driver.executed_ticks_total();
+
+    demo.advance_frame(
+        Duration::from_nanos(3 * (TICK_PERIOD_NS / 4)),
+        MoveIntent::default(),
+        false,
+    );
+    assert_eq!(
+        demo.driver.executed_ticks_total(),
+        ticks_before,
+        "the fractional advance fired no tick"
+    );
+    let pose = demo.camera_pose();
+    assert!(pose.position[2] < previous.position[2]);
+    assert!(
+        pose.position[2] > current.position[2],
+        "the presented camera sits strictly between the two tick poses \
+         — a tick-quantized read would sit exactly at the current one \
+         ({} vs {})",
+        pose.position[2],
+        current.position[2]
+    );
+}
+
+/// The playable seam's cadence probe (the player_demo probe's own
+/// shape, at the seam the interactive loop actually reads): sample
+/// `PlayableDemo::camera_pose` once per 240 Hz display frame while
+/// the player walks the courtyard's clear centerline — every
+/// displayed frame presents a DISTINCT camera position over the
+/// 60 Hz movement tick.
+#[test]
+fn playable_camera_positions_all_distinct_at_240hz() {
+    let mut demo = settled_walking_playable();
+    let forward = MoveIntent {
+        forward: 1,
+        ..MoveIntent::default()
+    };
+    let frame = Duration::from_nanos(FRAME_240HZ_NS);
+    demo.advance_frame(frame, forward, false);
+    let mut samples = 0usize;
+    let mut distinct = 0usize;
+    let mut seen: Vec<[f32; 3]> = Vec::new();
+    let mut sample = |demo: &PlayableDemo| {
+        samples += 1;
+        let pose = demo.camera_pose();
+        if !seen.contains(&pose.position) {
+            seen.push(pose.position);
+            distinct += 1;
+        }
+    };
+    sample(&demo);
+    for _ in 0..24 {
+        demo.advance_frame(frame, forward, false);
+        sample(&demo);
+    }
+    assert_eq!(samples, 25);
+    assert_eq!(
+        distinct, samples,
+        "only {distinct} distinct camera positions in {samples} \
+         presented frames at 240 Hz over the 60 Hz movement tick — \
+         the seam read is tick-quantized (the movement-feel defect \
+         the roadmap's M4 line names)"
+    );
+}
+
+/// The combat seam's cadence probe: the same 240 Hz distinctness
+/// over `CombatDemo::camera_pose`, walking the arena's clear
+/// centerline.
+#[test]
+fn combat_camera_positions_all_distinct_at_240hz() {
+    let mut demo = settled_walking_combat();
+    let forward = MoveIntent {
+        forward: 1,
+        ..MoveIntent::default()
+    };
+    let frame = Duration::from_nanos(FRAME_240HZ_NS);
+    demo.advance_frame(frame, forward, false);
+    let mut samples = 0usize;
+    let mut distinct = 0usize;
+    let mut seen: Vec<[f32; 3]> = Vec::new();
+    let mut sample = |demo: &CombatDemo| {
+        samples += 1;
+        let pose = demo.camera_pose();
+        if !seen.contains(&pose.position) {
+            seen.push(pose.position);
+            distinct += 1;
+        }
+    };
+    sample(&demo);
+    for _ in 0..24 {
+        demo.advance_frame(frame, forward, false);
+        sample(&demo);
+    }
+    assert_eq!(samples, 25);
+    assert_eq!(
+        distinct, samples,
+        "only {distinct} distinct camera positions in {samples} \
+         presented frames at 240 Hz over the 60 Hz movement tick"
+    );
 }
