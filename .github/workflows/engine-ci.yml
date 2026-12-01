@@ -4271,7 +4271,19 @@ jobs:
           # #125 (this step's awk incl. the --doc leg, exit 0, zero
           # failures, seat-verified w/ teeth); the heavy sum control
           # moves 928 -> 930 in step.
-          expected=571
+          # (2026-12-01 §2a, the m3r lane — the lit-material
+          # integration, the FIRST renderer task) +1 platform-uniform
+          # passed: the room's Blinn-Phong look witness through the
+          # CPU oracle over the swatch's own decoded texel (the
+          # six room witnesses re-shaped 1:1, count-neutral; the
+          # lib line -> 247 at the composed tree) — MEASURED
+          # 570/47/57 at the lane tip b082ac0 and composed 572/47/57
+          # at the freshness-merged tree through #126 (this step's
+          # awk incl. the --doc leg, exit 0, zero failures,
+          # seat-verified w/ teeth — the scene->None neutralization
+          # -> witnesses 3+4 RED -> restore 13/13); the heavy sum
+          # control moves 930 -> 931 in step.
+          expected=572
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
