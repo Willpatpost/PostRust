@@ -605,3 +605,32 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   clippy RED 101 (`unsafe impl missing a safety comment`) → restored GREEN,
   tree byte-identical; g1 re-measured by the seat 556/47/57 EXACT. Report
   reports/na26-0ed1af4.md; raw logs logs/na26-*.log.
+
+- **01:58Z** — **THE nov29audit ENGAGEMENT CLOSED: 109/109 at the owner
+  ceiling (P2 12/12 · P3 33/33 · P4 64/64), final content SHA `ae6c6bf`**.
+  Every finding landed through PRs 20/20-green, seat-verified with teeth +
+  measured pins from actuals only. The evening directive (2026-11-30)
+  fully executed: §§1-5 (the ratifications recorded; DOCS-09 + the DOCS-16
+  remainder + the clippy baseline landed; the §5 not-authorized items
+  untouched at the owner's door) + §6 closure accounting: the CLOSURE RUN
+  `46553139772` (workflow_dispatch at `ae6c6bf`) — **ALL 20 CHECKS GREEN**
+  = the campaign closure gate (the directive's "all five jobs" is the
+  inherited phrasing; the operative bar = the full run green), completed
+  01:34:25Z **while the #122 post-merge push run `46553074776` was still
+  live on the same ref** (it finished 01:38:19Z, also 20/20 green) —
+  simultaneously the DOCS-09 dispatch-carve-out run-log evidence: a manual
+  dispatch run ran to completion UNCANCELLED alongside a live push run
+  (the directive's non-negotiable clause, collected); the
+  superseded-push-cancels half is proven by construction + the census
+  teeth, with the forced-pair collection plan on the owner's morning list.
+  PR #120 closed-as-folded with a pointer to #121 (the records are in main
+  byte-identical). OWNER'S MORNING LIST (the seat's support-mode handoff):
+  the t09 macos timing flake (2nd occurrence, rerun-green, candidate audit
+  item — the battery's assertions are the measurement, never weakened);
+  the DOCS-09 supersession force-pair (two trivial main pushes per the
+  recorded plan, owner word); SHELL-10's rejected-for-now fifo
+  unification; the §5 not-authorized items (M3 kickoff, PERSIST-17
+  mechanical follow-ups, the combat-twin scratch arm, IDEA-BOARD §3.2+);
+  the owner-rig device rows on this register. Post-closure: SUPPORT MODE
+  (the relay seat keeps the heartbeat + run monitoring; the owner's word
+  governs anything further).
