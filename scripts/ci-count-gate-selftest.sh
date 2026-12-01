@@ -78,7 +78,17 @@
 #      the in-crate test-tier module app/sample.rs (+7 lib
 #      passed, +1 ignored — the #[ignore]d assembly entry; NO
 #      new binary, the census stays 81; RED first at 20b803c) —
-#      644/1003/69/93),
+#      644/1003/69/93; then the 2026-12-01 imp1 lane (the importer
+#      slice-bounds hardening, the owner's external-audit MATERIAL
+#      defect: the unchecked count×element multiplied past the
+#      usize domain at a crafted 2^62 accessor count — wrapped in
+#      release past both bounds checks into the decode's capacity
+#      overflow, panicked in debug; fixed w/ checked_mul → typed
+#      Subset refusals at every user-declared magnitude feeding a
+#      bound): g1 lib +1 (the count-domain witness refusing typed,
+#      the 2^60 boundary neighbor keeping the honest runs-past
+#      refusal; RED first at 76d367a; NO new binary, the census
+#      stays 81, ignored/result lines unmoved) — 645/1004/69/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -489,7 +499,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 1003 ] && note "the three heavy-group passed pins sum to the current aggregate (1003)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1003"
+[ "$heavy_sum_p" -eq 1004 ] && note "the three heavy-group passed pins sum to the current aggregate (1004)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1004"
 [ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 
