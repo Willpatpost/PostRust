@@ -1,17 +1,19 @@
-//! The M2 editor viewport: the reference room composed onto the
-//! renderer's REGION route — unlit, resident, in the dry viewport
-//! (EDITOR-ROADMAP M2 stage A; the §3.1 unlit-material adoption).
+//! The M2/M3 editor viewport: the reference room composed on the
+//! renderer's ADMITTED LIT-TEXTURED [`LitVertex`] pipeline (the
+//! lit-material integration — the owner's §3.1 decided ruling,
+//! restated by the 2026-12-01 evening directive §2a as the FIRST
+//! RENDERER TASK of the M3 kickoff).
 //!
 //! WHAT THIS MODULE OWNS (the contract, from
 //! `crates/engine-slice/assets/reference-room/layout.json` — the
 //! content contract): the four static boxes in layout order (a
 //! floor and three walls, concrete) built as FULL box faces — 144
-//! static vertices — attached once through
-//! [`engine_renderer::Renderer::attach_region_statics`] as the
-//! scene contract's unlit-material kind (a
-//! [`engine_renderer::RegionStatics`]: per-vertex-colored
-//! [`engine_renderer::scene::SceneVertex`] geometry through the
-//! region pipeline); the crate as a SEPARATE 36-vertex box
+//! lit vertices — attached once through
+//! [`engine_renderer::Renderer::attach_scene`] as the room's
+//! [`engine_renderer::SceneDescription`] (world-space
+//! position/outward-normal/UV [`LitVertex`] geometry, the lit
+//! concrete `Material`, the procedural concrete albedo, the world
+//! bounds, the wet roles); the crate as a SEPARATE 36-vertex box
 //! (authored object ID 1, bottom-centre pivot, local bounds
 //! [-0.5, 0, -0.5]..[0.5, 1, 0.5]) rendered per frame on the
 //! submission's world layer from its local bounds plus its CURRENT
@@ -23,64 +25,56 @@
 //! and the ground-plane intersection the M2 gizmo drags along
 //! ([`ground_point`]).
 //!
-//! UNLIT, RESIDENT (§3.1, the stage-A doc's own "re-joining them
-//! through a resident upload-once scene is the renderer-side
-//! unlit-material contract another lane owns" — this lane): the
-//! room's immutable vertices upload ONCE into a device-local buffer
-//! retained through swapchain/pipeline replacement, drawn through
-//! the SAME region pipeline, depth attachment, and camera
-//! push-constant as the crate's dynamic world layer — the frame's
-//! per-frame bytes carry the crate alone (864), never the room's
-//! 3,456. Stage A had attached the room through the LIT route with
-//! the unlit-light collapse (`light_color` zeroed, `ambient`
-//! [1,1,1] — every face exactly its albedo) as the stopgap this
-//! adoption replaces; the concrete is now the per-vertex facet
-//! shading over the swatch's mid gray (the honest stand-in until
-//! the lit-material integration loads the reference room's own
-//! PNGs — a future milestone's owner decision which route that
-//! integration composes on).
+//! LIT, RESIDENT (the owner's DECIDED ruling, verbatim essence):
+//! "the room's lit material composes on the ADMITTED LIT-TEXTURED
+//! LitVertex pipeline — RegionStatics stays the unlit/static
+//! specialist (no second lighting contract); the lit pipeline is
+//! the teeth-proven route with shadow/skinning composition and is
+//! where M5's imported glTF meshes ride anyway, so the room
+//! integrated through it survives asset import unchanged." The
+//! room's immutable mesh uploads ONCE at attach (144 × 32-byte
+//! vertices) and renders Blinn-Phong textured under the pipeline's
+//! day preset ([`editor_light`]); the frame's per-frame bytes
+//! carry the crate alone (864) on the world layer plus the lit
+//! pass's FrameParams uniform — never the room's mesh. The
+//! STOPGAP HISTORY this replaces: at the pre-§3.1 base the
+//! contract admitted lit meshes only, so the room rode the lit
+//! attach with the unlit-light collapse (`light_color` zeroed,
+//! `ambient` [1,1,1] — every face exactly its albedo); §3.1 then
+//! admitted the unlit kind and the room moved to RegionStatics as
+//! the facet-shaded concrete stand-in "UNTIL the lit-material
+//! integration" — THIS MODULE IS THAT INTEGRATION, and the
+//! per-vertex facet shading dies with the stand-in (Blinn-Phong
+//! replaces the multipliers).
 //!
 //! THE SPLIT (unchanged in shape): the room is immutable authored
 //! content — the attach-once half; the crate's translation is
-//! authored EDIT state that changes between frames, so it takes the
-//! model's per-frame half (the world layer — the R4 whole-object
-//! authoring rule's own 36-vert-box shape). This stage never
-//! re-attaches per edit.
+//! authored EDIT state that changes between frames, so it takes
+//! the model's per-frame half (the world layer — the R4
+//! whole-object authoring rule's own 36-vert-box shape). This
+//! stage never re-attaches per edit. BOTH halves draw on the one
+//! frame: the crate's world layer draws on the scene-backed frame
+//! through the frame recorder's dynamic-region draw (the stage-A
+//! latent defect — the world layer drew only on layers-only
+//! frames — closed by this integration in
+//! `engine_renderer`'s `vulkan::frame`; the composition is a
+//! command-level no-op for every scene-backed consumer that
+//! submits empty layers, which is all of them but this one).
 
 use engine_renderer::overlay::OverlayVertex;
 use engine_renderer::scene::{SceneVertex, push_box};
-use engine_renderer::{DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, RegionStatics};
+use engine_renderer::{
+    DynamicLayers, FrameCamera, FrameSubmission, LitVertex, OutputTarget, SceneFrame,
+};
 
 use crate::corner_demo::waypoint_orientation;
 use crate::math::{Mat4, camera_view, mul, perspective};
 
-/// Six vertices per quad — two complete triangles, the region
-/// pipeline's triangle-list emission unit (the statics admission's
-/// alignment contract and every box face's boundary).
+/// Six vertices per quad — two complete triangles, the lit mesh's
+/// triangle-list emission unit (every draw boundary the room's
+/// table carries is a multiple of it, the CA-15 admission
+/// contract).
 const QUAD_VERTICES: u32 = 6;
-
-/// The reference room's four static boxes, in LAYOUT ORDER (the
-/// floor first, then the three walls around the open +Z side):
-/// world min/max corners from
-/// `assets/reference-room/layout.json`, all concrete.
-const ROOM_BOXES: [([f32; 3], [f32; 3]); 4] = [
-    // Floor: the slab under the room; its top face at y = 0 is the
-    // walking surface.
-    ([-4.2, -0.2, -4.2], [4.2, 0.0, 4.0]),
-    // Left wall: the −X side.
-    ([-4.2, 0.0, -4.0], [-4.0, 3.0, 4.0]),
-    // Right wall: the +X side.
-    ([4.0, 0.0, -4.0], [4.2, 3.0, 4.0]),
-    // Back wall: the −Z side.
-    ([-4.2, 0.0, -4.2], [4.2, 3.0, -4.0]),
-];
-
-/// The room's concrete stand-in — the procedural concrete swatch's
-/// mid gray (`proc_texture`'s facade: `(0.42 + 0.14 · noise)` per
-/// channel, blue +2%), carried per-vertex under the region route's
-/// facet shading until the lit-material integration loads the
-/// reference room's own PNGs.
-const ROOM_CONCRETE: [f32; 3] = [0.49, 0.49, 0.50];
 
 /// The layout's editor camera: the eye, the look-at target, and
 /// the vertical field of view that frame both the starter crate
@@ -100,85 +94,10 @@ const EDITOR_FAR: f32 = 100.0;
 const CRATE_LOCAL_MIN: [f32; 3] = [-0.5, 0.0, -0.5];
 const CRATE_LOCAL_MAX: [f32; 3] = [0.5, 1.0, 0.5];
 /// The crate's world-layer color — a timber swatch standing in for
-/// `crate-wood.png` until the lit-material integration.
+/// `crate-wood.png` until the crate's own lit-material milestone
+/// (the crate rides the UNLIT region pipeline by the owner's
+/// ruling — RegionStatics's route — so its color stays per-vertex).
 const CRATE_COLOR: [f32; 3] = [0.58, 0.42, 0.26];
-
-/// Emits one FULL box — all six faces, six vertices per face (the
-/// layout contract's full-face boxes: 4 × 36 = 144 static
-/// vertices) as per-vertex-colored region geometry. The face order,
-/// corner winding, and per-face shading multipliers follow the
-/// region route's own box convention
-/// (`engine_renderer::scene::push_box` — top 1.0, bottom 0.45, the
-/// ±Z sides 0.80, the ±X sides 0.65), mapped to the layout's
-/// min/max-authored boxes; the room's boxes are rectangular in XZ
-/// (the floor is 8.4 × 8.2), so the square-footprint `push_box`
-/// itself cannot emit them — this is its min/max form over the SAME
-/// winding, so the statics admission's triangle alignment and the
-/// pipeline's culling see the proven convention.
-fn push_box_faces(vertices: &mut Vec<SceneVertex>, min: [f32; 3], max: [f32; 3]) {
-    let [x, y, z] = min;
-    let [r, t, f] = max;
-    let shade = |mult: f32| {
-        [
-            ROOM_CONCRETE[0] * mult,
-            ROOM_CONCRETE[1] * mult,
-            ROOM_CONCRETE[2] * mult,
-        ]
-    };
-    let face = |vertices: &mut Vec<SceneVertex>, quad: [[f32; 3]; 4], color: [f32; 3]| {
-        // The region convention flattened: (a, b, c) and (a, c, d).
-        for pos in [quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]] {
-            vertices.push(SceneVertex { pos, col: color });
-        }
-    };
-    // Top (+Y) and bottom (−Y).
-    face(
-        vertices,
-        [[x, t, f], [x, t, z], [r, t, z], [r, t, f]],
-        shade(1.0),
-    );
-    face(
-        vertices,
-        [[x, y, z], [x, y, f], [r, y, f], [r, y, z]],
-        shade(0.45),
-    );
-    // The ±Z sides.
-    face(
-        vertices,
-        [[x, y, z], [x, t, z], [r, t, z], [r, y, z]],
-        shade(0.80),
-    );
-    face(
-        vertices,
-        [[r, y, f], [r, t, f], [x, t, f], [x, y, f]],
-        shade(0.80),
-    );
-    // The ±X sides.
-    face(
-        vertices,
-        [[x, y, f], [x, t, f], [x, t, z], [x, y, z]],
-        shade(0.65),
-    );
-    face(
-        vertices,
-        [[r, y, z], [r, t, z], [r, t, f], [r, y, f]],
-        shade(0.65),
-    );
-}
-
-/// Assembles the reference room's [`RegionStatics`] — the content
-/// the hub attaches once per renderer through
-/// [`engine_renderer::Renderer::attach_region_statics`] (§3.1: the
-/// scene contract's unlit-material kind, upload-once device-local,
-/// drawn through the region pipeline). Pure and deterministic: the
-/// same bytes on every call (pinned by the battery below).
-pub(super) fn room_statics() -> RegionStatics {
-    let mut vertices = Vec::new();
-    for (min, max) in ROOM_BOXES {
-        push_box_faces(&mut vertices, min, max);
-    }
-    RegionStatics { vertices }
-}
 
 /// The crate's world-space box: local bounds plus the current
 /// authored translation — the RENDERING and SELECTION contract
@@ -315,15 +234,14 @@ pub(super) fn editor_view_projection(aspect: f32) -> Mat4 {
     )
 }
 
-/// One project-screen frame — the M2 submission shape since §3.1:
-/// the layout's editor camera, the crate on the world layer, the
-/// hub's HUD, and NO scene half (the layers-only shape — the room
-/// rides the RESIDENT static range attached once through
-/// [`room_statics`], drawn by the same region pipeline; no light,
-/// no lit pass, nothing dry to declare). The corner route's own
-/// one-tested-place discipline (`corner_submission`): the hub's
-/// project screen and the battery below share this builder, never
-/// re-deriving the frame shape.
+/// One project-screen frame — the M3 submission shape: the
+/// layout's editor camera, the crate on the world layer, the hub's
+/// HUD, and the room's DRY lit scene half (the day-preset light
+/// ONLY — no shadows, no population, no sky, no post, no wet; the
+/// layout's wet/rain comparisons are later milestones' content).
+/// The corner route's own one-tested-place discipline
+/// (`corner_submission`): the hub's project screen and the battery
+/// below share this builder, never re-deriving the frame shape.
 pub(super) fn project_submission<'a>(
     aspect: f32,
     extent: (u32, u32),
@@ -343,14 +261,23 @@ pub(super) fn project_submission<'a>(
             hud,
             ..Default::default()
         },
-        scene: None,
+        scene: Some(SceneFrame {
+            light: editor_light(),
+            shadows: None,
+            population: None,
+            population_snapshot: None,
+            sky: None,
+            post: false,
+            wet: None,
+        }),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine_renderer::RegionStatics;
+    use engine_renderer::lit_scene::{day_preset, lit_surface_color};
+    use engine_renderer::textures::ColorSemantics;
 
     /// The layout contract's four static boxes, in layout order —
     /// the oracle `assets/reference-room/layout.json` pins (the
@@ -363,26 +290,37 @@ mod tests {
         ([-4.2, 0.0, -4.2], [4.2, 3.0, -4.0]), // Back wall
     ];
     /// One full box: six faces × six vertices (the layout
-    /// contract's full-face emission — 4 × 36 = 144 static
-    /// vertices).
+    /// contract's full-face emission — 4 × 36 = 144 lit vertices).
     const BOX_VERTICES: usize = 36;
     /// The M2 restart check's crate translation (the layout's
     /// framed walkthrough edit).
     const RESTART_TRANSLATION: [f32; 3] = [1.25, 0.0, -1.5];
+    /// The emission order's per-face normals and UV axes —
+    /// `mesh_from_boxes`'s own convention, the facts the normals
+    /// witness slices against: front +Z, back −Z, right +X, left
+    /// −X, top +Y, underside −Y (authored last).
+    const FACES: [([f32; 3], [usize; 2]); 6] = [
+        ([0.0, 0.0, 1.0], [0, 1]),
+        ([0.0, 0.0, -1.0], [0, 1]),
+        ([1.0, 0.0, 0.0], [2, 1]),
+        ([-1.0, 0.0, 0.0], [2, 1]),
+        ([0.0, 1.0, 0.0], [0, 2]),
+        ([0.0, -1.0, 0.0], [0, 2]),
+    ];
 
     /// The static mesh is the layout's four boxes as FULL boxes, in
-    /// layout order: 144 static vertices, every vertex on its box's
+    /// layout order: 144 lit vertices, every vertex on its box's
     /// surface, all eight corners of every box present.
     #[test]
     fn the_static_mesh_is_four_full_boxes_in_layout_order() {
-        let room = room_statics();
+        let room = room_description();
         assert_eq!(
-            room.vertices().len(),
+            room.mesh.vertices.len(),
             LAYOUT_BOXES.len() * BOX_VERTICES,
-            "four full-face boxes: 144 static vertices"
+            "four full-face boxes: 144 lit vertices"
         );
         for (index, (min, max)) in LAYOUT_BOXES.iter().enumerate() {
-            let slice = &room.vertices()[index * BOX_VERTICES..][..BOX_VERTICES];
+            let slice = &room.mesh.vertices[index * BOX_VERTICES..][..BOX_VERTICES];
             for vertex in slice {
                 for axis in 0..3 {
                     assert!(
@@ -413,46 +351,36 @@ mod tests {
         }
     }
 
-    /// The room renders its authored colors — the region route's
-    /// per-face facet shading over the concrete stand-in (the unlit
-    /// kind's colors ARE the render; the lit route's "unlit reflects
-    /// nothing" invariant carried into the region form). Every face
-    /// is one flat `ROOM_CONCRETE × multiplier` in the emission
-    /// order (top 1.0, bottom 0.45, ±Z 0.80, ±X 0.65 — the region
-    /// box convention), and the floor's TOP face sits at y = 0 (the
-    /// walking surface the deleted ground-roles test named).
+    /// The room's lit inputs: every face's six vertices carry that
+    /// face's OUTWARD UNIT NORMAL and the planar one-tile-per-4 m
+    /// UV over the face's own axes — the Blinn-Phong equation's
+    /// geometry (a wrong or non-unit normal silently mis-shades
+    /// every face), in the emission order's convention. The
+    /// floor's TOP face (box 0, face 4) is the walking surface at
+    /// y = 0 with the +Y normal — the surface the wet roles name
+    /// and the gizmo drags along.
     #[test]
-    fn the_room_renders_per_face_shaded_concrete() {
-        let room = room_statics();
-        let facets = [
-            (1.0, "top"),
-            (0.45, "bottom"),
-            (0.80, "−Z"),
-            (0.80, "+Z"),
-            (0.65, "−X"),
-            (0.65, "+X"),
-        ];
+    fn the_room_carries_outward_face_normals_and_planar_uvs() {
+        let room = room_description();
         for (box_index, (_min, _max)) in LAYOUT_BOXES.iter().enumerate() {
-            for (face, (multiplier, name)) in facets.iter().enumerate() {
+            for (face, (normal, axes)) in FACES.iter().enumerate() {
                 let start = box_index * BOX_VERTICES + face * 6;
-                let face_vertices = &room.vertices()[start..][..6];
-                let expected = [
-                    ROOM_CONCRETE[0] * multiplier,
-                    ROOM_CONCRETE[1] * multiplier,
-                    ROOM_CONCRETE[2] * multiplier,
-                ];
-                for vertex in face_vertices {
+                for vertex in &room.mesh.vertices[start..][..6] {
                     assert_eq!(
-                        vertex.col, expected,
-                        "box {box_index}'s {name} face carries the facet-shaded concrete"
+                        vertex.normal, *normal,
+                        "box {box_index} face {face}: the outward unit normal"
+                    );
+                    assert_eq!(
+                        vertex.uv,
+                        axes.map(|axis| vertex.pos[axis] / 4.0),
+                        "box {box_index} face {face}: the planar UV at one tile per 4 m"
                     );
                 }
             }
         }
-        // The floor's top face (box 0, face 0) is the walking
-        // surface at y = 0.
-        for vertex in &room.vertices()[..6] {
+        for vertex in &room.mesh.vertices[4 * 6..][..6] {
             assert_eq!(vertex.pos[1], 0.0, "the floor's top face sits at y = 0");
+            assert_eq!(vertex.normal, [0.0, 1.0, 0.0]);
         }
     }
 
@@ -593,13 +521,14 @@ mod tests {
         );
     }
 
-    /// The project screen's frame shape since §3.1: the layout's
-    /// editor camera and eye, the crate on the world layer, the
-    /// passed HUD — and NO scene half (the layers-only shape: the
-    /// room rides the resident static range, so there is no light
-    /// and no corner-family pass to declare).
+    /// The project screen's frame shape: the layout's editor
+    /// camera and eye, the crate on the world layer, the passed
+    /// HUD — and the room's DRY lit scene half (the day-preset
+    /// light; no shadows, no population, no snapshot, no sky, no
+    /// post, no wet — the same dry pass set the pre-§3.1 stopgap
+    /// declared, now under the REAL light the ruling composes).
     #[test]
-    fn the_project_submission_is_the_layers_only_editor_frame() {
+    fn the_project_submission_declares_the_dry_lit_scene_half() {
         let extent = (780, 460);
         let aspect = 780.0 / 460.0;
         let world = crate_world_vertices(RESTART_TRANSLATION);
@@ -609,58 +538,94 @@ mod tests {
         assert_eq!(submission.output.window_size, extent);
         assert_eq!(submission.layers.world, world.as_slice());
         assert!(submission.layers.hud.is_empty());
+        let scene = submission
+            .scene
+            .as_ref()
+            .expect("the project screen declares the room's lit scene half");
+        assert_eq!(scene.light, day_preset());
+        assert!(scene.shadows.is_none(), "the dry viewport: no shadow pass");
+        assert!(scene.population.is_none(), "no population");
         assert!(
-            submission.scene.is_none(),
-            "layers-only: the room is the resident range, not a scene half"
+            scene.population_snapshot.is_none(),
+            "no retained population snapshot"
         );
+        assert!(scene.sky.is_none(), "no sky pass");
+        assert!(!scene.post, "no HDR post chain");
+        assert!(scene.wet.is_none(), "no wet reflection");
     }
 
-    /// §3.1's CONTRACT WITNESS (the M2 half): the room's statics —
-    /// per-vertex-colored `SceneVertex` geometry — ADMIT through the
-    /// scene contract's typed unlit-material kind. At the base the
-    /// kind did not exist (the contract admitted lit textured
-    /// Blinn-Phong `LitVertex` meshes only), so the room rode the
-    /// LIT attach with the unlit-light collapse as a stopgap — the
-    /// stage-A doc's own "re-joining them through a resident
-    /// upload-once scene is the renderer-side unlit-material
-    /// contract another lane owns". This lane is that contract: the
-    /// room's immutable vertices attach through the unlit kind, and
-    /// the 144 static vertices (3,456 bytes) upload ONCE.
+    /// The lit route's CONTRACT WITNESS: the room's description —
+    /// the LitVertex mesh, the material table, the albedo set, the
+    /// bounds, the wet roles — ADMITS through the lit tier's typed
+    /// whole-description validation
+    /// ([`SceneDescription::validate`], the check
+    /// [`Renderer::attach_scene`] runs device-free before anything
+    /// is built). The draw table is ONE concrete range plus the
+    /// compiled shape's two empty fillers; the material table is
+    /// the room's one lit concrete in the compiled three-entry
+    /// shape; the albedo set is the ONE concrete swatch at the
+    /// typed procedural extent. Two assemblies are byte-identical
+    /// (the attach path's determinism), and the mesh is the room's
+    /// own content — not the crate's world-layer box.
     #[test]
-    fn the_room_statics_admit_through_the_scene_contract() {
-        let statics = room_statics();
-        let admitted = statics
-            .admit()
-            .expect("the reference room's statics are valid unlit content");
+    fn the_room_description_admits_through_the_lit_scene_contract() {
+        let room = room_description();
+        room.validate().expect("the reference room's description is valid lit content");
+        let count = (LAYOUT_BOXES.len() * BOX_VERTICES) as u32;
         assert_eq!(
-            admitted.vertex_count(),
-            LAYOUT_BOXES.len() as u32 * BOX_VERTICES as u32,
-            "four full-face boxes: 144 static vertices"
+            room.mesh.draws,
+            vec![0..count, count..count, count..count],
+            "one concrete draw range plus the compiled shape's empty fillers"
+        );
+        assert_eq!(room.materials, ROOM_MATERIALS.to_vec());
+        assert_eq!(
+            room.materials.len(),
+            PASS_FAMILY_MATERIAL_COUNT,
+            "the pass families' compiled shape"
         );
         assert_eq!(
-            admitted.byte_len(),
-            3_456,
-            "the one-time upload size — the bytes that would ride every \
-             frame's world-layer copy on the batch path"
+            room.textures.textures,
+            vec![procedural_texture(1)],
+            "the ONE concrete swatch, byte-stable"
         );
-        assert_eq!(admitted.vertices(), statics.vertices());
-        assert_eq!(statics, room_statics(), "two assemblies are byte-identical");
-        // Own content: the room's statics are neither the crate's
-        // box nor the empty range.
+        assert_eq!(
+            room.textures.textures[0].len() as u64,
+            TextureExtent::PROC_ALBEDO.byte_len(),
+            "the typed procedural extent's byte contract"
+        );
+        assert_eq!(
+            room.mesh.vertices.len(),
+            BOX_VERTICES * LAYOUT_BOXES.len(),
+            "the room's own mesh — not the crate's 36-vertex box"
+        );
         assert_ne!(
-            admitted.vertices(),
-            crate_world_vertices([0.0; 3]).as_slice(),
+            room.mesh.vertices[0].pos,
+            crate_world_vertices([0.0; 3])[0].pos,
             "the room is not the crate"
         );
+        assert_eq!(room_description(), room, "two assemblies are byte-identical");
     }
 
-    /// §3.1's UPLOAD-COUNT WITNESS (the M2 half): the room LEAVES
-    /// the per-frame world-layer copy ENTIRELY — the project screen's
-    /// submission carries ONLY the crate (36 vertices, 864 bytes per
-    /// frame) on the world layer, the room's 3,456 static bytes ride
-    /// the resident range ONCE at attach, and the frame declares no
-    /// scene half (the layers-only shape: no light, no lit pass —
-    /// the unlit region route needs none).
+    /// The UPLOAD-COUNT WITNESS (the §3.1 comparison, lit form):
+    /// the room's bytes ride the ATTACH ONCE and the frame's
+    /// per-frame batch carries ONLY the crate — the §3.1 measured
+    /// prize (the room out of the per-frame world-layer copy)
+    /// HOLDS on the lit route, because `attach_scene` is the same
+    /// upload-once shape `attach_region_statics` is:
+    ///
+    /// | row | §3.1 unlit route | this lane's lit route |
+    /// |---|---|---|
+    /// | room mesh, one-time | 3,456 B (144 × 24-B `SceneVertex`) | 4,608 B (144 × 32-B `LitVertex`) |
+    /// | room albedo, one-time | — | 262,144 B (the one 256² RGBA8 swatch) |
+    /// | room mesh, per frame | 0 | 0 |
+    /// | crate, per frame | 864 B | 864 B |
+    /// | scene-half uniform, per frame | — (layers-only) | 112 B (`FrameParams`, the WGSL-pinned layout) |
+    ///
+    /// The +1,152 one-time bytes buy the normal + UV the
+    /// Blinn-Phong equation consumes; the 112-B uniform is the
+    /// light the frame declares (the only per-frame scene-half
+    /// write on the dry editor frame — no shadow, population, sky,
+    /// post, or wet state exists to write).
     #[test]
     fn the_resident_room_leaves_the_crate_alone_in_the_per_frame_batch() {
         let extent = (780, 460);
@@ -677,40 +642,60 @@ mod tests {
             864,
             "the per-frame world-layer bytes: the crate alone"
         );
+        let scene = submission.scene.as_ref().expect("the lit scene half");
         assert!(
-            submission.scene.is_none(),
-            "the layers-only shape — the room rides the resident range, \
-             not a per-frame scene half"
+            scene.population.is_none() && scene.population_snapshot.is_none(),
+            "no per-frame population bytes on any route"
         );
-        let statics = room_statics();
+        let room = room_description();
         assert_eq!(
-            statics.admit().expect("the room admits").byte_len(),
-            3_456,
-            "the room's bytes appear ONCE at attach, never per frame"
+            std::mem::size_of_val(room.mesh.vertices.as_slice()),
+            4_608,
+            "the room's one-time mesh upload: 144 lit vertices × 32 B"
+        );
+        assert_eq!(
+            std::mem::size_of_val(room.textures.textures.as_slice())
+                + room.textures.textures.iter().map(Vec::len).sum::<usize>(),
+            262_144,
+            "the room's one-time albedo upload: the single swatch's bytes"
         );
     }
 
-    /// §3.1's REFUSAL TEETH (the M2 half): the admission validates
-    /// the room's unlit content like every other kind — a ragged
-    /// tail, a nonfinite component, and an empty range all refuse,
+    /// The lit tier's REFUSAL TEETH: the whole-description
+    /// validation refuses the room's malformed forms exactly as it
+    /// refuses every other scene's — a non-power-of-two shininess
+    /// (the shader's repeated-squaring exponent is exact only for
+    /// powers of two), a nonfinite vertex component (malformed
+    /// geometry reaches the shaders silently otherwise), an
+    /// off-extent albedo, and an inverted draw range all refuse,
     /// building nothing.
     #[test]
     fn a_malformed_room_refuses_admission() {
-        let mut ragged = room_statics();
-        ragged.vertices.push(ragged.vertices[0]);
-        let refusal = ragged.admit().expect_err("a ragged tail refuses admission");
-        assert!(refusal.to_string().contains("triangle"), "{refusal}");
-        let mut nonfinite = room_statics();
-        nonfinite.vertices[0].pos[2] = f32::INFINITY;
+        let mut authored = room_description();
+        authored.materials[0].shininess = 12;
+        let refusal = authored
+            .validate()
+            .expect_err("a non-power-of-two shininess refuses admission");
+        assert!(refusal.to_string().contains("power of two"), "{refusal}");
+        let mut nonfinite = room_description();
+        nonfinite.mesh.vertices[0].pos[2] = f32::INFINITY;
         let refusal = nonfinite
-            .admit()
+            .validate()
             .expect_err("a nonfinite position refuses admission");
-        assert!(refusal.to_string().contains("finite"), "{refusal}");
-        let empty = RegionStatics {
-            vertices: Vec::new(),
-        };
-        let refusal = empty.admit().expect_err("an empty range refuses admission");
-        assert!(refusal.to_string().contains("empty"), "{refusal}");
+        assert!(refusal.to_string().contains("nonfinite"), "{refusal}");
+        let mut off_extent = room_description();
+        off_extent.textures.textures[0] = vec![0; 4];
+        let refusal = off_extent
+            .validate()
+            .expect_err("an off-extent albedo refuses admission");
+        assert!(refusal.to_string().contains("bytes"), "{refusal}");
+        let mut inverted = room_description();
+        let count = inverted.mesh.vertices.len() as u32;
+        inverted.mesh.draws[1] = count..count - 6;
+        let refusal = inverted
+            .validate()
+            .expect_err("an inverted draw range refuses admission");
+        assert!(refusal.to_string().contains("inverted"), "{refusal}");
     }
 
     /// The DRIFT GATE (the corner scene's own discipline, now
@@ -722,7 +707,8 @@ mod tests {
     #[test]
     fn the_production_box_table_matches_the_layout_oracle() {
         assert_eq!(
-            ROOM_BOXES, LAYOUT_BOXES,
+            ROOM_BOXES.map(|box_| (box_.min, box_.max)),
+            LAYOUT_BOXES,
             "the authored table is the layout contract, in layout order"
         );
     }
@@ -843,5 +829,68 @@ mod tests {
             .expect("an out-of-window below-horizon pixel still maps");
         assert!(ground.iter().all(|value| value.is_finite()));
         assert_eq!(ground[1], 0.0);
+    }
+
+    /// The LOOK WITNESS (the lit-material integration's own bar):
+    /// the room renders LIT Blinn-Phong under the day preset —
+    /// NOT the pre-§3.1 unlit-light collapse (every face exactly
+    /// its albedo) and not the §3.1 facet-shaded stand-in. Through
+    /// the CPU oracle (`lit_surface_color`, the equation the
+    /// shader reproduces) over the room's own authored inputs: the
+    /// albedo is the concrete swatch's OWN texel as the D-G5-1
+    /// linear-data role decodes it (the exact value the sampler
+    /// returns for those bytes), and the day sun from the
+    /// southwest at 45° elevation lights the walking surface
+    /// (NdotL > 0 — the diffuse term present, every channel above
+    /// ambient-only) while the back wall's inner face (normal +Z)
+    /// faces away (NdotL clamped to 0 — the step gate) and renders
+    /// EXACTLY albedo · ambient, bit-for-bit the collapsed term
+    /// the away face is owed.
+    #[test]
+    fn the_room_renders_lit_blinn_phong_under_the_day_preset() {
+        let room = room_description();
+        // The swatch's first texel, decoded exactly as the
+        // linear-data role's sampling boundary decodes it.
+        let texel: [u8; 4] = room.textures.textures[0][..4].try_into().unwrap();
+        let decoded = ColorSemantics::LinearData.decode_texel(texel);
+        let albedo = [decoded[0], decoded[1], decoded[2]];
+        let light = editor_light();
+        assert_eq!(light, day_preset(), "the editor light is the reference day preset");
+        let material = room.materials[0];
+        let view_from = |point: [f32; 3]| std::array::from_fn(|axis| EDITOR_EYE[axis] - point[axis]);
+        // The walking surface (the floor's top face, normal +Y)
+        // faces the 45° sun: the lit equation, diffuse present.
+        let lit = lit_surface_color(
+            albedo,
+            [0.0, 1.0, 0.0],
+            view_from([0.0, 0.0, 0.0]),
+            material,
+            light,
+        );
+        for channel in 0..3 {
+            assert!(
+                lit[channel] > albedo[channel] * light.ambient[channel],
+                "channel {channel}: the walking surface is LIT ({:?} vs ambient-only {:?})",
+                lit,
+                albedo.map(|value| value * light.ambient[channel])
+            );
+        }
+        // The back wall's inner face (normal +Z) faces away from
+        // the southwest sun: NdotL = 0 kills diffuse AND specular
+        // — exactly albedo · ambient, bit-for-bit.
+        let away = lit_surface_color(
+            albedo,
+            [0.0, 0.0, 1.0],
+            view_from([0.0, 1.5, -3.9]),
+            material,
+            light,
+        );
+        for channel in 0..3 {
+            assert_eq!(
+                away[channel],
+                albedo[channel] * light.ambient[channel],
+                "channel {channel}: the away face is exactly ambient-dominated"
+            );
+        }
     }
 }
