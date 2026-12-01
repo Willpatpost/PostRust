@@ -561,6 +561,76 @@ else
   failed "a phantom --test target was not caught by the tree-side enumeration"
 fi
 
+# (nov29audit DOCS-09 + the DOCS-16 remainder, 2026-11-30 — the
+# evening owner directive §2/§3, which IS the "owner confirm first"
+# the DOCS-09 finding required) The CONCURRENCY + macOS-fmt census,
+# the structure-class shape pins with teeth: the top-level
+# concurrency group must be EVENT-DISCRIMINATED (github.workflow +
+# github.ref + github.event_name — a workflow_dispatch run's group
+# is DISTINCT from any push/PR run's, so a push can never cancel a
+# manual verification run) and cancel-in-progress must discriminate
+# workflow_dispatch (the directive's non-negotiable carve-out:
+# manual verification runs never cancel each other); and the
+# macos-arm64 job must carry NO fmt step (rustfmt output is
+# platform-deterministic for the same source; the build-and-test
+# Linux leg gates it). The negative controls below doctor the
+# workflow three ways — the carve-out dropped (cancel
+# unconditional), the event name missing from the group, an fmt
+# step re-added to macos-arm64 — and each must break its census
+# (the DOCS-17 anchor-precedent teeth discipline).
+echo "concurrency + macOS fmt (DOCS-09 + DOCS-16 remainder):"
+concurrency_census() { # $1 = workflow file; 0 iff the DOCS-09 shape holds
+  [ "$(grep -c '^concurrency:' "$1" 2>/dev/null || true)" -eq 1 ] || return 1
+  grep -qF 'group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}' "$1" || return 1
+  grep -qF "cancel-in-progress: \${{ github.event_name != 'workflow_dispatch' }}" "$1" || return 1
+  return 0
+}
+macos_fmt_census() { # $1 = workflow file; 0 iff the macos-arm64 job carries no fmt step
+  blk=$(sed -n '/^  macos-arm64:/,/^  heavy-shard:$/p' "$1")
+  printf '%s\n' "$blk" | grep -q 'runs-on: macos-15' || return 1
+  n=$(printf '%s\n' "$blk" | grep -c 'cargo fmt' || true)
+  m=$(printf '%s\n' "$blk" | grep -c 'name: Format check' || true)
+  [ "$n" -eq 0 ] && [ "$m" -eq 0 ] || return 1
+  return 0
+}
+if concurrency_census "$wf"; then
+  note "the concurrency group is event-discriminated and cancel-in-progress spares workflow_dispatch"
+else
+  failed "the top-level concurrency block is missing or not event-discriminated (the DOCS-09 shape)"
+fi
+if macos_fmt_census "$wf"; then
+  note "the macos-arm64 job carries no fmt step (the Linux leg gates fmt)"
+else
+  failed "the macos-arm64 job still carries an fmt step (the DOCS-16 remainder not landed)"
+fi
+# Negative controls (the censuses must bite): the carve-out dropped
+# so cancel is unconditional — a dispatch run could be cancelled.
+sed 's|^  cancel-in-progress: .*|  cancel-in-progress: true|' "$wf" > "$doctor"
+if concurrency_census "$doctor"; then
+  failed "an unconditional cancel-in-progress passed the census (the dispatch carve-out cannot bite)"
+else
+  note "dropping the dispatch carve-out (cancel unconditional) breaks the census"
+fi
+# The event name missing from the group — a push run would share a
+# dispatch run's group and could cancel it.
+sed 's|^  group: .*|  group: ${{ github.workflow }}-${{ github.ref }}|' "$wf" > "$doctor"
+if concurrency_census "$doctor"; then
+  failed "a group without the event name passed the census (a push could cancel a dispatch run)"
+else
+  note "the event name missing from the group breaks the census"
+fi
+# An fmt step re-added to the macos-arm64 job (inserted before the
+# SECOND Clippy name line — build-and-test's is the first) — the
+# dropped redundancy returning.
+awk 'BEGIN{n=0}
+/^      - name: Clippy \(deny warnings\)$/ {n++; if (n==2) {print "      - name: Format check"; print "        run: cargo fmt --all -- --check"}}
+{print}' "$wf" > "$doctor"
+if macos_fmt_census "$doctor"; then
+  failed "a re-added macos fmt step passed the census (the drop cannot bite)"
+else
+  note "an fmt step re-added to macos-arm64 breaks the census"
+fi
+
 if [ "$failures" -ne 0 ]; then
   printf 'ci-count-gate-selftest: %d FAILURE(S)\n' "$failures"
   exit 1

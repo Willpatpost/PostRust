@@ -89,7 +89,14 @@ bars = owner rig, §1). Each entry names its natural landing surface as the reco
   CPU half (triangle-set differential) + CI half (the NEW A/B byte-equality
   lavapipe gate in `render_encounter`) landed; the rig half stays §1 row 16.
   The room's look is the facet-shaded concrete stand-in until the
-  lit-material integration (an owner decision which route that composes on).
+  lit-material integration — DECIDED 2026-11-30 (the owner's evening
+  ratification pass): the room's lit material composes on the ADMITTED
+  LIT-TEXTURED LitVertex pipeline (RegionStatics stays the unlit/static
+  specialist — no second lighting contract; the lit pipeline is the
+  teeth-proven route with shadow/skinning composition and is where M5's
+  imported glTF meshes ride anyway, so the room integrated through it
+  survives asset import unchanged). Provenance:
+  OWNER-DIRECTIVE-2026-11-30-evening.md (the campaign logs).
   WHAT (the original entry): an unlit vertex-colored material kind in the
   R4/G4 scene contract (admission
   admits lit textured Blinn-Phong `LitVertex` meshes only; the encounter's statics are

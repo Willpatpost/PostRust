@@ -1194,3 +1194,35 @@ the pre-ratification ledger (`docs/nov29audit-pre-ratifications.md`, branch
    8/0/2; the old `grep -c` read 1 — reproduced RED before the fix,
    GREEN after). No pin moves (occurrences == lines in the normal
    case); selftest all cases green; docs gate green.
+
+- **23:56Z** — **THE OWNER'S EVENING RATIFICATION PASS — all eight rulings
+   recorded** (provenance: `OWNER-DIRECTIVE-2026-11-30-evening.md` in the
+   campaign logs — the owner reviewed the evening owner-items report and the
+   Category-A decision brief on the rig machine and ruled "I agree with all
+   8"; RECORD ONLY, no code; the register row is
+   docs/nov29audit @ `321bf38`): **(a)** the twelve P2 pre-ratifications
+   CONFIRMED as executed (PERSIST-01/02, SLICE-01, CORE-01/02, RENDER-01/02,
+   DOCS-01/02/03/04, SHELL-01 — including CORE-01's saturation arm and
+   PERSIST-02's narrow scope, the P5 §4 parked boundaries stay parked in
+   full); **(b)** SHELL-10's documented-pair choice CONFIRMED, the fifo→Fifo
+   unification REJECTED for now (an M3-era presentation-options fold if
+   ever wanted, never a standalone lane); **(c)** PERSIST-03's
+   witness-form waiver CONFIRMED (briefs specify evidence GOALS, not
+   evidence FORMS — the substitute evidence exceeds the requested form);
+   **(d)** SLICE-05's fold CONFIRMED (capacity 128 stands; the D5 pins are
+   the tripwire); **(e)** the M2 design rulings — the gizmo KEEPS the
+   anchor-derived ground-plane drag through M3 (a 3-axis gizmo earns itself
+   only when vertical placement editing demands it; presentation-layer over
+   the same edit machine), close DISCARDS unsaved edits (the confirm dialog
+   deferred to the valuable-data release gate), and the room's lit material
+   composes on the ADMITTED LIT-TEXTURED LitVertex pipeline (RegionStatics
+   stays the unlit/static specialist — no second lighting contract; the
+   M2 stage-C and §3.1 landing records carry the decided notes, and
+   IDEA-BOARD §3.1's sentence now records the decision). The same
+   directive APPROVED + DISPATCHED: DOCS-09 (the CI concurrency group with
+   the non-negotiable dispatch-run carve-out — the last P3), DOCS-16's
+   macOS-fmt drop (foldable with DOCS-09), and the measured clippy-lints
+   baseline (undocumented_unsafe_blocks = "warn" incl. the tests/common
+   ripple — exactly the measured candidate). Explicitly NOT authorized:
+   M3 kickoff, PERSIST-17's mechanical follow-ups, the combat-twin scratch
+   arm, IDEA-BOARD §3.2+ — all stop at the owner's door.
