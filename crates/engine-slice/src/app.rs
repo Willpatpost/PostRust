@@ -20,6 +20,12 @@ mod edit;
 #[cfg(feature = "presentation")]
 mod hub;
 #[cfg(feature = "presentation")]
+mod inspector;
+#[cfg(feature = "presentation")]
+mod ops;
+#[cfg(feature = "presentation")]
+mod outliner;
+#[cfg(feature = "presentation")]
 mod viewport;
 #[cfg(feature = "presentation")]
 pub use hub::run_hub;

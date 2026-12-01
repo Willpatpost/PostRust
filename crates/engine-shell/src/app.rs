@@ -423,6 +423,16 @@ impl ShellApp {
         self.input.set_focus_owner(owner);
     }
 
+    /// The current focus owner (M2/M3) — the read side of the token.
+    /// M3's hub reads the LIVE owner (not the polled snapshot,
+    /// which this frame's events may have already transferred) to
+    /// arbitrate the viewport's ownership re-assert against an
+    /// inspector field's active entry: re-asserting over a live
+    /// field would displace it the frame it began.
+    pub fn focus_owner(&self) -> Option<FocusOwner> {
+        self.input.focus_owner()
+    }
+
     /// The current focus owner marks its interaction PENDING (M2) —
     /// the drive side of [`InputState::begin_interaction`]. The
     /// gizmo's drag begins here.

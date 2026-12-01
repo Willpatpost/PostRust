@@ -46,14 +46,16 @@ recursive audits.
   `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
   actuals at each integration — the literals live in `engine-ci.yml` and are the
-  verifiable truth at each tree):** at the na24 landing (the PERSIST-16 migration
-  + the racing-seam corrective) the tests-shard legs are core 711 / persist 914
-  / renderer 394 (sum **2019** passed / 2 ignored / 48 result lines; the core
-  leg's Darwin variant 645/1/18 — engine-shell is excluded on Darwin;
-  persist's case statement 914/911/861); the heavy battery (engine-slice,
+  verifiable truth at each tree):** at the 2026-12-01 m3e landing (the M3 editor
+  core: the pitch-limit fix + the undo op-stack + outliner + inspector) the
+  tests-shard legs are core 713 / persist 914
+  / renderer 394 (sum **2021** passed / 2 ignored / 48 result lines; the core
+  leg's Darwin variant 647/1/18 — engine-shell is excluded on Darwin, the
+  engine-core witnesses are platform-uniform; persist's case statement
+  914/911/861); the heavy battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 556 / g2 104 / g3 254 (sum
-  **914 / 68 / 91**); the main-matrix job's renderer-release leg carries
+  the heavy-shard matrix's THREE groups — g1 569 / g2 104 / g3 255 (sum
+  **928 / 68 / 91**); the main-matrix job's renderer-release leg carries
   **394 / 0 / 9**; the persist local-only battery's exclusion map is **154
   (153 non-Linux) over 12 result lines**. The five pin-carrying jobs: the main
   matrix (its renderer-release battery), the tests-shard core/persist/renderer

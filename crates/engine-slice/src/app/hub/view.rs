@@ -5,6 +5,8 @@ use std::path::Path;
 use engine_renderer::overlay::{AtlasText, OverlayVertex, push_rect_px};
 use engine_shell::Keycode;
 
+use crate::app::inspector::{AXIS_NAMES, format_axis};
+
 use super::{Action, Hub, PathField, ProjectChoice, RECENT_PAGE_SIZE, Screen};
 
 pub(super) const MENU_SIZE: (u32, u32) = (780, 460);
@@ -16,6 +18,10 @@ const BACKGROUND: [f32; 4] = [0.06, 0.086, 0.14, 1.0];
 const BUTTON: [f32; 4] = [0.13, 0.18, 0.26, 1.0];
 const PRESSED: [f32; 4] = [0.24, 0.33, 0.43, 1.0];
 const FIELD: [f32; 4] = [0.09, 0.13, 0.20, 1.0];
+/// The M3 panels' translucent backing — the summary band's own
+/// color, so the panels read as the same HUD surface family over
+/// the live scene (the crate still renders behind them).
+const PANEL: [f32; 4] = [0.04, 0.055, 0.09, 0.78];
 const GLYPH_ADVANCE: f32 = 9.0;
 const PATH_RECT: [f32; 4] = [38.0, 191.0, 704.0, 46.0];
 
@@ -173,27 +179,69 @@ const fn recent_row(
     ]
 }
 
+/// The M3 project-screen panels, in MENU-SPACE units (the layout
+/// scales them). Both sit BELOW the summary band (which stays
+/// non-interactive — the crate's screen presence behind it remains
+/// directly draggable, the m2c form) and BESIDE the crate's screen
+/// area, so neither panel covers the authored object the viewport
+/// must keep picking. The buttons moved down one row to make room
+/// (y 282 -> 336; the error lines at 382 stay clear).
+const OUTLINER_PANEL: [f32; 4] = [38.0, 232.0, 176.0, 100.0];
+const INSPECTOR_PANEL: [f32; 4] = [560.0, 232.0, 182.0, 100.0];
+/// The outliner's row geometry: one row per authored object, 24 px
+/// apart under the panel header. The hit-test slots and the
+/// rendering share this table (never re-derived in two places).
+const OUTLINER_ROW_COUNT: usize = 1;
+const OUTLINER_ROW_TOP: f32 = 256.0;
+const OUTLINER_ROW_HEIGHT: f32 = 22.0;
+/// The inspector's field geometry: one field per translation axis,
+/// 24 px apart, label left of the field.
+const INSPECTOR_FIELD_TOP: f32 = 256.0;
+const INSPECTOR_FIELD_WIDTH: f32 = 132.0;
+const INSPECTOR_FIELD_HEIGHT: f32 = 20.0;
+
+/// One outliner row's hit rect (menu space).
+fn outliner_row_rect(slot: usize) -> [f32; 4] {
+    [
+        46.0,
+        OUTLINER_ROW_TOP + slot as f32 * 24.0,
+        160.0,
+        OUTLINER_ROW_HEIGHT,
+    ]
+}
+
+/// One inspector field's rect (menu space), by axis (0 = X,
+/// 1 = Y, 2 = Z).
+fn inspector_field_rect(axis: usize) -> [f32; 4] {
+    [
+        590.0,
+        INSPECTOR_FIELD_TOP + axis as f32 * 24.0,
+        INSPECTOR_FIELD_WIDTH,
+        INSPECTOR_FIELD_HEIGHT,
+    ]
+}
+
 const PROJECT_BUTTONS: &[Button] = &[
     Button {
         action: Action::Save,
         key: Keycode::S,
         label: "Save",
         shortcut: "S",
-        rect: [38.0, 282.0, 182.0, 44.0],
+        rect: [38.0, 336.0, 182.0, 44.0],
     },
     Button {
         action: Action::Close,
         key: Keycode::C,
         label: "Close Project",
         shortcut: "C",
-        rect: [234.0, 282.0, 234.0, 44.0],
+        rect: [234.0, 336.0, 234.0, 44.0],
     },
     Button {
         action: Action::Quit,
         key: Keycode::Q,
         label: "Quit",
         shortcut: "Q",
-        rect: [486.0, 282.0, 134.0, 44.0],
+        rect: [486.0, 336.0, 134.0, 44.0],
     },
 ];
 
@@ -258,21 +306,74 @@ impl Layout {
         ]
     }
 
+    /// A pointer position in SDL POINTS converted to MENU-SPACE
+    /// units — the single conversion every hit test shares (the
+    /// `button_at` precedent, factored once for M3's panels).
+    /// `None` on a zero-sized frame, where no conversion exists.
+    fn menu_point(&self, logical: (u32, u32), [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+        if self.scale == 0.0 || logical.0 == 0 || logical.1 == 0 {
+            return None;
+        }
+        Some([
+            (x * self.extent.0 as f32 / logical.0 as f32 - self.origin[0]) / self.scale,
+            (y * self.extent.1 as f32 / logical.1 as f32 - self.origin[1]) / self.scale,
+        ])
+    }
+
     pub(super) fn button_at(
         &self,
         hub: &Hub,
         logical: (u32, u32),
-        [x, y]: [f32; 2],
+        position: [f32; 2],
     ) -> Option<Action> {
-        if self.scale == 0.0 || logical.0 == 0 || logical.1 == 0 {
-            return None;
-        }
-        let x = (x * self.extent.0 as f32 / logical.0 as f32 - self.origin[0]) / self.scale;
-        let y = (y * self.extent.1 as f32 / logical.1 as f32 - self.origin[1]) / self.scale;
+        let [x, y] = self.menu_point(logical, position)?;
         hub.buttons().find_map(|button| {
             let [left, top, width, height] = button.rect;
             (x >= left && x < left + width && y >= top && y < top + height).then_some(button.action)
         })
+    }
+
+    /// The outliner ROW a pointer press hits (menu space), by slot —
+    /// `None` off the rows or beyond the authored object count.
+    pub(super) fn outliner_row_at(&self, logical: (u32, u32), position: [f32; 2]) -> Option<usize> {
+        let [x, y] = self.menu_point(logical, position)?;
+        (0..OUTLINER_ROW_COUNT).find(|&slot| {
+            let [left, top, width, height] = outliner_row_rect(slot);
+            x >= left && x < left + width && y >= top && y < top + height
+        })
+    }
+
+    /// The inspector FIELD a pointer press hits (menu space), by
+    /// axis — `None` off the fields.
+    pub(super) fn inspector_field_at(
+        &self,
+        logical: (u32, u32),
+        position: [f32; 2],
+    ) -> Option<usize> {
+        let [x, y] = self.menu_point(logical, position)?;
+        (0..3).find(|&axis| {
+            let [left, top, width, height] = inspector_field_rect(axis);
+            x >= left && x < left + width && y >= top && y < top + height
+        })
+    }
+
+    /// Whether a pointer position (SDL points) is over one of the
+    /// project screen's PANEL surfaces — the outliner or inspector
+    /// background, rows and fields included (their rects sit inside
+    /// the panels). The summary band is deliberately NOT a panel:
+    /// it never consumed a press in m2c and the crate behind its
+    /// lower half stays directly draggable. This is the pointer
+    /// half of the never-fight contract: the hub drops a
+    /// panel-consumed press from the edit machine's snapshot view.
+    pub(super) fn over_project_panels(&self, logical: (u32, u32), position: [f32; 2]) -> bool {
+        let Some([x, y]) = self.menu_point(logical, position) else {
+            return false;
+        };
+        [OUTLINER_PANEL, INSPECTOR_PANEL]
+            .iter()
+            .any(|&[left, top, width, height]| {
+                x >= left && x < left + width && y >= top && y < top + height
+            })
     }
 }
 
@@ -419,7 +520,10 @@ impl HubView {
                 self.text(layout, [38.0, 167.0], 1.0, &clipped(&path, 77), MUTED);
                 // The summary carries the WORKING translation (the
                 // current authored state — live through a drag,
-                // kept by a save) and the dirty flag's own color.
+                // kept by a save, restored by an undo) and the
+                // dirty flag's own color; the dirty line names
+                // itself inside the band (M3 tightened the band's
+                // content to make room for the panels below).
                 let object = state.project.object();
                 let summary = format!(
                     "Object {}  {}  {:?}",
@@ -429,21 +533,123 @@ impl HubView {
                 );
                 self.text(
                     layout,
-                    [38.0, 209.0],
+                    [38.0, 195.0],
                     1.25,
                     &clipped(&summary, 61),
                     if state.edit.dirty() { ERROR } else { ACCENT },
                 );
                 // The dirty indicator: an unsaved committed edit
-                // names itself below the band until the save clears
-                // it (a cancelled drag never shows).
+                // names itself until the save clears it (a
+                // cancelled drag never shows; an undo returning to
+                // the saved translation clears it honestly).
                 if state.edit.dirty() {
                     self.text(
                         layout,
-                        [38.0, 240.0],
+                        [38.0, 214.0],
                         1.0,
                         "Unsaved changes - save with S",
                         ERROR,
+                    );
+                }
+                // The M3 outliner panel: the project's authored
+                // objects with their stable IDs, the selected row
+                // highlighted (the viewport's pick and a row click
+                // write the same slot).
+                self.rect(layout, OUTLINER_PANEL, PANEL);
+                self.text(layout, [50.0, 240.0], 1.0, "Outliner", PAPER);
+                let selected = state.outliner.selected();
+                for slot in 0..OUTLINER_ROW_COUNT {
+                    let row = outliner_row_rect(slot);
+                    let row_selected = selected == Some(object.id);
+                    if row_selected {
+                        // The selected row's marker bar.
+                        self.rect(layout, [row[0] - 4.0, row[1], 3.0, row[3]], ACCENT);
+                    }
+                    self.text(
+                        layout,
+                        [row[0] + 8.0, row[1] + 6.0],
+                        1.0,
+                        &clipped(
+                            &format!("{}  {}", object.id, display_text(&object.name)),
+                            17,
+                        ),
+                        if row_selected { ACCENT } else { PAPER },
+                    );
+                }
+                // The M3 inspector panel: the selected object's
+                // numeric transform fields (X/Y/Z). Player
+                // configuration is deliberately NOT exposed at M3
+                // (the roadmap's line — the pitch-limit fix landed
+                // first in engine-core).
+                self.rect(layout, INSPECTOR_PANEL, PANEL);
+                self.text(layout, [572.0, 240.0], 1.0, "Inspector", PAPER);
+                // The undo hint carries the live depth (how many
+                // committed ops the in-session history holds —
+                // empty after a reopen: undo does not survive
+                // restart at M3).
+                let hint = format!("Ctrl+Z/Y {}", state.ops.depth());
+                self.text(
+                    layout,
+                    [
+                        INSPECTOR_PANEL[0] + INSPECTOR_PANEL[2]
+                            - 12.0
+                            - GLYPH_ADVANCE * hint.len() as f32,
+                        240.0,
+                    ],
+                    1.0,
+                    &hint,
+                    MUTED,
+                );
+                if selected.is_some() {
+                    for (axis, name) in AXIS_NAMES.iter().enumerate() {
+                        let field = inspector_field_rect(axis);
+                        let active = state.inspector.is_active() && state.inspector.axis() == axis;
+                        self.rect(
+                            layout,
+                            field,
+                            if active && state.inspector.select_all() {
+                                PRESSED
+                            } else {
+                                FIELD
+                            },
+                        );
+                        self.text(layout, [field[0] - 16.0, field[1] + 4.0], 1.0, name, MUTED);
+                        if active {
+                            let draft = display_text(state.inspector.draft());
+                            self.text(
+                                layout,
+                                [field[0] + 6.0, field[1] + 4.0],
+                                1.0,
+                                &clipped(&draft, 14),
+                                PAPER,
+                            );
+                            if !state.inspector.select_all() {
+                                // The caret after the characters that
+                                // precede it, clamped to the field's
+                                // clip and right edge.
+                                let x = (field[0]
+                                    + 6.0
+                                    + GLYPH_ADVANCE * state.inspector.caret_chars().min(14) as f32)
+                                    .min(field[0] + field[2] - 4.0);
+                                self.rect(layout, [x, field[1] + 2.0, 1.0, 16.0], ACCENT);
+                            }
+                        } else {
+                            self.text(
+                                layout,
+                                [field[0] + 6.0, field[1] + 4.0],
+                                1.0,
+                                &clipped(&format_axis(state.edit.translation()[axis]), 14),
+                                PAPER,
+                            );
+                        }
+                    }
+                } else {
+                    self.text(
+                        layout,
+                        [572.0, 262.0],
+                        1.0,
+                        "Select an object to edit.",
+                        MUTED,
                     );
                 }
             }

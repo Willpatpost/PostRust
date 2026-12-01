@@ -634,6 +634,16 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
     }
 }
 
+/// `--app` — the SQLite editor-project commands. Every arm's root
+/// directory goes through the ONE shared value-take
+/// ([`soak_scenario::value_after`], the same refusal the five soak
+/// flags and the demo-persist skip use), so a flag-shaped token can
+/// never become a project name: at the pre-fix tree `--app new
+/// --no-overlay` created a project literally named `--no-overlay`
+/// (the na4-recorded SHELL-01 residual, closed by the 2026-12-01
+/// §2d dispatch). The take sits at the action's position, so the
+/// refusal names the command and the eaten token — and precedes all
+/// filesystem work.
 #[cfg(feature = "sqlite")]
 fn parse_app(args: &[String]) -> Result<Command, String> {
     let (root, action) = match args {
@@ -641,9 +651,16 @@ fn parse_app(args: &[String]) -> Result<Command, String> {
         [flag] if flag == "--app" => return Ok(Command::AppHub),
         #[cfg(not(feature = "presentation"))]
         [flag] if flag == "--app" => return Err(presentation_refusal(flag)),
-        [flag, action, root] if flag == "--app" && action == "new" => (root, ProjectAction::New),
-        [flag, action, root] if flag == "--app" && action == "open" => (root, ProjectAction::Open),
-        [flag, action, root, id, x, y, z] if flag == "--app" && action == "move" => {
+        [flag, action, _] if flag == "--app" && action == "new" => (
+            engine_slice::soak_scenario::value_after("--app new", args, 1)?,
+            ProjectAction::New,
+        ),
+        [flag, action, _] if flag == "--app" && action == "open" => (
+            engine_slice::soak_scenario::value_after("--app open", args, 1)?,
+            ProjectAction::Open,
+        ),
+        [flag, action, _, id, x, y, z] if flag == "--app" && action == "move" => {
+            let root = engine_slice::soak_scenario::value_after("--app move", args, 1)?;
             let coordinate = |text: &str| {
                 text.parse::<f32>()
                     .ok()

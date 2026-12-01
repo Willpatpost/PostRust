@@ -19,7 +19,11 @@
 //!   and (nov29audit SHELL-01, the E11 D-1 residual) the five soak
 //!   flags took the next token verbatim as a value —
 //!   `--evidence-dir --no-overlay` created a directory literally
-//!   named `--no-overlay` and reported `overlay=true`.
+//!   named `--no-overlay` and reported `overlay=true` — and the
+//!   same class's `--app` twin (na4's recorded residual, closed by
+//!   the 2026-12-01 §2d dispatch) took the project root the same
+//!   way: `--app new --no-overlay` created a project literally
+//!   named `--no-overlay`.
 //! * COMPATIBILITY (green before AND after): the valid historical
 //!   invocations CI pins — the selftest outputs, the `--sim` digest
 //!   report, the presence scenarios, help precedence, the
@@ -223,6 +227,56 @@ fn demo_persist_refuses_flag_shaped_soak_values_instead_of_eating_them() {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// The `--app` arm of SHELL-01 (na4's recorded residual, closed by
+/// the 2026-12-01 §2d dispatch): `parse_app` took the root
+/// directory BLINDLY — the pattern-match arity check alone, no
+/// value check — so `--app new --no-overlay` created a project
+/// literally named `--no-overlay` in the process's working
+/// directory, and the open and move arms resolved the same
+/// flag-shaped token as their project path (the open twin's
+/// refusal named a missing directory `--headless`, the move twin
+/// SAVED a project named `--no-overlay` — the flag-shaped token
+/// reached the filesystem layer in every arm). The refusal now
+/// routes through the ONE shared value-take
+/// (`soak_scenario::value_after`, the same refusal the five soak
+/// flags and the demo-persist skip use): nonzero exit, the command
+/// and the eaten token named, no directory created — the refusal
+/// precedes all filesystem work.
+#[cfg(feature = "sqlite")]
+#[test]
+fn app_refuses_flag_shaped_roots_instead_of_naming_projects_after_them() {
+    for (action, eaten) in [("new", "--no-overlay"), ("open", "--headless")] {
+        let root = fresh_dir("app-flag-shaped");
+        let output = run_binary_in(&root, &["--app", action, eaten]);
+        assert_refusal(&output, &format!("--app {action} requires a value"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("(got flag {eaten})")),
+            "the refusal names the eaten token:\n{stderr}"
+        );
+        assert!(
+            !root.join(eaten).exists(),
+            "no directory named {eaten} may exist — the refusal precedes all \
+             filesystem work"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    // The move arm takes a root too: the same refusal, ahead of the
+    // id and coordinate parsing (the root is the first value take).
+    let root = fresh_dir("app-flag-shaped-move");
+    let output = run_binary_in(
+        &root,
+        &["--app", "move", "--no-overlay", "1", "0", "0", "0"],
+    );
+    assert_refusal(&output, "--app move requires a value");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("(got flag --no-overlay)"),
+        "the refusal names the eaten token:\n{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(feature = "presentation")]

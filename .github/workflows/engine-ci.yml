@@ -2293,11 +2293,21 @@ jobs:
           # leg is UNMOVED at 645 (bc10 excludes engine-shell there;
           # no engine-core/engine-animation change); the shard sum
           # control moves 2015 -> 2018 in step.
-          expected=711
+          # (2026-12-01, the m3e lane — the M3 editor core) +2
+          # platform-uniform passed: the pitch-limit upper-bound
+          # refusal + boundary witnesses (engine-core lib 467 ->
+          # 469) — MEASURED 713/2/25 at the lane tip 494ee31 and
+          # re-measured at the freshness-merged tree through #124
+          # (this step's awk, exit 0, zero failures, seat-verified
+          # w/ teeth x2); the Darwin leg moves 645 -> 647 by the
+          # platform-uniform inference (engine-core is not excluded
+          # there); the shard sum control moves 2019 -> 2021 in
+          # step.
+          expected=713
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=645
+            expected=647
             expected_ignored=1
             expected_results=18
           fi
@@ -4226,7 +4236,24 @@ jobs:
           # merged tip e4e3389 (this step's awk incl. the --doc leg,
           # exit 0, zero failures, seat-verified w/ teeth x2); the
           # heavy sum control moves 909 -> 914 in step.
-          expected=556
+          # (2026-12-01 §2d, the res lane) +1 platform-uniform
+          # passed: the build_anchor identity-bound lib witness
+          # (na1's recorded residual, closed by the owner's evening
+          # directive) — MEASURED 557/47/57 at the lane tip 08e0a53
+          # (this step's awk incl. the --doc leg, exit 0, zero
+          # failures, seat-verified w/ teeth x3 + the committed-RED
+          # re-run at 49c3290); the heavy sum control moves
+          # 914 -> 916 in step.
+          # (2026-12-01, the m3e lane — the M3 editor core) +12
+          # platform-uniform passed: the op-stack (3) / outliner
+          # (1) / inspector (3) / edit (2) / hub (3) witnesses —
+          # MEASURED 568/47/57 at the lane tip 494ee31 and composed
+          # 569/47/57 at the freshness-merged tree through #124
+          # (this step's awk incl. the --doc leg, exit 0, zero
+          # failures, seat-verified w/ teeth x2 by the seat + x3 by
+          # the lane); the heavy sum control moves 916 -> 928 in
+          # step.
+          expected=569
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -4327,7 +4354,15 @@ jobs:
           # at the merged tip e4e3389 (this step's awk, exit 0,
           # zero failures, seat-verified w/ teeth x2); the heavy sum
           # control moves 909 -> 914 in step.
-          expected=254
+          # (2026-12-01 §2d, the res lane) +1 platform-uniform
+          # passed: the --app flag-shaped-root corpus witness
+          # (na4's recorded residual — `--app new --no-overlay`
+          # created a project named `--no-overlay` at the base;
+          # cli_corpus 24 -> 25) — MEASURED 255/7/20 at the lane
+          # tip 08e0a53 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x3 + the committed-RED re-run at
+          # 49c3290); the heavy sum control moves 914 -> 916 in step.
+          expected=255
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)
