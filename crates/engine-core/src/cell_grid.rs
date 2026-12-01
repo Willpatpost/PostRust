@@ -385,13 +385,13 @@ impl<T: Ord + Copy> TwoLevelGrid<T> {
     /// and the coarse-level battery extends it to the audit's
     /// scale).
     ///
-    /// Writes into the CALLER'S buffer — the static grid's
-    /// reusable scratch (cleared and refilled in place, capacity
-    /// retained, the F-1 discipline) or the combat index's fresh
-    /// per-query Vec; the buffer CONTENT is byte-for-byte the
-    /// sequence either consumer produced before the dedup (the
-    /// same walks, the same single re-sort, the same dedup — the
-    /// determinism pin is the ORDER, and the order is untouched).
+    /// Writes into the CALLER'S buffer — both consumers' REUSABLE
+    /// scratch (cleared and refilled in place, capacity retained,
+    /// the F-1 discipline: the static grid's and the combat index's
+    /// own); the buffer CONTENT is byte-for-byte the sequence
+    /// either consumer produced before the dedup (the same walks,
+    /// the same single re-sort, the same dedup — the determinism
+    /// pin is the ORDER, and the order is untouched).
     pub(crate) fn candidates_into(
         &self,
         spans: [(i32, i32); 3],
@@ -424,19 +424,5 @@ impl<T: Ord + Copy> TwoLevelGrid<T> {
         // the linear scan's order.
         out.sort_unstable();
         out.dedup();
-    }
-
-    /// The allocating form of [`Self::candidates_into`] — one
-    /// fresh buffer per query (the combat index's per-trace shape;
-    /// the static grid uses its own reusable-scratch wrapper
-    /// instead, the F-1 discipline on its hottest funnel).
-    pub(crate) fn candidates(
-        &self,
-        spans: [(i32, i32); 3],
-        coarse_spans: [(i32, i32); 3],
-    ) -> Vec<T> {
-        let mut out = Vec::new();
-        self.candidates_into(spans, coarse_spans, &mut out);
-        out
     }
 }

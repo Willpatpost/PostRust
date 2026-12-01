@@ -73,6 +73,16 @@
 //! the capped RESIDUAL list bounds the still-beyond class at one
 //! universally-consulted entry each — so no finite in-domain hitbox
 //! can amplify the index, at either level.
+//!
+//! F-1 (the bc5 optimality finding — the combat twin of the static
+//! half `player.rs` landed, owner-adjudicated 2026-12-01): every
+//! grid-arm candidate gather runs into the index's REUSABLE scratch
+//! buffer, cleared and refilled in place with the capacity retained
+//! — once warm, a resolve allocates NOTHING (the 0.00-warm-alloc
+//! class; the fill walk + single re-sort + dedup stay VERBATIM —
+//! the canonical order IS the determinism pin).
+
+use std::cell::{RefCell, RefMut};
 
 use crate::cell_grid::{TwoLevelGrid, coarse_query_spans, query_spans};
 use crate::event::EventClass;
@@ -441,7 +451,7 @@ fn resolve_attack_over(
     let wall_distance = wall_t.map(|t| t * request.profile.range);
     let mut best: Option<(CombatantId, f32)> = None;
     if let Some(candidates) = index.and_then(|index| index.candidates(request.origin, to)) {
-        for position in candidates {
+        for &position in &*candidates {
             consider_combatant(
                 &targets[position as usize],
                 request,
@@ -542,16 +552,16 @@ pub const COMBAT_INDEX_GATE: usize = 128;
 /// machinery (CORE-09, nov29audit — this index's private twins and
 /// `player.rs`'s `StaticGrid` machinery deduplicated into the
 /// private [`crate::cell_grid`] module) over this family's SLICE
-/// POSITION entries. The grid is OCCUPIED cells only, lookup-only —
-/// never iterated — with per-cell lists in insertion order, plus
-/// the TWO-LEVEL oversized lane (Q01's bounded construction,
-/// localized by SIM-08): hitboxes whose covered-cell count exceeds
-/// [`GRID_OVERSIZED_CELL_LIMIT`] cells go to the COARSE grid (at
-/// [`GRID_OVERSIZED_CELL_SIZE`], the same cap at the coarse scale),
-/// and hitboxes still beyond the coarse cap go to the capped
-/// RESIDUAL list — one resident entry each, universally consulted
-/// (the shared machinery's own contract is documented on
-/// [`crate::cell_grid::TwoLevelGrid`]).
+/// POSITION entries, plus the REUSABLE candidate scratch. The grid
+/// is OCCUPIED cells only, lookup-only — never iterated — with
+/// per-cell lists in insertion order, plus the TWO-LEVEL oversized
+/// lane (Q01's bounded construction, localized by SIM-08): hitboxes
+/// whose covered-cell count exceeds [`GRID_OVERSIZED_CELL_LIMIT`]
+/// cells go to the COARSE grid (at [`GRID_OVERSIZED_CELL_SIZE`],
+/// the same cap at the coarse scale), and hitboxes still beyond the
+/// coarse cap go to the capped RESIDUAL list — one resident entry
+/// each, universally consulted (the shared machinery's own
+/// contract is documented on [`crate::cell_grid::TwoLevelGrid`]).
 ///
 /// THE INSERT CONTRACT (the combat arm of the shared
 /// [`crate::cell_grid::TwoLevelGrid::insert`]'s
@@ -565,7 +575,66 @@ pub const COMBAT_INDEX_GATE: usize = 128;
 /// returns `false` (poison, fail-closed) when a VALID box lies
 /// outside the [`GRID_CELL_LIMIT`] cell domain — such a box IS
 /// hit-able by the linear path and cannot simply be skipped.
-type CombatantGrid = TwoLevelGrid<u32>;
+#[derive(Debug, Clone, Default)]
+struct CombatantGrid {
+    /// The shared two-level machinery (cells + coarse + residual).
+    grid: TwoLevelGrid<u32>,
+    /// The REUSABLE candidate scratch (F-1's combat twin — the
+    /// bc5 optimality finding, the `CensusIndexScratch` /
+    /// `StaticGrid` caller-owned-reusable-buffer discipline applied
+    /// to this funnel): every resolve's candidate gather CLEARS AND
+    /// REFILLS this one buffer in place, capacity retained across
+    /// resolves — once warm, a grid-arm resolve allocates NOTHING.
+    /// Interior mutability (`RefCell`) because the gather runs
+    /// behind `&self` (the Q02 borrowed-roster handle is
+    /// shared-read by contract): the guard is borrowed for exactly
+    /// the candidate walk of one resolve, and no narrow phase
+    /// re-enters a resolve ([`consider_combatant`] calls only free
+    /// functions), so the borrow is exclusive by construction. No
+    /// `CombatIndex` crosses a thread anywhere in the workspace
+    /// (grep-verified; the persist worker and soak-writer threads
+    /// carry engine-persist payloads only), so single-threaded
+    /// access is the only access — the `RefCell` is a compile-time
+    /// `!Sync` declaration of exactly that contract.
+    scratch: RefCell<Vec<u32>>,
+}
+
+impl CombatantGrid {
+    /// Inserts one valid hitbox's slice position — the forwarding
+    /// around the shared two-level residency decision
+    /// ([`crate::cell_grid::TwoLevelGrid::insert`], the INSERT
+    /// CONTRACT above; the caller has already validated and sorted
+    /// the box, so the forwarding is exact).
+    fn insert(&mut self, position: u32, min: [f32; 3], max: [f32; 3]) -> bool {
+        self.grid.insert(position, min, max)
+    }
+
+    /// The conservative candidate set for precomputed query cell
+    /// spans at BOTH levels (SIM-08) — the combat family's
+    /// REUSABLE-scratch wrapper around the shared canonical walk
+    /// ([`crate::cell_grid::TwoLevelGrid::candidates_into`],
+    /// CORE-09: the row-major base and coarse walks, the residual
+    /// extension, the single re-sort, and the dedup live there).
+    /// The gather runs into the grid's REUSABLE scratch (F-1's
+    /// combat twin): cleared and refilled in place, capacity
+    /// retained — once warm, a resolve allocates nothing — and
+    /// returned as a borrow guard the caller walks while it holds
+    /// (one resolve at a time; no narrow phase re-enters). The
+    /// buffer CONTENT is byte-for-byte the sequence the per-query
+    /// `Vec` produced: the same walks, the same single re-sort, the
+    /// same dedup — the determinism pin is the ORDER, and the order
+    /// is untouched.
+    fn candidates(
+        &self,
+        spans: [(i32, i32); 3],
+        coarse_spans: [(i32, i32); 3],
+    ) -> RefMut<'_, Vec<u32>> {
+        let mut entries = self.scratch.borrow_mut();
+        entries.clear();
+        self.grid.candidates_into(spans, coarse_spans, &mut entries);
+        entries
+    }
+}
 
 /// The full-grid build over one roster (the gate-crossing path and
 /// the test forcing path share it). INVALID hitboxes are SKIPPED,
@@ -758,10 +827,12 @@ impl<'p> CombatIndex<'p> {
     /// to [`resolve_attack`] (validation, occlusion, selection,
     /// ties, refusals): the only difference is the candidate source,
     /// and the result is bit-identical by construction (see the
-    /// type's docs). Allocates the candidate list per query (the
-    /// linear primitive never does; the composition weighs that
-    /// against its roster size — see the Q09 allocation census,
-    /// `tests/spatial_query_allocations.rs`).
+    /// type's docs). The candidate gather runs into the index's
+    /// REUSABLE scratch (F-1's combat twin of `player.rs`'s static
+    /// half): a cold first resolve grows the scratch to its
+    /// steady-state capacity and every warm resolve allocates
+    /// NOTHING (the Q09 census's combat grid rows measure the 0.00
+    /// warm class; the linear primitive never allocates at all).
     pub fn resolve_attack(&self, world: &CollisionWorld, request: &AttackRequest) -> HitResolution {
         resolve_attack_over(world, request, self.population, Some(self))
     }
@@ -781,8 +852,15 @@ impl<'p> CombatIndex<'p> {
     /// guard for any future caller — and a huge-range trace's
     /// saturated near-`f32::MAX` endpoint lands outside the cell
     /// domain, taking the exact linear path (correct since the
-    /// saturation).
-    fn candidates(&self, from: [f32; 3], to: [f32; 3]) -> Option<Vec<u32>> {
+    /// saturation). The `Some` arm is the grid's REUSABLE candidate
+    /// scratch (F-1's combat twin): cleared, refilled, re-sorted,
+    /// deduped in place and returned as a borrow guard —
+    /// byte-for-byte the sequence the per-query `Vec` produced (the
+    /// same walks, the same re-sort, the same dedup), allocated at
+    /// most while warming; one resolve holds the guard at a time
+    /// (no narrow phase re-enters a resolve, so the borrow is
+    /// exclusive by construction).
+    fn candidates(&self, from: [f32; 3], to: [f32; 3]) -> Option<RefMut<'_, Vec<u32>>> {
         let CombatPhase::Grid(grid) = &self.phase else {
             return None;
         };
@@ -2583,9 +2661,13 @@ mod tests {
             "the moved combatant's OLD cell is outside the trace's span — \
              the setup's premise"
         );
-        for position in old_style_candidates {
+        for &position in &*old_style_candidates {
             consider_combatant(&roster_b[position as usize], &request, to, None, &mut best);
         }
+        // The scratch borrow guard ends here (F-1: the reusable
+        // scratch serves one resolve at a time — the contract proof
+        // below re-enters index_a).
+        drop(old_style_candidates);
         let old_style = match best {
             Some((target, distance)) => HitResolution::Hit {
                 target,
@@ -2671,19 +2753,20 @@ mod tests {
             unreachable!("checked above");
         };
         assert_eq!(
-            huge_grid.oversized,
+            huge_grid.grid.oversized,
             vec![COMBAT_INDEX_GATE as u32],
             "the whole-domain hitbox is ONE oversized entry (its slice \
              position)"
         );
         assert_eq!(
-            huge_grid.cells, control_grid.cells,
+            huge_grid.grid.cells, control_grid.grid.cells,
             "the whole-domain hitbox contributed ZERO cell entries"
         );
         let total = control.len();
-        let entries: usize = huge_grid.cells.values().map(Vec::len).sum();
+        let entries: usize = huge_grid.grid.cells.values().map(Vec::len).sum();
         assert!(
-            entries + huge_grid.oversized.len() <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
+            entries + huge_grid.grid.oversized.len()
+                <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
             "the resident-entry bound: (cap + 1) per combatant"
         );
 
@@ -2817,6 +2900,11 @@ mod tests {
             "the street-local candidate count is independent of the remote \
              oversized population"
         );
+        // The scratch borrow guards end here (F-1: the reusable
+        // scratch serves one resolve at a time — the determinism bar
+        // below re-queries both indexes).
+        drop(remote_candidates);
+        drop(local_candidates);
 
         // THE DETERMINISM BAR (at scale, K=256): the same roster
         // through the index vs the linear resolver — bit-identical.
@@ -2893,11 +2981,11 @@ mod tests {
             unreachable!("checked above");
         };
         assert!(
-            grid.oversized.is_empty(),
+            grid.grid.oversized.is_empty(),
             "the mid-size oversized hitbox is NOT residual — it is \
              coarse-resident"
         );
-        let slab_entries: usize = grid.coarse.values().map(Vec::len).sum();
+        let slab_entries: usize = grid.grid.coarse.values().map(Vec::len).sum();
         assert_eq!(
             slab_entries, 26,
             "the 400 m hitbox covers exactly 26 coarse cells"
@@ -2917,25 +3005,30 @@ mod tests {
             unreachable!("checked above");
         };
         assert_eq!(
-            residual_grid.oversized,
+            residual_grid.grid.oversized,
             vec![COMBAT_INDEX_GATE as u32 + 1],
             "only the whole-domain hitbox is residual (ONE entry, its \
              slice position)"
         );
         assert_eq!(
-            residual_grid.coarse.values().map(Vec::len).sum::<usize>(),
+            residual_grid
+                .grid
+                .coarse
+                .values()
+                .map(Vec::len)
+                .sum::<usize>(),
             slab_entries,
             "the whole-domain hitbox contributed ZERO coarse entries"
         );
         // (c) The cross-level resident bound.
-        let cell_entries: usize = residual_grid.cells.values().map(Vec::len).sum();
+        let cell_entries: usize = residual_grid.grid.cells.values().map(Vec::len).sum();
         let total = targets.len();
         assert!(
-            cell_entries + slab_entries + residual_grid.oversized.len()
+            cell_entries + slab_entries + residual_grid.grid.oversized.len()
                 <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
             "the cross-level resident bound: {cell_entries} cell + \
              {slab_entries} coarse + {} residual over {total} combatants",
-            residual_grid.oversized.len()
+            residual_grid.grid.oversized.len()
         );
         // (d) The residual hitbox is still hit-able everywhere (the
         // universally-consulted tail) — bit-identical to the linear
@@ -3237,13 +3330,13 @@ mod tests {
             let grid_times = t(&|request| index.resolve_attack(&world, request));
             let linear_times = t(&|request| resolve_attack(&world, request, &roster));
             if let CombatPhase::Grid(grid) = &index.phase {
-                let entries: usize = grid.cells.values().map(Vec::len).sum();
+                let entries: usize = grid.grid.cells.values().map(Vec::len).sum();
                 println!(
                     "[combat-index-scaling] pop {size:6} · roster build {roster_build_ms:8.3} ms \
                      · index build {index_build_ms:8.3} ms · cells {} · entries {entries} · \
                      oversized {} · queries {queries}",
-                    grid.cells.len(),
-                    grid.oversized.len()
+                    grid.grid.cells.len(),
+                    grid.grid.oversized.len()
                 );
             }
             println!(

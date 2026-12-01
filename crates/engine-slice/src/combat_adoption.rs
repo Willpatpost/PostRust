@@ -93,22 +93,30 @@
 //!   triggered edges, not per-tick loops; the per-tick hot family
 //!   (the census) already carries its scratch (`CensusIndexScratch`,
 //!   Q09's confirmed warm-path zero-alloc).
-//! * The grid arm's measured churn when it does run is a handful of
-//!   allocation events per query (the log-growth chain of the
-//!   candidate gather — measured at this seam: 1 event / 58 B at a
-//!   sparse 128-roster ray, 5 events / ~2.4 KB and 6 events /
-//!   ~38 KB at the dense 2,048 / 32,768 fixtures, the BYTES scaling
-//!   with the candidates gathered — workload, not structure; the
-//!   Q09 table's sparser battle-roster rows measured 3 events /
-//!   112 B at the shot shape) against per-query index-arm times
-//!   that beat the linear walk by ~3–16× in the confident regime —
-//!   the churn is noise at every measured workload, a
-//!   single-digit-fraction of the winning path's own cost.
+//! * The grid arm's churn when it does run is now the ZERO-warm
+//!   class: the F-1 combat twin (owner-adjudicated 2026-12-01, the
+//!   evening directive §2c) landed the REUSABLE candidate scratch
+//!   in `CombatIndex` — every resolve's gather clears and refills
+//!   one retained buffer, so a warm resolve allocates NOTHING (the
+//!   0.00-warm-alloc class; this seam's pre-scratch measurement
+//!   was 1 event / 58 B at a sparse 128-roster ray, 5–6 events /
+//!   ~2.4 KB–38 KB at the dense 2,048 / 32,768 fixtures, the bytes
+//!   scaling with the candidates gathered — eliminated; the only
+//!   remaining allocation is a fresh index's FIRST query growing
+//!   the scratch, amortized to ~0 over any revision's queries)
+//!   against per-query index-arm times that beat the linear walk
+//!   by ~3–16× in the confident regime.
 //!
-//! The allocation test below re-measures the churn AT THIS SEAM and
-//! pins the linear zeros; the honest numbers stay on record. No
-//! engine-core edit: the `CombatIndexScratch` shape lands WITH an
-//! adoption that fires the trigger, exactly as Q04+Q09 planned.
+//! The allocation tests below re-measure the churn AT THIS SEAM:
+//! the linear and declined arms' zeros stay pinned, the poisoned
+//! roster's allocation-free discriminator stays pinned, and the
+//! long-diagonal grid arm's discriminator moved to the measured
+//! warm actual (0 events per query) with the owner's adjudication
+//! recorded at the assert — the pin still guards against
+//! ACCIDENTAL allocation change; the deliberate one is this
+//! landing. The scratch landed ahead of any adoption that fires
+//! Q09's trigger (the F-1 optimality lane's adjudicated twin), so
+//! the first real adoption inherits the 0.00 class for free.
 //!
 //! # WHAT THE TESTS PROVE (the audit's mandatory comparisons)
 //!
@@ -124,14 +132,18 @@
 //!    caller's shape (the query count that pays for the build),
 //!    printed as the pod-observational table the repo's measurement
 //!    discipline mandates; the structural half (the build's
-//!    allocation cost per revision, the per-query churn, the linear
-//!    zeros) is pinned.
+//!    allocation cost per revision, the adopted arm's warm per-query
+//!    churn — the 0.00 class since F-1's combat twin — and the
+//!    linear zeros) is pinned.
 //! 3. **The fallback arms** — the dense cluster, the long diagonal
 //!    (the B06/Q09 waste row), the poisoned roster, and the
 //!    refuse-arms: bit-identity through every arm, with the
-//!    per-query allocation count as the arm discriminator (the
-//!    waste-guard fallback allocates nothing; the grid arm's churn
-//!    is the measured nonzero).
+//!    allocation counts as the arm discriminator (the waste-guard
+//!    fallback and the poisoned roster allocate never — their
+//!    pinned zeros; the served grid arm's warm per-query count is
+//!    the pinned 0.00 class since F-1's combat twin landed the
+//!    reusable scratch, with the window's first-query growth total
+//!    proving the arm served).
 
 use engine_core::combat::{AttackRequest, CombatIndex, Combatant, HitResolution, resolve_attack};
 use engine_core::player::CollisionWorld;
@@ -174,9 +186,10 @@ pub const FIRE_INDEX_ROSTER_GATE: usize = 2048;
 /// trace is 1, the sight probe 1, the spread volley 5 — all recorded
 /// in `combat_adoption`'s table). The build's own
 /// ~O(occupied-cells) allocation churn is the cost the gate
-/// amortizes (the Q09 census: `CombatIndex` carries no reusable
-/// scratch — the shape that lands when a real adoption fires the
-/// Q09 trigger).
+/// amortizes (the Q09 census; the per-QUERY churn is the eliminated
+/// class — `CombatIndex` carries its reusable candidate scratch
+/// since F-1's combat twin, owner-adjudicated 2026-12-01, so warm
+/// resolves allocate nothing).
 pub const FIRE_INDEX_QUERIES_GATE: u64 = 32;
 
 /// The composition's per-revision adoption gate (both halves, the
@@ -934,10 +947,11 @@ mod tests {
     /// query, the declined seam allocates NOTHING (no build below
     /// the gates), the adopted build allocates its grid (the
     /// amortized cost, a deterministic function of the roster), and
-    /// the per-query churn through the adopted arm stays the
-    /// log-growth chain shape (a handful of events; the BYTES scale
-    /// with the candidates gathered — workload, not structure — and
-    /// are printed).
+    /// the adopted arm's warm per-query churn is the 0.00 class
+    /// (F-1's combat twin: the reusable scratch absorbs the gather;
+    /// the window's first pass grows it — a handful of events whose
+    /// BYTES scale with the candidates gathered, workload, not
+    /// structure — and are printed).
     #[test]
     #[cfg(feature = "presentation")]
     fn fire_index_crossover_at_the_caller_shape() {
@@ -1042,8 +1056,9 @@ mod tests {
             let per_query_bytes = indexed_bytes / passes;
             assert!(
                 per_query_events <= 32,
-                "{count}: the grid arm's per-query churn stays the log-growth chain \
-                 shape (measured {per_query_events} events / {per_query_bytes} B)"
+                "{count}: the grid arm's warm per-query churn is the 0.00 class \
+                 (F-1's scratch; measured {per_query_events} events / \
+                 {per_query_bytes} B)"
             );
             println!(
                 "  roster {count:6} [{arm_label}]: build {build_per_revision:8.3} ms/revision \
@@ -1053,8 +1068,8 @@ mod tests {
             );
             println!(
                 "    per-query churn through the index arm: {per_query_events} allocs, \
-                 {per_query_bytes} B (linear: 0, 0 — PINNED; the bytes scale with the \
-                 candidates gathered — workload, not structure)"
+                 {per_query_bytes} B (linear: 0, 0 — PINNED; the first pass's scratch \
+                 growth amortizes to this — the warm class is 0.00, F-1's combat twin)"
             );
 
             // THE GATE'S DERIVATION CHECK (printed, not asserted —
@@ -1121,10 +1136,16 @@ mod tests {
     /// (3) THE FALLBACK ARMS — the dense cluster, the long diagonal
     /// (the B06/Q09 waste row), the poisoned roster, and the
     /// refuse-arms: bit-identity through every arm, with the
-    /// per-query allocation count as the ARM DISCRIMINATOR (the
-    /// waste-guard fallback and the poisoned roster allocate
-    /// nothing per query; the grid arm's churn is the measured
-    /// nonzero — the counts prove WHICH arm served).
+    /// allocation counts as the ARM DISCRIMINATOR. Since F-1's
+    /// combat twin landed the reusable candidate scratch in
+    /// `CombatIndex` (owner-adjudicated 2026-12-01, the evening
+    /// directive §2c), a SERVED grid arm allocates NOTHING per
+    /// query in the warm steady state (the 0.00 class — pinned),
+    /// and grows its scratch only on a fresh index's first query
+    /// (the window's raw total, still nonzero — the totals prove
+    /// WHICH arm served, exactly as the per-query count did before
+    /// the scratch); the waste-guard fallback and the poisoned
+    /// roster allocate never (their pinned zeros).
     #[test]
     fn fire_roster_fallback_arms() {
         let world = CollisionWorld::new(0.0);
@@ -1169,9 +1190,40 @@ mod tests {
             let per_query_events = events / 32;
             let per_query_bytes = bytes / 32;
             if expect_grid_arm {
+                // THE ADJUDICATED PIN MOVE (the 2026-12-01 evening
+                // owner directive §2c, verbatim): "the owner
+                // ADJUDICATED the fire_roster_fallback_arms
+                // alloc-discriminator pin: APPROVED to move from
+                // measured actuals with the rationale recorded (the
+                // pin guards against accidental allocation change;
+                // this is the deliberate one — the movement tick's
+                // own priced-win precedent). The prize: the combat
+                // path joins the 0.00-warm-alloc class." The
+                // measured actual at the scratch-landed tree: 0
+                // allocation events per query warm (the base
+                // pre-scratch tree 0048da1 measured 15 events /
+                // 786,408 B per query on this row). The pin still
+                // guards against ACCIDENTAL allocation change — any
+                // reintroduced per-query churn reads > 0 here and
+                // fails.
+                assert_eq!(
+                    per_query_events, 0,
+                    "{count} long diagonal: the grid arm's warm resolve allocates \
+                     NOTHING (the 0.00 class — F-1's combat twin, the adjudicated \
+                     pin move from the measured nonzero churn)"
+                );
+                // The window's raw total keeps the arm
+                // discrimination the per-query count premise
+                // carried: a SERVED grid arm grows its scratch on
+                // the window's first query (a handful of
+                // deterministic events), while the guard/linear
+                // fallbacks allocate never — the totals prove WHICH
+                // arm served.
                 assert!(
-                    per_query_events > 0,
-                    "{count} long diagonal: the grid arm serves (the measured nonzero churn)"
+                    events > 0,
+                    "{count} long diagonal: the served grid arm carries its \
+                     scratch (the first query's growth is the window's only \
+                     allocation)"
                 );
             } else {
                 assert_eq!(
@@ -1187,15 +1239,14 @@ mod tests {
                 "{count} long diagonal: the fallback arm is bit-identical"
             );
             println!(
-                "  long diagonal @ {count:6}: grid arm {} ({} allocs, {} B per query), \
-                 result bit-identical",
+                "  long diagonal @ {count:6}: grid arm {} ({events} allocs, {bytes} B \
+                 over the 32-query window — {per_query_events} allocs, \
+                 {per_query_bytes} B per query warm), result bit-identical",
                 if expect_grid_arm {
                     "SERVED"
                 } else {
                     "declined (guard)"
-                },
-                per_query_events,
-                per_query_bytes
+                }
             );
         }
 
@@ -1340,10 +1391,13 @@ mod tests {
         );
         assert!(
             first.0 > 0 && first.1 > 0,
-            "the adopted arm's per-query churn is the measured nonzero (Q09's row)"
+            "the adopted arm's window carries the first query's scratch growth (the \
+             grid was built and served — the warm per-query churn is the pinned \
+             0.00 class, F-1's combat twin)"
         );
         println!(
-            "  allocation comparison @2048: adopted arm {} events / {} B per 64 queries; \
+            "  allocation comparison @2048: adopted arm {} events / {} B per 64 queries \
+             (the first query's scratch growth — the warm class is 0.00); \
              linear 0/0; declined 0/0 (PINNED, double-run identical)",
             first.0, first.1
         );
