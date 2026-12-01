@@ -46,7 +46,7 @@
 //!     --ignored --nocapture
 //! ```
 
-use engine_renderer::shadows::{cascade_for, map_texel_depth};
+use engine_renderer::shadows::{map_texel_depth, try_cascade_for};
 use engine_renderer::{
     DemoScenePreference, ProxyPopulation, RenderConfig, Renderer, ValidationPreference, WetFrame,
 };
@@ -324,7 +324,8 @@ fn the_garage_renders_through_the_public_api_with_its_own_known_answers() {
         .unwrap()
         .expect("the shadow readback completed");
     let bounds = engine_slice::garage_scene::garage_bounds();
-    let cascade = cascade_for(garage_light().dir_toward_light, bounds.min, bounds.max);
+    let cascade = try_cascade_for(garage_light().dir_toward_light, bounds.min, bounds.max)
+        .expect("the garage scene's cascade is valid over its authored bounds");
     let boxes = garage_masses();
     let mut compared = 0usize;
     let mut skipped = 0usize;

@@ -3575,7 +3575,8 @@ fn check_torso_wall_through_the_chain(
     let boxes = engine_renderer::lit_scene::intersection_boxes();
     let (scene_min, scene_max) = engine_renderer::shadows::scene_bounds(boxes);
     let cascade =
-        engine_renderer::shadows::cascade_for(light.dir_toward_light, scene_min, scene_max);
+        engine_renderer::shadows::try_cascade_for(light.dir_toward_light, scene_min, scene_max)
+            .expect("the corner scene's cascade is valid under this light");
     // A point is inside a box when it is inside all three slabs.
     let inside_box = |p: [f32; 3]| {
         boxes.iter().any(|b| {

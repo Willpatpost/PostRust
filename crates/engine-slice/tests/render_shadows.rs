@@ -89,7 +89,8 @@ const BIAS: ShadowBias = ShadowBias {
 fn corner_cascade(light: LightParams) -> ShadowCascade {
     let boxes = intersection_boxes();
     let (min, max) = scene_bounds(boxes);
-    shadows::cascade_for(light.dir_toward_light, min, max)
+    shadows::try_cascade_for(light.dir_toward_light, min, max)
+        .expect("the corner scene's cascade is valid under this light")
 }
 
 /// The ground-patch orthographic camera (the render_corner

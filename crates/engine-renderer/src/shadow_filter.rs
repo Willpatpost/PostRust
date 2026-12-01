@@ -145,7 +145,7 @@ mod tests {
     use super::*;
     use crate::lit_scene::{day_preset, intersection_boxes};
     use crate::shadows::{
-        SHADOW_MAP_EXTENT, cascade_for, is_shadowed, map_texel_depth, scene_bounds,
+        SHADOW_MAP_EXTENT, is_shadowed, map_texel_depth, scene_bounds, try_cascade_for,
     };
 
     /// All-pass and all-fail anchors, and the exact fractions for
@@ -246,7 +246,8 @@ mod tests {
     /// the fractions hand-computed per anchor position.
     #[test]
     fn pcf_at_point_pins_the_step_map_through_the_real_projection() {
-        let cascade = cascade_for([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0]);
+        let cascade = try_cascade_for([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0])
+            .expect("the synthetic vertical cascade is valid");
         assert_eq!(cascade.right, [0.0, 0.0, 1.0]);
         assert_eq!(cascade.up, [1.0, 0.0, 0.0]);
         let n = 64u32;
@@ -289,7 +290,8 @@ mod tests {
     /// case reproduced at the point level.
     #[test]
     fn pcf_at_point_out_of_bounds_taps_read_clear_at_the_corner() {
-        let cascade = cascade_for([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0]);
+        let cascade = try_cascade_for([0.0, 1.0, 0.0], [-1.0, -1.0, -1.0], [3.0, 3.0, 3.0])
+            .expect("the synthetic vertical cascade is valid");
         let n = 64u32;
         let step_map = |x: u32, _y: u32| if x <= 40 { 0.1 } else { 1.0 };
         let origin = crate::shadows::texel_ray_origin(&cascade, 0, 0, n);
@@ -327,7 +329,8 @@ mod tests {
     fn corner_pcf_holds_the_bias_discipline_at_the_real_extent() {
         let boxes = intersection_boxes();
         let (min, max) = scene_bounds(boxes);
-        let cascade = cascade_for(day_preset().dir_toward_light, min, max);
+        let cascade = try_cascade_for(day_preset().dir_toward_light, min, max)
+            .expect("the corner scene's day-preset cascade is valid");
         let extent = SHADOW_MAP_EXTENT;
         let bias = ShadowBias {
             constant: 0.0015,
