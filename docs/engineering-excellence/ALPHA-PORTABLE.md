@@ -8,7 +8,13 @@ binding; the 2026-12-02 walkthrough rulings landed by lane wf1:
 `vcruntime140.dll` joins the copy list as the fourth entry, and the
 SHIPPED recipe carries no sample-project — the owner's ruling (a)
 made the m5d interim THE rule, the generator stays as the
-in-place-assembly tooling record). §1e is
+in-place-assembly tooling record). The 2026-12-02 platform-parity
+engagement adds the Linux platform sections (lane pp1l, docs-only,
+measured at `5c9d9d9` — the copy list, the runtime pieces, the
+first-Linux-tester caveat, the walkthrough checklist; see "The
+Linux platform section" below; the Windows alpha's definition stays
+pinned at `5c9d9d9` and untouched per the engagement's §2
+amendment). §1e is
 LAW (the repo-root AGENTS.md priority 10): the
 alpha is a SELF-CONTAINED PORTABLE DIRECTORY — the exe, its runtime
 pieces, and the first-run guide. No installer
@@ -38,7 +44,10 @@ The copy list is EXACTLY those four entries — see "The verified
 runtime pieces" for why nothing else is needed beside the exe (the
 CRT entry included: it is the one deliberate shipped runtime piece,
 the 2026-12-02 ruling), and
-"The assembly recipe" for how each entry is produced.
+"The assembly recipe" for how each entry is produced. On Linux the
+copy list is THREE entries — the same list minus the CRT piece
+(glibc carries the C runtime; see "The Linux platform section"
+below).
 
 ## The verified runtime pieces (bar 0 — verify, never assume)
 
@@ -265,6 +274,171 @@ passes and the owner rules.**
 7. **The distribute gate (§4, verbatim)**: DISTRIBUTING the alpha is
    owner-gated. Everything above PREPARES it; nothing in this repo
    or its CI distributes anything.
+
+## The Linux platform section (the platform-parity engagement, lane pp1l)
+
+The 2026-12-02 platform-parity engagement (OWNER-DIRECTIVE-2026-12-02
+§3) brings Linux to the same bounded point as Windows: a
+self-contained portable directory, measured runtime pieces, a
+platform-shaped first-run guide, headless determinism green, and —
+after the walkthrough — a per-platform distribute ruling. This
+section is that Linux half, landed by lane pp1l (docs-only) at tree
+`5c9d9d9` — the SAME tree the Windows alpha is pinned to (the
+engagement's §2 amendment): same content, same pins, the platform
+difference set recorded below. The Windows sections above are
+untouched and stay authoritative for the pinned alpha.
+
+### The Linux copy list (three entries — no CRT piece)
+
+```text
+PostRustAlpha/
+  engine-slice            the release editor (no .exe suffix)
+  README.txt              the first-run guide (copied from sample/FIRST-RUN.txt)
+  crate-mesh.glb          the walkthrough's import mesh (copied from sample/)
+```
+
+THREE entries, not four: Linux ships NO vcruntime-class piece. The
+dynamic-CRT question that produced the Windows fourth entry does
+not exist here — the C runtime is in glibc, present on every Linux
+the exe can run on (the `ldd` enumeration below shows the libc
+family as the ONLY dynamic dependencies). The assembly recipe's
+steps 1–2 apply verbatim (the Linux exe lands at
+`target/release/engine-slice`); step 3 is already marked
+Windows-assemblies-only.
+
+### The measured Linux runtime pieces (measured at `5c9d9d9`)
+
+Measured on the dev pod (x86_64 Linux 6.8.0-90-generic, the pinned
+toolchain `rustc 1.99.1`) at tree
+`5c9d9d9b79888f781086312e381df0a2813d94ce`, default features, a
+FRESH overlay target dir (never the main checkout's `target/`):
+
+```text
+CARGO_TARGET_DIR=/tmp/opencode/pp1l-build cargo build --release -p engine-slice
+  → Finished `release` profile [optimized] target(s) in 1m 36s   (exit 0)
+```
+
+- **The exe: 12,189,216 bytes**
+  (`stat -c %s /tmp/opencode/pp1l-build/release/engine-slice`;
+  `wc -c` agrees; sha256
+  `81b9ab7be583e44df7c7b5bfc1dfbcf000e416a84b966bf8bb25b9b416b9a5fd`).
+  Provenance: the engagement directive's §6.3 cites 12,197,048 B —
+  the m5d-era `a027061` tree's number; the wf1 front-door landing
+  changed `main.rs` and with it the exe, so THIS tree's fresh
+  measurement governs (the pp0l lane measures independently at the
+  same tree; the seat reconciles at integration).
+- **`ldd` prints EXACTLY the libc family** (exit 0):
+
+  ```text
+  linux-vdso.so.1
+  libm.so.6 => /lib/x86_64-linux-gnu/libm.so.6
+  libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1
+  libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6
+  /lib64/ld-linux-x86-64.so.2
+  ```
+
+  No `libSDL3`, no SQLite library, no Vulkan loader — SDL3 is
+  STATICALLY linked (the wrapper's `build-from-source-static`
+  feature, the same as Windows; `nm -D` carries ZERO `sdl`/`vulkan`
+  dynamic symbols while `dlopen`/`dlsym` ARE imported — the Vulkan
+  loader opens at runtime, never at link). **The alpha ships no
+  library beside the exe.**
+- **The Vulkan loader is the SYSTEM `libvulkan.so.1`, loaded
+  dynamically** — the same `Entry::load()` +
+  `SDL_Vulkan_LoadLibrary` construction as Windows
+  (`engine-renderer/src/vulkan/context.rs`). On Linux it is the
+  component a GPU driver / Mesa install provides: a clean machine
+  with a Vulkan-capable driver has it (the walkthrough checklist's
+  step 2 below is the check and the honest resolution path); the
+  alpha must not and does not carry it.
+- **SQLite bundled, shaders embedded, the reference room
+  file-free, preferences at `~/.config/postrust`** — the same
+  facts as the Windows enumeration above; all four are in-exe or
+  per-user at runtime.
+- **Release-mode determinism parity at this tree** (exit 0):
+
+  ```text
+  /tmp/opencode/pp1l-build/release/engine-slice --fingerprint-selftest
+    engine=6504123a47cab66f
+    state=937bd3b6f56f07e0
+  ```
+
+  the recorded platform-uniform pins, byte-exact — beside CI run
+  `46709773010` (the post-#140 main run at exactly `5c9d9d9`:
+  20/20 green on both platforms, every pin green).
+
+**Conclusion: beside itself, the Linux release exe needs ZERO
+shipped files.** Every dependency is in-box (glibc) or built in
+(SDL static, SQLite bundled, shaders embedded); and — only when a
+window opens — the system Vulkan loader plus a driver.
+
+### The honest clean-machine caveat (the first-Linux-tester model)
+
+The pod verified what a pod can: the build, the runtime pieces
+above, and the headless determinism legs (the fingerprint pins;
+CI run `46709773010` green at this exact tree on both platforms).
+The VISIBLE-WINDOW walkthrough is NOT pod-witnessed and is not
+claimed: per the owner's §4 division of labor, walkthrough-class
+GUI device evidence is owner-side rig/tester work — the pod's
+Xvfb + lavapipe `SDL_VIDEODRIVER=x11` research (lane pp0l, the
+P0-linux leg) is feasibility research only, never walkthrough
+evidence. The Linux walkthrough checklist below is therefore the
+FIRST LINUX TESTER's execution sheet, exactly as the Windows
+checklist above was the owner's; the Linux distribute ruling waits
+on it (the engagement's P4 stage).
+
+### The Linux walkthrough checklist (the exit demonstration, Linux)
+
+The Windows checklist's shape — the full §1.1 checklist with the
+M2 interactive legs folded in — shaped for Linux realities (the
+window manager replaces the Windows shell; the loader package
+replaces the in-box loader question; teardown = clean quit).
+Prepared here; executed by the first Linux tester on a clean
+machine from the assembled three-entry directory.
+
+1. **The machine**: a clean mainstream x86_64 Linux distribution,
+   a Vulkan-capable graphics driver, no dev tools. Copy the alpha
+   directory to it (a zip transport is fine — the directory is the
+   deliverable; if the transport loses the executable permission,
+   `chmod +x engine-slice` once).
+2. **The loader check, before first run** (the one honest
+   dependency): `ldconfig -p | grep libvulkan.so.1` — present on
+   any machine whose driver/Mesa provides Vulkan. If it prints
+   nothing: install the distribution's Vulkan driver package
+   (`mesa-vulkan-drivers` on Debian/Ubuntu; the equivalent name
+   elsewhere) or the GPU vendor's driver, then re-check. No other
+   install of any kind.
+3. **First run**: from a terminal in the alpha directory,
+   `./engine-slice` (zero arguments — the same 2026-12-02
+   front-door ruling as Windows: the project hub opens). A missing
+   loader fails at launch, visibly (the typed refusal).
+4. **The first project — the import-from-scratch path**: exactly
+   the Windows checklist's step 3 (New → Import (`I`) →
+   `crate-mesh.glb` → placed; the authoring loop — select and move
+   the crate, drag + numeric; Save; Play / Pause / Step one tick /
+   Stop; Save, Quit, reopen: identity + transform; Ctrl+Z after
+   the reopen). No sample-project ships (the same ruling (a)).
+5. **The M2 interactive legs, window-manager shaped**: focus loss
+   mid-drag (alt-tab or clicking another window while dragging —
+   the drag must cancel cleanly); drag beyond the viewport edge;
+   resize, minimize/restore per the window manager's model. Each
+   leaves the edit state sane.
+6. **The refusal legs**: exactly the Windows checklist's step 4
+   (delete the mesh inside the project's `assets/` → reopen → the
+   typed missing-asset error, the crate-mesh fallback, edits still
+   save, restore heals; corrupt `crate-mesh.glb` → import → the
+   typed refusal, the form stays live).
+7. **Teardown = clean quit** (no console subsystem on Linux — the
+   engine's own terminal output shows; quit with Q or window
+   close; the journal makes even a crash quit safe).
+8. **Headless deterministic checks green**: CI run `46709773010`
+   at the exact `5c9d9d9` tree (20/20, both platforms, every pin
+   green) — satisfied; the pp0l record carries the pod-side
+   belt-and-braces legs.
+9. **The distribute gate**: DISTRIBUTING remains owner-gated (§4,
+   the same hard stop as Windows); this checklist PREPARES the
+   Linux ruling; nothing in this repo or its CI distributes
+   anything.
 
 ## The sample-project generator (landed — the m5d stop-and-record resolved)
 

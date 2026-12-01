@@ -1,24 +1,50 @@
 PostRust editor alpha — first-run guide
-========================================
+=======================================
 
 This is a portable alpha: a plain directory you copied. There is no
 installer and nothing was written anywhere on the machine by the copy
 itself. To remove it, delete the directory.
 
+What you need differs by platform (the next two sections); the
+first-run steps and everything after them are the same on every
+platform.
+
 What you need
 -------------
 
-- Windows 10 or 11 with a Vulkan-capable graphics driver. The editor
+Windows:
+  Windows 10 or 11 with a Vulkan-capable graphics driver. The editor
   loads the Vulkan loader from the system (the component a GPU driver
   installs); it ships no graphics libraries of its own.
-- Nothing else — no runtime install of any kind. The C-runtime piece
+  Nothing else — no runtime install of any kind. The C-runtime piece
   Windows programs need (`vcruntime140.dll`, about 90 KB) ships in
   this folder beside the executable, and the window layer, the
   database, and every shader are built into the single executable.
 
+Linux:
+  A 64-bit Linux with a Vulkan-capable graphics driver. The editor
+  loads the Vulkan loader (`libvulkan.so.1`) from the system — the
+  component a graphics driver or Mesa provides; it ships no graphics
+  libraries of its own. To check it is there, run this in a terminal:
+  `ldconfig -p | grep libvulkan.so.1` — if nothing prints, install
+  your distribution's Vulkan driver package (`mesa-vulkan-drivers`
+  on Debian and Ubuntu; other distributions name it equivalently) or
+  the GPU vendor's driver, then run the check again.
+  Nothing else — no runtime install of any kind. The C runtime is
+  part of the system itself, and the window layer, the database, and
+  every shader are built into the single executable.
+
+macOS:
+  PENDING — the macOS alpha is not assembled yet; whether it carries
+  its own Vulkan stack or requires an install is a ruling not yet
+  made. The macOS facts arrive with the macOS section of
+  `docs/engineering-excellence/ALPHA-PORTABLE.md`; this guide states
+  nothing else about macOS until then.
+
 What is in this directory
 -------------------------
 
+Windows:
     engine-slice.exe        the editor (run it)
     README.txt              this guide
     crate-mesh.glb          a glTF mesh for the import walkthrough
@@ -27,11 +53,25 @@ What is in this directory
                             needed; Windows puts it beside programs
                             on purpose)
 
+Linux:
+    engine-slice            the editor (run it)
+    README.txt              this guide
+    crate-mesh.glb          a glTF mesh for the import walkthrough
+
+  Three entries, no fourth: the C-runtime piece Windows needs is part
+  of Linux itself, so nothing ships beside the editor, this guide,
+  and the mesh.
+
+macOS: pending — see "What you need" above.
+
 First run
 ---------
 
-1. Run `engine-slice.exe` (double-click, or from a terminal). The
-   project hub opens: New, Open, Recent, Settings, Guides, Quit.
+1. Run the editor. On Windows: `engine-slice.exe` (double-click, or
+   from a terminal). On Linux: from a terminal in this directory,
+   `./engine-slice` — if the copy arrived without the executable
+   permission, restore it once (`chmod +x engine-slice`). The project
+   hub opens: New, Open, Recent, Settings, Guides, Quit.
 
 2. Choose New and create a project folder (anywhere you like),
    press I (Import), and give it the path to `crate-mesh.glb` (the
@@ -83,7 +123,7 @@ Expected refusals (both leave the project usable)
 --------------------------------------------------
 
 - Missing asset: delete the mesh file inside your project's
-  `assets\` folder, then reopen the project. The project opens, the
+  `assets` folder, then reopen the project. The project opens, the
   room renders, and the crate falls back to the built-in box while a
   typed error line names the missing asset. Edits still save.
   Restore the file and make one more move (or reopen): the mesh
@@ -98,14 +138,15 @@ Where data lives
 ----------------
 
 - A project is a folder: `store.db` (the versioned database),
-  `journal.t1` (the transaction journal), and `assets\` (imported
+  `journal.t1` (the transaction journal), and `assets` (imported
   files, named by their content hash). A project is also bound to
   its folder's location: a copy of the folder made anywhere else
   refuses to open, with a typed error naming the mismatch. Moving a
   project between paths or machines is not supported in this alpha.
 - Editor preferences (the recent-projects list and the default
-  projects directory) live in `%LOCALAPPDATA%\PostRust`, separate
-  from any project.
+  projects directory) live outside any project, per user:
+  `%LOCALAPPDATA%\PostRust` on Windows, `~/.config/postrust` on
+  Linux.
 
 Honest limits of this alpha
 ---------------------------
@@ -118,5 +159,5 @@ Honest limits of this alpha
 - Do not use the backup/restore tools on valuable data yet; that
   release gate is still open.
 - While a mesh is placed, its file must stay in the project's
-  `assets\` folder (the missing-asset behavior above is the honest
+  `assets` folder (the missing-asset behavior above is the honest
   refusal, not data loss).
