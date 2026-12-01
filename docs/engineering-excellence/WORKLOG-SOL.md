@@ -1259,3 +1259,109 @@ existing commit pipeline; M5 = the hand-rolled glTF subset importer, zero
 new deps, assets as content-hash-addressed files, the alpha as a
 self-contained portable directory). The engagement register carries the
 full row set on `docs/nov29audit` @ `6aa413e`.
+
+## 2026-12-01 (UTC) — THE MORNING REPORT: the M3→M4→M5 chain COMPLETE through main `c8fd15c` (the relay seats epoch 26–29, the §5 handoff)
+
+The chained authorization (OWNER-DIRECTIVE-2026-12-01-M4M5.md) is EXECUTED
+to its source-level completion. Every landing below: 20/20 CI, seat-verified
+against the tree (diff read + seat teeth + the gates + the seat's own
+workflow-verbatim measurements), measured pin companions, register rows on
+`docs/nov29audit` @ `e137817` (the per-landing detail lives there — this is
+the summary the directive's §5 asks for).
+
+### M3/M4/M5 status against the exit demonstrations
+
+- **M3 (the editor core) — COMPLETE, the exit demonstration GREEN+MERGED**
+  (PR #125's battery): the pitch-limit fix (RED-first), the in-memory
+  reversible op-stack per your rulings, the outliner, the inspector, the
+  lit-material integration (m3r, register rows through `5671be6`).
+- **M4 (play) — COMPLETE, the exit demonstration GREEN+MERGED** (the
+  register row @ `b229b22`): the PLAYER scenario per §1a, runtime isolation,
+  pause/step/stop + the readout, the translation-interpolation fix RED-first,
+  the journal-as-undo adapter §1b (#133 — the m3e reopen assertions
+  UNMODIFIED), and the replay fixture (#132 — the first shareable
+  deterministic bug report: 4 witnesses over 9 pinned tick-fingerprint
+  digests, tests-only). Edit→play→pause→step-one-tick→stop returns the
+  authored room; undo×2/redo×2/save/quit/reopen survives the restart; the
+  same scripted input twice compares fingerprints equal — all on main.
+- **M5 (the imported asset + the portable alpha) — COMPLETE at the source
+  level; the exit demonstration is PREPARED, not executed** (it is yours:
+  the clean-Windows walkthrough): m5b assets-as-files §1d (#134), m5a the
+  glTF subset importer §1c hand-rolled zero-deps (#135), m5c the
+  import/place flow + the crate-mesh replacement + the M2-authoring-session
+  repeat (#136 — including the journal pair-diff fix both lanes flagged),
+  m5d the alpha's sample content + the §1e record + the verified runtime
+  enumeration (#137 — beside itself the release exe needs ZERO shipped
+  files: SDL3 static, SQLite bundled, shaders embedded), m5e the
+  sample-project generator Route A (#138 — the m5d stop-and-record
+  resolved). The walkthrough checklist, the assembly recipe, and the copy
+  list are `ALPHA-PORTABLE.md`; the headless deterministic legs are green
+  on main. **DISTRIBUTING the alpha remains closed (§4).**
+
+### Every ratified decision exercised
+
+§1a PLAYER scenario (m4a) · §1b journal-as-undo through the existing commit
+pipeline, no second journal, no rebuild-by-replay (m4b) · §1c the hand-rolled
+subset importer, ZERO new dependencies — the STOP-and-file route was never
+needed (m5a) · §1d assets as files under the project root, content-hash
+identity, dedup/reimport by source-hash, failed reimport preserves the
+working asset (m5b/m5c) · §1e the self-contained portable directory — no
+installer tooling, no packaging dependencies, no CI packaging surface (m5d/m5e).
+
+### Every hard stop filed (none crossed)
+
+The RELEASE DECISIONS table items untouched (FIRST-RUN.txt's honest-limits
+section names the backup/restore gate); DISTRIBUTING not done; zero new
+dependencies across the whole chain; no packaging tooling (the recipe is a
+documented copy list); the parked P5 §4 boundaries, the D-G1-2 flip, and the
+judgment rig arms untouched; public API/format commitments only the ratified
+versioned subset-scoped shapes (`postrust/editor-scene/assets/1`,
+`postrust/admitted-mesh/1`).
+
+### Pins moved, with their measured companions (all MEASURED, seat-verified)
+
+Heavy g1 `599→608→627→633→637→644` (m5b→m5a→m5c→m5d→m5e), heavy sum
+`958→967→986→992→996→1003`, ignored `47→48` (m5e's assembly entry), result
+lines `58→59` (m5d's new binary), census `80→81`; the shards unmoved through
+M5 (core 713/2/25 [Darwin 647] · persist 922/0/14 [919/868] · renderer
+398/0/9 both legs · shard sum 2033). Every companion from the seat's own
+workflow-verbatim runs; the selftest run before every push — it caught two
+seat slips this chain (a phantom-target comment phrase; one lane's stale
+sum arithmetic, corrected from actuals before landing: the designed catch
+working on the seat itself, both recorded in the register rows).
+
+### The open decision list (yours)
+
+1. **The shipped-sample-project question (m5e's measured finding — the one
+   product-level decision the chain surfaced):** projects are bound to
+   their creation path (the write-once journal-root binding, a landed
+   PERSIST contract). A pre-generated sample project inside a MOVED alpha
+   refuses typed `journal-root/location-mismatch`. The M5 exit
+   demonstration is unaffected (its legs create a project on the machine);
+   the exposure is the first-run guide's shipped-project step. Options
+   recorded in `ALPHA-PORTABLE.md` §the generator: (a) ship no
+   pre-generated project (the current interim — the guide walks
+   import-from-scratch), (b) a first-run bootstrap in the hub, (c) a
+   relocation/rebind feature (a PERSIST-contract change). FIRST-RUN.txt's
+   false "works on any copy" sentence was measured and FIXED (#138).
+2. **The t09 macos-15 timing flake — THIRD occurrence** (PR #138's first
+   run, rerun-green, root-caused from the run log, the engine-core diff
+   empty): the audit item on your list gains urgency; a timing-arm
+   stabilization or a load-tolerance re-baseline is your call, never a
+   silent weakening.
+3. **Owner-rig before the alpha is distributable:** the semaphore-replacement
+   validation BOTH branches (the walkthrough's step 7) and the Windows CRT
+   check (the one runtime piece the pod cannot witness — step 2's first
+   run covers it).
+4. **The M5 walkthrough itself** (clean Windows 10/11, from the assembled
+   alpha directory — `ALPHA-PORTABLE.md`'s checklist, eight steps).
+5. **Smaller follow-ups recorded, none M5-blocking:** the per-frame
+   lit-mesh renderer route (m5c's flag — the box gizmo covers the live
+   drag), the m3e-era surface tests' scratch-path pattern (a hardening
+   candidate), the audio-flake audit item, the m3r on-device look, row
+   16's GPU-percentile half, the §3.2/§3.3 device-local compares, and the
+   m5a/m5b/m5c pixel-level device compares (the lavapipe legs ride CI).
+
+The relay is in SUPPORT MODE from here: the board is clean at `c8fd15c`
+(the post-#138 main run's verdict is the standing watch), the register is
+current, your word governs anything further.
