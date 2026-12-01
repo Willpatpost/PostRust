@@ -69,6 +69,7 @@ use crate::config::{
 };
 use crate::overlay::OverlayVertex;
 use crate::proxy_instances::population_write_needed;
+use crate::renderer::SceneLayer;
 use crate::submission::FrameInputs;
 
 /// A single frame slot owns this mapping. The slot fence must have
@@ -2259,6 +2260,89 @@ pub(crate) struct RecordedCaptures {
     pub shadow: Option<vk::Buffer>,
 }
 
+/// The foreground layer's near depth window: disjoint window-depth
+/// intervals allow self-occlusion in both layers using one depth
+/// attachment, without a clear, barrier or extra pass. Even D16
+/// gives a viewmodel 4096 depth levels. Leave one full D16 quantum
+/// between intervals, including both clip-plane endpoints (the
+/// world batch's `min_depth` sits one quantum above this window).
+const FOREGROUND_MAX_DEPTH: f32 = 1.0 / 16.0;
+
+/// Records the frame's DYNAMIC region layers — the world batch
+/// first, then the optional near foreground — through the scene
+/// pipeline from this slot's mapped region carve. ONE
+/// implementation, TWO call sites in the corner-recorder match
+/// below: the layers-only else-branch (which bound the pipeline
+/// and pushed the frame camera for the resident statics ahead of
+/// this call) and — since the m3r lit-material integration — the
+/// scene-backed arm (the corner family recorded first, leaving its
+/// own pipelines bound; that caller re-binds and re-pushes before
+/// calling). Before m3r the world layer drew ONLY on layers-only
+/// frames (the stage-A latent defect: a scene-backed frame
+/// uploaded the dynamic layers but never drew them, so the
+/// editor's crate was invisible the moment the room rode the lit
+/// route). The scene-backed draw is a COMMAND-LEVEL NO-OP for
+/// every consumer that submits empty dynamic layers — which is
+/// every scene-backed consumer but the editor hub (the corner and
+/// garage routes submit `DynamicLayers::default()`): the guard
+/// below skips the whole block when nothing uploaded.
+///
+/// The world batch is OPAQUE, depth-tested (LESS) with depth
+/// write and backface-culled, so drawing it after the corner
+/// family's opaque draws is order-independent within the pass
+/// (the §3.1 resident-statics argument, the same shape). The
+/// family's one TRANSLUCENT kind (rain) would blend before the
+/// world batch — a composition no consumer declares today (a
+/// populated frame carries no world-layer geometry), the named
+/// boundary recorded here.
+#[allow(clippy::too_many_arguments)]
+fn record_region_dynamic_layers(
+    ctx: &VulkanContext,
+    pipes: &PipelineState,
+    command: vk::CommandBuffer,
+    slot: usize,
+    viewport: vk::Viewport,
+    foreground: Option<SceneLayer<'_>>,
+    world_drawn: u32,
+    outcome: &FrameOutcome,
+) {
+    if outcome.region.drawn == 0 {
+        return;
+    }
+    // SAFETY: the command buffer is inside the main render pass
+    // past the scene draws; this slot's fence wait passed (the
+    // mapped region carve holds this frame's uploaded bytes, the
+    // counts clamped to the carve's capacity); the scene pipeline
+    // is bound with the frame camera pushed (each call site's
+    // contract); the buffer and layout are live PipelineState
+    // handles (the manifest's Ownership invariant).
+    unsafe {
+        let region_offset = (slot as vk::DeviceSize) * pipes.region_slot_bytes;
+        ctx.device
+            .cmd_bind_vertex_buffers(command, 0, &[pipes.region_vbo], &[region_offset]);
+        if world_drawn > 0 {
+            ctx.device.cmd_draw(command, world_drawn, 1, 0, 0);
+        }
+        if let Some(layer) = foreground.filter(|_| outcome.foreground_drawn > 0) {
+            let near_viewport = vk::Viewport {
+                min_depth: 0.0,
+                max_depth: FOREGROUND_MAX_DEPTH,
+                ..viewport
+            };
+            ctx.device.cmd_set_viewport(command, 0, &[near_viewport]);
+            ctx.device.cmd_push_constants(
+                command,
+                pipes.scene_layout,
+                vk::ShaderStageFlags::VERTEX,
+                0,
+                bytemuck::bytes_of(layer.view_proj),
+            );
+            ctx.device
+                .cmd_draw(command, outcome.foreground_drawn, 1, world_drawn, 0);
+        }
+    }
+}
+
 /// Phase 7 — `record` (§4.2(2), the cascade): the pass recording
 /// into this slot's command buffer, in the fixed order the module
 /// manifest documents — shadow depth → wet mirrored-scene (+barrier)
@@ -2399,12 +2483,10 @@ fn record_command_buffer(
         },
     ];
 
-    // Disjoint window-depth intervals allow self-occlusion in both layers
-    // using one depth attachment, without a clear, barrier or extra pass.
-    // The gap at the boundary also accommodates fixed-point depth formats.
-    // Even D16 gives a viewmodel 4096 depth levels. Leave one full
-    // D16 quantum between intervals, including both clip-plane endpoints.
-    const FOREGROUND_MAX_DEPTH: f32 = 1.0 / 16.0;
+    // Disjoint window-depth intervals (the module-level
+    // FOREGROUND_MAX_DEPTH's own comment): the world batch's min
+    // depth sits one D16 quantum above the foreground window when
+    // a foreground drew.
     let world_min_depth = if outcome.foreground_drawn > 0 {
         FOREGROUND_MAX_DEPTH + 1.0 / 65535.0
     } else {
@@ -2636,6 +2718,48 @@ fn record_command_buffer(
             ) {
                 Some(calls) => {
                     outcome.proxy_draw_calls = calls;
+                    // m3r (the lit-material integration): the
+                    // DYNAMIC region layers draw on the
+                    // scene-backed frame too — the stage-A latent
+                    // defect (a scene-backed frame uploaded the
+                    // world layer but drew only the corner family)
+                    // closed. The editor's crate rides the world
+                    // layer; its room rides the attached lit
+                    // scene; BOTH halves compose on the one frame.
+                    // Opaque, depth-tested, backface-culled
+                    // geometry after the family's opaque draws is
+                    // order-independent within the pass (the §3.1
+                    // resident-statics argument); the family's
+                    // translucent rain kind would blend before the
+                    // world batch — the named boundary in
+                    // [`record_region_dynamic_layers`]'s docs. A
+                    // command-level no-op when the frame's dynamic
+                    // layers are empty (every scene-backed consumer
+                    // but the editor hub).
+                    if outcome.region.drawn > 0 {
+                        ctx.device.cmd_bind_pipeline(
+                            command,
+                            vk::PipelineBindPoint::GRAPHICS,
+                            pipes.scene_pipeline,
+                        );
+                        ctx.device.cmd_push_constants(
+                            command,
+                            pipes.scene_layout,
+                            vk::ShaderStageFlags::VERTEX,
+                            0,
+                            bytemuck::bytes_of(view_proj),
+                        );
+                        record_region_dynamic_layers(
+                            ctx,
+                            pipes,
+                            command,
+                            slot,
+                            viewport,
+                            foreground,
+                            world_drawn,
+                            outcome,
+                        );
+                    }
                 }
                 None => {
                     // The Stage-2 scene_pipeline/region/foreground else-branch body
@@ -2690,40 +2814,20 @@ fn record_command_buffer(
                             .cmd_draw_indexed(command, pipes.scene_index_count, 1, 0, 0, 0);
                     }
 
-                    if outcome.region.drawn > 0 {
-                        let region_offset = (slot as vk::DeviceSize) * pipes.region_slot_bytes;
-                        ctx.device.cmd_bind_vertex_buffers(
-                            command,
-                            0,
-                            &[pipes.region_vbo],
-                            &[region_offset],
-                        );
-                        if world_drawn > 0 {
-                            ctx.device.cmd_draw(command, world_drawn, 1, 0, 0);
-                        }
-                        if let Some(layer) = foreground.filter(|_| outcome.foreground_drawn > 0) {
-                            let near_viewport = vk::Viewport {
-                                min_depth: 0.0,
-                                max_depth: FOREGROUND_MAX_DEPTH,
-                                ..viewport
-                            };
-                            ctx.device.cmd_set_viewport(command, 0, &[near_viewport]);
-                            ctx.device.cmd_push_constants(
-                                command,
-                                pipes.scene_layout,
-                                vk::ShaderStageFlags::VERTEX,
-                                0,
-                                bytemuck::bytes_of(layer.view_proj),
-                            );
-                            ctx.device.cmd_draw(
-                                command,
-                                outcome.foreground_drawn,
-                                1,
-                                world_drawn,
-                                0,
-                            );
-                        }
-                    }
+                    // The dynamic region layers — the shared draw
+                    // (the pipeline and camera are bound above for
+                    // the resident statics; the helper owns the
+                    // buffer bind and the world/foreground draws).
+                    record_region_dynamic_layers(
+                        ctx,
+                        pipes,
+                        command,
+                        slot,
+                        viewport,
+                        foreground,
+                        world_drawn,
+                        outcome,
+                    );
 
                     // The Era-1 wet reflection's ground re-draw for
                     // the NON-CORNER path (the recorder never ran —

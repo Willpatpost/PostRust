@@ -61,10 +61,13 @@
 //! command-level no-op for every scene-backed consumer that
 //! submits empty layers, which is all of them but this one).
 
+use engine_renderer::lit_scene::{LightParams, Material, SceneBox};
 use engine_renderer::overlay::OverlayVertex;
+use engine_renderer::proc_texture::{ProcTextureSet, procedural_texture};
 use engine_renderer::scene::{SceneVertex, push_box};
 use engine_renderer::{
-    DynamicLayers, FrameCamera, FrameSubmission, LitVertex, OutputTarget, SceneFrame,
+    DynamicLayers, FrameCamera, FrameSubmission, GroundRoles, LitVertex, OutputTarget,
+    PASS_FAMILY_MATERIAL_COUNT, SceneBounds, SceneDescription, SceneFrame, SceneMesh,
 };
 
 use crate::corner_demo::waypoint_orientation;
@@ -75,6 +78,70 @@ use crate::math::{Mat4, camera_view, mul, perspective};
 /// table carries is a multiple of it, the CA-15 admission
 /// contract).
 const QUAD_VERTICES: u32 = 6;
+
+/// The reference room's four static boxes, in LAYOUT ORDER (the
+/// floor first, then the three walls around the open +Z side):
+/// world min/max corners from
+/// `assets/reference-room/layout.json`, all concrete (the room's
+/// one material — material 0).
+const ROOM_BOXES: [SceneBox; 4] = [
+    // Floor: the slab under the room; its top face at y = 0 is the
+    // walking surface (and the wet receiver's plane).
+    SceneBox {
+        min: [-4.2, -0.2, -4.2],
+        max: [4.2, 0.0, 4.0],
+        material: 0,
+    },
+    // Left wall: the −X side.
+    SceneBox {
+        min: [-4.2, 0.0, -4.0],
+        max: [-4.0, 3.0, 4.0],
+        material: 0,
+    },
+    // Right wall: the +X side.
+    SceneBox {
+        min: [4.0, 0.0, -4.0],
+        max: [4.2, 3.0, 4.0],
+        material: 0,
+    },
+    // Back wall: the −Z side.
+    SceneBox {
+        min: [-4.2, 0.0, -4.2],
+        max: [4.2, 3.0, -4.0],
+        material: 0,
+    },
+];
+
+/// The room's material table — the lit concrete (the procedural
+/// set's concrete swatch under Blinn-Phong: the facade material's
+/// own broad dim specular and 2³ shininess, the admitted
+/// power-of-two domain). THREE entries because the pass families'
+/// descriptor sets are COMPILED for
+/// [`PASS_FAMILY_MATERIAL_COUNT`] (the documented S6 boundary —
+/// the assert pins it): the room authors ONE material, so every
+/// entry is that concrete and materials 1 and 2 fill the compiled
+/// shape with EMPTY draw ranges (the legal draws-nothing no-op —
+/// the corner authoring's own filler discipline).
+const ROOM_MATERIALS: [Material; 3] = [
+    Material {
+        texture: 0,
+        specular: [0.2, 0.2, 0.22],
+        shininess: 8,
+    },
+    Material {
+        texture: 0,
+        specular: [0.2, 0.2, 0.22],
+        shininess: 8,
+    },
+    Material {
+        texture: 0,
+        specular: [0.2, 0.2, 0.22],
+        shininess: 8,
+    },
+];
+
+// The authoring's table carries the pass families' compiled shape.
+const _: () = assert!(ROOM_MATERIALS.len() == PASS_FAMILY_MATERIAL_COUNT);
 
 /// The layout's editor camera: the eye, the look-at target, and
 /// the vertical field of view that frame both the starter crate
@@ -98,6 +165,125 @@ const CRATE_LOCAL_MAX: [f32; 3] = [0.5, 1.0, 0.5];
 /// (the crate rides the UNLIT region pipeline by the owner's
 /// ruling — RegionStatics's route — so its color stays per-vertex).
 const CRATE_COLOR: [f32; 3] = [0.58, 0.42, 0.26];
+
+/// Emits one FULL box — all six faces, six vertices per face (the
+/// layout contract's full-face boxes: 4 × 36 = 144 lit vertices).
+/// The face order, corner winding, and per-face normals/UV axes
+/// follow `engine_renderer::lit_mesh::mesh_from_boxes`'s shared
+/// quad convention (front +Z, back −Z, right +X, left −X, top +Y),
+/// with the underside (−Y) authored last in the same outward
+/// convention — the reference room's floor slab and walls are full
+/// boxes rather than the corner route's ground-quad-and-walls
+/// shape, so the room emits its own geometry over the same
+/// `LitVertex` vocabulary (position, outward unit normal, planar
+/// UV at one tile per 4 m); the room's boxes are rectangular in XZ
+/// (the floor is 8.4 × 8.2), so the square-ground-quad builder
+/// itself cannot emit them.
+fn push_box_faces(vertices: &mut Vec<LitVertex>, min: [f32; 3], max: [f32; 3]) {
+    let [x, y, z] = min;
+    let [r, t, f] = max;
+    let quad = |vertices: &mut Vec<LitVertex>,
+                corners: [[f32; 3]; 4],
+                normal: [f32; 3],
+                axes: [usize; 2]| {
+        for index in [0, 1, 2, 0, 2, 3] {
+            let pos = corners[index];
+            vertices.push(LitVertex {
+                pos,
+                normal,
+                uv: axes.map(|axis| pos[axis] / 4.0),
+            });
+        }
+    };
+    quad(
+        vertices,
+        [[x, y, f], [r, y, f], [r, t, f], [x, t, f]],
+        [0.0, 0.0, 1.0],
+        [0, 1],
+    );
+    quad(
+        vertices,
+        [[r, y, z], [x, y, z], [x, t, z], [r, t, z]],
+        [0.0, 0.0, -1.0],
+        [0, 1],
+    );
+    quad(
+        vertices,
+        [[r, y, f], [r, y, z], [r, t, z], [r, t, f]],
+        [1.0, 0.0, 0.0],
+        [2, 1],
+    );
+    quad(
+        vertices,
+        [[x, y, z], [x, y, f], [x, t, f], [x, t, z]],
+        [-1.0, 0.0, 0.0],
+        [2, 1],
+    );
+    quad(
+        vertices,
+        [[x, t, f], [r, t, f], [r, t, z], [x, t, z]],
+        [0.0, 1.0, 0.0],
+        [0, 2],
+    );
+    quad(
+        vertices,
+        [[x, y, z], [r, y, z], [r, y, f], [x, y, f]],
+        [0.0, -1.0, 0.0],
+        [0, 2],
+    );
+}
+
+/// The room's world AABB over the four static boxes — the shadow
+/// cascade's projection domain in the submission contract. The dry
+/// viewport declares no shadow pass, but the bounds are authored
+/// with the scene (the description's validated field).
+fn room_bounds() -> SceneBounds {
+    let (min, max) = engine_renderer::shadows::scene_bounds(&ROOM_BOXES);
+    SceneBounds { min, max }
+}
+
+/// Assembles the reference room's [`SceneDescription`] — the
+/// content the hub attaches once per renderer through
+/// [`engine_renderer::Renderer::attach_scene`] (the ADMITTED
+/// LIT-TEXTURED route: the typed whole-description validation runs
+/// device-free before anything is built, and the mesh, the
+/// material tail, and the albedo set upload ONCE — 144 × 32-byte
+/// vertices + the one 256² RGBA8 concrete swatch). Pure and
+/// deterministic: the same bytes on every call (pinned by the
+/// battery below).
+pub(super) fn room_description() -> SceneDescription {
+    let mut vertices = Vec::new();
+    for box_ in ROOM_BOXES {
+        push_box_faces(&mut vertices, box_.min, box_.max);
+    }
+    let count = vertices.len() as u32;
+    SceneDescription {
+        mesh: SceneMesh {
+            vertices,
+            draws: vec![0..count, count..count, count..count],
+        },
+        materials: ROOM_MATERIALS.to_vec(),
+        textures: ProcTextureSet {
+            // The room's ONE albedo — the generator's own concrete
+            // facade swatch (deterministic, byte-stable, admitted
+            // through the existing texture surface under the
+            // D-G5-1 linear-data role; the reference room's PNGs
+            // are the asset-import milestone's content).
+            textures: vec![procedural_texture(1)],
+        },
+        bounds: room_bounds(),
+        ground: GroundRoles {
+            // The floor box's TOP face — box 0's fifth face in the
+            // emission order above: the walking surface a wet pass
+            // would re-rasterize (the dry viewport never declares
+            // one; the role still names the honest surface, and
+            // the admission requires a non-empty receiver).
+            receiver: 4 * QUAD_VERTICES..5 * QUAD_VERTICES,
+            receiver_plane_y: 0.0,
+            reflected: [count..count, count..count],
+        },
+    }
+}
 
 /// The crate's world-space box: local bounds plus the current
 /// authored translation — the RENDERING and SELECTION contract
@@ -234,6 +420,17 @@ pub(super) fn editor_view_projection(aspect: f32) -> Mat4 {
     )
 }
 
+/// The editor viewport's light: the lit pipeline's own DAY PRESET
+/// — the reference lighting the corner route and every lit gate
+/// prove (mid-afternoon sun from the southwest at ~45° elevation,
+/// warm light over a cool ambient floor). Blinn-Phong replaces the
+/// old route's per-vertex facet shading: the faces' NdotL against
+/// this one direction is the shading, the concrete swatch the
+/// albedo, [`ROOM_MATERIALS`]' specular the sheen.
+pub(super) fn editor_light() -> LightParams {
+    engine_renderer::lit_scene::day_preset()
+}
+
 /// One project-screen frame — the M3 submission shape: the
 /// layout's editor camera, the crate on the world layer, the hub's
 /// HUD, and the room's DRY lit scene half (the day-preset light
@@ -276,6 +473,7 @@ pub(super) fn project_submission<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use engine_renderer::TextureExtent;
     use engine_renderer::lit_scene::{day_preset, lit_surface_color};
     use engine_renderer::textures::ColorSemantics;
 
@@ -570,7 +768,8 @@ mod tests {
     #[test]
     fn the_room_description_admits_through_the_lit_scene_contract() {
         let room = room_description();
-        room.validate().expect("the reference room's description is valid lit content");
+        room.validate()
+            .expect("the reference room's description is valid lit content");
         let count = (LAYOUT_BOXES.len() * BOX_VERTICES) as u32;
         assert_eq!(
             room.mesh.draws,
@@ -603,7 +802,11 @@ mod tests {
             crate_world_vertices([0.0; 3])[0].pos,
             "the room is not the crate"
         );
-        assert_eq!(room_description(), room, "two assemblies are byte-identical");
+        assert_eq!(
+            room_description(),
+            room,
+            "two assemblies are byte-identical"
+        );
     }
 
     /// The UPLOAD-COUNT WITNESS (the §3.1 comparison, lit form):
@@ -654,8 +857,7 @@ mod tests {
             "the room's one-time mesh upload: 144 lit vertices × 32 B"
         );
         assert_eq!(
-            std::mem::size_of_val(room.textures.textures.as_slice())
-                + room.textures.textures.iter().map(Vec::len).sum::<usize>(),
+            room.textures.textures.iter().map(Vec::len).sum::<usize>(),
             262_144,
             "the room's one-time albedo upload: the single swatch's bytes"
         );
@@ -855,9 +1057,14 @@ mod tests {
         let decoded = ColorSemantics::LinearData.decode_texel(texel);
         let albedo = [decoded[0], decoded[1], decoded[2]];
         let light = editor_light();
-        assert_eq!(light, day_preset(), "the editor light is the reference day preset");
+        assert_eq!(
+            light,
+            day_preset(),
+            "the editor light is the reference day preset"
+        );
         let material = room.materials[0];
-        let view_from = |point: [f32; 3]| std::array::from_fn(|axis| EDITOR_EYE[axis] - point[axis]);
+        let view_from =
+            |point: [f32; 3]| std::array::from_fn(|axis| EDITOR_EYE[axis] - point[axis]);
         // The walking surface (the floor's top face, normal +Y)
         // faces the 45° sun: the lit equation, diffuse present.
         let lit = lit_surface_color(
