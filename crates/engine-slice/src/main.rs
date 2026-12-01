@@ -232,6 +232,7 @@ fn mode_keyword(token: &str) -> Option<&str> {
     match token {
         "--fingerprint-selftest"
         | "--save-selftest"
+        | "--stdin"
         | "--sim"
         | "--demo-persist"
         | "--app"
@@ -443,6 +444,24 @@ fn presentation_refusal(mode: &str) -> String {
     )
 }
 
+/// The headless build's no-mode refusal (the 2026-12-02 front-door
+/// ruling): zero arguments selects the project hub — a presentation
+/// surface this build compiles out — so the parse refuses typed in
+/// the E10 `presentation_refusal` vocabulary (name what this build
+/// is, name the modes that REMAIN available) instead of silently
+/// falling back to the stdin prompt the historical default was.
+/// `--stdin` stays named: the prompt is pure CPU and remains
+/// headless-reachable through its explicit flag.
+#[cfg(not(feature = "presentation"))]
+fn no_mode_headless_refusal() -> String {
+    "no mode selected: the project hub requires the `presentation` \
+     feature (this engine-slice build is headless: simulation, \
+     persistence, replay, and selftest modes remain available, and \
+     --stdin opens the interactive workbench prompt; rebuild with \
+     the presentation feature for the project hub)"
+        .to_owned()
+}
+
 /// The option-less commands (selftests, benchmark suites, scripted
 /// headless scenarios): any extra token is a typo'd option and is
 /// refused loudly (the cascade silently ignored them — a typo could
@@ -513,22 +532,43 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
         }
     }
     let Some(mode) = mode else {
-        // No mode selected: the interactive stdin prompt (the
-        // historical default). Positional junk keeps falling through
-        // to it, but a flag-shaped token is a probable mode typo and
-        // is refused loudly instead of silently ignored.
+        // No mode selected: the owner-ruled front door (the
+        // 2026-12-02 walkthrough directive) — ZERO ARGUMENTS OPENS
+        // THE HUB, the editor product's surface; the workbench
+        // stdin prompt moved behind its explicit --stdin flag.
+        // Positional junk keeps falling through to the same
+        // destination (the considered minimal change: the
+        // flag-shaped refusal above is unchanged and an ignored
+        // junk token stays ignored — never a new error class). A
+        // HEADLESS build has no hub, so it refuses typed instead of
+        // silently falling back to the prompt (the E10 discipline);
+        // a presentation build without SQLite names the feature the
+        // hub needs, exactly as the explicit --app flag does there.
         if let Some(token) = args.iter().map(String::as_str).find(|t| t.starts_with('-')) {
             return Err(format!(
                 "unrecognized argument {token} (no mode selected; see --help)"
             ));
         }
-        return Ok(Command::Stdin);
+        #[cfg(all(feature = "sqlite", feature = "presentation"))]
+        return Ok(Command::AppHub);
+        #[cfg(all(not(feature = "sqlite"), feature = "presentation"))]
+        return Err(
+            "--app requires the sqlite feature (the no-mode default is the project hub)".to_owned(),
+        );
+        #[cfg(not(feature = "presentation"))]
+        return Err(no_mode_headless_refusal());
     };
     match mode {
         #[cfg(feature = "sqlite")]
         "--app" => parse_app(args),
         #[cfg(not(feature = "sqlite"))]
         "--app" => Err("--app requires the sqlite feature".to_owned()),
+        // The 2026-12-02 front-door ruling: the workbench prompt is
+        // reachable ONLY through this explicit flag (the no-mode
+        // default is the project hub). Option-less like the
+        // selftests — a typo'd option is refused loudly, never a
+        // silent ignore.
+        "--stdin" => no_option_mode(mode, args, Command::Stdin),
         "--fingerprint-selftest" => no_option_mode(mode, args, Command::FingerprintSelftest),
         "--save-selftest" => no_option_mode(mode, args, Command::SaveSelftest),
         "--benchmark-persistence" => {
@@ -1444,6 +1484,7 @@ const HELP: &str = "PostRust engine demos and benchmarks
 
 Usage: engine-slice [MODE] [OPTIONS]
        engine-slice --help
+       engine-slice (no mode: the project hub; --stdin: the workbench prompt)
 
 Project commands
   --app                              Open the desktop project hub (SQLite, presentation)
@@ -1453,6 +1494,7 @@ Project commands
                                     Save an authored object translation (SQLite)
 
 Interactive modes
+  --stdin                            The interactive workbench prompt (stdin CLI)
   --window [--dummy] [--frames <n>]  SDL window and input (the frame bound is
                                     the real-driver run's own auto-quit; the
                                     --dummy smoke's 180-frame bound is fixed)
@@ -1531,9 +1573,21 @@ Benchmarks
   --benchmark-perf-sweep <cell> | --sustained-load-full-matrix
   --sustained-load-capacity-envelope
 
-Run without a mode for the interactive stdin prompt.";
+Run without a mode to open the project hub (presentation builds; a
+headless build refuses, naming the modes that remain).";
 
 fn main() {
+    // The console subsystem — a CONSIDERED CHOICE, recorded not
+    // changed (the owner's 2026-12-02 walkthrough directive): the
+    // alpha keeps the console subsystem. Terminal output for --help
+    // and the selftests is workbench load-bearing (a GUI-subsystem
+    // build detaches stdout from the launching console, silencing
+    // exactly the surfaces CI and the rig verify through), and the
+    // console window that stays open behind the hub is a known
+    // cosmetic. A GUI-subsystem switch is a POST-ALPHA owner
+    // decision on file (the lane report's queued list) — no
+    // build-config change here.
+    //
     // E11: argv is collected ONCE and parsed ONCE into the typed
     // command; every mode's values and relational rules are
     // validated before any store, window, or workload below.
@@ -1596,16 +1650,24 @@ fn main() {
                  window, render, corner, scene, player, playable, combat, encounter, \
                  soak, and render-benchmark modes are compile-time absent; the \
                  simulation, persistence, replay, and selftest modes above remain \
-                 available."
+                 available. Running with no mode refuses (the project hub is a \
+                 presentation surface); --stdin opens the interactive workbench \
+                 prompt."
             );
         }
         Command::Stdin => {
+            // The 2026-12-02 front-door ruling: this prompt is the
+            // WORKBENCH surface, reached only through the explicit
+            // --stdin flag (the no-mode default is the project hub).
+            // The banner is a user-facing product surface — it names
+            // the product (PostRust) and the current mode surfaces,
+            // never the historical workbench identity (Sektor7).
             println!(
-                "Sektor7 original engine — interactive slice (stdin CLI; \
-                 --render for the Stage 2 Vulkan demo; \
-                 --demo-persist <dir> for the Slice 0 integration demonstration; \
-                 --window / --window --dummy for the Stage 1 shell; \
-                 --soak <secs> for the loop soak; --fingerprint-selftest for determinism)"
+                "PostRust — interactive workbench prompt (the stdin CLI, reached with \
+                 --stdin; --app opens the project hub; --render for the Vulkan demo; \
+                 --demo-persist <dir> for the integrated campaign demonstration; \
+                 --window for the shell; --soak <secs> for the loop soak; \
+                 --fingerprint-selftest for the determinism check)"
             );
             println!("Type 'help' for commands; 'quit' or Ctrl-D exits cleanly.");
 
@@ -2182,7 +2244,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_selection_help_guards_and_the_stdin_fallback() {
+    fn mode_selection_help_guards_and_the_flag_shaped_no_mode_refusal() {
         // Help wins from any position, over every guard and mode
         // (the historical precedence).
         assert!(matches!(parse(&["--sim", "--help"]), Ok(Command::Help)));
@@ -2191,15 +2253,65 @@ mod tests {
             parse(&["--scenario", "stage6-v1", "--help"]),
             Ok(Command::Help)
         ));
-        // No mode selected: the interactive stdin prompt; positional
-        // junk keeps falling through to it, but a flag-shaped token
-        // (a probable mode typo) is refused.
-        assert!(matches!(parse(&[]), Ok(Command::Stdin)));
-        assert!(matches!(parse(&["extra"]), Ok(Command::Stdin)));
+        // No mode selected: the per-configuration default is the
+        // front-door witnesses' own invariant (zero args → the
+        // project hub under sqlite+presentation; the typed headless
+        // refusal otherwise — the 2026-12-02 ruling, pinned above);
+        // here the SHARED guard — a flag-shaped token (a probable
+        // mode typo) is refused loudly in every build, ahead of the
+        // dispatch.
         let refusal = refusal(&["--rendr"]);
         assert!(
             refusal.contains("unrecognized argument --rendr"),
             "{refusal}"
+        );
+    }
+
+    /// The owner's 2026-12-02 walkthrough ruling (finding #1): ZERO
+    /// ARGUMENTS OPENS THE HUB — the no-mode default becomes the
+    /// editor product's project hub; the workbench stdin prompt is
+    /// reachable only through its explicit --stdin flag (the witness
+    /// below). Positional junk falls through to the same destination
+    /// (the considered minimal change — the flag-shaped refusal
+    /// ahead of it is unchanged, an ignored junk token stays
+    /// ignored).
+    #[test]
+    #[cfg(all(feature = "sqlite", feature = "presentation"))]
+    fn zero_arguments_open_the_project_hub() {
+        assert!(matches!(parse(&[]), Ok(Command::AppHub)));
+        assert!(matches!(parse(&["extra"]), Ok(Command::AppHub)));
+    }
+
+    /// --stdin carries the interactive workbench prompt the no-mode
+    /// default used to be (the same ruling): an option-less mode, so
+    /// a typo'd option is refused loudly — never a silent ignore
+    /// (the selftest precedent).
+    #[test]
+    fn stdin_flag_selects_the_interactive_workbench_prompt() {
+        assert!(matches!(parse(&["--stdin"]), Ok(Command::Stdin)));
+        let refusal = refusal(&["--stdin", "--bogus"]);
+        assert!(
+            refusal.contains("unrecognized option --bogus for --stdin"),
+            "{refusal}"
+        );
+    }
+
+    /// The headless composition's front door (the same ruling): zero
+    /// arguments refuses TYPED — the E10 presentation_refusal
+    /// discipline, never a silent fall-back to the prompt — naming
+    /// the build, the modes that REMAIN available, and --stdin (the
+    /// prompt is pure CPU and stays headless-reachable). The exact
+    /// message is pinned: the refusal is a product surface.
+    #[test]
+    #[cfg(not(feature = "presentation"))]
+    fn headless_zero_arguments_refuse_typed_naming_the_headless_modes() {
+        assert_eq!(
+            refusal(&[]),
+            "no mode selected: the project hub requires the `presentation` \
+             feature (this engine-slice build is headless: simulation, \
+             persistence, replay, and selftest modes remain available, and \
+             --stdin opens the interactive workbench prompt; rebuild with \
+             the presentation feature for the project hub)"
         );
     }
 

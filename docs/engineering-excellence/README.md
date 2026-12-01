@@ -57,14 +57,14 @@ recursive audits.
   922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
   battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 645 / g2 104 / g3 255 (sum
-  **1004 / 69 / 93**; g1 +1 passed from measured actuals at the lane tree
-  4323017 — the imp1 importer slice-bounds hardening witness, red-first at
-  76d367a (the crafted 2^62 accessor count: the unchecked count×element
-  multiplied past the usize domain — the owner's 2026-12-01 external-audit
-  material defect, fixed with checked_mul → typed Subset refusals at every
-  user-declared magnitude feeding a bound); no new binary, the census stays 81,
-  ignored/result lines unmoved);
+  the heavy-shard matrix's THREE groups — g1 647 / g2 104 / g3 257 (sum
+  **1008 / 69 / 93**; g1 +2 + g3 +2 from measured actuals at the lane tree
+  5aea367 — the wf1 walkthrough-findings lane: the front-door ruling's parse
+  and corpus witnesses [zero args → the hub, --stdin → the prompt, the headless
+  typed refusal], red-first at 623f1b7, the deliberate owner-authorized CLI
+  contract change; no new binaries, the census stays 81, ignored/result lines
+  unmoved; the E10 headless counts move 10→12 bins / 4→5 surface — measured,
+  not workflow-pinned);
   the main-matrix job's renderer-release leg carries
   **398 / 0 / 9** (+5 from measured actuals — the mip_chain_pool_oracle battery +
   the two sRGB-generation witnesses, red-first at a546f08; every existing battery

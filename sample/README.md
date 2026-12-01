@@ -9,8 +9,8 @@ for the alpha's definition, copy list, and assembly recipe).
 |---|---|
 | `crate-mesh.glb` | The crate-replacement mesh: a 1×1×1 box (the reference room's crate local bounds) authored to the M5 glTF subset — one static mesh, one material, triangles, u16 indices, every value exactly representable. This is the file the walkthrough imports and the file the sample project places. |
 | `generate_crate_mesh.py` | The mesh's generator and byte-checker (the `assets/reference-room/generate_textures.py` precedent): `py -3 generate_crate_mesh.py` regenerates, `--check` verifies the committed bytes. |
-| `FIRST-RUN.txt` | The user guide shipped in the alpha directory (copied beside the exe and the sample project at assembly). |
-| `sample-project/` | NOT committed — generated AT ASSEMBLY by the in-crate generator (the exact command in [ALPHA-PORTABLE.md](../docs/engineering-excellence/ALPHA-PORTABLE.md)'s assembly recipe, step 3), so it always mints the current scene format. Location-bound: it opens only at the path it was generated at. |
+| `FIRST-RUN.txt` | The user guide shipped in the alpha directory (copied beside the exe and the mesh at assembly). |
+| `sample-project/` | NOT committed — and NOT shipped by default (the owner's 2026-12-02 ruling (a): the alpha carries no pre-generated project; FIRST-RUN's import-from-scratch path carries the first run). The in-crate generator remains the OPT-IN fixed-path form: an alpha resting at one path may generate the project there (the exact command in [ALPHA-PORTABLE.md](../docs/engineering-excellence/ALPHA-PORTABLE.md)'s generator section), so it always mints the current scene format. Location-bound: it opens only at the path it was generated at. |
 
 ## What is pinned, where
 
@@ -36,10 +36,12 @@ authored by the in-crate generator
 the m5d stop-and-record: the store seam is `pub(in crate::app)`, so
 the generator lives inside the crate as a test-tier module — no
 public API change; Route B stays the owner's call). The owner runs
-it at assembly exactly as ALPHA-PORTABLE.md's recipe step 3
-records. It is NEVER committed (a committed copy would freeze the
-scene format at commit time), and it is LOCATION-BOUND: the
-campaign's write-once journal-root binding names the absolute
+it exactly as ALPHA-PORTABLE.md's generator section records — the
+opt-in fixed-path form (the shipped alpha carries no sample-project,
+the 2026-12-02 ruling (a)). It is NEVER committed (a committed copy
+would freeze the scene format at commit time), and it is
+LOCATION-BOUND: the campaign's write-once journal-root binding
+names the absolute
 creation path, so the project opens only where it was generated —
 generate it in place at the alpha directory's own path, and see
 ALPHA-PORTABLE.md's generator section for the shipped-project
