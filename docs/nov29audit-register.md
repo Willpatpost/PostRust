@@ -634,3 +634,12 @@ SHELL-03 (the ~15-file citation pass — quiet-lanes only) + the docs batch
   the owner-rig device rows on this register. Post-closure: SUPPORT MODE
   (the relay seat keeps the heartbeat + run monitoring; the owner's word
   governs anything further).
+
+- **02:02Z** — **closure addendum (the owner's morning list grows one
+  item)**: the main-side WORKLOG-SOL dated entries for the #121/#122
+  landings + this closure are an OWNER DIRECT-PUSH item — docs-only
+  changes sit outside the pull_request paths filter so their PRs never
+  run the 20 required checks (the #120 lesson; his established path for
+  docs-only, as with #77-81). The register rows here + the campaign LOG
+  carry the full record meanwhile; the eight-ruling entry (the §1 record)
+  IS on main already via the #121 fold.
