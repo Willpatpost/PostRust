@@ -318,6 +318,45 @@ fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs()
     assert!(text.contains("surface has no formats"), "{text}");
 }
 
+/// WITNESS (§3.3, the sRGB post generation — the G5-recorded refusal
+/// narrowing): an sRGB-attachment-ONLY surface COMPOSES through the
+/// ladder once the no-encode post generation exists, exactly as
+/// DECISION-G5's contract item 3 records (the ladder "refuses
+/// sRGB-attachment-only surfaces fail-visibly rather than
+/// double-encode. Follow-up flagged... the device wiring needs a
+/// second, no-encode post shader generation"). Red at base
+/// `8590e1d`: the ladder refuses every `*_SRGB` pair (the generation
+/// does not exist); green when the second generation lands.
+#[test]
+fn an_srgb_attachment_only_surface_composes_through_the_ladder() {
+    use engine_renderer::textures::surface_format_decision;
+    let srgb = vk::ColorSpaceKHR::SRGB_NONLINEAR;
+    // Each sRGB-attachment format stands alone — the hardware-write
+    // transfer arm (the no-encode post generation serves it).
+    for format in [
+        vk::Format::B8G8R8A8_SRGB,
+        vk::Format::R8G8B8A8_SRGB,
+        vk::Format::A8B8G8R8_SRGB_PACK32,
+    ] {
+        let offered = [(format, srgb)];
+        let (picked, space, transfer) =
+            surface_format_decision(&offered).expect("the sRGB-attachment pair composes");
+        assert_eq!((picked, space), (format, srgb));
+        assert_eq!(
+            transfer, DisplayTransfer::HardwareSrgbWrite,
+            "the pair's ONE transfer is the hardware write"
+        );
+    }
+    // The sRGB tier mirrors the UNORM ladder's preference ORDER (the
+    // offering's list order never overrides it).
+    let offered = [
+        (vk::Format::A8B8G8R8_SRGB_PACK32, srgb),
+        (vk::Format::R8G8B8A8_SRGB, srgb),
+    ];
+    let (picked, _, _) = surface_format_decision(&offered).expect("two sRGB pairs offered");
+    assert_eq!(picked, vk::Format::R8G8B8A8_SRGB, "the sRGB tier's order");
+}
+
 /// The sampler-policy table (the audit's asset policy): world materials
 /// plan trilinear over a full offline chain; pixel art and the glyph
 /// atlas keep nearest at a single level; the procedural scene set is
