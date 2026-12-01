@@ -17,7 +17,10 @@ use engine_shell::{
 };
 
 use super::Project;
-use super::edit::{self, EditMachine};
+use super::edit::{self, EditMachine, EditOutcome};
+use super::inspector::{self, AXIS_NAMES, Inspector};
+use super::ops::{OpStack, SceneField, SceneOp};
+use super::outliner::Outliner;
 use super::preferences::{Preferences, PreferencesStore};
 use super::viewport;
 use view::{HubView, Layout, MENU_SIZE};
@@ -25,7 +28,7 @@ use view::{HubView, Layout, MENU_SIZE};
 const FRAME_RATE: u32 = 60;
 const RECENT_PAGE_SIZE: usize = 4;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Choose(ProjectChoice),
     ShowRecent,
@@ -43,7 +46,7 @@ enum Action {
     Quit,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProjectChoice {
     New,
     Open,
@@ -64,12 +67,105 @@ enum Screen {
 }
 
 /// The project screen's whole state: the open campaign beside its
-/// interactive edit machine (created together at open — the
-/// machine's working translation starts at the durable one, so a
-/// reopened project starts clean).
+/// interactive edit machine, the M3 undo op-stack, the outliner's
+/// shared selection, and the inspector's numeric entry — created
+/// together at open (the machine's working translation starts at
+/// the durable one and the op history starts EMPTY, so a reopened
+/// project starts clean with NO undo history: it does not survive
+/// restart at M3, the owner's ruling).
 struct ProjectScreen {
     project: Project,
     edit: EditMachine,
+    ops: OpStack,
+    outliner: Outliner,
+    inspector: Inspector,
+}
+
+impl ProjectScreen {
+    /// One frame's edit step — the hub loop's drive and the
+    /// battery's own: the m2c machine frame plus the M3 halves the
+    /// loop adds around it. A drag that COMMITTED with movement
+    /// mints its ONE undo entry here (the pre-drag translation the
+    /// outcome reports; the op's after is the machine's translation
+    /// after the frame — the same condition that set m2c's dirty
+    /// flag, the owner's one-entry-per-completed-drag ruling), and
+    /// the viewport's pick state mirrors into the outliner (the
+    /// sync ruling: selecting in either place selects in both).
+    fn step_edit(
+        &mut self,
+        snapshot: &engine_shell::InputSnapshot,
+        extent: (u32, u32),
+        logical: (u32, u32),
+    ) -> EditOutcome {
+        let outcome = self.edit.frame(snapshot, extent, logical);
+        if let Some(before) = outcome.committed {
+            self.ops.commit(SceneOp {
+                object: self.project.object().id,
+                field: SceneField::Translation,
+                before,
+                after: self.edit.translation(),
+            });
+        }
+        let picked = self.edit.selected().then_some(self.project.object().id);
+        self.outliner.sync_from_viewport(picked);
+        outcome
+    }
+
+    /// One undo step: pops the newest op and restores its
+    /// before-value through the machine's restore seam. Refused —
+    /// the op retained — while a drag is in flight (the interaction
+    /// in progress owns the working translation) or when the
+    /// history is empty.
+    fn undo(&mut self) -> bool {
+        if self.edit.drag_in_flight() || !self.ops.can_undo() {
+            return false;
+        }
+        let Some(op) = self.ops.undo() else {
+            return false;
+        };
+        match op.field {
+            SceneField::Translation => self.edit.restore(op.before),
+        }
+        true
+    }
+
+    /// One redo step: pops the newest redo op and re-applies its
+    /// after-value. Refused while a drag is in flight or when the
+    /// branch is empty (a new edit cleared it).
+    fn redo(&mut self) -> bool {
+        if self.edit.drag_in_flight() || !self.ops.can_redo() {
+            return false;
+        }
+        let Some(op) = self.ops.redo() else {
+            return false;
+        };
+        match op.field {
+            SceneField::Translation => self.edit.restore(op.after),
+        }
+        true
+    }
+
+    /// Commits one numeric field value — the inspector's Enter
+    /// gesture's decision half: the SAME operation a completed drag
+    /// commits (the owner's M3 ruling). One axis changes; the other
+    /// two hold the working translation's values. A value equal to
+    /// the axis's current one is a no-op (no op, like a click — no
+    /// redundant history).
+    fn commit_numeric(&mut self, axis: usize, value: f32) {
+        let before = self.edit.translation();
+        let mut after = before;
+        after[axis] = value;
+        if after == before {
+            return;
+        }
+        self.edit.restore(after);
+        self.ops.commit(SceneOp {
+            object: self.project.object().id,
+            field: SceneField::Translation,
+            before,
+            after,
+        });
+    }
 }
 
 impl Screen {
@@ -187,9 +283,19 @@ impl Hub {
                 self.update_preferences(|store| store.record_opened_project(&project.root));
                 // The edit machine is born from the durable
                 // translation: clean, nothing selected (a reopened
-                // project starts clean — the M2 contract).
+                // project starts clean — the M2 contract). The M3
+                // state starts equally clean: the op history EMPTY
+                // (undo does not survive restart — the owner's
+                // ruling; the journal form is M4's), the outliner
+                // selecting nothing, no numeric entry in flight.
                 let edit = EditMachine::new(project.object().translation);
-                self.screen = Screen::Project(Box::new(ProjectScreen { project, edit }));
+                self.screen = Screen::Project(Box::new(ProjectScreen {
+                    project,
+                    edit,
+                    ops: OpStack::new(),
+                    outliner: Outliner::new(),
+                    inspector: Inspector::new(),
+                }));
             }
             Err(error) => self.error = Some(error),
         }
@@ -315,12 +421,54 @@ impl Hub {
     }
 
     fn text(&mut self, text: &str) {
+        // M3: an active inspector entry takes the project screen's
+        // text (the raw-event path the hub's fields already use —
+        // exact key/text interleaving; the refusal surfaces in the
+        // error line).
+        if let Screen::Project(state) = &mut self.screen
+            && state.inspector.is_active()
+        {
+            self.error = state.inspector.type_text(text).err().map(str::to_owned);
+            return;
+        }
         if let Some(field) = self.screen.text_field() {
             self.error = field.insert(text).err().map(str::to_owned);
         }
     }
 
-    fn key(&mut self, key: Keycode, shortcut: bool, repeat: bool, app: &ShellApp) {
+    /// One raw key's ROUTE (M3 makes the whole key path a pure
+    /// decision the batteries drive directly; [`Self::key`] performs
+    /// only the shell drives it names). The order is the
+    /// never-fight contract: an ACTIVE INSPECTOR ENTRY owns the
+    /// keyboard — button shortcuts (an S typed into a field must
+    /// not Save), undo/redo, and the path fields all suspend until
+    /// it commits or cancels — then the button lookup, then the
+    /// project screen's undo/redo shortcuts, then the path fields'
+    /// own editing keys.
+    fn key_route(&mut self, key: Keycode, shortcut: bool, repeat: bool) -> KeyRoute {
+        if let Screen::Project(state) = &mut self.screen
+            && state.inspector.is_active()
+        {
+            return match (key, shortcut) {
+                (Keycode::Return | Keycode::KpEnter, _) if !repeat => KeyRoute::CommitEntry,
+                (Keycode::Escape, _) => KeyRoute::CancelEntry,
+                (Keycode::A, true) => {
+                    state.inspector.select_whole_draft();
+                    KeyRoute::Entry
+                }
+                (Keycode::V, true) if !repeat => KeyRoute::PasteEntry,
+                (Keycode::Backspace | Keycode::Delete, _) => {
+                    state.inspector.delete(key == Keycode::Backspace);
+                    self.error = None;
+                    KeyRoute::Entry
+                }
+                (Keycode::Left | Keycode::Right | Keycode::Home | Keycode::End, _) => {
+                    state.inspector.move_caret(key);
+                    KeyRoute::Entry
+                }
+                _ => KeyRoute::Entry,
+            };
+        }
         let action = if repeat {
             None
         } else {
@@ -331,29 +479,175 @@ impl Hub {
                 .map(|button| button.action)
         };
         if let Some(action) = action {
-            self.apply(action);
-            return;
+            return KeyRoute::Action(action);
+        }
+        // M3: the project screen's undo/redo — Ctrl+Z / Ctrl+Y, the
+        // authoring convention. The screen's own methods refuse
+        // while a drag is in flight (the interaction in progress
+        // owns the working translation); an empty history or a
+        // cleared branch is a silent no-op, like every other
+        // keyless gesture.
+        if shortcut && matches!(self.screen, Screen::Project(_)) {
+            match key {
+                Keycode::Z if !repeat => return KeyRoute::Undo,
+                Keycode::Y if !repeat => return KeyRoute::Redo,
+                _ => {}
+            }
         }
         let Some(field) = self.screen.text_field() else {
-            return;
+            return KeyRoute::None;
         };
         match (key, shortcut) {
-            (Keycode::A, true) => field.select_all = true,
-            (Keycode::V, true) if !repeat => {
+            (Keycode::A, true) => {
+                field.select_all = true;
+                KeyRoute::None
+            }
+            (Keycode::V, true) if !repeat => KeyRoute::PastePath,
+            (Keycode::Backspace | Keycode::Delete, _) => {
+                field.delete(key == Keycode::Backspace);
+                self.error = None;
+                KeyRoute::None
+            }
+            (Keycode::Left | Keycode::Right | Keycode::Home | Keycode::End, _) => {
+                field.move_caret(key);
+                KeyRoute::None
+            }
+            _ => KeyRoute::None,
+        }
+    }
+
+    /// The raw key's shell-drive wrapper: the m2c/m3 drives around
+    /// the decision [`Self::key_route`] made (the batteries drive
+    /// the decision directly; this half needs the real `ShellApp`).
+    fn key(&mut self, key: Keycode, shortcut: bool, repeat: bool, app: &mut ShellApp) {
+        match self.key_route(key, shortcut, repeat) {
+            KeyRoute::Action(action) => self.apply(action),
+            KeyRoute::CommitEntry => {
+                self.commit_inspector_entry();
+                // The commit-shaped end (no cancel edge), then the
+                // keyboard returns to the viewport.
+                app.end_interaction(inspector::INSPECTOR);
+                app.set_focus_owner(Some(edit::VIEWPORT));
+            }
+            KeyRoute::CancelEntry => {
+                self.cancel_inspector_entry();
+                // The Esc press already cancelled the pending entry
+                // with the m2b edge; the ownership transfer finds
+                // nothing pending, so no second edge fires.
+                app.set_focus_owner(Some(edit::VIEWPORT));
+            }
+            KeyRoute::PastePath => {
                 let clipboard = app.window().subsystem().clipboard();
                 match clipboard.clipboard_text() {
                     Ok(text) => self.text(clipboard_path(&text)),
                     Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
                 }
             }
-            (Keycode::Backspace | Keycode::Delete, _) => {
-                field.delete(key == Keycode::Backspace);
-                self.error = None;
+            KeyRoute::PasteEntry => {
+                let clipboard = app.window().subsystem().clipboard();
+                match clipboard.clipboard_text() {
+                    Ok(text) => self.text(&text),
+                    Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
+                }
             }
-            (Keycode::Left | Keycode::Right | Keycode::Home | Keycode::End, _) => {
-                field.move_caret(key)
+            KeyRoute::Undo => {
+                if let Screen::Project(state) = &mut self.screen {
+                    state.undo();
+                }
             }
-            _ => {}
+            KeyRoute::Redo => {
+                if let Screen::Project(state) = &mut self.screen {
+                    state.redo();
+                }
+            }
+            KeyRoute::Entry | KeyRoute::None => {}
+        }
+    }
+
+    /// Commits the active inspector entry — the Enter gesture's
+    /// decision half (hub.key performs the shell drives around it;
+    /// the batteries drive this directly). An invalid draft refuses
+    /// — the correction path: the entry stays live and the last
+    /// valid value holds — with the error line naming the field.
+    fn commit_inspector_entry(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        let Some(value) = state.inspector.commit_value() else {
+            self.error = Some(format!(
+                "Enter one finite number for {}.",
+                AXIS_NAMES[state.inspector.axis()]
+            ));
+            return;
+        };
+        let axis = state.inspector.axis();
+        state.inspector.end();
+        state.commit_numeric(axis, value);
+        self.error = None;
+    }
+
+    /// Cancels the active inspector entry — the Esc and click-away
+    /// gesture's decision half: the draft discards (never a
+    /// surprise commit) and the last valid value holds.
+    fn cancel_inspector_entry(&mut self) {
+        let Screen::Project(state) = &mut self.screen else {
+            return;
+        };
+        state.inspector.end();
+        self.error = None;
+    }
+
+    /// One project-screen pointer PRESS decision (M3): which panel
+    /// state the press changes and which shell drive the loop must
+    /// perform around it. `field`/`row` are the layout's hit-test
+    /// results at the press (the view owns the geometry; this is
+    /// the decision). The press cases, in order: a press inside the
+    /// ACTIVE field keeps the entry (consumed); a press anywhere
+    /// else ends it first (the draft discards, then the press
+    /// routes on); a field press begins an entry when an object is
+    /// selected (nothing selected names the correction path
+    /// instead); a row press selects the object in BOTH places (the
+    /// sync ruling); anything else belongs to the viewport.
+    fn project_press(&mut self, field: Option<usize>, row: Option<usize>) -> ProjectPress {
+        let Screen::Project(state) = &mut self.screen else {
+            unreachable!("project_press runs only on the project screen");
+        };
+        // The active entry first: a press inside its own rect keeps
+        // it (consumed); a press anywhere else ends it (the draft
+        // discards — never a surprise commit) and the press routes
+        // on to whatever it landed on.
+        let mut ended = false;
+        if state.inspector.is_active() {
+            if field == Some(state.inspector.axis()) {
+                return ProjectPress::Hud;
+            }
+            state.inspector.end();
+            ended = true;
+        }
+        // A field press begins an entry — the inspector edits the
+        // SELECTED object; nothing selected names the correction
+        // path instead of a dead field.
+        if let Some(axis) = field {
+            if state.outliner.selected().is_none() {
+                self.error = Some("Select an object to edit its transform.".to_owned());
+                return ProjectPress::Hud;
+            }
+            state.inspector.begin(axis, state.edit.translation());
+            self.error = None;
+            return ProjectPress::BeginEntry;
+        }
+        // A row press selects the object in BOTH places (the sync
+        // ruling's panel half).
+        if row.is_some() {
+            state.outliner.select(state.project.object().id);
+            state.edit.select(true);
+            self.error = None;
+            return ProjectPress::Hud;
+        }
+        if ended {
+            ProjectPress::EndEntry
+        } else {
+            ProjectPress::Viewport
         }
     }
 }
@@ -435,6 +729,57 @@ impl PathField {
         };
         self.select_all = false;
     }
+}
+
+/// One project-screen pointer press's shell drive (M3): what the
+/// loop must drive through `ShellApp` around the decision
+/// [`Hub::project_press`] already made. The STATE changes are done;
+/// these are the m2b focus-arbitration drives only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProjectPress {
+    /// A field press began a numeric entry: the inspector takes
+    /// focus ownership and the ONE pending interaction (a drag and
+    /// a text field never fight).
+    BeginEntry,
+    /// A press outside the active field ended it: the ownership
+    /// transfer back to the viewport displaces the pending entry —
+    /// exactly one m2b cancel edge (the machine has no drag in
+    /// flight to restore; the edge is a no-op there).
+    EndEntry,
+    /// The press belongs to a HUD surface (the active field's own
+    /// rect, a row, an unselected-object field press): consumed, no
+    /// drive.
+    Hud,
+    /// The press belongs to the viewport: the machine picks.
+    Viewport,
+}
+
+/// One raw key's route (M3): the pure decision [`Hub::key_route`]
+/// returns and [`Hub::key`] drives. The variants the batteries
+/// assert directly; the shell drives live only in the wrapper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyRoute {
+    /// Apply a button action (the button lookup's result).
+    Action(Action),
+    /// Enter: commit the active inspector entry.
+    CommitEntry,
+    /// Esc: cancel the active inspector entry.
+    CancelEntry,
+    /// Ctrl+V into the path field (Explorer's quoted paths strip).
+    PastePath,
+    /// Ctrl+V into the active inspector entry (raw — the commit
+    /// parse validates).
+    PasteEntry,
+    /// Ctrl+Z: one undo step on the project screen.
+    Undo,
+    /// Ctrl+Y: one redo step on the project screen.
+    Redo,
+    /// The active inspector entry consumed the key (a draft edit):
+    /// button shortcuts and undo/redo are SUSPENDED — the
+    /// never-fight contract's key half.
+    Entry,
+    /// Nothing to do.
+    None,
 }
 
 enum HubInput {
@@ -531,11 +876,20 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     // The editor room, attached ONCE at the first project screen —
     // the same reference content for every project, so a later
     // project reuses the live attach (the crate's per-project
-    // translation rides the frame's world layer instead). §3.1: the
-    // resident unlit static range (upload-once, device-local,
-    // retained through swapchain/pipeline replacement) — the frame
-    // submits layers-only.
-    let mut room: Option<engine_renderer::RegionStaticsHandle> = None;
+    // translation rides the frame's world layer instead). The m3r
+    // lit-material integration (the owner's §3.1 decided ruling,
+    // the 2026-12-01 directive §2a): the room attaches as its
+    // [`engine_renderer::SceneDescription`] through
+    // `attach_scene` — the ADMITTED LIT-TEXTURED `LitVertex` route
+    // — and every project-screen frame declares the dry lit scene
+    // half (the day-preset light; see `viewport::project_submission`).
+    // The mesh and the concrete albedo upload ONCE at this attach,
+    // retained through swapchain/pipeline replacement, and the
+    // crate still rides the per-frame world layer — BOTH halves
+    // draw on the one frame (the frame recorder's dynamic-region
+    // draw on scene-backed frames, `engine_renderer`'s
+    // `vulkan::frame`).
+    let mut room: Option<engine_renderer::SceneHandle> = None;
     // The project screen's crate, rebuilt when the view redraws or
     // the edit machine's working translation moves — live through a
     // drag, restored by a cancel, kept by a save (the interactive
@@ -556,6 +910,14 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         let logical = app.window_size();
         let layout = Layout::new(extent);
         let redraw = !events.is_empty() || view.extent != extent;
+        // M3: whether a pointer press this frame was consumed by a
+        // HUD surface (button, outliner row, inspector field or
+        // panel) — the machine's view of the frame's snapshot drops
+        // it (the never-fight contract's pointer half: the viewport
+        // never picks through a panel; RELEASES are never dropped —
+        // a drag's button-up commits wherever the pointer is, the
+        // m2c beyond-viewport discipline).
+        let mut hud_press = false;
         for event in events.drain(..) {
             match event {
                 HubInput::Key {
@@ -564,11 +926,50 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     repeat,
                 } => hub.key(key, shortcut, repeat, app),
                 HubInput::Text(text) => hub.text(&text),
-                HubInput::FocusLost => hub.pressed = None,
+                HubInput::FocusLost => {
+                    hub.pressed = None;
+                    // M3: focus loss abandons an in-flight inspector
+                    // entry with the m2b edge (the shell already
+                    // cancelled the pending interaction and cleared
+                    // ownership; the state entry dies with it —
+                    // nothing in flight survives a focus change).
+                    if let Screen::Project(state) = &mut hub.screen {
+                        state.inspector.end();
+                    }
+                }
                 HubInput::Pointer { down, position } => {
+                    if down && matches!(hub.screen, Screen::Project(_)) {
+                        // The layout's hit tests at the press (the
+                        // view owns the geometry; the hub decides).
+                        let field = layout.inspector_field_at(logical, position);
+                        let row = layout.outliner_row_at(logical, position);
+                        match hub.project_press(field, row) {
+                            ProjectPress::BeginEntry => {
+                                app.set_focus_owner(Some(inspector::INSPECTOR));
+                                // The owner's own pending entry
+                                // persists across a field switch
+                                // (the token is per-consumer); a
+                                // fresh begin succeeds, a switch
+                                // keeps the existing one.
+                                app.begin_interaction(inspector::INSPECTOR);
+                            }
+                            ProjectPress::EndEntry => {
+                                app.set_focus_owner(Some(edit::VIEWPORT));
+                            }
+                            ProjectPress::Hud | ProjectPress::Viewport => {}
+                        }
+                    }
                     let button = layout.button_at(hub, logical, position);
                     if down {
                         hub.pressed = button;
+                        // A press over a button or one of the
+                        // project screen's panels is HUD-consumed
+                        // (the summary band is NOT a panel — the
+                        // crate behind it stays directly
+                        // draggable, the m2c form).
+                        hud_press = button.is_some()
+                            || (matches!(hub.screen, Screen::Project(_))
+                                && layout.over_project_panels(logical, position));
                     } else if let Some(pressed) = hub.pressed.take()
                         && Some(pressed) == button
                     {
@@ -579,7 +980,8 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             if hub.quit {
                 break;
             }
-            let has_text_field = matches!(hub.screen, Screen::Path { .. } | Screen::Settings(_));
+            let has_text_field = matches!(hub.screen, Screen::Path { .. } | Screen::Settings(_))
+                || matches!(&hub.screen, Screen::Project(state) if state.inspector.is_active());
             match (has_text_field, text_input.is_active(app.window())) {
                 (true, false) => text_input.start(app.window()),
                 (false, true) => text_input.stop(app.window()),
@@ -589,26 +991,45 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         if hub.quit {
             break;
         }
-        // M2 stage C: on the project screen the viewport owns
-        // keyboard/text focus — re-asserted idempotently each frame
-        // (a focus loss cleared it; the re-assert's one-frame
-        // latency is the fresh-input rule's own cadence). Leaving
-        // the project screen releases ownership, abandoning any
-        // in-flight drag with exactly one cancel edge.
+        // M2 stage C + M3: on the project screen the viewport owns
+        // keyboard/text focus — but the re-assert now respects the
+        // INSPECTOR's active ownership (an entry holds focus until
+        // it commits or cancels) and reads the LIVE token, not the
+        // polled snapshot (this frame's events may have transferred
+        // ownership already — reading the stale snapshot would
+        // displace a just-begun entry the same frame it began).
+        // Only an EMPTY slot (focus loss or minimization cleared
+        // it) re-asserts the viewport. Leaving the project screen
+        // releases ownership — the viewport's or the inspector's —
+        // abandoning any in-flight drag or entry with exactly one
+        // cancel edge.
         let project_screen = matches!(hub.screen, Screen::Project(_));
         if project_screen {
-            if snapshot.focus_owner != Some(edit::VIEWPORT) {
+            if app.focus_owner().is_none() {
                 app.set_focus_owner(Some(edit::VIEWPORT));
             }
-        } else if snapshot.focus_owner == Some(edit::VIEWPORT) {
+        } else if app.focus_owner().is_some() {
             app.set_focus_owner(None);
         }
         // The edit machine steps even on minimized frames: the
         // cancel edge is per-poll and must never be missed (a
         // minimized window cancels the drag through the same edge).
+        // A HUD-consumed press is dropped from the machine's view
+        // of the snapshot (the pointer arbitration above).
         let mut translation_moved = false;
+        let owned_view;
+        let machine_snapshot = if hud_press {
+            owned_view = {
+                let mut view = snapshot.clone();
+                view.mouse_pressed.clear();
+                view
+            };
+            &owned_view
+        } else {
+            &snapshot
+        };
         if project_screen && let Screen::Project(state) = &mut hub.screen {
-            let outcome = state.edit.frame(&snapshot, extent, logical);
+            let outcome = state.step_edit(machine_snapshot, extent, logical);
             translation_moved = outcome.translation_moved;
             match outcome.drive {
                 edit::InteractionDrive::Begin => {
@@ -631,7 +1052,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         if project_screen && room.is_none() {
             room = Some(
                 renderer
-                    .attach_region_statics(viewport::room_statics())
+                    .attach_scene(viewport::room_description())
                     .map_err(|error| format!("Attach the editor room. {error}"))?,
             );
         }
@@ -1082,6 +1503,428 @@ mod tests {
             assert!(!state.edit.dirty(), "reopen starts clean");
         }
         relaunched.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Drives one full interactive drag through the project
+    /// screen's OWN step — the exact per-frame drive the hub loop
+    /// performs (`step_edit`: the machine frame, the op minting,
+    /// the selection mirror). The m2c helper above drives the
+    /// machine half alone; this drives the M3 loop path. The press
+    /// aims at the crate's CURRENT center — the pick follows the
+    /// object, so the helper works from any starting pose.
+    fn drag_the_crate_stepwise(state: &mut ProjectScreen) -> [f32; 3] {
+        let extent = MENU_SIZE;
+        let current = state.edit.translation();
+        let press = pointer_pixel([current[0], 0.5, current[2]]);
+        let (origin, direction) = viewport::pointer_ray(press, extent);
+        let anchor = viewport::ground_point(origin, direction)
+            .expect("the crate's center aims below the horizon");
+        state.step_edit(&edit_frame(press, true, false), extent, extent);
+        // The layout's framed walkthrough edit as the drag target:
+        // the ground point 1.25 m +X, 1.5 m −Z from the grab.
+        let target = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        state.step_edit(&edit_frame(target, false, false), extent, extent);
+        state.step_edit(&edit_frame(target, false, true), extent, extent);
+        state.edit.translation()
+    }
+
+    /// M3 WITNESS (the exit demonstration, headless — EDITOR-ROADMAP
+    /// M3's own line): drag the crate, change its transform
+    /// numerically, undo twice, redo twice, save, and reopen. The
+    /// numeric edit routes through the SAME operation the completed
+    /// drag committed (two ops for two edits); each undo restores
+    /// the prior op's before-value and the second undo returns the
+    /// working translation to the SAVED one — the dirty flag
+    /// honestly clears; redo re-applies both; the save writes; the
+    /// reopen recovers the exact translation with NO undo history
+    /// (it does not survive restart — the owner's M3 ruling); and
+    /// the save bytes the undo/redo-mediated session writes are
+    /// byte-identical to the `--app move` scaffold's at the same
+    /// final translation (the op-stack leaves no trace in the
+    /// bytes).
+    #[test]
+    fn the_m3_exit_demonstration_undo_redo_save_and_reopen() {
+        let root = scratch_root();
+        fs::create_dir(root.join("edited")).unwrap();
+        fs::create_dir(root.join("scaffold")).unwrap();
+        let edited_dir = root.join("edited/project");
+        let scaffold_dir = root.join("scaffold/project");
+
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(edited_dir.to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // DRAG the crate — the loop's own per-frame drive.
+        let dragged = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            let dragged = drag_the_crate_stepwise(state);
+            assert_eq!(
+                state.ops.depth(),
+                1,
+                "one undo entry per completed drag (the owner's ruling)"
+            );
+            assert_eq!(
+                state.outliner.selected(),
+                Some(1),
+                "the drag's press selected the crate — the viewport pick mirrors into the outliner"
+            );
+            assert!(state.edit.dirty());
+            dragged
+        };
+
+        // CHANGE THE TRANSFORM NUMERICALLY — the loop's own pointer
+        // and commit decisions: the outliner row click (the sync
+        // ruling's panel half), then the field entry and its
+        // commit. The row click routes through the layout's real
+        // hit test.
+        let layout = Layout::new(MENU_SIZE);
+        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
+        match hub.project_press(None, row) {
+            ProjectPress::Hud => {}
+            other => panic!("a row click is a HUD press, not {other:?}"),
+        }
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
+        match hub.project_press(field, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("2.5");
+        hub.commit_inspector_entry();
+        let numeric = {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the commit left the project screen");
+            };
+            assert!(!state.inspector.is_active(), "the commit ended the entry");
+            assert_eq!(
+                state.ops.depth(),
+                2,
+                "the numeric edit committed the SAME op type"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                [2.5, dragged[1], dragged[2]],
+                "one axis changes; the other two hold"
+            );
+            assert!(state.edit.dirty());
+            state.edit.translation()
+        };
+
+        // UNDO TWICE: the numeric edit first, then the drag — the
+        // second undo returns the working translation to the SAVED
+        // (born) one, so the dirty flag honestly clears.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("undo left the project screen");
+            };
+            assert!(state.undo());
+            assert_eq!(
+                state.edit.translation(),
+                dragged,
+                "undo restores the numeric edit's before"
+            );
+            assert!(state.undo());
+            assert_eq!(
+                state.edit.translation(),
+                [0.0; 3],
+                "the second undo restores the drag's before — the born pose"
+            );
+            assert!(
+                !state.edit.dirty(),
+                "undo returning to the saved translation clears the dirty flag honestly"
+            );
+            assert!(!state.undo(), "the history is empty");
+            // REDO TWICE: both edits re-apply in order.
+            assert!(state.redo());
+            assert_eq!(state.edit.translation(), dragged);
+            assert!(state.redo());
+            assert_eq!(state.edit.translation(), numeric);
+            assert!(!state.redo(), "the branch is empty");
+            assert!(state.edit.dirty());
+        }
+
+        // SAVE: the working translation becomes durable.
+        hub.apply(Action::Save);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("save left the project screen");
+            };
+            assert!(!state.edit.dirty());
+            assert_eq!(
+                state.project.object().translation,
+                numeric,
+                "the hub save wrote the working translation through move_object"
+            );
+            assert_eq!(
+                state.ops.depth(),
+                2,
+                "the save keeps the in-session history"
+            );
+        }
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+
+        // The scaffold twin at the SAME final translation — the
+        // determinism bar: the undo/redo-mediated session's save
+        // bytes are byte-identical to the direct scaffold's.
+        let mut scaffold = Project::create(&scaffold_dir).unwrap();
+        scaffold.move_object(1, numeric).unwrap();
+        scaffold.close().unwrap();
+        let edited = scene_revision(&edited_dir);
+        let twin = scene_revision(&scaffold_dir);
+        assert_eq!(edited.0, twin.0, "the save lands at the same campaign tick");
+        assert_eq!(edited.1, twin.1, "the content hash is identical");
+        assert_eq!(
+            edited.2, twin.2,
+            "the undo/redo-mediated save and the --app move scaffold write byte-identical scene content"
+        );
+
+        // REOPEN: the ID and translation recover exactly — and the
+        // undo history does NOT survive the restart (born empty;
+        // project-level undo is not advertised at M3).
+        let mut relaunched = test_hub(&root);
+        relaunched.apply(Action::Choose(ProjectChoice::Open));
+        relaunched.text(edited_dir.to_str().unwrap());
+        relaunched.apply(Action::Confirm);
+        assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
+        {
+            let Screen::Project(state) = &relaunched.screen else {
+                panic!("open did not recover a project");
+            };
+            assert_eq!(state.project.object().id, 1);
+            assert_eq!(
+                state.project.object().translation,
+                numeric,
+                "the ID and translation recover exactly"
+            );
+            assert_eq!(state.edit.translation(), numeric);
+            assert!(!state.edit.dirty(), "reopen starts clean");
+            assert_eq!(state.outliner.selected(), None, "reopen selects nothing");
+            assert!(!state.inspector.is_active());
+            assert_eq!(
+                state.ops.depth(),
+                0,
+                "undo history does not survive restart at M3 (the owner's ruling)"
+            );
+            assert!(!state.ops.can_undo() && !state.ops.can_redo());
+        }
+        relaunched.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M3 WITNESS (the correction path, the roadmap's exit line):
+    /// INVALID numeric input refuses the commit, names the field in
+    /// the error line, leaves the entry LIVE with the author's
+    /// draft, and the last valid value holds — then the corrected
+    /// draft commits, and the viewport stays usable throughout: a
+    /// fresh drag after the entry closes commits through the
+    /// machine exactly as before (the never-fight arbitration
+    /// returns the keyboard and the pointer to the viewport).
+    #[test]
+    fn invalid_numeric_input_leaves_a_correction_path_and_the_viewport_usable() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("corrected").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let held = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            let held = drag_the_crate_stepwise(state);
+            assert!(state.edit.dirty());
+            held
+        };
+        // Begin the X field's entry through the pointer decision.
+        let layout = Layout::new(MENU_SIZE);
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        match hub.project_press(field, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        // Type garbage and commit: the refusal names the field, the
+        // entry stays live, and the last valid value holds.
+        hub.text("soon");
+        hub.commit_inspector_entry();
+        assert!(
+            hub.error.as_deref().unwrap().contains("X"),
+            "the refusal names the field: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the refusal left the project screen");
+            };
+            assert!(
+                state.inspector.is_active(),
+                "the entry stays live (the correction path)"
+            );
+            assert_eq!(
+                state.edit.translation(),
+                held,
+                "the last valid value holds — never state a store could not hold"
+            );
+            assert_eq!(state.ops.depth(), 1, "the refused commit minted no op");
+        }
+        // The keyboard suspension while the entry is live: an S
+        // routes into the entry, not Save (the never-fight key
+        // half).
+        assert_eq!(
+            hub.key_route(Keycode::S, false, false),
+            KeyRoute::Entry,
+            "an S typed into the field must not Save"
+        );
+        // The correction: replace the draft and commit.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the correction left the project screen");
+            };
+            state.inspector.select_whole_draft();
+        }
+        hub.text("3.5");
+        hub.commit_inspector_entry();
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the corrected commit left the project screen");
+            };
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+            assert!(!state.inspector.is_active());
+            assert_eq!(state.edit.translation(), [3.5, held[1], held[2]]);
+            assert_eq!(state.ops.depth(), 2, "the corrected draft committed one op");
+        }
+        // The cancel path: begin the Y field, type garbage, cancel —
+        // the draft discards and the value holds.
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        assert_eq!(field, Some(1), "the Y field's hit rect selects axis 1");
+        match hub.project_press(field, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("nope");
+        hub.cancel_inspector_entry();
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the cancel left the project screen");
+            };
+            assert!(!state.inspector.is_active(), "the cancel ended the entry");
+            assert_eq!(
+                state.edit.translation(),
+                [3.5, held[1], held[2]],
+                "the cancel discards the draft — the last valid value holds"
+            );
+        }
+        // THE VIEWPORT STAYS USABLE: a fresh drag commits through
+        // the machine exactly as before (the keyboard and pointer
+        // returned to the viewport with the entry closed).
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the drag left the project screen");
+            };
+            let again = drag_the_crate_stepwise(state);
+            assert_ne!(
+                again,
+                [3.5, held[1], held[2]],
+                "the fresh drag moved the crate"
+            );
+            assert_eq!(
+                state.ops.depth(),
+                3,
+                "the drag committed through the same op type"
+            );
+            assert!(state.edit.dirty());
+        }
+        hub.apply(Action::Close);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// M3 WITNESS (the keyboard routing): the project screen's keys
+    /// route through the never-fight contract — with NO entry
+    /// live, the m2c button shortcuts hold and Ctrl+Z/Ctrl+Y route
+    /// undo/redo; with an entry LIVE, every key routes into the
+    /// entry (button shortcuts, undo, and redo all suspend); and
+    /// the m2c routing on the other screens is unchanged.
+    #[test]
+    fn the_keyboard_routes_through_the_never_fight_contract() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("routed").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // No entry live: the m2c shortcuts hold; undo/redo route.
+        assert_eq!(
+            hub.key_route(Keycode::S, false, false),
+            KeyRoute::Action(Action::Save)
+        );
+        assert_eq!(hub.key_route(Keycode::Z, true, false), KeyRoute::Undo);
+        assert_eq!(hub.key_route(Keycode::Y, true, false), KeyRoute::Redo);
+        assert_eq!(hub.key_route(Keycode::Z, true, true), KeyRoute::None);
+        // An entry live: everything routes into it.
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("new did not open a project");
+            };
+            state.outliner.select(1);
+            state.inspector.begin(2, state.edit.translation());
+        }
+        for key in [Keycode::S, Keycode::C, Keycode::Q] {
+            assert_eq!(
+                hub.key_route(key, false, false),
+                KeyRoute::Entry,
+                "{key:?} typed into the field must not fire its button"
+            );
+        }
+        assert_eq!(
+            hub.key_route(Keycode::Z, true, false),
+            KeyRoute::Entry,
+            "undo suspends while the entry owns the keyboard"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Y, true, false),
+            KeyRoute::Entry,
+            "redo suspends while the entry owns the keyboard"
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Return, false, false),
+            KeyRoute::CommitEntry
+        );
+        assert_eq!(
+            hub.key_route(Keycode::KpEnter, false, false),
+            KeyRoute::CommitEntry
+        );
+        assert_eq!(
+            hub.key_route(Keycode::Escape, false, false),
+            KeyRoute::CancelEntry
+        );
+        // A draft edit routes into the entry and edits the draft.
+        assert_eq!(
+            hub.key_route(Keycode::Backspace, false, false),
+            KeyRoute::Entry
+        );
+        hub.cancel_inspector_entry();
+        // The m2c routing on the other screens is unchanged: Home's
+        // N opens the new-project path; the path screen's Enter
+        // confirms.
+        hub.apply(Action::Close);
+        hub.apply(Action::Back);
+        assert!(matches!(hub.screen, Screen::Home));
+        assert_eq!(
+            hub.key_route(Keycode::N, false, false),
+            KeyRoute::Action(Action::Choose(ProjectChoice::New))
+        );
+        hub.apply(Action::Choose(ProjectChoice::New));
+        assert_eq!(
+            hub.key_route(Keycode::Return, false, false),
+            KeyRoute::Action(Action::Confirm)
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

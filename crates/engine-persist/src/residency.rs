@@ -222,7 +222,14 @@ pub(crate) fn probe_confirmed<M: CanonicalMedium>(
         if let Some(object) = record.content_refs.first() {
             let class = medium.classify_object(object)?;
             if class.domain.as_deref() == Some(CHECKPOINT_METADATA_DOMAIN) {
-                let bytes = medium.read_object(object)?;
+                // (PERSIST-17, the p17 follow-up lane) The walk-core
+                // lock-free read: this descent and every other
+                // converted object read in this file run as CLIENTS
+                // of the medium (no HEAD.lock held across the walk —
+                // each public call coordinates itself); the objects
+                // are chain-published content under the
+                // single-writer discipline.
+                let bytes = medium.read_object_unlocked(object)?;
                 let metadata = CheckpointMetadata::decode(&bytes).map_err(PipelineError::Format)?;
                 skip_table = Some((current, metadata));
             }
@@ -235,7 +242,7 @@ pub(crate) fn probe_confirmed<M: CanonicalMedium>(
             if class.domain.as_deref() != Some(CONSEQUENCE_BATCH_DOMAIN) {
                 continue;
             }
-            let bytes = medium.read_object(content)?;
+            let bytes = medium.read_object_unlocked(content)?;
             let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
             for entry in batch.entries {
                 if entry.id != id {
@@ -940,7 +947,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
                         rule: "confirmed-ledger/reuse-directory-absent",
                     }));
                 }
-                let installed_bytes = medium.read_object(&cold.directory_hash)?;
+                let installed_bytes = medium.read_object_unlocked(&cold.directory_hash)?;
                 if crate::hash::hash_object(&installed_bytes) != cold.directory_hash {
                     return Err(PipelineError::Medium(MediumError::Chain {
                         rule: "confirmed-ledger/reuse-directory-mismatch",
@@ -1056,7 +1063,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
     // rotation after new confirms), so the hash equality below is
     // reachable only by the same-cut retry.
     if head_record.content_refs.contains(&directory_object.hash()) {
-        let installed_bytes = medium.read_object(&directory_object.hash())?;
+        let installed_bytes = medium.read_object_unlocked(&directory_object.hash())?;
         if installed_bytes != directory_object.bytes() {
             return Err(PipelineError::Medium(MediumError::Chain {
                 rule: "confirmed-ledger/head-adjacency-mismatch",
@@ -1103,7 +1110,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
                 .ok_or(PipelineError::Medium(MediumError::Chain {
                     rule: "confirmed-ledger/installed-directory-absent",
                 }))?;
-        let installed_bytes = medium.read_object(installed)?;
+        let installed_bytes = medium.read_object_unlocked(installed)?;
         if installed_bytes != directory_object.bytes() {
             return Err(PipelineError::Medium(MediumError::Chain {
                 rule: "confirmed-ledger/idempotence-mismatch",
@@ -1185,7 +1192,7 @@ pub(crate) fn find_record_by_key<M: CanonicalMedium>(
         if let Some(object) = record.content_refs.first() {
             let class = medium.classify_object(object)?;
             if class.domain.as_deref() == Some(CHECKPOINT_METADATA_DOMAIN) {
-                let bytes = medium.read_object(object)?;
+                let bytes = medium.read_object_unlocked(object)?;
                 let metadata = CheckpointMetadata::decode(&bytes).map_err(PipelineError::Format)?;
                 skip_table = Some((current, metadata));
             }
@@ -1360,7 +1367,7 @@ fn exact_ledger_lookup<M: CanonicalMedium>(
         if id < segment.first || id > segment.last {
             continue;
         }
-        let bytes = medium.read_object(&segment.hash)?;
+        let bytes = medium.read_object_unlocked(&segment.hash)?;
         let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
         if let Some(row) = decoded.entries.iter().find(|row| row.id == id) {
             return Ok(Some(row.clone()));
@@ -1368,7 +1375,7 @@ fn exact_ledger_lookup<M: CanonicalMedium>(
     }
     match directory.previous {
         Some(previous) => {
-            let bytes = medium.read_object(&previous)?;
+            let bytes = medium.read_object_unlocked(&previous)?;
             let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
             exact_ledger_lookup(medium, &dir, id, budget - 1)
         }
@@ -1406,7 +1413,7 @@ fn restage_verified<M: CanonicalMedium>(
                 });
             }
             for content in &record.content_refs {
-                let bytes = medium.read_object(content)?;
+                let bytes = medium.read_object_unlocked(content)?;
                 let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
                 for entry in &batch.entries {
                     if entry.id != row.id {
@@ -1531,7 +1538,7 @@ fn restage_generation<M: CanonicalMedium>(
         if !wanted.range(segment.first..=segment.last).next().is_some() {
             continue;
         }
-        let bytes = medium.read_object(&segment.hash)?;
+        let bytes = medium.read_object_unlocked(&segment.hash)?;
         let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
         for row in decoded.entries {
             if !wanted.remove(&row.id) {
@@ -1545,7 +1552,7 @@ fn restage_generation<M: CanonicalMedium>(
     }
     match directory.previous {
         Some(previous) => {
-            let bytes = medium.read_object(&previous)?;
+            let bytes = medium.read_object_unlocked(&previous)?;
             let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
             restage_generation(medium, &dir, wanted, found, budget - 1)
         }
@@ -1599,7 +1606,7 @@ fn restage_verified_grouped<M: CanonicalMedium>(
                     (TransactionId, Hash, Vec<ClassifiedSpan>),
                 > = std::collections::BTreeMap::new();
                 for content in &record.content_refs {
-                    let bytes = medium.read_object(content)?;
+                    let bytes = medium.read_object_unlocked(content)?;
                     let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
                     for entry in batch.entries {
                         claims.insert(entry.id, (entry.transaction, entry.effect, entry.coverage));
@@ -1711,13 +1718,13 @@ fn collect_generation_rows<M: CanonicalMedium>(
         }));
     }
     for segment in &directory.segments {
-        let bytes = medium.read_object(&segment.hash)?;
+        let bytes = medium.read_object_unlocked(&segment.hash)?;
         let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
         rows.extend(decoded.entries);
     }
     match directory.previous {
         Some(previous) => {
-            let bytes = medium.read_object(&previous)?;
+            let bytes = medium.read_object_unlocked(&previous)?;
             let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
             collect_generation_rows(medium, &dir, rows, budget - 1)
         }

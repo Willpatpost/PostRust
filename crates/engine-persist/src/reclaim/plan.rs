@@ -300,7 +300,17 @@ pub fn publish_journal_root_binding(
                             rule: "journal-root/unknown-key-mismatch",
                         });
                     }
-                    let installed_object = medium.read_object(&installed.content_refs[0])?;
+                    // (PERSIST-17, the p17 follow-up lane) The
+                    // walk-core lock-free read: the Unknown-arm
+                    // read-backs and the evidence-verification
+                    // closures in this module run as medium CLIENTS
+                    // (reconcile_unknown coordinated and returned
+                    // before the read; the journal sidecar lock the
+                    // standalone publication may hold is not
+                    // HEAD.lock), and the read-back object is the
+                    // just-reconciled chain publication.
+                    let installed_object =
+                        medium.read_object_unlocked(&installed.content_refs[0])?;
                     if installed_object != object.bytes() {
                         return Err(MediumError::Chain {
                             rule: "journal-root/unknown-content-mismatch",
@@ -584,7 +594,7 @@ pub fn publish_reclamation_plan_authorized(
                 .map(|r| r.canonical_bytes())
         };
         let read_object = |hash: &Hash| -> Result<Vec<u8>, MediumError> {
-            medium_cell.borrow_mut().read_object(hash)
+            medium_cell.borrow_mut().read_object_unlocked(hash)
         };
         verify_first_execution_evidence(
             &evidence_ledger,
@@ -772,7 +782,8 @@ pub fn publish_reclamation_plan_authorized(
                             rule: "reclamation-plan/unknown-key-mismatch",
                         });
                     }
-                    let installed_object = medium.read_object(&installed.content_refs[0])?;
+                    let installed_object =
+                        medium.read_object_unlocked(&installed.content_refs[0])?;
                     if installed_object != object.bytes() {
                         return Err(MediumError::Chain {
                             rule: "reclamation-plan/unknown-content-mismatch",
@@ -980,7 +991,8 @@ pub fn publish_reclamation_ledger_v2(
                             rule: "reclamation-ledger-v2/unknown-key-mismatch",
                         });
                     }
-                    let installed_object = medium.read_object(&installed.content_refs[0])?;
+                    let installed_object =
+                        medium.read_object_unlocked(&installed.content_refs[0])?;
                     if installed_object != object.bytes() {
                         return Err(MediumError::Chain {
                             rule: "reclamation-ledger-v2/unknown-content-mismatch",
