@@ -25,15 +25,21 @@ repository = "https://github.com/Willpatpost/PostRust"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
-# (nov29audit SHELL-15, 2026-11-30) The clippy baseline is deferred to
-# the owner/seat, measured here but not landed: the candidate
-# `undocumented_unsafe_blocks = "warn"` is green on engine-core,
-# engine-shell, engine-persist, and engine-animation after comment-only
-# ripple fixes to the counting-allocator seams (engine-animation
-# src/asset.rs, engine-persist src/journal.rs, engine-persist
-# tests/composite_append.rs — landed with this change), but its LAST
-# ripple site is engine-slice tests/common/mod.rs — a file the
-# concurrent na22 slice lane is actively writing (the one-writer law;
-# 5 sites x one SAFETY comment each, all counting-allocator seams,
-# zero behavior). Further lints join a future table here by owner
+
+# (nov29audit SHELL-15, measured 2026-11-30; landed 2026-12-01 per
+# the evening owner directive §4) The clippy baseline, owner-approved
+# as the measured candidate and landed:
+# `undocumented_unsafe_blocks = "warn"` — a warn-level lint that
+# still fails the build under the standing -D warnings gates when it
+# fires, so every `unsafe` block carries its SAFETY comment. Green
+# across the workspace after comment-only SAFETY ripple fixes at all
+# five counting-allocator seams (engine-animation src/asset.rs,
+# engine-persist src/journal.rs, engine-persist
+# tests/composite_append.rs, engine-shell tests/common/host_alloc.rs,
+# engine-slice tests/common/mod.rs); engine-renderer keeps its own
+# crate-root lint regime (the Stage-2 vulkan containment), outside
+# this table.
+# Further lints join a future table here by owner
 # ratification, never a lane convenience.
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"

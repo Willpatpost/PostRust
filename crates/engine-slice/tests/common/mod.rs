@@ -69,20 +69,29 @@ impl Drop for HostAllocScope {
 
 struct HostAllocCounter;
 
+// SAFETY: the impl header's counterpart of the module-doc
+// rationale above — every method forwards unchanged to
+// `std::alloc::System` and the counting path allocates
+// nothing (no reentrancy hazard).
 unsafe impl GlobalAlloc for HostAllocCounter {
+    // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         MEASURING.with(|m| {
             if m.get() {
                 ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
             }
         });
+        // SAFETY: forwarded unchanged.
         unsafe { System.alloc(layout) }
     }
 
+    // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: forwarded unchanged.
         unsafe { System.dealloc(ptr, layout) }
     }
 
+    // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
         // THE REALLOC COUNT (the sign-off review's finding 22
         // corrective): a warmed scratch vector growing under
@@ -97,15 +106,18 @@ unsafe impl GlobalAlloc for HostAllocCounter {
                 ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
             }
         });
+        // SAFETY: forwarded unchanged.
         unsafe { System.realloc(ptr, old_layout, new_size) }
     }
 
+    // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         MEASURING.with(|m| {
             if m.get() {
                 ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
             }
         });
+        // SAFETY: forwarded unchanged.
         unsafe { System.alloc_zeroed(layout) }
     }
 }
