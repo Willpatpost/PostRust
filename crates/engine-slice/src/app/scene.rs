@@ -3,7 +3,11 @@
 use engine_core::{Decoder, Encoder, SaveError};
 use engine_persist::{AppendOutcome, CanonicalMedium, RevisionRecord, StoredObject};
 
-const SCENE_FAMILY: &str = "postrust/editor-scene/";
+// The authored scene's idempotency-key family — the prefix every
+// scene revision's key carries (`scene::save` mints it; the M4
+// journal-as-undo adapter's recovery walk filters the record chain
+// by it, the same filter `load` walks).
+pub(super) const SCENE_FAMILY: &str = "postrust/editor-scene/";
 const SCENE_DOMAIN: &str = "postrust/editor-scene/1";
 
 /// The first scene format contains a single built-in crate with a stable ID.
@@ -36,7 +40,11 @@ impl SceneObject {
         encoder.into_bytes()
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self, SaveError> {
+    /// Decodes one authored-scene content object. `load` walks the
+    /// head; the M4 journal-as-undo adapter's recovery walk decodes
+    /// the WHOLE scene-family chain through the same seam (one
+    /// decoder for one format — never re-derived in two places).
+    pub(super) fn decode(bytes: &[u8]) -> Result<Self, SaveError> {
         let mut decoder = Decoder::new(bytes);
         decoder.read_domain(SCENE_DOMAIN)?;
         let id = decoder.read_u64()?;
