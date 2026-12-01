@@ -88,7 +88,16 @@
 #      bound): g1 lib +1 (the count-domain witness refusing typed,
 #      the 2^60 boundary neighbor keeping the honest runs-past
 #      refusal; RED first at 76d367a; NO new binary, the census
-#      stays 81, ignored/result lines unmoved) — 645/1004/69/93),
+#      stays 81, ignored/result lines unmoved) — 645/1004/69/93;
+#      then the 2026-12-02 wf1 lane (the walkthrough findings,
+#      both OWNER-RATIFIED: the front-door E11 CLI-contract change
+#      [zero args → the hub; --stdin → the prompt; headless
+#      zero-args refuses typed] + the vcruntime fourth-entry
+#      records): g1 +2 (the main.rs test-mod witnesses) + g3 +2
+#      (the corpus front-door witnesses, the deliberate
+#      owner-authorized contract change re-pinned from actuals;
+#      RED first at 623f1b7; NO new binaries, the census stays 81,
+#      ignored/result lines unmoved) — 647/1008/69/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -499,7 +508,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 1004 ] && note "the three heavy-group passed pins sum to the current aggregate (1004)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1004"
+[ "$heavy_sum_p" -eq 1008 ] && note "the three heavy-group passed pins sum to the current aggregate (1008)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1008"
 [ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 

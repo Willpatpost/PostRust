@@ -4505,7 +4505,33 @@ jobs:
           # restored byte-identical); the heavy sum control moves
           # 1003 -> 1004 in step (the ignored sum 69, the result-line
           # sum 93, the g2/g3 pins, the census 81: all unmoved).
-          expected=645
+          # (wf1, 2026-12-02) The walkthrough findings lane — the
+          # owner's LIVE walkthrough first double-catch, both findings
+          # OWNER-RATIFIED (OWNER-DIRECTIVE-2026-12-02-walkthrough-
+          # findings.md): THE FRONT DOOR (an owner-ruled E11 CLI-
+          # contract change) — zero arguments OPENS THE HUB in
+          # presentation builds (Command::AppHub; the hub unchanged,
+          # title already PostRust); --stdin carries the workbench
+          # prompt behind its explicit flag (option-less, typo'd
+          # options refuse); headless zero-args REFUSES TYPED in the
+          # E10 presentation_refusal vocabulary (never silent stdin);
+          # the user-facing Sektor7 surfaces corrected to PostRust
+          # (the stdin banner, the help/usage; the workbench/demo/
+          # API-metadata rows stay per the lane report's classification
+          # table); the console subsystem KEPT (a considered choice
+          # recorded at main(); GUI-subsystem = post-alpha owner
+          # decision on file). g1 +2 (the main.rs test-mod witnesses:
+          # zero_arguments_open_the_project_hub [cfg sqlite+
+          # presentation] + stdin_flag_selects_the_interactive_
+          # workbench_prompt; RED first at 623f1b7); MEASURED 647/48/
+          # 59 at the lane tree 5aea367 with this step's own awk incl.
+          # the --doc leg, exit 0, zero failures, seat-verified w/
+          # teeth (the AppHub dispatch neutralized -> the zero-args
+          # witness RED at the exact shape, restored byte-identical);
+          # the heavy sum control moves 1004 -> 1008 in step (the
+          # ignored sum 69, the result-line sum 93, the census 81:
+          # all unmoved).
+          expected=647
           expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -4614,7 +4640,22 @@ jobs:
           # tip 08e0a53 (this step's awk, exit 0, zero failures,
           # seat-verified w/ teeth x3 + the committed-RED re-run at
           # 49c3290); the heavy sum control moves 914 -> 916 in step.
-          expected=255
+          # (wf1, 2026-12-02) The front-door ruling's corpus legs
+          # (the owner's walkthrough finding #1, OWNER-RATIFIED):
+          # the no-args contract re-pinned from MEASURED actuals
+          # w/ the deliberate-owner-contract-change rationale —
+          # the historical no-args → prompt contract is GONE (zero
+          # args → the project hub, main.rs's own witnesses); the
+          # corpus pins the NEW surfaces: +2 (stdin_flag_opens_
+          # the_workbench_prompt_and_exits_cleanly_on_eof [the
+          # PostRust banner, no Sektor7, the clean EOF shutdown]
+          # + help_states_the_no_mode_front_door_contract [the
+          # usage line, --stdin listed, the old closing line
+          # gone]; RED first at 623f1b7); MEASURED 257/7/20 at the
+          # lane tree 5aea367 (this step's awk, exit 0, zero
+          # failures, seat-verified w/ teeth); the heavy sum
+          # control moves 1004 -> 1008 in step.
+          expected=257
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)
