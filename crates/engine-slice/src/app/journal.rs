@@ -29,7 +29,10 @@
 //!   chain — the same family filter [`super::scene::load`] walks,
 //!   read head→parent like `load` does — with consecutive decoded
 //!   contents diffed into before/after pairs
-//!   ([`SceneOp`]'s exact shape), bounded by
+//!   ([`SceneOp`]'s exact shape; a pair whose translation is
+//!   UNCHANGED is skipped — the asset-only transition M5's
+//!   `attach_asset` appends is not an undoable move, see
+//!   [`JournalUndo::recover`]'s recorded choice), bounded by
 //!   [`OP_HISTORY_DEPTH`]: at most the cap's worth of pairs, the
 //!   NEWEST retained (the oldest falls off, the stack's own
 //!   eviction semantics carried over — priority 3, costs bounded
@@ -129,13 +132,37 @@ impl JournalUndo {
         // The walk collected NEWEST-first (head→parent); the tail
         // holds OLDEST-first, so a served pair pops newest-first —
         // the op-stack's own walk order. Consecutive contents pair
-        // into the before/after record; every append through
-        // `Project::move_object` changes the translation (the
-        // pipeline refuses the no-op transition), so each pair is
-        // a real transition.
+        // into the before/after record. RECORDED CHOICE (M5, both
+        // M5 lanes flagged the defect this closes): a pair whose
+        // translation is UNCHANGED is skipped — it is not an
+        // undoable move. Through the landed append paths such a
+        // pair is exactly the ASSET-ONLY transition (an
+        // `attach_asset` revision: the same translation, a new
+        // reference — `Project::move_object` refuses translation
+        // no-ops and `attach_asset` saves only on a reference
+        // change, so a revision unchanged in both fields cannot
+        // exist): the pre-fix walk diffed translations only and
+        // minted a PHANTOM pair for it — an undo step that
+        // "restores" an already-current translation, consuming
+        // history while the journal's own no-op rule would append
+        // nothing for it. The rejected alternative: accept the
+        // no-op step deliberately (it "succeeds" as a silent
+        // no-op) — rejected because a step that cannot restore
+        // anything is a lie offered as history. The skip keeps
+        // every REAL pair honest: a pair still spans true chain
+        // neighbors (the surviving before/after are adjacent in
+        // translation space — the state between them really
+        // existed), and the depth cap counts MOVES, with an
+        // asset-only revision able to consume one of the walk's
+        // cap+1 reads (bounded, never unbounded — the same shape
+        // a non-scene record interleaved in the chain already
+        // had).
         contents.reverse();
         let mut tail = Vec::with_capacity(contents.len());
         for pair in contents.windows(2) {
+            if pair[0].1 == pair[1].1 {
+                continue;
+            }
             tail.push(SceneOp {
                 object: pair[1].0,
                 field: SceneField::Translation,
