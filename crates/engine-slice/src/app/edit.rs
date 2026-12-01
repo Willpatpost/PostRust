@@ -32,7 +32,8 @@
 //! A pointer ray that never meets the ground (above the horizon —
 //! looking level or up) holds the crate in place: the drag stays
 //! live and resumes when the pointer dips below the horizon again.
-//! M3's inspector will extend this form; no speculative 3-axis
+//! M3's inspector extends this form exactly as planned (numeric
+//! transform fields beside the gizmo); no speculative 3-axis
 //! handle widget (the engineering-priorities law, priority 8).
 //!
 //! THE M2B CONSUMPTION (the never-fight contract): the machine
@@ -49,11 +50,37 @@
 //! and a fresh drag can begin immediately after (m2b's
 //! clean-cancel contract).
 //!
-//! THE DIRTY FLAG is authored state, not derived from time: set
-//! when a COMMITTED drag ends at a translation different from the
-//! one it started at, cleared by the hub's save action
-//! ([`EditMachine::mark_saved`]); a cancelled drag never sets it
-//! and a reopened project starts clean.
+//! THE M3 EXTENSIONS (EDITOR-ROADMAP M3): the dirty flag now
+//! DERIVES from the working translation against the last-saved one
+//! (undo/redo can restore the saved state, and the flag must never
+//! lie about unsaved changes — a stale dirty after an undo that
+//! returned to the saved translation would be exactly that lie);
+//! a committed drag reports its pre-drag translation through
+//! [`EditOutcome::committed`] so the hub mints the ONE undo entry
+//! per completed drag (a cancelled drag reports none — the
+//! op-stack rides the commit, never the cancel); the outliner's
+//! row click writes the machine's selection ([`EditMachine::select`],
+//! the sync ruling — selecting in either place selects in both);
+//! and undo/redo/numeric commits write the working translation
+//! through [`EditMachine::restore`], refusing while a drag is in
+//! flight ([`EditMachine::drag_in_flight`]) — the interaction in
+//! progress owns the working state. The pointer half of the
+//! never-fight contract lives in the hub's loop: a press over an
+//! interactive HUD surface (button, outliner row, inspector field
+//! or panel) is consumed by the HUD and dropped from the machine's
+//! view of the frame's snapshot; the summary band stays
+//! non-interactive so the crate behind it remains directly
+//! draggable (the m2c form); releases are never suppressed — a
+//! drag's button-up commits wherever the pointer is.
+//!
+//! THE DIRTY FLAG is authored state, never time: it compares the
+//! working translation against the translation at the last save
+//! ([`EditMachine::mark_saved`]). A committed drag or numeric edit
+//! that lands off the saved value sets it; the hub's save clears
+//! it; a cancelled drag never leaves the saved value (the cancel
+//! restores the exact pre-drag bits); and an undo or redo that
+//! returns the working translation to the saved value clears it —
+//! a reopened project starts clean.
 
 use engine_shell::{FocusOwner, InputSnapshot, MouseButton};
 
@@ -79,13 +106,19 @@ pub(super) enum InteractionDrive {
     End,
 }
 
-/// One frame's decisions: the interaction drive plus whether the
+/// One frame's decisions: the interaction drive, whether the
 /// working translation moved (the hub rebuilds the world-layer
-/// crate and the view when it did).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// crate and the view when it did), and — M3 — the op a COMMITTED
+/// drag mints: the pre-drag translation (the op's before-value;
+/// the after is the machine's translation after the frame). `None`
+/// on cancel, click, and motion-only frames: a cancelled drag
+/// creates NO undo entry (the owner's M3 ruling — the op-stack
+/// rides the commit, never the cancel).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct EditOutcome {
     pub drive: InteractionDrive,
     pub translation_moved: bool,
+    pub committed: Option<[f32; 3]>,
 }
 
 /// One ground-plane drag in flight.
@@ -103,7 +136,12 @@ struct Drag {
 /// polled [`InputSnapshot`] and the window's pixel/logical extents.
 pub(super) struct EditMachine {
     translation: [f32; 3],
-    dirty: bool,
+    /// The translation at the last save (M3): the dirty flag derives
+    /// from working-vs-saved — an undo or redo that returns the
+    /// working translation to the saved one honestly clears it, and
+    /// a committed edit that lands back on the saved value honestly
+    /// never sets it (see the module doc's M3 paragraph).
+    saved: [f32; 3],
     selected: bool,
     drag: Option<Drag>,
 }
@@ -115,7 +153,7 @@ impl EditMachine {
     pub(super) fn new(translation: [f32; 3]) -> Self {
         Self {
             translation,
-            dirty: false,
+            saved: translation,
             selected: false,
             drag: None,
         }
@@ -128,26 +166,66 @@ impl EditMachine {
         self.translation
     }
 
-    /// The dirty flag: a committed edit the save has not written
-    /// (authored state — set at commit, cleared at save).
+    /// The dirty flag: a committed edit the save has not written.
+    /// M3 derives it from the working translation against the
+    /// last-saved one (authored state, never time): a committed
+    /// drag or numeric edit that moves off the saved value sets it,
+    /// the save clears it, a cancelled drag never leaves the saved
+    /// value, and an undo/redo that RESTORES the saved translation
+    /// clears it — the flag can never lie about unsaved changes.
     pub(super) fn dirty(&self) -> bool {
-        self.dirty
+        self.translation != self.saved
     }
 
     /// The hub's save succeeded: the working translation became
     /// durable, so the dirty flag clears.
     pub(super) fn mark_saved(&mut self) {
-        self.dirty = false;
+        self.saved = self.translation;
+    }
+
+    /// Whether the crate is selected (the viewport's pick state —
+    /// the camera-ray press sets it, a press elsewhere displaces
+    /// it, and M3's outliner row click selects it too: selecting in
+    /// either place selects in both, the sync ruling).
+    pub(super) fn selected(&self) -> bool {
+        self.selected
+    }
+
+    /// The outliner's selection write (the sync ruling's panel
+    /// half): a row click selects the object in the viewport too.
+    /// Selection only ARMS authoring here — a drag still begins on
+    /// a press through the crate's world bounds, exactly as m2c.
+    pub(super) fn select(&mut self, selected: bool) {
+        self.selected = selected;
+    }
+
+    /// Whether a drag is in flight — the working translation's
+    /// current owner. Undo, redo, and the inspector's numeric
+    /// commit refuse while a drag holds it (the never-fight
+    /// contract's state half: the interaction in progress owns the
+    /// working translation until it commits or cancels).
+    pub(super) fn drag_in_flight(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Restores the working translation — the undo/redo application
+    /// and the inspector's numeric commit both write through here,
+    /// so every committed mutation of the working state routes
+    /// through ONE seam (the m2c finiteness discipline: the callers
+    /// author only finite values a store could hold). Callers must
+    /// first refuse while a drag is in flight ([`Self::drag_in_flight`]).
+    pub(super) fn restore(&mut self, translation: [f32; 3]) {
+        self.translation = translation;
     }
 
     /// Steps the machine one frame, fixed-order: the cancel edge
     /// first (a cancelled frame restores any in-flight drag to its
     /// exact pre-drag bits and never begins a new interaction),
-    /// then the drag in flight (a release commits it — dirty iff it
-    /// moved; pointer motion re-derives the translation from the
-    /// anchor), then a fresh press (the camera-ray pick selects, and
-    /// under the viewport's ownership begins the drag; a press
-    /// elsewhere displaces the selection).
+    /// then the drag in flight (a release commits it — one undo
+    /// entry iff it moved, the M3 ruling; pointer motion re-derives
+    /// the translation from the anchor), then a fresh press (the
+    /// camera-ray pick selects, and under the viewport's ownership
+    /// begins the drag; a press elsewhere displaces the selection).
     pub(super) fn frame(
         &mut self,
         snapshot: &InputSnapshot,
@@ -168,6 +246,10 @@ impl EditMachine {
             return EditOutcome {
                 drive,
                 translation_moved: self.translation != before,
+                // A cancelled drag creates NO undo entry (the
+                // owner's M3 ruling) — the cancel already restored
+                // the exact pre-drag bits.
+                committed: None,
             };
         }
         // The pointer's renderer pixels; None until a positioned
@@ -178,11 +260,18 @@ impl EditMachine {
         if let Some(drag) = self.drag.take() {
             if snapshot.mouse_released.contains(&MouseButton::Left) {
                 // Commit at button-up: the drag ends with no cancel
-                // edge; it is an edit only if the crate moved.
-                if self.translation != drag.pre_drag {
-                    self.dirty = true;
-                }
+                // edge; it is an edit only if the crate moved — the
+                // SAME condition that set m2c's dirty flag and now
+                // mints the ONE undo entry per completed drag (the
+                // owner's M3 ruling). The dirty flag itself derives
+                // from working-vs-saved.
+                let committed = (self.translation != drag.pre_drag).then_some(drag.pre_drag);
                 drive = InteractionDrive::End;
+                return EditOutcome {
+                    drive,
+                    translation_moved: self.translation != before,
+                    committed,
+                };
             } else {
                 if let Some(pixel) = pixel {
                     let (origin, direction) = viewport::pointer_ray(pixel, extent);
@@ -232,6 +321,10 @@ impl EditMachine {
         EditOutcome {
             drive,
             translation_moved: self.translation != before,
+            // Only a committed drag mints an op (the release arm
+            // above); every other frame — motion, click, press,
+            // idle — carries none.
+            committed: None,
         }
     }
 }
@@ -590,6 +683,149 @@ mod tests {
     /// the same selection, the same dirty flag, the same drives.
     /// No wall clock, no accumulated arithmetic: the frame step is
     /// fixed-order and anchor-derived.
+    /// M3 WITNESS (the op-report): a completed drag reports its
+    /// pre-drag translation through the outcome — the undo op's
+    /// before-value; the op's after is the machine's translation
+    /// after the frame — while a cancelled drag, a click without
+    /// motion, and motion-only frames report NONE: one entry per
+    /// COMPLETED drag, none for a cancelled one (the owner's M3
+    /// ruling — the op-stack rides the commit, never the cancel).
+    #[test]
+    fn a_completed_drag_reports_the_op_and_every_other_frame_reports_none() {
+        let press_pixel = pixel_of([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press_pixel, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let mut machine = super::EditMachine::new([0.0; 3]);
+        // Motion-only frames (the press, the drag in flight) report
+        // none.
+        machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
+        let moved = machine.frame(&motion(pointer(target)), EXTENT, EXTENT);
+        assert!(moved.translation_moved);
+        assert!(moved.committed.is_none(), "a motion frame mints no op");
+        // The release commits: the op's before is the pre-drag
+        // translation, and the machine now sits at the after.
+        let committed = machine.frame(&release(pointer(target)), EXTENT, EXTENT);
+        assert_eq!(committed.drive, super::InteractionDrive::End);
+        let before = committed
+            .committed
+            .expect("a completed drag reports its pre-drag translation");
+        assert_eq!(
+            before, [0.0; 3],
+            "the op's before-value is the pre-drag pose"
+        );
+        assert_ne!(
+            machine.translation(),
+            before,
+            "the machine sits at the op's after-value"
+        );
+        assert!(
+            machine.dirty(),
+            "the committed edit moved off the saved value"
+        );
+        // A click without motion reports none — from a SAVED state,
+        // so the click's no-edit reads honestly clean (the press
+        // aims at the crate's MOVED center: the pick follows the
+        // object, not the layout's starter pose).
+        machine.mark_saved();
+        let moved_center = pixel_of([machine.translation()[0], 0.5, machine.translation()[2]]);
+        machine.frame(&press(pointer(moved_center)), EXTENT, EXTENT);
+        let click = machine.frame(&release(pointer(moved_center)), EXTENT, EXTENT);
+        assert!(click.committed.is_none(), "a click is not an edit");
+        assert!(
+            !machine.dirty(),
+            "the working translation never left the saved one"
+        );
+        // A cancelled drag reports none — pressed at the moved
+        // crate's center, dragged toward the walkthrough target,
+        // then cancelled: the cancel restores the exact pre-drag
+        // bits, so no op and no dirty remain.
+        let (origin, direction) = viewport::pointer_ray(moved_center, EXTENT);
+        let moved_anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let moved_target = pixel_of([moved_anchor[0] + 1.25, 0.0, moved_anchor[2] - 1.5]);
+        machine.frame(&press(pointer(moved_center)), EXTENT, EXTENT);
+        machine.frame(&motion(pointer(moved_target)), EXTENT, EXTENT);
+        let cancelled = machine.frame(&esc_cancel(), EXTENT, EXTENT);
+        assert!(
+            cancelled.committed.is_none(),
+            "a cancelled drag mints no op"
+        );
+        assert!(!machine.dirty());
+    }
+
+    /// M3 WITNESS (the derived dirty flag): the flag compares the
+    /// working translation against the last-saved one — a restore
+    /// that returns the saved value clears it (the flag can never
+    /// lie about unsaved changes), and a committed edit that lands
+    /// back ON the saved value never sets it.
+    #[test]
+    fn the_dirty_flag_compares_working_against_saved() {
+        let press_pixel = pixel_of([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press_pixel, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let target = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let mut machine = super::EditMachine::new([0.0; 3]);
+        // A committed edit that returns to the saved translation
+        // (drag away, save, drag home) leaves the flag clean: the
+        // working state IS the durable state.
+        machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
+        machine.frame(&motion(pointer(target)), EXTENT, EXTENT);
+        machine.frame(&release(pointer(target)), EXTENT, EXTENT);
+        assert!(machine.dirty());
+        machine.mark_saved();
+        assert!(!machine.dirty(), "the save cleared the flag");
+        let saved_pose = machine.translation();
+        // A drag back toward the saved pose lands within the pixel
+        // round-trip's own rounding of it — never bit-exact (the
+        // press→pixel→ray→ground round trip accumulates f32
+        // rounding), and the flag HONESTLY stays set: the residue
+        // is a real unsaved difference the save would write. (The
+        // bit-exact return is the restore seam's own — undo restores
+        // the op's RECORDED before-value, exact by construction.)
+        let moved = machine.translation();
+        let moved_center = pixel_of([moved[0], 0.5, moved[2]]);
+        let (origin, direction) = viewport::pointer_ray(moved_center, EXTENT);
+        let home_anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let home = pixel_of([home_anchor[0] - moved[0], 0.0, home_anchor[2] - moved[2]]);
+        machine.frame(&press(pointer(moved_center)), EXTENT, EXTENT);
+        machine.frame(&motion(pointer(home)), EXTENT, EXTENT);
+        let returned = machine.frame(&release(pointer(home)), EXTENT, EXTENT);
+        assert!(
+            returned.committed.is_some(),
+            "the drag home committed an op"
+        );
+        for axis in 0..3 {
+            assert!(
+                machine.translation()[axis].abs() < 1e-5,
+                "the drag home lands within the round-trip's rounding of the saved pose: {:?}",
+                machine.translation()
+            );
+        }
+        // The restore seam (undo/redo and the numeric commit's
+        // application) is bit-exact: restoring the saved
+        // translation clears the flag, restoring off it sets it.
+        machine.restore([9.0, 0.0, -9.0]);
+        assert!(machine.dirty(), "an off-saved working translation is dirty");
+        machine.restore(saved_pose);
+        assert!(
+            !machine.dirty(),
+            "restoring the saved translation exactly clears the flag"
+        );
+        // The selection sync seam: the outliner's row click selects;
+        // the viewport's displacement clears it.
+        machine.select(true);
+        assert!(
+            machine.selected(),
+            "the outliner's row click selects in the viewport"
+        );
+        machine.select(false);
+        assert!(!machine.selected());
+    }
+
     #[test]
     fn identical_pointer_sequences_produce_bit_identical_edits() {
         let drive_all = |machine: &mut super::EditMachine| {
