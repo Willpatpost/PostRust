@@ -366,8 +366,6 @@ fn split_container(bytes: &[u8]) -> Result<Container<'_>, ImportRefusal> {
 }
 
 /// Reads one chunk header (length + type) at `at`, refusing a
-/// truncated header. `which` names the chunk in the refusal.
-/// Reads one chunk header (length + type) at `at`, refusing a
 /// truncated header. `which` names the chunk in the refusal. The
 /// caller's `at` is always ≤ the input's length (the 12-byte header
 /// check below, then each chunk's `chunk_data` bounds check before
