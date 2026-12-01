@@ -11,8 +11,10 @@ What you need
 - Windows 10 or 11 with a Vulkan-capable graphics driver. The editor
   loads the Vulkan loader from the system (the component a GPU driver
   installs); it ships no graphics libraries of its own.
-- Nothing else. The window layer, the database, and every shader are
-  built into the single executable.
+- Nothing else — no runtime install of any kind. The C-runtime piece
+  Windows programs need (`vcruntime140.dll`, about 90 KB) ships in
+  this folder beside the executable, and the window layer, the
+  database, and every shader are built into the single executable.
 
 What is in this directory
 -------------------------
@@ -20,8 +22,10 @@ What is in this directory
     engine-slice.exe        the editor (run it)
     README.txt              this guide
     crate-mesh.glb          a glTF mesh for the import walkthrough
-    sample-project\         a ready project: the reference room with
-                            that mesh already imported and placed
+    vcruntime140.dll        the C-runtime piece the executable needs
+                            (ships here so no runtime install is ever
+                            needed; Windows puts it beside programs
+                            on purpose)
 
 First run
 ---------
@@ -29,15 +33,17 @@ First run
 1. Run `engine-slice.exe` (double-click, or from a terminal). The
    project hub opens: New, Open, Recent, Settings, Guides, Quit.
 
-2. Choose Open and select the `sample-project` folder. The editor
-   room appears: a concrete room with a timber crate — the crate is
-   the imported `crate-mesh.glb`, standing exactly where the built-in
-   crate mesh was.
+2. Choose New and create a project folder (anywhere you like),
+   press I (Import), and give it the path to `crate-mesh.glb` (the
+   "Importing the mesh yourself" section below walks this in full).
+   The editor room appears: a concrete room with a timber crate —
+   the crate is the imported mesh, standing exactly where the
+   built-in crate mesh was.
 
 The authoring loop (the full walkthrough)
 ------------------------------------------
 
-With the sample project open (the button shortcuts: S Save,
+With a project open (the button shortcuts: S Save,
 C Close Project, P Play, I Import, Q Quit):
 
 - Select and move the crate: click it, drag along the floor, release.
@@ -64,24 +70,24 @@ C Close Project, P Play, I Import, Q Quit):
 Importing the mesh yourself
 ---------------------------
 
-To repeat the import from scratch: choose New, create a project
-folder, press I (Import), type the path to `crate-mesh.glb`, press
-Enter. The mesh is placed where the built-in crate was. Importing
-the same file again changes nothing (it is recognized as the same
-asset). One caveat, stated upfront: the project you create is
-bound to its folder's location from creation — this from-scratch
-path works on any machine, while the pre-assembled
-`sample-project` folder opens only at the path where the alpha
-was assembled (see "Where data lives" for the full statement).
+This is the first-run path (step 2 above): choose New, create a
+project folder, press I (Import), type the path to `crate-mesh.glb`,
+press Enter. The mesh is placed where the built-in crate was.
+Importing the same file again changes nothing (it is recognized as
+the same asset). One caveat, stated upfront: the project you create
+is bound to its folder's location from creation — this
+from-scratch path works on any machine and any folder (see "Where
+data lives" for the full statement).
 
 Expected refusals (both leave the project usable)
 --------------------------------------------------
 
-- Missing asset: delete the file inside `sample-project\assets\`,
-  then reopen the project. The project opens, the room renders, and
-  the crate falls back to the built-in box while a typed error line
-  names the missing asset. Edits still save. Restore the file and
-  make one more move (or reopen): the mesh returns.
+- Missing asset: delete the mesh file inside your project's
+  `assets\` folder, then reopen the project. The project opens, the
+  room renders, and the crate falls back to the built-in box while a
+  typed error line names the missing asset. Edits still save.
+  Restore the file and make one more move (or reopen): the mesh
+  returns.
 - Failed reimport: corrupt `crate-mesh.glb` (open it in an editor,
   change some bytes, save), then import it in a project. The import
   refuses with a typed message, the import form stays open so you

@@ -1,12 +1,17 @@
 # ALPHA-PORTABLE — the self-contained portable directory (M4M5 §1e, LAW)
 
 **Status:** the M5 chain's packaging record (lane m5d, base `a027061`,
-2026-12-01; the sample-project generator and the recipe's step 3
-completed by lane m5e at `77a2761` — see "The sample-project
-generator" below, including the measured location binding). §1e is
+2026-12-01; the sample-project generator and the recipe's former
+project step completed by lane m5e at `77a2761` — see "The
+sample-project generator" below, including the measured location
+binding; the 2026-12-02 walkthrough rulings landed by lane wf1:
+`vcruntime140.dll` joins the copy list as the fourth entry, and the
+SHIPPED recipe carries no sample-project — the owner's ruling (a)
+made the m5d interim THE rule, the generator stays as the
+in-place-assembly tooling record). §1e is
 LAW (the repo-root AGENTS.md priority 10): the
 alpha is a SELF-CONTAINED PORTABLE DIRECTORY — the exe, its runtime
-pieces, and the sample project as the first-run guide. No installer
+pieces, and the first-run guide. No installer
 tooling, no packaging dependencies, no CI packaging surface; the
 installer question is owner-gated BY the dependency pillar and
 becomes a filed owner decision when external testers arrive,
@@ -24,14 +29,15 @@ PostRustAlpha/
   engine-slice.exe        the release editor (Linux: `engine-slice`)
   README.txt              the first-run guide (copied from sample/FIRST-RUN.txt)
   crate-mesh.glb          the walkthrough's import mesh (copied from sample/)
-  sample-project/         the sample project — GENERATED IN PLACE at this
-                          path by the recipe's step 3 (store.db, journal.t1,
-                          journal.t1.lock, assets/<hash>); location-bound,
-                          see the generator section below
+  vcruntime140.dll        the MSVC C-runtime piece (~90 KB, Windows only —
+                          the one dynamic-CRT component that is not in-box;
+                          see "The Windows CRT" below)
 ```
 
 The copy list is EXACTLY those four entries — see "The verified
-runtime pieces" for why nothing else is needed beside the exe, and
+runtime pieces" for why nothing else is needed beside the exe (the
+CRT entry included: it is the one deliberate shipped runtime piece,
+the 2026-12-02 ruling), and
 "The assembly recipe" for how each entry is produced.
 
 ## The verified runtime pieces (bar 0 — verify, never assume)
@@ -80,13 +86,30 @@ CARGO_TARGET_DIR=/tmp/opencode/m5d-dev cargo build --release -p engine-slice
   source for that content, not runtime inputs.
 - **Preferences** are per-user at `%LOCALAPPDATA%\PostRust` (Windows)
   / `~/.config/postrust` (Unix) — created at runtime, never shipped.
-- **The Windows CRT:** the pinned MSVC toolchain links the dynamic
-  CRT (`vcruntime140.dll` and the Universal CRT), system components
-  on Windows 10/11. This is the one runtime piece the pod cannot
-  witness (no Windows host) — the clean-machine walkthrough's own
-  first check (below) covers it; if a target machine ever lacks it,
-  the fix is an owner decision (a static-CRT build flag changes the
-  toolchain configuration, not this document's copy list).
+- **The Windows CRT — RESOLVED: shipped beside the exe (the owner's
+  2026-12-02 walkthrough ruling).** The pinned MSVC toolchain links
+  the dynamic CRT. Its two halves are different: the Universal CRT
+  api sets are IN-BOX on Windows 10/11, but `vcruntime140.dll`
+  (~90 KB) is not — the walkthrough's import-table scan on the rig
+  reduced the alpha's clean-machine question to exactly this one
+  piece. The ruling: SHIP IT BESIDE THE EXE (the standard
+  portable-app practice) — the copy list's fourth entry, the
+  recipe's step 3. The Windows loader searches the application
+  directory BEFORE `System32` (the documented standard search
+  order), so the alpha becomes self-contained on any Windows 10/11
+  + GPU-driver machine: no runtime install ever needed, no
+  toolchain change, no static-CRT flag. SOURCE: the build machine's
+  `System32` (the toolchain-installed copy, same or newer than
+  link-time). Verification boundary, stated honestly: the
+  loader-preference proof rests on the DOCUMENTED Windows search
+  order — no System32-absent machine was tested (this pod has no
+  Windows host; the rig's re-assembled four-entry alpha is the
+  closing verification, named in the walkthrough checklist).
+  LICENSING NOTE: `vcruntime140.dll` is a Microsoft redistributable
+  file — redistribution is permitted under the Visual C++
+  Redistributable terms; recorded here beside the MIT/Apache-
+  licensed tree (`LICENSE-MIT` / `LICENSE-APACHE`), the one
+  non-tree-origin file the directory ships.
 - **Release-mode determinism parity** (measured on the pod, exit 0):
 
   ```text
@@ -98,8 +121,11 @@ CARGO_TARGET_DIR=/tmp/opencode/m5d-dev cargo build --release -p engine-slice
   the recorded main pins, byte-identical in the release profile.
 
 **Conclusion (the enumeration the brief asked for): beside itself,
-the release exe needs ZERO shipped files.** Its system dependencies
-are the platform C runtime (present on every supported OS) and —
+the release exe needs exactly ONE shipped file —
+`vcruntime140.dll`, Windows only (the 2026-12-02 ruling above).**
+Every other dependency is in-box or built in: the platform C
+runtime on Linux, the Universal CRT api sets on Windows 10/11,
+SQLite bundled, SDL statically linked, the shaders embedded; and —
 only when a window opens — the system Vulkan loader plus a driver.
 
 ## The build command (the exact feature set)
@@ -120,30 +146,23 @@ flag, no workspace-wide build needed. The exe lands at
    `target/release/engine-slice.exe` into the alpha directory.
 2. Copy `sample/crate-mesh.glb` and `sample/FIRST-RUN.txt` (as
    `README.txt`) from the repo.
-3. **Generate `sample-project/` IN PLACE at the alpha directory's
-   own path** (the project is location-bound — see the generator
-   section below; the command refuses a target inside the repo
-   checkout by construction):
+3. Copy `vcruntime140.dll` from the build machine's `System32` into
+   the alpha directory (Windows assemblies only — the
+   toolchain-installed copy, same or newer than link-time; the
+   loader-search-order reasoning and the licensing note live in
+   "The Windows CRT" above).
 
-   ```text
-   POSTRUST_SAMPLE_PROJECT=<the alpha directory>/sample-project \
-     cargo test --release -p engine-slice --lib -- \
-     --ignored --nocapture generate_the_sample_project
-   ```
-
-   The generator (landed, in-crate — see the section below) drives
-   the product flow itself and is its own witness: the scene must
-   record exactly the pinned admitted-mesh identity `0f1fdfa6…`,
-   and the directory must be the exact generated shape. The
-   reproducibility bar is the battery's two-run byte-identity
-   witness (the m5b bar composed through the sample: the scene
-   revision's content + identity + tick and the asset file are
-   byte-identical across runs; the whole-file store bytes carry
-   per-instance snapshot order — the m2c finding — and the
-   journal's bound header carries the location-derived root ID, so
-   only the honest surfaces are compared). Re-assembly: remove the
-   old `sample-project/` first (`Project::create` refuses an
-   existing directory — the fail-closed re-assembly discipline).
+NO sample-project step: the SHIPPED alpha carries no pre-generated
+project — the owner's 2026-12-02 location-binding ruling (a) made
+the m5d interim THE rule (FIRST-RUN.txt's import-from-scratch path
+carries the first run; the first-run bootstrap that would author
+the project at the installed path is QUEUED post-alpha on the
+roadmap's later-work table). The in-crate generator (the section
+below) stays as the IN-PLACE-ASSEMBLY TOOLING record: an alpha that
+will rest at one fixed path MAY generate the project at that path
+with the command the generator section records — opt-in tooling
+for the fixed-path form, never the shipped default (its project is
+location-bound; see the generator section).
 
 No script is required or provided: the recipe is a documented copy
 list (the §1e default; a tiny assembly script would be packaging
@@ -194,39 +213,43 @@ passes and the owner rules.**
 1. **The machine**: clean Windows 10/11, a Vulkan-capable GPU driver,
    no dev tools. Copy the alpha directory to it (a zip transport is
    fine — the directory is the deliverable).
-2. **First run**: run `engine-slice.exe`. The hub opens (this also
-   proves the CRT/loader baseline above — a missing component fails
-   here, visibly).
-3. **The sample legs** (the first-run guide's walkthrough, in
-    order): open `sample-project`; select and move the crate (drag +
-    numeric); Save; Play / Pause / Step one tick / Stop (the
-    authored room returns); Save, Quit, reopen (identity +
-    transform); Ctrl+Z after the reopen (the undo history survived
-    the restart). **The location-binding caveat (the m5e measured
-    finding — see the generator section):** this step requires the
-    alpha directory to sit at the SAME absolute path the sample
-    project was generated at; an alpha relocated after assembly
-    refuses here with the typed `journal-root/location-mismatch`.
-    If the walkthrough machine's path differs, either regenerate
-    in place (needs cargo — not the clean machine) or start at
-    step 4 (the import leg creates its own project on the machine
-    — the exit demonstration's own legs, unaffected); the shipped-
-    project question is the owner's flag recorded in the generator
-    section.
-4. **The import leg**: New project → Import (`I`) → `crate-mesh.glb`
-   → placed; move, save, reopen.
-5. **The refusal legs**: delete `sample-project\assets\<hash>` →
-   reopen → the typed missing-asset error, the crate-mesh fallback,
-   edits still save, restore heals; corrupt `crate-mesh.glb` →
-   import → the typed refusal, the form stays live, the working
-   asset untouched.
-6. **Headless deterministic checks green** (the relay's standing
+2. **First run**: run `engine-slice.exe` (double-click — no
+   arguments). The project hub opens — TRUE since the 2026-12-02
+   front-door ruling (zero arguments opens the hub; the walkthrough's
+   finding #1, the bare launch that used to fall into the workbench
+   stdin prompt, is fixed and pod-witnessed at the parse level; the
+   hub-WINDOW launch itself is this walkthrough's own closing
+   re-verification on the rebuilt alpha). The shipped
+   `vcruntime140.dll` beside the exe and the driver's Vulkan loader
+   prove themselves here — a missing component fails at launch,
+   visibly.
+3. **The first project — the import-from-scratch path** (the
+   shipped alpha carries NO sample-project: the owner's 2026-12-02
+   ruling (a); FIRST-RUN.txt's import section walks the same path):
+   New project → Import (`I`) → `crate-mesh.glb` → placed; then the
+   authoring loop — select and move the crate (drag + numeric);
+   Save; Play / Pause / Step one tick / Stop (the authored room
+   returns); Save, Quit, reopen (identity + transform); Ctrl+Z
+   after the reopen (the undo history survived the restart).
+   **The opt-in fixed-path form** (the generator section below): an
+   alpha assembled IN PLACE at one resting path MAY carry a
+   generated `sample-project/` — that project is LOCATION-BOUND
+   (the m5e measured finding): it opens only at the absolute path
+   it was generated at, and a relocated alpha refuses at the typed
+   `journal-root/location-mismatch`. The shipped default carries
+   none, so the from-scratch path above is the walkthrough's route.
+4. **The refusal legs**: delete the mesh file inside the project's
+   `assets\` → reopen → the typed missing-asset error, the
+   crate-mesh fallback, edits still save, restore heals; corrupt
+   `crate-mesh.glb` → import → the typed refusal, the form stays
+   live, the working asset untouched.
+5. **Headless deterministic checks green** (the relay's standing
    gates on the tree the alpha was built from): the replay fixture,
    the sample-alpha battery, and the generator's own battery —
    `cargo test -p engine-slice --test replay_fixture --test
    sample_alpha` and `cargo test -p engine-slice --lib
    app::sample`.
-7. **The semaphore-replacement validation, BOTH branches — owner rig
+6. **The semaphore-replacement validation, BOTH branches — owner rig
    (GPU work is the owner's per the standing rule; the pod has no
    Vulkan loader)**: the frame-slot recovery's two replacement arms —
    the ACQUIRE semaphore replacement (`frames.image_available[slot]`,
@@ -239,11 +262,29 @@ passes and the owner rules.**
    allocation failure is the rig item; until it is witnessed, the
    "renderer teardown handles failed replacement cleanly" row of the
    roadmap's RELEASE DECISIONS table stays the gate it is.
-8. **The distribute gate (§4, verbatim)**: DISTRIBUTING the alpha is
+7. **The distribute gate (§4, verbatim)**: DISTRIBUTING the alpha is
    owner-gated. Everything above PREPARES it; nothing in this repo
    or its CI distributes anything.
 
 ## The sample-project generator (landed — the m5d stop-and-record resolved)
+
+**The boundary (the owner's 2026-12-02 ruling (a)):** the SHIPPED
+alpha carries NO pre-generated project — this generator is
+IN-PLACE-ASSEMBLY TOOLING, opt-in for an alpha that will rest at one
+fixed path (its project is location-bound, below). It is no longer
+a step of the shipped assembly recipe; the invocation, for the
+fixed-path opt-in:
+
+```text
+POSTRUST_SAMPLE_PROJECT=<the alpha directory>/sample-project \
+  cargo test --release -p engine-slice --lib -- \
+  --ignored --nocapture generate_the_sample_project
+```
+
+(the command refuses a target inside the repo checkout by
+construction; re-assembly removes the old `sample-project/` first —
+`Project::create` refuses an existing directory, the fail-closed
+re-assembly discipline).
 
 The m5d lane could not author the sample project because the
 import/place flow's seams are crate-internal
@@ -258,7 +299,7 @@ declaration in `app.rs` — adding NO public API (Route B,
 publishing the seam, stays the owner's call, never taken; the m5a
 `pub mod gltf` declaration precedent). The owner invokes it as an
 `#[ignore]`d test reading `POSTRUST_SAMPLE_PROJECT` (the lavapipe
-invocation precedent — the recipe's step 3 above); nothing beyond
+invocation precedent); nothing beyond
 cargo, and nothing compiles into the release exe.
 
 The generator drives the hub's own DURABLE decision sequence
@@ -292,8 +333,10 @@ ordinary recovery refuses a foreign or relocated root (the typed
 witnessed in the battery over the generated project. Consequences:
 
 - **The generated project opens ONLY at the path it was generated
-  at** — hence the recipe's "generate IN PLACE at the alpha
-  directory's own path". An alpha assembled in place (the alpha
+  at** — hence the generator's "generate IN PLACE at the alpha
+  directory's own path" rule (the fixed-path opt-in form; the
+  shipped recipe carries no project at all). An alpha assembled in
+  place (the alpha
   directory at its final resting path, generation run inside it)
   works as designed.
 - **A pre-generated project shipped inside a MOVED directory does
@@ -318,10 +361,12 @@ witnessed in the battery over the generated project. Consequences:
   with the already-owner-gated project-exchange row); the
   write-once binding's trusted-admission guarantees are not traded
   for alpha convenience, and the legitimate copy case stays the
-  backup tool's isolated-provenance join. The m5d interim stays in
-  force until the bootstrap dispatches: an alpha that will be
-  moved assembles WITHOUT `sample-project/` (the guide's import
-  section walks the from-scratch path).
+  backup tool's isolated-provenance join. The interim IS the rule
+  now (the wf1 lane landed it in the shipped recipe and
+  FIRST-RUN.txt): the alpha assembles WITHOUT `sample-project/`
+  (the guide's import
+  section walks the from-scratch path), and the fixed-path opt-in
+  stays the generator section's tooling record.
 - `sample/FIRST-RUN.txt`'s original "Copy the folder to back it
   up; the editor works on any copy you open" was FALSE at the
   ordinary open for bound campaigns (measured at m5e; every
