@@ -68,7 +68,11 @@ To repeat the import from scratch: choose New, create a project
 folder, press I (Import), type the path to `crate-mesh.glb`, press
 Enter. The mesh is placed where the built-in crate was. Importing
 the same file again changes nothing (it is recognized as the same
-asset).
+asset). One caveat, stated upfront: the project you create is
+bound to its folder's location from creation — this from-scratch
+path works on any machine, while the pre-assembled
+`sample-project` folder opens only at the path where the alpha
+was assembled (see "Where data lives" for the full statement).
 
 Expected refusals (both leave the project usable)
 --------------------------------------------------

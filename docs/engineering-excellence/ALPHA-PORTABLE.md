@@ -281,7 +281,7 @@ importer) witnesses the two-run byte-identity, the reopen
 round-trip, the missing-asset refusal through the generated
 project, and the location binding below.
 
-### The location binding (measured — the shipped-project question, an owner decision)
+### The location binding (measured — the shipped-project question, the owner's ruling 2026-12-02)
 
 A project directory is BOUND to the absolute path it was created
 at: `Project::create` publishes the campaign's write-once
@@ -301,24 +301,38 @@ witnessed in the battery over the generated project. Consequences:
   the assembly machine's refuses at the sample-project step. The
   M5 exit demonstration itself is unaffected (its legs create a
   project on the clean machine); the exposure is the first-run
-  guide's "open the sample project" step. THE OWNER'S DECISION
-  (this lane flags, never decides): (a) ship no pre-generated
-  project and let the guide's import-from-scratch path (which
-  FIRST-RUN.txt already documents) carry the first run; (b) a
-  first-run bootstrap in the hub (the editor authors the sample
-  project at the installed path on first run — a product feature);
-  (c) a relocation/rebind feature (a change to the write-once
-  binding contract — PERSIST territory). Until ruled, an alpha
-  that will be moved should assemble WITHOUT `sample-project/`
-  (the m5d interim: the guide's import section walks the
-  from-scratch path).
-- `sample/FIRST-RUN.txt`'s "Copy the folder to back it up; the
-  editor works on any copy you open" is FALSE at the ordinary open
-  for bound campaigns (measured; every campaign created through
-  the product flow is bound). The file is m5d's committed content
-  and this lane's fence — flagged for the seat/owner, never edited
-  here. Backup copies verify through the pp_b1 backup tool's
-  isolated-provenance join, which recovers and never rebinds.
+  guide's "open the sample project" step. THE OWNER'S RULING
+  (2026-12-02, OWNER-RATIFIED — the owner reviewed the
+  overnight-chain audit and ruled "I agree with both"; the verbatim
+  record lives in the campaign logs,
+  `OWNER-DIRECTIVE-2026-12-02-audit-rulings.md`): (a) SHIP NO
+  PRE-GENERATED PROJECT — in force for the alpha (the m5d interim
+  already is this; zero action; FIRST-RUN.txt's
+  import-from-scratch path carries the first run); (b) THE
+  FIRST-RUN BOOTSTRAP — ruled a POST-ALPHA product feature (the
+  editor authors the sample project at the installed path on
+  first run), queued on the roadmap's later-work table
+  (EDITOR-ROADMAP.md), dispatching when the alpha's distribute
+  gate is behind us; (c) REBIND — REFUSED until project exchange
+  between machines becomes a real product requirement (it belongs
+  with the already-owner-gated project-exchange row); the
+  write-once binding's trusted-admission guarantees are not traded
+  for alpha convenience, and the legitimate copy case stays the
+  backup tool's isolated-provenance join. The m5d interim stays in
+  force until the bootstrap dispatches: an alpha that will be
+  moved assembles WITHOUT `sample-project/` (the guide's import
+  section walks the from-scratch path).
+- `sample/FIRST-RUN.txt`'s original "Copy the folder to back it
+  up; the editor works on any copy you open" was FALSE at the
+  ordinary open for bound campaigns (measured at m5e; every
+  campaign created through the product flow is bound). The m5e
+  seat's riding fix (PR #138) DID edit the file: the false
+  sentence is gone, replaced by the measured truth — the "Where
+  data lives" section's location-binding statement (a copy of the
+  folder made anywhere else refuses to open, with a typed error
+  naming the mismatch). Backup copies verify through the pp_b1
+  backup tool's isolated-provenance join, which recovers and
+  never rebinds.
 
 The in-tree boundary the m5d stop-and-record named remains as
 recorded: a NEW `tests/` binary still cannot reach the

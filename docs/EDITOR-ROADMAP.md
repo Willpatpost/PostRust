@@ -108,5 +108,6 @@ For each milestone, keep a short user walkthrough, an automated regression at th
 | Owned physics | Use the existing collision and character controller in the first project. Start rigid-body dynamics with a concrete scene requirement and cross-platform deterministic fixture. |
 | Crate extraction and dependency reduction | Extract engine-app when product and workbench builds show measurable friction. Schedule dependency replacements as isolated changes with their own measurements. |
 | Platform distribution | Validate the internal Windows package and clean-machine installer first. Follow the recorded Linux AppImage and macOS graphics investigation with platform-specific evidence. |
+| First-run sample-project bootstrap | The owner's 2026-12-02 location-binding ruling (OWNER-RATIFIED, queued post-alpha): the editor authors the sample project at the installed path on first run, replacing the assemble-at-assembly recipe. Start when the alpha's distribute gate is behind us. [The ruling record](engineering-excellence/ALPHA-PORTABLE.md) |
 
 The [scripting, dependency, and physics plan](engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md) records the longer-term direction. The next planning checkpoint is the M2 restart demonstration, when the team can estimate later work from a real editing session.

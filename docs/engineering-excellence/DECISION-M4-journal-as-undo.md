@@ -132,3 +132,36 @@ fixture (landed beside this lane as `tests/replay_fixture.rs`)
 consumes the scripting surface; the shape's serialization to a
 replay record remains the m4c/m4M5 territory — this lane adds no
 format commitment (the walk consumes only stored shapes).
+
+## The presentation gating (the considered choice + the owner's 2026-12-02 ruling, queued)
+
+As landed (m3e/m4b), the adapter and its ops surface ride the
+`presentation` feature gate (`app.rs`'s `#[cfg(feature =
+"presentation")] mod journal; mod ops;`): they were authored as
+hub-screen-tier consumers, and the gate was the E10-era default
+for everything under `app/` that the headless composition did not
+yet name. The content itself is pure CPU over engine-persist +
+scene — the `play.rs` always-compiled class — so the gating is a
+placement artifact of the landing order, not a capability
+boundary.
+
+THE OWNER'S RULING (2026-12-02, OWNER-RATIFIED — the owner
+reviewed the overnight-chain audit and ruled "I agree with both";
+the verbatim record lives in the campaign logs,
+`OWNER-DIRECTIVE-2026-12-02-audit-rulings.md`): un-gate
+`app/journal.rs` and `app/ops.rs` in a POST-ALPHA CLEANUP LANE,
+queued not dispatched (the `play.rs` class), while
+`inspector`/`outliner`/`hub` stay screen-tier gated; the E10
+headless gate re-pins from measured actuals at that lane. Nothing
+changes in this record's own semantics — the queue entry is the
+whole disposition.
+
+Recorded alongside, UNCHANGED (the audit-named asymmetry): the
+commit-side eviction is capped — the journal-recovered tail
+retains the newest `OP_HISTORY_DEPTH` (128) pairs, the oldest
+falling off — while the redo-side offer combines the stack and
+the tail for at most 256 offerable pairs (the alternatives'
+combined-cap bullet below records why each surface is bounded
+individually). The asymmetry stands as landed; any reconciliation
+of the two caps is the post-alpha cleanup lane's or the owner's
+call, never a silent change.
