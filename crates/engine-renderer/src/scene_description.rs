@@ -6,7 +6,7 @@
 //! here is DATA the scene author supplies; the renderer's lighting
 //! EQUATION ([`crate::lit_scene::lit_surface_color`]), the
 //! [`crate::lit_scene::LightParams`]/[`Material`] types, and
-//! [`crate::shadows::cascade_for`] stay renderer-owned lighting
+//! [`crate::shadows::try_cascade_for`] stay renderer-owned lighting
 //! semantics, not content.
 //!
 //! THE SEPARATION THIS MODULE MAKES: before S2 the corner's
@@ -558,9 +558,10 @@ pub struct SceneDescription {
     /// `lit_scene::intersection_boxes()` through
     /// `shadows::scene_bounds`; now authored with the scene).
     /// FINITE on every endpoint and ordered min ≤ max per axis
-    /// (validated, the R02 domain — `shadows::cascade_for` does
-    /// span/center arithmetic over these six floats, and
-    /// nonfinite endpoints silently degenerate the light matrix).
+    /// (validated, the R02 domain — `shadows::try_cascade_for`
+    /// does span/center arithmetic over these six floats, and
+    /// nonfinite endpoints refuse at the constructor rather than
+    /// degenerating the light matrix).
     pub bounds: SceneBounds,
     /// The wet ground's role-tagged ranges (see [`GroundRoles`]).
     pub ground: GroundRoles,
@@ -692,12 +693,13 @@ impl SceneDescription {
         // ([-inf, 0] and [-inf, +inf] compare `Less`, [inf, inf]
         // compares `Equal`), so nonfinite endpoints passed the
         // ordering — but the bounds' consumers do ARITHMETIC, not
-        // comparisons: `shadows::cascade_for`'s 8-corner walk
+        // comparisons: `shadows::try_cascade_for`'s 8-corner walk
         // turns ±inf endpoints into infinite spans (the scale
         // `2/span` collapses to 0) and NaN centers
-        // ((-inf + inf) · 0.5), silently degenerating the light
-        // matrix the depth pass and the shadowed compare both
-        // read. FINITE-ONLY is the coherent numerical domain for
+        // ((-inf + inf) · 0.5), so the constructor REFUSES them
+        // fail-visibly rather than degenerating the light matrix
+        // the depth pass and the shadowed compare both read.
+        // FINITE-ONLY is the coherent numerical domain for
         // authored scene floats the pass math consumes — the same
         // discipline the wet mirror's plane height gets below. ----
         for axis in 0..3 {
@@ -3002,9 +3004,10 @@ mod tests {
     /// `partial_cmp` ORDERS infinities, so all of these passed
     /// min ≤ max — [-inf, 0] and [-inf, +inf] compare `Less`,
     /// [inf, inf] compares `Equal`). The bounds' consumer does
-    /// arithmetic, not comparisons — `cascade_for`'s 8-corner
-    /// walk over ±inf endpoints yields infinite spans (scale
-    /// `2/span` = 0) and NaN centers — so the admission domain is
+    /// arithmetic, not comparisons — the cascade constructor's
+    /// 8-corner walk over ±inf endpoints yields infinite spans
+    /// (scale `2/span` = 0) and NaN centers, and `try_cascade_for`
+    /// REFUSES such bounds — so the admission domain is
     /// finite-only.
     #[test]
     fn nonfinite_scene_bounds_are_refused() {

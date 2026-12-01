@@ -2959,7 +2959,7 @@ mod tests {
     /// §R9 — verified RED at this lane's base `a9b66bd` as one
     /// refusal test over the point-scene override): the shadow
     /// frame's bounds are caller-supplied EVERY shadowed frame and
-    /// flowed to `shadows::cascade_for` UNGUARDED — a point-sized
+    /// flowed to the shadow cascade constructor UNGUARDED — a point-sized
     /// override under the day preset produced a matrix with 12
     /// nonfinite coefficients that `adapt_frame` RECORDED into
     /// `ShadowFrameParams` and returned Ok, with the population
@@ -3194,9 +3194,9 @@ mod tests {
     /// R9's WIRING PIN — the preflight records EXACTLY the
     /// constructor's cascade: a shadowed frame over the corner's
     /// own bounds under the day preset carries, bit for bit, the
-    /// matrix `shadows::cascade_for` returns for the same inputs
-    /// (the preflight hoist must not change a byte the shadowed
-    /// uniform records on valid scenes).
+    /// matrix `shadows::try_cascade_for` returns for the same
+    /// inputs (the preflight hoist must not change a byte the
+    /// shadowed uniform records on valid scenes).
     #[test]
     fn a_valid_shadowed_submission_records_the_constructors_matrix() {
         use crate::animation::rest_pose_block;
