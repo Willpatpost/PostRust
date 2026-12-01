@@ -82,7 +82,7 @@ use super::shadow_draw::ShadowFrameParams;
 use super::sky_draw::SkyFrameParams;
 use super::{
     PipelineState, RendererError, VulkanContext, create_mapped_buffer, find_memory_type,
-    scene_record,
+    scene_record, shader_layout_pins,
 };
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::post::BLOOM_STRENGTH;
@@ -97,7 +97,12 @@ const HDR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 
 /// The post pass's parameter block — post.wgsl's PostParams,
 /// byte-identical (a vec4 then a scalar, WGSL uniform layout:
-/// offset 0 and 16, size 32; the tail lanes pad).
+/// offset 0 and 16, size 32; the tail lanes pad). §3.3: the size and
+/// member offsets pin against the BUILD-side layout pins (the p4-s5
+/// mechanism extended to the post pair — both generations' PostParams
+/// agreed at build time before the constants below existed), so a
+/// drift between this mirror and either generation's WGSL fails the
+/// build on whichever side moved.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct PostParams {
@@ -109,7 +114,14 @@ pub(crate) struct PostParams {
     pub _pad: [f32; 3],
 }
 
-const _: () = assert!(size_of::<PostParams>() == 32);
+const _: () = assert!(size_of::<PostParams>() == shader_layout_pins::POST_PARAMS_SIZE);
+const _: () = assert!(
+    std::mem::offset_of!(PostParams, texel) == shader_layout_pins::POST_PARAMS_SCENE_TEXEL_OFFSET
+);
+const _: () = assert!(
+    std::mem::offset_of!(PostParams, bloom_strength)
+        == shader_layout_pins::POST_PARAMS_BLOOM_STRENGTH_OFFSET
+);
 
 /// One post frame's recording inputs — the same values the
 /// main-pass branch of `vulkan::render_frame` holds (the flat
@@ -875,10 +887,38 @@ impl PostResources {
         unsafe { ctx.device.destroy_shader_module(bloom_module, None) };
         bloom_result?;
 
-        let post_module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/post.spv")),
-        )?;
+        // --- the post pipeline. §3.3 (the sRGB post generation,
+        // IDEA-BOARD / D-G5-3's flagged follow-up): the generation is
+        // selected AT PIPELINE BUILD by the display transfer the
+        // swapchain's format requires — the contract's "precisely
+        // one display transfer per pair": the ENCODE generation
+        // (post.spv, the plain-UNORM pairs' application-side
+        // transfer — unchanged, byte-identical) or the NO-ENCODE
+        // generation (post_srgb.spv, the `*_SRGB` attachments — the
+        // hardware encodes on write, the shader stays linear). A
+        // format outside the presentation contract refuses typed
+        // here (the belt behind the surface ladder's own refusal —
+        // never a silent double-encode).
+        let transfer = crate::textures::display_transfer_for(
+            swapchain_format,
+            vk::ColorSpaceKHR::SRGB_NONLINEAR,
+        )
+        .ok_or_else(|| {
+            RendererError::Vulkan(format!(
+                "the post generation serves the presentation contract's pairs (plain UNORM \
+                 or _SRGB under SRGB_NONLINEAR); the swapchain's {swapchain_format:?} is \
+                 outside it"
+            ))
+        })?;
+        let post_spv: &[u8] = match transfer {
+            crate::textures::DisplayTransfer::HardwareSrgbWrite => {
+                include_bytes!(concat!(env!("OUT_DIR"), "/post_srgb.spv"))
+            }
+            crate::textures::DisplayTransfer::ShaderSrgbEncode => {
+                include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"))
+            }
+        };
+        let post_module = super::create_shader_module(ctx, post_spv)?;
         let post_result = Self::fullscreen_pipeline(
             ctx,
             post_module,

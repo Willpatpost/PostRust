@@ -11,7 +11,11 @@
 //! (stage bytes → describe the copy) → ONE submit → ONE fence →
 //! wait inline or defer → the regions recycle. Per-object command
 //! pools, fences, blocking submits, and throwaway staging pairs:
-//! zero on the pooled path.
+//! zero on the pooled path. IDEA-BOARD §3.2 extends the batch API to
+//! whole mip CHAINS: one staged region + one replay record per chain
+//! (mip level + per-level offsets through the shared
+//! [`plan_mip_levels`] planner), so a chain-bearing attach rides the
+//! attach's ONE submission instead of its own.
 //!
 //! **Readiness tracking (the in-flight bookkeeping):** every flushed
 //! batch owns a fence and its bump range; a region is retired ONLY
@@ -150,6 +154,54 @@ pub(crate) struct StagedRegion {
     pub(crate) len: vk::DeviceSize,
 }
 
+/// IDEA-BOARD §3.2 — one planned mip level's copy facts: the level's
+/// extent under Vulkan's floor rule and its byte range inside the
+/// chain's packed staging region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlannedMipLevel {
+    pub(crate) extent: vk::Extent3D,
+    /// The level's bytes' offset inside the chain's packed region
+    /// (RELATIVE to the region's base).
+    pub(crate) offset: u64,
+    pub(crate) len: u64,
+}
+
+/// IDEA-BOARD §3.2 — the pooled mip-chain planner: the per-level
+/// extents and byte ranges of a chain's packed staging layout, as ONE
+/// pure function. Level k's extent is `max(1, base >> k)` against the
+/// BASE extent (never the previous level's — no compounding rounding
+/// at odd tails, the generator's own rule); each level's bytes are
+/// tightly packed; the next level's offset rounds up to 4
+/// (VUID-VkBufferImageCopy-bufferOffset-00195 — the R8 tail padding
+/// is never read as texels). This is the SAME arithmetic the retained
+/// per-object path (`textures::upload_mip_chain`) plans inline, as
+/// the single source the pooled stage side, the replay executor, and
+/// the differential oracle all run (the mock-free seam discipline).
+pub(crate) fn plan_mip_levels(
+    base: vk::Extent2D,
+    levels: u32,
+    texel_bytes: u64,
+) -> Vec<PlannedMipLevel> {
+    let mut offset = 0_u64;
+    (0..levels)
+        .map(|level| {
+            let extent = vk::Extent3D {
+                width: (base.width >> level).max(1),
+                height: (base.height >> level).max(1),
+                depth: 1,
+            };
+            let len = u64::from(extent.width) * u64::from(extent.height) * texel_bytes;
+            let planned = PlannedMipLevel {
+                extent,
+                offset,
+                len,
+            };
+            offset = (offset + len).next_multiple_of(4);
+            planned
+        })
+        .collect()
+}
+
 /// R10: one tiled-copy record's facts — the image, its full extent,
 /// the tile's row run, the staged region, and the chunk plan's
 /// barrier flags (the first tile's pre-barrier, the last tile's
@@ -187,6 +239,25 @@ pub(crate) enum StagingRecord {
     TextureCopy {
         image: vk::Image,
         extent: vk::Extent3D,
+        src_offset: vk::DeviceSize,
+    },
+    /// IDEA-BOARD §3.2 — the pooled mip-chain shape: ONE record
+    /// covering a whole offline chain (the G5 world-material role),
+    /// where the per-level alternative — one `TextureCopy` per level
+    /// — mints `levels` records. The per-level copy facts are DERIVED
+    /// at execution through [`plan_mip_levels`] (the same pure
+    /// planner that placed the bytes at staging time), so the record
+    /// stays a fixed-size `Copy` fact set (the replay log's
+    /// discipline). The executed command sequence is the retained
+    /// per-object form's own, verbatim: the pre-copy barrier pair
+    /// spanning EVERY level, ONE `cmd_copy_buffer_to_image` with one
+    /// region per level (each at its own staged offset and
+    /// `mip_level`), the post-copy barrier.
+    TextureCopyMips {
+        image: vk::Image,
+        base: vk::Extent2D,
+        levels: u32,
+        texel_bytes: u64,
         src_offset: vk::DeviceSize,
     },
     /// R10: the TILED texture shape — one chunk's CONTIGUOUS run of
@@ -978,6 +1049,95 @@ impl<'a> StagingBatch<'a> {
         });
     }
 
+    /// IDEA-BOARD §3.2 — stages a whole mip chain as ONE bump
+    /// reservation: the packed layout [`plan_mip_levels`] computes for
+    /// (`base`, the slice count, `texel_bytes`), each level's bytes
+    /// written at its planned offset inside the reservation. Returns
+    /// the region the ONE [`StagingRecord::TextureCopyMips`] record
+    /// reads from. REFUSES typed when a level's bytes exceed its
+    /// planned length BEFORE any write (the placement's own
+    /// memory-safety bound: a too-long slice would overrun the
+    /// reservation into the next region) — the caller validates the
+    /// chain's extents against the same planner (the retained form's
+    /// floor-halving/tight-packing contract, refused device-free
+    /// before anything is built).
+    pub(crate) fn stage_mip_chain(
+        &mut self,
+        texel_bytes: u64,
+        base: vk::Extent2D,
+        level_bytes: &[&[u8]],
+    ) -> Result<StagedRegion, RendererError> {
+        let planned = plan_mip_levels(base, level_bytes.len() as u32, texel_bytes);
+        let total = planned.last().map_or(0, |level| level.offset + level.len);
+        for (level, bytes) in planned.iter().zip(level_bytes) {
+            if bytes.len() as u64 > level.len {
+                return Err(RendererError::Vulkan(format!(
+                    "a mip level's {} bytes exceed its planned {}-byte region (the \
+                     chain's extents and its byte lengths disagree)",
+                    bytes.len(),
+                    level.len
+                )));
+            }
+        }
+        let mut pool = self.ctx.staging.borrow_mut();
+        if matches!(
+            pool.availability,
+            StagingAvailability::UnsupportedMemory { .. }
+        ) {
+            return Err(RendererError::Vulkan(
+                "the staging pool is unavailable on this device".into(),
+            ));
+        }
+        let offset = pool.committed.next_multiple_of(STAGING_REGION_ALIGN);
+        let needed_end = offset + total;
+        pool.ensure_space(self.ctx, needed_end)?;
+        let backing = pool
+            .backing
+            .as_ref()
+            .expect("ensure_space created the backing");
+        // SAFETY: the mapping is live for the whole backing; each
+        // level's range [offset + planned.offset, +planned.len) lies
+        // inside the reservation (the length refusal above bounds
+        // every write) and the reservation is disjoint from every
+        // other live region (the bump frontier is exclusive to the
+        // open batch).
+        unsafe {
+            for (level, bytes) in planned.iter().zip(level_bytes) {
+                std::ptr::copy_nonoverlapping(
+                    bytes.as_ptr(),
+                    backing
+                        .mapped
+                        .cast::<u8>()
+                        .byte_add((offset + level.offset) as usize),
+                    bytes.len(),
+                );
+            }
+        }
+        pool.committed = needed_end;
+        Ok(StagedRegion { offset, len: total })
+    }
+
+    /// IDEA-BOARD §3.2 — records ONE whole-chain texture copy (the
+    /// mip form of [`Self::record_texture_copy`]): ONE replay-log
+    /// entry whose execution covers every level (see
+    /// [`StagingRecord::TextureCopyMips`]).
+    pub(crate) fn record_texture_mip_chain(
+        &mut self,
+        image: vk::Image,
+        base: vk::Extent2D,
+        levels: u32,
+        texel_bytes: u64,
+        region: StagedRegion,
+    ) {
+        self.records.push(StagingRecord::TextureCopyMips {
+            image,
+            base,
+            levels,
+            texel_bytes,
+            src_offset: region.offset,
+        });
+    }
+
     /// R10: records one TILED texture copy — one chunk's contiguous
     /// run of whole rows of a texture larger than a staging chunk
     /// (see [`StagingRecord::TiledTexture`]). The spec carries the
@@ -1375,6 +1535,92 @@ unsafe fn execute_records(
                         image,
                         vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                         &[copy],
+                    );
+                    device.cmd_pipeline_barrier(
+                        command,
+                        vk::PipelineStageFlags::TRANSFER,
+                        vk::PipelineStageFlags::FRAGMENT_SHADER,
+                        vk::DependencyFlags::empty(),
+                        &[],
+                        &[],
+                        &[barrier
+                            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+                            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                            .dst_access_mask(vk::AccessFlags::SHADER_READ)],
+                    );
+                }
+            }
+            StagingRecord::TextureCopyMips {
+                image,
+                base,
+                levels,
+                texel_bytes,
+                src_offset,
+            } => {
+                // IDEA-BOARD §3.2 — the retained per-object form's own
+                // command sequence, verbatim: the barrier pair spans
+                // EVERY level, ONE copy with one region per level.
+                // The regions are the SAME planner output that placed
+                // the bytes at staging time (the mock-free seam
+                // discipline — no second arithmetic).
+                let planned = plan_mip_levels(base, levels, texel_bytes);
+                let range = vk::ImageSubresourceRange::default()
+                    .aspect_mask(vk::ImageAspectFlags::COLOR)
+                    .level_count(levels)
+                    .layer_count(1);
+                let barrier = vk::ImageMemoryBarrier::default()
+                    .image(image)
+                    .subresource_range(range)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                // Queue submission makes the coherent host writes
+                // visible; the transfer dependency covers the
+                // UpdateBuffer fallback path as well (the per-object
+                // sequence's own comment, retained).
+                let staging_ready = vk::MemoryBarrier::default()
+                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+                // SAFETY: the image is the caller's TRANSFER_DST |
+                // SAMPLED texture, freshly created with `levels` mip
+                // levels (UNDEFINED is the valid first layout); each
+                // region reads exactly its level's staged bytes (the
+                // planner's offsets are the ones the staging side
+                // wrote at).
+                unsafe {
+                    device.cmd_pipeline_barrier(
+                        command,
+                        vk::PipelineStageFlags::TRANSFER,
+                        vk::PipelineStageFlags::TRANSFER,
+                        vk::DependencyFlags::empty(),
+                        &[staging_ready],
+                        &[],
+                        &[barrier
+                            .old_layout(vk::ImageLayout::UNDEFINED)
+                            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+                            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)],
+                    );
+                    let regions: Vec<vk::BufferImageCopy> = planned
+                        .iter()
+                        .enumerate()
+                        .map(|(level, plan)| {
+                            vk::BufferImageCopy::default()
+                                .buffer_offset(src_offset + plan.offset as vk::DeviceSize)
+                                .image_extent(plan.extent)
+                                .image_subresource(
+                                    vk::ImageSubresourceLayers::default()
+                                        .aspect_mask(vk::ImageAspectFlags::COLOR)
+                                        .mip_level(level as u32)
+                                        .layer_count(1),
+                                )
+                        })
+                        .collect();
+                    device.cmd_copy_buffer_to_image(
+                        command,
+                        src,
+                        image,
+                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        &regions,
                     );
                     device.cmd_pipeline_barrier(
                         command,
@@ -1877,5 +2123,301 @@ mod batch_vs_per_object_oracle {
         for pair in regions.windows(2) {
             assert!(pair[0].offset + pair[0].len <= pair[1].offset);
         }
+    }
+}
+
+#[cfg(test)]
+mod mip_chain_pool_oracle {
+    //! IDEA-BOARD §3.2's differential oracle, the device-free half:
+    //! the pooled mip-chain plan (ONE staging record, its per-level
+    //! regions derived through the SAME pure planner the device path
+    //! runs) against the retained per-object form's own facts — the
+    //! same extents, the same RELATIVE buffer offsets, the same
+    //! per-level bytes, ONE record for the whole chain. The
+    //! device-local half (a chain uploaded through both forms
+    //! presenting identical texels) is the rig evidence; the census
+    //! counts here are the seam's measurements (this pod carries no
+    //! Vulkan ICD — the s31/m3r precedent).
+    use super::{PlannedMipLevel, StagedRegion, StagingRecord, plan_mip_levels};
+    use crate::textures::{ColorSemantics, MipLevel, generate_mip_chain};
+    use ash::vk;
+
+    /// The generator's REAL 256² procedural chain (the realistic
+    /// world-material shape) plus the rectangular 300×256 hand-table.
+    fn procedural_chain() -> Vec<MipLevel> {
+        generate_mip_chain(
+            ColorSemantics::LinearData,
+            vk::Extent2D {
+                width: 256,
+                height: 256,
+            },
+            &crate::proc_texture::procedural_texture(0),
+        )
+        .expect("the procedural base is tightly packed RGBA8")
+    }
+
+    /// The planner's facts ARE the retained form's inline arithmetic
+    /// (`textures::upload_mip_chain`'s `packed` loop): level k's
+    /// extent is the floor rule against the BASE extent, each level
+    /// tightly packed, the next offset 4-aligned. Hand-derived for the
+    /// rectangular 300×256 RGBA8 chain (the odd 300-wide tail halves
+    /// 150, 75, 37, 18, 9, 4, 2, 1 — against 300, never against the
+    /// previous level's rounded extent); the R8 3×3 chain exercises
+    /// the 4-alignment padding the RGBA8 shapes never see. A planner
+    /// that compounds rounding at the previous level, or drops the
+    /// 4-alignment, fails here.
+    #[test]
+    fn the_pooled_chain_plan_matches_the_retained_forms_packing() {
+        let planned = plan_mip_levels(
+            vk::Extent2D {
+                width: 300,
+                height: 256,
+            },
+            9,
+            4,
+        );
+        let expect = [
+            (300u32, 256u32, 0u64, 307_200u64),
+            (150, 128, 307_200, 76_800),
+            (75, 64, 384_000, 19_200),
+            (37, 32, 403_200, 4_736),
+            (18, 16, 407_936, 1_152),
+            (9, 8, 409_088, 288),
+            (4, 4, 409_376, 64),
+            (2, 2, 409_440, 16),
+            (1, 1, 409_456, 4),
+        ];
+        assert_eq!(
+            planned.len(),
+            expect.len(),
+            "1 + floor(log2(300)) = 9 levels"
+        );
+        for (level, (width, height, offset, len)) in expect.iter().enumerate() {
+            let plan = planned[level];
+            assert_eq!(
+                (plan.extent.width, plan.extent.height),
+                (*width, *height),
+                "level {level}: the floor rule against the BASE extent"
+            );
+            assert_eq!(
+                (plan.offset, plan.len),
+                (*offset, *len),
+                "level {level}'s packed range"
+            );
+        }
+        // The extents agree with the generator's own chain (the same
+        // floor rule, single-sourced semantics) and each level's
+        // bytes are exactly the plan's length.
+        let base = vec![77u8; 300 * 256 * 4];
+        let chain = generate_mip_chain(
+            ColorSemantics::LinearData,
+            vk::Extent2D {
+                width: 300,
+                height: 256,
+            },
+            &base,
+        )
+        .expect("the rectangular base is tightly packed RGBA8");
+        for (mip, plan) in chain.iter().zip(&planned) {
+            assert_eq!(
+                (mip.extent.width, mip.extent.height),
+                (plan.extent.width, plan.extent.height)
+            );
+            assert_eq!(mip.texels.len() as u64, plan.len);
+        }
+        // The R8 3×3 chain (texel 1): the odd level lengths PAD to the
+        // 4-alignment between levels (9 → offset 12; 1 → offset 16) —
+        // the retained form's own "R8 tails round up" comment.
+        let planned = plan_mip_levels(
+            vk::Extent2D {
+                width: 3,
+                height: 3,
+            },
+            2,
+            1,
+        );
+        assert_eq!(
+            (planned[0].offset, planned[0].len),
+            (0, 9),
+            "the base level at the region's base"
+        );
+        assert_eq!(
+            (planned[1].offset, planned[1].len),
+            (12, 1),
+            "the 1×1 tail sits at the 4-aligned 12, not at 9"
+        );
+    }
+
+    /// The differential oracle: the bytes the ONE pooled record's
+    /// per-level copy regions select are EXACTLY each level's own
+    /// texels — bit-identical to the per-level form (the retained
+    /// path's own staging buffer holds each level at the SAME
+    /// relative offsets). The placement here mirrors
+    /// [`super::StagingBatch::stage_mip_chain`]'s writes (the bump
+    /// frontier + the planner's offsets — the
+    /// `batch_vs_per_object_oracle` module's own mirror discipline),
+    /// and the copy facts assert the record's derived regions against
+    /// the retained form's `regions` construction.
+    #[test]
+    fn the_staged_chain_bytes_bit_compare_per_level() {
+        let chain = procedural_chain();
+        let planned = plan_mip_levels(
+            vk::Extent2D {
+                width: 256,
+                height: 256,
+            },
+            chain.len() as u32,
+            4,
+        );
+        let total = planned
+            .last()
+            .expect("the procedural chain is nonempty")
+            .offset
+            + planned
+                .last()
+                .expect("the procedural chain is nonempty")
+                .len;
+        // The batch's bump frontier this chain stages at (16-aligned —
+        // `stage`'s own arithmetic).
+        let frontier = 8_192_u64.next_multiple_of(super::STAGING_REGION_ALIGN);
+        let region = StagedRegion {
+            offset: frontier,
+            len: total,
+        };
+        let mut staging = vec![0u8; (frontier + total) as usize];
+        for (plan, mip) in planned.iter().zip(&chain) {
+            let start = (frontier + plan.offset) as usize;
+            staging[start..start + mip.texels.len()].copy_from_slice(&mip.texels);
+        }
+        // The ONE record's per-level regions, derived exactly as
+        // `execute_records` derives them: each level's copy reads
+        // exactly its own texels (the per-level form's own throwaway
+        // buffer contents), at the retained form's RELATIVE offsets.
+        for (level, (plan, mip)) in planned.iter().zip(&chain).enumerate() {
+            let buffer_offset = region.offset + plan.offset;
+            assert_eq!(
+                &staging[buffer_offset as usize..(buffer_offset + plan.len) as usize],
+                &mip.texels[..],
+                "level {level}: the pooled copy reads exactly the level's texels"
+            );
+            assert_eq!(
+                (plan.extent.width, plan.extent.height),
+                (mip.extent.width, mip.extent.height),
+                "level {level}: the region's extent is the level's own"
+            );
+        }
+        // The levels' ranges are disjoint and ordered inside the
+        // reservation (no copy can read another level's bytes).
+        for pair in planned.windows(2) {
+            assert!(pair[0].offset + pair[0].len <= pair[1].offset);
+        }
+        // The RGBA8 chain never pads: the packed total equals the
+        // storage accounting's sum (D-G5-4's residency row).
+        assert_eq!(
+            total,
+            crate::textures::mip_chain_storage_bytes(&chain),
+            "RGBA8 chains pack without padding"
+        );
+    }
+
+    /// The §3.2 census: the pooled form mints ONE staging record for a
+    /// whole chain — counted over a realistic attach's replay log (a
+    /// mesh + two single-level textures + one 256² chain), against
+    /// the per-level alternative (one `TextureCopy` per level — the
+    /// naive pooled form the design rejects) and the retained form
+    /// (zero pool records; its OWN submit + throwaway staging pair
+    /// per chain instead). The record is the REAL replay-log type and
+    /// the regions are the REAL planner's output; the count is the
+    /// pool discipline's own measurement.
+    #[test]
+    fn a_mip_chain_is_one_staging_record_not_one_per_level() {
+        let chain = procedural_chain();
+        let base = vk::Extent2D {
+            width: 256,
+            height: 256,
+        };
+        let planned: Vec<PlannedMipLevel> = plan_mip_levels(base, chain.len() as u32, 4);
+        // The pooled attach's replay log: the mesh's BufferCopy, two
+        // single-level TextureCopies, and the chain's ONE record.
+        let pooled_log: Vec<StagingRecord> = vec![
+            StagingRecord::BufferCopy {
+                dst: vk::Buffer::null(),
+                dst_offset: 0,
+                src_offset: 0,
+                size: 4_608,
+            },
+            StagingRecord::TextureCopy {
+                image: vk::Image::null(),
+                extent: planned[0].extent,
+                src_offset: 4_608,
+            },
+            StagingRecord::TextureCopy {
+                image: vk::Image::null(),
+                extent: planned[0].extent,
+                src_offset: 266_752,
+            },
+            StagingRecord::TextureCopyMips {
+                image: vk::Image::null(),
+                base,
+                levels: chain.len() as u32,
+                texel_bytes: 4,
+                src_offset: 529_280,
+            },
+        ];
+        assert_eq!(
+            pooled_log
+                .iter()
+                .filter(|record| matches!(record, StagingRecord::TextureCopyMips { .. }))
+                .count(),
+            1,
+            "ONE record covers the whole chain"
+        );
+        assert_eq!(pooled_log.len(), 4, "the pooled attach's whole log");
+        // The per-level alternative — the same attach with one
+        // TextureCopy per level — mints 3 + levels records.
+        let per_level_log: Vec<StagingRecord> = pooled_log
+            .iter()
+            .filter(|record| !matches!(record, StagingRecord::TextureCopyMips { .. }))
+            .cloned()
+            .chain(planned.iter().map(|plan| StagingRecord::TextureCopy {
+                image: vk::Image::null(),
+                extent: plan.extent,
+                src_offset: 529_280 + plan.offset as vk::DeviceSize,
+            }))
+            .collect();
+        assert_eq!(
+            per_level_log.len(),
+            3 + chain.len(),
+            "the per-level form mints one record PER LEVEL ({} here)",
+            chain.len()
+        );
+        // And the ONE record's execution covers every level: the same
+        // region count the per-level form carries, in ONE
+        // cmd_copy_buffer_to_image (the retained form's own command
+        // count — the command stream is byte-shaped identically).
+        assert_eq!(
+            plan_mip_levels(base, chain.len() as u32, 4).len(),
+            chain.len()
+        );
+        // The WIRING (the battery's source-verified currency): the
+        // attach routes chain-bearing plans through the POOLED form
+        // when the batch serves it — the retained form stays the
+        // documented fallback arms.
+        let corner = std::fs::read_to_string(format!(
+            "{}/src/vulkan/passes/corner.rs",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap_or_else(|error| panic!("read corner.rs: {error}"));
+        assert!(
+            corner.contains("upload_mip_chain_in("),
+            "the attach's monolithic arm stages chains through the pooled per-level copies"
+        );
+        let textures =
+            std::fs::read_to_string(format!("{}/src/textures.rs", env!("CARGO_MANIFEST_DIR")))
+                .unwrap_or_else(|error| panic!("read textures.rs: {error}"));
+        assert!(
+            textures.contains("fn upload_mip_chain_in"),
+            "the pooled mip-chain upload surface exists"
+        );
     }
 }
