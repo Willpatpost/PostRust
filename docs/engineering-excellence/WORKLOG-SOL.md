@@ -1435,3 +1435,49 @@ mode — the owner's word governs anything further; his clean-machine
 walkthrough (ALPHA-PORTABLE.md's checklist) proceeds on the FIXED exe.
 Queued behind the distribute gate per the rulings: the first-run
 bootstrap feature and the journal/ops un-gating cleanup lane.
+
+## 2026-12-02 (UTC) — the walkthrough findings landed: the front door + the vcruntime fourth entry (wf1, PR #140)
+
+The owner's LIVE alpha walkthrough (the rig, 2026-12-02) produced its first
+double-catch: a bare double-click of the alpha exe fell into the workbench
+stdin CLI — printing the stale "Sektor7 original engine" banner — while
+FIRST-RUN.txt step 1 promised the project hub. The runtime question
+resolved in the same session (the rig's import-table scan: exactly one
+non-in-box piece, `vcruntime140.dll`). Both findings OWNER-RATIFIED
+(`OWNER-DIRECTIVE-2026-12-02-walkthrough-findings.md`, campaign logs);
+lane wf1 landed both as one PR (the seat's composition call: the crates
+half carries the CI paths filter for the docs half; FIRST-RUN single-
+writer), 20/20, main `5c9d9d9`, seat-verified end to end (teeth
+digit-for-digit at the neutralized dispatch; g1 647 / g3 257 measured by
+the seat's own workflow-verbatim runs; the E10 headless counts 12 bins /
+5 surface — measured, never workflow-pinned; the parity byte-identical).
+
+**The front door (an owner-ruled E11 CLI-contract change):** zero
+arguments opens the project hub in presentation builds; `--stdin` carries
+the workbench prompt behind its explicit flag; a headless build refuses
+a no-mode launch typed (the E10 vocabulary, never silent stdin). The
+user-facing Sektor7 surfaces corrected to PostRust (the banner, the
+help/usage — every other occurrence dispositioned in the lane report's
+classification table per the recoverable-by-SHA rule). The console
+subsystem kept — a considered choice recorded at `main()`;
+GUI-subsystem is a post-alpha owner decision on file. FIRST-RUN step 1
+became true with no edit: the point of the ruling.
+
+**The vcruntime fourth entry (ruled ship-it beside the exe):** the
+alpha's copy list gains `vcruntime140.dll` (the loader's documented
+application-directory-before-System32 search order; no toolchain
+change); the CRT paragraph resolved with the licensing note (a
+Microsoft redistributable file under the VC++ Redistributable terms,
+recorded beside the MIT/Apache tree) and the honest verification
+boundary (documented search order, no System32-absent claim); the
+shipped alpha carries no sample-project (the m5e ruling (a) — the
+generator stays as the opt-in fixed-path tooling record); FIRST-RUN's
+directory map reconciled.
+
+**Both findings closed: the alpha re-assembles rig-side** (the owner's
+session — never the relay's, no packaging automation per §1e), and the
+front-door leg re-verifies on the rebuilt four-entry alpha as the
+walkthrough's closing step. The board: main `5c9d9d9`, heavy g1 647 /
+g2 104 / g3 255→257 (sum 1008 / 69 / 93), census 81, shard sum 2033,
+renderer 398/0/9 both legs. The relay stays in support mode — the
+owner's word governs anything further.
