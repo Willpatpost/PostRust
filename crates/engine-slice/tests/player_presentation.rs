@@ -183,10 +183,7 @@ fn settled_walking_playable() -> PlayableDemo {
         demo.driver.state().on_ground,
         "the player never landed within 600 ticks"
     );
-    let forward = MoveIntent {
-        forward: 1,
-        ..idle
-    };
+    let forward = MoveIntent { forward: 1, ..idle };
     demo.advance_frame(Duration::from_nanos(TICK_PERIOD_NS), forward, false);
     demo
 }
@@ -206,10 +203,7 @@ fn settled_walking_combat() -> CombatDemo {
         demo.driver.state().on_ground,
         "the player never landed within 600 ticks"
     );
-    let forward = MoveIntent {
-        forward: 1,
-        ..idle
-    };
+    let forward = MoveIntent { forward: 1, ..idle };
     demo.advance_frame(Duration::from_nanos(TICK_PERIOD_NS), forward, false);
     demo
 }
