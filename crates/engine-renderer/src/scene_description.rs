@@ -6,7 +6,7 @@
 //! here is DATA the scene author supplies; the renderer's lighting
 //! EQUATION ([`crate::lit_scene::lit_surface_color`]), the
 //! [`crate::lit_scene::LightParams`]/[`Material`] types, and
-//! [`crate::shadows::cascade_for`] stay renderer-owned lighting
+//! [`crate::shadows::try_cascade_for`] stay renderer-owned lighting
 //! semantics, not content.
 //!
 //! THE SEPARATION THIS MODULE MAKES: before S2 the corner's
@@ -84,7 +84,7 @@ use std::ops::Range;
 use crate::lit_scene::Material;
 use crate::submission::SceneBounds;
 use crate::vulkan::RendererError;
-use crate::vulkan::textures::{TextureRole, TextureUploadPlan, plan_texture_upload};
+use crate::vulkan::textures::{TextureRole, TextureUploadPlan, plan_texture_upload, texel_bytes};
 
 pub use crate::lit_mesh::LitVertex;
 
@@ -558,9 +558,10 @@ pub struct SceneDescription {
     /// `lit_scene::intersection_boxes()` through
     /// `shadows::scene_bounds`; now authored with the scene).
     /// FINITE on every endpoint and ordered min ≤ max per axis
-    /// (validated, the R02 domain — `shadows::cascade_for` does
-    /// span/center arithmetic over these six floats, and
-    /// nonfinite endpoints silently degenerate the light matrix).
+    /// (validated, the R02 domain — `shadows::try_cascade_for`
+    /// does span/center arithmetic over these six floats, and
+    /// nonfinite endpoints refuse at the constructor rather than
+    /// degenerating the light matrix).
     pub bounds: SceneBounds,
     /// The wet ground's role-tagged ranges (see [`GroundRoles`]).
     pub ground: GroundRoles,
@@ -692,12 +693,13 @@ impl SceneDescription {
         // ([-inf, 0] and [-inf, +inf] compare `Less`, [inf, inf]
         // compares `Equal`), so nonfinite endpoints passed the
         // ordering — but the bounds' consumers do ARITHMETIC, not
-        // comparisons: `shadows::cascade_for`'s 8-corner walk
+        // comparisons: `shadows::try_cascade_for`'s 8-corner walk
         // turns ±inf endpoints into infinite spans (the scale
         // `2/span` collapses to 0) and NaN centers
-        // ((-inf + inf) · 0.5), silently degenerating the light
-        // matrix the depth pass and the shadowed compare both
-        // read. FINITE-ONLY is the coherent numerical domain for
+        // ((-inf + inf) · 0.5), so the constructor REFUSES them
+        // fail-visibly rather than degenerating the light matrix
+        // the depth pass and the shadowed compare both read.
+        // FINITE-ONLY is the coherent numerical domain for
         // authored scene floats the pass math consumes — the same
         // discipline the wet mirror's plane height gets below. ----
         for axis in 0..3 {
@@ -1507,7 +1509,9 @@ impl SceneProgram {
     /// R5 domain); the material table's CONTENT (the R5 checks) and
     /// every texture index inside the ASSET set; every asset's
     /// bytes at its OWN typed extent (rectangular shapes
-    /// admissible); the bounds FINITE and ordered (the R02 domain);
+    /// admissible) and its texel size exactly the ROLE's planned
+    /// format (RENDER-02: the upload consumes the role's format —
+    /// RGBA8, 4 B/texel today); the bounds FINITE and ordered (the R02 domain);
     /// R11's indexed extension (see [`Self::admit`]'s
     /// [`admit_indexed_geometry`] step: every stream index inside
     /// the vertex buffer, the index draw table carrying the whole
@@ -1583,8 +1587,11 @@ impl SceneProgram {
         // ---- the material table's content (R5) and the per-asset
         // extents: every texture index inside the ASSET set, every
         // shininess a positive power of two, every specular color
-        // finite, and every asset's bytes at its OWN typed extent
-        // (the per-asset dimensions — rectangular shapes included)
+        // finite, every asset's bytes at its OWN typed extent (the
+        // per-asset dimensions — rectangular shapes included), and
+        // every asset's texel size exactly its ROLE's planned
+        // format (RENDER-02: the upload consumes the role's
+        // format — RGBA8, 4 B/texel today)
         // ----
         for (index, material) in materials.iter().enumerate() {
             if material.texture as usize >= textures.len() {
@@ -1624,6 +1631,31 @@ impl SceneProgram {
                     asset.extent.height,
                     asset.extent.bytes_per_texel,
                     asset.extent.byte_len()
+                )));
+            }
+            // RENDER-02: the per-asset TEXEL-SIZE cross-check. The
+            // byte-count contract above validates the bytes against
+            // the extent's OWN claimed texel size, but the upload
+            // plan's format comes from the ROLE (RGBA8 today) — an
+            // authored extent at another texel size admitted here
+            // and reached the upload path, where a chain-bearing
+            // role hit the mip generator's assert inside
+            // `Renderer::attach_program` (a public safe API — the
+            // crate's contract keeps refusals device-free, whole,
+            // before anything is built) and a single-level role
+            // read the bytes at the wrong stride. The extent must
+            // carry exactly the bytes the ROLE's planned format
+            // packs per texel.
+            let planned_texel_bytes = texel_bytes(
+                plan_texture_upload(asset.role, (asset.extent.width, asset.extent.height)).format,
+            )?;
+            if u64::from(asset.extent.bytes_per_texel) != planned_texel_bytes {
+                return Err(RendererError::Vulkan(format!(
+                    "scene texture asset {index} authors {} B/texel but its \
+                     role {:?} plans {} B/texel (RGBA8) — the upload consumes \
+                     the ROLE's format, so a mismatched texel size reads the \
+                     bytes at the wrong stride (author 4-byte RGBA8 texels)",
+                    asset.extent.bytes_per_texel, asset.role, planned_texel_bytes
                 )));
             }
         }
@@ -2485,6 +2517,157 @@ pub struct SceneHandle {
     pub material_count: u32,
 }
 
+// ═══════════════════ the §3.1 unlit-material kind ═══════════════════
+// (IDEA-BOARD §3.1 — the E8 resident upload-once route's contract
+// half: the unlit vertex-colored static range the R4/G4 contract
+// could not express before this lane. The admission lives HERE,
+// beside every other kind's; the device half — the upload-once
+// device-local buffer retained through swapchain/pipeline
+// replacement — is [`crate::Renderer::attach_region_statics`].)
+
+/// IDEA-BOARD §3.1: the scene contract's UNLIT-MATERIAL KIND — an
+/// immutable, per-vertex-colored static range drawn through the
+/// REGION pipeline (the unlit route the dynamic world layer rides:
+/// the same [`crate::scene::SceneVertex`] form, the same shader,
+/// depth attachment, and camera push-constant). Before this kind
+/// the contract admitted lit textured Blinn-Phong [`LitVertex`]
+/// meshes ONLY, so unlit vertex-colored content — the encounter's
+/// courtyard statics, the M2 reference room — was not expressible
+/// in the admitted form and rode the per-frame world-layer copy
+/// instead (the E8 lane's flag: 13,104 bytes per presented frame at
+/// the encounter's authored scale; the room's 144 statics, 3,456
+/// bytes, on the same route).
+///
+/// ADMISSION ([`Self::admit`]), the same capture-refusal discipline
+/// every other kind carries — device-free, WHOLE, a refusal builds
+/// nothing: the range non-empty (an empty range is the UNATTACHED
+/// case — author no attach, not an empty one; the [`IndexStream`]
+/// precedent), every vertex's position AND color FINITE (the R5
+/// domain: the region vertex shader does view-projection arithmetic
+/// on the position, and the color writes the framebuffer), the
+/// count inside the u32 draw domain (the checked narrowing the mesh
+/// path shares), and the count TRIANGLE-ALIGNED — a multiple of
+/// [`VERTICES_PER_TRIANGLE`], the whole-range form of CA-15: the
+/// retained range draws as ONE nonindexed triangle-list draw, so a
+/// ragged tail would assemble an incomplete trailing primitive.
+///
+/// The two landed consumers (the second-consumer rule — no
+/// speculative generality beyond them): the E8 encounter comparator
+/// (`engine_slice::encounter_demo::StaticArchitecture::region_statics`
+/// — the courtyard boxes, rotated cover, and floor markings as one
+/// range) and the M2 editor room
+/// (`engine_slice::app::viewport::room_statics` — the four
+/// layout-order boxes). Both attach through
+/// [`crate::Renderer::attach_region_statics`] and drop out of the
+/// per-frame batch entirely.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegionStatics {
+    /// The triangle-list vertices (three per primitive, the region
+    /// pipeline's 24-byte input — see [`crate::scene::SceneVertex`]),
+    /// in draw order.
+    pub vertices: Vec<crate::scene::SceneVertex>,
+}
+
+impl RegionStatics {
+    /// The authored vertices, in draw order.
+    pub fn vertices(&self) -> &[crate::scene::SceneVertex] {
+        &self.vertices
+    }
+
+    /// Admits the range WHOLE, device-free — the typed constructor
+    /// that performs every structural contract the resident route
+    /// relies on (see the type's doc), returning the retained
+    /// [`AdmittedRegionStatics`]. A refusal builds nothing.
+    pub fn admit(&self) -> Result<AdmittedRegionStatics, RendererError> {
+        if self.vertices.is_empty() {
+            return Err(RendererError::Vulkan(
+                "the region statics range is empty (an empty range is the \
+                 unattached case — author no attach, not an empty one)"
+                    .into(),
+            ));
+        }
+        for (index, vertex) in self.vertices.iter().enumerate() {
+            let finite = vertex
+                .pos
+                .iter()
+                .chain(vertex.col.iter())
+                .all(|value| value.is_finite());
+            if !finite {
+                return Err(RendererError::Vulkan(format!(
+                    "region statics vertex {index} carries a nonfinite \
+                     component (position {:?}, color {:?} — the region \
+                     shader's view-projection arithmetic and the framebuffer \
+                     write degenerate silently on nonfinite input)",
+                    vertex.pos, vertex.col
+                )));
+            }
+        }
+        // The checked narrowing the mesh path shares: the draw
+        // addresses vertices by u32.
+        let vertex_count = narrow_vertex_count(self.vertices.len())?;
+        // CA-15's whole-range form: the retained range draws as ONE
+        // nonindexed triangle-list draw, so the COUNT itself must sit
+        // on a primitive boundary — a ragged tail assembles an
+        // incomplete trailing primitive exactly the way a misaligned
+        // draw-table boundary does.
+        if !triangle_list_boundary(vertex_count) {
+            return Err(RendererError::Vulkan(format!(
+                "the region statics range carries {vertex_count} vertices — \
+                 not a multiple of {VERTICES_PER_TRIANGLE} (the range draws \
+                 as one triangle-list draw; a ragged tail would assemble an \
+                 incomplete trailing triangle)"
+            )));
+        }
+        Ok(AdmittedRegionStatics {
+            vertex_count,
+            vertices: self.vertices.clone(),
+        })
+    }
+}
+
+/// The ADMITTED unlit static range — the immutable, validated form
+/// [`crate::Renderer::attach_region_statics`] uploads once. Produced
+/// ONLY by [`RegionStatics::admit`]; every structural contract is
+/// checked at that boundary and nothing downstream re-derives it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdmittedRegionStatics {
+    vertices: Vec<crate::scene::SceneVertex>,
+    vertex_count: u32,
+}
+
+impl AdmittedRegionStatics {
+    /// The admitted vertices, in draw order (the upload's source).
+    pub fn vertices(&self) -> &[crate::scene::SceneVertex] {
+        &self.vertices
+    }
+
+    /// The whole-range vertex count (the resident draw's
+    /// `vertexCount` — validated triangle-aligned at admission).
+    pub fn vertex_count(&self) -> u32 {
+        self.vertex_count
+    }
+
+    /// The range's byte length (the ONE-TIME upload's demand — the
+    /// bytes that leave the per-frame world-layer copy entirely).
+    pub fn byte_len(&self) -> u64 {
+        u64::from(self.vertex_count) * size_of::<crate::scene::SceneVertex>() as u64
+    }
+}
+
+/// The proof an unlit static range is live (§3.1): returned by
+/// [`crate::Renderer::attach_region_statics`] — the range is
+/// device-local, uploaded ONCE at attach, retained through swapchain
+/// and pipeline replacement, and evicted only through a later
+/// attach's replacement (the in-flight frames drained first) or the
+/// renderer's teardown. Plain `Copy` data in the [`SceneHandle`]
+/// precedent: the facts the consumers' submission accounting reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegionStaticsHandle {
+    /// The resident range's vertex count (the draw's `vertexCount`;
+    /// the frame-builder accounting's static term).
+    pub vertex_count: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2821,9 +3004,10 @@ mod tests {
     /// `partial_cmp` ORDERS infinities, so all of these passed
     /// min ≤ max — [-inf, 0] and [-inf, +inf] compare `Less`,
     /// [inf, inf] compares `Equal`). The bounds' consumer does
-    /// arithmetic, not comparisons — `cascade_for`'s 8-corner
-    /// walk over ±inf endpoints yields infinite spans (scale
-    /// `2/span` = 0) and NaN centers — so the admission domain is
+    /// arithmetic, not comparisons — the cascade constructor's
+    /// 8-corner walk over ±inf endpoints yields infinite spans
+    /// (scale `2/span` = 0) and NaN centers, and `try_cascade_for`
+    /// REFUSES such bounds — so the admission domain is
     /// finite-only.
     #[test]
     fn nonfinite_scene_bounds_are_refused() {
@@ -3586,6 +3770,43 @@ mod tests {
         );
     }
 
+    /// RENDER-02 (nov29audit, the admission half): the per-asset
+    /// TEXEL-SIZE cross-check against the ROLE's planned format.
+    /// The byte-count contract alone admits a mismatch — an
+    /// authored extent may claim 2 B/texel and carry its matching
+    /// bytes while every role plans RGBA8 (4 B/texel). Red at the
+    /// pre-fix tree: such an asset admitted and reached the upload
+    /// path, where a chain-bearing role (WorldMaterial, mips > 1)
+    /// hit the mip generator's assert INSIDE
+    /// `Renderer::attach_program` — a public safe API, where the
+    /// crate's contract keeps refusals device-free, whole, before
+    /// anything is built — and a single-level role read the bytes
+    /// at the wrong stride. The cross-check refuses at the
+    /// per-asset step, device-free.
+    #[test]
+    fn an_authored_texel_size_off_the_roles_planned_format_refuses() {
+        let mut program = corner_shaped_program(None);
+        program.textures[1] = TextureAsset {
+            bytes: vec![7_u8; 128 * 128 * 2],
+            extent: TextureExtent {
+                width: 128,
+                height: 128,
+                bytes_per_texel: 2,
+            },
+            role: TextureRole::WorldMaterial,
+        };
+        let error = program
+            .admit()
+            .expect_err("a texel size off the role's planned format refuses");
+        let RendererError::Vulkan(text) = &error else {
+            panic!("the refusal is a Vulkan error: {error:?}");
+        };
+        assert!(
+            text.contains("authors 2 B/texel") && text.contains("plans 4 B/texel"),
+            "the refusal names both sides of the disagreement: {text}"
+        );
+    }
+
     /// R4: the BRIDGE — the legacy description distills into the
     /// admitted form LOSSLESSLY: the same primitives (the draw
     /// table with materials named), the grandfathered texture
@@ -3657,7 +3878,8 @@ mod tests {
                 crate::vulkan::textures::ColorSemantics::Srgb,
                 ash::vk::Extent2D { width, height },
                 &base,
-            );
+            )
+            .expect("the exact-estimate fixture's base is tightly packed RGBA8");
             assert_eq!(
                 planned_chain_storage_bytes(extent, plan.mip_levels),
                 crate::vulkan::textures::mip_chain_storage_bytes(&chain),
@@ -4293,5 +4515,89 @@ mod tests {
                 .all(|primitive| { primitive.indices.is_none() && primitive.bounds.is_none() })
         );
         assert_eq!(admitted.draw_stream_len(), admitted.vertex_count);
+    }
+
+    // ---- §3.1: the unlit-material kind's admission battery ----
+
+    /// The unlit-kind fixture: one authored quad (two triangles) of
+    /// per-vertex-colored region vertices — the minimal honest
+    /// content, in the region pipeline's own vertex form.
+    fn valid_statics_vertex_count() -> u32 {
+        2 * VERTICES_PER_TRIANGLE
+    }
+
+    fn valid_region_statics() -> RegionStatics {
+        let quad = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let mut vertices = Vec::new();
+        for index in [0, 1, 2, 0, 2, 3] {
+            vertices.push(crate::scene::SceneVertex {
+                pos: quad[index],
+                col: [0.5, 0.5, 0.5],
+            });
+        }
+        RegionStatics { vertices }
+    }
+
+    /// The honest content admits: the whole range, the triangle
+    /// count, the one-time byte size, and the vertices retained
+    /// verbatim in draw order.
+    #[test]
+    fn valid_region_statics_admit() {
+        let statics = valid_region_statics();
+        let admitted = statics.admit().expect("the honest range admits");
+        assert_eq!(admitted.vertex_count(), valid_statics_vertex_count());
+        assert_eq!(
+            admitted.byte_len(),
+            u64::from(valid_statics_vertex_count()) * size_of::<crate::scene::SceneVertex>() as u64
+        );
+        assert_eq!(admitted.vertices(), statics.vertices());
+        assert_eq!(admitted, statics.admit().expect("admission is pure"));
+    }
+
+    /// An EMPTY range refuses — the unattached case is authoring NO
+    /// attach, never an empty one (the [`IndexStream`] precedent:
+    /// `Some` MEANS content).
+    #[test]
+    fn empty_region_statics_refuse() {
+        let refusal = RegionStatics {
+            vertices: Vec::new(),
+        }
+        .admit()
+        .expect_err("the empty range refuses");
+        assert!(refusal.to_string().contains("empty"), "{refusal}");
+    }
+
+    /// A RAGGED TAIL refuses — the whole-range form of CA-15: the
+    /// range draws as ONE nonindexed triangle-list draw, so the
+    /// count itself must sit on a primitive boundary.
+    #[test]
+    fn ragged_region_statics_refuse() {
+        let mut ragged = valid_region_statics();
+        ragged.vertices.push(ragged.vertices[0]);
+        let refusal = ragged.admit().expect_err("the ragged tail refuses");
+        assert!(refusal.to_string().contains("triangle"), "{refusal}");
+    }
+
+    /// A NONFINITE component refuses — the R5 domain for the unlit
+    /// vertex form: the position feeds the region shader's
+    /// view-projection arithmetic, the color writes the framebuffer.
+    /// Both halves bite independently.
+    #[test]
+    fn nonfinite_region_statics_refuse() {
+        let mut position = valid_region_statics();
+        position.vertices[1].pos[2] = f32::NAN;
+        let refusal = position
+            .admit()
+            .expect_err("the nonfinite position refuses");
+        assert!(refusal.to_string().contains("finite"), "{refusal}");
+        let mut color = valid_region_statics();
+        color.vertices[2].col[0] = f32::INFINITY;
+        let refusal = color.admit().expect_err("the nonfinite color refuses");
+        assert!(refusal.to_string().contains("finite"), "{refusal}");
     }
 }

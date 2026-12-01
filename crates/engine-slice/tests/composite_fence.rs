@@ -29,18 +29,7 @@ use engine_persist::{Hash, StoredObject};
 use engine_slice::store::{MediumSource, StoreLocation};
 use engine_slice::worker::IoWorker;
 
-fn temp_root(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "s7-k2c2a-{name}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
-    root
-}
+mod common;
 
 struct Fixture {
     root: StoredObject,
@@ -242,7 +231,7 @@ fn the_local_fence_accepts_when_every_dependency_remains() {
     // successor is accepted, the chain validates, and a reused
     // chunk reads back byte-identical through the same handle.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("local-positive");
+    let root_dir = common::temp_root("s7-k2c2a-local-positive");
     let store = root_dir.join("store");
     let mut medium = LocalFileMedium::open(&store).unwrap();
     let base = fixture(0);
@@ -271,7 +260,7 @@ fn the_local_fence_refuses_the_sweep_quarantine_between_admission_and_publicatio
     // — nothing mutated: the HEAD unchanged, the successor's new
     // chunks unwritten, the evidence preserved in quarantine.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("local-sweep-race");
+    let root_dir = common::temp_root("s7-k2c2a-local-sweep-race");
     let store = root_dir.join("store");
     let mut medium = LocalFileMedium::open(&store).unwrap();
     let base = fixture(0);
@@ -333,7 +322,7 @@ fn the_local_fence_refuses_the_deleted_dependency_between_admission_and_publicat
     // The Phase B form of the race: a committed reclamation delete
     // removes the chunk between the admission and the publication.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("local-delete-race");
+    let root_dir = common::temp_root("s7-k2c2a-local-delete-race");
     let store = root_dir.join("store");
     let mut medium = LocalFileMedium::open(&store).unwrap();
     let base = fixture(0);
@@ -366,7 +355,7 @@ fn the_local_fence_refuses_the_corrupted_dependency_between_admission_and_public
     // admission — the fence's hash-verified load refuses with the
     // referenced-corruption class.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("local-corrupt-race");
+    let root_dir = common::temp_root("s7-k2c2a-local-corrupt-race");
     let store = root_dir.join("store");
     let mut medium = LocalFileMedium::open(&store).unwrap();
     let base = fixture(0);
@@ -406,7 +395,7 @@ fn the_sqlite_fence_accepts_when_every_dependency_remains() {
     // fence both pass, the successor is accepted, the chain
     // validates.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-positive");
+    let root_dir = common::temp_root("s7-k2c2a-sqlite-positive");
     let db_path = root_dir.join("db.sqlite");
     let mut medium = SqliteMedium::open(&db_path).unwrap();
     let base = fixture(0);
@@ -433,7 +422,7 @@ fn the_sqlite_fence_refuses_the_deleted_row_between_admission_and_publication() 
     // row, and the publication REFUSES inside the write transaction
     // — the HEAD unchanged, the successor's rows never inserted.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-delete-race");
+    let root_dir = common::temp_root("s7-k2c2a-sqlite-delete-race");
     let db_path = root_dir.join("db.sqlite");
     let mut medium = SqliteMedium::open(&db_path).unwrap();
     let base = fixture(0);
@@ -491,7 +480,7 @@ fn the_worker_transport_relays_the_fence_refusal() {
     // AdmittedAppend job's fence refusal relays back through the
     // transport as the typed error — the store unchanged.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("worker-race");
+    let root_dir = common::temp_root("s7-k2c2a-worker-race");
     let db_path = root_dir.join("db.sqlite");
     let location = StoreLocation::Database(db_path.clone());
     let worker = IoWorker::spawn(&location).unwrap();

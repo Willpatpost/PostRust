@@ -35,6 +35,8 @@ use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT, install_initial_sched
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::StoreLocation;
 
+mod common;
+
 // ------------------------------------------------------------- fixtures
 
 /// A temporary campaign directory (the established suite pattern):
@@ -43,14 +45,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "s7-v2w-f4-auth-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = common::temp_root(&format!("s7-v2w-f4-auth-{name}"));
         TestDir(path)
     }
 

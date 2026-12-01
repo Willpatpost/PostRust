@@ -162,6 +162,42 @@ impl CompositeManifest {
     pub fn closure_identities(&self) -> Vec<Hash> {
         self.entries.iter().map(|entry| entry.identity).collect()
     }
+
+    /// (PERSIST-05, nov29audit order 6) The chunk-identity index: a
+    /// borrowed hash-table view of `entries` — ONE build per manifest
+    /// replaces the per-chunk linear entry scan (the audit's
+    /// 4096×4096 comparison class per closure verification).
+    /// Duplicate identities are impossible (decode rejects them —
+    /// the closure is a set), so every lookup carries EXACTLY the
+    /// linear `find`'s found/not-found semantics.
+    pub fn entry_index(&self) -> ChunkEntryIndex<'_> {
+        ChunkEntryIndex {
+            entries: self
+                .entries
+                .iter()
+                .map(|entry| (entry.identity, entry))
+                .collect(),
+        }
+    }
+}
+
+/// (PERSIST-05, nov29audit order 6) The manifest's borrowed
+/// chunk-entry index — the O(1) dependency lookup for the
+/// closure-scale verification loops (every chunk of one manifest
+/// verified against it). The entries are borrowed from the manifest
+/// the index views: it lives exactly as long, and building it is
+/// O(entries) ONCE per manifest.
+pub struct ChunkEntryIndex<'a> {
+    entries: std::collections::HashMap<Hash, &'a ManifestEntry>,
+}
+
+impl<'a> ChunkEntryIndex<'a> {
+    /// The entry declared for `identity`, or `None` — the linear
+    /// `find`'s exact found/not-found semantics (the closure is a
+    /// set: no duplicate identities, no match ambiguity).
+    pub fn get(&self, identity: &Hash) -> Option<&'a ManifestEntry> {
+        self.entries.get(identity).copied()
+    }
 }
 
 fn wire_count_to_index(value: u64, kind: &'static str) -> Result<usize, SaveError> {
@@ -609,9 +645,12 @@ pub fn validate_composite_closure(
     // (4) Every new chunk: the envelope decodes as the chunk domain +
     // tag + payload; the tag and payload length match the manifest
     // entry; the object's content identity IS the manifest identity.
+    // (PERSIST-05, nov29audit order 6) the entry index: ONE build,
+    // O(1) per-chunk lookups — the linear scan the audit found.
+    let entry_index = manifest.entry_index();
     for chunk in &closure.new_chunks {
         let identity = chunk.hash();
-        let Some(entry) = manifest.entries.iter().find(|e| e.identity == identity) else {
+        let Some(entry) = entry_index.get(&identity) else {
             return Err(ClosureError::NewChunk { identity });
         };
         let bytes = chunk.bytes();
@@ -647,11 +686,60 @@ pub fn validate_composite_closure(
 
 /// Encodes one chunk object envelope canonically (the ratified K1
 /// form — the engine-slice producer and the tests use this; no
-/// production writer exists).
+/// production writer exists). (nov29audit PERSIST-12) Total by
+/// construction: this function writes the envelope's leading domain
+/// itself, so the fallible re-parse (`StoredObject::new`'s bounded
+/// domain read — the `.expect` the audit found) was asserting an
+/// unreachable failure; the in-crate
+/// [`StoredObject::from_written_domain`] constructor makes the
+/// totality structural — no panic shape at the pub boundary for any
+/// tag or payload a caller can pass.
 pub fn encode_chunk_envelope(tag: &'static str, payload: &[u8]) -> StoredObject {
     let mut enc = Encoder::new();
     enc.write_str(SESSION_CHUNK_DOMAIN);
     enc.write_str(tag);
     enc.write_bytes(payload);
-    StoredObject::new(enc.into_bytes()).expect("the chunk envelope is a valid content object")
+    StoredObject::from_written_domain(enc.into_bytes(), SESSION_CHUNK_DOMAIN)
+}
+
+/// (nov29audit PERSIST-12) The encoder's totality pin: for
+/// adversarial (tag, payload) shapes — an empty payload, high-bit
+/// binary bytes, a payload carrying bytes that LOOK like a domain
+/// tag, and the schema's real tags — the envelope is ALWAYS a valid
+/// stored object: the fallible parse (`StoredObject::new`, exactly
+/// the constructor the pre-fix `.expect` asserted) AGREES with the
+/// construction (the same domain, the same bytes), and the identity
+/// is deterministic in the inputs. This is the coverage the `.`
+/// `expect` pretended to have, made honest — a green pin, not a
+/// panic shape (the site's failure is unconstructible: the leading
+/// domain is the function's own output).
+#[cfg(test)]
+mod envelope_totality_tests {
+    use super::{SESSION_CHUNK_DOMAIN, TAG_NEAR, TAG_WORLD, encode_chunk_envelope};
+    use crate::medium::StoredObject;
+
+    #[test]
+    fn the_chunk_envelope_is_a_valid_object_for_adversarial_shapes() {
+        let shapes: &[(&'static str, &[u8])] = &[
+            (TAG_WORLD, b""),
+            (TAG_NEAR, &[0xff; 64]),
+            (TAG_NEAR, b"engine-slice/session-chunk/header/1"),
+            (TAG_WORLD, &[7u8; 62]),
+            (
+                TAG_NEAR,
+                "sektor7/engine-persist/journal/1-not-a-real-domain".as_bytes(),
+            ),
+        ];
+        for (tag, payload) in shapes {
+            let envelope = encode_chunk_envelope(tag, payload);
+            assert_eq!(envelope.domain(), SESSION_CHUNK_DOMAIN);
+            // The fallible parse agrees with the construction: the
+            // pre-fix `.expect`'s claim, now pinned instead of
+            // asserted.
+            let parsed = StoredObject::new(envelope.bytes().to_vec()).unwrap();
+            assert_eq!(parsed.domain(), envelope.domain());
+            // Deterministic identity in the inputs.
+            assert_eq!(encode_chunk_envelope(tag, payload).hash(), envelope.hash());
+        }
+    }
 }

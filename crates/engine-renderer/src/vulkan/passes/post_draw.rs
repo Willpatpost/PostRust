@@ -1,5 +1,6 @@
 //! The post-processing GPU resources (Era-1 package 6 — see
-//! `docs/CYCLE6-ERA1-BRIEF.md`): the HDR render-target chain —
+//! `docs/CYCLE6-ERA1-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the HDR render-target chain —
 //! the scene pass into an offscreen R16G16B16A16_SFLOAT color
 //! target (plus its depth attachment), the bloom chain over that
 //! target (the bright-passed 1/4 box downsample, then the
@@ -81,7 +82,7 @@ use super::shadow_draw::ShadowFrameParams;
 use super::sky_draw::SkyFrameParams;
 use super::{
     PipelineState, RendererError, VulkanContext, create_mapped_buffer, find_memory_type,
-    scene_record,
+    scene_record, shader_layout_pins,
 };
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::post::BLOOM_STRENGTH;
@@ -96,7 +97,12 @@ const HDR_FORMAT: vk::Format = vk::Format::R16G16B16A16_SFLOAT;
 
 /// The post pass's parameter block — post.wgsl's PostParams,
 /// byte-identical (a vec4 then a scalar, WGSL uniform layout:
-/// offset 0 and 16, size 32; the tail lanes pad).
+/// offset 0 and 16, size 32; the tail lanes pad). §3.3: the size and
+/// member offsets pin against the BUILD-side layout pins (the p4-s5
+/// mechanism extended to the post pair — both generations' PostParams
+/// agreed at build time before the constants below existed), so a
+/// drift between this mirror and either generation's WGSL fails the
+/// build on whichever side moved.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct PostParams {
@@ -108,7 +114,14 @@ pub(crate) struct PostParams {
     pub _pad: [f32; 3],
 }
 
-const _: () = assert!(size_of::<PostParams>() == 32);
+const _: () = assert!(size_of::<PostParams>() == shader_layout_pins::POST_PARAMS_SIZE);
+const _: () = assert!(
+    std::mem::offset_of!(PostParams, texel) == shader_layout_pins::POST_PARAMS_SCENE_TEXEL_OFFSET
+);
+const _: () = assert!(
+    std::mem::offset_of!(PostParams, bloom_strength)
+        == shader_layout_pins::POST_PARAMS_BLOOM_STRENGTH_OFFSET
+);
 
 /// One post frame's recording inputs — the same values the
 /// main-pass branch of `vulkan::render_frame` holds (the flat
@@ -339,11 +352,11 @@ pub(super) fn create_shared_depth_view(
         .view_type(vk::ImageViewType::TYPE_2D)
         .format(format)
         .subresource_range(subresource);
+    // Fault check before view creation (the caller family's site).
+    ctx.check_target_fault(site, TargetFaultStage::View)?;
     // SAFETY: pushed immediately after creation; the caller's
     // partial-bundle release unwinds it on a later fault (the
     // finding-8 immediate-registration discipline).
-    // Fault check before view creation (the caller family's site).
-    ctx.check_target_fault(site, TargetFaultStage::View)?;
     let view = unsafe { ctx.create_target_image_view(&view_info, what) }?;
     views.push(view);
     Ok(())
@@ -874,10 +887,38 @@ impl PostResources {
         unsafe { ctx.device.destroy_shader_module(bloom_module, None) };
         bloom_result?;
 
-        let post_module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/post.spv")),
-        )?;
+        // --- the post pipeline. §3.3 (the sRGB post generation,
+        // IDEA-BOARD / D-G5-3's flagged follow-up): the generation is
+        // selected AT PIPELINE BUILD by the display transfer the
+        // swapchain's format requires — the contract's "precisely
+        // one display transfer per pair": the ENCODE generation
+        // (post.spv, the plain-UNORM pairs' application-side
+        // transfer — unchanged, byte-identical) or the NO-ENCODE
+        // generation (post_srgb.spv, the `*_SRGB` attachments — the
+        // hardware encodes on write, the shader stays linear). A
+        // format outside the presentation contract refuses typed
+        // here (the belt behind the surface ladder's own refusal —
+        // never a silent double-encode).
+        let transfer = crate::textures::display_transfer_for(
+            swapchain_format,
+            vk::ColorSpaceKHR::SRGB_NONLINEAR,
+        )
+        .ok_or_else(|| {
+            RendererError::Vulkan(format!(
+                "the post generation serves the presentation contract's pairs (plain UNORM \
+                 or _SRGB under SRGB_NONLINEAR); the swapchain's {swapchain_format:?} is \
+                 outside it"
+            ))
+        })?;
+        let post_spv: &[u8] = match transfer {
+            crate::textures::DisplayTransfer::HardwareSrgbWrite => {
+                include_bytes!(concat!(env!("OUT_DIR"), "/post_srgb.spv"))
+            }
+            crate::textures::DisplayTransfer::ShaderSrgbEncode => {
+                include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"))
+            }
+        };
+        let post_module = super::create_shader_module(ctx, post_spv)?;
         let post_result = Self::fullscreen_pipeline(
             ctx,
             post_module,
@@ -1910,12 +1951,16 @@ impl PostTargets {
                 .tiling(vk::ImageTiling::OPTIMAL)
                 .usage(usage)
                 .sharing_mode(vk::SharingMode::EXCLUSIVE);
-            // SAFETY: fresh object; push it to the partial bundle's
-            // image vector immediately so release() can free it on error.
             // Fault check before image creation (site: Post, stage: Image)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Image)?;
+            // SAFETY: fresh object; push it to the partial bundle's
+            // image vector immediately so release() can free it on error.
             let image = unsafe { ctx.create_target_image(&image_info, what) }?;
             images.push(image);
+            // SAFETY: ash FFI — the image was just created and
+            // pushed to the partial bundle (the immediate-
+            // registration discipline); the requirements query is a
+            // plain copy.
             let requirements = unsafe { ctx.device.get_image_memory_requirements(image) };
             // Fault check before memory type lookup (site: Post, stage: MemoryLookup)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::MemoryLookup)?;
@@ -1928,14 +1973,19 @@ impl PostTargets {
             let memory_info = vk::MemoryAllocateInfo::default()
                 .allocation_size(requirements.size)
                 .memory_type_index(memory_index);
-            // SAFETY: push the memory immediately after allocation
-            // (it's bound to the image we just pushed).
             // Fault check before memory allocation (site: Post, stage: Memory)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Memory)?;
+            // SAFETY: push the memory immediately after allocation
+            // (it's bound to the image we just pushed).
             let memory = unsafe { ctx.allocate_target_memory(&memory_info, what) }?;
             memories.push(memory);
             // Fault check before memory binding (site: Post, stage: Bind)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Bind)?;
+            // SAFETY: the image and memory are the partial bundle's
+            // own fresh pair (both pushed above, index-aligned),
+            // each never bound before (Vulkan allows exactly one
+            // binding), sized by the requirements the same pair
+            // produced.
             unsafe { ctx.device.bind_image_memory(image, memory, 0) }
                 .map_err(|error| RendererError::vk(error, what))?;
             let subresource = vk::ImageSubresourceRange {
@@ -1949,9 +1999,9 @@ impl PostTargets {
                 .view_type(vk::ImageViewType::TYPE_2D)
                 .format(format)
                 .subresource_range(subresource);
-            // SAFETY: push the view immediately after creation.
             // Fault check before view creation (site: Post, stage: View)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::View)?;
+            // SAFETY: push the view immediately after creation.
             let view = unsafe { ctx.create_target_image_view(&view_info, what) }?;
             views.push(view);
             Ok(())
@@ -2048,8 +2098,8 @@ impl PostTargets {
                 .layers(1);
             // Fault check before framebuffer creation (site: Post, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::Framebuffer)?;
-            // SAFETY: fresh object; the partial state owns it.
             let framebuffer =
+                // SAFETY: fresh object; the partial state owns it.
                 unsafe { ctx.create_target_framebuffer(&info, "post HDR framebuffer") }?;
             self.hdr_framebuffers.push(framebuffer);
         }

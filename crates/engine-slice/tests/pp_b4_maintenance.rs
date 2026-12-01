@@ -43,6 +43,8 @@ use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::{SessionStore, StoreLocation};
 use engine_slice::worker::{JobKind, WorkerFault};
 
+mod common;
+
 // ------------------------------------------------------------- fixtures
 
 /// A temporary campaign directory (the established suite pattern).
@@ -50,14 +52,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "s7-pp-b4-maintenance-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = common::temp_root(&format!("s7-pp-b4-maintenance-{name}"));
         TestDir(path)
     }
 
@@ -682,7 +677,7 @@ fn the_rotation_retirement_evidence_distinguishes_canceled_from_subsumed() {
     // The pre-seeded canceled foreign transaction (the canceled class).
     let foreign_id = {
         let mut journal = T1Journal::open(dir.journal()).unwrap();
-        let receipt = journal.append_transaction(&foreign_input()).unwrap();
+        let receipt = journal.append_transaction(&mut foreign_input()).unwrap();
         journal
             .append_cancellation(
                 receipt.id,

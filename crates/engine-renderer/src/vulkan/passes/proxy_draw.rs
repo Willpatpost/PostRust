@@ -1,5 +1,6 @@
 //! The instanced-proxy GPU resources (Cycle 6-E — see
-//! `docs/CYCLE6-6E-BRIEF.md`): the per-kind proxy mesh vertex
+//! `docs/CYCLE6-6E-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the per-kind proxy mesh vertex
 //! buffers (device-local, uploaded once) and the per-frame instance
 //! buffer (persistently mapped host-visible memory, one disjoint
 //! region per frame slot) — ONE draw call per populated proxy kind.
@@ -709,9 +710,19 @@ impl ProxyResources {
         if !unadopted.is_empty() {
             window.drain(ctx, &unadopted)?;
             for carve in &mut self.retiring {
-                for &slot in &unadopted {
-                    carve.gate.adopt(slot, true).expect("a waited slot adopts");
-                }
+                // RENDER-15: adopt PER CARVE through the drain's
+                // proof (the gate's `adopt_drained`) — the union is
+                // the shared window's wait list, never a blanket
+                // adoption list; the refusal propagates typed instead
+                // of an unreachable expect on the growth path.
+                carve.gate.adopt_drained(&unadopted).map_err(|refused| {
+                    RendererError::Vulkan(format!(
+                        "the instance pressure adoption refused for slot {} — the \
+                         growth window's drain list did not prove it (the D-G8-2 \
+                         proof rule)",
+                        refused.slot
+                    ))
+                })?;
             }
             self.reap_retired(ctx);
         }
@@ -755,12 +766,26 @@ impl ProxyResources {
     /// R10: the Phase-3 adoption hook (the pipeline state forwards
     /// it): this slot's fence wait proved its prior submission
     /// complete — the slot adopts every retiring carve, and the
-    /// ready retirements reap.
-    pub(super) fn note_slot_fence_waited(&mut self, ctx: &VulkanContext, slot: usize) {
+    /// ready retirements reap. The adoption's proof rule makes the
+    /// refusal structurally unreachable (the caller's wait passed);
+    /// RENDER-15 propagates that Result typed anyway — no unreachable
+    /// `expect` on the frame path.
+    pub(super) fn note_slot_fence_waited(
+        &mut self,
+        ctx: &VulkanContext,
+        slot: usize,
+    ) -> Result<(), RendererError> {
         for carve in &mut self.retiring {
-            carve.gate.adopt(slot, true).expect("a waited slot adopts");
+            carve.gate.adopt(slot, true).map_err(|refused| {
+                RendererError::Vulkan(format!(
+                    "the instance Phase-3 adoption refused for slot {} — the \
+                     caller's fence-wait proof rule broke",
+                    refused.slot
+                ))
+            })?;
         }
         self.reap_retired(ctx);
+        Ok(())
     }
 
     /// Creates the 6-E2 indirect command state if absent (the lazy
@@ -1178,6 +1203,12 @@ impl ProxyResources {
             kind,
         );
         let base = self.slot_bytes * slot as u64 + range.start * INSTANCE_STRIDE as u64;
+        // SAFETY: the command buffer is recording inside a pass the
+        // caller began; the mesh VBO and instance buffer are this
+        // state's own (the manifest's Ownership invariant); the
+        // binding-0 offset is 0 and the binding-1 offset lands
+        // inside this slot's region of the instance carve (the
+        // range math above, bounded by the validated capacity).
         unsafe {
             ctx.device.cmd_bind_vertex_buffers(cmd, 0, &[vbo], &[0]);
             ctx.device

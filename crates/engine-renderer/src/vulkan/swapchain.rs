@@ -141,6 +141,10 @@ impl SwapchainState {
         old_swapchain: vk::SwapchainKHR,
     ) -> Result<(), RendererError> {
         let surface = ctx.surface;
+        // SAFETY: ash FFI — an instance-level surface query on the
+        // context's own live handles (the manifest's Lifetime
+        // invariant); the capabilities are a plain copy this build
+        // reads.
         let capabilities = unsafe {
             ctx.surface_ext
                 .get_physical_device_surface_capabilities(ctx.physical_device, surface)
@@ -218,8 +222,19 @@ impl SwapchainState {
             // recreation; the renderer's passes are full-frame, the
             // unclipped contract's obligation on the application).
             .clipped(capture_surface.present_clipped());
+        // SAFETY: ash FFI — the create-info references locals in
+        // scope for the call; the surface is the context's live
+        // one; `old_swapchain` is the caller's live handle or null
+        // (both legal — the recreation linkage the fn doc names);
+        // on success the swapchain is this state's own, destroyed
+        // exactly once in `destroy` (the manifest's Ownership
+        // invariant).
         self.swapchain = unsafe { ctx.swapchain_ext.create_swapchain(&create_info, None) }
             .map_err(|error| RendererError::vk(error, "create_swapchain"))?;
+        // SAFETY: ash FFI — the swapchain handle was just created
+        // and installed; the images it returns are owned by the
+        // swapchain itself (only the handles are kept — the field's
+        // doc), alive until `destroy` releases the chain.
         let images = unsafe { ctx.swapchain_ext.get_swapchain_images(self.swapchain) }
             .map_err(|error| RendererError::vk(error, "get_swapchain_images"))?;
         self.image_count = images.len() as u32;
@@ -239,6 +254,10 @@ impl SwapchainState {
                 .view_type(vk::ImageViewType::TYPE_2D)
                 .format(format)
                 .subresource_range(subresource);
+            // SAFETY: ash FFI — the image is one of the swapchain's
+            // own (alive with the chain); the view is this state's
+            // own from creation, released in `destroy` before the
+            // chain (the manifest's ladder).
             let view = unsafe { ctx.device.create_image_view(&view_info, None) }
                 .map_err(|error| RendererError::vk(error, "create_image_view"))?;
             self.views.push(view);
@@ -263,10 +282,16 @@ impl SwapchainState {
                 .usage(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)
                 .samples(vk::SampleCountFlags::TYPE_1)
                 .sharing_mode(vk::SharingMode::EXCLUSIVE);
+            // SAFETY: ash FFI — a fresh device object (this image's
+            // depth attachment, one per swapchain image — finding A)
+            // owned by this state from creation; the create-info
+            // references locals in scope.
             let depth_image = unsafe { ctx.device.create_image(&depth_info, None) }
                 .map_err(|error| RendererError::vk(error, "create depth image"))?;
             self.depth_images.push(depth_image);
             let memory_requirements =
+                // SAFETY: ash FFI — the image was just created and
+                // pushed; the requirements query is a plain copy.
                 unsafe { ctx.device.get_image_memory_requirements(depth_image) };
             let depth_memory_index = find_memory_type(
                 ctx,
@@ -277,9 +302,17 @@ impl SwapchainState {
             let allocate_info = vk::MemoryAllocateInfo::default()
                 .allocation_size(memory_requirements.size)
                 .memory_type_index(depth_memory_index);
+            // SAFETY: the unsafe fn's documented contract — the info
+            // is valid for this device (the type index came from the
+            // requirements above) and this state owns the returned
+            // memory from the push below.
             let depth_memory = unsafe { ctx.allocate_memory(&allocate_info) }
                 .map_err(|error| RendererError::vk(error, "allocate depth memory"))?;
             self.depth_memories.push(depth_memory);
+            // SAFETY: the image and memory are this iteration's own
+            // fresh pair (created and pushed above, each never bound
+            // before — Vulkan allows exactly one binding), sized by
+            // the requirements the same pair produced.
             unsafe { ctx.device.bind_image_memory(depth_image, depth_memory, 0) }
                 .map_err(|error| RendererError::vk(error, "bind depth memory"))?;
             let depth_view_info = vk::ImageViewCreateInfo::default()
@@ -292,6 +325,10 @@ impl SwapchainState {
                     layer_count: 1,
                     ..Default::default()
                 });
+            // SAFETY: ash FFI — the depth image is this state's own
+            // (pushed above); the view is likewise this state's own
+            // from creation, with the aspect matching the picked
+            // depth format.
             let depth_view = unsafe { ctx.device.create_image_view(&depth_view_info, None) }
                 .map_err(|error| RendererError::vk(error, "create depth view"))?;
             self.depth_views.push(depth_view);
@@ -305,6 +342,13 @@ impl SwapchainState {
                 .width(extent.width)
                 .height(extent.height)
                 .layers(1);
+            // SAFETY: ash FFI — the attachments are this state's own
+            // live views (created in the loops above, index-aligned
+            // with the images), and `render_pass` is the one the fn
+            // doc's finding-F discipline guarantees compatible (the
+            // caller builds framebuffers against the pass that will
+            // be current — the same format pick); the framebuffer is
+            // this state's own from creation.
             let framebuffer = unsafe { ctx.device.create_framebuffer(&framebuffer_info, None) }
                 .map_err(|error| RendererError::vk(error, "create_framebuffer"))?;
             self.framebuffers.push(framebuffer);
@@ -314,6 +358,16 @@ impl SwapchainState {
     }
 
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
+        // SAFETY: the destruction-order manifest (vulkan.rs) — the
+        // caller idled the device first (the owning Renderer's Drop
+        // or the recreation path's wait), so no pending submission
+        // or outstanding present wait references anything below;
+        // framebuffers release before the views they reference, the
+        // per-image depth views/images/memories follow, then the
+        // swapchain views, and the swapchain itself last (the raw
+        // images are its own — only the handles are dropped); every
+        // handle is this state's own vector entry released exactly
+        // once (the clears below).
         unsafe {
             for framebuffer in &self.framebuffers {
                 ctx.device.destroy_framebuffer(*framebuffer, None);
@@ -394,6 +448,10 @@ pub(super) fn drawable_extent(
     ctx: &VulkanContext,
     window_size: (u32, u32),
 ) -> Result<Option<vk::Extent2D>, RendererError> {
+    // SAFETY: ash FFI — an instance-level surface query on the
+    // context's own live handles (the manifest's Lifetime
+    // invariant); the read-only probe feeds the pure availability
+    // policy below.
     let capabilities = unsafe {
         ctx.surface_ext
             .get_physical_device_surface_capabilities(ctx.physical_device, ctx.surface)
@@ -487,6 +545,12 @@ pub(super) fn recreate_swapchain(
     // R7: the sparse records ride the same replacement rule — no
     // record may keep vouching after the carves were replaced.
     frames.sparse_records.clear();
+    // SAFETY: ash FFI — the recreation's own drain: the manifest's
+    // rule that every destroy/recreate runs after device_wait_idle
+    // (outstanding presents drained — the present semaphores'
+    // never-removed entries stay valid); the error propagates typed
+    // with nothing destroyed yet (the arms below own every
+    // cleanup).
     unsafe { ctx.device.device_wait_idle() }
         .map_err(|error| RendererError::vk(error, "device_wait_idle"))?;
     let depth_format = swapchain.depth_format;

@@ -19,18 +19,7 @@ use engine_persist::record::{AuthorityMode, RevisionRecord};
 use engine_persist::sqlite::SqliteMedium;
 use engine_persist::{Hash, StoredObject};
 
-fn temp_root(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "s7-k2c1-fin-{name}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
-    root
-}
+mod common;
 
 struct Fixture {
     root: StoredObject,
@@ -271,7 +260,7 @@ fn the_sqlite_hot_cursor_includes_the_verified_closure() {
     // head() on the same handle (which triggers the trusted-cursor
     // path, not the cold walk) works.
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-hot");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-hot");
     let db_path = root_dir.join("db.sqlite");
     let mut medium = SqliteMedium::open(&db_path).unwrap();
     let case = fixture(0, None);
@@ -306,7 +295,7 @@ fn the_sqlite_cold_reopen_validates_the_closure() {
     // R12-A: publish, close the provider, reopen — the cold walk
     // verifies the complete dependency closure.
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-cold");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-cold");
     let db_path = root_dir.join("db.sqlite");
     {
         let mut medium = SqliteMedium::open(&db_path).unwrap();
@@ -334,7 +323,7 @@ fn the_sqlite_external_suffix_absorbs_the_verified_closure() {
     // handle's head() forces the SUFFIX path (not the cold walk)
     // and the closure joins the trusted reachability set.
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-suffix");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-suffix");
     let db_path = root_dir.join("db.sqlite");
     let mut medium = SqliteMedium::open(&db_path).unwrap();
 
@@ -396,7 +385,7 @@ fn the_sqlite_external_suffix_missing_chunk_refuses() {
     // the suffix absorption REFUSES (the trusted cursor does not
     // advance past unverifiable state).
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-suffix-missing");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-suffix-missing");
     let db_path = root_dir.join("db.sqlite");
     let mut medium = SqliteMedium::open(&db_path).unwrap();
     let legacy = {
@@ -435,7 +424,7 @@ fn the_sqlite_external_suffix_missing_chunk_refuses() {
 fn the_sqlite_external_suffix_corrupt_chunk_refuses() {
     // R12-C-negative: a corrupted transitive chunk in the suffix.
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-suffix-corrupt");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-suffix-corrupt");
     let db_path = root_dir.join("db.sqlite");
     let mut medium = SqliteMedium::open(&db_path).unwrap();
     let legacy = {
@@ -476,7 +465,7 @@ fn the_sqlite_external_suffix_hash_valid_malformed_envelope_refuses() {
     // refuses; the suffix absorption never treats it as verified
     // (fail closed on the hash-valid-but-malformed class).
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-suffix-malformed-envelope");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-suffix-malformed-envelope");
     let db_path = root_dir.join("db.sqlite");
     let (mut medium, head, epoch) = sqlite_legacy_founding(&db_path);
 
@@ -505,7 +494,7 @@ fn the_sqlite_external_suffix_malformed_root_domain_refuses() {
     // content (the R15 property: no extraction failure becomes an
     // absent closure).
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-suffix-malformed-root");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-suffix-malformed-root");
     let db_path = root_dir.join("db.sqlite");
     let (mut medium, head, epoch) = sqlite_legacy_founding(&db_path);
 
@@ -538,7 +527,7 @@ fn the_sqlite_external_suffix_failure_preserves_the_trusted_cursor() {
     // genuinely unverifiable (preserved-or-invalidated, never
     // advanced).
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-suffix-not-advanced");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-suffix-not-advanced");
     let db_path = root_dir.join("db.sqlite");
     let (mut medium, head, epoch) = sqlite_legacy_founding(&db_path);
     let cold_before = medium.walk_stats().cold_walk_records;
@@ -576,7 +565,7 @@ fn the_sqlite_cold_suffix_and_hot_verification_agree() {
     // subsequent validate() alone is insufficient (it cold-walks by
     // design).
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("sqlite-agree");
+    let root_dir = common::temp_root("s7-k2c1-fin-sqlite-agree");
     let db_path = root_dir.join("db.sqlite");
 
     // A: the same-handle SUFFIX path.
@@ -619,7 +608,7 @@ fn the_sqlite_cold_suffix_and_hot_verification_agree() {
 
     // C: the HOT publication path over a structurally identical
     // chain (the founding /1 record, then the composite child).
-    let hot_dir = temp_root("sqlite-agree-hot");
+    let hot_dir = common::temp_root("s7-k2c1-fin-sqlite-agree-hot");
     let hot_path = hot_dir.join("db.sqlite");
     {
         let (mut hot, hot_head, hot_epoch) = sqlite_legacy_founding(&hot_path);
@@ -735,7 +724,7 @@ fn the_local_same_handle_suffix_absorbs_the_verified_closure() {
     // original handle's head() forces the SUFFIX absorption (the
     // walk counters prove it — NOT a cold reopen).
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("local-suffix");
+    let root_dir = common::temp_root("s7-k2c1-fin-local-suffix");
     let store = root_dir.join("store");
 
     // The ORIGINAL handle + its trusted /1 head.
@@ -801,7 +790,7 @@ fn the_local_same_handle_suffix_missing_chunk_refuses() {
     // same-handle suffix absorption REFUSES; the trusted cursor
     // does NOT advance.
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("local-suffix-missing");
+    let root_dir = common::temp_root("s7-k2c1-fin-local-suffix-missing");
     let store = root_dir.join("store");
     let mut medium = LocalFileMedium::open(&store).unwrap();
     let legacy = {
@@ -838,7 +827,7 @@ fn the_local_same_handle_suffix_missing_chunk_refuses() {
 fn the_local_same_handle_suffix_corrupt_chunk_refuses() {
     // R13-negative: the corrupt transitive chunk.
     engine_persist::composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("local-suffix-corrupt");
+    let root_dir = common::temp_root("s7-k2c1-fin-local-suffix-corrupt");
     let store = root_dir.join("store");
     let mut medium = LocalFileMedium::open(&store).unwrap();
     let legacy = {
@@ -876,7 +865,7 @@ fn the_local_same_handle_suffix_malformed_root_domain_refuses() {
     // state — a failed classification is never treated as an
     // absent closure). No activation is involved (the refusal path
     // needs no facility).
-    let root_dir = temp_root("local-suffix-malformed-root");
+    let root_dir = common::temp_root("s7-k2c1-fin-local-suffix-malformed-root");
     let store = root_dir.join("store");
     let mut medium = LocalFileMedium::open(&store).unwrap();
     let legacy = {
@@ -915,7 +904,7 @@ fn the_local_same_handle_suffix_unrelated_domain_control() {
     // R13-control: a NON-composite suffix (a /1 snapshot) absorbs
     // through the same-handle path — the existing /1 suffix
     // behavior is unchanged.
-    let root_dir = temp_root("local-suffix-control");
+    let root_dir = common::temp_root("s7-k2c1-fin-local-suffix-control");
     let store = root_dir.join("store");
     let mut medium = LocalFileMedium::open(&store).unwrap();
     let first = {

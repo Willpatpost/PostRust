@@ -1,7 +1,8 @@
 //! Stage 1 SDL3 application shell — windowing, input intents, application
 //! lifecycle, and audio (lead-authorized 2026-10-19; TECH-ARCHITECTURE
 //! §6 Stage 1; audio's inclusion is the Cycle 3 P2 supersession recorded
-//! at the exclusion list below).
+//! at the exclusion list below; TECH-ARCHITECTURE was swept 2026-11-28,
+//! recoverable at `ba46501`).
 //!
 //! Scope: a real SDL3 window with the OS event pump, a CPU-driven paced
 //! application loop, an input-intent state machine (WASD movement
@@ -37,14 +38,16 @@
 //! path real events take. That verifies the state machine and lifecycle —
 //! it does not verify physical hardware input. GUI evidence requires a
 //! graphical session and is documented separately (engine-slice
-//! `--window` mode; manual instructions in the repository README).
+//! `--window` mode; `--help` prints its options and bounds).
 //!
 //! Corrective-pass notes (Stage 1 review): driver selection uses SDL3's
 //! safe hint interface (`SDL_HINT_VIDEO_DRIVER` / `SDL_HINT_AUDIO_DRIVER`,
-//! renamed from the SDL2-era concatenated names) — Stage 1 contains
-//! **zero project-owned unsafe code** — and focus loss/regain are recorded
-//! through engine-core's Diagnostics subsystem (shared L0 logger, no
-//! second diagnostics implementation).
+//! renamed from the SDL2-era concatenated names) — the crate's `src/`
+//! contains **zero project-owned unsafe code** (the integration suites'
+//! test-only counting allocator under `tests/common/host_alloc.rs` is
+//! the documented exception, never shipped; SHELL-25, nov29audit) — and
+//! focus loss/regain are recorded through engine-core's Diagnostics
+//! subsystem (shared L0 logger, no second diagnostics implementation).
 
 pub mod app;
 pub mod audio;
@@ -55,7 +58,7 @@ pub use app::{
     DEFAULT_INTERVAL_RETENTION, FrameStats, IntervalRetention, IntervalSample, LoopControl,
     QuitReason, RunSummary, SPIN_MARGIN, ShellApp, ShellConfig, pace_until, resident_set_kib,
 };
-pub use input::{InputSnapshot, InputState};
+pub use input::{FocusOwner, InputSnapshot, InputState};
 pub use platform::{DriverPreference, Platform};
 
 /// Re-exported so applications configure the shell's diagnostics (focus
@@ -74,7 +77,7 @@ pub use engine_core::diag::{Diagnostics, Level};
 /// this module's header). An `sdl3` upgrade can reshape these enums
 /// and therefore lands as a coordinated shell-API event, never as a
 /// routine dependency bump.
-pub use sdl3::keyboard::Keycode;
+pub use sdl3::keyboard::{Keycode, Mod as KeyModifiers};
 pub use sdl3::mouse::MouseButton;
 // E2 (project review): the event types pass through the same
 // stability coupling as the two enums above — consumers of the

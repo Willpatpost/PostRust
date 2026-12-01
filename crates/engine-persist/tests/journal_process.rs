@@ -153,7 +153,7 @@ fn child_writer() {
     let mut lines = Vec::new();
     for index in 1..=count {
         let receipt = journal
-            .append_transaction(&tx_input(index))
+            .append_transaction(&mut tx_input(index))
             .expect("writer append");
         lines.push(format!("ok:{}:{}", receipt.id.0.hex(), receipt.sequence));
     }
@@ -176,7 +176,7 @@ fn child_writer() {
         // For `Abort` the append never returns and no result is
         // written — the parent proves termination and the journal's
         // state instead.
-        match faulted.append_transaction(&tx_input(count + 1)) {
+        match faulted.append_transaction(&mut tx_input(count + 1)) {
             Ok(receipt) => {
                 lines.push(format!("ok-after-fault:{}", receipt.id.0.hex()));
             }
@@ -375,7 +375,7 @@ fn crash_mid_capture_leaves_inert_tail_then_clean_retry() {
     // once under the same identity.
     let mut journal = T1Journal::open(&path).unwrap();
     assert_eq!(journal.transactions().len(), 1);
-    let receipt = journal.append_transaction(&tx_input(2)).unwrap();
+    let receipt = journal.append_transaction(&mut tx_input(2)).unwrap();
     assert_eq!(receipt.id, tx_input(2).transaction_id().unwrap());
     assert_eq!(journal.transactions().len(), 2, "no duplicate");
     let rescan = T1Journal::scan_file(&path).unwrap();

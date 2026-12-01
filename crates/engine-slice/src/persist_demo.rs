@@ -224,7 +224,8 @@ pub struct DemoOptions {
     #[doc(hidden)]
     pub abort_at_tick: Option<u64>,
     /// Test-only (the s6_soak late-window determinism seam — the
-    /// 2026-11-23 macOS flake's principled fix, CURRENT-STATUS §8):
+    /// 2026-11-23 macOS flake's principled fix, CURRENT-STATUS §8
+    /// — that doc swept 2026-11-28, recoverable at `ba46501`):
     /// park the I/O worker INSIDE the scripted publication's append
     /// at this scenario tick — the publication is admitted and its
     /// append job started (past the poison and cancellation
@@ -1429,16 +1430,19 @@ impl PersistDemo {
             };
             let during_excursion = antipode.is_some();
             let excursion_target = self.excursion.as_ref().map(|excursion| excursion.region);
-            let presence: Vec<PresenceSample> = match antipode {
-                Some(sample) => vec![sample],
-                None => self.presence.clone(),
-            };
-            // The whole orchestrated boundary — the composed gate, the
-            // presence-driven transitions (the durable crossings when
-            // they occur), and the spine tick — timed as one unit and
-            // reported under its own label, never as bare spine time.
+            // SLICE-13: the tick consumes the presence BY REFERENCE —
+            // the rare excursion branch passes its single sample
+            // (slice::from_ref), the common branch passes the live
+            // presence without the per-tick whole-set clone this
+            // replaced. The slice CONTENT is identical on both arms
+            // (the same samples the cloned Vec carried), so the
+            // simulation inputs — and every output downstream — are
+            // bit-identical.
             let start = Instant::now();
-            let report = self.session.tick(&presence)?;
+            let report = match antipode {
+                Some(sample) => self.session.tick(std::slice::from_ref(&sample))?,
+                None => self.session.tick(&self.presence)?,
+            };
             // SIM-01 (the project-review simulation audit): this tick
             // COMMITTED — `session.tick` returned Ok, the campaign
             // clock advanced — so its time accounting is charged HERE,

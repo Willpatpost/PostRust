@@ -63,11 +63,17 @@
 //! **Indirect proxy commands (6-E2)** — the proxy state's OPTIONAL indirect
 //! member (one level lazier: created at the first INDIRECT-mode populated
 //! frame only, so the direct path's allocation pins pay nothing) is one
-//! persistently mapped host-visible INDIRECT_BUFFER with one 32-byte command
-//! block per frame slot (npc command at +0, vehicle at +16 — the repack's
-//! fixed kind order; the bytes are the pure `proxy_indirect` packing with
+//! persistently mapped host-visible INDIRECT_BUFFER with one 48-byte command
+//! block per frame slot — THREE commands in the repack's fixed kind order
+//! (npc at +0, vehicle at +16, rain at +32; the Era-2 package C rain kind
+//! appended last). The block's shape is defined by `proxy_indirect`'s
+//! constants — `INDIRECT_COMMAND_BYTES` (16 per command), `INDIRECT_KINDS`
+//! (3), `INDIRECT_SLOT_BYTES` (48), `indirect_kind_offset` (the per-kind
+//! offsets above) — the single source this manifest cites: a layout change
+//! must move those constants and the packing tests that pin them, and this
+//! manifest follows. The bytes are the pure `proxy_indirect` packing with
 //! `firstVertex`/`firstInstance` pinned zero, so no `drawIndirectFirstInstance`
-//! feature is required). The write discipline is the instance buffer's own:
+//! feature is required. The write discipline is the instance buffer's own:
 //! slot S's block is written only inside the frame flow that first waited
 //! slot S's fence, immediately before recording the `vkCmdDrawIndirect`
 //! (drawCount 1 per kind) that reads it; the HOST_COHERENT write is visible
@@ -76,8 +82,10 @@
 //! (finding A). The buffer is destroyed only while the device is idle,
 //! after the draws reading it.
 //!
-//! **Destruction order** — `device_wait_idle` → command buffers/pool,
-//! present semaphores, acquire semaphores, fences, query pool → swapchain
+//! **Destruction order** — `device_wait_idle` → the frame state's
+//! query pool, fences, present semaphores, acquire semaphores,
+//! capture pair, overlay slots' mapped buffers, and command pool
+//! last (freeing its command buffers) → swapchain
 //! framebuffers, views, per-image depth views/images/memories, swapchain
 //! (framebuffers **before** the render pass they reference) → pipelines,
 //! layouts, render pass and scene buffers → atlas pool, layout, sampler, image
@@ -216,6 +224,36 @@ pub enum RendererError {
     NoLoader(String),
     /// No physical device exposes the required queue + swapchain support.
     NoDevice(String),
+    /// RENDER-03 (nov29audit): the device's optimal tiling supports
+    /// NONE of the three probed depth formats (D32_SFLOAT,
+    /// D24_UNORM_S8_UINT, D16_UNORM) — renderer construction refuses
+    /// typed instead of the pre-fix unchecked D16_UNORM final arm,
+    /// which contradicted the depth pick's own "never creates an
+    /// invalid device state" doc. The refusal decision is
+    /// `config::negotiate_depth_format` (pure — a real device cannot
+    /// be made to support none of the three, so the matrix battery in
+    /// `config` is the witness surface for this edge).
+    NoDepthFormat,
+    /// RENDER-04 (nov29audit): a physical-device enumeration or
+    /// surface query returned a Vulkan error during candidate
+    /// selection — typed SEPARATELY from [`Self::NoDevice`] (which
+    /// stays the true no-qualifying-device case) so a driver-level
+    /// failure never masquerades as a headless machine. `step` names
+    /// the failed Vulkan query verbatim (one of the four the
+    /// selection ladder issues: `enumerate_physical_devices`,
+    /// `get_physical_device_surface_support`,
+    /// `enumerate_device_extension_properties`,
+    /// `get_physical_device_surface_formats`); `error` carries the
+    /// Vulkan result it returned. Fail-closed: the FIRST non-success
+    /// query aborts selection — an ICD crashing one query is
+    /// environment evidence to report, not a silently-dropped
+    /// otherwise-fine GPU (the audit's exact scenario).
+    DeviceSelection {
+        /// The Vulkan query that failed (verbatim call name).
+        step: &'static str,
+        /// The Vulkan result the query returned.
+        error: vk::Result,
+    },
     /// A Vulkan call failed at runtime.
     Vulkan(String),
     /// SDL could not provide the window's Vulkan surface.
@@ -663,6 +701,16 @@ impl std::fmt::Display for RendererError {
             RendererError::NoDevice(message) => {
                 write!(f, "no suitable Vulkan device ({message})")
             }
+            RendererError::NoDepthFormat => write!(
+                f,
+                "no supported depth format: the device's optimal tiling supports none of the \
+                 probed formats (D32_SFLOAT / D24_UNORM_S8_UINT / D16_UNORM)"
+            ),
+            RendererError::DeviceSelection { step, error } => write!(
+                f,
+                "physical-device selection failed at {step}: {error:?} (a Vulkan query error, \
+                 not the no-qualifying-device case)"
+            ),
             RendererError::Vulkan(message) => write!(f, "Vulkan error: {message}"),
             RendererError::Surface(message) => {
                 write!(f, "SDL could not create the Vulkan surface: {message}")
@@ -865,6 +913,53 @@ mod policy_tests {
         assert!(
             text.contains("device was lost") && text.contains("queue_submit"),
             "the display carries the operation: {text}"
+        );
+    }
+
+    /// RENDER-03 (nov29audit): the none-supported depth refusal is
+    /// TYPED and names the three probed formats — a device whose
+    /// optimal tiling supports none of D32_SFLOAT /
+    /// D24_UNORM_S8_UINT / D16_UNORM refuses construction with this
+    /// arm (the pre-fix `pick_depth_format` final arm returned an
+    /// unchecked D16_UNORM, contradicting the pick's own "never
+    /// creates an invalid device state" doc). The Display contract
+    /// is pinned so the refusal's diagnostic can never silently
+    /// degrade to a generic failure that hides which formats were
+    /// probed.
+    #[test]
+    fn no_depth_format_refusal_names_the_three_probed_formats() {
+        let text = RendererError::NoDepthFormat.to_string();
+        assert!(text.contains("D32_SFLOAT"), "names D32: {text}");
+        assert!(text.contains("D24_UNORM_S8_UINT"), "names D24_S8: {text}");
+        assert!(text.contains("D16_UNORM"), "names D16: {text}");
+    }
+
+    /// RENDER-04 (nov29audit): a physical-device enumeration/query
+    /// failure is typed SEPARATELY from `NoDevice` (which stays the
+    /// true no-qualifying-device case) — a driver-level failure must
+    /// never masquerade as a headless machine. The Display names the
+    /// failed step (the verbatim Vulkan call) and the Vulkan result,
+    /// and must NOT read as the no-suitable-device case: flattening
+    /// this arm into `NoDevice`'s string would reintroduce exactly
+    /// the masquerade this finding is about.
+    #[test]
+    fn device_selection_failure_names_step_and_vk_error() {
+        let text = RendererError::DeviceSelection {
+            step: "enumerate_physical_devices",
+            error: vk::Result::ERROR_INITIALIZATION_FAILED,
+        }
+        .to_string();
+        assert!(
+            text.contains("enumerate_physical_devices"),
+            "names the failed step: {text}"
+        );
+        assert!(
+            text.contains("ERROR_INITIALIZATION_FAILED"),
+            "names the vk error: {text}"
+        );
+        assert!(
+            !text.contains("no suitable Vulkan device"),
+            "a query failure must not read as the no-device case: {text}"
         );
     }
 

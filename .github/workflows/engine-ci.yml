@@ -2,15 +2,19 @@ name: engine-ci
 
 on:
   push:
-    # CI-trigger hygiene (the 2026-11-29 reconciliation, owner-directed):
-    # stage5 (the old sprint) and macos-port (simultaneous development,
-    # no pushed branch) removed as dead entries — origin carries only
-    # main and the integration branch; the integration branch is NOW IN
-    # the filter so its landings auto-verify cross-platform (the campaign
-    # discovered ~25 integrations had run with no CI because this filter
-    # never included it — the exact-head dispatch pattern remains for
-    # chosen verification points).
-    branches: [main, refactor/engineering-excellence]
+    # CI-trigger hygiene (the 2026-11-30 reconciliation, nov29audit
+    # DOCS-06): origin carries main plus the campaign's ee/* lane
+    # branches and the docs/nov29audit register branch — lane work
+    # lands through PRs (the pull_request trigger below), so the
+    # push filter is main alone. The former
+    # refactor/engineering-excellence entry was dead — the branch
+    # was deleted after its PR #75 merge to main, so it could never
+    # match (behaviorally inert, pruned here as dead inventory).
+    # The rule for any FUTURE side branch that should auto-verify
+    # on push without a PR is an owner call — recorded as the
+    # ratification item on the DOCS-06 register row; no policy is
+    # invented here.
+    branches: [main]
     paths:
       - "crates/**"
       - "build/**"
@@ -45,15 +49,57 @@ on:
       # and watching a removed path never fires; the maintained
       # entry documents join it because the docs gate below
       # validates them, so their PRs need the required check too.
+      # (nov29audit DOCS-05, 2026-11-30) EDITOR-ROADMAP.md and
+      # ENGINE-REVIEW-2026-11-29.md join the list: maintained, the
+      # tree's most link-heavy documents (20+ deep #L anchors),
+      # previously covered by neither this filter nor the docs
+      # gate's ENTRY_DOCS — all their links verified resolving at
+      # the audit; the inventory edit is owner-ratified material
+      # (the register row carries the ratification item).
       # The push filter above deliberately carries no docs paths
       # (post-merge re-runs for docs-only merges stay skipped; the
       # PR run already validated the tree) — it gains only the gate
       # scripts, which change executable CI behavior.
       - "docs/engineering-excellence/README.md"
+      - "docs/EDITOR-ROADMAP.md"
+      - "docs/ENGINE-REVIEW-2026-11-29.md"
       - "README.md"
       - "docs/README.md"
       - "docs/PLAYER-INPUT.md"
   workflow_dispatch:
+
+# (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
+# this workflow only reads the repository (checkout + cache restore);
+# the default write-scoped token was an unused grant. Actions' pinned
+# third-party steps (actions/checkout, Swatinem/rust-cache) run under
+# this workflow-level read-only grant.
+permissions:
+  contents: read
+
+# (nov29audit DOCS-09, 2026-11-30 — approved by the evening owner
+# directive §2, which IS the "owner confirm first" the finding
+# required; campaign record OWNER-DIRECTIVE-2026-11-30-evening.md)
+# Top-level concurrency control: without it, superseded runs on the
+# same ref each ran the full ~20-runner matrix — wasted runner
+# minutes, queueing pressure against exact-head verification runs,
+# and racing cache writes. The group is EVENT-DISCRIMINATED and the
+# cancel clause spares manual runs (the directive's non-negotiable
+# carve-out, satisfied by construction on both clauses): a
+# workflow_dispatch run's group (…-workflow_dispatch) is DISTINCT
+# from any push/PR run's (…-push / …-pull_request), so a push can
+# NEVER cancel a manual verification run; and cancel-in-progress
+# evaluates FALSE for workflow_dispatch, so two dispatch runs on
+# the same ref queue rather than cancel each other. Superseded
+# push/PR runs cancel — the newer head's run supersedes them, so a
+# cancelled run loses no evidence. A scheduling control only: the
+# job/check count is UNCHANGED (20; no job or step added or
+# removed). The closing evidence — run logs showing a superseded
+# push run cancelled while a dispatch run runs on — can only exist
+# post-merge on real main runs; the collection plan is on the lane
+# record (postrust-logs review-campaign report na25).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   build-and-test:
@@ -83,7 +129,20 @@ jobs:
       # restored from a cache); caches save from green jobs only.
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # (nov29audit DOCS-16, 2026-11-30; the macOS remainder ruled by
+      # the evening owner directive §3) Linux-only: rustfmt output is
+      # OS-independent, so every other leg re-ran an identical check
+      # (fmt originally ran 3x per run: this matrix's Windows leg +
+      # the macos-arm64 job). The Windows leg was conditioned out
+      # first (the landed DOCS-16 half); the directive's §3 ruling
+      # now drops the macOS leg too — rustfmt is platform-
+      # deterministic for the same source and this Linux leg gates
+      # it on every run, so the macos-arm64 job carries NO fmt step.
+      # The job/check COUNT is unchanged (20 checks — no job added
+      # or removed); the STEP surface shifts: fmt now executes on
+      # ubuntu-latest ONLY.
       - name: Format check
+        if: runner.os == 'Linux'
         run: cargo fmt --all -- --check
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -96,7 +155,14 @@ jobs:
       # gate parse/assert semantics on synthetic logs AND verifies
       # this workflow's shard echoes and assertions derive from the
       # same centralized expectation variables.
+      # (nov29audit DOCS-16, 2026-11-30) Linux-only: the fixture is
+      # bash/awk/grep over synthetic logs and the checked-in workflow
+      # file — OS-independent by construction, so the Windows leg
+      # re-ran an identical check. The step conditions to the Linux
+      # leg (the job/check count is unchanged; the STEP surface
+      # shifts — this gate now executes exactly once per run).
       - name: CI count-gate self-test (the T01 control-plane fixture)
+        if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/ci-count-gate-selftest.sh
       # E1 (project review, 2026-11-29): the docs gate — every local
@@ -110,7 +176,14 @@ jobs:
       # macOS job mirrors CPU gates only — this gate is
       # OS-independent (text + metadata), so the matrix job's two
       # runners cover it.
+      # (nov29audit DOCS-16, 2026-11-30) Linux-only, the same
+      # OS-independence the comment above already documents: the
+      # Windows leg re-ran the identical text+metadata check. The
+      # step conditions to the Linux leg (job/check count unchanged;
+      # the STEP surface shifts — this gate now executes exactly once
+      # per run).
       - name: Docs gate (E1 entry-document links + README crate inventory)
+        if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/ci-docs-gate.sh
       - name: Build
@@ -222,7 +295,7 @@ jobs:
           set -o pipefail
           cargo test -p engine-renderer --release 2>&1 | tee tests-renderer-release.log
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-renderer-release.log)
-          results=$(grep -c 'test result:' tests-renderer-release.log || true)
+          results=$(grep -o 'test result:' tests-renderer-release.log | wc -l)
           # Cycle 6-E scaffold: the renderer release battery
           # 52 -> 61 (the same +9 proxy unit tests).
           # Cycle 6-E implementation: 61 -> 65 (the same +4 repack/
@@ -419,7 +492,65 @@ jobs:
           # confirmed by the exact-head CI run.
           # Out-of-date presentation and semaphore ownership add two
           # platform-independent tests to the renderer unit-test binary.
-          expected=371
+          # (§3.1, 2026-11-30, the s31 lane) +4 platform-independent
+          # passed: the same RegionStatics admission battery rides the
+          # release leg — MEASURED 375/0/9 (the workflow's own awk;
+          # platform-uniform).
+          # (nov29audit order 2, the na3 lane) the same +3 rides the
+          # release leg — MEASURED 378/0/9 composed on the post-na1
+          # tree (the workflow's own awk; platform-uniform).
+          # (nov29audit P3 wave, 2026-11-30, the na6 lane) +1
+          # platform-uniform passed: the RENDER-06 sky disc_dir
+          # nonfinite witness rides the release leg too
+          # (engine-renderer lib 298 -> 299) — MEASURED 379/0/9 at
+          # the lane tree 2801225 (this step's awk, exit 0, zero
+          # failures; platform-uniform).
+          # (nov29audit P3 wave 3, 2026-11-30, the na13 lane) +3
+          # platform-uniform passed: the RENDER-03 support-matrix
+          # battery + the two RENDER-04 Display pins (engine-renderer
+          # lib 379 -> 382) — MEASURED 382/0/9 at the lane tip
+          # 99dc5c7 AND composed at the post-#107 freshness merge
+          # 0c8c0c3 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2); platform-uniform.
+          # (nov29audit P3 wave 4, 2026-11-30, the na15 lane) +5
+          # platform-uniform passed on the release leg too (the
+          # RENDER-07 cohort-digest witnesses ride it): MEASURED
+          # 387/0/9 at the lane tip 72c70e2 AND composed at the
+          # post-#110 freshness merge 8b1c791 (this step's awk,
+          # exit 0, zero failures, seat-verified w/ teeth x2);
+          # platform-uniform.
+          # (nov29audit P4 wave, 2026-11-30, the na20 lane) +7
+          # platform-uniform passed on the release leg too (the
+          # same seven witnesses: lib 307 -> 314) — MEASURED
+          # 394/9 at the lane tip 9e025d3 (this step's awk, exit 0,
+          # seat-verified); platform-uniform.
+          # (2026-12-01 §2e, the cfr lane — the cascade_for
+          # retirement, row 5's device proof) −1 passed: the
+          # retired compatibility form's OWN contract test deleted
+          # with its subject (every invariant it pinned retains a
+          # dedicated unmodified battery — the R9 bit-identity
+          # preservation pin, the padded-finiteness batteries, the
+          # three refusal classes; the report enumerates) —
+          # MEASURED 393/9 at the lane tip cdb68d4 and composed at
+          # the freshness-merged tree through #128 (this step's
+          # awk, exit 0, zero failures, seat-verified w/ teeth — a
+          # nonfinite light at a migrated site surfaces the typed
+          # refusal, never the silent placeholder); the shard sum
+          # control moves 2029 -> 2028 in step.
+          # (2026-12-01 §2a riding list, the r2s lane — the pooled
+          # per-level mip copies + the sRGB post generation) +5
+          # passed: 3 lib tests (the mip_chain_pool_oracle module —
+          # the plan-matches oracle, the per-level bit-compare, the
+          # one-record census + the wiring pins) + 2 color_contract
+          # witnesses (the sRGB-attachment compose narrowing, RED
+          # first at a546f08; the no-encode generation's existence +
+          # difference) — MEASURED 398/9 at the lane tip 38d8d0e
+          # (this step's awk, exit 0, zero failures, seat-verified
+          # w/ teeth x3 + the byte-identity proof: post.spv
+          # sha256-identical to base in BOTH profiles, the composed
+          # source round-trips the base monolith byte-for-byte); the
+          # shard sum control moves 2028 -> 2033 in step.
+          expected=398
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -916,6 +1047,12 @@ jobs:
   # name THE MAIN MATRIX JOB's steps — the cache-safety property it
   # documents, only dependency crates cached / workspace crates
   # always rebuilt from source, holds identically here).
+  # (nov29audit DOCS-12, 2026-11-30) SUPERSESSION: this job runs
+  # NEITHER an activation-isolation gate NOR a Build step — the
+  # carried comment names the main job's steps those references
+  # pointed at, not steps of this job; the cache-safety property it
+  # documents (dependency crates only, workspace crates rebuilt)
+  # is the part that governs here.
   config-batteries:
     name: config-batteries (${{ matrix.os }})
     strategy:
@@ -997,7 +1134,7 @@ jobs:
           plain=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-plain.log)
           cargo test -p engine-persist --no-default-features 2>&1 | tee tests-nodefault.log
           nodefault=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-nodefault.log)
-          results=$(grep -c 'test result:' tests-nodefault.log || true)
+          results=$(grep -o 'test result:' tests-nodefault.log | wc -l)
           excluded=$((plain - nodefault))
           # P2 batch (2026-11-29, review-p2 merged a7657e5): the
           # migrate battery grew 14 -> 26 (PERSIST-04/06/07) and the
@@ -1014,8 +1151,18 @@ jobs:
           # Windows/non-Linux 148 = the same +3 platform-uniform —
           # inference, confirmed by this candidate's own
           # push-triggered CI run.
-          expected_excluded=149
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=148; fi
+          # (nov29audit P4 wave, 2026-11-30, the na18 lane) +2
+          # excluded (the two sqlite-gated na18 witnesses ride the
+          # plain build only): MEASURED plain 820 / local-only 667 /
+          # 12 result lines / excluded 153 Linux (the step's own
+          # awk; non-Linux 152 the same +2); zero FAILED lines.
+          # (the #119 CI incident corrective, 2026-11-30) +1
+          # excluded: the racing-seam isolation witness is
+          # sqlite-gated (it rides the plain build only) — MEASURED
+          # plain 821 / local-only 667 / 12 result lines / excluded
+          # 154 Linux (non-Linux 153 the same +1); zero FAILED lines.
+          expected_excluded=154
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=153; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -1057,6 +1204,22 @@ jobs:
             exit 1
           fi
           echo "E10 headless composition: compile + graph + surface + fingerprint parity green"
+      # (nov29audit SHELL-15, 2026-11-30) The headless composition's
+      # CLIPPY gate: the E10 gate above proves the composition
+      # compiles and its surface battery runs, but clippy — the
+      # -D warnings cleanliness gate every OTHER configuration runs
+      # in the matrix job — never saw this feature composition (the
+      # E10 step is check/test-only; a cfg-armed warning class unique
+      # to the not(presentation) arms would land unreviewed). Same
+      # feature set as the E10 gate, all targets (the composition's
+      # test binaries included), MEASURED green at the na23 lane tree
+      # (exit 0, 6.2 s on the dev pod). No count-gate surface: clippy
+      # emits no test-result lines and this step pins none.
+      - name: Clippy on the headless composition (SHELL-15 — presentation off, sqlite on)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings
 
   # (bc9, 2026-11-29 — the owner-directed CI test sharding, the
   # "windows a/b" ask implemented as the per-crate cut) The
@@ -1150,7 +1313,14 @@ jobs:
       # composite_reader), engine-slice excluded here and carrying
       # crash-test-seams only in its own job, where its
       # dev-dependency edge enables engine-persist/composite-test-
-      # fixture (cargo tree -f '{p} {f}' verified both sides). The
+      # fixture (cargo tree -f '{p} {f}' verified both sides).
+      # (nov29audit DOCS-12, 2026-11-30) SUPERSESSION: the
+      # "heavy-tests job" this paragraph names is GONE — bc11 split
+      # it into the heavy-shard matrix (three per-group --test
+      # lists) and the macos-arm64 job carries the whole-battery
+      # command; the package partition this comment documents (the
+      # five non-slice crates here, engine-slice in the heavy
+      # job's successors) is unchanged. The
       # partition is exact at the CYCLE-3 CONSOLIDATED tree (the
       # cycle-2 main 2ea7622, plus Agent A's C5d discovered-range-
       # observation AND Agent B's B-R1a4 witness-degradation matrix,
@@ -2077,17 +2247,99 @@ jobs:
             shard_packages="-p engine-core -p engine-animation -p engine-shell"
           fi
           cargo test $shard_packages 2>&1 | tee tests-shard-core.log
-          expected=679
+          # (m2b) The M2 shell-input extensions add eight engine-shell cases
+          # (six lib + two input_dispatch, MEASURED 687/2/25 at 78615b8
+          # with this step awk verbatim; the Darwin leg is UNCHANGED at
+          # 626 — engine-shell does not run under the default macOS
+          # harness), moving the tests-shard sum 1939 -> 1947.
+          # (nov29audit order 3, 2026-11-30, the na2 lane) +7
+          # platform-uniform passed: the CORE-01 saturation/segment
+          # witnesses (engine-core lib 456 -> 460) + the CORE-02
+          # sample_pose totality witnesses (engine-animation lib
+          # 38 -> 41) — MEASURED 694/2/25 at the lane tree, composed
+          # on the post-na3 tree (the workflow's own awk, exit 0,
+          # zero failures); the Darwin leg moves 626 -> 633 the same
+          # +7 (pure f32, no cfg gates); the shard sum control moves
+          # 1955 -> 1962 in step.
+          # (nov29audit P3 wave, 2026-11-30, the na6 lane) +5
+          # platform-uniform passed: the CORE-04 pending_look
+          # poisoning witness + the two CORE-07 bounds witnesses
+          # (engine-core lib 460 -> 463) + the two CORE-06
+          # palette-contract witnesses (engine-animation lib 41 ->
+          # 43) — MEASURED 699/2/25 at the lane tree 2801225 (this
+          # step's awk, exit 0, zero failures, seat-verified w/
+          # teeth x2); the Darwin leg moves 633 -> 638 the same +5
+          # (pure f32/bool tests, zero cfg gates); the shard sum
+          # control moves 1963 -> 1969 in step.
+          # (nov29audit P3 wave 2, 2026-11-30, the na11 lane) +4
+          # platform-uniform passed: the CORE-03 cost witness +
+          # differential + the CORE-05 census + bit-identity
+          # differential (engine-core lib 463 -> 465,
+          # engine-animation lib 43 -> 45) — MEASURED 703/2/25 at
+          # the lane tree dd46b51 and composed on the post-#103
+          # freshness merge dc0de33 (this step's awk, exit 0, zero
+          # failures, seat-verified w/ the scan-revert teeth); the
+          # Darwin leg moves 638 -> 642 the same +4 (no cfg gates);
+          # the shard sum control moves 1973 -> 1977 in step.
+          # (nov29audit P3 wave 3, 2026-11-30, the na14 lane) +2
+          # platform-uniform passed: the SHELL-02 typed-Err hint
+          # witness + the SHELL-04 pre-requested-quit witness
+          # (engine-shell lib 36 -> 38) — MEASURED 705/2/25 at the
+          # lane tip 0c62467 AND composed at the post-#107 + #108
+          # freshness merge 5584ad2 (this step's awk, exit 0, zero
+          # failures, seat-verified w/ teeth x2); the Darwin leg is
+          # UNMOVED at 642 (bc10 — engine-shell runs on the
+          # macos-arm64 shell-lib step, not this Darwin leg; the +2
+          # rides that step's relative accounting); the shard sum
+          # control moves 1991 -> 1993 in step.
+          # (nov29audit P4 wave, 2026-11-30, the na19 lane) +3
+          # platform-uniform passed: the CORE-11 PoseLengthMismatch
+          # typed-refusal witnesses (both mismatch directions through
+          # both pub forms) + the CORE-12 posed_box_bounds Option
+          # refusal witness (engine-animation lib 45 -> 48) — MEASURED
+          # 708/2/25 at the lane tip c1618af AND at the post-#113
+          # freshness merge (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2: the CORE-09 cell_grid
+          # re-sort/dedup neutralized -> both canonical-order
+          # batteries RED; the CORE-11 Pose refusal disabled -> the
+          # witness RED at the old panic; restored clean); the Darwin
+          # leg moves 642 -> 645 the same +3 (pure f32/Vec tests, no
+          # cfg gates); the shard sum control moves 2005 -> 2008 in
+          # step.
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +3
+          # platform-uniform passed on the Linux/Windows legs:
+          # engine-shell lib 38 -> 40 (the SHELL-07 SDL-free
+          # target_fps-zero refusal witness + the SHELL-09 CUES
+          # order pin) + tests/input_dispatch 17 -> 18 (the SHELL-08
+          # unpaced-exit witness) — MEASURED 711/2/25 at the merged
+          # tip e4e3389 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2: the SHELL-07 refusal
+          # neutralized -> the witness RED; the SHELL-12 HELP row
+          # re-split -> the corpus RED; restored clean); the Darwin
+          # leg is UNMOVED at 645 (bc10 excludes engine-shell there;
+          # no engine-core/engine-animation change); the shard sum
+          # control moves 2015 -> 2018 in step.
+          # (2026-12-01, the m3e lane — the M3 editor core) +2
+          # platform-uniform passed: the pitch-limit upper-bound
+          # refusal + boundary witnesses (engine-core lib 467 ->
+          # 469) — MEASURED 713/2/25 at the lane tip 494ee31 and
+          # re-measured at the freshness-merged tree through #124
+          # (this step's awk, exit 0, zero failures, seat-verified
+          # w/ teeth x2); the Darwin leg moves 645 -> 647 by the
+          # platform-uniform inference (engine-core is not excluded
+          # there); the shard sum control moves 2019 -> 2021 in
+          # step.
+          expected=713
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=626
+            expected=647
             expected_ignored=1
             expected_results=18
           fi
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-core.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-core.log)
-          results=$(grep -c 'test result:' tests-shard-core.log || true)
+          results=$(grep -o 'test result:' tests-shard-core.log | wc -l)
           echo "shard core: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "SHARD CORE COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "SHARD CORE IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -2161,19 +2413,100 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p engine-persist --features engine-persist/composite-test-fixture 2>&1 | tee tests-shard-persist.log
-          expected=887
+          # (nov29audit order 1, 2026-11-30, the na1 lane) +1
+          # platform-uniform passed: the PERSIST-01 envelope
+          # in-module witness (the out-of-layout region refusal at
+          # the decode surface) — MEASURED 890/0/14 at the lane tree
+          # AND the freshness-merged post-m2c tree (the workflow's
+          # own awk, exit 0, zero failures); all three platform pins
+          # move in step.
+          # (nov29audit order 6, 2026-11-30, the na5 lane) +1
+          # platform-uniform passed: the PERSIST-02 K-vs-R cost
+          # witness (the lib 771 -> 772) — MEASURED 891/0/14 at the
+          # final freshness-merged tip (the workflow's own awk, exit
+          # 0, zero failures); all three platform pins move in step.
+          # (nov29audit P3 wave, 2026-11-30, the na7 lane) +4
+          # platform-uniform passed: the PERSIST-04 read-cost
+          # witness (the counting medium, lib +1) + the PERSIST-05
+          # copy witness + differential (composite_append +2) + the
+          # PERSIST-03 identity differential (the seat amendment,
+          # lib +1) — MEASURED 895/0/14 at the lane tree 1229258 +
+          # the amendment, composed on the post-#102 freshness
+          # merge (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2 + the differential's own
+          # comparator teeth); all three platform pins move in step.
+          # (nov29audit P3 wave 2, 2026-11-30, the na9 lane) +10
+          # platform-uniform passed: the PERSIST-06 descent witness
+          # + the PERSIST-07 barrier witness + differential +
+          # child_entry + the three kill/resume crash-matrix twins +
+          # the three seam tests — MEASURED 905/0/14 at the lane tip
+          # cac4385 and composed on the post-#103 + post-#105
+          # freshness merges (this step's awk, exit 0, zero
+          # failures, seat-verified w/ the batched-skip-revert
+          # teeth; the flagged v2w_f4 first-run flake NOT
+          # reproduced — 18/18 clean seat-run, the load-flake
+          # class); all three platform pins move in step.
+          # (nov29audit P3 wave 3, 2026-11-30, the na12 lane) +1
+          # platform-uniform passed: the PERSIST-09 poison battery
+          # (a reader panicking inside the stats lock must never
+          # disable record()/snapshot() — the recovery takes the
+          # guard via into_inner, the guarded state is plain
+          # counters) — MEASURED 906/0/14 at the lane tip 3ed8bc5
+          # (this step's awk, exit 0, zero failures, seat-verified
+          # w/ the fix-reverted teeth; the local-only gated
+          # literals excluded 151 / 12 result lines HOLD); all three
+          # platform pins move in step.
+          # (nov29audit P4 wave, 2026-11-30, the na18 lane) +7
+          # platform-uniform passed: the PERSIST-10 capture census
+          # witness + the PERSIST-11 racing-seal typed-refusal
+          # witness + the PERSIST-12 preimage Result witness +
+          # totality pin + the PERSIST-14 reanchor census witness +
+          # the PERSIST-15 tier-4 scale pin + the PERSIST-17
+          # lock-free walk witness — MEASURED 913/0/14 at the lane
+          # tip af38de4 AND at the post-#114 freshness merge (this
+          # step's awk, exit 0, zero failures, seat-verified w/
+          # teeth x2: the PERSIST-11 AlreadyExists mapping
+          # neutralized -> the racing-seal witness RED at the Io
+          # masquerade; the PERSIST-17 LocalFileMedium override
+          # re-locked -> the walk witness RED at 4 locking reads;
+          # restored clean); all three platform pins move in step;
+          # the shard sum control moves 2008 -> 2015 in step.
+          # (the #119 CI incident corrective, 2026-11-30) +1
+          # platform-uniform: the racing-seam isolation witness
+          # (the_racing_seal_seam_stays_on_the_arming_thread) — run
+          # 46524009949 root-caused the PERSIST-11 racing-seal seam's
+          # PROCESS-GLOBAL form sabotaging any parallel cutover test
+          # (contradictory_archive_provenance_is_refused read its own
+          # early publication as AlreadySealed); the seam is now
+          # thread-local and the witness pins the isolation —
+          # MEASURED 914/0/14 (this step's awk, exit 0, zero
+          # failures; seat teeth: the transitional global-form
+          # witness RED at the exact incident shape, the fix GREEN
+          # x3); all three platform pins move in step; the shard sum
+          # control moves 2018 -> 2019 in step.
+          # (2026-12-01 §2b, the p17 lane — PERSIST-17's mechanical
+          # follow-ups) +8 unix passed: the 7 walk_lock_census
+          # witnesses + the a12 witness-layer flow witness (the
+          # lib line 793 -> 801; every integration binary unmoved)
+          # — MEASURED 922/0/14 at the lane tip 1051e68 and
+          # re-measured at the freshness-merged tree through #125
+          # (this step's awk, exit 0, zero failures, seat-verified
+          # w/ teeth — the call-site revert -> the census RED at 4);
+          # the a12 witness is unix-gated (Windows +7); the shard
+          # sum control moves 2021 -> 2029 in step.
+          expected=922
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=884 ;;
-            *) expected=834 ;;
+            Darwin) expected=919 ;;
+            *) expected=868 ;;
           esac
           expected_ignored=0
           expected_results=14
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-persist.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-persist.log)
-          results=$(grep -c 'test result:' tests-shard-persist.log || true)
+          results=$(grep -o 'test result:' tests-shard-persist.log | wc -l)
           echo "shard persist: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "SHARD PERSIST COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "SHARD PERSIST IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -2220,12 +2553,82 @@ jobs:
           # the main job renderer-release battery carries the same
           # +2 in its own merge edit); the bc9 shard sum control
           # moves 1935 -> 1937 in step.
-          expected=371
+          # (§3.1, 2026-11-30, the s31 lane) +4 platform-independent
+          # passed: the RegionStatics admission battery (valid admit,
+          # empty/ragged/nonfinite refusals ×2) in the renderer lib —
+          # MEASURED 375/0/9 on the merged tree with this step's own
+          # awk (exit 0, zero failures; platform-uniform: pure CPU
+          # tests); the shard sum control moves 1947 -> 1951 in step.
+          # (nov29audit order 2, 2026-11-30, the na3 lane) +3
+          # platform-uniform passed: the RENDER-01 retain witness
+          # (population_sparse +1) + the RENDER-02 admission witness
+          # (lib +1) + the RENDER-02 chain witness (color_contract
+          # +1) — MEASURED 378/0/9 at the lane tree and composed on
+          # the post-na1 tree (the workflow's own awk, zero
+          # failures); the shard sum control moves 1952 -> 1955 in
+          # step.
+          # (nov29audit P3 wave, 2026-11-30, the na6 lane) +1
+          # platform-uniform passed: the RENDER-06 sky disc_dir
+          # nonfinite witness (engine-renderer lib 298 -> 299) —
+          # MEASURED 379/0/9 at the lane tree 2801225 (this step's
+          # awk, exit 0, zero failures); the shard sum control
+          # moves 1963 -> 1969 in step.
+          # (nov29audit P3 wave 3, 2026-11-30, the na13 lane) +3
+          # platform-uniform passed: the RENDER-03 support-matrix
+          # battery (config.rs) + the RENDER-03/04 Display pins
+          # (vulkan.rs policy_tests) — engine-renderer lib 379 ->
+          # 382 — MEASURED 382/0/9 at the lane tip 99dc5c7 AND
+          # composed at the post-#107 freshness merge 0c8c0c3 (this
+          # step's awk, exit 0, zero failures, seat-verified w/
+          # teeth x2); the shard sum control moves 1988 -> 1991 in
+          # step.
+          # (nov29audit P3 wave 4, 2026-11-30, the na15 lane) +5
+          # platform-uniform passed: the RENDER-07 cohort-gated
+          # would-reuse digest — the per-reuse-frame cost census
+          # battery (RED at base 3d87840, 44936f1: frame-1 instance
+          # digest work 9216 B vs the 3072 B bound) + the cohort/
+          # missed-bump witnesses — MEASURED 387/0/9 at the lane
+          # tip 72c70e2 AND composed at the post-#110 freshness
+          # merge 8b1c791 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x2); platform-uniform; the shard
+          # sum control moves 1993 -> 1998 in step.
+          # (nov29audit P4 wave, 2026-11-30, the na20 lane) +7
+          # platform-uniform passed: the RENDER-10 bound-census +
+          # poison-recovery witnesses, the RENDER-11 advertisement
+          # predicate pin, the RENDER-13 present-latch witness, the
+          # two RENDER-15 per-carve adoption model tests, the RENDER-19
+          # shared-placement differential (engine-renderer lib 307 ->
+          # 314) — MEASURED 394/0/9 at the lane tip 9e025d3 (this
+          # step's awk, exit 0, zero failures, seat-verified w/ teeth
+          # x2: the RENDER-13 latch + RENDER-10 census neutralized ->
+          # RED, restored clean); platform-uniform (all seven pure
+          # CPU, no cfg gates); the shard sum control moves 1998 ->
+          # 2005 in step.
+          # (2026-12-01 §2e, the cfr lane — the cascade_for
+          # retirement) −1 passed: the retired form's own contract
+          # test deleted with its subject (every invariant retains a
+          # dedicated battery, the report enumerates) — MEASURED
+          # 393/0/9 at the lane tip cdb68d4 and composed at the
+          # freshness-merged tree through #128 (this step's awk,
+          # exit 0, zero failures, seat-verified); the shard sum
+          # control moves 2029 -> 2028 in step.
+          # (2026-12-01 §2a riding list, the r2s lane) +5 passed:
+          # the mip_chain_pool_oracle module (3) + the two
+          # color_contract witnesses (the sRGB-attachment compose
+          # narrowing, RED first at a546f08; the no-encode
+          # generation's existence + difference) — MEASURED 398/0/9
+          # at the lane tip 38d8d0e (this step's awk, exit 0, zero
+          # failures, seat-verified w/ teeth x3); the ladder
+          # witness's sRGB pin MOVED to the narrowed composition
+          # with rationale (every still-unsupported shape keeps its
+          # refusal + a new out-of-both-tiers refusal case); the
+          # shard sum control moves 2028 -> 2033 in step.
+          expected=398
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-shard-renderer.log)
-          results=$(grep -c 'test result:' tests-shard-renderer.log || true)
+          results=$(grep -o 'test result:' tests-shard-renderer.log | wc -l)
           echo "shard renderer: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "SHARD RENDERER COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "SHARD RENDERER IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -2252,16 +2655,15 @@ jobs:
       - name: Install pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       # (CI-C1) Rust dependency/build cache, the identical pinned
-      # v2.9.3 configuration as the matrix job (engine -> target,
-      # dependency crates only, save on success), after the pinned
+      # v2.9.3 configuration as the matrix job (the repository-root
+      # workspace and its default target directory, dependency
+      # crates only, save on success), after the pinned
       # toolchain install so the key derives from the active
       # rustc/cargo pair. The per-test-process SDL strategy and every
       # gate below are untouched — the cache only removes dependency
       # recompilation, never test execution.
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "engine -> target"
       - name: Confirm ARM64 runner and Rust host
         shell: bash
         run: |
@@ -2276,8 +2678,13 @@ jobs:
           # is compared exactly, so partial matches are rejected as well.
           rustc_host=$(grep "^host:" <<< "$rustc_vv")
           [ "$rustc_host" = "host: aarch64-apple-darwin" ] || { echo "Rust host is not aarch64-apple-darwin (got: $rustc_host)"; exit 1; }
-      - name: Format check
-        run: cargo fmt --all -- --check
+      # (nov29audit DOCS-16 remainder, 2026-11-30 — the evening owner
+      # directive §3) The macOS fmt leg is DROPPED: rustfmt output is
+      # platform-deterministic for the same source, and the
+      # build-and-test job's Linux leg gates it on every run — the
+      # same redundancy class as the landed Windows conditioning.
+      # Step-surface only: no job or check changes, and this job's
+      # remaining steps are untouched.
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build
@@ -2296,10 +2703,16 @@ jobs:
       # integration suites (every suite under tests/ initializes SDL)
       # executed one test per process (--exact), restoring the
       # one-thread-per-process invariant SDL requires. The shell's LIBRARY
-      # battery contains no SDL initialization at all (the mixer is driven
-      # through MixerCore directly, the documented test seam; frame
-      # statistics and the input state machine are pure computation), so it
-      # runs under the default harness like the SDL-free workspace crates.
+      # battery is SDL-free except ONE test (nov29audit SHELL-04, na14,
+      # 2026-11-30): the pre-requested-quit witness performs exactly one
+      # Platform::init per process, serialized on the lib battery's
+      # cfg(test) sdl_lock (the analog of the integration suites'
+      # common::sdl_lock); every other lib test stays SDL-free (the mixer
+      # is driven through MixerCore directly, the documented test seam;
+      # frame statistics and the input state machine are pure
+      # computation), no RE-init ever occurs — the Apple thread assert
+      # concerns re-init, not first init — so the battery still runs under
+      # the default harness like the SDL-free workspace crates.
       # E4 (project review, 2026-11-29): before this change the workspace
       # command excluded the ENTIRE engine-shell crate — the library
       # battery (the callback mixer, frame statistics, input dispatch)
@@ -2573,6 +2986,14 @@ jobs:
   # cache key per OS (first execution cold, then warm restores); no
   # cross-job shared keys, no workspace-crate caching, the pinned
   # action unchanged.
+  # (nov29audit DOCS-12, 2026-11-30) SUPERSESSION: the main job
+  # (build-and-test) carries NO feature-enabled Tests step since
+  # bc9 — the activation-isolation gate still runs there after
+  # Build, but the "before its feature-enabled Tests" ordering the
+  # paragraph above names is pre-bc9 topology; the feature-enabled
+  # battery lives in the tests-shard job's persist leg. The claim
+  # that matters (the isolation gate runs exactly once, in the main
+  # job) is unchanged.
       # (bc11, 2026-11-29, the owner-directed heavy-suite sharding —
       # the owner ask this lane executes) The ONE serial Tests step this
       # job carried (measured 516s at run 46313263182: heavy-win 9m5s —
@@ -2614,15 +3035,19 @@ jobs:
         run: rustup toolchain install
       - name: Rust build cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: "engine -> target"
       # (CI-C2 §6) The workspace-membership guard: the sharding
       # partition is package-exact, so the package set itself is the
       # coverage contract. Exactly the six authorized members — a
       # NEW package REFUSES here by name (an explicit inventory
-      # review, never a silent omission); new test targets inside
-      # existing packages run automatically but shift the pinned
-      # counts below (the documented maintenance obligation).
+      # review, never a silent omission). New test targets inside
+      # the five tests-shard crates run automatically and shift the
+      # pinned counts below (the documented maintenance obligation);
+      # a new ENGINE-SLICE tests/<name>.rs binary, since bc11, runs
+      # ONLY when a heavy group's --test list names it (the
+      # Linux/Windows heavy commands run listed targets ONLY — the
+      # macOS whole-battery leg would carry it alone, silently) —
+      # the selftest's tree-side enumeration refuses that omission
+      # (DOCS-04, nov29audit).
       - name: Workspace inventory guard (exactly the six authorized packages)
         shell: bash
         run: |
@@ -3778,12 +4203,137 @@ jobs:
           # pp_b1_backup backup-source refusal test (189c755,
           # platform-independent) rides this group - 509 -> 510; the
           # heavy sum control moves 858 -> 860 in step.
-          expected=510
+          # The desktop hub adds one platform-independent engine-slice
+          # lib test (190 -> 191 measured on Windows). The exact g1
+          # invocation measured 511 passed / 47 ignored / 57 summaries,
+          # so the heavy aggregate moves 860 -> 861.
+          # Local preferences and recents add five engine-slice lib
+          # cases (191 -> 196 measured on Windows). The grouped
+          # results are 516 passed / 47 ignored / 57 summaries,
+          # moving the heavy aggregate from 861 to 866.
+          # The PR-2 source-validation witness adds one pp_b1_backup case
+          # (16 -> 17, MEASURED at 439a489 with this step awk verbatim,
+          # zero failures; log reports/pr2-heavy-g1-439a489.log in the
+          # campaign logs), moving the heavy aggregate 866 -> 867.
+          # The M2 editor-room viewport battery adds ten engine-slice lib
+          # cases (196 -> 206 measured; viewport contract battery
+          # 10/10), composing with the PR-2 witness on the merged
+          # tree: 517 + 10 = 527 MEASURED-shape expectation (the
+          # lane measured 526 at its a92b28a base + the workflow awk;
+          # the PR CI run confirms), aggregate 867 -> 877.
+          # (§3.1, 2026-11-30, the s31 lane) the NEW resident-statics
+          # A/B pixel-identity phase MERGED into the existing
+          # encounter framebuffer test (SDL's one-initializing-test-
+          # per-binary rule — the render_orientation precedent; the
+          # separate-test form race-failed on CI run 46376751265,
+          # corrected in the same PR) — the binary's ignored count is
+          # UNCHANGED (one device test, two phases); passed/result
+          # lines unchanged (the viewport battery re-shaped at the
+          # same 10-test count) — MEASURED 527/47/57 on the merged
+          # tree.
+          # (M2 stage C, 2026-11-30, the m2c lane) +12
+          # platform-independent passed: the engine-slice lib only
+          # (206 -> 218 — 8 edit-machine + 2 viewport ray/ground + 2
+          # hub interactive-save/dirty witnesses; no new binaries, no
+          # doc-test code blocks) — MEASURED 539/47/57 at the lane
+          # tree AND re-measured exact on the freshness-merged
+          # post-s31 tree (the workflow's own awk, exit 0, zero
+          # failures, platform-uniform); the heavy sum control moves
+          # 880 -> 892 in step.
+          # (nov29audit order 1, 2026-11-30, the na1 lane) +2
+          # platform-uniform passed: the SLICE-01 recovery
+          # npc-bound witness (crossing +1) + the PERSIST-01
+          # rotation end-to-end witness (pp_b3_rotation parent
+          # 14->15) — MEASURED 529/47/57 at the lane tree, composed
+          # 541/47/57 on the post-m2c tree (539 + 2); the heavy sum
+          # control moves 892 -> 894 in step.
+          # (nov29audit P3 wave, 2026-11-30, the na8 lane) +3
+          # platform-uniform passed: the SLICE-02 identity oracle
+          # (+2: the aggregate-vs-per-occurrence differential + the
+          # end-to-end anchor equality over crafted v3/v4 ledgers)
+          # + the SLICE-03 overflow witness (+1) — engine-slice lib
+          # 218 -> 221 — MEASURED 544/47/57 at the lane tree
+          # badf82e and composed on the post-#101 freshness merge
+          # f79ba97 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x3); the heavy sum control moves
+          # 895 -> 899 in step.
+          # (nov29audit P4 wave, 2026-11-30, the na22 lane) +8
+          # platform-uniform passed: the eight new lib witnesses —
+          # the SLICE-08 drop-accounting differential + its k=251,
+          # 662,741 divergence witness (x2), the SLICE-09
+          # missed-center-ray tripwire (+1), the SLICE-10 zero-max
+          # health-fraction witness (+1), the SLICE-12 episode-bound
+          # should_panic (+1), the SLICE-16 surrogate-pair decode
+          # witnesses (x2), the SLICE-18 packer-domain witness (+1)
+          # — engine-slice lib 221 -> 229 — MEASURED 552/47/57 at
+          # the merged tip 08b5a03 (this step's awk, exit 0, zero
+          # failures, seat-verified w/ teeth x3; g2/g3 unmoved at
+          # 104/14/14 and 253/7/20); the heavy sum control moves
+          # 901 -> 909 in step.
+          # (the #119 CI incident 2, 2026-11-30, run 46533783158)
+          # THE RESULT-LINE GATE HARDENED: the g1 log's 57 result
+          # lines include CHILD-PROCESS summaries (pp_b3_rotation's
+          # seven crash-window children + window_presentation's
+          # twin) — on that run two of them merged onto ONE
+          # physical line (a pipe-timing newline loss, the merged
+          # bytes preserved in the run log), so the LINE-counting
+          # grep read 56 while the awk's field-scan still summed
+          # every entry (passed 556 / ignored 47 both held). Every
+          # result-line gate now counts OCCURRENCES
+          # (grep -o | wc -l) — merge-robust like the awk; the
+          # selftest's parse_counts mirrors it and a merged-line
+          # case pins it (the old parse read 1, the new reads 2).
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +4
+          # platform-uniform passed: engine-slice lib +2 (the
+          # SHELL-10a acceptance-map pair pins) + the engine-slice
+          # bin +2 (the SHELL-27 --frames accept/refuse pair in
+          # main.rs's test module) — MEASURED 556/47/57 at the
+          # merged tip e4e3389 (this step's awk incl. the --doc leg,
+          # exit 0, zero failures, seat-verified w/ teeth x2); the
+          # heavy sum control moves 909 -> 914 in step.
+          # (2026-12-01 §2d, the res lane) +1 platform-uniform
+          # passed: the build_anchor identity-bound lib witness
+          # (na1's recorded residual, closed by the owner's evening
+          # directive) — MEASURED 557/47/57 at the lane tip 08e0a53
+          # (this step's awk incl. the --doc leg, exit 0, zero
+          # failures, seat-verified w/ teeth x3 + the committed-RED
+          # re-run at 49c3290); the heavy sum control moves
+          # 914 -> 916 in step.
+          # (2026-12-01, the m3e lane — the M3 editor core) +12
+          # platform-uniform passed: the op-stack (3) / outliner
+          # (1) / inspector (3) / edit (2) / hub (3) witnesses —
+          # MEASURED 568/47/57 at the lane tip 494ee31 and composed
+          # 569/47/57 at the freshness-merged tree through #124
+          # (this step's awk incl. the --doc leg, exit 0, zero
+          # failures, seat-verified w/ teeth x2 by the seat + x3 by
+          # the lane); the heavy sum control moves 916 -> 928 in
+          # step.
+          # (2026-12-01 §2b, the p17 lane) +2 platform-uniform
+          # passed: the two engine-slice wrapper-dispatch witnesses
+          # (store + worker; the lib line -> 246 at the composed
+          # tree) — MEASURED 558/47/57 at the lane tip 1051e68 and
+          # composed 571/47/57 at the freshness-merged tree through
+          # #125 (this step's awk incl. the --doc leg, exit 0, zero
+          # failures, seat-verified w/ teeth); the heavy sum control
+          # moves 928 -> 930 in step.
+          # (2026-12-01 §2a, the m3r lane — the lit-material
+          # integration, the FIRST renderer task) +1 platform-uniform
+          # passed: the room's Blinn-Phong look witness through the
+          # CPU oracle over the swatch's own decoded texel (the
+          # six room witnesses re-shaped 1:1, count-neutral; the
+          # lib line -> 247 at the composed tree) — MEASURED
+          # 570/47/57 at the lane tip b082ac0 and composed 572/47/57
+          # at the freshness-merged tree through #126 (this step's
+          # awk incl. the --doc leg, exit 0, zero failures,
+          # seat-verified w/ teeth — the scene->None neutralization
+          # -> witnesses 3+4 RED -> restore 13/13); the heavy sum
+          # control moves 930 -> 931 in step.
+          expected=572
           expected_ignored=47
           expected_results=57
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
-          results=$(grep -c 'test result:' tests-heavy-g1.log || true)
+          results=$(grep -o 'test result:' tests-heavy-g1.log | wc -l)
           echo "heavy shard g1: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "HEAVY SHARD G1 COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G1 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -3812,7 +4362,7 @@ jobs:
           expected_results=14
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g2.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g2.log)
-          results=$(grep -c 'test result:' tests-heavy-g2.log || true)
+          results=$(grep -o 'test result:' tests-heavy-g2.log | wc -l)
           echo "heavy shard g2: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "HEAVY SHARD G2 COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G2 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }
@@ -3842,12 +4392,57 @@ jobs:
           # cli_corpus CLI project lifecycle test (189c755,
           # platform-independent) rides this group - 245 -> 246; the
           # heavy sum control moves 858 -> 860 in step.
-          expected=246
+          # (§3.1, 2026-11-30, the s31 lane) +3 platform-independent
+          # passed: the three §3.1 witnesses in encounter_static_range
+          # (the contract admission, the upload-count, the
+          # triangle-set differential) — MEASURED 249/7/20 on the
+          # merged tree with this step's own awk (exit 0, zero
+          # failures; platform-uniform); the heavy sum control moves
+          # 877 -> 880 in step.
+          # (nov29audit order 5, 2026-11-30, the na4 lane) +1
+          # platform-uniform passed: the SHELL-01 corpus witness
+          # (cli_corpus 22 -> 23, the two flag-shaped-value argvs)
+          # — MEASURED 250/7/20 at the lane tip and the final
+          # freshness-merged tip; the heavy sum control moves
+          # 894 -> 895 in step.
+          # (nov29audit P3 wave, 2026-11-30, the na8 lane) +1
+          # platform-uniform passed: the SLICE-04 below-base
+          # hit-target refusal witness (encounter_world 31 -> 32)
+          # — MEASURED 251/7/20 at the lane tree badf82e and
+          # composed on the post-#101 freshness merge f79ba97
+          # (this step's awk, exit 0, zero failures); the heavy sum
+          # control moves 895 -> 899 in step.
+          # (nov29audit P3 wave 2, 2026-11-30, the na10 lane) +2
+          # platform-uniform passed: the SLICE-05 bounded-window +
+          # fold witnesses (encounter_world 31 -> 33) — MEASURED
+          # 253/7/20 at the lane tip f0b3d68 and composed on the
+          # post-#104 freshness merge (this step's awk, exit 0, zero
+          # failures, seat-verified w/ the cap-neutralized teeth);
+          # NO fingerprint repin — all four D5 scenario digests
+          # green at their ORIGINAL literals (the fold is the
+          # identity when the cap never bites; the legacy-oracle
+          # battery pins it permanently); the heavy sum control
+          # moves 899 -> 901 in step.
+          # (nov29audit P4 wave, 2026-11-30, the na23 lane) +1
+          # platform-uniform passed: the SHELL-10b resolved-present
+          # word witness (cli_corpus 23 -> 24) — MEASURED 254/7/20
+          # at the merged tip e4e3389 (this step's awk, exit 0,
+          # zero failures, seat-verified w/ teeth x2); the heavy sum
+          # control moves 909 -> 914 in step.
+          # (2026-12-01 §2d, the res lane) +1 platform-uniform
+          # passed: the --app flag-shaped-root corpus witness
+          # (na4's recorded residual — `--app new --no-overlay`
+          # created a project named `--no-overlay` at the base;
+          # cli_corpus 24 -> 25) — MEASURED 255/7/20 at the lane
+          # tip 08e0a53 (this step's awk, exit 0, zero failures,
+          # seat-verified w/ teeth x3 + the committed-RED re-run at
+          # 49c3290); the heavy sum control moves 914 -> 916 in step.
+          expected=255
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g3.log)
-          results=$(grep -c 'test result:' tests-heavy-g3.log || true)
+          results=$(grep -o 'test result:' tests-heavy-g3.log | wc -l)
           echo "heavy shard g3: $passed passed, $ignored ignored, $results test-result lines (expected $expected / $expected_ignored / $expected_results)"
           [ "$passed" -eq "$expected" ] || { echo "HEAVY SHARD G3 COUNT MISMATCH: $passed != $expected"; exit 1; }
           [ "$ignored" -eq "$expected_ignored" ] || { echo "HEAVY SHARD G3 IGNORED MISMATCH: $ignored != $expected_ignored"; exit 1; }

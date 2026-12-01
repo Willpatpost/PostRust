@@ -52,6 +52,12 @@
 //! Windows (`FlushFileBuffers` requires it — the B2 lesson). The
 //! capture-phase failure (`AbortedBeforeCommit`) is definitive — no
 //! commit record was attempted, so nothing actionable exists.
+//! (nov29audit PERSIST-07) The ONE exception is the rotation's
+//! batched re-anchor mode ([`T1Journal::begin_batched_reanchor`]):
+//! the successor journal is inert until the pointer flip, so its
+//! re-appended records defer the barrier to the batch's single
+//! pre-flip fsync — the live commit path's per-transaction contract
+//! above is unchanged.
 //!
 //! **Torn tails and committed-history corruption (the documented
 //! rules).** The writer never appends past an unresolved tail
@@ -104,7 +110,9 @@
 //! **Placement and efficiency:** the journal operates at
 //! deactivation, milestone, and encounter boundaries — never in
 //! per-NPC hot paths, never per tick; exactly one fsync per
-//! completed transaction (and one at creation); bounded parsing
+//! completed transaction (and one at creation; the rotation's
+//! re-anchor batch carries ONE pre-flip barrier instead — see
+//! [`T1Journal::begin_batched_reanchor`]); bounded parsing
 //! throughout (every count and blob is checked against its
 //! documented maximum and the remaining input before allocation);
 //! synchronous-first. The journal's own tier mirrors the medium's:
@@ -935,6 +943,46 @@ impl JournalFaultControl {
             Some(FaultAction::InjectError) => Err(io::Error::other("fault-injected")),
         }
     }
+}
+
+/// (nov29audit PERSIST-07 witness) TEST-ONLY: the per-path
+/// durability-barrier census — every successful `sync_all` a
+/// journal instance issues, keyed by the journal's own path (a
+/// fresh nanos-unique rotation generation starts at an implicitly
+/// zero entry; the path key isolates concurrently running tests in
+/// the shared test process). This bridges the observability gap the
+/// rotation's internal successor journal creates: its per-instance
+/// [`T1Journal::sync_count`] dies with the instance, while the
+/// rotation's cost contract (one pre-flip barrier per re-anchor
+/// batch, not one per retained record) is a property of the FILE's
+/// barrier history. The counter lives and dies with the test build
+/// — production builds carry nothing. (A `Vec` of pairs, not a
+/// map: `Vec::new` is a const initializer; the census is
+/// test-build-only and small.)
+#[cfg(test)]
+pub(crate) static SYNC_CENSUS: std::sync::Mutex<Vec<(PathBuf, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
+// (nov29audit PERSIST-10, test-build-only) The capture path's
+// envelope-batch deep-clone census: one increment at EACH site the
+// staged batch is deep-copied — the pipeline's staged clone that
+// builds the append input (`STAGED_BATCH_CLONES`) and the journal's
+// committed-state clone that retains the envelopes after the append
+// (`COMMITTED_BATCH_CLONES`). Counted per capture (a batch clone,
+// whatever the envelope count; the deep cost is one clone times the
+// batch's envelopes — sub-spans and dependencies included). The
+// audit's fixed path (the append takes `&mut` and DRAINS the batch
+// into the committed state; the capture moves `mem::take`) carries
+// ZERO at both sites — the pinned invariant the pipeline witness
+// asserts. Thread-attributed (the na11 census precedent): each
+// test's thread counts only its own captures, never a parallel
+// test's.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static STAGED_BATCH_CLONES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static COMMITTED_BATCH_CLONES: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
 }
 
 // ------------------------------------------------------------ wire forms
@@ -2664,6 +2712,9 @@ pub struct T1Journal {
     acknowledged: BTreeSet<TransactionId>,
     fault: Option<JournalFaultControl>,
     sync_count: u64,
+    /// (nov29audit PERSIST-07) The batched re-anchor mode's arm —
+    /// see [`Self::begin_batched_reanchor`].
+    reanchor_batch: bool,
     #[cfg(test)]
     next_sync_handle: Option<File>,
     platform_tier: SyncTier,
@@ -2720,6 +2771,7 @@ impl T1Journal {
             acknowledged: BTreeSet::new(),
             fault,
             sync_count: 0,
+            reanchor_batch: false,
             #[cfg(test)]
             next_sync_handle: None,
             platform_tier: platform_tier(),
@@ -2819,6 +2871,7 @@ impl T1Journal {
             acknowledged: BTreeSet::new(),
             fault: None,
             sync_count: 0,
+            reanchor_batch: false,
             #[cfg(test)]
             next_sync_handle: None,
             platform_tier: platform_tier(),
@@ -2999,6 +3052,7 @@ impl T1Journal {
             acknowledged: BTreeSet::new(),
             fault: None,
             sync_count: 0,
+            reanchor_batch: false,
             #[cfg(test)]
             next_sync_handle: None,
             platform_tier: platform_tier(),
@@ -3136,9 +3190,16 @@ impl T1Journal {
     /// after the synchronization (requirement C). A duplicate
     /// identity is recognized idempotently (the existing committed
     /// state returns; no second frame, no second application).
+    /// (nov29audit PERSIST-10) The input is taken by MUTABLE
+    /// reference and, on success, the envelope batch and plan MOVE
+    /// into the journal's committed state — no deep clone of the
+    /// consequential payload anywhere on the append path. Every
+    /// failure path (including the ambiguous-commit window) returns
+    /// BEFORE the move, leaving the input intact for the caller's
+    /// reconciliation and retry.
     pub fn append_transaction(
         &mut self,
-        input: &TransactionInput,
+        input: &mut TransactionInput,
     ) -> Result<JournalReceipt, JournalError> {
         // Pre-write validation — nothing written on failure.
         if input.envelopes.len() as u64 > MAX_JOURNAL_ENVELOPES {
@@ -3273,24 +3334,39 @@ impl T1Journal {
                 stage: CommitStage::Write,
                 source: e,
             })?;
-        // The one durability barrier of the completed transaction.
-        self.sync_commit(id)?;
-        self.fault_commit(JournalFaultPoint::AfterSync, id)?;
+        // (nov29audit PERSIST-07) The completed transaction's
+        // durability barrier: ONE per transaction on the live
+        // commit path; inside the re-anchor batch it is DEFERRED to
+        // the batch's single pre-flip barrier
+        // ([`Self::finish_batched_reanchor`]) — the successor is
+        // inert until the flip, and the flip never names an
+        // un-barriered file.
+        if !self.reanchor_batch {
+            self.sync_commit(id)?;
+            self.fault_commit(JournalFaultPoint::AfterSync, id)?;
+        }
         self.state.append_offset = end;
         self.state.tail_resolved = true;
         self.needs_reconciliation = false;
 
+        // (nov29audit PERSIST-10) The record count is captured
+        // before the move — the receipt below reports it after the
+        // batch has left the input.
+        let record_count = input.envelopes.len() as u64;
         let transaction = CommittedTransaction {
             id,
             sequence,
-            record_count: input.envelopes.len() as u64,
+            record_count,
             digest,
-            envelopes: input.envelopes.clone(),
+            // The MOVE (the audit's fix): the staged batch and the
+            // plan become the journal's committed state exactly once
+            // — never deep-cloned.
+            envelopes: std::mem::take(&mut input.envelopes),
             position: input.position,
             classification: input.classification,
             dependencies,
             frontier,
-            plan: input.plan.clone(),
+            plan: std::mem::take(&mut input.plan),
         };
         self.state
             .committed_index
@@ -3303,7 +3379,7 @@ impl T1Journal {
         Ok(JournalReceipt {
             id,
             sequence,
-            record_count: input.envelopes.len() as u64,
+            record_count,
             digest,
             classification: input.classification,
         })
@@ -3349,7 +3425,13 @@ impl T1Journal {
                 stage: CommitStage::Write,
                 source: e,
             })?;
-        self.sync_commit(target)?;
+        // (nov29audit PERSIST-07) The cancellation record's barrier
+        // follows the same policy as the transaction's: one per
+        // record on the live path, deferred to the batch's single
+        // pre-flip barrier inside the re-anchor batch.
+        if !self.reanchor_batch {
+            self.sync_commit(target)?;
+        }
         self.state.append_offset = end;
         self.needs_reconciliation = false;
         self.state.canceled_ids.insert(target);
@@ -3495,7 +3577,9 @@ impl T1Journal {
     /// An aborted attempt leaves no durable trace of its transaction
     /// identity (reconciliation classifies it `NotCommitted`); the
     /// `Readable` state of its capture frames is visible per
-    /// consequence identity via [`Self::identity_status`].
+    /// consequence identity via [`Self::identity_status`] (hidden
+    /// for its O(committed × envelopes) scan cost — see that
+    /// method's note).
     pub fn transaction_status(&self, id: TransactionId) -> Option<TransactionDurability> {
         if self.state.committed_index.contains_key(&id) {
             if self.acknowledged.contains(&id) {
@@ -3513,6 +3597,26 @@ impl T1Journal {
     /// that exist and parse in the inert tail (an aborted attempt —
     /// never actionable); committed identities report the state of
     /// their containing transaction.
+    ///
+    /// (nov29audit PERSIST-08) **Hidden for cost — one call is a
+    /// scan:** every committed transaction × every envelope, in
+    /// journal-sequence order, per queried identity. A miss — or a
+    /// hit on the newest transaction, the last in sequence order —
+    /// touches every envelope: O(committed × envelopes), linear in
+    /// the journal's whole history per query (measured at the audit
+    /// base: 4,096 envelope touches and a ~46 µs median for ONE
+    /// query over 256 committed transactions × 16 envelopes, ~139×
+    /// the indexed lookup; the full A/B is recorded in the na12 lane
+    /// report). The indexed per-key path is the `TransactionId`
+    /// family — [`Self::transaction_position`],
+    /// [`Self::is_committed`], [`Self::transaction_status`] — over
+    /// the committed index, and a caller that submitted a
+    /// transaction already holds the id its identities derive
+    /// ([`TransactionInput::transaction_id`]). No production caller
+    /// exists today; if a real per-key consumer appears, earn an
+    /// identity → transaction index at the admission sites rather
+    /// than scaling this scan.
+    #[doc(hidden)]
     pub fn identity_status(&self, identity: ConsequenceId) -> Option<TransactionDurability> {
         for transaction in &self.state.committed {
             if transaction
@@ -3678,6 +3782,42 @@ impl T1Journal {
             })
     }
 
+    /// (nov29audit PERSIST-07) THE BATCHED RE-ANCHOR MODE —
+    /// crate-private, for the rotation's successor construction
+    /// only: while active, [`Self::append_transaction`] and
+    /// [`Self::append_cancellation`] defer their per-record
+    /// durability barrier to the batch's ONE pre-flip barrier
+    /// ([`Self::finish_batched_reanchor`]). The mode changes the
+    /// fsync POLICY and nothing else — the framing, the record
+    /// order, the in-memory state transitions, and the capture-phase
+    /// fault windows are byte-for-byte the live path's, so the
+    /// successor file a valid rotation produces is identical to the
+    /// per-record-barrier path's (the differential witness pins
+    /// this). The successor is inert until the pointer flip, and
+    /// the flip never names an un-barriered file: a death inside
+    /// the batch leaves the pointer naming the legacy journal (a
+    /// superset) and a partial or complete-but-inert successor the
+    /// scan refuses or recovers correctly — never a silent
+    /// corruption.
+    pub(crate) fn begin_batched_reanchor(&mut self) {
+        self.reanchor_batch = true;
+    }
+
+    /// (nov29audit PERSIST-07) The re-anchor batch's ONE durability
+    /// barrier — the single fsync before the successor may be
+    /// verified and flipped onto. A no-op when no batch is active;
+    /// an I/O failure propagates typed (the rotation refuses with
+    /// nothing flipped — the caller stays on the legacy journal,
+    /// exactly like every other pre-flip failure).
+    pub(crate) fn finish_batched_reanchor(&mut self) -> Result<(), JournalError> {
+        if !self.reanchor_batch {
+            return Ok(());
+        }
+        self.reanchor_batch = false;
+        self.sync()
+            .map_err(|e| io_err("sync re-anchor batch", &self.path, e))
+    }
+
     #[cfg(test)]
     pub(crate) fn use_handle_for_next_sync(&mut self, handle: File) {
         self.next_sync_handle = Some(handle);
@@ -3692,6 +3832,13 @@ impl T1Journal {
         let file = &self.file;
         file.sync_all().map(|()| {
             self.sync_count += 1;
+            #[cfg(test)]
+            if let Ok(mut census) = SYNC_CENSUS.lock() {
+                match census.iter_mut().find(|(path, _)| *path == self.path) {
+                    Some(entry) => entry.1 += 1,
+                    None => census.push((self.path.clone(), 1)),
+                }
+            }
         })
     }
 
@@ -4021,7 +4168,7 @@ mod tests {
         let mut journal = T1Journal::open(&path).unwrap();
         let mut receipts = Vec::new();
         for index in 1..=3u64 {
-            let receipt = journal.append_transaction(&tx_input(index)).unwrap();
+            let receipt = journal.append_transaction(&mut tx_input(index)).unwrap();
             assert_eq!(receipt.sequence, index);
             receipts.push(receipt);
         }
@@ -4046,12 +4193,138 @@ mod tests {
         assert_eq!(again, scan);
     }
 
+    /// (nov29audit PERSIST-07) The batched re-anchor mode's seam
+    /// contract, directly on one instance: the whole batch —
+    /// transactions AND cancellations — carries ONE durability
+    /// barrier (the creation barrier plus the single pre-flip
+    /// batch barrier), while the live path above keeps its one
+    /// fsync per completed record. The bytes are the live path's:
+    /// the scan verifies every record exactly as the per-record
+    /// barrier path wrote them.
+    #[test]
+    fn the_batched_re_anchor_defers_the_whole_batch_to_one_barrier() {
+        let dir = TestDir::new("reanchor-one-barrier");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        journal.begin_batched_reanchor();
+        let mut receipts = Vec::new();
+        for index in 1..=3u64 {
+            let receipt = journal.append_transaction(&mut tx_input(index)).unwrap();
+            receipts.push(receipt);
+        }
+        let target = receipts[2].id;
+        journal
+            .append_cancellation(target, CancellationReason::ApplicationPolicy, b"reanchor")
+            .unwrap();
+        assert_eq!(
+            journal.sync_count(),
+            1,
+            "the creation barrier alone — no per-record barrier inside the batch"
+        );
+        journal.finish_batched_reanchor().unwrap();
+        assert_eq!(
+            journal.sync_count(),
+            1 + 1,
+            "the creation barrier plus THE ONE pre-flip batch barrier"
+        );
+        drop(journal);
+        let scan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(scan.tail, TailState::Clean);
+        assert_eq!(scan.committed.len(), 3);
+        assert_eq!(scan.cancellations.len(), 1);
+        assert_eq!(scan.cancellations[0].target, target);
+    }
+
+    /// (nov29audit PERSIST-07) The dropped batch — the in-process
+    /// twin of a death inside the batch: no barrier ran (the
+    /// per-path census shows the creation barrier alone), and the
+    /// next open resolves the file through the ordinary tail
+    /// discipline — every completed record stands, nothing is
+    /// fabricated, nothing replays partially.
+    #[test]
+    fn a_dropped_batched_re_anchor_runs_no_barrier_and_resolves_on_reopen() {
+        let dir = TestDir::new("reanchor-dropped");
+        let path = dir.journal();
+        {
+            let mut journal = T1Journal::open(&path).unwrap();
+            journal.begin_batched_reanchor();
+            journal.append_transaction(&mut tx_input(1)).unwrap();
+            journal.append_transaction(&mut tx_input(2)).unwrap();
+            // Dropped WITHOUT finish: the batch's barrier never
+            // runs — the death shape.
+        }
+        {
+            let census = SYNC_CENSUS.lock().unwrap();
+            let barriers = census
+                .iter()
+                .find(|(censused, _)| *censused == path)
+                .map(|&(_, count)| count)
+                .unwrap_or(0);
+            assert_eq!(
+                barriers, 1,
+                "the creation barrier alone — the batch's barrier never ran"
+            );
+        }
+        let journal = T1Journal::open(&path).unwrap();
+        assert_eq!(journal.transactions().len(), 2);
+        assert_eq!(
+            journal.sync_count(),
+            0,
+            "the reopen itself performs no barrier"
+        );
+        let scan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(scan.tail, TailState::Clean);
+        assert_eq!(scan.committed.len(), 2);
+    }
+
+    /// (nov29audit PERSIST-07) The batched mode preserves the
+    /// capture-phase abort windows verbatim: an injected failure
+    /// during the capture frames is the clean, retry-safe
+    /// `AbortedBeforeCommit` (nothing actionable written) — the
+    /// deferred barrier changes nothing about the crash windows
+    /// BEFORE the commit record.
+    #[test]
+    fn the_batched_mode_preserves_the_capture_phase_abort_windows() {
+        let dir = TestDir::new("reanchor-capture-abort");
+        let path = dir.journal();
+        // The prefix on a clean handle (the fault arm fires at
+        // EVERY capture phase — the journal_process discipline:
+        // drop, then the faulted open for the batched append).
+        let mut journal = T1Journal::open(&path).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        drop(journal);
+        let control = JournalFaultControl::new()
+            .arm(JournalFaultPoint::MidCaptureWrite, FaultAction::InjectError);
+        let mut journal = T1Journal::open_with(&path, Some(control)).unwrap();
+        journal.begin_batched_reanchor();
+        let error = journal.append_transaction(&mut tx_input(2)).unwrap_err();
+        assert!(matches!(error, JournalError::AbortedBeforeCommit { .. }));
+        // The rotation's shape on a capture-phase failure: drop —
+        // no finish, no barrier beyond the creation one.
+        drop(journal);
+        let scan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(scan.committed.len(), 1, "the first transaction stands");
+        assert!(
+            matches!(scan.tail, TailState::Inert { .. }),
+            "the aborted attempt is the inert tail the scan refuses: {:?}",
+            scan.tail
+        );
+        let mut journal = T1Journal::open(&path).unwrap();
+        journal.begin_batched_reanchor();
+        let receipt = journal.append_transaction(&mut tx_input(2)).unwrap();
+        journal.finish_batched_reanchor().unwrap();
+        assert_eq!(receipt.id, tx_input(2).transaction_id().unwrap());
+        let rescan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(rescan.committed.len(), 2, "the retry commits exactly once");
+        assert_eq!(rescan.tail, TailState::Clean);
+    }
+
     #[test]
     fn acknowledged_is_session_scoped_never_fabricated() {
         let dir = TestDir::new("ack-session");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        let receipt = journal.append_transaction(&tx_input(1)).unwrap();
+        let receipt = journal.append_transaction(&mut tx_input(1)).unwrap();
         assert_eq!(
             journal.transaction_status(receipt.id),
             Some(TransactionDurability::AcknowledgedT1)
@@ -4076,9 +4349,9 @@ mod tests {
     fn captures_without_commit_are_inert_readable_state() {
         let dir = TestDir::new("missing-commit");
         let path = dir.journal();
-        let input = tx_input(1);
+        let mut input = tx_input(1);
         let mut journal = faulted(&path, JournalFaultPoint::CapturesWritten).unwrap();
-        let error = journal.append_transaction(&input).unwrap_err();
+        let error = journal.append_transaction(&mut input).unwrap_err();
         assert!(matches!(error, JournalError::AbortedBeforeCommit { .. }));
         drop(journal);
 
@@ -4103,7 +4376,7 @@ mod tests {
         // The inert tail was resolved by the open-for-write; a retry
         // appends cleanly.
         let mut retry = reloaded;
-        let receipt = retry.append_transaction(&input).unwrap();
+        let receipt = retry.append_transaction(&mut input).unwrap();
         assert_eq!(receipt.id, id, "the retry preserves the identity");
         assert_eq!(retry.transactions().len(), 1);
         assert_eq!(
@@ -4117,8 +4390,8 @@ mod tests {
         let dir = TestDir::new("torn-tail");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         drop(journal);
 
         // A torn trailing frame after two complete transactions.
@@ -4140,7 +4413,7 @@ mod tests {
         // Open-for-write resolves the tail and appends cleanly.
         let mut journal = T1Journal::open(&path).unwrap();
         assert_eq!(journal.transactions().len(), 2);
-        journal.append_transaction(&tx_input(3)).unwrap();
+        journal.append_transaction(&mut tx_input(3)).unwrap();
         let rescan = T1Journal::scan_file(&path).unwrap();
         assert_eq!(rescan.committed.len(), 3);
         assert_eq!(rescan.tail, TailState::Clean);
@@ -4151,7 +4424,7 @@ mod tests {
         let dir = TestDir::new("zero-fill");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
         drop(journal);
         let mut file = OpenOptions::new().append(true).open(&path).unwrap();
         file.write_all(&[0u8; 16]).unwrap();
@@ -4168,7 +4441,7 @@ mod tests {
         ));
         let mut journal = T1Journal::open(&path).unwrap();
         assert_eq!(journal.transactions().len(), 1);
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         assert_eq!(T1Journal::scan_file(&path).unwrap().committed.len(), 2);
     }
 
@@ -4206,8 +4479,8 @@ mod tests {
         let dir = TestDir::new("truncated-frame");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         drop(journal);
         let full = fs::read(&path).unwrap();
         // Truncate into the second transaction's commit record — a
@@ -4243,7 +4516,7 @@ mod tests {
         let dir = TestDir::new("wrap-window-length");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
         drop(journal);
 
         // The repro: a frame header whose declared length is u64::MAX
@@ -4296,8 +4569,8 @@ mod tests {
         let dir = TestDir::new("corrupt-capture");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         drop(journal);
         let original = fs::read(&path).unwrap();
 
@@ -4406,7 +4679,7 @@ mod tests {
         let dir = TestDir::new("sequence-gap");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
         drop(journal);
 
         // Hand-append a commit with sequence 3 (a gap at 2).
@@ -4469,8 +4742,8 @@ mod tests {
         let dir = TestDir::new("tamper-commit-id");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         drop(journal);
         let original = fs::read(&path).unwrap();
         let starts = frame_starts(&original);
@@ -4503,8 +4776,8 @@ mod tests {
         let dir = TestDir::new("inserted-garbage");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         drop(journal);
         let original = fs::read(&path).unwrap();
         let starts = frame_starts(&original);
@@ -4545,8 +4818,8 @@ mod tests {
         let dir = TestDir::new("corrupt-tail");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         drop(journal);
         let original = fs::read(&path).unwrap();
         // Garbage after the last commit: the trailing region, inert —
@@ -4560,7 +4833,7 @@ mod tests {
         assert!(matches!(scan.tail, TailState::Inert { .. }));
         let mut journal = T1Journal::open(&path).unwrap();
         assert_eq!(journal.transactions().len(), 2);
-        journal.append_transaction(&tx_input(3)).unwrap();
+        journal.append_transaction(&mut tx_input(3)).unwrap();
         assert_eq!(T1Journal::scan_file(&path).unwrap().committed.len(), 3);
     }
 
@@ -4570,11 +4843,11 @@ mod tests {
     fn ambiguous_sync_reconciles_committed_without_fabricated_ack() {
         let dir = TestDir::new("ambiguous-sync");
         let path = dir.journal();
-        let input = tx_input(1);
+        let mut input = tx_input(1);
         let mut journal = faulted(&path, JournalFaultPoint::CommitWritten).unwrap();
         // The commit frame is fully written; the injected failure
         // fires before the sync acknowledgment returns.
-        let error = journal.append_transaction(&input).unwrap_err();
+        let error = journal.append_transaction(&mut input).unwrap_err();
         assert!(matches!(
             error,
             JournalError::AmbiguousCommit {
@@ -4611,10 +4884,10 @@ mod tests {
             JournalFaultControl::new()
                 .arm(JournalFaultPoint::CommitWritten, FaultAction::InjectError),
         );
-        let input = tx_input(1);
+        let mut input = tx_input(1);
         let before = journal.sync_count();
         assert!(matches!(
-            journal.append_transaction(&input),
+            journal.append_transaction(&mut input),
             Err(JournalError::AmbiguousCommit {
                 stage: CommitStage::Sync,
                 ..
@@ -4628,7 +4901,7 @@ mod tests {
         assert_eq!(journal.sync_count(), before + 1);
         assert!(!journal.acknowledged_this_session(input.transaction_id().unwrap()));
         journal.fault = None;
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         assert_eq!(
             scan_bound_file(&path, &founding, &root_id)
                 .unwrap()
@@ -4643,7 +4916,7 @@ mod tests {
         let dir = TestDir::new("append-budget");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        let committed = journal.append_transaction(&tx_input(1)).unwrap();
+        let committed = journal.append_transaction(&mut tx_input(1)).unwrap();
         let original = read_journal_bytes(&path).unwrap();
         // Model the last committed boundary of a nearly full generation
         // without allocating a multi-gigabyte fixture.
@@ -4657,7 +4930,7 @@ mod tests {
                 })
             ))
         };
-        assert_limit(journal.append_transaction(&tx_input(2)).unwrap_err());
+        assert_limit(journal.append_transaction(&mut tx_input(2)).unwrap_err());
         assert_limit(
             journal
                 .append_cancellation(committed.id, CancellationReason::CausalSupersession, b"")
@@ -4670,14 +4943,14 @@ mod tests {
     fn capture_phase_failure_retries_on_the_same_handle() {
         let dir = TestDir::new("capture-retry-live");
         let path = dir.journal();
-        let input = tx_input(1);
+        let mut input = tx_input(1);
         let mut journal = faulted(&path, JournalFaultPoint::MidCaptureWrite).unwrap();
         assert!(matches!(
-            journal.append_transaction(&input),
+            journal.append_transaction(&mut input),
             Err(JournalError::AbortedBeforeCommit { .. })
         ));
         journal.fault = None;
-        journal.append_transaction(&input).unwrap();
+        journal.append_transaction(&mut input).unwrap();
         let scan = T1Journal::scan_file(&path).unwrap();
         assert_eq!(scan.committed.len(), 1);
         assert_eq!(scan.tail, TailState::Clean);
@@ -4687,9 +4960,9 @@ mod tests {
     fn ambiguous_abort_retries_idempotently_without_duplicates() {
         let dir = TestDir::new("abort-retry");
         let path = dir.journal();
-        let input = tx_input(1);
+        let mut input = tx_input(1);
         let mut journal = faulted(&path, JournalFaultPoint::CapturesWritten).unwrap();
-        let error = journal.append_transaction(&input).unwrap_err();
+        let error = journal.append_transaction(&mut input).unwrap_err();
         assert!(matches!(error, JournalError::AbortedBeforeCommit { .. }));
 
         // Reconciliation: no valid commit frame — retry-safe.
@@ -4698,18 +4971,29 @@ mod tests {
             WriteReconciliation::NotCommitted
         );
         drop(journal);
+        // (nov29audit PERSIST-10) The retry consumes the input (the
+        // successful append moves the batch into the committed
+        // state), so the expected identity is derived BEFORE the
+        // append — the assertion's strength is unchanged.
+        let expected_id = input.transaction_id().unwrap();
         // The retry (a fresh session — the fault does not re-arm)
         // preserves the identity and commits exactly once.
         let mut journal = T1Journal::open(&path).unwrap();
-        let receipt = journal.append_transaction(&input).unwrap();
-        assert_eq!(receipt.id, input.transaction_id().unwrap());
+        let receipt = journal.append_transaction(&mut input).unwrap();
+        assert_eq!(receipt.id, expected_id);
         assert_eq!(journal.transactions().len(), 1);
 
-        // A duplicate append of the same input is recognized
-        // idempotently — no second frame, no second fsync.
+        // A duplicate append of the same transactional CONTENT is
+        // recognized idempotently — no second frame, no second
+        // fsync. (nov29audit PERSIST-10) The retry above CONSUMED
+        // the input (the batch moved into the journal's committed
+        // state), so the duplicate is a freshly built input with
+        // the same content — the idempotent-recognition contract is
+        // the content identity, which the re-derivation reproduces.
+        let mut duplicate = tx_input(1);
         let file_len = fs::metadata(&path).unwrap().len();
         let syncs = journal.sync_count();
-        let recognized = journal.append_transaction(&input).unwrap();
+        let recognized = journal.append_transaction(&mut duplicate).unwrap();
         assert_eq!(recognized.id, receipt.id);
         assert_eq!(recognized.sequence, receipt.sequence);
         assert_eq!(fs::metadata(&path).unwrap().len(), file_len);
@@ -4731,13 +5015,13 @@ mod tests {
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
         let receipt = journal
-            .append_transaction(&lane_input(SignalLane::Pending))
+            .append_transaction(&mut lane_input(SignalLane::Pending))
             .unwrap();
         let id = receipt.id;
         // The same TransactionId and occurrence coverage, a
         // different valid lane: a conflicting payload.
         let error = journal
-            .append_transaction(&lane_input(SignalLane::Captured))
+            .append_transaction(&mut lane_input(SignalLane::Captured))
             .unwrap_err();
         assert!(
             matches!(error, JournalError::ConflictingPayload { id: conflict } if conflict == id),
@@ -4761,7 +5045,7 @@ mod tests {
         let file_len = fs::metadata(&path).unwrap().len();
         let syncs = journal.sync_count();
         let recognized = journal
-            .append_transaction(&lane_input(SignalLane::Pending))
+            .append_transaction(&mut lane_input(SignalLane::Pending))
             .unwrap();
         assert_eq!(recognized.id, id);
         assert_eq!(recognized.sequence, receipt.sequence);
@@ -4776,7 +5060,7 @@ mod tests {
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
         for index in 1..=3u64 {
-            journal.append_transaction(&tx_input(index)).unwrap();
+            journal.append_transaction(&mut tx_input(index)).unwrap();
         }
         drop(journal);
         let mut reference = T1Journal::scan_file(&path).unwrap();
@@ -4797,9 +5081,9 @@ mod tests {
         let dir = TestDir::new("cancel");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
-        let second = journal.append_transaction(&tx_input(2)).unwrap();
-        let third = journal.append_transaction(&tx_input(3)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
+        let second = journal.append_transaction(&mut tx_input(2)).unwrap();
+        let third = journal.append_transaction(&mut tx_input(3)).unwrap();
 
         // An unrelated later sequence never supersedes the earlier
         // durable transactions.
@@ -4837,7 +5121,7 @@ mod tests {
         let dir = TestDir::new("cancel-validate");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        let receipt = journal.append_transaction(&tx_input(1)).unwrap();
+        let receipt = journal.append_transaction(&mut tx_input(1)).unwrap();
         let file_len = fs::metadata(&path).unwrap().len();
 
         let unknown = TransactionId(hash_object(b"never-committed"));
@@ -4876,7 +5160,7 @@ mod tests {
         ));
         let mut journal = T1Journal::open(&path).unwrap();
         assert_eq!(journal.transactions().len(), 0);
-        journal.append_transaction(&tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
         assert_eq!(T1Journal::scan_file(&path).unwrap().committed.len(), 1);
 
         // Garbage shorter than the header is not a prefix: fail
@@ -4900,7 +5184,7 @@ mod tests {
         let mut oversized = tx_input(1);
         oversized.plan = vec![0u8; (MAX_JOURNAL_PLAN_BYTES + 1) as usize];
         assert!(matches!(
-            journal.append_transaction(&oversized),
+            journal.append_transaction(&mut oversized),
             Err(JournalError::Format(SaveError::Limit { .. }))
         ));
         assert_eq!(fs::metadata(&path).unwrap().len(), file_len);
@@ -4911,7 +5195,7 @@ mod tests {
         let mut duplicated = tx_input(2);
         duplicated.envelopes.push(duplicated.envelopes[0].clone());
         assert!(matches!(
-            journal.append_transaction(&duplicated),
+            journal.append_transaction(&mut duplicated),
             Err(JournalError::Format(SaveError::Integrity(
                 "journal/duplicate-identity-in-transaction"
             )))
@@ -4931,7 +5215,7 @@ mod tests {
             },
         ];
         assert!(matches!(
-            journal.append_transaction(&bad_frontier),
+            journal.append_transaction(&mut bad_frontier),
             Err(JournalError::Format(SaveError::Integrity(
                 "journal/frontier-region-order"
             )))
@@ -4944,7 +5228,7 @@ mod tests {
         let dir = TestDir::new("deps-frontier");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
         let mut input = tx_input(2);
         input.dependencies = vec![TransactionId(hash_object(b"unrelated")), first.id];
         input.frontier = vec![
@@ -4957,7 +5241,7 @@ mod tests {
                 episode: 7,
             },
         ];
-        let receipt = journal.append_transaction(&input).unwrap();
+        let receipt = journal.append_transaction(&mut input).unwrap();
         drop(journal);
 
         let scan = T1Journal::scan_file(&path).unwrap();
@@ -5003,13 +5287,18 @@ mod tests {
         )
         .unwrap();
         input.envelopes.push(second);
-        let receipt = journal.append_transaction(&input).unwrap();
+        // (nov29audit PERSIST-10) The append consumes the input (the
+        // batch moves into the committed state), so the expected
+        // envelope set is snapshotted BEFORE the append — the
+        // assertion's strength is unchanged.
+        let expected_envelopes = input.envelopes.clone();
+        let receipt = journal.append_transaction(&mut input).unwrap();
         assert_eq!(receipt.record_count, 2);
         drop(journal);
 
         let scan = T1Journal::scan_file(&path).unwrap();
         assert_eq!(scan.committed.len(), 1);
-        assert_eq!(scan.committed[0].envelopes, input.envelopes);
+        assert_eq!(scan.committed[0].envelopes, expected_envelopes);
         assert_eq!(scan.committed[0].record_count, 2);
         assert_eq!(scan.committed[0].receipt(), receipt);
     }
@@ -5078,7 +5367,7 @@ mod tests {
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
         for index in 1..=12u64 {
-            journal.append_transaction(&tx_input(index)).unwrap();
+            journal.append_transaction(&mut tx_input(index)).unwrap();
         }
         drop(journal);
         let whole = read_journal_bytes(&path).unwrap();
@@ -5225,25 +5514,41 @@ mod tests {
             }
         }
 
+        // SAFETY: every method forwards unchanged to
+        // `std::alloc::System` (which satisfies the global allocator
+        // contract); the counting charge/discharge path is
+        // `thread_local!` `Cell` arithmetic that allocates nothing,
+        // so no reentrancy hazard. The workspace denies `unsafe_code`
+        // — this test-support seam is the one `unsafe impl
+        // GlobalAlloc` a counting allocator IS, inside its scoped
+        // allow.
         unsafe impl GlobalAlloc for HashStreamAlloc {
+            // SAFETY: forwarded unchanged (see the impl header).
             unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
                 self.charge(layout.size());
+                // SAFETY: forwarded unchanged.
                 unsafe { System.alloc(layout) }
             }
 
+            // SAFETY: forwarded unchanged (see the impl header).
             unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
                 self.discharge(layout.size());
+                // SAFETY: forwarded unchanged.
                 unsafe { System.dealloc(ptr, layout) }
             }
 
+            // SAFETY: forwarded unchanged (see the impl header).
             unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
                 self.discharge(old_layout.size());
                 self.charge(new_size);
+                // SAFETY: forwarded unchanged.
                 unsafe { System.realloc(ptr, old_layout, new_size) }
             }
 
+            // SAFETY: forwarded unchanged (see the impl header).
             unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
                 self.charge(layout.size());
+                // SAFETY: forwarded unchanged.
                 unsafe { System.alloc_zeroed(layout) }
             }
         }
@@ -5310,14 +5615,14 @@ mod tests {
         let dir = TestDir::new("frontier-prefixes");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
         let early = journal.committed_frontier().unwrap();
         assert_eq!(early.count(), 1);
         assert_eq!(early.to_set(), scan_set(&path));
         assert!(early.contains(first.id));
         // Further appends never move an outstanding handle's prefix.
-        let second = journal.append_transaction(&tx_input(2)).unwrap();
-        let third = journal.append_transaction(&tx_input(3)).unwrap();
+        let second = journal.append_transaction(&mut tx_input(2)).unwrap();
+        let third = journal.append_transaction(&mut tx_input(3)).unwrap();
         assert_eq!(early.count(), 1, "the early handle's prefix is frozen");
         assert!(!early.contains(second.id));
         assert!(!early.contains(third.id));
@@ -5335,7 +5640,7 @@ mod tests {
         assert!(full.shares_segment(&journal.committed_frontier().unwrap()));
         assert_eq!(full.journal_path(), path);
         // An idempotent duplicate append adds no second node.
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         assert_eq!(journal.committed_frontier().unwrap().count(), 3);
         // A reopened journal builds its own chain over the same
         // generation's records — the same membership, a distinct
@@ -5353,7 +5658,7 @@ mod tests {
         let dir = TestDir::new("frontier-canceled");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        let canceled = journal.append_transaction(&tx_input(1)).unwrap();
+        let canceled = journal.append_transaction(&mut tx_input(1)).unwrap();
         journal
             .append_cancellation(
                 canceled.id,
@@ -5361,7 +5666,7 @@ mod tests {
                 b"frontier-test",
             )
             .unwrap();
-        let surviving = journal.append_transaction(&tx_input(2)).unwrap();
+        let surviving = journal.append_transaction(&mut tx_input(2)).unwrap();
         // Membership is the committed set — a durably canceled
         // transaction stays in the frontier, exactly the scan's
         // treatment (the pre-PERSIST-03 capture included it).
@@ -5377,8 +5682,8 @@ mod tests {
         let dir = TestDir::new("frontier-file-disagrees");
         let path = dir.journal();
         let mut journal = T1Journal::open(&path).unwrap();
-        journal.append_transaction(&tx_input(1)).unwrap();
-        journal.append_transaction(&tx_input(2)).unwrap();
+        journal.append_transaction(&mut tx_input(1)).unwrap();
+        journal.append_transaction(&mut tx_input(2)).unwrap();
         let oracle = scan_set(&path);
         // Foreign bytes past the journal's verified end (the sidecar
         // lock is advisory on Unix — the data file's bytes are never
@@ -5413,13 +5718,13 @@ mod tests {
     fn committed_frontier_serves_the_ambiguous_window_like_the_scan() {
         let dir = TestDir::new("frontier-ambiguous");
         let path = dir.journal();
-        let input = tx_input(1);
+        let mut input = tx_input(1);
         let mut journal = faulted(&path, JournalFaultPoint::CommitWritten).unwrap();
         // The commit frame is fully written; the injected failure
         // fires before the sync acknowledgment returns — the classic
         // ambiguous window with `needs_reconciliation` set.
         assert!(matches!(
-            journal.append_transaction(&input),
+            journal.append_transaction(&mut input),
             Err(JournalError::AmbiguousCommit { .. })
         ));
         let id = input.transaction_id().unwrap();

@@ -1,5 +1,6 @@
 //! Stage 3 NPC scheduling workload — application data over the engine
-//! spine (game policy by *placement*, `docs/TECH-ARCHITECTURE.md` §1 P5;
+//! spine (game policy by *placement*, `docs/TECH-ARCHITECTURE.md` §1 P5
+//! — swept 2026-11-28, recoverable at `ba46501`;
 //! Stage 3 authorization §2: schedules are game data; the spine is the
 //! reusable mechanism, never re-implemented here).
 //!

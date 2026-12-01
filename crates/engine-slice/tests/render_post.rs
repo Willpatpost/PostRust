@@ -6,7 +6,8 @@
 //! feature-independent files.)
 #![cfg(feature = "presentation")]
 
-//! The Era-1 post gates (see docs/CYCLE6-ERA1-BRIEF.md, package 6):
+//! The Era-1 post gates (see docs/CYCLE6-ERA1-BRIEF.md, package 6 —
+//! swept 2026-11-28, recoverable at `ba46501`):
 //! the tonemap/bloom equations vs `post.rs` through the REAL render
 //! path — known-answer pixels at the sun-disc center (an HDR value
 //! above 1, blooming), the bloom falloff ring just outside the disc
@@ -3574,7 +3575,8 @@ fn check_torso_wall_through_the_chain(
     let boxes = engine_renderer::lit_scene::intersection_boxes();
     let (scene_min, scene_max) = engine_renderer::shadows::scene_bounds(boxes);
     let cascade =
-        engine_renderer::shadows::cascade_for(light.dir_toward_light, scene_min, scene_max);
+        engine_renderer::shadows::try_cascade_for(light.dir_toward_light, scene_min, scene_max)
+            .expect("the corner scene's cascade is valid under this light");
     // A point is inside a box when it is inside all three slabs.
     let inside_box = |p: [f32; 3]| {
         boxes.iter().any(|b| {

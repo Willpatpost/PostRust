@@ -33,7 +33,8 @@
 # production performance and does not set arbitrary speedup targets.
 #
 # Findings are recorded in results.json and reflected in
-# docs/SIMULATION-ARCHITECTURE-RESEARCH.md (v0.3, §10).
+# docs/SIMULATION-ARCHITECTURE-RESEARCH.md (v0.3, §10) — swept
+# 2026-11-28, recoverable at `ba46501`.
 
 import hashlib
 import heapq
@@ -234,7 +235,8 @@ def needs_engine(p, t):
 
 class Pipeline:
     """Local stand-in for the commit pipeline of MULTIPLAYER-ARCHITECTURE-
-    RESEARCH §3/§8: durable deltas are captured immediately (local append,
+    RESEARCH §3/§8 (swept 2026-11-28; recoverable at `ba46501`):
+    durable deltas are captured immediately (local append,
     pending — T1-analog), acknowledged after a delay (applied — T3-analog),
     and re-delivery of an applied or pending key is a no-op (applied-key
     ledger). In-process and deterministic; NOT a durability test."""

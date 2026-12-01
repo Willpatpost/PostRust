@@ -35,6 +35,8 @@ use engine_slice::crossing::{DeactivationPlan, SessionCrossing, TransitionError,
 use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT, install_initial_schedules};
 use engine_slice::region::{RegionConfig, RegionDirector, stage4_state_fingerprint};
 
+mod common;
+
 /// A temporary campaign directory (the B3 test pattern, local to
 /// this suite): a unique child of the system temp dir, removed on
 /// drop.
@@ -42,14 +44,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "s7-sim04-crossing-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = common::temp_root(&format!("s7-sim04-crossing-{name}"));
         TestDir(path)
     }
 

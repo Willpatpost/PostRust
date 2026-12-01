@@ -30,11 +30,26 @@ pub struct EncounterFrame {
     round: u32,
     sight: Option<(SightKey, [f32; 3])>,
     targets: Vec<Combatant>,
+    /// SLICE-09: the center-ray tripwire — the count of Fired
+    /// volleys whose fan carried NO ray exactly equal to the aim
+    /// triple (the contract at the selection site in
+    /// [`Self::observe`]). Presentation-only diagnostic: never
+    /// fingerprinted, never rendered.
+    missed_center_ray: u32,
     /// E8: the RETAINED static architecture — the courtyard boxes,
     /// rotated cover pieces, and floor markings expanded once per
-    /// builder (first use) instead of on every presented frame. See
-    /// [`assemble_world_batch`] for the per-frame assembly.
+    /// builder (first use) instead of on every presented frame. Since
+    /// §3.1 the architecture rides the RESIDENT upload-once route
+    /// ([`Self::draw`] attaches it through the scene contract's
+    /// unlit kind); the per-frame batch is dynamic-only.
     statics: StaticArchitecture,
+    /// §3.1: the count of `attach_region_statics` calls this builder
+    /// performed — the upload-once route's observable (1 for a
+    /// renderer's whole lifetime, swapchain recreations and pipeline
+    /// replacements included; a second renderer attaches its own
+    /// range and grows this again). The device-side witness the
+    /// framebuffer battery reads.
+    statics_uploads: u64,
 }
 
 #[derive(PartialEq)]
@@ -80,19 +95,36 @@ impl EncounterFrame {
             if matches!(event, PresentationEvent::RoundStarted) {
                 self.sight = None;
             }
-            if let PresentationEvent::Fired(v) = event
-                && let Some(center) = v.rays.iter().find(|ray| ray.direction == v.aim)
-            {
-                self.sight = Some((
-                    SightKey {
-                        tick,
-                        round,
-                        weapon: v.weapon,
-                        origin: v.origin,
-                        aim: v.aim,
-                    },
-                    center.endpoint,
-                ));
+            if let PresentationEvent::Fired(v) = event {
+                // SLICE-09 — THE CENTER-RAY CONTRACT (exact-float `==`):
+                // the sight line rides the volley's ray whose direction
+                // IS the aim triple, bit-identically. This is pinned by
+                // engine-core's fan construction (`try_fire`,
+                // engine-core/src/weapons.rs): the precision weapon's
+                // single shot is `vec![aim]` VERBATIM, and the spread
+                // fan's odd-ray center (offset `0.0` — both this demo's
+                // configs use 5 rays) and its vertical-collapse
+                // `vec![aim; rays]` copies are exact `aim` triples with
+                // no arithmetic between; the demo passes the SAME
+                // `look_direction` triple as `FireContext::aim` and
+                // `Volley::aim` (encounter_demo's fire step). A fan
+                // layout with no exact-aim ray (an even-ray spread)
+                // would silently miss — counted below, never silent.
+                match v.rays.iter().find(|ray| ray.direction == v.aim) {
+                    Some(center) => {
+                        self.sight = Some((
+                            SightKey {
+                                tick,
+                                round,
+                                weapon: v.weapon,
+                                origin: v.origin,
+                                aim: v.aim,
+                            },
+                            center.endpoint,
+                        ));
+                    }
+                    None => self.missed_center_ray += 1,
+                }
             }
             self.visuals.observe(event, age);
             self.hud.observe(event, age);
@@ -210,13 +242,18 @@ impl EncounterFrame {
             &self.projection,
             &math::camera_view(pose.position, pose.yaw, pose.pitch, pose.roll),
         );
-        // E8: the static architecture is RETAINED — expanded once per
-        // builder on first use, never regenerated per presented frame
-        // (the audit's finding). The per-frame work is the segment
-        // copies plus the DYNAMIC expansion, byte-identical to the
-        // legacy rebuild (the differential battery's bar).
+        // E8 + §3.1: the static architecture is RETAINED — expanded
+        // once per builder on first use (the audit's finding) — and
+        // since §3.1 it rides the RESIDENT upload-once range
+        // (`draw` attaches it through the scene contract's unlit
+        // kind), so the per-frame world batch is DYNAMIC-ONLY: the
+        // adversary/proxy bodies, never the static segments (the
+        // statics' 13,104 bytes leave the per-frame mapped-buffer
+        // copy entirely). The legacy interleaved assembly stays
+        // available as the differential oracle
+        // ([`assemble_world_batch`]).
         self.statics.ensure_built();
-        assemble_world_batch(&self.statics, demo, box_proxy, &mut self.world);
+        assemble_dynamic_batch(demo, box_proxy, &mut self.world);
         self.foreground.clear();
         (pose, aspect)
     }
@@ -229,11 +266,11 @@ impl EncounterFrame {
 
     pub fn prepare(&mut self, demo: &EncounterDemo, extent: (u32, u32)) {
         let (pose, aspect) = self.arena(demo, extent, false);
-        // E8: the markings are the static architecture's TRAILING
-        // segment — copied from the retained range. The base copied
-        // the same bytes from the markings table every frame; the
-        // content and the batch position are unchanged.
-        self.world.extend_from_slice(self.statics.markings());
+        // §3.1: the markings are part of the RETAINED architecture's
+        // resident range — attached once with the boxes and cover
+        // through the unlit kind, never copied into the per-frame
+        // batch (the base copied the same bytes from the markings
+        // table every frame).
         self.base_only = false;
         self.visuals
             .append(&mut self.world, &mut self.foreground, demo, pose, aspect);
@@ -241,11 +278,21 @@ impl EncounterFrame {
     }
 
     pub fn draw(
-        &self,
+        &mut self,
         renderer: &mut Renderer,
         debug: Option<&str>,
         size: (u32, u32),
     ) -> Result<FrameResult, RendererError> {
+        // §3.1: the static architecture's RESIDENT attach — ONCE per
+        // renderer (the single-range admission's idempotence check),
+        // counted so the upload-once route stays observable: the
+        // counter reads 1 for a renderer's whole lifetime (swapchain
+        // recreations and pipeline replacements included — the range
+        // is context-held and never re-uploaded).
+        if renderer.region_statics().is_none() {
+            renderer.attach_region_statics(self.statics.region_statics())?;
+            self.statics_uploads += 1;
+        }
         let foreground = (!self.foreground.is_empty()).then_some(SceneLayer {
             vertices: &self.foreground,
             view_proj: &self.projection,
@@ -283,23 +330,38 @@ impl EncounterFrame {
     /// E8: the assembled world batch, read-only — the differential
     /// surface the static-reuse battery byte-compares against the
     /// unchanged legacy recompute path (`draw` submits this same
-    /// slice to the renderer).
+    /// slice to the renderer). Since §3.1 the batch is DYNAMIC-ONLY
+    /// (the statics ride the resident range).
     pub fn world_vertices(&self) -> &[SceneVertex] {
         &self.world
     }
 
-    /// E8: one prepared frame's CPU-side submission accounting —
-    /// [`Self::draw`]'s own inputs, counted from the frame builder's
+    /// §3.1: the frame's world view-projection, read-only — the
+    /// camera the resident statics and the dynamic layers both drew
+    /// through (the framebuffer battery's A/B route drives the
+    /// legacy batch path through the SAME matrix the resident route
+    /// used, so the pixel-identity comparison isolates the route).
+    pub fn world_matrix(&self) -> &math::Mat4 {
+        &self.world_matrix
+    }
+
+    /// §3.1: the count of resident-range uploads this builder
+    /// performed — the upload-once route's observable (1 across a
+    /// renderer's whole lifetime, replacements included).
+    pub fn statics_upload_count(&self) -> u64 {
+        self.statics_uploads
+    }
+
+    /// E8 + §3.1: one prepared frame's CPU-side submission accounting
+    /// — [`Self::draw`]'s own inputs, counted from the frame builder's
     /// data. The measurement harness's recorded bytes-submitted and
     /// draw-call columns come from here.
     pub fn submission_accounting(&self) -> FrameSubmissionAccounting {
-        let static_vertices = self.statics.boxes().len()
-            + self.statics.cover().len()
-            + if self.base_only {
-                0
-            } else {
-                self.statics.markings().len()
-            };
+        // The resident static range: the whole retained architecture
+        // (markings included — the range is attached once, whole, so
+        // the base-only reference workload draws it too: the
+        // reference shape's recorded change).
+        let static_vertices = self.statics.vertices();
         let hud_vertices = if self.base_only {
             0
         } else {
@@ -310,60 +372,89 @@ impl EncounterFrame {
             foreground_vertices: self.foreground.len(),
             hud_vertices,
             static_vertices,
-            dynamic_vertices: self.world.len() - static_vertices + self.foreground.len(),
+            dynamic_vertices: self.world.len() + self.foreground.len(),
+            resident_static_bytes: self.statics.bytes() as u64,
             bytes: (self.world.len() + self.foreground.len()) * std::mem::size_of::<SceneVertex>()
                 + hud_vertices * std::mem::size_of::<engine_renderer::overlay::OverlayVertex>(),
-            draw_calls: u32::from(!self.world.is_empty())
+            // The structural draw-call count: the RESIDENT statics
+            // draw (one, through the same region pipeline) + the
+            // dynamic world draw + the foreground draw + the overlay
+            // draw — the recorder's exact non-empty conditions.
+            draw_calls: 1
+                + u32::from(!self.world.is_empty())
                 + u32::from(!self.foreground.is_empty())
                 + u32::from(!self.base_only && hud_vertices > 0),
         }
     }
 }
 
-/// E8: one prepared frame's CPU-side submission accounting — the
-/// layer batches the frame submits (`draw`'s own inputs), counted
-/// from the frame builder's own data. The bytes are the vertex bytes
-/// the submission carries (the region path's two mapped layer copies
-/// plus the overlay's); the draw calls are the STRUCTURAL count —
-/// the region pass draws the world batch and the foreground layer as
-/// one draw each and the overlay pass one (the recorder's exact
-/// non-empty conditions), constant in the geometry's size. The
-/// static/dynamic split is the audit's measurement axis: the static
-/// vertices are the retained architecture's segments inside the
-/// world batch (base-only frames exclude the markings), the dynamic
-/// vertices everything else plus the foreground layer.
+/// E8 + §3.1: one prepared frame's CPU-side submission accounting —
+/// the layer batches the frame submits (`draw`'s own inputs), counted
+/// from the frame builder's own data. Since §3.1 the world batch is
+/// DYNAMIC-ONLY (the static architecture rides the resident
+/// upload-once range): `bytes` is the PER-FRAME submitted bytes (the
+/// dynamic world/foreground layers plus the overlay's — the statics'
+/// bytes appear in `resident_static_bytes`, ONCE at attach, never as
+/// a per-frame term); the draw calls are the STRUCTURAL count — the
+/// RESIDENT statics draw (one, through the same region pipeline),
+/// then the dynamic world batch and the foreground layer as one draw
+/// each and the overlay pass one (the recorder's exact non-empty
+/// conditions), constant in the geometry's size. The static/dynamic
+/// split is the audit's measurement axis: `static_vertices` is the
+/// RESIDENT range's count (OUTSIDE the world batch since §3.1),
+/// `dynamic_vertices` the per-frame world batch plus the foreground
+/// layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameSubmissionAccounting {
-    /// The world batch's vertex count (static + dynamic).
+    /// The world batch's vertex count (DYNAMIC-ONLY since §3.1 — the
+    /// adversary/proxy bodies and the visuals' world geometry).
     pub world_vertices: usize,
     /// The foreground layer's vertex count.
     pub foreground_vertices: usize,
     /// The HUD overlay's vertex count (0 on base-only frames).
     pub hud_vertices: usize,
-    /// The retained static architecture's vertices inside the world
-    /// batch.
+    /// The RESIDENT static architecture's vertex count — the range
+    /// attached once through the scene contract's unlit kind, drawn
+    /// from the device-local buffer, never inside the per-frame
+    /// world batch.
     pub static_vertices: usize,
-    /// The dynamic vertices: the world batch's non-static vertices
-    /// plus the foreground layer.
+    /// The dynamic vertices: the world batch (dynamic-only) plus the
+    /// foreground layer.
     pub dynamic_vertices: usize,
-    /// The vertex bytes the submission carries (world + foreground +
-    /// HUD).
+    /// The ONE-TIME resident upload's bytes (the admitted range's
+    /// byte length — 13,104 at the authored scale): the statics'
+    /// whole contribution to device traffic, paid once at attach.
+    pub resident_static_bytes: u64,
+    /// The PER-FRAME vertex bytes the submission carries (the
+    /// dynamic world + foreground layers plus the HUD overlay — the
+    /// statics contribute NOTHING since §3.1).
     pub bytes: usize,
     /// The structural draw-call count (see the type's doc).
     pub draw_calls: u32,
 }
 
-/// E8: assembles one presented frame's world batch from the RETAINED
-/// static architecture plus the per-frame DYNAMIC expansion — the
-/// frame's own `arena` mechanism as a PURE function (no renderer, no
-/// camera), so the measurement harness can drive it at any static or
-/// dynamic scale and the differential battery can compare it
-/// byte-for-byte against the unchanged legacy recompute
-/// (`build_arena`). The batch order is the legacy order exactly: the
-/// courtyard boxes LEAD, the dynamic adversary/proxy bodies follow,
-/// the rotated cover pieces trail — the markings segment is the
-/// caller's (`prepare` appends it after this assembly, exactly where
-/// the legacy path copied it).
+/// E8 + §3.1: assembles one presented frame's DYNAMIC-ONLY world
+/// batch — the per-frame DYNAMIC expansion (the adversary bodies,
+/// plus the third-person player proxy at the box-proxy shape) with
+/// NO static segments (the static architecture rides the resident
+/// upload-once range since §3.1). PURE (no renderer, no camera), so
+/// the measurement harness can drive it at any dynamic scale.
+pub fn assemble_dynamic_batch(demo: &EncounterDemo, box_proxy: bool, out: &mut Vec<SceneVertex>) {
+    out.clear();
+    visit_encounter_dynamic_boxes(demo, box_proxy, |min, max, color| {
+        append_box(out, box_corners(min, max), color);
+    });
+}
+
+/// E8's LEGACY interleaved assembly — the DIFFERENTIAL ORACLE for the
+/// resident route (since §3.1 no production path calls it; the
+/// battery compares its triangle multiset against the resident
+/// route's [statics ‖ dynamic] split to prove the same geometry, and
+/// the measurement leg drives it as the audit's before shape). The
+/// batch order is the legacy order exactly: the courtyard boxes LEAD,
+/// the dynamic adversary/proxy bodies follow, the rotated cover
+/// pieces trail — the markings segment is the caller's (the legacy
+/// `prepare` appended it after this assembly).
 pub fn assemble_world_batch(
     statics: &StaticArchitecture,
     demo: &EncounterDemo,
@@ -406,7 +497,62 @@ fn cues_for(event: &PresentationEvent, mut play: impl FnMut(Cue)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encounter_events::{RayFact, Volley};
     use engine_core::MoveIntent;
+
+    /// SLICE-09's tripwire witness: a real spread volley (the 5-ray
+    /// fan's exact-aim center ray) counts ZERO misses and sets the
+    /// sight; a synthetic volley whose fan carries no exact-aim ray
+    /// (the even-ray-spread shape the contract guards against) is
+    /// counted — never silently dropped.
+    #[test]
+    fn fired_volleys_without_an_exact_center_ray_are_counted() {
+        // The positive half: a genuine trigger pull through the demo's
+        // own fire path (aim from the driver's authoritative pose).
+        let mut demo = EncounterDemo::new();
+        let mut frame = EncounterFrame::default();
+        demo.driver.state_mut().position = [-5.5, 0., 1.5];
+        demo.tick(MoveIntent::default(), false);
+        demo.apply_selection(WeaponId::Spread);
+        demo.tick(MoveIntent::default(), true);
+        frame.observe(&mut demo, Duration::ZERO, |_| {});
+        assert_eq!(
+            frame.missed_center_ray, 0,
+            "the real fan's center ray is the aim"
+        );
+        assert!(frame.sight.is_some(), "the real volley sets the sight line");
+
+        // The negative half: a hand-crafted fan of two rotated rays,
+        // neither the aim triple.
+        let aim = [0.0, 0.0, -1.0];
+        demo.encounter.presentation.push(
+            demo.tick_index(),
+            PresentationEvent::Fired(Volley {
+                id: 1,
+                weapon: WeaponId::Spread,
+                origin: [0.0, 1.5, 0.0],
+                aim,
+                rays: vec![
+                    RayFact {
+                        direction: [0.2, 0.0, -1.0],
+                        endpoint: [1.0, 1.5, -5.0],
+                        impact: RayImpact::Miss,
+                    },
+                    RayFact {
+                        direction: [-0.2, 0.0, -1.0],
+                        endpoint: [-1.0, 1.5, -5.0],
+                        impact: RayImpact::Miss,
+                    },
+                ],
+            }),
+        );
+        frame.observe(&mut demo, Duration::ZERO, |_| {});
+        assert_eq!(frame.missed_center_ray, 1, "the aim-less fan is counted");
+        assert!(
+            frame.sight.is_some(),
+            "the earlier sight is retained, not fabricated"
+        );
+    }
 
     #[test]
     fn one_spread_trigger_plays_one_fire_and_reset_clears_without_a_tick() {

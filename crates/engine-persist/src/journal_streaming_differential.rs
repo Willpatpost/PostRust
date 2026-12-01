@@ -154,7 +154,7 @@ fn legacy_bases(dir: &Path) -> Vec<Fixture> {
         let path = dir.join("base-mixed.t1");
         let mut journal = T1Journal::open(&path).unwrap();
         for index in 1..=3u64 {
-            journal.append_transaction(&tx_input(index)).unwrap();
+            journal.append_transaction(&mut tx_input(index)).unwrap();
         }
         let second = journal.transactions()[1].id;
         journal
@@ -166,7 +166,7 @@ fn legacy_bases(dir: &Path) -> Vec<Fixture> {
     {
         let path = dir.join("base-rich.t1");
         let mut journal = T1Journal::open(&path).unwrap();
-        let first = journal.append_transaction(&tx_input(1)).unwrap();
+        let first = journal.append_transaction(&mut tx_input(1)).unwrap();
         let mut input = tx_input(2);
         input.envelopes.push(capture_envelope_with_class(
             3,
@@ -185,13 +185,13 @@ fn legacy_bases(dir: &Path) -> Vec<Fixture> {
             },
         ];
         input.plan = vec![7u8; 512];
-        journal.append_transaction(&input).unwrap();
+        journal.append_transaction(&mut input).unwrap();
         drop(journal);
         fixtures.push(Fixture::new("legacy-rich", fs::read(&path).unwrap()));
     }
     {
         let path = dir.join("base-aborted.t1");
-        let input = tx_input(1);
+        let mut input = tx_input(1);
         let mut journal = T1Journal::open_with(
             &path,
             Some(
@@ -201,7 +201,7 @@ fn legacy_bases(dir: &Path) -> Vec<Fixture> {
         )
         .unwrap();
         assert!(matches!(
-            journal.append_transaction(&input),
+            journal.append_transaction(&mut input),
             Err(JournalError::AbortedBeforeCommit { .. })
         ));
         drop(journal);
@@ -228,7 +228,7 @@ fn bound_bases(dir: &Path, founding: &Hash, root_id: &Hash) -> Vec<Fixture> {
         let path = dir.join("bound-mixed.t1");
         let mut journal = T1Journal::create_bound_generation(&path, founding, root_id).unwrap();
         for index in 1..=2u64 {
-            journal.append_transaction(&tx_input(index)).unwrap();
+            journal.append_transaction(&mut tx_input(index)).unwrap();
         }
         let first = journal.transactions()[0].id;
         journal
@@ -764,7 +764,7 @@ fn refresh_from_disk_matches_the_whole_file_classification() {
     // (a) The legacy ambiguous commit: the commit frame is on disk,
     // the receipt never returned; a torn tail follows it.
     let path = scratch.0.join("legacy.t1");
-    let input = tx_input(1);
+    let mut input = tx_input(1);
     let mut journal = T1Journal::open_with(
         &path,
         Some(
@@ -774,7 +774,7 @@ fn refresh_from_disk_matches_the_whole_file_classification() {
     )
     .unwrap();
     assert!(matches!(
-        journal.append_transaction(&input),
+        journal.append_transaction(&mut input),
         Err(JournalError::AmbiguousCommit { .. })
     ));
     {
@@ -829,7 +829,7 @@ fn refresh_from_disk_matches_the_whole_file_classification() {
         JournalFaultControl::new().arm(JournalFaultPoint::CommitWritten, FaultAction::InjectError),
     );
     assert!(matches!(
-        bound.append_transaction(&tx_input(1)),
+        bound.append_transaction(&mut tx_input(1)),
         Err(JournalError::AmbiguousCommit { .. })
     ));
     let pristine = fs::read(&bound_path).unwrap();
@@ -870,7 +870,7 @@ fn refresh_from_disk_matches_the_whole_file_classification() {
     // its complete header refreshes to the typed refusal.
     let lost_path = scratch.0.join("lost.t1");
     let mut lost = T1Journal::open(&lost_path).unwrap();
-    lost.append_transaction(&tx_input(1)).unwrap();
+    lost.append_transaction(&mut tx_input(1)).unwrap();
     fs::write(lost.path(), &header_bytes()[..10]).unwrap();
     assert!(
         matches!(
@@ -891,7 +891,7 @@ fn the_streaming_reader_buffers_at_most_one_bounded_frame() {
     let scratch = Scratch::new("bounded-frame");
     let path = scratch.0.join("journal.t1");
     let mut journal = T1Journal::open(&path).unwrap();
-    journal.append_transaction(&tx_input(1)).unwrap();
+    journal.append_transaction(&mut tx_input(1)).unwrap();
     drop(journal);
     let declared = MAX_JOURNAL_RECORD_BYTES + 1;
     let mut bytes = fs::read(&path).unwrap();

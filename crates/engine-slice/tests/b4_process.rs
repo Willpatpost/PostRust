@@ -32,6 +32,8 @@ use engine_slice::crossing::{ARM_AFTER_COVERING_EXIT, ARM_MID_INSTALL_EXIT};
 use engine_slice::npc::{NpcConfig, NpcWorld, install_initial_schedules};
 use engine_slice::region::{RegionConfig, RegionDirector};
 
+mod common;
+
 const ROLE_ENV: &str = "S7_B4_CHILD_ROLE";
 const STORE_ENV: &str = "S7_B4_STORE";
 const JOURNAL_ENV: &str = "S7_B4_JOURNAL";
@@ -125,14 +127,7 @@ fn spawn_child(role: &str, expected_code: i32, test_name: &str) -> (PathBuf, Pat
         assert_eq!(env_role, role, "the child's role environment");
         child_role(store.into(), journal.into(), &env_role);
     }
-    let dir = std::env::temp_dir().join(format!(
-        "s7-b4-process-{role}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::temp_root(&format!("s7-b4-process-{role}"));
     let store = dir.join("store");
     let journal_path = dir.join("journal.t1");
     let exe = std::env::current_exe().unwrap();

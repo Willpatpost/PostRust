@@ -1,5 +1,6 @@
 //! Stage 2 Vulkan presentation and first render (lead-authorized 2026-10-19;
-//! TECH-ARCHITECTURE §6 Stage 2).
+//! TECH-ARCHITECTURE §6 Stage 2 — swept 2026-11-28, recoverable at
+//! `ba46501`).
 //!
 //! Scope: direct Vulkan as the single rendering backend (T-02) via **ash
 //! 0.38** (T-03 investigation concluded — see DECISIONS); SDL3-window
@@ -102,10 +103,11 @@ pub use renderer::{
     ShadowMapReadback, SkyFrame,
 };
 pub use scene_description::{
-    AdmittedPrimitive, AdmittedScene, DrawTable, GroundPlan, GroundRole, GroundRoles, IndexStream,
-    IndexedGeometry, LitVertex, PASS_FAMILY_MATERIAL_COUNT, PrimitiveGroup, SceneDescription,
-    SceneGeneration, SceneHandle, SceneLedger, SceneMesh, SceneProgram, TextureAsset,
-    TextureExtent, VERTICES_PER_TRIANGLE, triangle_list_boundary,
+    AdmittedPrimitive, AdmittedRegionStatics, AdmittedScene, DrawTable, GroundPlan, GroundRole,
+    GroundRoles, IndexStream, IndexedGeometry, LitVertex, PASS_FAMILY_MATERIAL_COUNT,
+    PrimitiveGroup, RegionStatics, RegionStaticsHandle, SceneDescription, SceneGeneration,
+    SceneHandle, SceneLedger, SceneMesh, SceneProgram, TextureAsset, TextureExtent,
+    VERTICES_PER_TRIANGLE, triangle_list_boundary,
 };
 pub use submission::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, PopulationAdmission,

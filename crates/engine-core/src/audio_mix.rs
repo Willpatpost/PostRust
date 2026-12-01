@@ -1,6 +1,7 @@
 //! The owned mixer's pure math (Era 2 audio vertical slice — see
 //! `docs/AUDIO-SUBSYSTEM-MAP.md` §2.3, under the constraint law
-//! §1): per-source gain/pan/attenuation, the bed crossfade, and
+//! §1 — swept 2026-11-28, recoverable at `ba46501`): per-source
+//! gain/pan/attenuation, the bed crossfade, and
 //! the stereo interleaved mix-accumulate kernel. ALL pure f32
 //! arithmetic in fixed operation order — no allocation, no locks,
 //! no transcendental functions (the audio-thread allocation law

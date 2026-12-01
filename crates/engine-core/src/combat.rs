@@ -73,15 +73,20 @@
 //! the capped RESIDUAL list bounds the still-beyond class at one
 //! universally-consulted entry each — so no finite in-domain hitbox
 //! can amplify the index, at either level.
+//!
+//! F-1 (the bc5 optimality finding — the combat twin of the static
+//! half `player.rs` landed, owner-adjudicated 2026-12-01): every
+//! grid-arm candidate gather runs into the index's REUSABLE scratch
+//! buffer, cleared and refilled in place with the capacity retained
+//! — once warm, a resolve allocates NOTHING (the 0.00-warm-alloc
+//! class; the fill walk + single re-sort + dedup stay VERBATIM —
+//! the canonical order IS the determinism pin).
 
-use std::collections::HashMap;
-use std::hash::{BuildHasher, Hasher};
+use std::cell::{RefCell, RefMut};
 
+use crate::cell_grid::{TwoLevelGrid, coarse_query_spans, query_spans};
 use crate::event::EventClass;
-use crate::player::{
-    CollisionWorld, GRID_CELL_LIMIT, GRID_CELL_SIZE, GRID_CELL_WASTE_FACTOR,
-    GRID_OVERSIZED_CELL_LIMIT, GRID_OVERSIZED_CELL_SIZE, StaticCollider,
-};
+use crate::player::{CollisionWorld, GRID_CELL_WASTE_FACTOR, StaticCollider};
 
 /// The combat event payload namespace's type tag (the top 16 bits of
 /// a combat event's spine payload). Distinct from every other live
@@ -254,6 +259,35 @@ fn point_at(origin: [f32; 3], unit: [f32; 3], distance: f32) -> [f32; 3] {
     std::array::from_fn(|i| origin[i] + unit[i] * distance)
 }
 
+/// CORE-01 (nov29audit): the saturation a huge-range trace's
+/// endpoint takes. The plain `origin + unit·range` overflows an
+/// axis to ±inf when a contract-valid range (finite, ≥ 0 — up to
+/// `f32::MAX`) meets a large same-sign origin component, and a ±inf
+/// direction component collapses every slab t to ±0 — inventing
+/// hits and occlusion at distance 0 (a box entirely behind the
+/// origin resolved `Some(0.0)`; a wall behind it "occluded" every
+/// target ahead). Each overflowed axis saturates toward its sign's
+/// [`f32::MAX`] instead: the trace becomes a near-infinite ray. The
+/// geometric contract is preserved — a saturated axis's segment
+/// covers every finite coordinate ahead of the origin (none exceeds
+/// `f32::MAX`), so hit/miss and the occlusion ordering stay exact,
+/// and the entry distance is the exact tiny
+/// `t·range = (bound − origin)/(f32::MAX − origin)·range`.
+/// Saturation, not a `Miss::Clear` refusal: a clear miss would
+/// discard legitimately excludable geometry ahead of the origin
+/// (owner-ratified with the audit). Finite axes pass through
+/// unchanged; the input is never NaN (finite origin, finite unit,
+/// finite range).
+fn saturate_trace_endpoint(point: [f32; 3]) -> [f32; 3] {
+    point.map(|v| {
+        if v.is_infinite() {
+            f32::MAX.copysign(v)
+        } else {
+            v
+        }
+    })
+}
+
 impl HitResolution {
     /// World-space end of a resolved ray. Contacts carry their actual entry
     /// point. A clear ray ends at the original request's range, using the same
@@ -292,7 +326,10 @@ fn box_valid(box_extent: &StaticCollider) -> bool {
 /// ray–AABB slab method) — no sampling, so no aliasing. `Some(0.0)`
 /// when the segment starts inside. A box with any non-finite
 /// coordinate or an inverted axis returns `None` (skipped — never an
-/// unpredictable comparison).
+/// unpredictable comparison). A ±inf direction component on an axis
+/// takes the `d == 0.0` branch's out-of-slab refusal — the origin
+/// must lie inside that axis's slab (CORE-01's twin: a segment
+/// stepping to ±inf never visits the rest of the slab).
 pub fn segment_box_hit(from: [f32; 3], to: [f32; 3], box_extent: StaticCollider) -> Option<f32> {
     if !box_valid(&box_extent) {
         return None;
@@ -307,6 +344,22 @@ pub fn segment_box_hit(from: [f32; 3], to: [f32; 3], box_extent: StaticCollider)
             if origin < box_extent.min[axis] || origin > box_extent.max[axis] {
                 return None;
             }
+        } else if d.is_infinite()
+            && (origin < box_extent.min[axis] || origin > box_extent.max[axis])
+        {
+            // CORE-01's primitive twin: a ±inf direction component
+            // (an overflowed `to`, or a finite pair whose subtraction
+            // overflowed) visits only the origin's coordinate on
+            // this axis — any t > 0 steps straight to ±inf — so an
+            // out-of-slab origin refuses exactly like the parallel
+            // branch above; at base the ±0 collapse passed the final
+            // gate and invented a hit at distance 0. An IN-slab
+            // origin keeps the exact arithmetic below (its crossings
+            // collapse to ±0 — the f32-exact t = 0-only visit, the
+            // starts-inside contract). NaN d is neither branch: it
+            // falls through and the arithmetic ignores the axis (the
+            // documented NaN-endpoint class).
+            return None;
         } else {
             let mut t1 = (box_extent.min[axis] - origin) / d;
             let mut t2 = (box_extent.max[axis] - origin) / d;
@@ -329,7 +382,10 @@ pub fn segment_box_hit(from: [f32; 3], to: [f32; 3], box_extent: StaticCollider)
 
 /// Resolves one attack: a pure, instant, geometric trace from
 /// `request.origin` along the normalized `request.direction`, for
-/// `request.profile.range` meters, occluded by the static collision
+/// `request.profile.range` meters (a range whose plain endpoint
+/// would overflow saturates each axis toward its sign's `f32::MAX`
+/// — a near-infinite ray, the geometric contract preserved; see
+/// [`saturate_trace_endpoint`]), occluded by the static collision
 /// world through [`CollisionWorld::segment_hit`] (the existing
 /// exact-slab query), intersected against the caller-supplied
 /// [`Combatant`] boxes. The selection: nearest hit distance wins,
@@ -385,14 +441,17 @@ fn resolve_attack_over(
             ProfileField::OcclusionMargin,
         ));
     }
-    let to = point_at(request.origin, look, request.profile.range);
+    // CORE-01: saturate the endpoint a huge range overflowed (see
+    // [`saturate_trace_endpoint`]) — the slab primitives below never
+    // see a ±inf direction from this path.
+    let to = saturate_trace_endpoint(point_at(request.origin, look, request.profile.range));
     // Occlusion first (the existing public exact-slab query): t in
     // [0, 1] of the segment maps to meters along the trace.
     let wall_t = world.segment_hit(request.origin, to, request.profile.occlusion_margin);
     let wall_distance = wall_t.map(|t| t * request.profile.range);
     let mut best: Option<(CombatantId, f32)> = None;
     if let Some(candidates) = index.and_then(|index| index.candidates(request.origin, to)) {
-        for position in candidates {
+        for &position in &*candidates {
             consider_combatant(
                 &targets[position as usize],
                 request,
@@ -473,7 +532,8 @@ fn consider_combatant(
 /// it. 128 mirrors the static family's gate
 /// ([`GRID_COLLIDER_GATE`], the design's initial-gate number —
 /// docs/engineering-excellence/designs/P2-simulation-spatial.md
-/// §2.2), a measurement-pinned placeholder, not fashion. The
+/// §2.2, swept 2026-11-29, recoverable at `8760724`), a
+/// measurement-pinned placeholder, not fashion. The
 /// design's D-family census gate in the same section (population
 /// ≥ 512 AND ≥ 4 queries per tick) assumes a PER-TICK rebuild; this
 /// index is persistent per ROSTER (built once per
@@ -488,338 +548,91 @@ fn consider_combatant(
 /// every combat world today is exactly the linear path.
 pub const COMBAT_INDEX_GATE: usize = 128;
 
-/// A trivially-cheap deterministic hasher for cell keys (FNV-1a
-/// over the key bytes) — the local twin of `player.rs`'s private
-/// `CellHasher`. The twin exists because the shared cell machinery
-/// in `player.rs` is PRIVATE to that module and this lane's edit
-/// scope is `combat.rs`/`interaction.rs` only (the lane boundary;
-/// promoting the helpers to a shared pub surface is an integrator
-/// decision, documented in the lane handoff). The choice is
-/// behavior-invisible either way: the grid is lookup-only and never
-/// iterated, so the hash order never reaches a result.
-#[derive(Clone, Default)]
-struct CellHasher(u64);
-
-impl CellHasher {
-    /// The FNV-1a offset basis.
-    const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    /// The FNV-1a prime.
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-}
-
-impl Hasher for CellHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            // FNV-1a is DEFINED over wrapping arithmetic (the prime
-            // multiply intentionally exceeds u64).
-            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(Self::PRIME);
-        }
-    }
-}
-
-/// Builds [`CellHasher`]s (see its docs for why the default hasher
-/// is replaced).
-#[derive(Clone, Default)]
-struct CellHasherBuilder;
-
-impl BuildHasher for CellHasherBuilder {
-    type Hasher = CellHasher;
-
-    fn build_hasher(&self) -> CellHasher {
-        CellHasher(CellHasher::BASIS)
-    }
-}
-
-/// The cell index of one coordinate: floor(coord /
-/// [`GRID_CELL_SIZE`]) — the same power-of-two divisor as the static
-/// grid, so the division is exact in f32 for every finite input
-/// (no rounding in the cell mapping — the determinism discipline).
-/// `None` when the coordinate is non-finite or the cell lies
-/// outside the [`GRID_CELL_LIMIT`] domain — the caller's
-/// fail-closed signal (the design's §2.2.6 numerical-domain
-/// contract; with the shared cell size this admits world
-/// coordinates out to ±4,194,304 m).
-fn combat_cell_of(coordinate: f32) -> Option<i32> {
-    if !coordinate.is_finite() {
-        return None;
-    }
-    let cell = (coordinate / GRID_CELL_SIZE).floor();
-    // The f32 compare is exact (integer-valued cells, |cell| < 2^24
-    // in-range, and the limit is exactly representable), so the i32
-    // conversion below never saturates.
-    if cell.abs() >= GRID_CELL_LIMIT as f32 {
-        return None;
-    }
-    Some(cell as i32)
-}
-
-/// The inclusive cell span covering the (already sorted) interval
-/// [lo, hi]: floor(lo/s)..=floor(hi/s). Inclusive on both ends — a
-/// hitbox whose face sits exactly ON a cell boundary is found by a
-/// query that merely touches it (the closed-interval overlap the
-/// slab entry point guarantees). `None` when non-finite or out of
-/// domain.
-fn combat_cell_span(lo: f32, hi: f32) -> Option<(i32, i32)> {
-    let lo_cell = combat_cell_of(lo)?;
-    let hi_cell = combat_cell_of(hi)?;
-    Some((lo_cell, hi_cell))
-}
-
-/// The per-axis cell spans covering one trace's conservative extent
-/// — the segment's raw AABB (targets are NEVER expanded by any
-/// margin; only the wall occlusion query expands its colliders, and
-/// that is the static world's own business). `None` (fail-closed
-/// onto the exact linear path) when either endpoint is non-finite —
-/// checked BEFORE the per-axis min/max, which swallow NaN — or any
-/// span lies outside the cell domain, or the walked-cell count
-/// overflows (checked multiply).
-fn combat_query_spans(from: [f32; 3], to: [f32; 3]) -> Option<([(i32, i32); 3], u64)> {
-    let mut spans = [(0i32, 0i32); 3];
-    let mut walked: u64 = 1;
-    for axis in 0..3 {
-        if !from[axis].is_finite() || !to[axis].is_finite() {
-            return None;
-        }
-        let lo = from[axis].min(to[axis]);
-        let hi = to[axis].max(from[axis]);
-        let (lo_cell, hi_cell) = combat_cell_span(lo, hi)?;
-        spans[axis] = (lo_cell, hi_cell);
-        let count = (hi_cell as i64 - lo_cell as i64 + 1).max(0) as u64;
-        walked = walked.checked_mul(count)?;
-    }
-    Some((spans, walked))
-}
-
-/// The coarse-level cell index of one coordinate (SIM-08, the
-/// StaticGrid twin): floor(coord /
-/// [`GRID_OVERSIZED_CELL_SIZE`]) — exact power-of-two division,
-/// MONOTONE, so the inclusive-span shared-point coverage argument
-/// holds exactly as the base grid's (an oversized hitbox whose box
-/// overlaps a trace's AABB shares the overlap point's coarse cell
-/// with the trace's coarse span — the hitbox IS a candidate; no
-/// false negatives). `None` when non-finite or outside the
-/// [`GRID_CELL_LIMIT`] domain — unreachable after the base span
-/// succeeded (a coarse cell index never exceeds the base cell
-/// index's magnitude); callers route it fail-safe, never a skip.
-fn combat_coarse_cell_of(coordinate: f32) -> Option<i32> {
-    if !coordinate.is_finite() {
-        return None;
-    }
-    let cell = (coordinate / GRID_OVERSIZED_CELL_SIZE).floor();
-    if cell.abs() >= GRID_CELL_LIMIT as f32 {
-        return None;
-    }
-    Some(cell as i32)
-}
-
-/// The inclusive COARSE cell span covering the (already sorted)
-/// interval [lo, hi] — the coarse twin of [`combat_cell_span`].
-fn combat_coarse_span(lo: f32, hi: f32) -> Option<(i32, i32)> {
-    let lo_cell = combat_coarse_cell_of(lo)?;
-    let hi_cell = combat_coarse_cell_of(hi)?;
-    Some((lo_cell, hi_cell))
-}
-
-/// The per-axis COARSE cell spans covering one trace's conservative
-/// extent. The coarse walk is bounded by the base walk (coarse
-/// cells are strata× wider), which the [`GRID_CELL_WASTE_FACTOR`]
-/// guard already bounds — no separate coarse guard.
-fn combat_coarse_query_spans(from: [f32; 3], to: [f32; 3]) -> Option<[(i32, i32); 3]> {
-    let mut spans = [(0i32, 0i32); 3];
-    for axis in 0..3 {
-        if !from[axis].is_finite() || !to[axis].is_finite() {
-            return None;
-        }
-        let lo = from[axis].min(to[axis]);
-        let hi = to[axis].max(from[axis]);
-        spans[axis] = combat_coarse_span(lo, hi)?;
-    }
-    Some(spans)
-}
-
-/// The uniform grid over one roster's valid hitboxes: OCCUPIED cells
-/// only (a hash grid — no dense world-space allocation, the galaxy
-/// rule), each carrying the SLICE POSITIONS of the combatants
-/// inserted into it, in insertion order (push, never sorted — the
-/// candidate re-sort relies only on the positions, but keeping the
-/// per-cell lists in insertion order makes the construction itself
-/// canonical). Lookup-only — never iterated. Plus the TWO-LEVEL
-/// oversized lane (Q01's bounded construction, localized by SIM-08,
-/// the StaticGrid twin): hitboxes whose covered-cell count exceeds
-/// [`GRID_OVERSIZED_CELL_LIMIT`] cells go to the COARSE grid (at
-/// [`GRID_OVERSIZED_CELL_SIZE`], the same cap at the coarse scale),
-/// and hitboxes still beyond the coarse cap go to the capped
-/// RESIDUAL list — one resident entry each, universally consulted.
+/// The combatant hitbox grid: the shared two-level oversized-grid
+/// machinery (CORE-09, nov29audit — this index's private twins and
+/// `player.rs`'s `StaticGrid` machinery deduplicated into the
+/// private [`crate::cell_grid`] module) over this family's SLICE
+/// POSITION entries, plus the REUSABLE candidate scratch. The grid
+/// is OCCUPIED cells only, lookup-only — never iterated — with
+/// per-cell lists in insertion order, plus the TWO-LEVEL oversized
+/// lane (Q01's bounded construction, localized by SIM-08): hitboxes
+/// whose covered-cell count exceeds [`GRID_OVERSIZED_CELL_LIMIT`]
+/// cells go to the COARSE grid (at [`GRID_OVERSIZED_CELL_SIZE`],
+/// the same cap at the coarse scale), and hitboxes still beyond the
+/// coarse cap go to the capped RESIDUAL list — one resident entry
+/// each, universally consulted (the shared machinery's own
+/// contract is documented on [`crate::cell_grid::TwoLevelGrid`]).
+///
+/// THE INSERT CONTRACT (the combat arm of the shared
+/// [`crate::cell_grid::TwoLevelGrid::insert`]'s
+/// caller-owns-the-sorted-interval rule): the caller has already
+/// validated the box ([`Combatant::hit_box_valid`] — finite,
+/// `min <= max` on every axis), so the validated `min`/`max` pair
+/// IS the per-axis sorted interval — no sort preamble here (unlike
+/// the static grid, whose linear arms also consult inverted
+/// collider literals): the combat contract's own skip rule refuses
+/// inverted boxes outright, so they never reach the grid. `insert`
+/// returns `false` (poison, fail-closed) when a VALID box lies
+/// outside the [`GRID_CELL_LIMIT`] cell domain — such a box IS
+/// hit-able by the linear path and cannot simply be skipped.
 #[derive(Debug, Clone, Default)]
 struct CombatantGrid {
-    /// Cell key = (floor(x/s), floor(y/s), floor(z/s)) with
-    /// s = [`GRID_CELL_SIZE`]; value = slice positions.
-    cells: HashMap<[i32; 3], Vec<u32>, CellHasherBuilder>,
-    /// The COARSE second level (SIM-08): cell key at
-    /// [`GRID_OVERSIZED_CELL_SIZE`]; value = slice positions.
-    /// Carries ONLY the valid hitboxes beyond the base cap but
-    /// within the coarse cap — the audit's remote mega-hitboxes no
-    /// longer cost every local trace their candidacy, because a
-    /// trace walks only the coarse cells under its own conservative
-    /// extent. Occupied cells only, per-cell lists in insertion
-    /// order (the same construction discipline).
-    coarse: HashMap<[i32; 3], Vec<u32>, CellHasherBuilder>,
-    /// The capped RESIDUAL list (the former flat oversized list,
-    /// re-scoped by SIM-08): VALID hitboxes whose coarse coverage
-    /// exceeds [`GRID_OVERSIZED_CELL_LIMIT`] coarse cells (or
-    /// overflows the checked product — the whole-domain class): ONE
-    /// entry each, universally consulted. A finite in-domain hitbox
-    /// can never amplify the index's memory or build time at either
-    /// level — the resident-entry bound (cap + 1) per combatant, one
-    /// level each.
-    oversized: Vec<u32>,
+    /// The shared two-level machinery (cells + coarse + residual).
+    grid: TwoLevelGrid<u32>,
+    /// The REUSABLE candidate scratch (F-1's combat twin — the
+    /// bc5 optimality finding, the `CensusIndexScratch` /
+    /// `StaticGrid` caller-owned-reusable-buffer discipline applied
+    /// to this funnel): every resolve's candidate gather CLEARS AND
+    /// REFILLS this one buffer in place, capacity retained across
+    /// resolves — once warm, a grid-arm resolve allocates NOTHING.
+    /// Interior mutability (`RefCell`) because the gather runs
+    /// behind `&self` (the Q02 borrowed-roster handle is
+    /// shared-read by contract): the guard is borrowed for exactly
+    /// the candidate walk of one resolve, and no narrow phase
+    /// re-enters a resolve ([`consider_combatant`] calls only free
+    /// functions), so the borrow is exclusive by construction. No
+    /// `CombatIndex` crosses a thread anywhere in the workspace
+    /// (grep-verified; the persist worker and soak-writer threads
+    /// carry engine-persist payloads only), so single-threaded
+    /// access is the only access — the `RefCell` is a compile-time
+    /// `!Sync` declaration of exactly that contract.
+    scratch: RefCell<Vec<u32>>,
 }
 
 impl CombatantGrid {
-    /// Inserts one VALID combatant's entry into every cell its
-    /// hitbox covers — unless the coverage exceeds
-    /// [`GRID_OVERSIZED_CELL_LIMIT`], in which case the position
-    /// enters the TWO-LEVEL oversized lane (SIM-08): the coarse
-    /// grid first (locality over the oversized population), the
-    /// capped residual list for coverage still beyond the coarse
-    /// cap. The caller has already validated the box
-    /// ([`Combatant::hit_box_valid`] — finite, `min <= max` on every
-    /// axis), so no per-axis sort is needed here (unlike the static
-    /// grid, whose linear arms also consult inverted collider
-    /// literals): the combat contract's own skip rule refuses
-    /// inverted boxes outright. Returns `false` when the box lies
-    /// outside the [`GRID_CELL_LIMIT`] domain — the caller poisons
-    /// the index (fail-closed), because an out-of-domain VALID box
-    /// is hit-able by the linear path and therefore cannot simply
-    /// be skipped; the domain rule wins over both levels and the
-    /// residual list exactly as it does in the static grid.
+    /// Inserts one valid hitbox's slice position — the forwarding
+    /// around the shared two-level residency decision
+    /// ([`crate::cell_grid::TwoLevelGrid::insert`], the INSERT
+    /// CONTRACT above; the caller has already validated and sorted
+    /// the box, so the forwarding is exact).
     fn insert(&mut self, position: u32, min: [f32; 3], max: [f32; 3]) -> bool {
-        let mut spans = [(0i32, 0i32); 3];
-        for axis in 0..3 {
-            let Some(span) = combat_cell_span(min[axis], max[axis]) else {
-                return false;
-            };
-            spans[axis] = span;
-        }
-        // The covered-cell count, checked (a whole-domain hitbox's
-        // product exceeds u64 — itself proof it is over the cap).
-        let mut covered: u64 = 1;
-        for span in &spans {
-            let per_axis = (span.1 - span.0 + 1) as u64;
-            match covered.checked_mul(per_axis) {
-                Some(product) => covered = product,
-                None => {
-                    self.oversized.push(position);
-                    return true;
-                }
-            }
-        }
-        if covered > GRID_OVERSIZED_CELL_LIMIT {
-            // The coarse spans from the same validated interval.
-            // None is unreachable here (coarse cell indices never
-            // exceed the base indices' magnitude) — routed to the
-            // residual list as the fail-safe, never a skip.
-            let mut coarse_spans = [(0i32, 0i32); 3];
-            for axis in 0..3 {
-                let Some(span) = combat_coarse_span(min[axis], max[axis]) else {
-                    self.oversized.push(position);
-                    return true;
-                };
-                coarse_spans[axis] = span;
-            }
-            // The coarse coverage, checked under the SAME cap
-            // discipline at the coarse scale: within the cap →
-            // per-coarse-cell entries (localized); over the cap or
-            // overflow → ONE residual entry (universally
-            // consulted).
-            let mut coarse_covered: u64 = 1;
-            for span in &coarse_spans {
-                let per_axis = (span.1 - span.0 + 1) as u64;
-                match coarse_covered.checked_mul(per_axis) {
-                    Some(product) => coarse_covered = product,
-                    None => {
-                        self.oversized.push(position);
-                        return true;
-                    }
-                }
-            }
-            if coarse_covered > GRID_OVERSIZED_CELL_LIMIT {
-                self.oversized.push(position);
-                return true;
-            }
-            for cx in coarse_spans[0].0..=coarse_spans[0].1 {
-                for cy in coarse_spans[1].0..=coarse_spans[1].1 {
-                    for cz in coarse_spans[2].0..=coarse_spans[2].1 {
-                        self.coarse.entry([cx, cy, cz]).or_default().push(position);
-                    }
-                }
-            }
-            return true;
-        }
-        for cx in spans[0].0..=spans[0].1 {
-            for cy in spans[1].0..=spans[1].1 {
-                for cz in spans[2].0..=spans[2].1 {
-                    self.cells.entry([cx, cy, cz]).or_default().push(position);
-                }
-            }
-        }
-        true
+        self.grid.insert(position, min, max)
     }
 
     /// The conservative candidate set for precomputed query cell
-    /// spans at BOTH levels (SIM-08): walk the covered BASE cells
-    /// row-major (the canonical order — any fixed order would do,
-    /// since the re-sort restores the contract order), collect the
-    /// positions; walk the covered COARSE cells the same way,
-    /// collecting the coarse-resident oversized hitboxes whose
-    /// coarse cells the trace's own conservative extent overlaps (a
-    /// remote mega-hitbox no longer enters every candidate set);
-    /// extend the RESIDUAL list (the capped universally-consulted
-    /// tail); then ONE re-sort to slice position (the linear scan's
-    /// own iteration order) and dedup. The coarse spans come from
-    /// the SAME raw endpoints the base spans did — both sides of
-    /// every residency decision use the same monotone
-    /// floor(coord / [`GRID_OVERSIZED_CELL_SIZE`]) map, so an
-    /// overlapping coarse-resident hitbox always shares the overlap
-    /// point's coarse cell (no false negatives). Duplicates (a
-    /// hitbox covering several walked cells at either level)
-    /// collapse here; they are provable no-ops anyway (the
-    /// accumulator accepts only a strictly smaller (distance, id)
-    /// pair, so a re-evaluated combatant never re-displaces), but
-    /// removing them keeps the candidate walk honest. The coarse,
-    /// base, and residual entries all enter the SAME re-sort, so
-    /// the candidate sequence is exactly the linear scan's
-    /// iteration order over a conservative superset — bit-identity
-    /// holds, ties included (the coarse-level batteries pin it at
-    /// the audit's K=64 scale).
-    fn candidates(&self, spans: [(i32, i32); 3], coarse_spans: [(i32, i32); 3]) -> Vec<u32> {
-        let mut positions: Vec<u32> = Vec::new();
-        for cx in spans[0].0..=spans[0].1 {
-            for cy in spans[1].0..=spans[1].1 {
-                for cz in spans[2].0..=spans[2].1 {
-                    if let Some(cell) = self.cells.get(&[cx, cy, cz]) {
-                        positions.extend_from_slice(cell);
-                    }
-                }
-            }
-        }
-        for cx in coarse_spans[0].0..=coarse_spans[0].1 {
-            for cy in coarse_spans[1].0..=coarse_spans[1].1 {
-                for cz in coarse_spans[2].0..=coarse_spans[2].1 {
-                    if let Some(cell) = self.coarse.get(&[cx, cy, cz]) {
-                        positions.extend_from_slice(cell);
-                    }
-                }
-            }
-        }
-        positions.extend_from_slice(&self.oversized);
-        positions.sort_unstable();
-        positions.dedup();
-        positions
+    /// spans at BOTH levels (SIM-08) — the combat family's
+    /// REUSABLE-scratch wrapper around the shared canonical walk
+    /// ([`crate::cell_grid::TwoLevelGrid::candidates_into`],
+    /// CORE-09: the row-major base and coarse walks, the residual
+    /// extension, the single re-sort, and the dedup live there).
+    /// The gather runs into the grid's REUSABLE scratch (F-1's
+    /// combat twin): cleared and refilled in place, capacity
+    /// retained — once warm, a resolve allocates nothing — and
+    /// returned as a borrow guard the caller walks while it holds
+    /// (one resolve at a time; no narrow phase re-enters). The
+    /// buffer CONTENT is byte-for-byte the sequence the per-query
+    /// `Vec` produced: the same walks, the same single re-sort, the
+    /// same dedup — the determinism pin is the ORDER, and the order
+    /// is untouched.
+    fn candidates(
+        &self,
+        spans: [(i32, i32); 3],
+        coarse_spans: [(i32, i32); 3],
+    ) -> RefMut<'_, Vec<u32>> {
+        let mut entries = self.scratch.borrow_mut();
+        entries.clear();
+        self.grid.candidates_into(spans, coarse_spans, &mut entries);
+        entries
     }
 }
 
@@ -930,8 +743,11 @@ enum CombatPhase {
 ///
 /// **Fail-closed domains:** a VALID hitbox outside the cell domain
 /// poisons the index for its roster ([`CombatPhase::Unusable`]); a
-/// non-finite query extent (e.g. a `to` that overflowed at huge
-/// range), an out-of-domain extent, or the
+/// non-finite query extent (unreachable from the combat path —
+/// `resolve_attack_over` saturates its endpoint, CORE-01), an
+/// out-of-domain extent (where a huge-range trace's saturated
+/// near-`f32::MAX` endpoint lands — the exact linear path, correct
+/// since the saturation), or the
 /// [`GRID_CELL_WASTE_FACTOR`] crossover guard each fall back to the
 /// exact linear path PER QUERY. Behavior never depends on the broad
 /// phase being available.
@@ -1011,10 +827,12 @@ impl<'p> CombatIndex<'p> {
     /// to [`resolve_attack`] (validation, occlusion, selection,
     /// ties, refusals): the only difference is the candidate source,
     /// and the result is bit-identical by construction (see the
-    /// type's docs). Allocates the candidate list per query (the
-    /// linear primitive never does; the composition weighs that
-    /// against its roster size — see the Q09 allocation census,
-    /// `tests/spatial_query_allocations.rs`).
+    /// type's docs). The candidate gather runs into the index's
+    /// REUSABLE scratch (F-1's combat twin of `player.rs`'s static
+    /// half): a cold first resolve grows the scratch to its
+    /// steady-state capacity and every warm resolve allocates
+    /// NOTHING (the Q09 census's combat grid rows measure the 0.00
+    /// warm class; the linear primitive never allocates at all).
     pub fn resolve_attack(&self, world: &CollisionWorld, request: &AttackRequest) -> HitResolution {
         resolve_attack_over(world, request, self.population, Some(self))
     }
@@ -1023,12 +841,30 @@ impl<'p> CombatIndex<'p> {
     /// the exact linear path: below gate / poisoned / non-finite or
     /// out-of-domain extent / waste guard. The population is the
     /// borrowed roster by construction — the pre-Q02 length-mismatch
-    /// guard is deleted (unrepresentable under the borrow).
-    fn candidates(&self, from: [f32; 3], to: [f32; 3]) -> Option<Vec<u32>> {
+    /// guard is deleted (unrepresentable under the borrow). The
+    /// trace's conservative extent is the segment's raw AABB
+    /// (targets are NEVER expanded by any margin; only the wall
+    /// occlusion query expands its colliders, and that is the
+    /// static world's own business); a non-finite endpoint is
+    /// unreachable from the combat path (the saturated endpoint is
+    /// finite, CORE-01) — the raw-value finiteness check is the
+    /// shared [`crate::cell_grid::query_spans`]'s own fail-closed
+    /// guard for any future caller — and a huge-range trace's
+    /// saturated near-`f32::MAX` endpoint lands outside the cell
+    /// domain, taking the exact linear path (correct since the
+    /// saturation). The `Some` arm is the grid's REUSABLE candidate
+    /// scratch (F-1's combat twin): cleared, refilled, re-sorted,
+    /// deduped in place and returned as a borrow guard —
+    /// byte-for-byte the sequence the per-query `Vec` produced (the
+    /// same walks, the same re-sort, the same dedup), allocated at
+    /// most while warming; one resolve holds the guard at a time
+    /// (no narrow phase re-enters a resolve, so the borrow is
+    /// exclusive by construction).
+    fn candidates(&self, from: [f32; 3], to: [f32; 3]) -> Option<RefMut<'_, Vec<u32>>> {
         let CombatPhase::Grid(grid) = &self.phase else {
             return None;
         };
-        let (spans, walked) = combat_query_spans(from, to)?;
+        let (spans, walked) = query_spans(from, to)?;
         // The crossover guard (the DDA stand-in, the static family's
         // own GRID_CELL_WASTE_FACTOR): more cells walked than 4 per
         // combatant means the walk alone outcosts the linear
@@ -1044,7 +880,7 @@ impl<'p> CombatIndex<'p> {
         // shares the overlap point's coarse cell with these spans.
         // None is unreachable after the base spans succeeded — the
         // linear path as the fail-safe, never a skip.
-        let coarse_spans = combat_coarse_query_spans(from, to)?;
+        let coarse_spans = coarse_query_spans(from, to)?;
         Some(grid.candidates(spans, coarse_spans))
     }
 }
@@ -1278,6 +1114,10 @@ pub fn combat_payload_parts(payload: u64) -> Option<(CombatEventKind, CombatantI
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The cell-domain constants the batteries pin against (the src
+    // side's own uses moved into the shared `cell_grid` module with
+    // CORE-09; the tests keep their direct reads).
+    use crate::player::{GRID_CELL_LIMIT, GRID_CELL_SIZE, GRID_OVERSIZED_CELL_LIMIT};
 
     fn approx(a: f32, b: f32) -> bool {
         (a - b).abs() <= 1e-4
@@ -1618,6 +1458,74 @@ mod tests {
         ));
     }
 
+    /// CORE-01 WITNESS (nov29audit) — THE CONTRACT (was red at
+    /// base: `Some(0.0)`, a Hit at distance 0): a contract-valid
+    /// huge range (finite, ≥ 0) over a large same-sign origin
+    /// component overflows the plain endpoint `origin + unit·range`
+    /// to ±inf, and a ±inf direction component collapses every slab
+    /// t to ±0 — a target box entirely BEHIND the origin resolved as
+    /// a hit. The saturated endpoint (each overflowed axis toward
+    /// its sign's `f32::MAX`, a near-infinite ray) gives the
+    /// geometrically-correct answer: the behind-origin box is a
+    /// clear miss.
+    #[test]
+    fn huge_range_never_invents_a_hit_behind_the_origin() {
+        let world = CollisionWorld::new(0.0);
+        let targets = [box_at(1, [1e37, -1.0, -1.0], [2e37, 1.0, 1.0])];
+        let resolution = resolve_attack(
+            &world,
+            &request([1e38, 0.0, 0.0], [1.0, 0.0, 0.0], f32::MAX),
+            &targets,
+        );
+        assert_eq!(
+            resolution,
+            HitResolution::Miss {
+                kind: MissKind::Clear
+            },
+            "the target sits entirely behind the origin on the overflowing axis"
+        );
+    }
+
+    /// CORE-01 WITNESS's occlusion corollary (was red at base:
+    /// `Occluded { distance: 0 }` — the wall BEHIND the origin won
+    /// the distance-0 tie and occluded the target AHEAD of it): the
+    /// saturated endpoint keeps the ordering geometric — the
+    /// behind-origin wall is no occluder, and the ahead target is a
+    /// hit at the exact tiny-t·range (the near-infinite-ray
+    /// semantics: entry t = (bound − origin)/(f32::MAX − origin)).
+    #[test]
+    fn huge_range_keeps_the_occlusion_ordering_geometric() {
+        let world = CollisionWorld::new(0.0).with_collider(StaticCollider {
+            min: [1e37, -1.0, -1.0],
+            max: [2e37, 1.0, 1.0],
+        });
+        let targets = [box_at(1, [2e38, -1.0, -1.0], [2.1e38, 1.0, 1.0])];
+        match resolve_attack(
+            &world,
+            &request([1e38, 0.0, 0.0], [1.0, 0.0, 0.0], f32::MAX),
+            &targets,
+        ) {
+            HitResolution::Hit {
+                target,
+                distance,
+                point,
+            } => {
+                assert_eq!(target, 1, "the ahead target is hit, not occluded");
+                assert!(distance.is_finite(), "distance: {distance}");
+                assert!(
+                    distance > 1e38,
+                    "the entry distance is the tiny-t·range of a target ~1e38 \
+                     meters ahead, never 0: {distance}"
+                );
+                assert!(
+                    point.iter().all(|v| v.is_finite()),
+                    "the impact point stays finite: {point:?}"
+                );
+            }
+            other => panic!("expected the ahead hit, got {other:?}"),
+        }
+    }
+
     #[test]
     fn segment_box_hit_matches_the_world_query_on_identical_boxes() {
         // The parity claim (B2's evidence): the public single-box
@@ -1644,6 +1552,41 @@ mod tests {
                 "parity breaks on the segment {from:?} → {to:?}"
             );
         }
+    }
+
+    /// CORE-01's primitive twin (nov29audit): the public single-box
+    /// slab test refuses a ±inf direction component through the
+    /// `d == 0.0` branch's out-of-slab rule — a segment stepping to
+    /// ±inf on an axis visits only the origin's coordinate there,
+    /// never the rest of the slab. At base the ±0 collapse passed
+    /// the final gate and a box entirely BEHIND the origin returned
+    /// `Some(0.0)` — the invented hit the resolver's saturation now
+    /// prevents upstream, closed at the primitive for every direct
+    /// caller.
+    #[test]
+    fn segment_box_hit_refuses_an_out_of_slab_origin_at_an_infinite_step() {
+        let behind = StaticCollider {
+            min: [-5.0, -1.0, -1.0],
+            max: [-4.0, 1.0, 1.0],
+        };
+        assert_eq!(
+            segment_box_hit([1.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], behind),
+            None,
+            "the box sits behind the origin on the overflowing axis"
+        );
+        // The in-slab origin keeps the exact arithmetic — the
+        // starts-inside contract, unchanged from base (the ±inf
+        // crossings collapse to ±0 and the entry reports the
+        // origin).
+        let inside = StaticCollider {
+            min: [2.0, -1.0, -1.0],
+            max: [3.0, 1.0, 1.0],
+        };
+        assert_eq!(
+            segment_box_hit([2.5, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], inside),
+            Some(0.0),
+            "a segment starting inside the slab still reports the origin"
+        );
     }
 
     #[test]
@@ -2718,9 +2661,13 @@ mod tests {
             "the moved combatant's OLD cell is outside the trace's span — \
              the setup's premise"
         );
-        for position in old_style_candidates {
+        for &position in &*old_style_candidates {
             consider_combatant(&roster_b[position as usize], &request, to, None, &mut best);
         }
+        // The scratch borrow guard ends here (F-1: the reusable
+        // scratch serves one resolve at a time — the contract proof
+        // below re-enters index_a).
+        drop(old_style_candidates);
         let old_style = match best {
             Some((target, distance)) => HitResolution::Hit {
                 target,
@@ -2806,19 +2753,20 @@ mod tests {
             unreachable!("checked above");
         };
         assert_eq!(
-            huge_grid.oversized,
+            huge_grid.grid.oversized,
             vec![COMBAT_INDEX_GATE as u32],
             "the whole-domain hitbox is ONE oversized entry (its slice \
              position)"
         );
         assert_eq!(
-            huge_grid.cells, control_grid.cells,
+            huge_grid.grid.cells, control_grid.grid.cells,
             "the whole-domain hitbox contributed ZERO cell entries"
         );
         let total = control.len();
-        let entries: usize = huge_grid.cells.values().map(Vec::len).sum();
+        let entries: usize = huge_grid.grid.cells.values().map(Vec::len).sum();
         assert!(
-            entries + huge_grid.oversized.len() <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
+            entries + huge_grid.grid.oversized.len()
+                <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
             "the resident-entry bound: (cap + 1) per combatant"
         );
 
@@ -2952,6 +2900,11 @@ mod tests {
             "the street-local candidate count is independent of the remote \
              oversized population"
         );
+        // The scratch borrow guards end here (F-1: the reusable
+        // scratch serves one resolve at a time — the determinism bar
+        // below re-queries both indexes).
+        drop(remote_candidates);
+        drop(local_candidates);
 
         // THE DETERMINISM BAR (at scale, K=256): the same roster
         // through the index vs the linear resolver — bit-identical.
@@ -3028,11 +2981,11 @@ mod tests {
             unreachable!("checked above");
         };
         assert!(
-            grid.oversized.is_empty(),
+            grid.grid.oversized.is_empty(),
             "the mid-size oversized hitbox is NOT residual — it is \
              coarse-resident"
         );
-        let slab_entries: usize = grid.coarse.values().map(Vec::len).sum();
+        let slab_entries: usize = grid.grid.coarse.values().map(Vec::len).sum();
         assert_eq!(
             slab_entries, 26,
             "the 400 m hitbox covers exactly 26 coarse cells"
@@ -3052,25 +3005,30 @@ mod tests {
             unreachable!("checked above");
         };
         assert_eq!(
-            residual_grid.oversized,
+            residual_grid.grid.oversized,
             vec![COMBAT_INDEX_GATE as u32 + 1],
             "only the whole-domain hitbox is residual (ONE entry, its \
              slice position)"
         );
         assert_eq!(
-            residual_grid.coarse.values().map(Vec::len).sum::<usize>(),
+            residual_grid
+                .grid
+                .coarse
+                .values()
+                .map(Vec::len)
+                .sum::<usize>(),
             slab_entries,
             "the whole-domain hitbox contributed ZERO coarse entries"
         );
         // (c) The cross-level resident bound.
-        let cell_entries: usize = residual_grid.cells.values().map(Vec::len).sum();
+        let cell_entries: usize = residual_grid.grid.cells.values().map(Vec::len).sum();
         let total = targets.len();
         assert!(
-            cell_entries + slab_entries + residual_grid.oversized.len()
+            cell_entries + slab_entries + residual_grid.grid.oversized.len()
                 <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
             "the cross-level resident bound: {cell_entries} cell + \
              {slab_entries} coarse + {} residual over {total} combatants",
-            residual_grid.oversized.len()
+            residual_grid.grid.oversized.len()
         );
         // (d) The residual hitbox is still hit-able everywhere (the
         // universally-consulted tail) — bit-identical to the linear
@@ -3372,13 +3330,13 @@ mod tests {
             let grid_times = t(&|request| index.resolve_attack(&world, request));
             let linear_times = t(&|request| resolve_attack(&world, request, &roster));
             if let CombatPhase::Grid(grid) = &index.phase {
-                let entries: usize = grid.cells.values().map(Vec::len).sum();
+                let entries: usize = grid.grid.cells.values().map(Vec::len).sum();
                 println!(
                     "[combat-index-scaling] pop {size:6} · roster build {roster_build_ms:8.3} ms \
                      · index build {index_build_ms:8.3} ms · cells {} · entries {entries} · \
                      oversized {} · queries {queries}",
-                    grid.cells.len(),
-                    grid.oversized.len()
+                    grid.grid.cells.len(),
+                    grid.grid.oversized.len()
                 );
             }
             println!(

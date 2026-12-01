@@ -23,12 +23,20 @@ top of the last finding's landing wave: P5/PERSIST-05 merged `bca4c05` + steer f
    from measured actuals only, register rows by the orchestrator.
 2. **The closure run — the gate.** On the FINAL SHA (the tree after everything
    intended for the branch has landed and been pushed), run the final CI closure run:
-   `gh workflow run engine-ci --ref refactor/engineering-excellence` (any code-touching
-   push auto-triggers it from `82b94b7`; a docs-only push does NOT — the paths filter —
-   which is expected, not a gap). **All five jobs green = the campaign closure gate**:
-   `build-and-test` (ubuntu + windows), `heavy-tests` (ubuntu + windows), `macos-arm64`.
-   A failure means root-cause from the run log, never a guess; a Windows/non-Linux
-   literal mismatch is a measured pin-correction commit (the t01 discipline).
+   `gh workflow run engine-ci --ref main` (the workflow's `workflow_dispatch` entry
+   point; the former `--ref refactor/engineering-excellence` target was deleted with
+   the branch after its PR #75 merge — nov29audit DOCS-07 corrected the runbook to
+   the only live ref; a code-touching push to main auto-triggers the same workflow
+   from the paths filter, which is expected, not a gap). **All five jobs green = the
+   campaign closure gate**, enumerated from the workflow's own job list at the
+   current tree: `build-and-test` (the main matrix, ubuntu + windows — 2 legs, and
+   the job that carries the renderer-release battery), `config-batteries`
+   (ubuntu + windows — 2 legs), `tests-shard` (the core/persist/renderer shards ×
+   ubuntu/windows/macos-15 — 9 legs), `heavy-shard` (the g1/g2/g3 heavy groups ×
+   ubuntu + windows — 6 legs), and `macos-arm64` (the macos-15 ARM64 serial job —
+   1 leg). A failure means root-cause from the run log, never a guess; a
+   Windows/non-Linux literal mismatch is a measured pin-correction commit (the t01
+   discipline).
 3. **THE OWNER'S FINAL INTEGRATION GO.** Merge-to-`main` is the owner's ALONE — never
    scripted, never automated, never delegated to an agent. The branch stays pushed and
    in sync until the owner's explicit GO; the [README](README.md) already carries this
@@ -89,7 +97,17 @@ B15 re-measure remain as owner-dispatched future work (the campaign-era A06 stag
 plan's E-S3/E-S4 with the T1/T2/T3 triggers). No action was ever taken without owner
 direction; the disposition was the owner's rig-session verdict.
 
+The subsequent source and ancestry check located both follow-ups in main already.
+E-S3 `fcecedd` removed the public shim, and `animation.rs` retains GPU pose packing.
+E-S4 `915e09c` measured the standalone B15 consumer and reproduced the pose digest.
+The measurements are recoverable in the archived `FOOTPRINT.md` at that commit.
+Current-tree evidence is in the [Sol work log](WORKLOG-SOL.md#a06-history-and-m2-follow-through).
+
 ## 5. Suggested next candidates
+
+The editor implementation follows the [editor roadmap](../EDITOR-ROADMAP.md). The
+[Sol work log](WORKLOG-SOL.md) records the scaffold coverage survey, safety evidence,
+and branch handoff.
 
 **Suggestions only, owner decides — and explicitly SUBORDINATE to the owner's
 ratified forward plan** ([FUTURE-APP.md](FUTURE-APP.md) and

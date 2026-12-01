@@ -1,5 +1,6 @@
 //! The deterministic proxy meshes (the Cycle 6-E scaffold — see
-//! `docs/CYCLE6-6E-BRIEF.md`): the shared geometry every instance of
+//! `docs/CYCLE6-6E-BRIEF.md`, swept 2026-11-28, recoverable at
+//! `ba46501`): the shared geometry every instance of
 //! a kind draws from — ONE vertex buffer per proxy kind, N instances
 //! through it per draw. Both meshes are generated from fixed
 //! constants in fixed order (the `lit_mesh` discipline): byte-

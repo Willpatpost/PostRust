@@ -31,6 +31,8 @@ use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT, install_initial_sched
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::StoreLocation;
 
+mod common;
+
 // ------------------------------------------------------------- fixtures
 
 /// A temporary campaign directory (the established suite pattern):
@@ -39,14 +41,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "s7-v2w-f4-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = common::temp_root(&format!("s7-v2w-f4-{name}"));
         TestDir(path)
     }
 
@@ -2090,7 +2085,7 @@ fn the_rotation_retention_boundary_is_authenticated() {
     let journal_root = dir.journal();
     let foreign_id = {
         let mut journal = T1Journal::open(&journal_root).unwrap();
-        let receipt = journal.append_transaction(&foreign_input()).unwrap();
+        let receipt = journal.append_transaction(&mut foreign_input()).unwrap();
         journal
             .append_cancellation(
                 receipt.id,
@@ -2171,7 +2166,7 @@ fn the_rotation_retention_boundary_is_authenticated() {
         let journal_root = dir.journal();
         // The pre-seeded committed transaction (no snapshot anywhere).
         let mut preseed = T1Journal::open(&journal_root).unwrap();
-        preseed.append_transaction(&foreign_input()).unwrap();
+        preseed.append_transaction(&mut foreign_input()).unwrap();
         drop(preseed);
         let (spine, director) = scenario_pair(150, &near);
         let journal = T1Journal::open(&journal_root).unwrap();
@@ -2280,7 +2275,7 @@ fn the_rotation_retention_boundary_is_authenticated() {
         })
         .unwrap();
         let mut preseed = T1Journal::open(&journal_root).unwrap();
-        preseed.append_transaction(&foreign_input()).unwrap();
+        preseed.append_transaction(&mut foreign_input()).unwrap();
         drop(preseed);
         let (spine, director) = scenario_pair(150, &near);
         let journal = T1Journal::open(&journal_root).unwrap();

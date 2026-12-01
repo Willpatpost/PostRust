@@ -149,7 +149,7 @@ impl GrowthWindow<'_> {
     /// frame slots' fences are exactly those submissions, a strict
     /// improvement over the base's device-wide idle: the staging
     /// pool's in-flight batches bind no descriptor sets).
-    pub(super) fn drain_all(&mut self, ctx: &VulkanContext) -> Result<(), RendererError> {
+    pub(crate) fn drain_all(&mut self, ctx: &VulkanContext) -> Result<(), RendererError> {
         let slots: Vec<usize> = (0..self.fences.len()).collect();
         self.drain(ctx, &slots)
     }
@@ -284,6 +284,10 @@ pub(crate) struct PipelineState {
     /// `upload_layers` runs unconditionally every frame, the
     /// design's §2.2(f)); the field exists for the streaming
     /// refinements that will stamp region content.
+    /// (dead_code allowed: written at every carve publication, read
+    /// by no landed code — those future streaming stamps are the
+    /// named reader, so the minting protocol keeps its uniform
+    /// shape.)
     #[allow(dead_code)]
     pub region_allocation_epoch: u64,
     pub(super) region_mapped: *mut core::ffi::c_void,
@@ -338,10 +342,17 @@ struct CornerPipelineGroup {
     proxy_pipeline: vk::Pipeline,
     rain_pipeline: vk::Pipeline,
     /// The context that created the objects — `Drop` reaches the
-    /// device through it. SAFETY: the raw-borrow shape is confined
-    /// to the renderer's single owning thread exactly like the
-    /// scoped mapped-buffer guard's; the group exists only inside
-    /// one assembly call, adopted or dropped before it returns.
+    /// device through it.
+    ///
+    /// SAFETY (RENDER-08, the ctx-outlives-self invariant): the raw
+    /// borrow is sound because the context outlives every
+    /// `CornerPipelineGroup` — the group exists only inside one
+    /// assembly call on the renderer's single owning thread and is
+    /// adopted or dropped before that call returns, while the
+    /// `Renderer` that owns the context is still alive; its `Drop`
+    /// destroys the context LAST, after `device_wait_idle`, per the
+    /// destruction-order manifest in `vulkan.rs` (the guarantor of
+    /// exactly that order). Never dereferenced outside `drop`.
     ctx: *const VulkanContext,
 }
 
@@ -379,12 +390,27 @@ impl CornerPipelineGroup {
 
 impl Drop for CornerPipelineGroup {
     fn drop(&mut self) {
+        // SAFETY (RENDER-08, ctx-outlives-self): dereferencing
+        // `self.ctx` is sound because the group never outlives its
+        // context — it is dropped (or adopted, its handles nulled by
+        // `adopt_into`) before the assembly call that created it
+        // returns, on the renderer's single owning thread; the
+        // `Renderer`'s `Drop` destroys the context LAST, after
+        // `device_wait_idle`, per the destruction-order manifest in
+        // `vulkan.rs` (the guarantor). The pointer is confined to
+        // that thread (see the field's SAFETY note).
         let ctx = unsafe { &*self.ctx };
         // Vulkan's per-object destroy calls accept null handles
         // silently, so the unconditional releases are safe for a
         // partially-built group; the census pair below counts only
         // the non-null releases (one per object the group still
         // owns — the destruction half of the no-leak proof).
+        // SAFETY: the handles are this group's own staged set (or
+        // null no-ops per that spec rule); each is destroyed
+        // exactly once — `adopt_into` nulls the handles it moved
+        // into the live state, and a dropped group was never
+        // installed, so no command buffer ever bound its pipelines
+        // (the CA-01 staging discipline).
         unsafe {
             ctx.device.destroy_pipeline(self.lit_pipeline, None);
             ctx.device.destroy_pipeline_layout(self.lit_layout, None);
@@ -703,11 +729,20 @@ impl PipelineState {
         if !unadopted.is_empty() {
             window.drain(ctx, &unadopted)?;
             for carve in &mut self.region_retiring {
-                for &slot in &unadopted {
-                    // The window's wait proved the fence signaled —
-                    // the adoption's proof rule.
-                    carve.gate.adopt(slot, true).expect("a waited slot adopts");
-                }
+                // RENDER-15: adopt PER CARVE — the union above is the
+                // shared window's WAIT list, never a blanket adoption
+                // list; each carve takes exactly its own unadopted
+                // slots through the drain's proof (the gate's
+                // `adopt_drained`), and the refusal propagates typed
+                // instead of an unreachable expect on the growth path.
+                carve.gate.adopt_drained(&unadopted).map_err(|refused| {
+                    RendererError::Vulkan(format!(
+                        "the region pressure adoption refused for slot {} — the \
+                         growth window's drain list did not prove it (the D-G8-2 \
+                         proof rule)",
+                        refused.slot
+                    ))
+                })?;
             }
             self.reap_region_retired(ctx);
         }
@@ -752,17 +787,31 @@ impl PipelineState {
     /// after `wait_slot_fence(slot)` proved the slot's prior
     /// submission complete: the slot ADOPTS every retiring carve,
     /// and the ready retirements reap (their last referencing fence
-    /// signaled). Infailable by construction (the release is the
-    /// spec's own destroy semantics over proven-idle handles).
-    pub(crate) fn note_slot_fence_waited(&mut self, ctx: &VulkanContext, slot: usize) {
+    /// signaled). The release is the spec's own destroy semantics
+    /// over proven-idle handles; the adoption's proof rule makes the
+    /// refusal structurally unreachable (the caller's wait passed),
+    /// and RENDER-15 propagates that Result typed anyway — no
+    /// unreachable `expect` on the frame path.
+    pub(crate) fn note_slot_fence_waited(
+        &mut self,
+        ctx: &VulkanContext,
+        slot: usize,
+    ) -> Result<(), RendererError> {
         for carve in &mut self.region_retiring {
             // The caller's proof: this slot's fence WAIT passed.
-            carve.gate.adopt(slot, true).expect("a waited slot adopts");
+            carve.gate.adopt(slot, true).map_err(|refused| {
+                RendererError::Vulkan(format!(
+                    "the region Phase-3 adoption refused for slot {} — the \
+                     caller's fence-wait proof rule broke",
+                    refused.slot
+                ))
+            })?;
         }
         self.reap_region_retired(ctx);
         if let Some(proxy) = self.proxy.as_mut() {
-            proxy.note_slot_fence_waited(ctx, slot);
+            proxy.note_slot_fence_waited(ctx, slot)?;
         }
+        Ok(())
     }
 
     /// Allocates the Cycle 6-E proxy resources on first populated
@@ -1261,6 +1310,12 @@ impl PipelineState {
         // are destroyed exactly once whether the build succeeds or fails.
         let mut modules: Vec<vk::ShaderModule> = Vec::new();
         let result = Self::assemble_pipelines(ctx, color_format, depth_format, out, &mut modules);
+        // SAFETY: the modules were consumed by the pipeline
+        // creations inside (Vulkan allows destroying a shader
+        // module once every pipeline referencing it is created);
+        // each is destroyed exactly once — the vec drains here,
+        // and the failure arm's partial state owns its created
+        // pipeline objects separately (finding G's discipline).
         unsafe {
             for module in modules.drain(..) {
                 ctx.device.destroy_shader_module(module, None);
@@ -1340,6 +1395,10 @@ impl PipelineState {
             .attachments(&attachments)
             .subpasses(&subpasses)
             .dependencies(&dependencies);
+        // SAFETY: ash FFI — a fresh device object owned by `out`
+        // from creation (the partial state's finding-G discipline:
+        // `destroy` releases exactly what exists); the create-info
+        // references the stack locals above, alive for the call.
         out.render_pass = unsafe { ctx.device.create_render_pass(&render_pass_info, None) }
             .map_err(|error| RendererError::vk(error, "create_render_pass"))?;
 
@@ -1363,10 +1422,17 @@ impl PipelineState {
         let push_ranges = [push_range];
         let scene_layout_info =
             vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&push_ranges);
+        // SAFETY: ash FFI — a fresh device object owned by `out`
+        // (finding G's partial-state discipline); the create-info
+        // references the local range array, alive for the call.
         out.scene_layout = unsafe { ctx.device.create_pipeline_layout(&scene_layout_info, None) }
             .map_err(|error| RendererError::vk(error, "scene layout"))?;
         let layouts = [ctx.descriptors.layout];
         let overlay_layout_info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts);
+        // SAFETY: ash FFI — the set layout referenced is the
+        // context's own live descriptor foundation (it outlives
+        // every pipeline state — the manifest's Ownership
+        // invariant); the created layout is `out`'s own.
         out.overlay_layout = unsafe {
             ctx.device
                 .create_pipeline_layout(&overlay_layout_info, None)
@@ -1490,6 +1556,14 @@ impl PipelineState {
             .layout(out.scene_layout)
             .render_pass(out.render_pass)
             .subpass(0);
+        // SAFETY: ash FFI — every handle the create-info references
+        // is live: the shader modules are tracked in `modules`
+        // (destroyed only after this function returns), the layout
+        // and render pass were created into `out` above, and the
+        // pipeline cache is the context's own device-lifetime
+        // object; the batch holds exactly one create-info, so the
+        // [0] index is in bounds, and the created pipeline is
+        // `out`'s own (finding G).
         out.scene_pipeline = unsafe {
             ctx.device
                 .create_graphics_pipelines(ctx.pipeline_cache, &[scene_info], None)
@@ -1550,6 +1624,11 @@ impl PipelineState {
             .layout(out.overlay_layout)
             .render_pass(out.render_pass)
             .subpass(0);
+        // SAFETY: ash FFI — the same live-reference discipline as
+        // the scene pipeline above (the tracked modules, `out`'s
+        // layout and render pass, the context's cache); one
+        // create-info, so [0] is in bounds; the created pipeline is
+        // `out`'s own.
         out.overlay_pipeline = unsafe {
             ctx.device
                 .create_graphics_pipelines(ctx.pipeline_cache, &[overlay_info], None)
@@ -1780,7 +1859,8 @@ impl PipelineState {
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::LitPipeline)?;
 
         // The Cycle 6-E instanced-proxy pipeline (see
-        // docs/CYCLE6-6E-BRIEF.md): the SAME render pass,
+        // docs/CYCLE6-6E-BRIEF.md, swept 2026-11-28, recoverable at
+        // `ba46501`): the SAME render pass,
         // descriptor layout, rasterizer (the proxy meshes wind
         // CCW about their outward normals — the lit convention),
         // and depth contract as the lit pipeline. The vertex
@@ -2092,6 +2172,17 @@ impl PipelineState {
     }
 
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
+        // SAFETY: the destruction-order manifest (vulkan.rs) — the
+        // caller (the owning Renderer's Drop, or the recreation
+        // swap after its device wait) already idled the device, so
+        // no pending submission references anything below; the
+        // family states release first, the shared-depth images only
+        // AFTER both families' bundles (the load-bearing order
+        // noted inside), the mapped region unmaps before its
+        // buffer and memory die, and every plain handle is this
+        // state's own field released exactly once (null entries are
+        // no-ops per the spec — finding G's partial-state
+        // discipline).
         unsafe {
             if let Some(proxy) = self.proxy.take() {
                 proxy.destroy(ctx);

@@ -14,7 +14,7 @@ use sdl3::event::{Event, WindowEvent};
 use sdl3::mouse::MouseUtil;
 use sdl3::video::{Window, WindowBuildError};
 
-use crate::input::{InputSnapshot, InputState};
+use crate::input::{FocusOwner, InputSnapshot, InputState};
 use crate::platform::{DriverPreference, Platform};
 
 /// The hybrid pacing spin margin: sleep until `target - SPIN_MARGIN`,
@@ -52,10 +52,14 @@ pub struct ShellConfig {
     pub title: String,
     pub width: u32,
     pub height: u32,
-    /// Target loop rate for frame pacing. Pacing uses OS monotonic time
-    /// exclusively — the authoritative campaign simulation clock belongs
-    /// to engine-core, is not present in Stage 1, and OS time never enters
-    /// simulation logic (Stage 1 authorization, item 2).
+    /// Target loop rate for frame pacing, 1..=1000 — a caller-driven
+    /// house clamp; `0` is REFUSED by [`ShellApp::new`] (it would
+    /// silently pace 1 FPS — the CLI refuses the same shape at parse,
+    /// F-09; an uncapped measurement run drives its own loop and
+    /// never enters the paced one). Pacing uses OS monotonic time
+    /// exclusively — the authoritative campaign simulation clock
+    /// belongs to engine-core, is not present in Stage 1, and OS time
+    /// never enters simulation logic (Stage 1 authorization, item 2).
     pub target_fps: u32,
     pub driver: DriverPreference,
 }
@@ -70,7 +74,9 @@ pub enum LoopControl {
 /// Why the application loop stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuitReason {
-    /// A window close request or SDL quit event arrived.
+    /// A window close request or SDL quit event arrived — including
+    /// one observed before the loop began (the run then answers
+    /// `Requested` with zero frames, SHELL-04).
     Requested,
     /// The frame callback returned [`LoopControl::Quit`].
     Callback,
@@ -343,6 +349,18 @@ pub struct ShellApp {
 
 impl ShellApp {
     pub fn new(config: ShellConfig) -> Result<ShellApp, String> {
+        // SHELL-07 (nov29audit): a zero target must refuse typed, not
+        // silently clamp — the former `.max(1)` paced it at 1 FPS (the
+        // exact defect class the CLI's F-09 refusal names). Checked
+        // BEFORE any SDL initialization so the refusal is device-free.
+        if config.target_fps == 0 {
+            return Err(
+                "target_fps = 0 is not a frame-rate target: it would silently pace \
+                 1 FPS (the CLI refuses the same shape — use an explicit rate; an \
+                 uncapped run drives its own loop and never enters the paced one)"
+                    .to_owned(),
+            );
+        }
         let platform = Platform::init(config.driver)?;
         let video = platform.sdl().video().map_err(|e| e.to_string())?;
         let window = video
@@ -353,7 +371,7 @@ impl ShellApp {
             .map_err(|e: WindowBuildError| e.to_string())?;
         let pump = platform.sdl().event_pump().map_err(|e| e.to_string())?;
         let mouse = platform.sdl().mouse();
-        let frame_target = Duration::from_secs_f64(1.0 / f64::from(config.target_fps.max(1)));
+        let frame_target = Duration::from_secs_f64(1.0 / f64::from(config.target_fps));
         Ok(ShellApp {
             platform,
             window,
@@ -372,6 +390,9 @@ impl ShellApp {
         self.window.id()
     }
 
+    /// The window's current size — SDL points, equal to pixels in
+    /// every window this shell builds (no high-DPI opt-in; the
+    /// [`InputSnapshot::resized`] contract, SHELL-06).
     pub fn window_size(&self) -> (u32, u32) {
         self.window.size()
     }
@@ -390,6 +411,40 @@ impl ShellApp {
     pub fn set_relative_mouse(&mut self, on: bool) {
         self.mouse.set_relative_mouse_mode(&self.window, on);
         self.input.set_relative_capture(on);
+    }
+
+    /// Sets the keyboard/text focus owner (M2 focus ownership) —
+    /// the drive side of [`InputState::set_focus_owner`], the same
+    /// one-line passthrough shape as [`Self::set_relative_mouse`].
+    /// The hub's project screen asserts the viewport's ownership
+    /// each frame; ownership transfers and releases cancel the
+    /// previous owner's pending interaction (exactly one edge).
+    pub fn set_focus_owner(&mut self, owner: Option<FocusOwner>) {
+        self.input.set_focus_owner(owner);
+    }
+
+    /// The current focus owner (M2/M3) — the read side of the token.
+    /// M3's hub reads the LIVE owner (not the polled snapshot,
+    /// which this frame's events may have already transferred) to
+    /// arbitrate the viewport's ownership re-assert against an
+    /// inspector field's active entry: re-asserting over a live
+    /// field would displace it the frame it began.
+    pub fn focus_owner(&self) -> Option<FocusOwner> {
+        self.input.focus_owner()
+    }
+
+    /// The current focus owner marks its interaction PENDING (M2) —
+    /// the drive side of [`InputState::begin_interaction`]. The
+    /// gizmo's drag begins here.
+    pub fn begin_interaction(&mut self, owner: FocusOwner) -> bool {
+        self.input.begin_interaction(owner)
+    }
+
+    /// The owner of the pending interaction ends it as COMMITTED
+    /// (M2) — the drive side of [`InputState::end_interaction`].
+    /// The drag's button-up lands here.
+    pub fn end_interaction(&mut self, owner: FocusOwner) -> bool {
+        self.input.end_interaction(owner)
     }
 
     /// The relative-mouse mode SDL reports for this window.
@@ -435,7 +490,12 @@ impl ShellApp {
     /// shell's diagnostics at Info (Stage 1 corrective pass, review
     /// finding 4) — core input behavior is unchanged.
     pub fn frame(&mut self) -> InputSnapshot {
+        self.poll_events(|_| {})
+    }
+
+    fn poll_events(&mut self, mut observe: impl FnMut(&Event)) -> InputSnapshot {
         for event in self.pump.poll_iter() {
+            observe(&event);
             if let Event::Window { win_event, .. } = &event {
                 match win_event {
                     WindowEvent::FocusLost => self.diag.log(
@@ -457,8 +517,18 @@ impl ShellApp {
     /// polls reuse its four edge buffers up to their respective high-water
     /// marks. Drop the snapshot to release that storage.
     pub fn frame_into(&mut self, snapshot: &mut InputSnapshot) {
+        self.frame_into_with_events(snapshot, |_| {});
+    }
+
+    /// Collects the usual intents and exposes the same ordered events for
+    /// desktop UI input such as absolute clicks and committed text.
+    pub fn frame_into_with_events(
+        &mut self,
+        snapshot: &mut InputSnapshot,
+        observe: impl FnMut(&Event),
+    ) {
         self.input.reuse_edge_buffers(snapshot);
-        *snapshot = self.frame();
+        *snapshot = self.poll_events(observe);
     }
 
     /// Runs the CPU-paced application loop until quit is requested or the
@@ -467,7 +537,10 @@ impl ShellApp {
     /// resets the cadence instead of busy-catching-up. Frame-interval
     /// statistics are collected under the shell's interval-retention
     /// policy ([`Self::set_interval_retention`], R05); the frame count
-    /// is exact in every mode.
+    /// is exact in every mode. A quit already requested when `run` is
+    /// called (a caller that polled once before running) skips the
+    /// loop entirely and answers [`QuitReason::Requested`] with zero
+    /// frames (SHELL-04).
     pub fn run<F>(&mut self, mut on_frame: F) -> RunSummary
     where
         F: FnMut(&mut ShellApp, &InputSnapshot) -> LoopControl,
@@ -478,7 +551,15 @@ impl ShellApp {
         let mut next_frame_at = run_start;
         let mut intervals = IntervalCollector::new(self.interval_retention);
         let mut control = LoopControl::Continue;
-        let mut quit_reason = QuitReason::Callback;
+        // SHELL-04 (nov29audit): a quit requested BEFORE the loop — a
+        // caller that polled once before running, the soak-harness
+        // shape — is the run's observable cause; the initialization
+        // mirrors the loop body's own assignment semantics below.
+        let mut quit_reason = if self.input.quit_requested() {
+            QuitReason::Requested
+        } else {
+            QuitReason::Callback
+        };
 
         let mut snapshot = InputSnapshot::default();
         while control == LoopControl::Continue && !self.input.quit_requested() {
@@ -495,7 +576,15 @@ impl ShellApp {
             }
             let frame_end = Instant::now();
             if next_frame_at > frame_end {
-                pace_until(next_frame_at);
+                // SHELL-08 (nov29audit): pace only when another frame
+                // follows — the quit decision is the loop's last act.
+                // The former unconditional pace slept a full frame
+                // target after the decision to exit, so the wall
+                // duration and the final recorded interval included a
+                // sleep for a frame never presented.
+                if control == LoopControl::Continue && !self.input.quit_requested() {
+                    pace_until(next_frame_at);
+                }
             } else {
                 next_frame_at = frame_end;
             }
@@ -805,5 +894,80 @@ mod tests {
             Duration::from_millis(100).as_secs_f64() * 1000.0
         );
         assert!((stats.avg_ms - 228.0 / 9.0).abs() < 1e-9);
+    }
+
+    /// SHELL-04 (nov29audit): a quit requested BEFORE `run` — a caller
+    /// that polled once before starting the loop, the soak-harness
+    /// shape — must answer [`QuitReason::Requested`] with zero frames,
+    /// extending the loop body's own finding-3 corrective (a window
+    /// close or SDL quit request is the observable cause) to the
+    /// never-entered loop. At base `run` initializes `quit_reason` to
+    /// `Callback` unconditionally, so the pre-requested empty run
+    /// misreported its cause; this witness fails on that shape.
+    ///
+    /// Driven through the production dispatch route — the same
+    /// synthetic `Event::Quit` push + pump the integration dispatch
+    /// battery rides — because that is exactly how a pre-`run` poll
+    /// observes a quit. SDL discipline: this is the lib battery's only
+    /// SDL-initializing test, and it performs exactly ONE
+    /// `Platform::init` per process — the SDL Apple-platform thread
+    /// assert requires every video re-init to happen on the thread
+    /// that first initialized SDL, so a SECOND SDL-initializing lib
+    /// test would need the integration suites' one-test-per-process
+    /// discipline instead (the macos-arm64 job's documented seam).
+    #[test]
+    fn run_answers_requested_when_quit_was_requested_before_the_loop() {
+        let _guard = crate::platform::sdl_lock();
+        let mut app = ShellApp::new(ShellConfig {
+            title: "shell04-prequit".to_string(),
+            width: 640,
+            height: 480,
+            target_fps: 60,
+            driver: DriverPreference::Dummy,
+        })
+        .expect("the dummy-driver shell must initialize headless");
+        app.push_event(Event::Quit { timestamp: 0 })
+            .expect("the synthetic SDL quit push");
+        let snapshot = app.frame();
+        assert!(
+            snapshot.quit_requested,
+            "the pre-run poll must observe the quit (the soak-harness shape)"
+        );
+        let summary = app.run(|_, _| LoopControl::Continue);
+        assert_eq!(
+            summary.quit_reason,
+            QuitReason::Requested,
+            "a quit observed before the loop is the run's observable cause"
+        );
+        assert_eq!(summary.frames, 0, "the loop must not enter");
+        assert_eq!(summary.frame_stats.count, 0, "no frame was recorded");
+    }
+
+    /// SHELL-07 (nov29audit): `ShellConfig::target_fps = 0` must
+    /// refuse construction typed — the library seam's silent
+    /// `.max(1)` clamp paced a zero target at 1 FPS, the exact shape
+    /// the CLI already refuses at parse (F-09: "`--fps 0` … used to
+    /// silently clamp to 1 FPS"). Every in-tree caller passes a
+    /// literal 60 or `fps.max(1)`; a future caller's 0 must fail
+    /// loudly here, not pace one frame per second. The refusal
+    /// happens BEFORE any SDL initialization, so this witness is
+    /// SDL-free (the lib battery's one-SDL-test-per-process
+    /// discipline holds).
+    #[test]
+    fn target_fps_zero_is_refused_instead_of_silently_pacing_one_fps() {
+        let refusal = match ShellApp::new(ShellConfig {
+            title: "shell07-fps-zero".to_string(),
+            width: 640,
+            height: 480,
+            target_fps: 0,
+            driver: DriverPreference::Dummy,
+        }) {
+            Ok(_) => panic!("target_fps = 0 must refuse construction (it would pace 1 FPS)"),
+            Err(message) => message,
+        };
+        assert!(
+            refusal.contains("target_fps") && refusal.contains("1 FPS"),
+            "the refusal must name the field and the silent clamp it prevents: {refusal}"
+        );
     }
 }

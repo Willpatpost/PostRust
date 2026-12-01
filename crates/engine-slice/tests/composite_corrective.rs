@@ -17,18 +17,7 @@ use engine_slice::persist_demo::CampaignPaths;
 use engine_slice::store::{MediumSource, StoreLocation};
 use engine_slice::worker::IoWorker;
 
-fn temp_root(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "s7-k2c1c-{name}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
-    root
-}
+mod common;
 
 struct Fixture {
     root: StoredObject,
@@ -125,7 +114,7 @@ fn the_worker_backed_composite_publication_accepts_end_to_end() {
     // (IoWorker → MediumOp::AdmittedAppend → SessionStore → the
     // provider), with the receipt riding the queue untouched.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("worker");
+    let root_dir = common::temp_root("s7-k2c1c-worker");
     let paths = CampaignPaths::new(&root_dir);
     let worker = IoWorker::spawn(&StoreLocation::Database(paths.database)).unwrap();
     let mut medium = worker.source().unwrap().open_medium().unwrap();
@@ -166,7 +155,7 @@ fn the_composite_closure_survives_the_fresh_file_medium_reopen_and_sweep() {
     // quarantined, and a corrupted retained chunk fails validation
     // closed.
     composite_append::test_enable_composite_publication();
-    let root_dir = temp_root("reopen");
+    let root_dir = common::temp_root("s7-k2c1c-reopen");
     let store = root_dir.join("store");
     let case = fixture(0);
     // A deliberately unreferenced orphan: a chunk-shaped object
@@ -246,7 +235,7 @@ fn the_genuine_mixed_dependency_publication_works_on_both_providers_and_the_work
     // chunk domain is outside the snapshot family — the gate allows
     // chunk objects).
     for provider in ["file", "sqlite", "worker"] {
-        let root_dir = temp_root(&format!("mixed-{provider}"));
+        let root_dir = common::temp_root(&format!("s7-k2c1c-mixed-{provider}"));
         let paths = CampaignPaths::new(&root_dir);
         let (_worker_keep, mut medium): (
             Option<engine_slice::worker::IoWorker>,

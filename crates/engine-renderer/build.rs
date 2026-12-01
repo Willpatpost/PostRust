@@ -77,7 +77,8 @@ fn main() {
     compile_shader("fragment", "scene.frag", "scene.frag.spv");
     compile_shader("vertex", "overlay.vert", "overlay.vert.spv");
     compile_shader("fragment", "overlay.frag", "overlay.frag.spv");
-    // The Cycle 6-A atlas overlay shaders (see docs/CYCLE6-6A-BRIEF.md):
+    // The Cycle 6-A atlas overlay shaders (see docs/CYCLE6-6A-BRIEF.md,
+    // swept 2026-11-28, recoverable at `ba46501`):
     // WGSL, because the pinned naga's glsl-in cannot express sampled
     // textures (the probed finding in the shader's header). ONE module
     // carries BOTH entry points (vs_main / fs_main); the overlay pipeline
@@ -90,11 +91,13 @@ fn main() {
     // The comments below are each family's original documentation; the
     // compile calls are the SAME outputs under the SAME out_names.
     let mut pins = LayoutPins::default();
-    // The Cycle 6-B lit-scene shaders (see docs/CYCLE6-6B-BRIEF.md):
+    // The Cycle 6-B lit-scene shaders (see docs/CYCLE6-6B-BRIEF.md,
+    // swept 2026-11-28, recoverable at `ba46501`):
     // the same one-module/both-entry-points form.
     compile_wgsl_composed("lit_scene.wgsl", "lit_scene.spv", &mut pins);
     // The Cycle 6-E instanced-proxy shaders (see
-    // docs/CYCLE6-6E-BRIEF.md): the same one-module/both-entry-
+    // docs/CYCLE6-6E-BRIEF.md, swept 2026-11-28, recoverable at
+    // `ba46501`): the same one-module/both-entry-
     // points form, the same binding set as lit_scene (0-3).
     compile_wgsl_composed("instanced_proxy.wgsl", "instanced_proxy.spv", &mut pins);
     // The Era-2 package C particle shader (the rain kind — the third
@@ -104,7 +107,8 @@ fn main() {
     // no duplicated semantics (the unlit equation exists only here).
     compile_wgsl("particle.wgsl", "particle.spv");
     // The Cycle 6-F shadow shaders (see
-    // docs/AUTONOMOUS-CYCLE-PROTOCOL.md §2 item 2): the depth-only
+    // docs/AUTONOMOUS-CYCLE-PROTOCOL.md §2 item 2, swept 2026-11-28,
+    // recoverable at `ba46501`): the depth-only
     // pass (one uniform: the light matrix) and the shadowed lit
     // variant (lit_scene's bindings plus the depth map at 4).
     compile_wgsl_composed("shadow_depth.wgsl", "shadow_depth.spv", &mut pins);
@@ -113,16 +117,33 @@ fn main() {
         "lit_scene_shadowed.spv",
         &mut pins,
     );
-    // The Era-1 atmosphere shaders (see docs/CYCLE6-ERA1-BRIEF.md):
+    // The Era-1 atmosphere shaders (see docs/CYCLE6-ERA1-BRIEF.md,
+    // swept 2026-11-28, recoverable at `ba46501`):
     // the sky (equation-mirroring sky.rs) and the post pass (post.rs).
     compile_wgsl("sky.wgsl", "sky.spv");
-    compile_wgsl("post.wgsl", "post.spv");
-    // The Era-1 package 6 bloom chain (see docs/CYCLE6-ERA1-BRIEF.md):
+    // §3.3 (IDEA-BOARD, D-G5-3's flagged follow-up): the post PAIR —
+    // the ENCODE generation (the plain-UNORM presentation path; its
+    // shell + cores are the byte-exact restructure of the former
+    // monolithic shaders/post.wgsl, so the emitted post.spv is
+    // byte-identical) and the NO-ENCODE generation (`*_SRGB`
+    // attachments: the hardware encodes on write, the shader must
+    // stay linear). ONE shared body — the bindings/equations prelude
+    // and the fullscreen stage, the P4 S5 composition discipline —
+    // and TWO transfer functions; post_draw.rs selects the
+    // generation at pipeline build through the display-transfer
+    // accounting. The PostParams pin below asserts the uniform
+    // contract agrees across BOTH generations (the p4-s5
+    // cross-variant `agreed` discipline).
+    compile_wgsl_composed("post.wgsl", "post.spv", &mut pins);
+    compile_wgsl_composed("post_srgb.wgsl", "post_srgb.spv", &mut pins);
+    // The Era-1 package 6 bloom chain (see docs/CYCLE6-ERA1-BRIEF.md,
+    // swept 2026-11-28, recoverable at `ba46501`):
     // the bright-passed 1/4 downsample + the separable blur feeding
     // post.wgsl's composite — post.rs's chain, mirrored term-for-term.
     compile_wgsl("bloom.wgsl", "bloom.spv");
     // The Era-1 package 7 wet-ground reflection (see
-    // docs/CYCLE6-ERA1-BRIEF.md): the ground re-draw sampling the
+    // docs/CYCLE6-ERA1-BRIEF.md, swept 2026-11-28, recoverable at
+    // `ba46501`): the ground re-draw sampling the
     // planar-reflection target, Schlick-blended — planar.rs's
     // reflection_blend mirrored term-for-term.
     compile_wgsl("ground_reflect.wgsl", "ground_reflect.spv");
@@ -343,6 +364,11 @@ struct LayoutPins {
     frame_params_shadowed: Vec<(&'static str, StructPin)>,
     material_params: Vec<(&'static str, StructPin)>,
     light_matrix: Vec<(&'static str, StructPin)>,
+    /// §3.3 (the sRGB post generation): the post pair's PostParams —
+    /// the uniform block BOTH generations bind (the shared body), so
+    /// the two shells' pins must agree exactly (the cross-generation
+    /// form of the cross-variant `agreed` check).
+    post_params: Vec<(&'static str, StructPin)>,
 }
 
 impl LayoutPins {
@@ -365,6 +391,9 @@ impl LayoutPins {
         if let Some(pin) = struct_pin(module, "LightMatrix") {
             self.light_matrix.push((variant, pin));
         }
+        if let Some(pin) = struct_pin(module, "PostParams") {
+            self.post_params.push((variant, pin));
+        }
     }
 
     /// Asserts the cross-variant agreement (and the plain/shadowed
@@ -378,6 +407,11 @@ impl LayoutPins {
         );
         let material = agreed(&self.material_params, "MaterialParams", 6);
         let light = agreed(&self.light_matrix, "LightMatrix", 3);
+        // §3.3: the post pair's PostParams — exactly the two post
+        // generations, and their layouts identical (the shared
+        // uniform contract; the host mirror in post_draw.rs asserts
+        // against the emitted constants).
+        let post = agreed(&self.post_params, "PostParams", 2);
         // The prefix invariant (the design's "the unshadowed shader
         // reads only the block's 112-byte prefix"): the shadowed
         // block's base members must pin-identically to the plain
@@ -465,6 +499,22 @@ impl LayoutPins {
         for (name, offset) in &light.members {
             file.push_str(&format!(
                 "pub const LIGHT_MATRIX_{}_OFFSET: usize = {};\n",
+                name.to_uppercase(),
+                offset
+            ));
+        }
+        file.push_str(&format!(
+            "// PostParams (the post pair's binding 3 — the shared uniform contract,\n\
+             // §3.3: both generations pin-identically) — agreed across: {}.\n",
+            variants(&self.post_params)
+        ));
+        file.push_str(&format!(
+            "pub const POST_PARAMS_SIZE: usize = {};\n",
+            post.size
+        ));
+        for (name, offset) in &post.members {
+            file.push_str(&format!(
+                "pub const POST_PARAMS_{}_OFFSET: usize = {};\n",
                 name.to_uppercase(),
                 offset
             ));

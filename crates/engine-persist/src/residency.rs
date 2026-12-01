@@ -151,10 +151,12 @@
 //! row and its design record live here:
 //! `r07_bookkeeping_census_grows_linearly_at_fixed_live_obligations`
 //! and
-//! `docs/engineering-excellence/INVESTIGATION-R07-transaction-consolidation.md`.
+//! `docs/engineering-excellence/INVESTIGATION-R07-transaction-consolidation.md`
+//! (swept 2026-11-29, recoverable at `8760724`).
 
 use crate::checkpoint::{CHECKPOINT_METADATA_DOMAIN, CheckpointMetadata};
 use crate::consequence::ConsequenceId;
+use crate::envelope::ClassifiedSpan;
 use crate::hash::Hash;
 use crate::journal::TransactionId;
 use crate::medium::{AppendOutcome, CanonicalMedium, MediumError, StoredObject};
@@ -220,7 +222,14 @@ pub(crate) fn probe_confirmed<M: CanonicalMedium>(
         if let Some(object) = record.content_refs.first() {
             let class = medium.classify_object(object)?;
             if class.domain.as_deref() == Some(CHECKPOINT_METADATA_DOMAIN) {
-                let bytes = medium.read_object(object)?;
+                // (PERSIST-17, the p17 follow-up lane) The walk-core
+                // lock-free read: this descent and every other
+                // converted object read in this file run as CLIENTS
+                // of the medium (no HEAD.lock held across the walk —
+                // each public call coordinates itself); the objects
+                // are chain-published content under the
+                // single-writer discipline.
+                let bytes = medium.read_object_unlocked(object)?;
                 let metadata = CheckpointMetadata::decode(&bytes).map_err(PipelineError::Format)?;
                 skip_table = Some((current, metadata));
             }
@@ -233,7 +242,7 @@ pub(crate) fn probe_confirmed<M: CanonicalMedium>(
             if class.domain.as_deref() != Some(CONSEQUENCE_BATCH_DOMAIN) {
                 continue;
             }
-            let bytes = medium.read_object(content)?;
+            let bytes = medium.read_object_unlocked(content)?;
             let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
             for entry in batch.entries {
                 if entry.id != id {
@@ -938,7 +947,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
                         rule: "confirmed-ledger/reuse-directory-absent",
                     }));
                 }
-                let installed_bytes = medium.read_object(&cold.directory_hash)?;
+                let installed_bytes = medium.read_object_unlocked(&cold.directory_hash)?;
                 if crate::hash::hash_object(&installed_bytes) != cold.directory_hash {
                     return Err(PipelineError::Medium(MediumError::Chain {
                         rule: "confirmed-ledger/reuse-directory-mismatch",
@@ -1054,7 +1063,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
     // rotation after new confirms), so the hash equality below is
     // reachable only by the same-cut retry.
     if head_record.content_refs.contains(&directory_object.hash()) {
-        let installed_bytes = medium.read_object(&directory_object.hash())?;
+        let installed_bytes = medium.read_object_unlocked(&directory_object.hash())?;
         if installed_bytes != directory_object.bytes() {
             return Err(PipelineError::Medium(MediumError::Chain {
                 rule: "confirmed-ledger/head-adjacency-mismatch",
@@ -1101,7 +1110,7 @@ pub(crate) fn author_confirmed_ledger<M: CanonicalMedium>(
                 .ok_or(PipelineError::Medium(MediumError::Chain {
                     rule: "confirmed-ledger/installed-directory-absent",
                 }))?;
-        let installed_bytes = medium.read_object(installed)?;
+        let installed_bytes = medium.read_object_unlocked(installed)?;
         if installed_bytes != directory_object.bytes() {
             return Err(PipelineError::Medium(MediumError::Chain {
                 rule: "confirmed-ledger/idempotence-mismatch",
@@ -1183,7 +1192,7 @@ pub(crate) fn find_record_by_key<M: CanonicalMedium>(
         if let Some(object) = record.content_refs.first() {
             let class = medium.classify_object(object)?;
             if class.domain.as_deref() == Some(CHECKPOINT_METADATA_DOMAIN) {
-                let bytes = medium.read_object(object)?;
+                let bytes = medium.read_object_unlocked(object)?;
                 let metadata = CheckpointMetadata::decode(&bytes).map_err(PipelineError::Format)?;
                 skip_table = Some((current, metadata));
             }
@@ -1358,7 +1367,7 @@ fn exact_ledger_lookup<M: CanonicalMedium>(
         if id < segment.first || id > segment.last {
             continue;
         }
-        let bytes = medium.read_object(&segment.hash)?;
+        let bytes = medium.read_object_unlocked(&segment.hash)?;
         let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
         if let Some(row) = decoded.entries.iter().find(|row| row.id == id) {
             return Ok(Some(row.clone()));
@@ -1366,7 +1375,7 @@ fn exact_ledger_lookup<M: CanonicalMedium>(
     }
     match directory.previous {
         Some(previous) => {
-            let bytes = medium.read_object(&previous)?;
+            let bytes = medium.read_object_unlocked(&previous)?;
             let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
             exact_ledger_lookup(medium, &dir, id, budget - 1)
         }
@@ -1386,6 +1395,11 @@ fn exact_ledger_lookup<M: CanonicalMedium>(
 /// open validation tolerates on this chain) trusts the
 /// chain-verified ledger with the coverage REFUSED. Any other
 /// failure propagates — fail closed, never a silent None.
+///
+/// This is the SINGLE-IDENTITY form (the cold lookup's exact path,
+/// the shed recovery included); the batched pre-restage runs the
+/// same checks grouped by confirming revision —
+/// [`restage_verified_grouped`], the recovery restore's shape.
 fn restage_verified<M: CanonicalMedium>(
     medium: &mut M,
     row: ConfirmedLedgerEntry,
@@ -1399,7 +1413,7 @@ fn restage_verified<M: CanonicalMedium>(
                 });
             }
             for content in &record.content_refs {
-                let bytes = medium.read_object(content)?;
+                let bytes = medium.read_object_unlocked(content)?;
                 let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
                 for entry in &batch.entries {
                     if entry.id != row.id {
@@ -1459,8 +1473,14 @@ pub(crate) struct ColdAnswerWithId {
 
 /// THE BATCHED RESTAGE — the pre-restage path's one-pass form: the
 /// directory chain walked ONCE for the whole requested set, one
-/// segment read per intersecting range, each found row strictly
-/// point-verified. The requested identities NOT found are sketch
+/// segment read per intersecting range, the found rows then strictly
+/// point-verified GROUPED BY CONFIRMING REVISION — one record read
+/// and one batch-decode pass per distinct revision (the recovery
+/// restore's own cost shape, `restore_covered_for_recovery`; the
+/// nov29audit PERSIST-02 narrow fix: identities confirmed by the
+/// same revision — the normal shape, one revision batches many keys
+/// — pay the read/decode cost once per revision, never once per
+/// identity). The requested identities NOT found are sketch
 /// false positives or absent — the caller treats them as
 /// unconfirmed (the map's completeness below the boundary is the
 /// sketch's own discipline).
@@ -1483,25 +1503,30 @@ pub(crate) fn restage_from_cold<M: CanonicalMedium>(
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
-    let mut restaged: Vec<ColdAnswerWithId> = Vec::new();
+    // The found rows, in walk order — the emission order the
+    // restaged LRU consumes; the strict point verification runs
+    // grouped by confirming revision over the whole found set.
+    let mut found: Vec<ConfirmedLedgerEntry> = Vec::new();
     restage_generation(
         medium,
         &ledger.directory,
         &mut wanted,
-        &mut restaged,
+        &mut found,
         MAX_LEDGER_DIRECTORY_HOPS,
     )?;
-    Ok(restaged)
+    restage_verified_grouped(medium, found)
 }
 
-/// One generation's restage pass (the recursive directory-chain
-/// walk — the recursion depth is the generation count, bounded by
-/// the hop budget).
+/// One generation's restage collection pass (the recursive
+/// directory-chain walk — the recursion depth is the generation
+/// count, bounded by the hop budget). The found rows COLLECT here in
+/// walk order; the strict point verification runs grouped by
+/// confirming revision over the whole found set (the caller).
 fn restage_generation<M: CanonicalMedium>(
     medium: &mut M,
     directory: &ConfirmedLedgerDirectory,
     wanted: &mut std::collections::BTreeSet<ConsequenceId>,
-    restaged: &mut Vec<ColdAnswerWithId>,
+    found: &mut Vec<ConfirmedLedgerEntry>,
     budget: u64,
 ) -> Result<(), PipelineError> {
     if budget == 0 || wanted.is_empty() {
@@ -1513,14 +1538,13 @@ fn restage_generation<M: CanonicalMedium>(
         if !wanted.range(segment.first..=segment.last).next().is_some() {
             continue;
         }
-        let bytes = medium.read_object(&segment.hash)?;
+        let bytes = medium.read_object_unlocked(&segment.hash)?;
         let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
         for row in decoded.entries {
             if !wanted.remove(&row.id) {
                 continue;
             }
-            let answer = restage_verified(medium, row.clone())?;
-            restaged.push(ColdAnswerWithId { id: row.id, answer });
+            found.push(row);
             if wanted.is_empty() {
                 return Ok(());
             }
@@ -1528,12 +1552,133 @@ fn restage_generation<M: CanonicalMedium>(
     }
     match directory.previous {
         Some(previous) => {
-            let bytes = medium.read_object(&previous)?;
+            let bytes = medium.read_object_unlocked(&previous)?;
             let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
-            restage_generation(medium, &dir, wanted, restaged, budget - 1)
+            restage_generation(medium, &dir, wanted, found, budget - 1)
         }
         None => Ok(()),
     }
+}
+
+/// THE REVISION-GROUPED POINT VERIFICATION — the recovery restore's
+/// shape (`restore_covered_for_recovery`) mirrored onto the
+/// pre-restage: the found rows grouped by confirming revision, ONE
+/// record read and ONE batch-decode pass per distinct revision (a
+/// window of K keys confirmed by R revisions costs R×, never K×),
+/// with the recovery's own verification order and error surfaces —
+/// the epoch check against the group's first row, the per-id claim
+/// index over the revision's decoded batches, the per-row
+/// missing-claim and claim-mismatch refusals, and the
+/// sanctioned-gap coverage refusal. The answers emit in WALK ORDER
+/// (the restaged LRU's input): the grouping moves reads, never the
+/// emission.
+fn restage_verified_grouped<M: CanonicalMedium>(
+    medium: &mut M,
+    found: Vec<ConfirmedLedgerEntry>,
+) -> Result<Vec<ColdAnswerWithId>, PipelineError> {
+    // Group the found rows by confirming revision — the per-revision
+    // verification reads each record and batch exactly once.
+    let mut by_revision: std::collections::BTreeMap<Hash, Vec<ConfirmedLedgerEntry>> =
+        std::collections::BTreeMap::new();
+    for row in &found {
+        by_revision
+            .entry(row.revision)
+            .or_default()
+            .push(row.clone());
+    }
+    let mut verified: std::collections::BTreeMap<ConsequenceId, ColdAnswer> =
+        std::collections::BTreeMap::new();
+    for (revision, rows) in by_revision {
+        match medium.read_record(&revision) {
+            Ok(record) => {
+                if let Some(row) = rows.first()
+                    && row.epoch != record.epoch
+                {
+                    return Err(PipelineError::ColdEvidenceMismatch {
+                        id: row.id,
+                        detail: "the named revision's epoch disagrees with the ledger row".into(),
+                    });
+                }
+                // One decode pass over the revision's content
+                // objects: the per-id claim index.
+                let mut claims: std::collections::BTreeMap<
+                    ConsequenceId,
+                    (TransactionId, Hash, Vec<ClassifiedSpan>),
+                > = std::collections::BTreeMap::new();
+                for content in &record.content_refs {
+                    let bytes = medium.read_object_unlocked(content)?;
+                    let batch = ConsequenceBatch::decode(&bytes).map_err(PipelineError::Format)?;
+                    for entry in batch.entries {
+                        claims.insert(entry.id, (entry.transaction, entry.effect, entry.coverage));
+                    }
+                }
+                for row in rows {
+                    let Some((transaction, effect, coverage)) = claims.remove(&row.id) else {
+                        return Err(PipelineError::ColdEvidenceMismatch {
+                            id: row.id,
+                            detail: "the named revision's batches do not claim the identity".into(),
+                        });
+                    };
+                    if transaction != row.transaction || effect != row.effect {
+                        return Err(PipelineError::ColdEvidenceMismatch {
+                            id: row.id,
+                            detail: "the named revision's batch claim disagrees with the \
+                                     ledger row"
+                                .into(),
+                        });
+                    }
+                    verified.insert(
+                        row.id,
+                        ColdAnswer {
+                            entry: ConfirmedEntry {
+                                coverage,
+                                transaction: row.transaction,
+                                effect: row.effect,
+                                revision: row.revision,
+                                epoch: row.epoch,
+                            },
+                            coverage_from_batch: true,
+                        },
+                    );
+                }
+            }
+            // The sanctioned-gap policy (the restage verification's
+            // own): the membership stands on the chain-verified
+            // ledger, the coverage is refused.
+            Err(MediumError::MissingObject { .. }) => {
+                for row in rows {
+                    verified.insert(
+                        row.id,
+                        ColdAnswer {
+                            entry: ConfirmedEntry {
+                                coverage: Vec::new(),
+                                transaction: row.transaction,
+                                effect: row.effect,
+                                revision: row.revision,
+                                epoch: row.epoch,
+                            },
+                            coverage_from_batch: false,
+                        },
+                    );
+                }
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
+    // The walk-order emission (the grouping is read-order only). The
+    // else-arm is unreachable by construction — the group pass
+    // answers every found row or refuses the whole restage — and
+    // fails closed typed, never a silent partial emission.
+    let mut restaged = Vec::with_capacity(found.len());
+    for row in found {
+        let Some(answer) = verified.remove(&row.id) else {
+            return Err(PipelineError::Medium(MediumError::Chain {
+                rule: "restage/group-coverage-invariant",
+            }));
+        };
+        restaged.push(ColdAnswerWithId { id: row.id, answer });
+    }
+    Ok(restaged)
 }
 
 /// THE RECOVERY RESTORE'S ROW COLLECTION — every row on the whole
@@ -1573,13 +1718,13 @@ fn collect_generation_rows<M: CanonicalMedium>(
         }));
     }
     for segment in &directory.segments {
-        let bytes = medium.read_object(&segment.hash)?;
+        let bytes = medium.read_object_unlocked(&segment.hash)?;
         let decoded = ConfirmedLedgerSegment::decode(&bytes).map_err(PipelineError::Format)?;
         rows.extend(decoded.entries);
     }
     match directory.previous {
         Some(previous) => {
-            let bytes = medium.read_object(&previous)?;
+            let bytes = medium.read_object_unlocked(&previous)?;
             let dir = ConfirmedLedgerDirectory::decode(&bytes).map_err(PipelineError::Format)?;
             collect_generation_rows(medium, &dir, rows, budget - 1)
         }
@@ -2183,7 +2328,8 @@ mod tests {
     /// the capture) and the ATTEMPT-scoped surface (pending — nothing
     /// retained on the clean path) stay at their fixed values at
     /// every scale. The design record:
-    /// `docs/engineering-excellence/INVESTIGATION-R07-transaction-consolidation.md`.
+    /// `docs/engineering-excellence/INVESTIGATION-R07-transaction-consolidation.md`
+    /// (swept 2026-11-29, recoverable at `8760724`).
     #[test]
     fn r07_bookkeeping_census_grows_linearly_at_fixed_live_obligations() {
         let mut rows: Vec<(u64, u64, u64, u64)> = Vec::new();
@@ -2269,6 +2415,227 @@ mod tests {
         // reported in the stats, never silent.
         assert_eq!(rows[0].3, 0, "no shed below the retention bound at 512");
         assert!(rows[2].3 > 0, "the shed fired past the bound at 8,192");
+    }
+
+    /// (PERSIST-02, nov29audit order 6) The K-vs-R cost witness's
+    /// counting medium — a test-only wrapper over the REAL local
+    /// provider that counts revision-record reads (the restage's
+    /// per-revision cost unit) and content-object reads (the decode
+    /// pass's unit). The `epoch_audit_media` wrapper precedent: no
+    /// production seam exists or is added — the counter lives and
+    /// dies with this battery.
+    struct CountingMedium {
+        inner: LocalFileMedium,
+        record_reads: u64,
+        object_reads: u64,
+    }
+
+    impl CountingMedium {
+        fn over(inner: LocalFileMedium) -> Self {
+            Self {
+                inner,
+                record_reads: 0,
+                object_reads: 0,
+            }
+        }
+    }
+
+    impl CanonicalMedium for CountingMedium {
+        fn head(&mut self) -> Result<Option<Hash>, MediumError> {
+            self.inner.head()
+        }
+
+        fn append_admitted(
+            &mut self,
+            admitted: crate::medium::AdmittedAppend,
+            expected_parent: Option<Hash>,
+        ) -> Result<AppendOutcome, MediumError> {
+            self.inner.append_admitted(admitted, expected_parent)
+        }
+
+        fn read_record(&mut self, id: &Hash) -> Result<RevisionRecord, MediumError> {
+            self.record_reads += 1;
+            self.inner.read_record(id)
+        }
+
+        fn read_object(&mut self, hash: &Hash) -> Result<Vec<u8>, MediumError> {
+            self.object_reads += 1;
+            self.inner.read_object(hash)
+        }
+
+        fn validate(&mut self) -> Result<crate::medium::ChainSummary, MediumError> {
+            self.inner.validate()
+        }
+
+        fn reconcile_unknown(
+            &mut self,
+            candidate: &Hash,
+        ) -> Result<crate::medium::Reconciliation, MediumError> {
+            self.inner.reconcile_unknown(candidate)
+        }
+
+        fn durability_tier(&self) -> crate::medium::SyncTier {
+            self.inner.durability_tier()
+        }
+
+        fn reclaim(
+            &mut self,
+            directive: &crate::reclaim::ReclaimDirective,
+        ) -> Result<crate::reclaim::ReclaimOutcome, MediumError> {
+            self.inner.reclaim(directive)
+        }
+
+        fn reclaim_pending(
+            &mut self,
+            directive: &crate::reclaim::ReclaimDirective,
+        ) -> Result<bool, MediumError> {
+            self.inner.reclaim_pending(directive)
+        }
+
+        fn begin_reclamation(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation(audit, mk, tick)
+        }
+
+        fn verify_begin_authority(
+            &mut self,
+            audit: &Hash,
+            mk: &Hash,
+        ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority(audit, mk)
+        }
+
+        fn begin_reclamation_v2(
+            &mut self,
+            mk: &Hash,
+            tick: u64,
+        ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
+            self.inner.begin_reclamation_v2(mk, tick)
+        }
+
+        fn verify_begin_authority_v2(
+            &mut self,
+            mk: &Hash,
+        ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
+            self.inner.verify_begin_authority_v2(mk)
+        }
+
+        fn observe_range_terminal_under_coordination(
+            &mut self,
+            expected: &crate::range_completion::RangeCompletionContext,
+            limits: &crate::range_installation::RangeInstallationLimits,
+        ) -> Result<crate::range_installation::CoordinatedObservation, MediumError> {
+            self.inner
+                .observe_range_terminal_under_coordination(expected, limits)
+        }
+    }
+
+    /// (PERSIST-02, nov29audit order 6) THE K-vs-R RESTAGE COST
+    /// WITNESS — the pre-restage's revision-grouping observable: a
+    /// window of K identities confirmed by R < K revisions performs
+    /// exactly R revision-record reads (one per DISTINCT confirming
+    /// revision — the recovery restore's own grouping,
+    /// `restore_covered_for_recovery`), never K (the per-identity
+    /// shape the audit found: identities confirmed by the same
+    /// revision — the normal shape, one revision batches many keys —
+    /// paying the full read/decode cost once per identity). The
+    /// corpus: R confirmed transactions of K/R identities each, the
+    /// production rotation authoring the ledger over them, the whole
+    /// settled set requested in one window (the pre-restage's own
+    /// `commit_canonical` shape). Authored RED at the pre-fix base
+    /// (the K× reads are the red) — the grouping fix turns it green
+    /// without touching a single restaged byte (the
+    /// `residency_cold_differential` battery pins that side).
+    #[test]
+    fn restage_reads_one_revision_pass_per_distinct_confirming_revision() {
+        let dir = TestDir::new("k-vs-r");
+        let mut pipeline = local_pipeline(&dir);
+        // The audit's normal shape: R distinct confirming revisions,
+        // many identities batched by each.
+        const REVISIONS: u64 = 4;
+        const PER_REVISION: u64 = 40;
+        const WINDOW: u64 = REVISIONS * PER_REVISION;
+        for episode in 1..=REVISIONS {
+            commit_batch(&mut pipeline, episode, PER_REVISION);
+        }
+        assert_eq!(
+            pipeline.commit_canonical().unwrap(),
+            CommitOutcome::NothingPending
+        );
+        // The production rotation (the cold-path differential driver's
+        // shape): author the ledger over the settled history, flip the
+        // journal, reseed, absorb the boundary.
+        let founding = pipeline.founding_snapshot().unwrap();
+        let cold = pipeline.cold_ledger().cloned();
+        let delta = pipeline.ledger_delta();
+        let authored = author_confirmed_ledger(
+            pipeline.medium_mut(),
+            &delta,
+            cold.as_ref(),
+            (founding.0, founding.1, founding.2.as_str()),
+        )
+        .unwrap()
+        .expect("the non-empty delta publishes");
+        let settled: Vec<crate::journal::CommittedTransaction> =
+            pipeline.journal().transactions().to_vec();
+        let retired: Vec<TransactionId> = settled.iter().map(|t| t.id).collect();
+        crate::rotation::rotate_journal_with(&dir.journal(), Vec::new(), &[], &retired, None)
+            .unwrap();
+        pipeline.reseed_retained(&[]);
+        pipeline.walk_chain_for_rotation().unwrap();
+        let cold = pipeline
+            .cold_ledger()
+            .cloned()
+            .expect("the walk absorbed the ledger");
+        assert_eq!(cold.boundary, authored.revision);
+        drop(pipeline);
+        // The pre-restage window: every settled identity, all below
+        // the boundary (K keys over R confirming revisions).
+        let requested: Vec<ConsequenceId> = (1..=REVISIONS)
+            .flat_map(|episode| {
+                (1..=PER_REVISION).map(move |npc| ConsequenceId::new(1, episode, npc as u32))
+            })
+            .collect();
+        assert_eq!(requested.len() as u64, WINDOW);
+        let mut counting = CountingMedium::over(LocalFileMedium::open(dir.store()).unwrap());
+        let restaged = restage_from_cold(&mut counting, Some(&cold), &requested).unwrap();
+        // The sanity arms (true at the pre-fix base too — the witness
+        // is red on the COST, never on the answers): the whole window
+        // restages, with the full batch-verified coverage.
+        assert_eq!(
+            restaged.len() as u64,
+            WINDOW,
+            "every window identity restages"
+        );
+        let restaged_ids: std::collections::BTreeSet<ConsequenceId> =
+            restaged.iter().map(|row| row.id).collect();
+        assert_eq!(
+            restaged_ids,
+            requested.iter().copied().collect(),
+            "the restaged identities are exactly the requested window"
+        );
+        assert!(
+            restaged
+                .iter()
+                .all(|row| row.answer.coverage_from_batch && !row.answer.entry.coverage.is_empty()),
+            "every answer carries the full batch-verified coverage"
+        );
+        // THE COST WITNESS: exactly one revision-record read per
+        // DISTINCT confirming revision (R), never one per identity
+        // (K) — the recovery's own grouping.
+        println!(
+            "k-vs-r witness: K {WINDOW} identities over R {REVISIONS} revisions — {} record \
+             reads, {} object reads",
+            counting.record_reads, counting.object_reads
+        );
+        assert_eq!(
+            counting.record_reads, REVISIONS,
+            "exactly R revision reads (one per distinct confirming revision), not K"
+        );
     }
 }
 

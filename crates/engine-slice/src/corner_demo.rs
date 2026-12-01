@@ -180,12 +180,6 @@ pub(crate) struct LocomotionCrowd {
     /// first generation.
     pub(crate) instance_generation: u64,
     pub(crate) pose_generation: u64,
-    /// Fixed-timestep accumulator for the crowd's simulation steps.
-    /// Accumulates presented-frame sim time and drives the world at
-    /// exactly 1/60 per tick, with bounded catch-up and visible drop
-    /// accounting beyond the cap.
-    #[allow(dead_code)]
-    step_accumulator: FixedTimestepAccumulator,
 }
 
 /// The corner composition's bounded execution-history policy (SIM-03,
@@ -239,7 +233,6 @@ impl LocomotionCrowd {
             rain: None,
             instance_generation: 1,
             pose_generation: 1,
-            step_accumulator: FixedTimestepAccumulator::new(),
         }
     }
 
@@ -327,7 +320,6 @@ impl LocomotionCrowd {
             rain: None,
             instance_generation: 1,
             pose_generation: 1,
-            step_accumulator: FixedTimestepAccumulator::new(),
         }
     }
 
@@ -398,9 +390,12 @@ impl LocomotionCrowd {
         self.pose_generation += 1;
     }
 
-    /// One step: plain or composed depending on behavior flag.
-    /// Uses the fixed-timestep accumulator to determine how many
-    /// ticks to advance based on accumulated wall time.
+    /// One crowd tick: plain or composed depending on the behavior
+    /// flag. `dt` is ONE extracted tick's duration — the CALLER's
+    /// fixed-timestep accumulator decides how many ticks to advance
+    /// (the scripted route one per presented frame; free-look's
+    /// `sim_accumulator` the coherent shares — SLICE-06's
+    /// corrective: no crowd field ever drove the cadence).
     /// `pub(crate)` (P5 R0): the census composition route's
     /// render-then-step tick, the same call `run` makes.
     pub(crate) fn step(&mut self, dt: f32) {
@@ -1315,15 +1310,14 @@ pub fn run(
             return Err("populated route drew no proxy calls".into());
         }
         // THE CROWD'S TICK (render-then-step): the submission above
-        // presented frame i; advance the crowd based on accumulated
-        // wall time at exactly 1/60 per tick, with bounded catch-up
-        // and visible drop accounting beyond the cap. The rain
-        // layer's own tick moved ABOVE the submission (finding 18);
-        // only the locomotion batch steps here.
+        // presented frame i; the crowd advances ONE tick per
+        // presented frame at the reference 60 Hz cadence (the
+        // k-th presented frame shows the crowd after k ticks — no
+        // accumulator on this route; the free-look loop's bounded
+        // catch-up is its own presentation mode). The rain layer's
+        // own tick moved ABOVE the submission (finding 18); only
+        // the locomotion batch steps here.
         if let Some(crowd) = crowd.as_mut() {
-            // Step the crowd once per presented frame at the reference
-            // 60 Hz cadence. The crowd.step() contract is render-then-step:
-            // the k-th presented frame shows the crowd after k ticks.
             crowd.step(DEMO_CLOCK_DT_F32);
         }
         // E3: the post-present boundary — everything above the present
@@ -1501,6 +1495,12 @@ fn run_free_look(
     let mut triggers: Vec<SoundTrigger> = Vec::new();
     let mut camera = FreeLookCamera::at_waypoint(camera_route()[0]);
     let mut timing = FrameTiming::new();
+    // The crowd's fixed-timestep accumulator (SLICE-06's doc-truth
+    // move: THIS local — never a crowd field — drives the
+    // simulation steps): accumulates presented-frame sim time and
+    // drives the world (crowd, rain, day/night) at exactly 1/60 per
+    // tick, with bounded catch-up and visible drop accounting beyond
+    // the cap (the coherent shares extracted per frame below).
     let mut sim_accumulator = FixedTimestepAccumulator::new();
     let mut presented: u64 = 0;
     // The standing warmed-allocations gate: snapshot after the

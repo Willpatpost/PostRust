@@ -22,11 +22,13 @@ use engine_slice::crossing::{
     DeactivationPlan, SessionCrossing, TransitionError, restore_session, save_session,
 };
 use engine_slice::npc::{
-    NpcConfig, NpcWorld, POSITION_DISCARDED, REGION_COUNT, install_initial_schedules,
+    NPC_COUNT, NpcConfig, NpcWorld, POSITION_DISCARDED, REGION_COUNT, install_initial_schedules,
 };
 use engine_slice::region::{CaptureStatus, RegionConfig, RegionDirector, stage4_state_fingerprint};
 use engine_slice::sim::{SimConfig, SimDriver};
 use engine_slice::store::MediumSource;
+
+mod common;
 
 /// A Lod-mode spine with real executed work (no director — the plan
 /// object's unit surface; the director-driven equivalence is the
@@ -250,14 +252,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "s7-b4-crossing-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = common::temp_root(&format!("s7-b4-crossing-{name}"));
         TestDir(path)
     }
 
@@ -670,6 +665,114 @@ fn recovery_reinstalls_the_deactivation_after_a_crash() {
         Some(KeyPhase::InConfirmedChain),
         "the recovered capture is canonically confirmed"
     );
+}
+
+/// (nov29audit SLICE-01) THE durable-input bound's recovery
+/// witness: a hand-crafted journal transaction — a REAL plan
+/// prepared read-only over the exact state the snapshot serializes
+/// (carrying the episode a deactivation would carry, its
+/// obligations within the recovered allocation frontier by
+/// construction) — whose envelope identity carries an npc at or
+/// beyond NPC_COUNT, the raw u32 the journal decode hands the
+/// recovery's `restored`/`scratch_at_snapshot` index. The plan half
+/// of the same transaction bounds its own npcs
+/// (`DeactivationPlan::restore`'s Integrity refusal); the envelope
+/// half must mirror it — the recovery refuses typed, never a panic
+/// on the crash-recovery path. At the defect base this PANICS at
+/// `restored[npc]` (the red this test pins); at the tip the typed
+/// `InstallIncompatible { detail: "recovery/envelope-npc-bound" }`
+/// surfaces — no silent partial restore.
+#[test]
+fn recovery_refuses_an_out_of_domain_envelope_npc_typed() {
+    for npc in [NPC_COUNT as u32, u32::MAX] {
+        let near = near_region_4();
+        let (spine, director) = scenario_pair(150, &near);
+        let dir = TestDir::new("recovery-npc-bound");
+        // The plan over the exact snapshot state: the deactivation's
+        // own episode semantics (states + 1), within-frontier
+        // obligations by construction (the same spine the snapshot
+        // serializes).
+        let class = EventClass::new(4);
+        let collected = spine.collect_matching(|view| view.class == class);
+        assert!(
+            !collected.is_empty(),
+            "region 4 has queued work to plan over"
+        );
+        let episode = director.states()[4].episode + 1;
+        let plan = DeactivationPlan::prepare(
+            4,
+            LodLevel::Full,
+            episode,
+            spine.clock(),
+            spine.world(),
+            &collected,
+        );
+        // The corrupt envelope: the region-4 capture shape with the
+        // npc out of domain — the value the journal decode carries
+        // unchecked (engine-persist cannot know NPC_COUNT; THIS use
+        // site is where the application's layout meets the durable
+        // bytes).
+        let identity = ConsequenceId::new(4, director.states()[4].episode, npc);
+        let envelope = ConsequenceEnvelope::capture(
+            identity,
+            vec![ClassifiedSpan {
+                span: OccurrenceSpan::new(0, 2).unwrap(),
+                class: DurabilityClass::DurableEligible,
+            }],
+            SignalLane::Captured,
+            CounterValues::default(),
+            SourceBaseline {
+                counters: CounterValues::default(),
+                award: AwardCheckpoint {
+                    durable: Coverage::new(),
+                    provisional: Coverage::new(),
+                },
+            },
+            SourcePosition {
+                head: None,
+                tick: 400,
+            },
+        )
+        .expect("the npc field is never envelope-validated");
+        {
+            let mut journal = T1Journal::open(dir.journal()).unwrap();
+            journal
+                .append_transaction(&mut TransactionInput {
+                    envelopes: vec![envelope],
+                    position: SourcePosition {
+                        head: None,
+                        tick: 400,
+                    },
+                    classification: DurabilityClass::DurableEligible,
+                    dependencies: Vec::new(),
+                    frontier: vec![FrontierEntry {
+                        region: 4,
+                        episode: 1,
+                    }],
+                    plan: plan.canonical_bytes().unwrap(),
+                })
+                .unwrap();
+        }
+        // The verified snapshot boundary (the recovery's base
+        // state), then the crash: the in-memory session is lost.
+        let journal = T1Journal::open(dir.journal()).unwrap();
+        let mut crossing =
+            SessionCrossing::open(&dir.store(), journal, "npc-bound-campaign").unwrap();
+        crossing.publish_snapshot(&spine, &director).unwrap();
+        drop(crossing);
+        // THE RECOVERY over the corrupt durable state: the envelope
+        // npc must refuse TYPED — the plan's own bound, mirrored.
+        match SessionCrossing::recover(&dir.store(), &dir.journal(), "npc-bound-campaign") {
+            Err(TransitionError::InstallIncompatible {
+                detail: "recovery/envelope-npc-bound",
+                ..
+            }) => {}
+            Err(other) => {
+                panic!("the out-of-domain envelope npc must refuse the recovery typed: {other:?}")
+            }
+            Ok(_) => panic!("the out-of-domain envelope npc must refuse the recovery typed"),
+        }
+    }
 }
 
 #[test]
@@ -1304,7 +1407,7 @@ fn recovery_fails_closed_on_divergent_claims_against_confirmation() {
     )
     .unwrap();
     journal
-        .append_transaction(&TransactionInput {
+        .append_transaction(&mut TransactionInput {
             envelopes: vec![envelope],
             position: SourcePosition {
                 head: None,

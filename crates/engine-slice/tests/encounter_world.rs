@@ -22,11 +22,12 @@
 
 use std::time::Duration;
 
-use engine_core::{MoveIntent, WeaponId};
+use engine_core::{Fingerprinter, MoveIntent, WeaponId};
 use engine_slice::encounter_demo::{
-    ACTIVATION_Z, ENCOUNTER_BOXES, EncounterDemo, EncounterPhase, encounter_fingerprint_hex,
-    encounter_single_config, run_encounter_failure_headless, run_encounter_wave_failure_headless,
-    run_encounter_wave_winnable_headless, run_encounter_winnable, run_encounter_winnable_headless,
+    ACTIVATION_Z, ENCOUNTER_BOXES, EVENT_LOG_CAPACITY, EncounterDemo, EncounterPhase,
+    encounter_fingerprint_hex, encounter_single_config, run_encounter_failure_headless,
+    run_encounter_wave_failure_headless, run_encounter_wave_winnable_headless,
+    run_encounter_winnable, run_encounter_winnable_headless,
 };
 use engine_slice::encounter_events::{
     EVENT_CAPACITY, MAX_EVENT_AGE_TICKS, PresentationEvent, RayImpact, Volley,
@@ -1764,5 +1765,271 @@ fn cover_and_body_depth_faces_have_consistent_clockwise_winding() {
     check(
         &vertices[..36],
         std::array::from_fn(|i| (b.min[i] + b.max[i]) * 0.5),
+    );
+}
+
+/// (SLICE-04, nov29audit) The hit-target id→index mapping REFUSES a
+/// below-base target instead of improvising one: the combat resolver
+/// only ever returns roster ids (`ADVERSARY_ID_BASE + index`), so a
+/// hit resolution carrying a smaller id (the hand-crafted unreachable
+/// shape — here the player's own id, 1 < 10) is data-level
+/// incoherence. At the unfixed tree the plain subtraction panics in
+/// debug (the u32 underflow) and wraps in release — the wrap bypasses
+/// the `usize::MAX` arm and clamps to the LAST adversary's body,
+/// silently routing the fingerprinted damage to the wrong body. The
+/// refused shape: no ray (`impact = None`), the no-damage `blocked`
+/// accounting (the same class as the dormant-body and cover
+/// absorptions), an honest line — with the control first: a genuine
+/// roster id routes through the damage path exactly as the live
+/// volley always has.
+#[test]
+fn a_below_base_hit_target_refuses_rather_than_clamping() {
+    use engine_core::{Combatant, HitResolution, Shot, StaticCollider};
+    use engine_slice::encounter_demo::{ADVERSARY_ID_BASE, PLAYER_ID, adversary_body};
+
+    let mut config = encounter_single_config();
+    config.adversary_speed = 0.0;
+    let mut demo = EncounterDemo::new_with_config(config);
+    run_until(
+        &mut demo,
+        forward(),
+        false,
+        |d| d.encounter.phase == EncounterPhase::Active,
+        "activate",
+    );
+    // The live roster (the fire loop's own mapping: every
+    // non-defeated body, base-offset ids).
+    let mut targets = Vec::new();
+    for index in 0..demo.spine.world().count() {
+        let (min, max) = adversary_body(demo.spine.world().adversary(index).position);
+        targets.push(Combatant {
+            id: ADVERSARY_ID_BASE + index as u32,
+            hit_box: StaticCollider { min, max },
+        });
+    }
+    let origin = demo.eye();
+    let damage = demo.config().weapon_damage;
+    let tick = demo.tick_index();
+    let before = demo.encounter.counters;
+
+    // CONTROL — a genuine roster id (adversary 0, awake after the
+    // activation): the damage route, unchanged.
+    let roster_shot = Shot {
+        direction: [0.0, 0.0, -1.0],
+        resolution: HitResolution::Hit {
+            target: ADVERSARY_ID_BASE,
+            distance: 5.0,
+            point: origin,
+        },
+    };
+    let (impact, line) = EncounterDemo::route_shot(
+        &mut demo.encounter,
+        &mut demo.spine,
+        &targets,
+        &origin,
+        "fire 1",
+        damage,
+        tick,
+        &roster_shot,
+    );
+    assert!(
+        matches!(impact, Some(RayImpact::Adversary { .. })),
+        "the roster id still routes to the damage path: {line}"
+    );
+    assert_eq!(
+        demo.encounter.counters.hits,
+        before.hits + 1,
+        "the control hit landed"
+    );
+
+    // THE UNREACHABLE SHAPE — a below-base target (the player's own
+    // id): refused, never clamped onto a body.
+    let below_base = Shot {
+        direction: [0.0, 0.0, -1.0],
+        resolution: HitResolution::Hit {
+            target: PLAYER_ID,
+            distance: 5.0,
+            point: origin,
+        },
+    };
+    let (impact, line) = EncounterDemo::route_shot(
+        &mut demo.encounter,
+        &mut demo.spine,
+        &targets,
+        &origin,
+        "fire 2",
+        damage,
+        tick,
+        &below_base,
+    );
+    assert!(impact.is_none(), "the refused shape carries no ray: {line}");
+    assert_eq!(
+        demo.encounter.counters.blocked,
+        before.blocked + 1,
+        "the counter notes the refusal (the no-damage accounting class)"
+    );
+    assert!(line.contains("refused"), "the honest line: {line}");
+    assert_eq!(
+        demo.encounter.counters.hits,
+        before.hits + 1,
+        "no wrong-body damage was routed"
+    );
+}
+
+/// (SLICE-05, nov29audit) The round-scoped event log is BOUNDED
+/// within a round: it retains exactly [`EVENT_LOG_CAPACITY`] of the
+/// NEWEST events — the presentation stream's own retention end
+/// (pop-front/push-back) — and counts every evicted oldest line in
+/// `dropped_events`, never silently discarding. RED at the unfixed
+/// tree: the length arm alone ran red there (`165 events retained
+/// after 165 emissions`); the counter and window arms are
+/// red-by-symbol-absence (no `dropped_events` existed to read). The
+/// capacity is measured against the corpus — a complete scripted
+/// round (the pinned four-adversary two-wave scenario, the family's
+/// maximum) emits 61 events — so every deterministic scenario's
+/// full evidence survives while an interactive soak retains the
+/// bounded window.
+#[test]
+fn event_log_keeps_the_newest_window_and_counts_drops() {
+    let mut demo = EncounterDemo::new();
+    let emissions = EVENT_LOG_CAPACITY + 37; // an arbitrary overflow
+    for index in 1..=emissions {
+        demo.log_public(index as u64, format!("soak marker {index}"));
+    }
+    assert_eq!(
+        demo.encounter.events.len(),
+        EVENT_LOG_CAPACITY,
+        "exactly the capacity retained"
+    );
+    // The NEWEST window: the first retained line is emission
+    // `emissions - capacity + 1`, in order, through the last.
+    let first = emissions - EVENT_LOG_CAPACITY + 1;
+    for (offset, (tick, line)) in demo.encounter.events.iter().enumerate() {
+        let index = first + offset;
+        assert_eq!(*tick, index as u64, "the oldest beyond the cap evicted");
+        assert_eq!(line, &format!("soak marker {index}"));
+    }
+    assert_eq!(demo.encounter.dropped_events, 37, "the overflow counted");
+    // The bounded-memory property (the audit's unbounded growth):
+    // after N >> capacity total emissions the log is STILL exactly
+    // the capacity — flat, not accumulating.
+    let total = 8 * EVENT_LOG_CAPACITY;
+    for index in emissions + 1..=total {
+        demo.log_public(index as u64, format!("soak marker {index}"));
+    }
+    assert_eq!(
+        demo.encounter.events.len(),
+        EVENT_LOG_CAPACITY,
+        "still bounded after N >> capacity emissions"
+    );
+    assert_eq!(demo.encounter.dropped_events, total - EVENT_LOG_CAPACITY);
+    assert_eq!(
+        demo.encounter.events.last().map(|(tick, _)| *tick),
+        Some(total as u64),
+        "the newest emission is the last retained line"
+    );
+    // Round-scoped: the full-round reset rebuilds the fresh state —
+    // the log AND its drop accounting start the next round empty.
+    demo.reset();
+    assert!(demo.encounter.events.is_empty());
+    assert_eq!(demo.encounter.dropped_events, 0);
+}
+
+/// The pre-SLICE-05 digest write sequence, verbatim (the
+/// legacy-oracle pattern): proves the folded length is
+/// byte-identity-preserving whenever the cap never bit — this
+/// oracle and the production digest agree exactly there.
+fn legacy_fingerprint_hex(demo: &EncounterDemo) -> String {
+    let mut fp = Fingerprinter::new();
+    fp.write_str("engine-slice/encounter-world/1");
+    fp.write_u8(match demo.encounter.phase {
+        EncounterPhase::Dormant => 0,
+        EncounterPhase::Active => 1,
+        EncounterPhase::Won { .. } => 2,
+        EncounterPhase::Lost { .. } => 3,
+    });
+    fp.write_u64(demo.tick_index());
+    fp.write_u32(demo.encounter.rounds);
+    let counters = demo.encounter.counters;
+    fp.write_u32(counters.fires);
+    fp.write_u32(counters.hits);
+    fp.write_u32(counters.misses);
+    fp.write_u32(counters.blocked);
+    fp.write_u32(counters.out_of_range);
+    fp.write_u32(counters.attacks_taken);
+    fp.write_u32(demo.encounter.player.current.to_bits());
+    fp.write_u32(demo.encounter.player.maximum.to_bits());
+    fp.write_usize(demo.spine.world().count());
+    for index in 0..demo.spine.world().count() {
+        let adversary = demo.spine.world().adversary(index);
+        fp.write_u8(match adversary.state {
+            engine_core::adversary::AdversaryState::Dormant => 0,
+            engine_core::adversary::AdversaryState::Patrol => 1,
+            engine_core::adversary::AdversaryState::Aggro => 2,
+            engine_core::adversary::AdversaryState::Attack => 3,
+            engine_core::adversary::AdversaryState::Recover => 4,
+            engine_core::adversary::AdversaryState::Defeated => 5,
+        });
+        fp.write_u32(adversary.health.current.to_bits());
+        for value in adversary.position {
+            fp.write_u32(value.to_bits());
+        }
+    }
+    fp.write_usize(demo.encounter.events.len());
+    for (tick, line) in &demo.encounter.events {
+        fp.write_u64(*tick);
+        fp.write_str(line);
+    }
+    fp.finish_hex()
+}
+
+/// (SLICE-05) The drop accounting FOLDS into the fingerprinted
+/// event-log length: byte-identity whenever the cap never bites
+/// (the legacy oracle above — the four pinned scenario digests did
+/// not move at the fix), a real difference when it does (the same
+/// retained window, different drop counts), so a capped round can
+/// never digest as the round that merely emitted the retained
+/// lines.
+#[test]
+fn event_log_drops_fold_into_the_fingerprint_length() {
+    // The no-drop identity: 40 emissions, well under the capacity —
+    // the production digest equals the pre-fix write sequence
+    // byte-for-byte.
+    let mut plain = EncounterDemo::new();
+    for index in 1..=40 {
+        plain.log_public(index as u64, format!("marker {index}"));
+    }
+    assert_eq!(
+        encounter_fingerprint_hex(&plain),
+        legacy_fingerprint_hex(&plain),
+        "byte-identical when the cap never bites"
+    );
+    // The fold: two logs retaining the IDENTICAL newest window with
+    // different drop counts must digest differently — the counter is
+    // in the stream through the length.
+    let mut dropped = EncounterDemo::new();
+    for index in 1..=(EVENT_LOG_CAPACITY + 37) {
+        dropped.log_public(index as u64, format!("soak marker {index}"));
+    }
+    let mut exact = EncounterDemo::new();
+    for index in 38..=(37 + EVENT_LOG_CAPACITY) {
+        exact.log_public(index as u64, format!("soak marker {index}"));
+    }
+    assert_eq!(
+        dropped.encounter.events, exact.encounter.events,
+        "the same newest window retained"
+    );
+    assert_eq!(exact.encounter.dropped_events, 0);
+    assert_eq!(dropped.encounter.dropped_events, 37);
+    assert_ne!(
+        encounter_fingerprint_hex(&dropped),
+        encounter_fingerprint_hex(&exact),
+        "the drop count folds into the digest"
+    );
+    // And the pre-fix write sequence over the capped state cannot
+    // see the evictions — the fold is the only digest that does.
+    assert_ne!(
+        encounter_fingerprint_hex(&dropped),
+        legacy_fingerprint_hex(&dropped)
     );
 }

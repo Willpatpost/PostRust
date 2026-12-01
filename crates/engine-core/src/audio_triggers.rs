@@ -1,5 +1,6 @@
 //! The deterministic audio trigger core (Era 2 package B — see
-//! `docs/AUDIO-SUBSYSTEM-MAP.md` §2.4, the constraint law §1.1):
+//! `docs/AUDIO-SUBSYSTEM-MAP.md` §2.4, the constraint law §1.1 —
+//! swept 2026-11-28, recoverable at `ba46501`):
 //! the sound-trigger projection — a READER of the spine's event
 //! stream and the render-side observations of deterministic state,
 //! never a writer. Presentation never enters the spine: no audio

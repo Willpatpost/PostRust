@@ -32,7 +32,20 @@
 #      heavy-shard matrix's three per-group steps (g1/g2/g3) —
 #      same log-agreement rule per group, the three groups' Linux
 #      pins must sum to EXACTLY the superseded aggregate heavy pin
-#      (860/68/91 - the astra integration merge added the +1 pp_b1_backup g1 / +1 cli_corpus g3 platform-independent tests), and the three --test lists must partition the
+#      (931/68/91 after §3.1 + M2-C + na1 + na4 + na8 + na10 + na22
+#      + na23: g3 +3 +1 + g1 lib +12 + g1 +2, then g1 +3 + g3 +1,
+#      then g3 +2 (the SLICE-05 witnesses), then g1 lib +8 (the na22
+#      slice-batch witnesses), then na23 g1 +4 + g3 +1 (the SHELL-10
+#      pair pins, the SHELL-27 pair, the SHELL-10b corpus witness);
+#      the A/B device phase merged into the existing framebuffer
+#      test — the ignored count unchanged; then the 2026-12-01 §2d
+#      res lane: g1 lib +1 (the build_anchor identity-bound
+#      witness, na1's recorded residual) + g3 +1 (the --app
+#      flag-shaped-root corpus witness, na4's recorded residual);
+#      then the 2026-12-01 m3e lane (the M3 editor core): g1 lib
+#      +12 (the op-stack/outliner/inspector/edit/hub witnesses) —
+#      928/68/91), and the three
+#      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
 #
@@ -50,7 +63,12 @@ failed() { printf '  FAIL: %s\n' "$1"; failures=$((failures + 1)); }
 parse_counts() { # $1 = log path; sets P (passed) IG (ignored) R (result lines)
   P=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' "$1")
   IG=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' "$1")
-  R=$(grep -c 'test result:' "$1" || true)
+  # (the #119 CI incident 2, 2026-11-30) OCCURRENCE count, not
+  # line count: child-process result summaries can merge onto one
+  # physical line (a pipe-timing newline loss), and the awk's
+  # field-scan already sums every entry on a merged line — this
+  # now agrees with it.
+  R=$(grep -o 'test result:' "$1" | wc -l)
 }
 
 # The gate shape, verbatim from the workflow's assertion structure.
@@ -97,6 +115,20 @@ gate "$P" "$IG" "$R" 6 0 2 && failed "failed suite passed its count gate" || not
 parse_counts "$tmp/empty.log"
 if [ "$P" = 0 ] && [ "$IG" = 0 ] && [ "$R" = 0 ]; then note "empty log parses to 0/0/0 (grep || true does not abort)"; else failed "empty log parsed to $P/$IG/$R"; fi
 gate "$P" "$IG" "$R" 0 0 1 && failed "zero-result log passed a nonzero gate" || note "zero-result log fails a nonzero gate"
+
+# Case 5 (the #119 CI incident 2, run 46533783158): two result
+# summaries MERGED onto one physical line (a child process's
+# pipe-timing newline loss — the g1 log carried 57 summaries on 56
+# lines while the awk still summed both). The result count must
+# count OCCURRENCES like the awk's field-scan, not physical lines;
+# the old `grep -c` read 1 here (the incident's exact shape).
+cat > "$tmp/merged.log" <<'MEOF'
+running 1 test
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.47stest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+MEOF
+parse_counts "$tmp/merged.log"
+if [ "$P" = 8 ] && [ "$R" = 2 ]; then note "a merged double-result line parses to 8/0/2 (occurrence count)"; else failed "merged line parsed to $P/$IG/$R (want 8/0/2 — the occurrence count)"; fi
+gate "$P" "$IG" "$R" 8 0 2 && note "the merged-line counts pass their gate" || failed "merged-line counts failed their gate"
 
 # Case 5: pipefail propagates a nonzero cargo exit through tee even
 # when the log content would satisfy the parser.
@@ -184,7 +216,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # per shard on the dev pod with the workflow's own awk; a shard pin
 # that moves without its siblings reconciling fails here — the same
 # forced-touchpoint discipline as the workflow's own count gates).
-aggregate_passed=1937
+aggregate_passed=2033
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -238,7 +270,9 @@ n=$(grep -c 'runs-on: macos-15' "$wf")
 # assert), so the Darwin package set omits it while the Linux and
 # Windows legs keep the full bc9 command, and the Darwin pins are
 # 626/1/18 (measured core+animation decomposition of the 679/2/25
-# aggregate minus engine-shell's 53/1/7).
+# aggregate minus engine-shell's 53/1/7). (nov29audit na2,
+# 2026-11-30: the Darwin pins moved 626 -> 633 — the same +7
+# platform-uniform witnesses.)
 blk=$(sed -n "/- name: Tests (shard core /,/RESULT-LINE MISMATCH/p" "$wf")
 if printf '%s\n' "$blk" | grep -qF 'shard_packages="-p engine-core -p engine-animation"'; then
   note "core Darwin leg omits engine-shell (SDL — macos-arm64 keeps it)"
@@ -251,25 +285,26 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=626' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=647' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 626/1/18 present (the measured core+animation battery)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 647/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
-# The persist shard's macOS leg: a three-way case (Linux 887 kept /
-# Darwin 884 / Windows 834 kept) — engine-persist's platform delta
+# The persist shard's macOS leg: a three-way case (Linux 906 kept /
+# Darwin 903 / Windows 853 kept) — engine-persist's platform delta
 # now has THREE values, and losing the Windows pin or the macOS pin
-# here fails.
+# here fails. (nov29audit na1, 2026-11-30: all three moved +1 — the
+# PERSIST-01 envelope witness is platform-uniform.)
 blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
-if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=884'; then
-  note "persist Darwin pin 884 present (887 minus the linux-gated trio)"
+if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=919'; then
+  note "persist Darwin pin 919 present (922 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated)"
 else
-  failed "persist Darwin pin 884 missing"
+  failed "persist Darwin pin 887 missing"
 fi
-if printf '%s\n' "$blk" | grep -qF '*) expected=834'; then
-  note "persist Windows pin 834 retained in the case statement"
+if printf '%s\n' "$blk" | grep -qF '*) expected=868'; then
+  note "persist Windows pin 868 retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated)"
 else
-  failed "persist Windows pin 834 lost from the case statement"
+  failed "persist Windows pin 860 lost from the case statement"
 fi
 
 # The renderer shard's macOS leg: PLATFORM-UNIFORM — the step must
@@ -280,6 +315,54 @@ if printf '%s\n' "$blk" | grep -q 'uname'; then
   failed "renderer shard grew a platform branch (documented platform-uniform)"
 else
   note "renderer shard stays platform-uniform (no uname branch)"
+fi
+
+# (nov29audit DOCS-10, 2026-11-30) The LOCAL-ONLY BATTERY census:
+# the persist local-only step's exclusion-map gate is the most
+# frequently edited count gate in the workflow (132 -> 146 -> 149 ->
+# 151 across four lands) and the audit found it carrying the exact
+# duplicate-literal T01 drift class — a platform-branched
+# expected_excluded pair plus `12` hardcoded TWICE (the gate literal
+# and the mismatch message's) — with NO selftest case. Pinned here:
+# the echo and the gate derive from the ONE centralized variable,
+# the platform branch re-assigns that same variable (never a second
+# literal set), and the two hardcoded result-line literals agree.
+echo "local-only battery (DOCS-10):"
+blk=$(sed -n "/- name: Local-only battery (engine-persist/,/store_selection_refuses_database_without_the_sqlite_feature/p" "$wf")
+if [ -n "$blk" ]; then
+  note "the local-only battery step found"
+else
+  failed "the local-only battery step not found"
+  blk=""
+fi
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF 'excluded $excluded (expected $expected_excluded)'; then
+  note "the exclusion echo derives from the centralized variable"
+else
+  failed "the exclusion echo no longer derives from \$expected_excluded"
+fi
+if [ -n "$blk" ] && printf '%s\n' "$blk" | grep -qF '[ "$excluded" -eq "$expected_excluded" ]'; then
+  note "the exclusion gate enforces the centralized variable"
+else
+  failed "the exclusion gate no longer enforces \$expected_excluded"
+fi
+# The platform branch shape: exactly ONE base definition plus ONE
+# non-Linux adjustment, the adjustment re-assigning the SAME
+# variable (the bc10 Darwin-leg rule applied to this gate).
+n=$(printf '%s\n' "$blk" | grep -c 'expected_excluded=' || true)
+[ "$n" -eq 2 ] && note "exactly one base + one platform adjustment of expected_excluded" || failed "expected 2 expected_excluded definitions (base + platform branch), found $n"
+if printf '%s\n' "$blk" | grep -qF 'if [ "$(uname -s)" != "Linux" ]; then expected_excluded='; then
+  note "the platform branch re-assigns the same variable (non-Linux)"
+else
+  failed "the expected_excluded platform branch shape changed"
+fi
+# The two hardcoded `12`s (the gate's comparison literal and the
+# mismatch message's) must agree — the T01 duplicate-literal class.
+gate12=$(printf '%s\n' "$blk" | sed -n 's/.*\[ "\$results" -eq \([0-9][0-9]*\) \].*/\1/p' | head -1)
+msg12=$(printf '%s\n' "$blk" | sed -n 's/.*RESULT-LINE MISMATCH: \$results != \([0-9][0-9]*\).*/\1/p' | head -1)
+if [ -n "$gate12" ] && [ "$gate12" = "$msg12" ]; then
+  note "the two hardcoded result-line literals agree ($gate12)"
+else
+  failed "the hardcoded result-line literals diverge (gate '$gate12' vs message '$msg12')"
 fi
 
 # The macos-arm64 job: the serial workspace battery is REPLACED by
@@ -371,7 +454,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 860 ] && note "the three heavy-group passed pins sum to the superseded aggregate plus the astra merge deltas (860)" || failed "heavy-group passed pins sum to $heavy_sum_p, the superseded aggregate pin is 860"
+[ "$heavy_sum_p" -eq 931 ] && note "the three heavy-group passed pins sum to the current aggregate (931)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 931"
 [ "$heavy_sum_i" -eq 68 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (68)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 68"
 [ "$heavy_sum_r" -eq 91 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (91)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 91"
 
@@ -421,8 +504,8 @@ for g in g1 g2 g3; do
   dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
   dsum=$((dsum + dp))
 done
-if [ "$dsum" -eq 860 ]; then
-  failed "a moved group pin still summed to 860 (the sum control cannot bite)"
+if [ "$dsum" -eq 931 ]; then
+  failed "a moved group pin still summed to 931 (the sum control cannot bite)"
 else
   note "a moved group pin breaks the sum control (doctored sum $dsum)"
 fi
@@ -434,6 +517,124 @@ if [ -n "$dlisted" ]; then
   note "a target listed in two groups breaks the partition control ($dlisted)"
 else
   failed "a duplicated --test target was not detected by the partition control"
+fi
+
+# (DOCS-04, nov29audit 2026-11-30) The TREE-SIDE enumeration: bc11
+# made the Linux/Windows heavy commands run ONLY their listed
+# targets, so a NEW tests/<name>.rs binary that no group lists would
+# run on the macOS whole-battery leg ALONE — silently, with every
+# Linux/Windows pin green (the audit's finding; the pre-DOCS-04
+# partition control was one-way: adding-without-updating failed,
+# omitting passed). The enumeration closes the other direction: every
+# tree target listed in exactly one group, and every listed target
+# present in the tree. Cargo-free (the ls glob names exactly the
+# integration binaries; tests/common/ is a directory the glob skips).
+tree_targets=$(ls crates/engine-slice/tests/*.rs 2>/dev/null | sed 's|.*/||; s|\.rs$||' | sort)
+if [ -n "$tree_targets" ]; then
+  tree_count=$(printf '%s\n' "$tree_targets" | grep -c .)
+  listed_sorted=$(printf '%s\n' "$listed" | sort -u)
+  unlisted_tree=$(comm -23 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$listed_sorted"))
+  absent_tree=$(comm -13 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$listed_sorted"))
+  [ -z "$unlisted_tree" ] && note "every tree test target is listed in a heavy group ($tree_count enumerated)" || failed "tree target(s) NO heavy group lists (would run on macOS only): $unlisted_tree"
+  [ -z "$absent_tree" ] && note "every listed heavy target exists in the tree" || failed "listed target(s) absent from the tree: $absent_tree"
+  [ "$tree_count" -eq "$n" ] && note "the tree enumeration matches the groups' census ($tree_count)" || failed "tree enumeration counts $tree_count but the groups list $n"
+else
+  failed "the tree-side enumeration found no engine-slice test targets (run from the repo root)"
+fi
+# Negative control BOTH ways: a doctored workflow DROPPING one g3
+# target leaves it tree-side unlisted (the omission the old control
+# could not see)...
+sed "s/ --test playable_world//" "$wf" > "$doctor"
+dlisted2=$(for g in g1 g2 g3; do
+  sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor"
+done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort -u)
+dunlisted=$(comm -23 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$dlisted2"))
+if [ -n "$dunlisted" ]; then
+  note "a dropped --test entry leaves its tree target unlisted (the omission control bites: $dunlisted)"
+else
+  failed "a dropped --test target was not caught by the tree-side enumeration"
+fi
+# ...and a doctored workflow ADDING a phantom target names a file the
+# tree does not carry.
+sed "s/ --test s6_soak/ --test s6_soak --test phantom_never_landed/" "$wf" > "$doctor"
+dlisted3=$(for g in g1 g2 g3; do
+  sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor"
+done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort -u)
+dabsent=$(comm -13 <(printf '%s\n' "$tree_targets") <(printf '%s\n' "$dlisted3"))
+if [ -n "$dabsent" ]; then
+  note "a phantom --test target is absent from the tree (the phantom control bites: $dabsent)"
+else
+  failed "a phantom --test target was not caught by the tree-side enumeration"
+fi
+
+# (nov29audit DOCS-09 + the DOCS-16 remainder, 2026-11-30 — the
+# evening owner directive §2/§3, which IS the "owner confirm first"
+# the DOCS-09 finding required) The CONCURRENCY + macOS-fmt census,
+# the structure-class shape pins with teeth: the top-level
+# concurrency group must be EVENT-DISCRIMINATED (github.workflow +
+# github.ref + github.event_name — a workflow_dispatch run's group
+# is DISTINCT from any push/PR run's, so a push can never cancel a
+# manual verification run) and cancel-in-progress must discriminate
+# workflow_dispatch (the directive's non-negotiable carve-out:
+# manual verification runs never cancel each other); and the
+# macos-arm64 job must carry NO fmt step (rustfmt output is
+# platform-deterministic for the same source; the build-and-test
+# Linux leg gates it). The negative controls below doctor the
+# workflow three ways — the carve-out dropped (cancel
+# unconditional), the event name missing from the group, an fmt
+# step re-added to macos-arm64 — and each must break its census
+# (the DOCS-17 anchor-precedent teeth discipline).
+echo "concurrency + macOS fmt (DOCS-09 + DOCS-16 remainder):"
+concurrency_census() { # $1 = workflow file; 0 iff the DOCS-09 shape holds
+  [ "$(grep -c '^concurrency:' "$1" 2>/dev/null || true)" -eq 1 ] || return 1
+  grep -qF 'group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}' "$1" || return 1
+  grep -qF "cancel-in-progress: \${{ github.event_name != 'workflow_dispatch' }}" "$1" || return 1
+  return 0
+}
+macos_fmt_census() { # $1 = workflow file; 0 iff the macos-arm64 job carries no fmt step
+  blk=$(sed -n '/^  macos-arm64:/,/^  heavy-shard:$/p' "$1")
+  printf '%s\n' "$blk" | grep -q 'runs-on: macos-15' || return 1
+  n=$(printf '%s\n' "$blk" | grep -c 'cargo fmt' || true)
+  m=$(printf '%s\n' "$blk" | grep -c 'name: Format check' || true)
+  [ "$n" -eq 0 ] && [ "$m" -eq 0 ] || return 1
+  return 0
+}
+if concurrency_census "$wf"; then
+  note "the concurrency group is event-discriminated and cancel-in-progress spares workflow_dispatch"
+else
+  failed "the top-level concurrency block is missing or not event-discriminated (the DOCS-09 shape)"
+fi
+if macos_fmt_census "$wf"; then
+  note "the macos-arm64 job carries no fmt step (the Linux leg gates fmt)"
+else
+  failed "the macos-arm64 job still carries an fmt step (the DOCS-16 remainder not landed)"
+fi
+# Negative controls (the censuses must bite): the carve-out dropped
+# so cancel is unconditional — a dispatch run could be cancelled.
+sed 's|^  cancel-in-progress: .*|  cancel-in-progress: true|' "$wf" > "$doctor"
+if concurrency_census "$doctor"; then
+  failed "an unconditional cancel-in-progress passed the census (the dispatch carve-out cannot bite)"
+else
+  note "dropping the dispatch carve-out (cancel unconditional) breaks the census"
+fi
+# The event name missing from the group — a push run would share a
+# dispatch run's group and could cancel it.
+sed 's|^  group: .*|  group: ${{ github.workflow }}-${{ github.ref }}|' "$wf" > "$doctor"
+if concurrency_census "$doctor"; then
+  failed "a group without the event name passed the census (a push could cancel a dispatch run)"
+else
+  note "the event name missing from the group breaks the census"
+fi
+# An fmt step re-added to the macos-arm64 job (inserted before the
+# SECOND Clippy name line — build-and-test's is the first) — the
+# dropped redundancy returning.
+awk 'BEGIN{n=0}
+/^      - name: Clippy \(deny warnings\)$/ {n++; if (n==2) {print "      - name: Format check"; print "        run: cargo fmt --all -- --check"}}
+{print}' "$wf" > "$doctor"
+if macos_fmt_census "$doctor"; then
+  failed "a re-added macos fmt step passed the census (the drop cannot bite)"
+else
+  note "an fmt step re-added to macos-arm64 breaks the census"
 fi
 
 if [ "$failures" -ne 0 ]; then

@@ -7,6 +7,8 @@
 
 use rusqlite::{Connection, TransactionBehavior, params};
 
+use std::time::{Duration, Instant};
+
 use engine_core::{Decoder, Encoder};
 
 use crate::hash::Hash;
@@ -14,7 +16,10 @@ use crate::medium::MediumError;
 use crate::record::AuthorityMode;
 
 use super::walks::SqliteCursor;
-use super::{SqliteMedium, SqliteMediumConfig, no_rows_as_none, sqlite_err};
+use super::{
+    SqliteMedium, SqliteMediumConfig, is_busy, no_rows_as_none, sqlite_err,
+    sqlite_err_or_contention,
+};
 
 /// The `meta` row keys (the design's §3.1 layout).
 const META_HEAD: &str = "head";
@@ -295,32 +300,69 @@ pub(super) fn verify_authority_row(
 
 // ------------------------------------------------------------- utilities
 
-/// Configures the writable connection: WAL (set and verified — the
-/// statement returns the resulting mode), FULL (set as a pure setter
-/// — the statement returns no row — then **verified by reading the
-/// actual configuration back**, the numeric form 2), and the busy
-/// timeout. A request is never assumed granted. THE TIMEOUT FIRST:
-/// the busy timeout is installed BEFORE the journal-mode transition
-/// — the transition may have to recover a killed writer's hot WAL
-/// (taking locks momentarily), and without the timeout any transient
-/// contention is an immediate `SQLITE_BUSY` (the CI flake of the
-/// interrupted-run relaunch at be6ffe9's first dispatch); with it,
-/// the recovery waits within the established bound.
+/// Configures the writable connection: WAL (set under a
+/// deadline-capped retry — see the loop below — then verified from
+/// the statement's returned mode), FULL (set as a pure setter — the
+/// statement returns no row — then **verified by reading the actual
+/// configuration back**, the numeric form 2), and the busy timeout
+/// installed for every statement after the transition. A request is
+/// never assumed granted.
+///
+/// THE TRANSITION RETRY (the s6 store-open race, first seen in CI
+/// run 46350118056): converting a database into WAL mode takes the
+/// database file's EXCLUSIVE lock, and that acquisition does not run
+/// under the busy handler — a fresh database held by a concurrent
+/// opener's write transaction returns `SQLITE_BUSY` immediately (the
+/// deadlock carve-out: waiting on the holder while the transition's
+/// own SHARED read is outstanding could livelock), so the installed
+/// timeout buys nothing there. The transition therefore runs with
+/// NO internal busy wait — every attempt fails fast and holds
+/// nothing between attempts — under a deadline-capped retry whose
+/// budget is the configured busy timeout (the journal lock
+/// handoff's bounded loop shape). Two founding opens racing on the
+/// same fresh database resolve by the retry asymmetry: the loser's
+/// quick attempts leave the lock free for the winner's conversion,
+/// and the next attempt observes the already-converted mode (a
+/// no-op). The fail-closed law is unchanged: a lock that persists
+/// past the deadline is the typed contention refusal — never a
+/// hang, never an unbounded loop, never success.
 pub(super) fn configure_writable(
     conn: &Connection,
     config: &SqliteMediumConfig,
 ) -> Result<(), MediumError> {
-    conn.busy_timeout(config.busy_timeout)
-        .map_err(|e| sqlite_err("set busy_timeout", e))?;
-    let mode: String = conn
-        .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
-        .map_err(|e| sqlite_err("set journal_mode", e))?;
+    // The transition's per-attempt cadence — the same bounded-sleep
+    // shape as the journal lock handoff's 10ms polling.
+    const TRANSITION_RETRY_PAUSE: Duration = Duration::from_millis(10);
+    conn.busy_timeout(Duration::ZERO)
+        .map_err(|e| sqlite_err("clear busy_timeout", e))?;
+    let mut deadline = None;
+    let mode: String = loop {
+        let attempt = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0));
+        match attempt {
+            Ok(mode) => break mode,
+            Err(error) if is_busy(&error) => {
+                let until = deadline.get_or_insert_with(|| Instant::now() + config.busy_timeout);
+                let remaining = until.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(sqlite_err_or_contention("set journal_mode", error));
+                }
+                std::thread::sleep(remaining.min(TRANSITION_RETRY_PAUSE));
+            }
+            Err(error) => return Err(sqlite_err("set journal_mode", error)),
+        }
+    };
     if mode != "wal" {
         return Err(MediumError::Sqlite {
             op: "verify journal_mode",
             detail: format!("expected wal, observed {mode}"),
         });
     }
+    // The session bound for every statement after the transition:
+    // the schema batch and the head-row seed are ordinary writes —
+    // their busy waits run under the handler and expire into the
+    // typed contention.
+    conn.busy_timeout(config.busy_timeout)
+        .map_err(|e| sqlite_err("set busy_timeout", e))?;
     conn.execute_batch("PRAGMA synchronous=FULL")
         .map_err(|e| sqlite_err("set synchronous", e))?;
     let sync: i64 = conn

@@ -1,5 +1,6 @@
 //! The directional-shadow deterministic core (Cycle 6-F — see
-//! `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2 item 2): the light-space
+//! `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2 item 2 — swept 2026-11-28,
+//! recoverable at `ba46501`): the light-space
 //! orthographic projection, the single cascade's bounds, the
 //! slope-scaled depth-bias model, and the CPU raycaster oracle that
 //! pins the shadow map's depth values and the shadowed/unshadowed
@@ -377,62 +378,6 @@ pub fn try_cascade_for(
     // ---- 4. the repaired path: f64 projections, padded flat
     // dimensions, representable-or-refused output ----
     repaired_cascade(light, right, up, scene_min, scene_max)
-}
-
-/// Builds the single shadow cascade — R9's COMPATIBILITY FORM, the
-/// historical infallible signature the existing direct callers
-/// (engine-slice's device fixtures) hold. It returns
-/// [`try_cascade_for`]'s success value — BIT-IDENTICAL to the
-/// pre-R9 computation on the sound domain, the f64/padding repair
-/// on degenerate-but-valid geometry (a point-sized scene, a
-/// horizontal plane lit straight down: finite, padded, never
-/// divided by zero) — and on inputs the total constructor REFUSES
-/// (a nonfinite or zero light vector, inverted or nonfinite
-/// bounds, an unrepresentable projection), the documented REFUSED
-/// CASCADE placeholder (see [`refused_cascade`]): all-finite,
-/// carry-no-shadow-information, so the function's output is
-/// representable for EVERY input where the pre-R9 form produced
-/// nonfinite garbage. Production paths must use
-/// [`try_cascade_for`] — the submission's preflight refuses
-/// fail-visibly instead of recording the placeholder; the
-/// follow-up that retires this form (retuning the engine-slice
-/// fixtures onto the total constructor) belongs to the
-/// engine-slice owner.
-pub fn cascade_for(light_dir: [f32; 3], scene_min: [f32; 3], scene_max: [f32; 3]) -> ShadowCascade {
-    try_cascade_for(light_dir, scene_min, scene_max).unwrap_or_else(|_| refused_cascade())
-}
-
-/// R9 — the refused-input placeholder the infallible compatibility
-/// form ([`cascade_for`]) returns when the total constructor
-/// ([`try_cascade_for`]) refuses: the unit-cube cascade at the
-/// world origin under the default vertical basis — exactly the
-/// shape the all-flat padding produces for a point scene at the
-/// origin. All-finite, all consumers total (the texel inversion
-/// and the depth compare stay well-defined), and it carries NO
-/// shadow information about the refused input (a refused input has
-/// none to carry). The submission never records it: the preflight
-/// propagates the typed refusal instead.
-fn refused_cascade() -> ShadowCascade {
-    let light = [0.0, 1.0, 0.0];
-    let right = [0.0, 0.0, 1.0];
-    let up = [1.0, 0.0, 0.0];
-    ShadowCascade {
-        light,
-        right,
-        up,
-        min_right: -0.5,
-        max_right: 0.5,
-        min_up: -0.5,
-        max_up: 0.5,
-        near: -0.5,
-        far: 0.5,
-        matrix: [
-            [right[0] * 2.0, up[0] * 2.0, -light[0], 0.0],
-            [right[1] * 2.0, up[1] * 2.0, -light[1], 0.0],
-            [right[2] * 2.0, up[2] * 2.0, -light[2], 0.0],
-            [0.0, 0.0, 0.5, 1.0],
-        ],
-    }
 }
 
 /// R9's repaired cascade: the constructor's second half, taken when
@@ -1298,7 +1243,6 @@ pub fn is_shadowed_populated(
 
 /// The stride documentation re-export (the gate's pose-block sizing
 /// arithmetic): one NPC pose block is POSE_STRIDE bytes.
-#[allow(dead_code)]
 const _: () = assert!(POSE_STRIDE == HUMANOID_JOINTS * 64);
 
 /// One map texel's expected depth (the known-answer oracle): the
@@ -2619,44 +2563,6 @@ mod tests {
                 text.contains("bounds"),
                 "the refusal names the bounds domain: {text}"
             );
-        }
-    }
-
-    /// R9's COMPATIBILITY FORM: the infallible `cascade_for` (the
-    /// historical signature engine-slice's device fixtures hold) is
-    /// TOTAL and FINITE for every input — on the total
-    /// constructor's success value where the input is valid
-    /// (bit-identical to it), and on the documented refused-cascade
-    /// placeholder where the total constructor refuses (never the
-    /// pre-R9 nonfinite garbage: the witness class is closed at
-    /// BOTH public forms).
-    #[test]
-    fn the_compatibility_cascade_form_is_total_and_finite() {
-        let (min, max) = scene_bounds(intersection_boxes());
-        let light = day_preset().dir_toward_light;
-        // Valid input: the compatibility form returns exactly the
-        // total constructor's success value.
-        let compatible = cascade_for(light, min, max);
-        let total = try_cascade_for(light, min, max)
-            .expect("the corner scene's day-preset cascade is valid");
-        assert_eq!(compatible, total);
-        // The audit's witness input (equal endpoints under a
-        // vertical light): the compatibility form carries the
-        // PADDED finite cascade, not 12 nonfinite coefficients.
-        let point = cascade_for([0.0, 1.0, 0.0], [5.0, 5.0, 5.0], [5.0, 5.0, 5.0]);
-        assert_cascade_is_finite(&point, "the compatibility form over the point scene");
-        // Refused inputs (nonfinite light, inverted bounds,
-        // unrepresentable projection): the documented placeholder —
-        // finite, and carrying no shadow information.
-        for (light, min, max) in [
-            ([f32::NAN, 0.0, 0.0], min, max),
-            (light, [2.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-            ([0.0, 1.0, 0.0], [3.4e38, -1.0, -1.0], [3.4e38, 1.0, 1.0]),
-        ] {
-            try_cascade_for(light, min, max).expect_err("the total constructor refuses this input");
-            let placeholder = cascade_for(light, min, max);
-            assert_cascade_is_finite(&placeholder, "the refused-input placeholder");
-            assert_eq!(placeholder, refused_cascade());
         }
     }
 

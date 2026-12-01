@@ -13,7 +13,9 @@ use crate::config::{
 };
 use crate::overlay::{AtlasText, OverlayVertex};
 use crate::scene::SceneVertex;
-use crate::scene_description::{SceneDescription, SceneHandle, SceneProgram};
+use crate::scene_description::{
+    RegionStatics, RegionStaticsHandle, SceneDescription, SceneHandle, SceneProgram,
+};
 use crate::submission::{
     FrameInputs, FrameSubmission, PopulationGenerations, SubmissionPolicy, adapt_frame,
 };
@@ -336,7 +338,7 @@ pub struct AllocationStats {
 ///
 /// These are instrumentation readings of the simple Stage 2 scene — they
 /// are not claims about the first game's performance (TECH-ARCHITECTURE
-/// §6, stage-table policy).
+/// §6, stage-table policy — swept 2026-11-28, recoverable at `ba46501`).
 #[derive(Debug, Clone)]
 pub struct RenderStats {
     pub gpu_name: String,
@@ -356,12 +358,19 @@ pub struct RenderStats {
     pub frames_presented: u64,
     pub swapchain_recreations: u64,
     pub validation_active: bool,
-    /// Synchronization validation requested-and-accepted on the
-    /// validation instance (finding 9's explicit enablement: the
-    /// VK_EXT_validation_features pNext chained when
-    /// `ValidationPreference::On` and the layer accepted it — a
-    /// failed attempt falls back with this false alongside
-    /// `validation_active`). When true, the `validation_errors`
+    /// Synchronization validation requested and ADVERTISEMENT-
+    /// VERIFIED on the validation instance (finding 9's explicit
+    /// enablement: the VK_EXT_validation_features pNext chained when
+    /// `ValidationPreference::On` AND the validation layer's
+    /// advertised extension list contains VK_EXT_validation_features
+    /// — the layer honors the validation features only when it
+    /// advertises the extension, so the advertisement is the
+    /// strongest CPU-side acceptance signal; instance-creation
+    /// success alone proves nothing about a pNext the layer may have
+    /// silently ignored. A failed attempt or an unadvertising layer
+    /// falls back with this false alongside `validation_active`, the
+    /// run summary naming the gap through the environment
+    /// diagnostics channel). When true, the `validation_errors`
     /// count includes the layer's synchronization-hazard findings
     /// (SYNC-HAZARD-*), so every gate asserting
     /// `validation_errors == 0` now also proves the render passes'
@@ -773,9 +782,17 @@ impl Renderer {
             }
         };
         // The depth format is chosen once and shared by the render pass
-        // and every depth attachment (corrective finding F).
+        // and every depth attachment (corrective finding F). A device
+        // supporting none of the three probed formats refuses typed
+        // (RENDER-03) — never the pre-fix unchecked D16_UNORM.
         let depth_format =
-            pick_depth_format(&ctx.instance, ctx.physical_device, config.depth_format);
+            match pick_depth_format(&ctx.instance, ctx.physical_device, config.depth_format) {
+                Ok(format) => format,
+                Err(error) => {
+                    ctx.destroy();
+                    return Err(error);
+                }
+            };
         // The demo-scene preference is fixed at construction (P3): the
         // static Stage-2 demonstration scene uploads only on the
         // explicit opt-in, and every later pipeline replacement is
@@ -1405,6 +1422,91 @@ impl Renderer {
     /// [`SceneHandle`]).
     pub fn scene(&self) -> Option<SceneHandle> {
         self.scene.map(|scene| scene.handle)
+    }
+
+    /// §3.1 (IDEA-BOARD): attaches the UNLIT vertex-colored static
+    /// range — the scene contract's unlit-material kind, drawn
+    /// through the region pipeline (the same shader, depth
+    /// attachment, and camera push-constant as the dynamic world
+    /// layer) from an upload-once, DEVICE-LOCAL buffer retained
+    /// through swapchain and pipeline replacement. ADMISSION
+    /// CONSUMED, never bypassed: [`RegionStatics::admit`] validates
+    /// the range WHOLE, device-free, FIRST — the same
+    /// capture-refusal discipline every other kind carries — so a
+    /// refusal (an empty range, a nonfinite component, a ragged
+    /// triangle tail) builds nothing and leaves the renderer (and a
+    /// live range) exactly as it was.
+    ///
+    /// UPLOAD-ONCE, THE MEASURED PRIZE: the admitted bytes copy to
+    /// the device exactly here (13,104 at the E8 encounter's
+    /// authored scale, 3,456 for the M2 reference room) and NEVER
+    /// again — the statics leave the per-frame world-layer copy
+    /// (`render_layers`'s mapped-buffer write) entirely, while the
+    /// dynamic layers keep today's path unchanged.
+    ///
+    /// ONE RANGE PER RENDERER, REPLACABLE: a later attach REPLACES a
+    /// live range — the in-flight frame slots drain first (the
+    /// growth window's own bounded, classified fence wait; the
+    /// range's readers are exactly the submitted layers-path frames),
+    /// then the new pair installs and the old releases (the
+    /// retirement/admission lifecycle the scene contract's own
+    /// generations model; eviction never happens any other way short
+    /// of the renderer's teardown). The install is atomic against
+    /// the old range: a failed upload leaves it live.
+    ///
+    /// The resident draw LEADS the dynamic world layer (the
+    /// statics-first order; every segment of an authored range is
+    /// triangle-aligned opaque depth-tested geometry, so the frame's
+    /// resolved image is order-independent within the pass — the
+    /// pixel-identity bar's CPU argument, confirmed by the encounter
+    /// framebuffer regression and the rig's fixed-camera compare).
+    pub fn attach_region_statics(
+        &mut self,
+        statics: RegionStatics,
+    ) -> Result<RegionStaticsHandle, RendererError> {
+        // CA-13 (F13/A14): the lifecycle entry gate — attach is a
+        // device-touching entry; a latched loss or a poison refuses
+        // without touching the dead device.
+        if let Some(refusal) = self.lifecycle.refusal() {
+            return Err(refusal);
+        }
+        // The typed admission FIRST, device-free — a refusal builds
+        // nothing (a live range stays untouched).
+        let admitted = statics.admit()?;
+        // The REPLACEMENT drain: every submitted layers-path frame
+        // since the attach drew the live range, so its retirement
+        // waits every in-flight slot's fence — the growth window's
+        // bounded, classified wait (a stuck fence surfaces typed; a
+        // loss latches through the observe below).
+        if self.ctx.region_statics.is_some() {
+            let mut window = vulkan::pipelines::GrowthWindow::new(&self.frames.in_flight);
+            if let Err(error) = window.drain_all(&self.ctx) {
+                self.lifecycle.observe(&error);
+                return Err(error);
+            }
+        }
+        if let Err(error) = self.ctx.attach_region_statics(&admitted) {
+            // A failed install left the live range exactly as it was
+            // (the context helper's atomicity) — the loss-shaped
+            // failures latch.
+            self.lifecycle.observe(&error);
+            return Err(error);
+        }
+        Ok(RegionStaticsHandle {
+            vertex_count: admitted.vertex_count(),
+        })
+    }
+
+    /// §3.1: the live resident static range's handle, if any (the
+    /// attach proof — the frame builders' single-range idempotence
+    /// check: an attached range is not re-attached per frame).
+    pub fn region_statics(&self) -> Option<RegionStaticsHandle> {
+        self.ctx
+            .region_statics
+            .as_ref()
+            .map(|statics| RegionStaticsHandle {
+                vertex_count: statics.vertex_count,
+            })
     }
 
     /// Renders one frame from a typed, scene-independent submission

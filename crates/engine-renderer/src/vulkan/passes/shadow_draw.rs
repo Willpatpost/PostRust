@@ -1,5 +1,6 @@
 //! The directional-shadow GPU resources (Cycle 6-F — see
-//! `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2 item 2): the per-slot
+//! `docs/AUTONOMOUS-CYCLE-PROTOCOL.md` §2 item 2 — swept 2026-11-28,
+//! recoverable at `ba46501`): the per-slot
 //! shadow maps, the depth-only pass that fills them, the shadowed
 //! lit pipeline that samples them, and the readback path the
 //! known-answer gate captures through. ONE CASCADE, the corner
@@ -125,8 +126,8 @@ const _: () = assert!(size_of::<[[f32; 4]; 4]>() == shader_layout_pins::LIGHT_MA
 const _: () = assert!(shader_layout_pins::LIGHT_MATRIX_LIGHT_VIEW_PROJ_OFFSET == 0);
 
 /// The extended FrameParams block's byte size (the shadowed proxy
-/// sets' binding-2 range — pub for the sibling state's set writes).
-#[allow(dead_code)]
+/// sets' binding-2 range — pub for the sibling state's set writes;
+/// skinned_draw's two range reads consume it).
 pub(super) const SHADOW_FRAME_PARAMS_SIZE: u64 = size_of::<ShadowFrameParams>() as u64;
 
 impl ShadowFrameParams {
@@ -309,12 +310,19 @@ impl ShadowResources {
                 .sharing_mode(vk::SharingMode::EXCLUSIVE);
             // Fault check before image creation (site: Shadow, stage: Image)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Image)?;
+            // SAFETY: ash FFI — a fresh device object; the
+            // immediate-registration discipline below pushes it to
+            // this state's vectors so any later failure unwinds
+            // through `release` (finding 8's shape).
             let image = unsafe { ctx.create_target_image(&image_info, "shadow image") }?;
             // Immediate registration (corrective finding 8): the
             // handle is owned from creation, so any later failure in
             // this slot's construction unwinds through `release` —
             // the post/reflection target builders' pattern.
             self.images.push(image);
+            // SAFETY: ash FFI — the image was just created and
+            // pushed (the immediate-registration discipline); the
+            // requirements query is a plain copy.
             let requirements = unsafe { ctx.device.get_image_memory_requirements(image) };
             // Fault check before memory type lookup (site: Shadow, stage: MemoryLookup)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::MemoryLookup)?;
@@ -334,10 +342,18 @@ impl ShadowResources {
             // Fault check before memory allocation (site: Shadow, stage: Memory)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Memory)?;
             let memory =
+                // SAFETY: the unsafe fn's documented contract — the
+                // info is valid for this device (the type index from
+                // the requirements above) and this state owns the
+                // returned memory from the push below.
                 unsafe { ctx.allocate_target_memory(&memory_info, "shadow image memory") }?;
             self.memories.push(memory);
             // Fault check before memory binding (site: Shadow, stage: Bind)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Bind)?;
+            // SAFETY: the image and memory are this state's own
+            // fresh pushed pair, each never bound before (Vulkan
+            // allows exactly one binding), sized by the requirements
+            // the same pair produced.
             unsafe { ctx.device.bind_image_memory(image, memory, 0) }
                 .map_err(|error| RendererError::vk(error, "bind shadow image"))?;
             let subresource = vk::ImageSubresourceRange {
@@ -353,6 +369,10 @@ impl ShadowResources {
                 .subresource_range(subresource);
             // Fault check before view creation (site: Shadow, stage: View)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::View)?;
+            // SAFETY: ash FFI — the image is this state's own
+            // pushed handle; the view is likewise this state's own
+            // from the push below (the immediate-registration
+            // discipline).
             let view = unsafe { ctx.create_target_image_view(&view_info, "shadow image view") }?;
             self.views.push(view);
             let framebuffer_attachments = [view];
@@ -365,6 +385,11 @@ impl ShadowResources {
             // Fault check before framebuffer creation (site: Shadow, stage: Framebuffer)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::Framebuffer)?;
             let framebuffer =
+                // SAFETY: ash FFI — the attachment is this state's
+                // own live view (pushed above), and the render pass
+                // is the shadow family's own depth pass the state
+                // was built against; the framebuffer is this
+                // state's own from the push below.
                 unsafe { ctx.create_target_framebuffer(&framebuffer_info, "shadow framebuffer") }?;
             self.framebuffers.push(framebuffer);
         }
@@ -939,8 +964,8 @@ impl ShadowResources {
         self.frame_stride
     }
     /// The light matrix's aligned offset inside each slot's region
-    /// (the depth sets' binding-0 static offset).
-    #[allow(dead_code)]
+    /// (the depth sets' binding-0 static offset; skinned_draw's set
+    /// write consumes it).
     pub(super) fn light_offset(&self) -> u32 {
         self.light_offset
     }

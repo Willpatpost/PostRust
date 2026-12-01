@@ -4,7 +4,8 @@
 //! generated in fixed operation order — byte-identical samples
 //! on every platform and every build, for the same seed. This is
 //! the procedural floor under the cook-time packed-PCM store
-//! (§2.2 of `docs/AUDIO-SUBSYSTEM-MAP.md`): the crowd's
+//! (§2.2 of `docs/AUDIO-SUBSYSTEM-MAP.md`, swept 2026-11-28,
+//! recoverable at `ba46501`): the crowd's
 //! footsteps and the city-hum bed are SYNTHESIZED, not decoded,
 //! so the vertical slice ships with zero audio assets.
 //!

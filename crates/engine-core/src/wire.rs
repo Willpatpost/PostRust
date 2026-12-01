@@ -1,6 +1,6 @@
 //! Canonical fixed-width wire format for persistent engine state
 //! (Stage 5 Batch 1 — `docs/STAGE5-B1-WIRE-FORMAT.md` is the frozen
-//! specification).
+//! specification; swept 2026-11-28, recoverable at `ba46501`).
 //!
 //! The discipline mirrors the Fingerprinter's: little-endian fixed-width
 //! integers, u64-length-prefixed byte arrays and strings, no `usize` and

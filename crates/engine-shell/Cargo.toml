@@ -2,13 +2,15 @@
 name = "engine-shell"
 version.workspace = true
 edition.workspace = true
-description = "PostRust — SDL3 application shell: windowing, input intents, application lifecycle"
+rust-version.workspace = true
+description = "PostRust — SDL3 application shell: windowing, input intents, audio cue playback, application lifecycle"
 license.workspace = true
 
 [dependencies]
 # Diagnostics reuse (Stage 1 corrective pass, finding 4): the shell records
 # focus transitions through engine-core's Diagnostics subsystem (L0,
-# consumed by all — TECH-ARCHITECTURE §2.12) instead of a second logger.
+# consumed by all — TECH-ARCHITECTURE §2.12, swept 2026-11-28,
+# recoverable at `ba46501`) instead of a second logger.
 # engine-core stays platform-independent (no SDL).
 engine-core = { path = "../engine-core" }
 # Native-library strategy (Stage 1 decision, lead-authorized 2026-10-19):

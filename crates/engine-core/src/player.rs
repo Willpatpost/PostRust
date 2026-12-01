@@ -70,9 +70,22 @@
 //! reporting `refused_invalid_inputs`: a valid player state can
 //! never be silently turned non-finite by invalid inputs (a
 //! non-finite incoming STATE is refused separately,
-//! `refused_nonfinite_state`). The R4b semantic minimums
-//! (positive `pitch_limit` — a negative one inverts the pitch clamp
-//! and panics — and positive `height`/`radius` extents) and exact
+//! `refused_nonfinite_state`). Movement bounds close the last input
+//! surface (CORE-07, nov29audit): [`CollisionWorld::with_bounds`]
+//! validates at admission — [`crate::collision::RotatedCollider::new`]'s
+//! refusal shape — and non-finite or inverted bounds are refused,
+//! never installed, with every step against the refused-bounds world
+//! failing CLOSED (`bounds_invalid`); the NaN class previously
+//! disabled clamping silently (the player walked out of the world)
+//! and the inverted class double-clamped into a phantom wall. The
+//! R4b semantic minimums
+//! (positive `pitch_limit` below the vertical
+//! [`PITCH_LIMIT_VERTICAL`] — a negative one inverts the pitch clamp
+//! and panics, and one at or above the vertical lets the clamped
+//! pitch reach where [`look_direction`]'s horizontal factor
+//! collapses and flips, the M3 pitch-limit fix landed before any
+//! inspector exposes player configuration — and positive
+//! `height`/`radius` extents) and exact
 //! u64 tick accounting across the whole tick-rate range: a 2³²-tick
 //! obligation at the 1 GHz bound accounts exactly, and the driver's
 //! total logical advancement is bounded to [`MAX_TOTAL_ADVANCE_NS`]
@@ -125,10 +138,9 @@
 //! stay verbatim: the canonical order IS the determinism pin).
 
 use std::cell::{RefCell, RefMut};
-use std::collections::HashMap;
-use std::hash::{BuildHasher, Hasher};
 use std::time::Duration;
 
+use crate::cell_grid::{TwoLevelGrid, coarse_query_spans, query_spans};
 use crate::collision::{RotatedCollider, segment_rotated_hit};
 use crate::fingerprint::Fingerprinter;
 
@@ -137,6 +149,20 @@ use crate::fingerprint::Fingerprinter;
 /// as a perpendicular-axis block and the nonpenetration invariant has a
 /// strict margin to rest on.
 pub const SKIN: f32 = 1e-4;
+
+/// The pitch clamp's upper bound (radians): the VERTICAL, π/2. A
+/// `pitch_limit` at or above it is refused at the config seam —
+/// the clamped pitch would reach exact vertical, where
+/// [`look_direction`]'s horizontal factor `cos(pitch)` collapses
+/// to zero (the yaw axis degenerates: every yaw aims the same
+/// direction) and beyond it flips sign (the view points behind
+/// the head). The nearest-f32 subtlety: `FRAC_PI_2` itself
+/// (1.5707964) sits slightly ABOVE the real vertical, and the
+/// adjacent float below (1.5707963) sits slightly under it, so
+/// the strict `<` comparison admits exactly the floats below the
+/// real vertical — honest near-vertical aiming stays valid. The
+/// demos and [`PlayerConfig::default`] author 1.54 by convention.
+pub const PITCH_LIMIT_VERTICAL: f32 = std::f32::consts::FRAC_PI_2;
 
 /// The tick-rate policy's lower bound (the sim driver's own
 /// `.max(1)` precedent): rates below one tick per second are
@@ -169,7 +195,8 @@ pub const MAX_TOTAL_ADVANCE_NS: u128 = u64::MAX as u128;
 /// it the persistent uniform grid serves every query arm its
 /// candidates. 128 is the design's initial gate
 /// (docs/engineering-excellence/designs/P2-simulation-spatial.md
-/// §2.2), a measurement-pinned placeholder, not fashion: the E-8
+/// §2.2, swept 2026-11-29, recoverable at `8760724`), a
+/// measurement-pinned placeholder, not fashion: the E-8
 /// locomotion isolate shows collision queries are already ~½ the
 /// near lane's cost at 1000 movers against a tiny world, so the
 /// one-time static build amortizes over the per-tick per-mover query
@@ -367,7 +394,9 @@ pub struct PlayerConfig {
     /// never draws in (C2-P1; a documented residual: at the floor the
     /// camera may still sit inside geometry wedged against the eye).
     pub tp_min_distance: f32,
-    /// Pitch clamp (radians, symmetric).
+    /// Pitch clamp (radians, symmetric). Must be positive and
+    /// strictly below [`PITCH_LIMIT_VERTICAL`] — the config seam
+    /// refuses anything else before any state mutation.
     pub pitch_limit: f32,
     /// The grounded step-up height (m): obstacles at or below this
     /// height are climbed without jumping (C2-P1). Zero (the default)
@@ -436,6 +465,13 @@ pub struct CollisionWorld {
     colliders: Vec<StaticCollider>,
     rotated: Vec<RotatedCollider>,
     bounds: Option<StaticCollider>,
+    /// Whether a [`CollisionWorld::with_bounds`] call was refused by
+    /// the admission validation (non-finite or inverted bounds —
+    /// never installed). Queryable through
+    /// [`CollisionWorld::bounds_refused`]; every [`step_player`]
+    /// against a refused-bounds world is refused fail-closed
+    /// ([`StepOutcome::bounds_invalid`]).
+    bounds_refused: bool,
     ground_y: f32,
     /// The static broad phase. `Off` below the gate (and for the
     /// empty default), `Grid` once activated, `Unusable` when a
@@ -455,7 +491,12 @@ pub struct CollisionWorld {
 /// colliders that can affect the result — which is why every result
 /// and every tie is bit-identical to the linear path (the P2
 /// design's determinism trick; the skipped colliders are provable
-/// no-ops because every accumulator update rule is strict-<).
+/// no-ops because every accumulator update rule is strict-<). The
+/// two-level cell machinery itself is the shared private
+/// [`crate::cell_grid`] module (CORE-09, nov29audit — the combat
+/// index's twin and this grid's machinery deduplicated); this
+/// family adds the per-axis sort-and-validate preamble and the
+/// REUSABLE candidate scratch around it.
 #[derive(Debug, Clone, Default)]
 enum BroadPhase {
     /// Below [`GRID_COLLIDER_GATE`] (or the empty default): every
@@ -471,89 +512,29 @@ enum BroadPhase {
     Unusable,
 }
 
-/// A trivially-cheap deterministic hasher for cell keys (FNV-1a over
-/// the key bytes). The grid is lookup-only — never iterated — so the
-/// hash choice is behavior-invisible by construction; it exists
-/// purely to keep per-cell lookups cheap (SipHash's DoS resistance
-/// buys nothing over engine-authored integer cell keys).
-#[derive(Clone, Default)]
-struct CellHasher(u64);
-
-impl CellHasher {
-    /// The FNV-1a offset basis.
-    const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    /// The FNV-1a prime.
-    const PRIME: u64 = 0x0000_0100_0000_01b3;
-}
-
-impl Hasher for CellHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            // FNV-1a is DEFINED over wrapping arithmetic (the prime
-            // multiply intentionally exceeds u64).
-            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(Self::PRIME);
-        }
-    }
-}
-
-/// Builds [`CellHasher`]s (see its docs for why the default hasher is
-/// replaced).
-#[derive(Clone, Default)]
-struct CellHasherBuilder;
-
-impl BuildHasher for CellHasherBuilder {
-    type Hasher = CellHasher;
-
-    fn build_hasher(&self) -> CellHasher {
-        CellHasher(CellHasher::BASIS)
-    }
-}
-
-/// The uniform grid itself: OCCUPIED cells only (a hash grid — no
-/// dense world-space allocation, the galaxy rule), each carrying the
-/// collider entries inserted into it, in insertion order (push, never
+/// The static grid: the shared two-level oversized-grid machinery
+/// (CORE-09, nov29audit — the combat index's twin and this grid's
+/// machinery deduplicated into the private [`crate::cell_grid`]
+/// module) over this family's `(is_rotated, collider index)`
+/// entries, plus the REUSABLE candidate scratch. The uniform grid
+/// is OCCUPIED cells only (a hash grid — no dense world-space
+/// allocation, the galaxy rule), each carrying the collider
+/// entries inserted into it, in insertion order (push, never
 /// sorted — the candidate re-sort relies only on the indices, but
 /// keeping the per-cell lists in insertion order makes the
-/// construction itself canonical), plus the TWO-LEVEL oversized lane
-/// (Q01's bounded construction, localized by SIM-08): colliders
-/// covering more than [`GRID_OVERSIZED_CELL_LIMIT`] cells go to the
-/// COARSE grid — a second occupied-only hash grid at
+/// construction itself canonical), plus the TWO-LEVEL oversized
+/// lane (Q01's bounded construction, localized by SIM-08):
+/// colliders covering more than [`GRID_OVERSIZED_CELL_LIMIT`] cells
+/// go to the COARSE grid — a second occupied-only hash grid at
 /// [`GRID_OVERSIZED_CELL_SIZE`] under the same cap — and colliders
 /// still beyond the coarse cap go to the capped RESIDUAL list, one
-/// resident entry each, universally consulted.
+/// resident entry each, universally consulted (the shared
+/// machinery's own contract is documented on
+/// [`crate::cell_grid::TwoLevelGrid`]).
 #[derive(Debug, Clone, Default)]
 struct StaticGrid {
-    /// Cell key = (floor(x/s), floor(y/s), floor(z/s)) with
-    /// s = [`GRID_CELL_SIZE`]; value = (is_rotated, index into that
-    /// list).
-    cells: HashMap<[i32; 3], Vec<(bool, u32)>, CellHasherBuilder>,
-    /// The COARSE second level (SIM-08): cell key =
-    /// (floor(x/s'), floor(y/s'), floor(z/s')) with s' =
-    /// [`GRID_OVERSIZED_CELL_SIZE`]; value = (is_rotated, index).
-    /// Carries ONLY the colliders beyond the base cap but within the
-    /// coarse cap — the audit's remote megastructures no longer cost
-    /// every local query their candidacy, because a query walks only
-    /// the coarse cells under its own conservative extent. Occupied
-    /// cells only, per-cell lists in insertion order (the same
-    /// construction discipline; the candidate re-sort makes any walk
-    /// order behavior-invisible anyway).
-    coarse: HashMap<[i32; 3], Vec<(bool, u32)>, CellHasherBuilder>,
-    /// The capped RESIDUAL list (the former flat oversized list,
-    /// re-scoped by SIM-08): colliders whose coarse coverage exceeds
-    /// [`GRID_OVERSIZED_CELL_LIMIT`] coarse cells (or overflows the
-    /// checked product — the whole-domain class): ONE entry each, in
-    /// insertion order, universally consulted by every query. Never
-    /// deduplicated against the cells (a residual collider is in NO
-    /// cell at either level), so the candidate dedup sees each
-    /// residual entry exactly once. The residual is the designed
-    /// honest tail: bounded at one entry per collider, empty for
-    /// every collider within the coarse cap (the audit's 400 m slabs
-    /// cover 26 coarse cells — coarse-resident, not residual).
-    oversized: Vec<(bool, u32)>,
+    /// The shared two-level machinery (cells + coarse + residual).
+    grid: TwoLevelGrid<(bool, u32)>,
     /// The REUSABLE candidate scratch (F-1, the bc5 optimality
     /// finding — the engine's own CensusIndexScratch /
     /// `scratch_follow_ups` caller-owned-reusable-buffer discipline,
@@ -573,113 +554,6 @@ struct StaticGrid {
     /// single-threaded access is the only access — the `RefCell` is
     /// a compile-time `!Sync` declaration of exactly that contract.
     scratch: RefCell<Vec<(bool, u32)>>,
-}
-
-/// The cell index of one coordinate: floor(coord /
-/// [`GRID_CELL_SIZE`]). The division is exact (power-of-two divisor),
-/// so the floor is exact for every finite input. `None` when the
-/// coordinate is non-finite or the cell lies outside the
-/// [`GRID_CELL_LIMIT`] domain — the caller's fail-closed signal.
-fn grid_cell_of(coordinate: f32) -> Option<i32> {
-    if !coordinate.is_finite() {
-        return None;
-    }
-    let cell = (coordinate / GRID_CELL_SIZE).floor();
-    // The f32 compare is exact (integer-valued cells, |cell| < 2^24
-    // in-range, and the limit is exactly representable), so the i32
-    // conversion below never saturates.
-    if cell.abs() >= GRID_CELL_LIMIT as f32 {
-        return None;
-    }
-    Some(cell as i32)
-}
-
-/// The inclusive cell span covering the (already sorted) interval
-/// [lo, hi]: floor(lo/s)..=floor(hi/s). Inclusive on both ends, so a
-/// collider whose face sits exactly ON a cell boundary is found by a
-/// query that merely touches it — the boundary-tight class the
-/// linear arms' `<=`/`>=` face conditions admit. `None` when
-/// non-finite or out of domain.
-fn grid_cell_span(lo: f32, hi: f32) -> Option<(i32, i32)> {
-    let lo_cell = grid_cell_of(lo)?;
-    let hi_cell = grid_cell_of(hi)?;
-    Some((lo_cell, hi_cell))
-}
-
-/// The per-axis cell spans covering a (sorted-per-axis) query extent,
-/// together with the total walked-cell count (checked multiply — an
-/// absurd span fails closed onto the linear path). Finiteness is
-/// validated on the RAW extent values BEFORE the per-axis sort —
-/// `f32::min`/`f32::max` swallow NaN, which would silently shrink a
-/// non-finite query onto the finite corner's cells while the linear
-/// arms still consult the raw NaN coordinates.
-fn grid_query_spans(min: [f32; 3], max: [f32; 3]) -> Option<([(i32, i32); 3], u64)> {
-    let mut spans = [(0i32, 0i32); 3];
-    let mut walked: u64 = 1;
-    for axis in 0..3 {
-        if !min[axis].is_finite() || !max[axis].is_finite() {
-            return None;
-        }
-        let lo = min[axis].min(max[axis]);
-        let hi = max[axis].max(min[axis]);
-        let (lo_cell, hi_cell) = grid_cell_span(lo, hi)?;
-        spans[axis] = (lo_cell, hi_cell);
-        let count = (hi_cell as i64 - lo_cell as i64 + 1).max(0) as u64;
-        walked = walked.checked_mul(count)?;
-    }
-    Some((spans, walked))
-}
-
-/// The coarse-level cell index of one coordinate: floor(coord /
-/// [`GRID_OVERSIZED_CELL_SIZE`]). The division is exact
-/// (power-of-two divisor) and the mapping is MONOTONE
-/// non-decreasing, so the inclusive-span coverage argument holds
-/// exactly as the base grid's: a query extent and a coarse-resident
-/// collider that overlap share a point, and that point's coarse
-/// cell lies in both inclusive coarse spans — the collider IS a
-/// candidate (no false negatives; the coarse-level batteries pin
-/// the bit-identity). `None` when non-finite or outside the
-/// [`GRID_CELL_LIMIT`] domain — UNREACHABLE after the base span
-/// succeeded (a coarse cell index never exceeds the base cell
-/// index's magnitude), so the callers treat it as a fail-safe
-/// routing to the residual list / the linear path, never a skip.
-fn grid_coarse_cell_of(coordinate: f32) -> Option<i32> {
-    if !coordinate.is_finite() {
-        return None;
-    }
-    let cell = (coordinate / GRID_OVERSIZED_CELL_SIZE).floor();
-    if cell.abs() >= GRID_CELL_LIMIT as f32 {
-        return None;
-    }
-    Some(cell as i32)
-}
-
-/// The inclusive COARSE cell span covering the (already sorted)
-/// interval [lo, hi] — the coarse twin of [`grid_cell_span`].
-fn grid_coarse_span(lo: f32, hi: f32) -> Option<(i32, i32)> {
-    let lo_cell = grid_coarse_cell_of(lo)?;
-    let hi_cell = grid_coarse_cell_of(hi)?;
-    Some((lo_cell, hi_cell))
-}
-
-/// The per-axis COARSE cell spans covering a (sorted-per-axis)
-/// query extent. The coarse walk a query performs is bounded by its
-/// base walk (coarse cells are strata× wider, so the same interval
-/// covers at most as many of them), which the
-/// [`GRID_CELL_WASTE_FACTOR`] crossover guard already bounds — no
-/// separate coarse guard. Raw finiteness is re-checked for the
-/// helper's self-containment (the base spans already demanded it).
-fn grid_coarse_query_spans(min: [f32; 3], max: [f32; 3]) -> Option<[(i32, i32); 3]> {
-    let mut spans = [(0i32, 0i32); 3];
-    for axis in 0..3 {
-        if !min[axis].is_finite() || !max[axis].is_finite() {
-            return None;
-        }
-        let lo = min[axis].min(max[axis]);
-        let hi = max[axis].max(min[axis]);
-        spans[axis] = grid_coarse_span(lo, hi)?;
-    }
-    Some(spans)
 }
 
 /// The full-grid build over both lists (the gate-crossing path and
@@ -707,17 +581,12 @@ fn build_static_grid(
 
 impl StaticGrid {
     /// Inserts one collider's entry into every cell its world AABB
-    /// covers — unless the coverage exceeds
-    /// [`GRID_OVERSIZED_CELL_LIMIT`], in which case the collider
-    /// enters the TWO-LEVEL oversized lane (SIM-08): the COARSE grid
-    /// at [`GRID_OVERSIZED_CELL_SIZE`] first — locality over the
-    /// oversized population — and the capped RESIDUAL list for a
-    /// collider still beyond the coarse cap (Q01's bounded
-    /// construction, kept at every level: no finite in-domain
-    /// collider can amplify the grid, because its resident
-    /// contribution is capped at either its coverage, its coarse
-    /// coverage, or exactly one entry). The AABB is sorted PER
-    /// AXIS first: the linear narrow phases consult INVERTED
+    /// covers — the static family's OWN preamble around the shared
+    /// two-level residency decision
+    /// ([`crate::cell_grid::TwoLevelGrid::insert`], CORE-09: the
+    /// oversized lane, the checked coverage products, and the cell
+    /// insertion loops live there). The AABB is sorted PER AXIS
+    /// first: the linear narrow phases consult INVERTED
     /// `StaticCollider` literals too (an inverted interval can still
     /// overlap a straddling query box), so the grid must cover the
     /// sorted span — the conservative enclosure of every face value
@@ -731,125 +600,31 @@ impl StaticGrid {
     /// because no cell span can conservatively cover a raw NaN face
     /// or an out-of-domain coordinate the linear arms still read.
     fn insert(&mut self, rotated: bool, index: u32, min: [f32; 3], max: [f32; 3]) -> bool {
-        let mut spans = [(0i32, 0i32); 3];
-        let mut sorted = [[0.0f32; 2]; 3];
+        // The per-axis sort-and-validate preamble: raw finiteness
+        // first (the NaN-swallow guard above), then the sorted
+        // interval the shared machinery covers.
+        let mut lo = [0.0f32; 3];
+        let mut hi = [0.0f32; 3];
         for axis in 0..3 {
             if !min[axis].is_finite() || !max[axis].is_finite() {
                 return false;
             }
-            let lo = min[axis].min(max[axis]);
-            let hi = max[axis].max(min[axis]);
-            let Some(span) = grid_cell_span(lo, hi) else {
-                return false;
-            };
-            spans[axis] = span;
-            sorted[axis] = [lo, hi];
+            lo[axis] = min[axis].min(max[axis]);
+            hi[axis] = max[axis].max(min[axis]);
         }
-        // The covered-cell count, checked (a whole-domain collider's
-        // product exceeds u64 — itself proof it is over the cap).
-        // Over-limit or overflow: the TWO-LEVEL oversized lane
-        // (SIM-08) — the coarse grid first (locality over the
-        // oversized population), the capped residual list for what
-        // still spans too many cells.
-        let mut covered: u64 = 1;
-        for span in &spans {
-            let per_axis = (span.1 - span.0 + 1) as u64;
-            match covered.checked_mul(per_axis) {
-                Some(product) => covered = product,
-                None => {
-                    self.oversized.push((rotated, index));
-                    return true;
-                }
-            }
-        }
-        if covered > GRID_OVERSIZED_CELL_LIMIT {
-            // The coarse spans from the SAME per-axis sorted interval
-            // the base spans came from (the conservative enclosure of
-            // every face value any linear arm can read). None is
-            // unreachable here (a coarse cell index never exceeds the
-            // base cell index's magnitude, and the base span already
-            // validated the domain) — routed to the residual list as
-            // the fail-safe, never a skip.
-            let mut coarse_spans = [(0i32, 0i32); 3];
-            for axis in 0..3 {
-                let Some(span) = grid_coarse_span(sorted[axis][0], sorted[axis][1]) else {
-                    self.oversized.push((rotated, index));
-                    return true;
-                };
-                coarse_spans[axis] = span;
-            }
-            // The coarse coverage, checked under the SAME cap
-            // discipline at the coarse scale: within the cap →
-            // per-coarse-cell entries (the audit's remote slabs,
-            // localized); over the cap or overflow → ONE residual
-            // entry (the whole-domain class, universally consulted).
-            let mut coarse_covered: u64 = 1;
-            for span in &coarse_spans {
-                let per_axis = (span.1 - span.0 + 1) as u64;
-                match coarse_covered.checked_mul(per_axis) {
-                    Some(product) => coarse_covered = product,
-                    None => {
-                        self.oversized.push((rotated, index));
-                        return true;
-                    }
-                }
-            }
-            if coarse_covered > GRID_OVERSIZED_CELL_LIMIT {
-                self.oversized.push((rotated, index));
-                return true;
-            }
-            let entry = (rotated, index);
-            for cx in coarse_spans[0].0..=coarse_spans[0].1 {
-                for cy in coarse_spans[1].0..=coarse_spans[1].1 {
-                    for cz in coarse_spans[2].0..=coarse_spans[2].1 {
-                        self.coarse.entry([cx, cy, cz]).or_default().push(entry);
-                    }
-                }
-            }
-            return true;
-        }
-        let entry = (rotated, index);
-        for cx in spans[0].0..=spans[0].1 {
-            for cy in spans[1].0..=spans[1].1 {
-                for cz in spans[2].0..=spans[2].1 {
-                    self.cells.entry([cx, cy, cz]).or_default().push(entry);
-                }
-            }
-        }
-        true
+        self.grid.insert((rotated, index), lo, hi)
     }
 
     /// The conservative candidate set for precomputed query cell
-    /// spans at BOTH levels (SIM-08): walk the covered BASE cells
-    /// row-major (the canonical order — the design's rule; any fixed
-    /// order would do, since the re-sort restores the contract
-    /// order), collect the entries; walk the covered COARSE cells
-    /// row-major the same way, collecting the coarse-resident
-    /// oversized colliders whose coarse cells the query's own
-    /// conservative extent overlaps (a remote megastructure no
-    /// longer enters every candidate set — only the coarse cells
-    /// near the query do); extend the RESIDUAL list (the capped
-    /// universally-consulted tail); then ONE re-sort to (list,
-    /// index) insertion order and dedup. The coarse spans come from
-    /// the SAME raw extent the base spans did — both sides of every
-    /// residency decision (insert and query) use the same monotone
-    /// floor(coord / [`GRID_OVERSIZED_CELL_SIZE`]) map, so a
-    /// coarse-resident collider whose AABB overlaps the query extent
-    /// shares the overlap point's coarse cell with the query's
-    /// coarse span (no false negatives; the coarse-level batteries
-    /// pin the bit-identity and the order tie at K=64). Duplicates
-    /// (a collider covering several walked cells at either level)
-    /// collapse in the dedup; they are provably no-ops anyway (every
-    /// accumulator update is strict-<, so a re-evaluated collider
-    /// never re-clamps), but removing them keeps the candidate walk
-    /// honest. The coarse, base, and residual entries all enter the
-    /// SAME re-sort — they are (list, index) pairs like any other —
-    /// so the candidate sequence stays exactly the linear walk's
-    /// iteration order over a conservative superset: bit-identity
-    /// holds with oversized colliders present, ties included (the
-    /// oversized-equivalence battery pins the order tie explicitly,
-    /// and the coarse-level battery extends it to the audit's scale).
-    /// The gather runs into the grid's REUSABLE scratch (F-1, the
+    /// spans at BOTH levels (SIM-08) — the static family's
+    /// REUSABLE-scratch wrapper around the shared canonical walk
+    /// ([`crate::cell_grid::TwoLevelGrid::candidates_into`],
+    /// CORE-09: the row-major base and coarse walks, the residual
+    /// extension, the single re-sort, and the dedup live there; the
+    /// walk's own contract — the coarse spans from the same raw
+    /// extent, the monotone no-false-negatives argument, the
+    /// bit-identity superset argument — is documented on it). The
+    /// gather runs into the grid's REUSABLE scratch (F-1, the
     /// `CensusIndexScratch` discipline): cleared and refilled in
     /// place, capacity retained — once warm, a query allocates
     /// nothing — and returned as a borrow guard the caller walks
@@ -865,29 +640,7 @@ impl StaticGrid {
     ) -> RefMut<'_, Vec<(bool, u32)>> {
         let mut entries = self.scratch.borrow_mut();
         entries.clear();
-        for cx in spans[0].0..=spans[0].1 {
-            for cy in spans[1].0..=spans[1].1 {
-                for cz in spans[2].0..=spans[2].1 {
-                    if let Some(cell) = self.cells.get(&[cx, cy, cz]) {
-                        entries.extend_from_slice(cell);
-                    }
-                }
-            }
-        }
-        for cx in coarse_spans[0].0..=coarse_spans[0].1 {
-            for cy in coarse_spans[1].0..=coarse_spans[1].1 {
-                for cz in coarse_spans[2].0..=coarse_spans[2].1 {
-                    if let Some(cell) = self.coarse.get(&[cx, cy, cz]) {
-                        entries.extend_from_slice(cell);
-                    }
-                }
-            }
-        }
-        entries.extend_from_slice(&self.oversized);
-        // bool orders false (the axis-aligned list) before true (the
-        // rotated list): (list, index) == the linear walk's order.
-        entries.sort_unstable();
-        entries.dedup();
+        self.grid.candidates_into(spans, coarse_spans, &mut entries);
         entries
     }
 }
@@ -899,6 +652,7 @@ impl CollisionWorld {
             colliders: Vec::new(),
             rotated: Vec::new(),
             bounds: None,
+            bounds_refused: false,
             ground_y,
             grid: BroadPhase::Off,
         }
@@ -913,9 +667,29 @@ impl CollisionWorld {
     }
 
     /// Adds movement bounds: the player box stays inside this region,
-    /// clamped at the faces with outward velocity zeroed.
+    /// clamped at the faces with outward velocity zeroed. The bounds
+    /// are validated at admission — [`RotatedCollider::new`]'s
+    /// refusal shape, never a panic: every component finite, and
+    /// `min <= max` on every axis (an inverted axis is a
+    /// negative-extent degenerate region, the bounds analog of the
+    /// collider's non-positive half-extent refusal). Invalid bounds
+    /// are REFUSED, never installed: the world keeps its prior
+    /// bounds, records the refusal ([`Self::bounds_refused`]), and
+    /// every [`step_player`] against a refused-bounds world is
+    /// itself refused BEFORE any state mutation, reporting
+    /// [`StepOutcome::bounds_invalid`] — fail closed (CORE-07,
+    /// nov29audit: NaN bounds previously failed OPEN, clamping
+    /// silently disabled and the player walked out of the world;
+    /// inverted bounds double-clamped into a phantom wall).
     pub fn with_bounds(mut self, min: [f32; 3], max: [f32; 3]) -> CollisionWorld {
-        self.bounds = Some(StaticCollider { min, max });
+        let valid = min.iter().all(|v| v.is_finite())
+            && max.iter().all(|v| v.is_finite())
+            && (0..3).all(|axis| min[axis] <= max[axis]);
+        if valid {
+            self.bounds = Some(StaticCollider { min, max });
+        } else {
+            self.bounds_refused = true;
+        }
         self
     }
 
@@ -1011,7 +785,7 @@ impl CollisionWorld {
         let BroadPhase::Grid(grid) = &self.grid else {
             return None;
         };
-        let (spans, walked) = grid_query_spans(extent_min, extent_max)?;
+        let (spans, walked) = query_spans(extent_min, extent_max)?;
         // The crossover guard (the DDA stand-in, documented on
         // GRID_CELL_WASTE_FACTOR): more cells walked than 4 per
         // collider means the walk alone outcosts the linear
@@ -1026,7 +800,7 @@ impl CollisionWorld {
         // unreachable after the base spans succeeded (coarse cell
         // indices never exceed the base indices' magnitude) — the
         // linear path as the fail-safe, never a skip.
-        let coarse_spans = grid_coarse_query_spans(extent_min, extent_max)?;
+        let coarse_spans = coarse_query_spans(extent_min, extent_max)?;
         Some(grid.candidates(spans, coarse_spans))
     }
 
@@ -1091,10 +865,12 @@ impl CollisionWorld {
             return None;
         }
         // Raw-endpoint finiteness BEFORE the per-axis min/max (which
-        // swallow NaN — grid_query_spans's own raw check would then
+        // swallow NaN — query_spans's own raw check would then
         // never see it): a NaN endpoint makes the linear slab IGNORE
         // that axis (an infinite-slab hit pattern), which no finite
-        // cell span can cover — the exact linear path serves it.
+        // cell span can cover — the exact linear path serves it (a
+        // ±inf endpoint now meets that path's out-of-slab refusal,
+        // CORE-01's twin — fail-closed, never an invented hit).
         if (0..3).any(|a| !from[a].is_finite() || !to[a].is_finite()) {
             return None;
         }
@@ -1121,6 +897,15 @@ impl CollisionWorld {
 
     pub fn bounds(&self) -> Option<&StaticCollider> {
         self.bounds.as_ref()
+    }
+
+    /// Whether a [`Self::with_bounds`] call was refused by the
+    /// admission validation (non-finite or inverted bounds — never
+    /// installed). World literals should assert this at their own
+    /// site so a refused region is never silently missing — the
+    /// [`Self::with_rotated_collider`] guidance.
+    pub fn bounds_refused(&self) -> bool {
+        self.bounds_refused
     }
 
     pub fn ground_y(&self) -> f32 {
@@ -1360,7 +1145,11 @@ impl CollisionWorld {
 /// and the broad phase's candidate order is the linear order over a
 /// conservative superset). Returns the smallest `t` in `[0, 1]` at
 /// which the segment enters the collider expanded by `margin`, or
-/// `None` on a miss; `Some(0.0)` for a segment starting inside.
+/// `None` on a miss; `Some(0.0)` for a segment starting inside. A
+/// ±inf direction component on an axis takes the `d == 0.0`
+/// branch's out-of-slab refusal — the origin must lie inside that
+/// axis's slab (CORE-01's twin: a segment stepping to ±inf never
+/// visits the rest of the slab).
 fn segment_aabb_t(from: [f32; 3], to: [f32; 3], margin: f32, col: &StaticCollider) -> Option<f32> {
     let direction = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let mut t_enter = 0.0f32;
@@ -1376,6 +1165,22 @@ fn segment_aabb_t(from: [f32; 3], to: [f32; 3], margin: f32, col: &StaticCollide
                 missed = true;
                 break;
             }
+        } else if d.is_infinite() && (origin < lo || origin > hi) {
+            // CORE-01's player twin: a ±inf direction component (an
+            // overflowed `to`, or a finite pair whose subtraction
+            // overflowed) visits only the origin's coordinate on
+            // this axis — any t > 0 steps straight to ±inf — so an
+            // out-of-slab origin refuses exactly like the parallel
+            // branch above; at base the ±0 collapse passed the final
+            // gate and reported the collider BEHIND the origin as
+            // `Some(0.0)` (an occluder at distance 0). An IN-slab
+            // origin keeps the exact arithmetic below (its crossings
+            // collapse to ±0 — the f32-exact t = 0-only visit, the
+            // starts-inside contract). NaN d is neither branch: it
+            // falls through and the arithmetic ignores the axis (the
+            // documented NaN-endpoint class).
+            missed = true;
+            break;
         } else {
             let mut t1 = (lo - origin) / d;
             let mut t2 = (hi - origin) / d;
@@ -1759,7 +1564,8 @@ pub fn interpolate_player_state(
 
 /// Observable per-step outcome — the fail-visible surface for input
 /// sanitization (F5): non-finite look deltas are zeroed AND counted;
-/// invalid `dt`/config inputs and non-finite states are refused AND
+/// invalid `dt`/config inputs, non-finite states, and worlds whose
+/// movement bounds were refused at admission are refused AND
 /// flagged. Never silent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StepOutcome {
@@ -1782,6 +1588,12 @@ pub struct StepOutcome {
     /// The step was refused: the incoming state was non-finite and is
     /// left untouched for the caller to handle.
     pub refused_nonfinite_state: bool,
+    /// The step was refused: the world's movement bounds were refused
+    /// at admission ([`CollisionWorld::with_bounds`]'s validation —
+    /// non-finite or inverted bounds never install), so the step
+    /// fails CLOSED before any state mutation rather than letting
+    /// the player walk an unconfined world (CORE-07, nov29audit).
+    pub bounds_invalid: bool,
 }
 
 /// The player's AABB (feet-center position, config extents).
@@ -1813,9 +1625,11 @@ fn finite_or_zero(value: f32) -> f32 {
 
 /// The config side of the R4/R4b input-validity contract: every
 /// parameter finite, plus the semantic minimums the kinematic
-/// implementation depends on — a POSITIVE `pitch_limit` (a negative
-/// one inverts the pitch clamp's bounds, which panics; zero locks
-/// pitch and is refused by the same positive-only policy) and
+/// implementation depends on — a POSITIVE `pitch_limit` BELOW the
+/// vertical (a negative one inverts the pitch clamp's bounds, which
+/// panics; zero locks pitch and is refused by the same positive-only
+/// policy; one at or above [`PITCH_LIMIT_VERTICAL`] lets the clamped
+/// pitch reach the vertical, where the camera math degenerates) and
 /// POSITIVE `height`/`radius` extents (nonpositive values invert or
 /// degenerate the player box).
 fn config_is_valid(config: &PlayerConfig) -> bool {
@@ -1831,6 +1645,7 @@ fn config_is_valid(config: &PlayerConfig) -> bool {
         && config.tp_lift.is_finite()
         && config.pitch_limit.is_finite()
         && config.pitch_limit > 0.0
+        && config.pitch_limit < PITCH_LIMIT_VERTICAL
         && config.height > 0.0
         && config.radius > 0.0
         && config.tp_min_distance.is_finite()
@@ -1927,6 +1742,14 @@ pub fn step_player(
 
     if !state_is_finite(state) {
         outcome.refused_nonfinite_state = true;
+        return outcome;
+    }
+
+    // CORE-07: a world whose movement bounds were refused at
+    // admission fails CLOSED — no state mutation, the refusal
+    // reported (the NaN class previously walked out of the world).
+    if world.bounds_refused() {
+        outcome.bounds_invalid = true;
         return outcome;
     }
 
@@ -2119,9 +1942,11 @@ pub struct PlayerDriver {
     total_advanced_ns: u128,
     headless_ticks: u64,
     executed_ticks: u64,
-    /// Steps refused by the input-validity contracts (R4b): counted
-    /// and reported, never hidden as movement work. The tick itself
-    /// is still consumed — the accounting invariant is time-based.
+    /// Steps refused by the input-validity contracts (R4/R4b —
+    /// invalid dt/config/state, or a world whose movement bounds
+    /// were refused at admission): counted and reported, never
+    /// hidden as movement work. The tick itself is still consumed —
+    /// the accounting invariant is time-based.
     refused_steps: u64,
     record_trace: bool,
     trace: Vec<TraceEntry>,
@@ -2294,6 +2119,11 @@ impl PlayerDriver {
     /// state and the world arrive as snapshots), so the movement
     /// accounting is structurally untouched; an observer returning
     /// `None` makes this exactly [`Self::advance_observed`].
+    /// Non-finite look deltas are zeroed at accumulation (CORE-04,
+    /// nov29audit — the two consumers' own `finite_or_zero`
+    /// discipline, extended to the buffer itself): the pending
+    /// buffer can no longer be poisoned by one NaN look zeroing
+    /// every subsequently buffered look until a tick consumes it.
     pub fn advance_observed_with_world(
         &mut self,
         elapsed: Duration,
@@ -2308,8 +2138,14 @@ impl PlayerDriver {
         self.accumulator_ns += granted;
         let due = self.accumulator_ns / self.period_ns;
         let executed = due.min(u128::from(self.max_catchup_per_frame));
-        self.pending_look.0 += intent.look.0;
-        self.pending_look.1 += intent.look.1;
+        // CORE-04 (nov29audit): sanitize at accumulation, exactly as
+        // the two consumers already do (`finite_or_zero` in
+        // `step_player` and `presentation_state`) — the buffer
+        // itself stays finite. A raw NaN delta otherwise poisons the
+        // buffer (NaN + anything = NaN) and zeroes every
+        // subsequently buffered look until a tick consumes it.
+        self.pending_look.0 += finite_or_zero(intent.look.0);
+        self.pending_look.1 += finite_or_zero(intent.look.1);
         self.pending_jump |= intent.jump_pressed;
         for index in 0..executed {
             let tick_intent = MoveIntent {
@@ -2353,7 +2189,10 @@ impl PlayerDriver {
         self.previous_state = self.state;
         let outcome = step_player(&mut self.state, &self.config, &self.world, &intent, self.dt);
         self.executed_ticks += 1;
-        if outcome.refused_invalid_inputs || outcome.refused_nonfinite_state {
+        if outcome.refused_invalid_inputs
+            || outcome.refused_nonfinite_state
+            || outcome.bounds_invalid
+        {
             self.refused_steps += 1;
         }
         if self.record_trace {
@@ -2437,11 +2276,13 @@ impl PlayerDriver {
     /// An invalid config leaves the first-person orientation at the
     /// authoritative pose, matching the simulation's refusal to apply
     /// input. Non-finite pending-look components are zeroed for the
-    /// presentation read only — the tick's own sanitation (F5) and
-    /// its counters are untouched, and a focus-loss
-    /// [`Self::clear_pending_input`] discards the presentation lead
-    /// alongside the sim's own discard (no presented frame shows it:
-    /// focus-lost frames do not present).
+    /// presentation read only — defense in depth since CORE-04: the
+    /// accumulation itself already sanitizes (`finite_or_zero`), so
+    /// the buffer is always finite and this arm cannot fire; the
+    /// tick's own sanitation (F5) and its counters are untouched, and
+    /// a focus-loss [`Self::clear_pending_input`] discards the
+    /// presentation lead alongside the sim's own discard (no
+    /// presented frame shows it: focus-lost frames do not present).
     pub fn presentation_state(&self) -> PlayerState {
         let mut presented =
             interpolate_player_state(&self.previous_state, &self.state, self.render_alpha());
@@ -2945,6 +2786,85 @@ mod tests {
         assert!(state.on_ground);
     }
 
+    /// CORE-07 WITNESS (nov29audit, the NaN half — committed red at
+    /// base): `with_bounds` was the one player input surface with no
+    /// validation, and NaN bounds failed OPEN — every clamp
+    /// comparison against a NaN face is false, clamping was silently
+    /// disabled, and the player walked out of the world. The
+    /// admission now refuses non-finite bounds (never installed) and
+    /// every step against the refused-bounds world is itself refused
+    /// BEFORE any state mutation — fail-closed, never an escape.
+    #[test]
+    fn nan_movement_bounds_fail_closed_not_open() {
+        let config = PlayerConfig::default();
+        let world =
+            CollisionWorld::new(0.0).with_bounds([f32::NAN, 0.0, -10.0], [f32::NAN, 50.0, 10.0]);
+        let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+        // The admission's own surface: the refusal is recorded, the
+        // bounds never install, and every step reports it — visibly.
+        assert!(world.bounds_refused());
+        assert!(
+            world.bounds().is_none(),
+            "refused bounds are never installed"
+        );
+        let outcome = step_player(&mut state, &config, &world, &idle(), DT);
+        assert!(
+            outcome.bounds_invalid,
+            "the refused bounds are reported, visibly"
+        );
+        let sprint_west = MoveIntent {
+            strafe: -1,
+            sprint: true,
+            ..idle()
+        };
+        for _ in 0..300 {
+            step_player(&mut state, &config, &world, &sprint_west, DT);
+        }
+        // At base the x clamp was silently disabled and 300 sprint
+        // steps (12 m/s for 5 s) carried the player ~60 m past the
+        // authored −10 m face; at tip every step was refused and the
+        // player never left spawn.
+        assert_eq!(
+            state.position[0], 0.0,
+            "NaN bounds must fail closed — the player cannot walk out of the world"
+        );
+    }
+
+    /// CORE-07 WITNESS (nov29audit, the inverted half — committed
+    /// red at base): inverted bounds (min > max on an axis)
+    /// double-clamped into a phantom wall — a position below
+    /// `min + radius` clamps UP to it, then clamps DOWN to
+    /// `max − radius` past it, teleporting the player OUT of the
+    /// authored region and gluing it to the far face every step. The
+    /// admission refuses the degenerate region the same fail-closed
+    /// way (the bounds analog of `RotatedCollider::new`'s
+    /// non-positive half-extent refusal).
+    #[test]
+    fn inverted_movement_bounds_refuse_instead_of_phantom_walling() {
+        let config = PlayerConfig::default();
+        let world = CollisionWorld::new(0.0).with_bounds([10.0, 0.0, -10.0], [-10.0, 50.0, 10.0]);
+        let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+        // The admission's own surface: the refusal is recorded, the
+        // bounds never install, and the step reports it — visibly.
+        assert!(world.bounds_refused());
+        assert!(
+            world.bounds().is_none(),
+            "refused bounds are never installed"
+        );
+        let outcome = step_player(&mut state, &config, &world, &idle(), DT);
+        assert!(
+            outcome.bounds_invalid,
+            "the refused bounds are reported, visibly"
+        );
+        // At base the phantom wall teleported the player to
+        // max.x − radius = −10.35 in one step; at tip the step was
+        // refused and the player never moved.
+        assert_eq!(
+            state.position[0], 0.0,
+            "inverted bounds must refuse, not double-clamp into a phantom wall"
+        );
+    }
+
     #[test]
     fn nonfinite_intent_sanitized() {
         let config = PlayerConfig::default();
@@ -2981,6 +2901,49 @@ mod tests {
         );
         assert_eq!(bits(corrupt.position), position_before);
         assert_eq!(bits(corrupt.velocity), velocity_before);
+    }
+
+    /// CORE-04 WITNESS (nov29audit, committed red at base): the
+    /// driver's `pending_look` buffer accumulated RAW look deltas —
+    /// one NaN look poisoned the buffer (NaN + anything = NaN), and
+    /// every finite look buffered after it was zeroed by the tick
+    /// consumer's own sanitation until a tick consumed the buffer.
+    /// The accumulation now sanitizes exactly as the two consumers
+    /// already do (`finite_or_zero`): the buffer itself stays
+    /// finite, and the consumers' own sanitization is unchanged.
+    #[test]
+    fn nan_look_delta_does_not_poison_the_pending_look_buffer() {
+        let mut driver = PlayerDriver::new(
+            PlayerState::spawn([0.0, 0.0, 0.0]),
+            PlayerConfig::default(),
+            CollisionWorld::new(0.0),
+            100,
+        );
+        // A frame with NO tick due buffers the NaN look (at base the
+        // buffer itself goes non-finite here).
+        driver.advance(
+            Duration::from_nanos(0),
+            MoveIntent {
+                look: (f32::NAN, 0.0),
+                ..idle()
+            },
+        );
+        // The next frame buffers a finite look and executes exactly
+        // one tick (10 ms at 100 Hz).
+        driver.advance(
+            Duration::from_millis(10),
+            MoveIntent {
+                look: (0.5, 0.0),
+                ..idle()
+            },
+        );
+        // At base the poisoned buffer sanitized to zero at the tick
+        // and the 0.5 radian delta was lost; at tip it is applied.
+        assert_eq!(
+            (driver.state().yaw.to_bits(), driver.state().pitch.to_bits()),
+            (0.5f32.to_bits(), 0.0f32.to_bits()),
+            "a NaN look buffered earlier must not zero the finite looks behind it"
+        );
     }
 
     #[test]
@@ -3624,6 +3587,97 @@ mod tests {
         assert_eq!(state.pitch.to_bits(), 0.0f32.to_bits());
     }
 
+    /// The pitch-limit upper bound (M3, the inspector's config
+    /// soundness fix): a `pitch_limit` AT OR ABOVE the vertical is
+    /// refused at the config seam. The clamp
+    /// (`clamp(-limit, limit)`) would otherwise let the clamped
+    /// pitch reach exact vertical, where `look_direction`'s
+    /// horizontal factor `cos(pitch)` collapses to zero — the yaw
+    /// axis degenerates, every yaw looks the same direction — and
+    /// beyond it flips sign (the view points behind the head). The
+    /// demos author 1.54 < π/2 by convention only; this witness
+    /// pins the seam's refusal so any config a later inspector
+    /// exposes is sound. (RED at the pre-fix tree: positive-only
+    /// validation passed all three configs.)
+    #[test]
+    fn pitch_limit_at_or_above_the_vertical_is_refused() {
+        let world = CollisionWorld::new(0.0);
+        for config in [
+            PlayerConfig {
+                pitch_limit: std::f32::consts::FRAC_PI_2,
+                ..PlayerConfig::default()
+            },
+            PlayerConfig {
+                pitch_limit: 1.6,
+                ..PlayerConfig::default()
+            },
+            PlayerConfig {
+                pitch_limit: f32::MAX,
+                ..PlayerConfig::default()
+            },
+        ] {
+            assert!(
+                !config_is_valid(&config),
+                "config {config:?} must fail validation at the seam"
+            );
+            let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+            let position = bits(state.position);
+            let outcome = step_player(&mut state, &config, &world, &idle(), DT);
+            assert!(
+                outcome.refused_invalid_inputs,
+                "config {config:?} must be refused before any mutation"
+            );
+            assert_eq!(
+                bits(state.position),
+                position,
+                "refusal leaves the state untouched"
+            );
+        }
+    }
+
+    /// The upper bound's other side: the convention limit (1.54, the
+    /// demos' own and the config default) and the last float BELOW
+    /// the vertical stay VALID — the bound refuses the degenerate
+    /// class only, never honest near-vertical aiming.
+    #[test]
+    fn pitch_limit_below_the_vertical_stays_valid() {
+        // The adjacent float below FRAC_PI_2 (the ulp at 1.57 is
+        // exactly f32::EPSILON, so the subtraction lands on it).
+        let last_below = std::f32::consts::FRAC_PI_2 - f32::EPSILON;
+        for limit in [1.54, last_below] {
+            let config = PlayerConfig {
+                pitch_limit: limit,
+                ..PlayerConfig::default()
+            };
+            assert!(
+                config_is_valid(&config),
+                "limit {limit} is below the vertical and must stay valid"
+            );
+        }
+        // The clamp at a valid limit keeps the presented pitch finite
+        // and strictly inside the vertical on both clamped arms.
+        let config = PlayerConfig {
+            pitch_limit: 1.54,
+            ..PlayerConfig::default()
+        };
+        let world = CollisionWorld::new(0.0);
+        for look in [-10.0, 10.0] {
+            let mut state = PlayerState::spawn([0.0, 0.0, 0.0]);
+            step_player(
+                &mut state,
+                &config,
+                &world,
+                &MoveIntent {
+                    look: (0.0, look),
+                    ..idle()
+                },
+                DT,
+            );
+            assert_eq!(state.pitch, config.pitch_limit * look.signum());
+            assert!(state.pitch.abs() < std::f32::consts::FRAC_PI_2);
+        }
+    }
+
     #[test]
     fn driver_reports_refused_steps_explicitly() {
         // R4b: the driver never hides refused steps as movement work.
@@ -3905,6 +3959,40 @@ mod tests {
         assert_eq!(
             world.segment_hit([0.0, 1.0, 5.0], [0.0, 1.0, -5.0], 0.0),
             Some(0.4)
+        );
+    }
+
+    /// CORE-01's player twin (nov29audit): the exact-slab walk
+    /// behind `CollisionWorld::segment_hit` refuses a ±inf
+    /// direction component through the `d == 0.0` branch's
+    /// out-of-slab rule — a segment that steps to ±inf on an axis
+    /// visits only the origin's coordinate there, so a collider
+    /// entirely outside the origin's slab on that axis can never be
+    /// entered. At base the ±0 collapse reported the collider
+    /// BEHIND the origin as `Some(0.0)` — an occluder at distance 0.
+    #[test]
+    fn segment_hit_refuses_an_out_of_slab_origin_at_an_infinite_step() {
+        let world = CollisionWorld::new(0.0).with_collider(StaticCollider {
+            min: [-5.0, -1.0, -1.0],
+            max: [-4.0, 1.0, 1.0],
+        });
+        assert_eq!(
+            world.segment_hit([1.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], 0.0),
+            None,
+            "the collider sits behind the origin on the overflowing axis"
+        );
+        // The in-slab origin keeps the exact arithmetic (the
+        // starts-inside contract, unchanged from base: the ±inf
+        // crossings collapse to ±0 and the entry reports the
+        // origin).
+        let world = CollisionWorld::new(0.0).with_collider(StaticCollider {
+            min: [2.0, -1.0, -1.0],
+            max: [3.0, 1.0, 1.0],
+        });
+        assert_eq!(
+            world.segment_hit([2.5, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0], 0.0),
+            Some(0.0),
+            "a segment starting inside the slab still reports the origin"
         );
     }
 
@@ -5038,7 +5126,7 @@ mod tests {
         let BroadPhase::Grid(control_grid) = &control.grid else {
             unreachable!("checked above");
         };
-        let control_entries: usize = control_grid.cells.values().map(Vec::len).sum();
+        let control_entries: usize = control_grid.grid.cells.values().map(Vec::len).sum();
 
         // The whole-domain collider: ±4,000,000 m per axis — every
         // cell |2×10⁶| < GRID_CELL_LIMIT, so it is IN domain and
@@ -5058,23 +5146,23 @@ mod tests {
             );
         };
         assert_eq!(
-            grid.oversized,
+            grid.grid.oversized,
             vec![(false, GRID_COLLIDER_GATE as u32)],
             "the whole-domain collider is ONE oversized entry"
         );
         assert_eq!(
-            grid.cells, control_grid.cells,
+            grid.grid.cells, control_grid.grid.cells,
             "the whole-domain collider contributed ZERO cell entries — \
              the cell map is identical to the control world's"
         );
-        let entries: usize = grid.cells.values().map(Vec::len).sum();
+        let entries: usize = grid.grid.cells.values().map(Vec::len).sum();
         let total = world.colliders().len() + world.rotated().len();
         assert_eq!(entries, control_entries);
         assert!(
-            entries + grid.oversized.len() <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
+            entries + grid.grid.oversized.len() <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
             "the resident-entry bound: (cap + 1) per collider — got \
              {entries} cell entries + {} oversized over {total} colliders",
-            grid.oversized.len()
+            grid.grid.oversized.len()
         );
 
         // The count-overflow-free route: a ±1000 m collider covers
@@ -5088,10 +5176,10 @@ mod tests {
             panic!("the in-domain oversized collider keeps the grid active");
         };
         assert_eq!(
-            moderate_grid.oversized,
+            moderate_grid.grid.oversized,
             vec![(false, GRID_COLLIDER_GATE as u32)]
         );
-        assert_eq!(moderate_grid.cells, control_grid.cells);
+        assert_eq!(moderate_grid.grid.cells, control_grid.grid.cells);
 
         // The fail-closed domain contract is untouched: an
         // out-of-domain collider still poisons (permanently linear),
@@ -5185,13 +5273,14 @@ mod tests {
         // for every query that can reach them, through the same
         // re-sort, so every behavioral assertion below is unchanged.
         assert_eq!(
-            grid.oversized,
+            grid.grid.oversized,
             vec![(false, 0)],
             "only the whole-domain slab (axis-aligned index 0) is \
              residual — the big prism (rotated index 0) is \
              coarse-resident, not on the residual list"
         );
         let prism_coarse_entries: usize = grid
+            .grid
             .coarse
             .values()
             .map(|cell| cell.iter().filter(|&&entry| entry.0).count())
@@ -5472,10 +5561,10 @@ mod tests {
             panic!("the mixed world keeps the grid active");
         };
         assert!(
-            grid.oversized.is_empty(),
+            grid.grid.oversized.is_empty(),
             "the mid-size slab is NOT residual — it is coarse-resident"
         );
-        let slab_entries: usize = grid.coarse.values().map(Vec::len).sum();
+        let slab_entries: usize = grid.grid.coarse.values().map(Vec::len).sum();
         assert_eq!(
             slab_entries, 26,
             "the 400 m slab covers exactly 26 coarse cells (x cells \
@@ -5492,12 +5581,12 @@ mod tests {
             panic!("the residual world keeps the grid active");
         };
         assert_eq!(
-            grid.oversized,
+            grid.grid.oversized,
             vec![(false, GRID_COLLIDER_GATE as u32 + 1)],
             "only the whole-domain collider is residual (ONE entry, its \
              insertion index)"
         );
-        let residual_entries: usize = grid.coarse.values().map(Vec::len).sum();
+        let residual_entries: usize = grid.grid.coarse.values().map(Vec::len).sum();
         assert_eq!(
             residual_entries, slab_entries,
             "the whole-domain collider contributed ZERO coarse entries"
@@ -5505,21 +5594,21 @@ mod tests {
         // (c) The cross-level resident bound: a collider is resident
         // at exactly ONE level, so the total is still bounded by
         // (cap + 1) × collider count.
-        let cell_entries: usize = grid.cells.values().map(Vec::len).sum();
+        let cell_entries: usize = grid.grid.cells.values().map(Vec::len).sum();
         let total = world.colliders().len() + world.rotated().len();
         assert!(
-            cell_entries + residual_entries + grid.oversized.len()
+            cell_entries + residual_entries + grid.grid.oversized.len()
                 <= (GRID_OVERSIZED_CELL_LIMIT as usize + 1) * total,
             "the cross-level resident bound: {cell_entries} cell + \
              {residual_entries} coarse + {} residual over {total} \
              colliders",
-            grid.oversized.len()
+            grid.grid.oversized.len()
         );
         // (d) The coarse map is a lookup-only hash grid: occupied
         // cells only (26 entries in ≤ 26 keys — the slab's own
         // footprint, no dense world-space allocation).
-        assert!(grid.coarse.len() <= slab_entries);
-        assert!(!grid.coarse.is_empty());
+        assert!(grid.grid.coarse.len() <= slab_entries);
+        assert!(!grid.grid.coarse.is_empty());
     }
 
     /// SIM-08's demanded contract, part 3 — CANONICAL ORDER through
@@ -5595,11 +5684,14 @@ mod tests {
         // the local slab (index 0) IS coarse-resident, the residual
         // list is EMPTY.
         assert!(
-            grid.coarse.values().any(|cell| cell.contains(&(false, 0))),
+            grid.grid
+                .coarse
+                .values()
+                .any(|cell| cell.contains(&(false, 0))),
             "the local slab's entry is resident in the coarse grid"
         );
         assert_eq!(
-            grid.oversized.len(),
+            grid.grid.oversized.len(),
             0,
             "no slab here is residual (all within the coarse cap)"
         );
@@ -6055,12 +6147,12 @@ mod tests {
             let grid_times = t(&world);
             let linear_times = t(&linear);
             if let BroadPhase::Grid(grid) = &world.grid {
-                let entries: usize = grid.cells.values().map(Vec::len).sum();
+                let entries: usize = grid.grid.cells.values().map(Vec::len).sum();
                 println!(
                     "[broad-phase-scaling] pop {size:6} · build {build_ms:8.3} ms · \
                      cells {} · entries {entries} · oversized {} · queries {queries}",
-                    grid.cells.len(),
-                    grid.oversized.len()
+                    grid.grid.cells.len(),
+                    grid.grid.oversized.len()
                 );
             }
             println!(

@@ -15,7 +15,15 @@
 //!   defaults on malformed values (`--fps banana`, `--soak abc`,
 //!   `--player-headless --script spin`, `--demo-persist … --ticks
 //!   abc`); unknown options were silently ignored outside
-//!   `--corner`/`--scene`; the resolved workload was not printed.
+//!   `--corner`/`--scene`; the resolved workload was not printed;
+//!   and (nov29audit SHELL-01, the E11 D-1 residual) the five soak
+//!   flags took the next token verbatim as a value —
+//!   `--evidence-dir --no-overlay` created a directory literally
+//!   named `--no-overlay` and reported `overlay=true` — and the
+//!   same class's `--app` twin (na4's recorded residual, closed by
+//!   the 2026-12-01 §2d dispatch) took the project root the same
+//!   way: `--app new --no-overlay` created a project literally
+//!   named `--no-overlay`.
 //! * COMPATIBILITY (green before AND after): the valid historical
 //!   invocations CI pins — the selftest outputs, the `--sim` digest
 //!   report, the presence scenarios, help precedence, the
@@ -23,12 +31,27 @@
 //!   pre-existing strictness, and one bounded `--demo-persist
 //!   --headless` campaign run.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+mod common;
 
 fn run_binary(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args(args)
+        .output()
+        .expect("spawn the engine-slice binary")
+}
+
+/// SHELL-01 (nov29audit): the flag-shaped-value witnesses spawn
+/// with their OWN working directory, because the pre-fix parser's
+/// silent misconfiguration was observable exactly there — it
+/// created the evidence directory from a RELATIVE flag-shaped
+/// token (a directory literally named like the eaten flag).
+fn run_binary_in(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+        .args(args)
+        .current_dir(dir)
         .output()
         .expect("spawn the engine-slice binary")
 }
@@ -50,15 +73,7 @@ fn assert_refusal(output: &Output, needle: &str) {
 }
 
 fn fresh_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "e11-cli-corpus-{label}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    common::temp_root(&format!("e11-cli-corpus-{label}"))
 }
 
 // ------------------------------------------------------------------
@@ -170,6 +185,100 @@ fn demo_persist_refuses_a_malformed_automation_tick_before_creating_a_store() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn demo_persist_refuses_flag_shaped_soak_values_instead_of_eating_them() {
+    // SHELL-01 (nov29audit, the E11 D-1 residual): the five soak
+    // flags took the next token VERBATIM as a value. Both corpus
+    // witnesses below parsed clean at the pre-fix tree and exited
+    // 0: `--evidence-dir --no-overlay` created a directory
+    // literally named `--no-overlay` in the process's working
+    // directory while silently dropping the overlay-off request —
+    // the resolved line reported `overlay=true` — and
+    // `--evidence-dir --headless` ate the headless request the
+    // same way (in the soak shape it silently converted a
+    // requested headless run into the graphical one). The refusal
+    // must precede every store and evidence write: nonzero exit,
+    // the flag and the eaten token named, no directory created.
+    for eaten in ["--no-overlay", "--headless"] {
+        let root = fresh_dir("soak-flag-shaped");
+        let campaign = root.join("campaign");
+        let output = run_binary_in(
+            &root,
+            &[
+                "--demo-persist",
+                campaign.to_str().unwrap(),
+                "--headless",
+                "--scenario",
+                "stage6-v1-short",
+                "--evidence-dir",
+                eaten,
+            ],
+        );
+        assert_refusal(&output, "--evidence-dir requires a value");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("(got flag {eaten})")),
+            "the refusal names the eaten token:\n{stderr}"
+        );
+        assert!(
+            !root.join(eaten).exists(),
+            "no directory named {eaten} may exist — the refusal precedes all \
+             filesystem work"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// The `--app` arm of SHELL-01 (na4's recorded residual, closed by
+/// the 2026-12-01 §2d dispatch): `parse_app` took the root
+/// directory BLINDLY — the pattern-match arity check alone, no
+/// value check — so `--app new --no-overlay` created a project
+/// literally named `--no-overlay` in the process's working
+/// directory, and the open and move arms resolved the same
+/// flag-shaped token as their project path (the open twin's
+/// refusal named a missing directory `--headless`, the move twin
+/// SAVED a project named `--no-overlay` — the flag-shaped token
+/// reached the filesystem layer in every arm). The refusal now
+/// routes through the ONE shared value-take
+/// (`soak_scenario::value_after`, the same refusal the five soak
+/// flags and the demo-persist skip use): nonzero exit, the command
+/// and the eaten token named, no directory created — the refusal
+/// precedes all filesystem work.
+#[cfg(feature = "sqlite")]
+#[test]
+fn app_refuses_flag_shaped_roots_instead_of_naming_projects_after_them() {
+    for (action, eaten) in [("new", "--no-overlay"), ("open", "--headless")] {
+        let root = fresh_dir("app-flag-shaped");
+        let output = run_binary_in(&root, &["--app", action, eaten]);
+        assert_refusal(&output, &format!("--app {action} requires a value"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!("(got flag {eaten})")),
+            "the refusal names the eaten token:\n{stderr}"
+        );
+        assert!(
+            !root.join(eaten).exists(),
+            "no directory named {eaten} may exist — the refusal precedes all \
+             filesystem work"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    // The move arm takes a root too: the same refusal, ahead of the
+    // id and coordinate parsing (the root is the first value take).
+    let root = fresh_dir("app-flag-shaped-move");
+    let output = run_binary_in(
+        &root,
+        &["--app", "move", "--no-overlay", "1", "0", "0", "0"],
+    );
+    assert_refusal(&output, "--app move requires a value");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("(got flag --no-overlay)"),
+        "the refusal names the eaten token:\n{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[cfg(feature = "presentation")]
 #[test]
 // (E10: this witness exercises the --render parser's value
@@ -236,6 +345,41 @@ fn demo_persist_prints_the_resolved_workload_settings() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn demo_persist_prints_the_resolved_present_word_for_an_explicit_fifo() {
+    // SHELL-10 (nov29audit): an explicit `--present fifo` must print
+    // its RESOLVED word, not the coerced variant's Debug ("Auto") —
+    // the resolved-settings line rides `as_str` (Auto and Fifo both
+    // present FIFO, the renderer's own resolution), the same resolved
+    // word the run banners print.
+    let root = fresh_dir("present-word");
+    let campaign = root.join("campaign");
+    let output = run_binary(&[
+        "--demo-persist",
+        campaign.to_str().unwrap(),
+        "--headless",
+        "--ticks",
+        "1",
+        "--present",
+        "fifo",
+    ]);
+    assert!(
+        output.status.success(),
+        "the bounded campaign must still run:\n{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("present=fifo"),
+        "the resolved present word must match the explicit choice:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("present=Auto"),
+        "the coerced variant's Debug word must not stand in for the choice:\n{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // ------------------------------------------------------------------
 // COMPATIBILITY — the valid historical invocations, green before and
 // after the typed parser (CI pins and corpus greps from
@@ -298,6 +442,14 @@ fn help_wins_from_any_position_and_lists_the_modes() {
         assert!(stdout.contains("PostRust engine demos and benchmarks"));
         assert!(stdout.contains("--hud-scale"));
         assert!(!stdout.contains("Type 'help'"));
+        // SHELL-12 (nov29audit): no dangling-pipe row in the mode
+        // tables — the former stray `\| --benchmark-ripple-
+        // visibility` line rendered a broken row; the joined row is
+        // pinned so a re-split cannot regress silently.
+        assert!(stdout.contains(
+            "--benchmark-locomotion | --benchmark-behavior | --benchmark-ripple-visibility"
+        ));
+        assert!(!stdout.contains("\n| --"));
     }
 }
 
@@ -370,6 +522,22 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
     let active = engine_slice::app::Project::open(&project).unwrap();
     let competing = run_binary(&["--app", "open", path]);
     assert_refusal(&competing, "recover project");
+
+    // A writer for the first project must not lock out an independent
+    // project. Create and reopen it in separate child processes.
+    let second = root.join("Second Café Project");
+    let second_path = second.to_str().unwrap();
+    for (action, expected) in [("new", "created"), ("open", "opened")] {
+        let output = run_binary(&["--app", action, second_path]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.starts_with(&format!("{expected} project \"Second Café Project\"")));
+        assert!(stdout.contains("object 1 \"Crate\" at [0.0, 0.0, 0.0]"));
+    }
     active.close().unwrap();
 
     let invalid = run_binary(&["--app", "move", path, "1", "NaN", "0", "0"]);

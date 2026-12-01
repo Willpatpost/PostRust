@@ -376,6 +376,8 @@ enum Command {
     },
     Sim(SimArgs),
     DemoPersist(Box<DemoPersistArgs>),
+    #[cfg(all(feature = "sqlite", feature = "presentation"))]
+    AppHub,
     #[cfg(feature = "sqlite")]
     AppProject {
         action: ProjectAction,
@@ -414,6 +416,9 @@ enum Command {
     #[cfg(feature = "presentation")]
     Window {
         dummy: bool,
+        /// The real-driver run's own frame bound (`--frames`; None
+        /// runs until quit — SHELL-27).
+        frames: Option<u64>,
     },
     #[cfg(feature = "presentation")]
     Soak {
@@ -629,13 +634,33 @@ fn parse_command(argv: &[String]) -> Result<Command, String> {
     }
 }
 
+/// `--app` — the SQLite editor-project commands. Every arm's root
+/// directory goes through the ONE shared value-take
+/// ([`soak_scenario::value_after`], the same refusal the five soak
+/// flags and the demo-persist skip use), so a flag-shaped token can
+/// never become a project name: at the pre-fix tree `--app new
+/// --no-overlay` created a project literally named `--no-overlay`
+/// (the na4-recorded SHELL-01 residual, closed by the 2026-12-01
+/// §2d dispatch). The take sits at the action's position, so the
+/// refusal names the command and the eaten token — and precedes all
+/// filesystem work.
 #[cfg(feature = "sqlite")]
 fn parse_app(args: &[String]) -> Result<Command, String> {
     let (root, action) = match args {
-        [flag] if flag == "--app" => return Ok(Command::Help),
-        [flag, action, root] if flag == "--app" && action == "new" => (root, ProjectAction::New),
-        [flag, action, root] if flag == "--app" && action == "open" => (root, ProjectAction::Open),
-        [flag, action, root, id, x, y, z] if flag == "--app" && action == "move" => {
+        #[cfg(feature = "presentation")]
+        [flag] if flag == "--app" => return Ok(Command::AppHub),
+        #[cfg(not(feature = "presentation"))]
+        [flag] if flag == "--app" => return Err(presentation_refusal(flag)),
+        [flag, action, _] if flag == "--app" && action == "new" => (
+            engine_slice::soak_scenario::value_after("--app new", args, 1)?,
+            ProjectAction::New,
+        ),
+        [flag, action, _] if flag == "--app" && action == "open" => (
+            engine_slice::soak_scenario::value_after("--app open", args, 1)?,
+            ProjectAction::Open,
+        ),
+        [flag, action, _, id, x, y, z] if flag == "--app" && action == "move" => {
+            let root = engine_slice::soak_scenario::value_after("--app move", args, 1)?;
             let coordinate = |text: &str| {
                 text.parse::<f32>()
                     .ok()
@@ -650,7 +675,7 @@ fn parse_app(args: &[String]) -> Result<Command, String> {
         }
         _ => {
             return Err(
-                "usage: --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z>"
+                "usage: --app or --app <new|open> <directory> or --app move <directory> <id> <x> <y> <z>"
                     .to_owned(),
             );
         }
@@ -721,7 +746,9 @@ fn parse_sim(args: &[String]) -> Result<SimArgs, String> {
 /// FIRST `--demo-persist` (the historical position semantics, now
 /// refused when missing or flag-shaped instead of silently creating
 /// a directory named like a flag); the options parse from the tokens
-/// after it; the namespaced integrated-soak flags are skipped here
+/// after it; the namespaced integrated-soak flags are skipped here —
+/// each skip a value-take through the shared
+/// [`soak_scenario::value_after`] refusal, never a blind consume —
 /// and parsed exactly once by the soak scenario's own strict parser
 /// over the full argv (it owns their semantics), then the relational
 /// rules run against the mode context — all before any campaign,
@@ -807,12 +834,25 @@ fn parse_demo_persist(argv: &[String], args: &[String]) -> Result<DemoPersistArg
                 options.present = parse_present(tokens.value("--present")?)?;
             }
             // The namespaced integrated-soak flags: skipped here and
-            // validated by the soak parser below.
+            // parsed exactly once by the soak scenario's own strict
+            // parser below (it owns their semantics). SHELL-01: the
+            // skip is a value-take too — the token after the flag
+            // goes through the ONE shared refusal
+            // (soak_scenario::value_after, the same take the soak
+            // parser's five arms use), so the skip can never
+            // silently eat a requested option (the pre-fix blind
+            // consume turned `--evidence-dir --no-overlay` into a
+            // directory named `--no-overlay` and dropped the
+            // overlay-off request).
             "--soak-wall-seconds"
             | "--stabilization-deadline-secs"
             | "--scenario"
             | "--scenario-seed"
             | "--evidence-dir" => {
+                // The cursor sits just past the flag; the shared
+                // value-take peeks the token after it, then the
+                // skip consumes it.
+                let _ = engine_slice::soak_scenario::value_after(token, args, tokens.index - 1)?;
                 let _ = tokens.next_token();
             }
             _ => return Err(format!("unrecognized demo-persist option {token}")),
@@ -1295,19 +1335,35 @@ fn parse_player_headless(args: &[String]) -> Result<Command, String> {
 }
 
 /// `--window` — the Stage 1 SDL3 shell mode (`--dummy` selects the
-/// headless smoke: 180 frames, ~3 s at the 60 fps target).
+/// headless smoke: 180 frames, ~3 s at the 60 fps target). SHELL-27
+/// (nov29audit): a real-driver run accepts `--frames <n>` as its own
+/// bound (the interactive demo's auto-quit — the smoke's fixed bound
+/// does not extend to it); `--frames` together with `--dummy` is
+/// refused as the contradiction it is (two bounds on one run),
+/// order-independent.
 #[cfg(feature = "presentation")]
 fn parse_window(args: &[String]) -> Result<Command, String> {
     let mut dummy = false;
+    let mut frames: Option<u64> = None;
     let mut tokens = Tokens::new(args);
     while let Some(token) = tokens.next_token() {
         match token {
             "--window" => {}
             "--dummy" => dummy = true,
+            "--frames" => {
+                frames = Some(parse_tick_count("--frames", tokens.value("--frames")?)?);
+            }
             _ => return Err(format!("unrecognized window option {token}")),
         }
     }
-    Ok(Command::Window { dummy })
+    if dummy && frames.is_some() {
+        return Err(
+            "--frames requires a real-driver run (the --dummy smoke's 180-frame \
+             bound is fixed)"
+                .to_owned(),
+        );
+    }
+    Ok(Command::Window { dummy, frames })
 }
 
 /// `--soak` — the Stage 1 SDL loop soak. The old parser silently
@@ -1354,9 +1410,15 @@ fn parse_perf_sweep(args: &[String]) -> Result<Command, String> {
             _ => return Err(format!("unrecognized benchmark-perf-sweep option {token}")),
         }
     }
-    Ok(Command::PerfSweep {
-        cell: cell.unwrap_or_default(),
-    })
+    // SHELL-11 (nov29audit): the mode keyword is necessarily present
+    // (mode_keyword matched it to dispatch here), so the loop always
+    // assigns the cell — the former `unwrap_or_default` was a dead
+    // default contradicting the parser's own refusal (a missing cell
+    // name is refused at parse, E11).
+    let Some(cell) = cell else {
+        unreachable!("parse_perf_sweep dispatched without its mode keyword")
+    };
+    Ok(Command::PerfSweep { cell })
 }
 
 /// The cadence label for the `--sim` resolved-settings line.
@@ -1384,13 +1446,16 @@ Usage: engine-slice [MODE] [OPTIONS]
        engine-slice --help
 
 Project commands
+  --app                              Open the desktop project hub (SQLite, presentation)
   --app new <directory>              Create an editor project (SQLite)
   --app open <directory>             Recover an editor project (SQLite)
   --app move <directory> <id> <x> <y> <z>
                                     Save an authored object translation (SQLite)
 
 Interactive modes
-  --window [--dummy]                 SDL window and input
+  --window [--dummy] [--frames <n>]  SDL window and input (the frame bound is
+                                    the real-driver run's own auto-quit; the
+                                    --dummy smoke's 180-frame bound is fixed)
   --render [--regions]               Vulkan scene and optional region LOD
   --corner [--night]                 Full lit city route (day by default)
   --corner --populated               Route with the deterministic 24-NPC + 2-vehicle population
@@ -1462,8 +1527,7 @@ Headless modes
 Benchmarks
   --benchmark-render | --benchmark-encounter | --benchmark-persistence
   --benchmark-instrumentation | --benchmark-entity-scale | --benchmark-sustained-load
-  --benchmark-locomotion | --benchmark-behavior
-| --benchmark-ripple-visibility
+  --benchmark-locomotion | --benchmark-behavior | --benchmark-ripple-visibility
   --benchmark-perf-sweep <cell> | --sustained-load-full-matrix
   --sustained-load-capacity-envelope
 
@@ -1482,6 +1546,13 @@ fn main() {
         }
     };
     match command {
+        #[cfg(all(feature = "sqlite", feature = "presentation"))]
+        Command::AppHub => {
+            if let Err(error) = engine_slice::app::run_hub() {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
         #[cfg(feature = "sqlite")]
         Command::AppProject { action, root } => {
             use engine_slice::app::Project;
@@ -1717,7 +1788,7 @@ fn main() {
             let options = demo.options;
             println!(
                 "demo-persist: dir={} headless={} ticks={} action-at={} fps={} frames={} \
-                 present={:?} validation={:?} overlay={} scenario={} \
+                 present={} validation={:?} overlay={} scenario={} \
                  soak-wall-seconds={}",
                 options.campaign_dir.display(),
                 options.headless,
@@ -1735,7 +1806,14 @@ fn main() {
                     Some(frames) => frames.to_string(),
                     None => "none".into(),
                 },
-                options.present,
+                // SHELL-10 (nov29audit): the RESOLVED mode word, not
+                // the coerced variant's Debug — an explicit
+                // `--present fifo` prints "fifo" (as_str: Auto and
+                // Fifo both present FIFO, the renderer's own
+                // resolution), the same resolved word the run
+                // banners print; the Debug form printed "Auto" for
+                // the explicit choice.
+                options.present.as_str(),
                 options.validation,
                 options.overlay,
                 options.scenario.map(|id| id.as_str()).unwrap_or("none"),
@@ -1970,9 +2048,12 @@ fn main() {
             );
         }
         #[cfg(feature = "presentation")]
-        Command::Window { dummy } => {
+        Command::Window { dummy, frames } => {
             // Headless smoke: 180 frames (~3 s at the 60 fps target).
-            let frame_limit = if dummy { Some(180) } else { None };
+            // SHELL-27: a real-driver run's explicit --frames bound
+            // is its own auto-quit (parse refuses the bound together
+            // with --dummy, so the two never meet here).
+            let frame_limit = frames.or(if dummy { Some(180) } else { None });
             if let Err(message) = window_demo::run_window_demo(dummy, frame_limit) {
                 eprintln!("error: {message}");
                 if !dummy {
@@ -2250,6 +2331,66 @@ mod tests {
         ] {
             assert!(parse(list).is_err(), "{list:?} must be refused");
         }
+        // SHELL-01 (nov29audit, the E11 D-1 residual): the five soak
+        // flags are value-takes exactly like the campaign directory
+        // above — the token after the flag must be a VALUE, never a
+        // flag-shaped option silently eaten. At the pre-fix tree the
+        // demo-persist skip arm consumed one token blind and the
+        // soak parser's own takes matched: `--evidence-dir
+        // --no-overlay` created a directory literally named
+        // `--no-overlay` while silently dropping the overlay-off
+        // request (the resolved line reported `overlay=true`), and
+        // `--evidence-dir --headless` in the soak shape parsed with
+        // headless=false — a requested headless run silently
+        // converted into the graphical soak.
+        for flag in [
+            "--soak-wall-seconds",
+            "--stabilization-deadline-secs",
+            "--scenario",
+            "--scenario-seed",
+            "--evidence-dir",
+        ] {
+            let shaped = refusal(&["--demo-persist", "d", flag, "--no-overlay"]);
+            assert!(
+                shaped.contains(&format!("{flag} requires a value")),
+                "{flag} must refuse a flag-shaped value: {shaped}"
+            );
+            let missing = refusal(&["--demo-persist", "d", flag]);
+            assert!(
+                missing.contains(&format!("{flag} requires a value")),
+                "{flag} must refuse a missing value: {missing}"
+            );
+        }
+        // The audit's two witness argvs in their exact defect
+        // shapes: the dropped overlay request (the headless replay)
+        // and the eaten headless request (the soak shape).
+        let dropped_overlay = refusal(&[
+            "--demo-persist",
+            "d",
+            "--headless",
+            "--scenario",
+            "stage6-v1-short",
+            "--evidence-dir",
+            "--no-overlay",
+        ]);
+        assert!(
+            dropped_overlay.contains("--evidence-dir requires a value (got flag --no-overlay)"),
+            "the refusal names the flag and the eaten option: {dropped_overlay}"
+        );
+        let converted_headless = refusal(&[
+            "--demo-persist",
+            "d",
+            "--soak-wall-seconds",
+            "40",
+            "--scenario",
+            "stage6-v1-short",
+            "--evidence-dir",
+            "--headless",
+        ]);
+        assert!(
+            converted_headless.contains("--evidence-dir requires a value (got flag --headless)"),
+            "the refusal names the flag and the eaten option: {converted_headless}"
+        );
         // The integrated graphical soak (the CI smoke shape) parses:
         // the soak flags are skipped here and resolved by the soak
         // scenario's own strict parser, with the evidence config
@@ -2380,5 +2521,58 @@ mod tests {
             parse(&["--fingerprint-selftest"]),
             Ok(Command::FingerprintSelftest)
         ));
+    }
+
+    /// SHELL-27 (nov29audit): `--window` accepts `--frames <n>` so a
+    /// real-driver run can bound itself (the interactive demo's own
+    /// auto-quit), while the `--dummy` smoke keeps its fixed
+    /// 180-frame bound and REFUSES an explicit count — two bounds on
+    /// one run is a contradiction to name, not an override to pick
+    /// silently.
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn window_accepts_a_frame_bound_for_real_driver_runs() {
+        match parse(&["--window", "--frames", "500"]) {
+            Ok(Command::Window {
+                dummy: false,
+                frames: Some(500),
+            }) => {}
+            Ok(Command::Window { .. }) => panic!("the frame bound must reach the command"),
+            Err(message) => panic!("the real-driver frame bound must parse: {message}"),
+            _ => panic!("the window mode must not resolve to another command"),
+        }
+        // Without --frames the real-driver run stays unbounded (quit
+        // is the only exit) and the smoke keeps its fixed bound.
+        assert!(matches!(
+            parse(&["--window"]),
+            Ok(Command::Window {
+                dummy: false,
+                frames: None,
+            })
+        ));
+        assert!(matches!(
+            parse(&["--window", "--dummy"]),
+            Ok(Command::Window {
+                dummy: true,
+                frames: None,
+            })
+        ));
+    }
+
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn window_dummy_refuses_an_explicit_frame_bound() {
+        let message = refusal(&["--window", "--dummy", "--frames", "50"]);
+        assert!(
+            message.contains("--frames requires a real-driver run"),
+            "the dummy smoke must name the contradiction: {message}"
+        );
+        // The refusal is order-independent: the bound is rejected
+        // wherever it appears relative to --dummy.
+        let message = refusal(&["--window", "--frames", "50", "--dummy"]);
+        assert!(
+            message.contains("--frames requires a real-driver run"),
+            "the dummy smoke must name the contradiction: {message}"
+        );
     }
 }

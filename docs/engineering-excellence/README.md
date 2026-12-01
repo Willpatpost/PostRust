@@ -4,48 +4,79 @@
 before any package work. This file is the concise index; details live in the linked
 files. One status page, no monolithic log.
 
-**AUTHORITATIVE STATUS (2026-11-29, the clean-slate handover reconciliation):** the
-governing campaign mandate is the **project-review audit** — the owner-delivered
-"astra ultra audit" (`audits/project-review.md` plus its three subsystem reports,
-committed `0d0bef8`) — executed through
-**`PROJECT-REVIEW-IMPLEMENTATION-PLAN.md`** (38 findings, 27 packages, P/S/G/X
-dispatch codes). The prior strict-audit-IV/overnight campaign is **CLOSED**: its
-records are frozen (`FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md`, the
-pre-handover `audits/*`), and its executed working designs were removed at this
-reconciliation (recoverable via commit permalinks — the E1 discipline). The live
-per-finding register is **`REVIEW-REGISTER.md`**; the lane/session registry is
-**`AGENTS.md`**. The campaign runs as a **relay of orchestrator sessions**
-(lease-based rotation, all state on disk in the campaign logs, verify-before-merge,
-pins only from measured actuals, recursive independent audits) — the current holder
-is recorded in `AGENTS.md`.
+**AUTHORITATIVE STATUS (2026-11-30, the nov29audit DOCS-08 reconciliation):** the
+governing engagement is the **nov29audit** — the November 29/30 full-project audit
+(109 findings across the six crates, the build surface, CI, scripts and the
+maintained docs; the findings record `nov29audit.md` and the per-finding register
+`nov29audit-register.md` live on branch **`docs/nov29audit`**). The prior
+project-review campaign is **CLOSED: 38/38 findings landed and audited** (the
+recursive audit chain AUDIT-1..11, all ACCEPT or ACCEPT-WITH-NOTES, through the
+campaign-close HEAD `aad7bf3`), its seven decision docs **OWNER-RATIFIED
+2026-11-30** (see `NEXT-STEPS.md` §4), and the branch merged to `main` through the
+owner's PR #75 — `refactor/engineering-excellence` is deleted, and **`main` is the
+integration target**: campaign lanes branch `ee/*` off main and land through PRs
+(#95–#108+ at this reconciliation; every landing with the full protocol — red
+witness first, seat teeth check, the workflow's own awk measurements, pin
+companions from actuals only). The nov29audit P2 wave is landed (the durable-input
+bounds, the public-path panics, the exact-arithmetic edges, the soak-flag
+strictness, the revision-grouped restage, the DOCS-02/03 control-plane refresh);
+the P3 waves are landing lane by lane (the register branch is the live per-finding
+state). The relay state (lease, queue, the sitting orchestrator) lives outside the
+repo in `~/postrust-logs/review-campaign/STATE.md` + `LOG.md` — the campaign
+discipline is unchanged: verify-before-merge, pins only from measured actuals,
+recursive audits.
 
 - **Baseline:** `main` @ `5b9316742b2f9fe4d0fca2a9743275f91a2ff6aa` = tag
   `pre-excellence-5b93167` (unchanged; the charter's one permitted tag).
-- **Integration branch:** `refactor/engineering-excellence`, pushed, synced with
-  origin at `8760724`. Lane branches `ee/review-*` merge under the sitting
-  orchestrator's review; **main is never touched, no merges into main until the
-  owner's explicit final GO**.
-- **Campaign state at `8760724`: 37 of 38 findings landed** — every landing with the
-  full protocol (red witness committed first, orchestrator teeth check on the merged
-  content, full-shard measurement with per-binary movement proofs, pin companions,
-  register rows) and verified by the recursive audit series (AUDIT-1..10: all ACCEPT
-  or ACCEPT-WITH-NOTES, every material finding corrected in-tree, zero open
-  correctives). **In flight: G1 (R1/R3 — capture publication + surface negotiation)
-  and P5 (PERSIST-05 — the historical-eviction redo; Step 0 reproduces the t13/t14
-  death-retry/clean-twin convergence divergence that blocked the original merge).**
-  After P5 closes: the owner-directed bonus cleanup wave (code cleanliness, algorithm
-  review, stale-doc removal, idea board, scaffolding — evidence records preserved).
+- **Integration:** `main` (PRs only; never pushed to directly by lanes). Origin
+  carries main plus the campaign's `ee/*` lane branches and the `docs/nov29audit`
+  register branch; the pre-campaign integration branch
+  `refactor/engineering-excellence` was deleted after its PR #75 merge (the CI
+  push filter was reconciled to this at the DOCS-06 fix).
+- **Campaign state at the na15 landing (PR #111, through main `d419a65` = PR #110):**
+  the nov29audit P2s landed (na1–na5: PERSIST-01/SLICE-01, RENDER-01/02,
+  CORE-01/02, SHELL-01, PERSIST-02 + DOCS-02/03), the s31/M2 items, and the P3
+  waves 1–4: **31 of 33 P3 findings** (the scoreboard was recounted 2026-11-30 —
+  the wave-3 register rows had counted +1 per PR instead of per finding; the
+  register on `docs/nov29audit` carries the provenance) — every landing with its
+  measured pin companions. Remaining: SHELL-03 (the na17 citation pass, in
+  flight) and DOCS-09 (owner-confirm-first by directive — never lands
+  unconfirmed). The frozen prior
+  records (`FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md`, `REVIEW-REGISTER.md`,
+  `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
-  actuals at each integration):** main shard 1901 Linux / 2 ignored / 47 result
-  lines; heavy shard (engine-slice, crash-test-seams) 852 / 68 / 89;
-  renderer-release 356 / 0 / 8. Windows values are platform-uniform inferences
-  confirmed by exact-head CI runs on every push. The count-gate self-test
-  (`scripts/ci-count-gate-selftest.sh`) runs in the main matrix on every push.
-- **Owner items open:** the rig bars (G2's validation-device admission witness, P1's
-  Windows MediumSource re-run, G4's pose span-write, the census_attach 2→1 re-pin)
-  and the OWNER-RATIFICATION decision vehicles (`DECISION-E9-*`, `DECISION-E10-*`,
-  `DECISION-E11-*`, `DECISION-G5-*`, `DECISION-G8-*` — each documents its options
-  and the implemented choice).
+  actuals at each integration — the literals live in `engine-ci.yml` and are the
+  verifiable truth at each tree):** at the 2026-12-01 r2s landing (the pooled
+  per-level mip copies + the sRGB post generation, the §2a riding list) the
+  tests-shard legs are core 713 / persist 922
+  / renderer 398 (sum **2033** passed / 2 ignored / 48 result lines; the core
+  leg's Darwin variant 647/1/18 — engine-shell is excluded on Darwin, the
+  engine-core witnesses are platform-uniform; persist's case statement
+  922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
+  battery (engine-slice,
+  crash-test-seams) is
+  the heavy-shard matrix's THREE groups — g1 572 / g2 104 / g3 255 (sum
+  **931 / 68 / 91**); the main-matrix job's renderer-release leg carries
+  **398 / 0 / 9** (+5 from measured actuals — the mip_chain_pool_oracle battery +
+  the two sRGB-generation witnesses, red-first at a546f08; every existing battery
+  unregressed, post.spv byte-identical to base in both profiles);
+  the persist local-only battery's exclusion map is **154
+  (153 non-Linux) over 12 result lines**. The five pin-carrying jobs: the main
+  matrix (its renderer-release battery), the tests-shard core/persist/renderer
+  legs (the os matrix), and the heavy-shard g1/g2/g3 matrix. Windows values are
+  platform-uniform inferences confirmed by exact-head CI runs on every push; the
+  macOS legs carry their own pins where the package set differs. The count-gate
+  self-test (`scripts/ci-count-gate-selftest.sh`) runs in the main matrix on
+  every push; its tree-side enumeration (nov29audit DOCS-04) refuses an
+  engine-slice test binary no heavy group lists, and its local-only battery
+  census (nov29audit DOCS-10) pins the exclusion-map gate's echo/variable
+  agreement. Landing lanes move a pin only with its measured companion commit
+  (the seat lands those; a lane's report carries the prediction).
+- **Owner items open:** the device/rig bars (see `NEXT-STEPS.md` §2 — the
+  IDEA-BOARD §1 rows; G1's exposed-vs-occluded comparison, G5's display delta,
+  the E8 fixed-camera compare among them) and the nov29audit ratification items
+  the landing lanes file on the register (the DOCS-05 entry-document inventory
+  edit and the DOCS-06 new-branch CI rule among the first).
 
 ## The eight rubrics (each ≥ 9/10, independently reviewed — charter §9)
 
@@ -89,15 +120,26 @@ production ≈ 126k / test ≈ 205k lines; the bonus cleanup wave re-measures.
 | `PROJECT-REVIEW-IMPLEMENTATION-PLAN.md` | the campaign plan (27 packages, worker-brief template) |
 | `REVIEW-REGISTER.md` | the live per-finding register (38 findings) |
 | `AGENTS.md` | session/lane registry (orchestrator relay holders, lanes, audits) |
-| `DECISIONS.md` | program decisions D-EE-01..D-EE-12 |
+| `DECISIONS.md` | program decisions D-EE-01..D-EE-13 |
 | `DECISION-<PKG>-*.md` | current-campaign decision docs (owner-ratification vehicles) |
+| `NEXT-STEPS.md` | the owner's morning decision list (open items the campaigns leave at their owner-gated ceilings) |
+| `IDEA-BOARD.md` | the §-numbered future-work board (cited by README owner items; the F-1/F-2 optimization outcomes live in §3.12) |
 | `FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md` | **frozen** pre-handover records (the overnight log stays readable: the live audit cites its T13/T14 revert record) |
-| `audits/*` (pre-handover set) | **frozen** audit evidence: strict-audit-IV, core/persist/renderer/shell/slice, full-95408c9, INDEPENDENT-AUDIT-be910bf |
+| `audits/*` (pre-handover set) | **frozen** audit evidence: strict-audit-IV, core/persist/renderer/shell/slice, full-95408c9 |
+| `INDEPENDENT-AUDIT-be910bf.md` | **frozen** independent audit (at this directory's ROOT, not under `audits/` — the placement the row below formerly misstated) |
 | `designs/T10-oversized-lane.md` | kept: cited by the live audit's SIM-08 finding (removable when the audit becomes historical) |
 | `FUTURE-APP.md` | the engine-app product plan (owner-ratified direction, D-EE-13) |
 | `FUTURE-SCRIPTING-AND-DEPS.md` | the scripting ladder, dependency elimination, build-own physics (D-EE-13) |
 
 ## Standing constraints (every lane brief inherits)
+
+**0. The ENGINEERING PRIORITIES ([AGENTS.md at the repo root](../../AGENTS.md),
+owner-ratified 2026-11-30) govern everything below and everything a lane touches:
+cleanliness · modularity · scalability · maintainability · speed/performance ·
+efficiency/optimality · documentation · lightweight source · deterministic ·
+dependency-free — with the tie-break law (determinism and correctness outrank speed;
+no test weakened for any priority; measurement before claim). Every agent reads it
+before developing.**
 
 1. Determinism: fingerprints/digests byte-identical unless a package brief
    explicitly defines a migration; libm-free fixed-order arithmetic on

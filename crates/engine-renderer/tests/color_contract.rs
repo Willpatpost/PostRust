@@ -21,6 +21,13 @@
 //!   pre-fix answer (`vulkan_format` returns UNORM for both semantics —
 //!   today's behavior) so it is red at this commit and turns green when
 //!   the fix applies the per-texture semantics decode.
+//! - `a_malformed_base_refuses_typed_rather_than_panicking`
+//!   (nov29audit RENDER-02's chain half) is red at the pre-nov29audit
+//!   tree — the generator's assert_eq PANICKED on a base whose bytes
+//!   match their own 2-B/texel extent but not the RGBA8 plan a
+//!   chain-bearing role carries — and holds the fix's contract: the
+//!   malformed base refuses TYPED, never an assert-panic on the
+//!   public attach path.
 //! - The remaining tests are the contract's REFERENCE pins (the sRGB
 //!   transfer math, the display-transfer accounting, the swatch table
 //!   on both presentation paths, the surface ladder, the sampler-policy
@@ -37,6 +44,16 @@ fn source(relative: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {path}: {error}"))
 }
 
+/// One COMPOSED shader source (§3.3: post.wgsl and post_srgb.wgsl are
+/// S5 composed variants — shells + shared cores spliced at build
+/// time). The dump under `OUT_DIR/composed/` is always inspectable,
+/// greppable, diffable; reading THE COMPOSED artifact (not the shell)
+/// is what makes the wiring witnesses truthful about what compiles.
+fn composed(variant: &str) -> String {
+    let path = format!("{}/composed/{}", env!("OUT_DIR"), variant);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {path}: {error}"))
+}
+
 // ═══════════════════ the RED witnesses (wiring) ═══════════════════
 
 /// WITNESS (missing display transfer, the UNORM path — audit
@@ -44,12 +61,15 @@ fn source(relative: &str) -> String {
 /// display-referred linear values before the store — the one transfer
 /// a plain UNORM attachment under SRGB_NONLINEAR presentation requires.
 /// Red at base: the shader writes tone-mapped values directly.
+/// §3.3: post.wgsl is now an S5 COMPOSED variant (the shell + the
+/// shared cores), so the witness reads the composed artifact the
+/// build actually compiles.
 #[test]
 fn the_post_shader_applies_the_presentation_encode() {
-    let shader = source("shaders/post.wgsl");
+    let shader = composed("post.wgsl");
     assert!(
         shader.contains("fn presentation_encode"),
-        "post.wgsl defines the presentation transfer"
+        "the composed encode generation defines the presentation transfer"
     );
     assert!(
         shader.contains("presentation_encode(tonemap("),
@@ -267,9 +287,16 @@ fn known_swatches_present_identically_on_both_presentation_paths() {
 }
 
 /// The surface ladder: the supported UNORM pairs in preference order
-/// (list position never overrides the ladder), and fail-visible
-/// refusals for sRGB-attachment-only, exotic-color-space-only and empty
-/// offerings (replacing "take the first available format").
+/// (list position never overrides the ladder), the §3.3 sRGB tier
+/// composing through the no-encode generation (the narrowed refusal —
+/// see `an_srgb_attachment_only_surface_composes_through_the_ladder`
+/// for the red-first witness of that narrowing), and fail-visible
+/// refusals for exotic-color-space-only and empty offerings (replacing
+/// "take the first available format"). Before §3.3 this test pinned
+/// the sRGB-attachment-only REFUSAL the ladder carried while the
+/// no-encode generation did not exist (D-G5-3's recorded condition);
+/// the narrowing moves exactly that pin — every still-unsupported
+/// shape keeps its refusal.
 #[test]
 fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs() {
     use engine_renderer::textures::surface_format_decision;
@@ -295,20 +322,123 @@ fn surface_decision_prefers_unorm_srgb_nonlinear_and_refuses_unsupported_pairs()
     let offered = [(vk::Format::A8B8G8R8_UNORM_PACK32, srgb)];
     let (format, _, _) = surface_format_decision(&offered).expect("the third supported pair");
     assert_eq!(format, vk::Format::A8B8G8R8_UNORM_PACK32);
-    // An sRGB-attachment-only surface is REFUSED (its transfer needs
-    // the no-encode post generation — see D-G5-3), never silently
-    // double-encoded or first-available-guessed.
+    // §3.3: an sRGB-attachment-only surface COMPOSES through the
+    // ladder's second tier (the hardware-write transfer, the
+    // no-encode post generation serving it) — the narrowed refusal.
     let offered = [(vk::Format::B8G8R8A8_SRGB, srgb)];
-    let error = surface_format_decision(&offered).expect_err("sRGB-attachment-only refuses");
-    let text = format!("{error:?}");
-    assert!(text.contains("no supported surface pair"), "{text}");
+    let (format, _, transfer) = surface_format_decision(&offered).expect("the sRGB tier");
+    assert_eq!(format, vk::Format::B8G8R8A8_SRGB);
+    assert_eq!(transfer, DisplayTransfer::HardwareSrgbWrite);
     // An exotic color space is refused the same way.
     let offered = [(vk::Format::B8G8R8A8_UNORM, pass_through)];
+    assert!(surface_format_decision(&offered).is_err());
+    // A format outside BOTH tiers is refused (never guessed).
+    let offered = [(vk::Format::R5G6B5_UNORM_PACK16, srgb)];
     assert!(surface_format_decision(&offered).is_err());
     // Empty is the existing refusal shape.
     let error = surface_format_decision(&[]).expect_err("empty refuses");
     let text = format!("{error:?}");
     assert!(text.contains("surface has no formats"), "{text}");
+}
+
+/// WITNESS (§3.3, the sRGB post generation — the G5-recorded refusal
+/// narrowing): an sRGB-attachment-ONLY surface COMPOSES through the
+/// ladder once the no-encode post generation exists, exactly as
+/// DECISION-G5's contract item 3 records (the ladder "refuses
+/// sRGB-attachment-only surfaces fail-visibly rather than
+/// double-encode. Follow-up flagged... the device wiring needs a
+/// second, no-encode post shader generation"). Red at base
+/// `8590e1d`: the ladder refuses every `*_SRGB` pair (the generation
+/// does not exist); green when the second generation lands.
+#[test]
+fn an_srgb_attachment_only_surface_composes_through_the_ladder() {
+    use engine_renderer::textures::surface_format_decision;
+    let srgb = vk::ColorSpaceKHR::SRGB_NONLINEAR;
+    // Each sRGB-attachment format stands alone — the hardware-write
+    // transfer arm (the no-encode post generation serves it).
+    for format in [
+        vk::Format::B8G8R8A8_SRGB,
+        vk::Format::R8G8B8A8_SRGB,
+        vk::Format::A8B8G8R8_SRGB_PACK32,
+    ] {
+        let offered = [(format, srgb)];
+        let (picked, space, transfer) =
+            surface_format_decision(&offered).expect("the sRGB-attachment pair composes");
+        assert_eq!((picked, space), (format, srgb));
+        assert_eq!(
+            transfer,
+            DisplayTransfer::HardwareSrgbWrite,
+            "the pair's ONE transfer is the hardware write"
+        );
+    }
+    // The sRGB tier mirrors the UNORM ladder's preference ORDER (the
+    // offering's list order never overrides it).
+    let offered = [
+        (vk::Format::A8B8G8R8_SRGB_PACK32, srgb),
+        (vk::Format::R8G8B8A8_SRGB, srgb),
+    ];
+    let (picked, _, _) = surface_format_decision(&offered).expect("two sRGB pairs offered");
+    assert_eq!(picked, vk::Format::R8G8B8A8_SRGB, "the sRGB tier's order");
+}
+
+/// WITNESS (§3.3, the no-encode generation): the SECOND post
+/// generation exists, differs from the encode generation exactly at
+/// the transfer, and keeps the shared stage + the uniform contract.
+/// The composed sources carry the SAME `presentation_encode(tonemap(`
+/// routing (the fullscreen stage is the shared core — only the
+/// transfer BODIES differ: the OETF curve vs the identity the
+/// hardware-write path wants), and the two compiled SPIR-V blobs
+/// differ. The PostParams layout pin (the p4-s5 mechanism extended to
+/// the post pair) asserts the uniform contract at BUILD time — both
+/// generations' PostParams must pin-identically or the build fails.
+#[test]
+fn the_no_encode_post_generation_exists_and_differs() {
+    let encode = composed("post.wgsl");
+    let no_encode = composed("post_srgb.wgsl");
+    for (label, shader) in [("post", &encode), ("post_srgb", &no_encode)] {
+        assert!(
+            shader.contains("fn presentation_encode"),
+            "{label}: the transfer function exists"
+        );
+        assert!(
+            shader.contains("presentation_encode(tonemap("),
+            "{label}: the shared stage routes the store through the transfer"
+        );
+    }
+    assert!(
+        encode.contains("1.055 * pow(c, 1.0 / 2.4) - 0.055"),
+        "the encode generation carries the OETF curve"
+    );
+    assert!(
+        !no_encode.contains("pow("),
+        "the no-encode generation stays LINEAR (the hardware encodes on write — \
+         an in-shader encode here is the double-encode the ladder used to refuse)"
+    );
+    // The two compiled generations genuinely differ (a shell that
+    // accidentally spliced the encode transfer would collapse them).
+    let encode_spv: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"));
+    let no_encode_spv: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post_srgb.spv"));
+    assert_ne!(
+        encode_spv, no_encode_spv,
+        "the two post generations are distinct compiles"
+    );
+    // The wiring: the pipeline build selects the generation through
+    // the display-transfer accounting, and the build composes the
+    // second generation under its own out_name.
+    let post_draw = source("src/vulkan/passes/post_draw.rs");
+    assert!(
+        post_draw.contains("display_transfer_for("),
+        "post_draw selects the post generation by the display transfer"
+    );
+    assert!(
+        post_draw.contains("post_srgb.spv"),
+        "the no-encode generation's module is bound at pipeline build"
+    );
+    let build = source("build.rs");
+    assert!(
+        build.contains("\"post_srgb.wgsl\", \"post_srgb.spv\""),
+        "build.rs composes the no-encode generation"
+    );
 }
 
 /// The sampler-policy table (the audit's asset policy): world materials
@@ -364,7 +494,8 @@ fn srgb_checkers_downsample_in_linear_light() {
         width: 2,
         height: 2,
     };
-    let srgb_chain = generate_mip_chain(ColorSemantics::Srgb, extent, &base);
+    let srgb_chain = generate_mip_chain(ColorSemantics::Srgb, extent, &base)
+        .expect("the 2×2 checker is tightly packed RGBA8");
     assert_eq!(srgb_chain.len(), 2, "2×2 carries one derived level");
     let level1 = &srgb_chain[1];
     assert_eq!((level1.extent.width, level1.extent.height), (1, 1));
@@ -374,7 +505,8 @@ fn srgb_checkers_downsample_in_linear_light() {
         "LINEAR-light average 0.5 re-encoded is byte 188 (not 128)"
     );
     // The same checker as LINEAR data boxes directly.
-    let linear_chain = generate_mip_chain(ColorSemantics::LinearData, extent, &base);
+    let linear_chain = generate_mip_chain(ColorSemantics::LinearData, extent, &base)
+        .expect("the same checker, tightly packed");
     assert_eq!(
         &linear_chain[1].texels,
         &[128, 128, 128, 255],
@@ -382,7 +514,8 @@ fn srgb_checkers_downsample_in_linear_light() {
     );
     // A uniform field is a quantization fixed point through the chain.
     let uniform: Vec<u8> = [[128u8, 128, 128, 255]; 4].concat();
-    let chain = generate_mip_chain(ColorSemantics::Srgb, extent, &uniform);
+    let chain = generate_mip_chain(ColorSemantics::Srgb, extent, &uniform)
+        .expect("the uniform field is tightly packed");
     assert_eq!(&chain[1].texels, &[128, 128, 128, 255]);
     // The real procedural texture chains with its base preserved
     // verbatim (D-G5-1's byte stability, through the generator).
@@ -394,7 +527,8 @@ fn srgb_checkers_downsample_in_linear_light() {
             height: 256,
         },
         &procedural,
-    );
+    )
+    .expect("the procedural base is tightly packed RGBA8");
     assert_eq!(chain.len(), 9);
     assert_eq!(chain[0].texels, procedural, "the base level rides verbatim");
     assert_eq!(
@@ -420,7 +554,8 @@ fn mip_chains_cost_the_documented_third_of_base_storage() {
             height: 256,
         },
         &base,
-    );
+    )
+    .expect("the residency fixture's base is tightly packed RGBA8");
     assert_eq!(mip_chain_storage_bytes(&chain), 349_524);
     let ratio = mip_chain_overhead_ratio(&chain);
     assert!(
@@ -445,6 +580,41 @@ fn mip_chains_cost_the_documented_third_of_base_storage() {
             (2, 2),
             (1, 1)
         ]
+    );
+}
+
+/// RENDER-02 (nov29audit, the chain half): a malformed base
+/// refuses TYPED — no assert-panic on the public attach path (the
+/// crate's contract: refusals happen device-free, whole, before
+/// anything is built). The malformed shape is the admission gap's
+/// own: a 128×128 base authored 2 B/texel (32,768 bytes — bytes
+/// that match their OWN extent but not the RGBA8 plan a
+/// chain-bearing role carries). Red at the pre-fix tree: the call
+/// PANICKED on the generator's assert_eq — the panic
+/// `Renderer::attach_program` reached on a WorldMaterial role —
+/// so the witness runs the pure function directly under
+/// `catch_unwind` and holds the no-panic property permanently.
+#[test]
+fn a_malformed_base_refuses_typed_rather_than_panicking() {
+    use engine_renderer::textures::generate_mip_chain;
+    let base = vec![7_u8; 128 * 128 * 2];
+    let extent = vk::Extent2D {
+        width: 128,
+        height: 128,
+    };
+    let outcome =
+        std::panic::catch_unwind(|| generate_mip_chain(ColorSemantics::Srgb, extent, &base));
+    let refusal = outcome.expect(
+        "the malformed base must refuse typed, not panic — no \
+         assert-panic on a public path (RENDER-02)",
+    );
+    let error = refusal.expect_err("the 2-B/texel base refuses typed");
+    let engine_renderer::RendererError::Vulkan(text) = &error else {
+        panic!("the refusal is a Vulkan error: {error:?}");
+    };
+    assert!(
+        text.contains("is 32768 bytes") && text.contains("tightly packs 65536"),
+        "the refusal names both sides of the disagreement: {text}"
     );
 }
 

@@ -64,6 +64,8 @@ use build_provenance::{
 use engine_slice::persist_demo::{DemoOptions, run_persist_demo_headless};
 use engine_slice::soak_evidence::EvidenceConfig;
 
+mod common;
+
 /// A unique scratch root (removed on drop — best-effort), matching
 /// the s6_soak convention.
 struct TestDir {
@@ -72,14 +74,7 @@ struct TestDir {
 
 impl TestDir {
     fn new(tag: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "s7-e5-provenance-{tag}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = common::temp_root(&format!("s7-e5-provenance-{tag}"));
         TestDir { root }
     }
 }

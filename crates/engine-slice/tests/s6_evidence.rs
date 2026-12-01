@@ -17,6 +17,8 @@
 
 use std::path::PathBuf;
 
+mod common;
+
 use engine_slice::persist_demo::{DemoOptions, run_persist_demo, run_persist_demo_headless};
 use engine_slice::region::{TransitionKind, TransitionScope};
 use engine_slice::soak_evidence::{
@@ -30,14 +32,7 @@ struct TestDir {
 
 impl TestDir {
     fn new(tag: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "s7-s6c1-{tag}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
+        let root = common::temp_root(&format!("s7-s6c1-{tag}"));
         TestDir { root }
     }
 }

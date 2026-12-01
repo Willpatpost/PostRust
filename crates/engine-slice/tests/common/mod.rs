@@ -26,6 +26,11 @@
 // `unsafe impl GlobalAlloc` that a counting allocator IS — the
 // scoped allow keeps the deny everywhere else in the test crates.
 #![allow(unsafe_code)]
+// Each test binary compiles this module independently and uses a
+// different subset of it (the render binaries only the allocator, the
+// composite/F-07 batteries only the path helpers) — the
+// engine-core/tests/common precedent.
+#![allow(dead_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -64,20 +69,29 @@ impl Drop for HostAllocScope {
 
 struct HostAllocCounter;
 
+// SAFETY: the impl header's counterpart of the module-doc
+// rationale above — every method forwards unchanged to
+// `std::alloc::System` and the counting path allocates
+// nothing (no reentrancy hazard).
 unsafe impl GlobalAlloc for HostAllocCounter {
+    // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         MEASURING.with(|m| {
             if m.get() {
                 ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
             }
         });
+        // SAFETY: forwarded unchanged.
         unsafe { System.alloc(layout) }
     }
 
+    // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: forwarded unchanged.
         unsafe { System.dealloc(ptr, layout) }
     }
 
+    // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn realloc(&self, ptr: *mut u8, old_layout: Layout, new_size: usize) -> *mut u8 {
         // THE REALLOC COUNT (the sign-off review's finding 22
         // corrective): a warmed scratch vector growing under
@@ -92,15 +106,64 @@ unsafe impl GlobalAlloc for HostAllocCounter {
                 ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
             }
         });
+        // SAFETY: forwarded unchanged.
         unsafe { System.realloc(ptr, old_layout, new_size) }
     }
 
+    // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         MEASURING.with(|m| {
             if m.get() {
                 ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
             }
         });
+        // SAFETY: forwarded unchanged.
         unsafe { System.alloc_zeroed(layout) }
     }
+}
+
+// ---- the scratch-path and sqlite-cleanup helpers. SLICE-14 hoisted
+// them from the composite batteries and the F-07 harness; PERSIST-16
+// migrated the ~37 remaining inline TestDir/temp_db stamps in this
+// test directory onto the same two helpers. Every caller keeps its
+// OWN prefix string (composed at the call site); the shared helpers
+// own only the uniqueness stamp and the join. Sites whose old stamp
+// lacked the pid (nanos-only) or used a per-process counter are
+// unified onto the pid+nanos stamp here — equal-or-stronger
+// uniqueness, and scratch paths feed no fingerprints. The
+// host-allocation counter above stays inactive in these binaries
+// (no `HostAllocScope` is created — the wrapper delegates to `System`
+// unchanged), so including this module is behavior-neutral for them.
+
+/// A unique scratch path under the system temp dir: the caller's
+/// prefix, the process id, and the current nanosecond stamp (unique
+/// per call). Creates nothing — the sqlite class (the F-07 `temp_db`
+/// shape) opens a provider AT this path, so a directory form would
+/// break the open.
+pub(crate) fn temp_path(prefix: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "{prefix}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ))
+}
+
+/// A fresh scratch directory under the system temp dir: the caller's
+/// prefix, the process id, and the current nanosecond stamp (unique
+/// per call; the directory is created).
+pub(crate) fn temp_root(prefix: &str) -> std::path::PathBuf {
+    let root = temp_path(prefix);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+/// Removes a sqlite database and its two sidecar files (the WAL and
+/// the shared-memory map) — the F-07 harness's cleanup triplet.
+pub(crate) fn remove_sqlite_files(db: &std::path::Path) {
+    let _ = std::fs::remove_file(db);
+    let _ = std::fs::remove_file(db.with_extension("db-wal"));
+    let _ = std::fs::remove_file(db.with_extension("db-shm"));
 }

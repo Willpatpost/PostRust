@@ -27,20 +27,15 @@ use engine_slice::npc::{NpcConfig, NpcWorld, install_initial_schedules};
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::session_chunks::{self, ChunkPolicy, HistoryForm, SectionChunk};
 
+mod common;
+
 // ------------------------------------------------------------- fixtures
 
 struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "s7-k2b-reader-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = common::temp_root(&format!("s7-k2b-reader-{name}"));
         TestDir(path)
     }
 

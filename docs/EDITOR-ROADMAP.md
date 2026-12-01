@@ -18,9 +18,21 @@ Proposed on 2026-11-29 from the merged engine at `d2e8fdc`. The owner-ratified p
 2. **Read-only backup source validation.** Exercise an unrelated database and a missing source alongside the existing valid backup fixture.
 3. **Hub with New and Open.** Build a disposable project, exit the app, and recover it on the next launch. This can develop alongside the first two PRs.
 
+**Coverage at `79ffeb1`.** PR #75 landed exclusive restore claims, read-only backup
+source validation, bare-name recovery, and Unix parent-directory sync. The terminal
+scaffold exercises a durable project round trip. PR #82 added direct restore payload
+and alias refusal evidence. PR 3 adds the desktop New/Open path for disposable projects.
+See the [acceptance checklist and work plan](engineering-excellence/WORKLOG-SOL.md#acceptance-checklist)
+for the remaining safety witnesses and M1 work.
+
 A solo developer can land the first two fixes, then alternate editor features with the fixes needed at each milestone. Multiple contributors can work the three streams concurrently. Integrate around demonstrations on one revision. Measure any test-count changes before updating the existing CI pins.
 
 ## M1 — Project hub and project contract
+
+Run `cargo run -p engine-slice -- --app` to launch the desktop hub. Choose New with
+a folder that does not yet exist, or Open with an existing project folder. Close
+Project returns to the hub. Quit closes the active project and exits. Test with
+disposable projects while the valuable-data release gate remains open.
 
 The terminal scaffold creates a bound SQLite campaign with a starter crate.
 Each move saves a versioned authored scene revision. Reopen the project in a
@@ -40,6 +52,15 @@ Define what is authored, what belongs to a running simulation, and what is a loc
 **Exit demonstration.** Create two projects, close and reopen each, and open them in separate processes. A second writer to one project receives a useful refusal. A missing recent project leaves the hub usable. Headless simulation still builds and runs.
 
 ## M2 — Viewport and first durable scene edit
+
+> **Status (2026-11-30 overnight):** the CPU half is LANDED — stage A the editor-room
+> viewport (PR #89), stage B the shell input extensions (PR #91), stage C the
+> interactive durable edit (selection, ground-plane gizmo drag with cancellation,
+> dirty indicator, hub save through `Project::move_object`; this PR). The exit
+> demonstration's restart leg passes headlessly and through the real CLI; the
+> save-interruption leg is the existing persist recovery batteries' own ground. The
+> remaining legs are the owner's rig session: the physical focus-loss/beyond-viewport
+> demonstrations and the resize/minimize/restore Windows GPU walkthrough.
 
 Use a built-in mesh in a small room. Add selection, a translation gizmo, drag cancellation, and a dirty indicator. Translate the authored scene into the renderer’s existing scene submission model. Extend shell input where the hub and gizmo need absolute pointer position, text entry, focus ownership, and cancellation. Exercise focus loss and dragging beyond the viewport. [Shell input](../crates/engine-shell/src/input.rs#L37) · [Renderer scene model](../crates/engine-renderer/src/scene_description.rs#L544)
 
@@ -67,7 +88,7 @@ Document a small glTF subset, beginning with a static mesh and material. Give as
 
 | Decision point | Evidence needed |
 |---|---|
-| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. |
+| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. A [reproduced backup source-path alias](engineering-excellence/WORKLOG-SOL.md#pr-2-stop-record--a-missing-source-aliases-the-journal-lock) keeps this gate open. |
 | Expose restore in the product | Bare filenames, existing destinations, and a second-destination failure all produce the expected filesystem state. |
 | Claim Unix power-loss durability | The publication protocol covers the new backup directory’s parent, including failure at the final sync. |
 | Offer project exchange or “import as copy” | Specify how the imported project gets its identity and prove the original and copy can evolve independently. The current bound restore accepts only the original logical root. [Restore contract](../crates/engine-slice/src/backup.rs#L1355) |

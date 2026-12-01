@@ -7,7 +7,8 @@
 #![cfg(feature = "presentation")]
 
 //! The Cycle 6-F shadow gates (see docs/AUTONOMOUS-CYCLE-PROTOCOL.md
-//! §2 item 2) and the Era-1 SOFT-shadow gate: the shadow map's depth
+//! §2 item 2 — swept 2026-11-28, recoverable at `ba46501`)
+//! and the Era-1 SOFT-shadow gate: the shadow map's depth
 //! values pinned against the CPU raycaster (the known-answer check —
 //! every texel is the deterministic core's `map_texel_depth`), the
 //! shadowed/unshadowed pixel equivalence (the render_corner oracle
@@ -88,7 +89,8 @@ const BIAS: ShadowBias = ShadowBias {
 fn corner_cascade(light: LightParams) -> ShadowCascade {
     let boxes = intersection_boxes();
     let (min, max) = scene_bounds(boxes);
-    shadows::cascade_for(light.dir_toward_light, min, max)
+    shadows::try_cascade_for(light.dir_toward_light, min, max)
+        .expect("the corner scene's cascade is valid under this light")
 }
 
 /// The ground-patch orthographic camera (the render_corner

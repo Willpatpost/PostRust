@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::Ordering;
 
-use engine_core::{LodLevel, PresenceSample, Spine};
+use engine_core::{LodLevel, PresenceSample, SaveError, Spine};
 use engine_persist::{
     AwardCheckpoint, CancellationReason, CanonicalMedium, ClassifiedSpan, ConsequenceEnvelope,
     ConsequenceId, CounterValues, Coverage, DurabilityClass, FrontierEntry, GENERATIONS_IO_FAULT,
@@ -35,6 +35,8 @@ use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT, install_initial_sched
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::StoreLocation;
 
+mod common;
+
 // ------------------------------------------------------------- fixtures
 
 /// A temporary campaign directory (the established suite pattern):
@@ -43,14 +45,7 @@ struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "s7-pp-b3-rotation-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
+        let path = common::temp_root(&format!("s7-pp-b3-rotation-{name}"));
         TestDir(path)
     }
 
@@ -203,6 +198,54 @@ fn foreign_input() -> TransactionInput {
     }
 }
 
+/// (nov29audit PERSIST-01) One corrupt-region pre-seeded
+/// transaction — the defect's exact shape: a decodable envelope
+/// identity whose region is out of layout (`>= REGION_COUNT`), the
+/// raw u32 the journal decode carries to the rotation's
+/// `boundary[region]` index. The plan is empty (the foreign-claim
+/// class) and the frontier stays in-layout, so the corruption is
+/// EXACTLY the envelope identity. The construction is fallible: at
+/// the tip the envelope surface itself refuses the out-of-layout
+/// region (the class-once `validate` gate); at the defect base the
+/// identity encodes and becomes durable.
+fn out_of_layout_region_input(region: u32) -> Result<TransactionInput, SaveError> {
+    let identity = ConsequenceId::new(region, 1, 1);
+    let envelope = ConsequenceEnvelope::capture(
+        identity,
+        vec![ClassifiedSpan {
+            span: OccurrenceSpan::new(0, 2).unwrap(),
+            class: DurabilityClass::DurableEligible,
+        }],
+        SignalLane::Captured,
+        CounterValues::default(),
+        SourceBaseline {
+            counters: CounterValues::default(),
+            award: AwardCheckpoint {
+                durable: Coverage::new(),
+                provisional: Coverage::new(),
+            },
+        },
+        SourcePosition {
+            head: None,
+            tick: 400,
+        },
+    )?;
+    Ok(TransactionInput {
+        envelopes: vec![envelope],
+        position: SourcePosition {
+            head: None,
+            tick: 400,
+        },
+        classification: DurabilityClass::DurableEligible,
+        dependencies: Vec::new(),
+        frontier: vec![FrontierEntry {
+            region: 4,
+            episode: 1,
+        }],
+        plan: Vec::new(),
+    })
+}
+
 // ------------------------------------------------------------- the matrix
 
 #[test]
@@ -225,7 +268,7 @@ fn the_rotation_retires_the_subsumed_and_preserves_the_outstanding() {
     let legacy = dir.journal();
     let foreign_id = {
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let receipt = journal.append_transaction(&foreign_input()).unwrap();
+        let receipt = journal.append_transaction(&mut foreign_input()).unwrap();
         journal
             .append_cancellation(
                 receipt.id,
@@ -415,7 +458,7 @@ fn the_backup_captures_the_active_journal_after_a_rotation() {
     // observable).
     let _foreign_id = {
         let mut journal = T1Journal::open(&legacy).unwrap();
-        let receipt = journal.append_transaction(&foreign_input()).unwrap();
+        let receipt = journal.append_transaction(&mut foreign_input()).unwrap();
         journal
             .append_cancellation(
                 receipt.id,
@@ -1783,5 +1826,87 @@ fn a_post_flip_rebind_probe_failure_never_returns_the_retired_writer() {
             active_journal_path(&dir.journal()).unwrap(),
             rotation.new_path
         );
+    }
+}
+
+/// (nov29audit PERSIST-01) THE durable-input bound's end-to-end
+/// witness: a hand-crafted journal transaction whose envelope
+/// identity carries a region at or beyond REGION_COUNT — the raw
+/// u32 the journal decode hands the rotation's authenticated
+/// `boundary[region]` index. The refusal must be TYPED at every
+/// surface, never a panic on the maintenance path (where every
+/// neighboring decision fails closed typed). At the defect base the
+/// append ACCEPTS the out-of-layout identity and the classification
+/// PANICS at `boundary[8]` — the red this test pins; at the tip the
+/// envelope's own encode surface refuses (the class-once `validate`
+/// gate), so the identity never becomes durable — and if that gate
+/// ever regresses, the Ok arm below still demands the rotation's
+/// own typed refusal at the index.
+#[test]
+fn an_out_of_layout_region_identity_never_panics_the_rotation_classification() {
+    for region in [REGION_COUNT as u32, u32::MAX] {
+        let dir = TestDir::new("region-bound");
+        let legacy = dir.journal();
+        // The pre-seed attempt: the envelope's construction and the
+        // journal append are BOTH the encode surface — the typed
+        // refusal may surface at either (the construction validates
+        // first, the append re-validates on encode).
+        let attempt = out_of_layout_region_input(region).and_then(|mut input| {
+            let mut journal = T1Journal::open(&legacy).unwrap();
+            match journal.append_transaction(&mut input) {
+                Ok(_) => Ok(()),
+                Err(JournalError::Format(save_error)) => Err(save_error),
+                Err(other) => panic!("the unexpected journal refusal: {other:?}"),
+            }
+        });
+        match attempt {
+            Err(SaveError::Integrity("envelope/region-bound")) => {
+                // TIP: the class-once gate — the out-of-layout
+                // identity never becomes durable.
+            }
+            Err(other) => panic!("the wrong refusal surfaced: {other:?}"),
+            Ok(()) => {
+                // THE DEFECT BASE: the identity became durable. Drive
+                // the real stack to the rotation — the classification
+                // must refuse typed; at the base it PANICS at
+                // `boundary[region]` (the red this test pins).
+                let near = near_region_4();
+                let far = far_from_region_4();
+                let (mut spine, mut director) = scenario_pair(150, &near);
+                let journal = T1Journal::open(&legacy).unwrap();
+                let mut crossing =
+                    SessionCrossing::open(&dir.store(), journal, "region-bound-campaign").unwrap();
+                crossing.publish_snapshot(&spine, &director).unwrap();
+                let mut journaled = Vec::new();
+                durable_boundary_receipts(
+                    &mut crossing,
+                    &mut spine,
+                    &mut director,
+                    &far,
+                    &mut journaled,
+                );
+                let engine_persist::CommitOutcome::Confirmed(_) =
+                    crossing.commit_canonical().unwrap()
+                else {
+                    panic!("the captures confirm")
+                };
+                durable_boundary_receipts(
+                    &mut crossing,
+                    &mut spine,
+                    &mut director,
+                    &near,
+                    &mut journaled,
+                );
+                run_ticks_near(&mut spine, &mut director, &near, 100);
+                crossing
+                    .publish_checkpoint(&mut spine, &mut director, 10)
+                    .expect("the anchor checkpoint");
+                let rotation = crossing.rotate_journal();
+                assert!(
+                    rotation.is_err(),
+                    "the rotation refuses the out-of-layout region typed, never panics"
+                );
+            }
+        }
     }
 }

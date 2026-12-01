@@ -1,0 +1,460 @@
+//! Per-user editor settings, independent of project and simulation state.
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+const FILE_NAME: &str = "preferences.bin";
+const LOCK_NAME: &str = "preferences.lock";
+const TEMP_NAME: &str = "preferences.tmp";
+const HEADER: &[u8] = b"postrust/editor-preferences/\x01";
+const MAX_RECENT: usize = 12;
+const MAX_PATH_BYTES: usize = 64 * 1024;
+const MAX_FILE_BYTES: usize = HEADER.len() + 2 + (MAX_RECENT + 1) * (4 + MAX_PATH_BYTES);
+
+#[cfg(unix)]
+const NATIVE_ENCODING: u8 = b'U';
+#[cfg(windows)]
+const NATIVE_ENCODING: u8 = b'W';
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Preferences {
+    project_directory: Option<PathBuf>,
+    recent_projects: Vec<PathBuf>,
+}
+
+impl Preferences {
+    /// The preferred starting directory for the editor's New project action.
+    pub fn project_directory(&self) -> Option<&Path> {
+        self.project_directory.as_deref()
+    }
+
+    /// Roots in most-recent-first order. A root may have since moved or disappeared.
+    pub fn recent_projects(&self) -> &[PathBuf] {
+        &self.recent_projects
+    }
+}
+
+pub struct PreferencesStore {
+    directory: PathBuf,
+}
+
+impl PreferencesStore {
+    #[cfg(test)]
+    pub(super) fn in_directory(directory: PathBuf) -> Self {
+        Self { directory }
+    }
+
+    /// Uses the platform's per-user application settings directory.
+    pub fn local() -> io::Result<Self> {
+        Ok(Self {
+            directory: local_settings_directory()?,
+        })
+    }
+
+    /// Loads an atomic snapshot. The first launch has no settings file.
+    pub fn load(&self) -> io::Result<Preferences> {
+        let file = match File::open(self.directory.join(FILE_NAME)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Preferences::default());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_FILE_BYTES {
+            return Err(invalid_data(
+                "editor preferences file exceeds its size limit",
+            ));
+        }
+        decode(&bytes)
+    }
+
+    /// Sets an existing directory or clears the preference with None.
+    pub fn set_project_directory(&self, directory: Option<&Path>) -> io::Result<Preferences> {
+        let directory = directory.map(canonical_directory).transpose()?;
+        self.update(move |preferences| preferences.project_directory = directory)
+    }
+
+    /// Records a project root after the caller successfully creates or opens it.
+    pub fn record_opened_project(&self, root: &Path) -> io::Result<Preferences> {
+        let root = canonical_directory(root)?;
+        self.update(|preferences| {
+            preferences.recent_projects.retain(|path| path != &root);
+            preferences.recent_projects.insert(0, root);
+            preferences.recent_projects.truncate(MAX_RECENT);
+        })
+    }
+
+    /// Removes a stored root. The path need not still exist.
+    pub fn forget_recent_project(&self, stored_root: &Path) -> io::Result<Preferences> {
+        self.update(|preferences| {
+            preferences
+                .recent_projects
+                .retain(|path| path != stored_root);
+        })
+    }
+
+    fn update(&self, edit: impl FnOnce(&mut Preferences)) -> io::Result<Preferences> {
+        fs::create_dir_all(&self.directory)?;
+        // Keep this file at a stable path. Removing it after unlocking could
+        // let different instances wait on different handles.
+        let lock = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.directory.join(LOCK_NAME))?;
+        lock.lock()?;
+        let mut preferences = self.load()?;
+        edit(&mut preferences);
+        self.publish(&encode(&preferences)?)?;
+        Ok(preferences)
+    }
+
+    fn publish(&self, bytes: &[u8]) -> io::Result<()> {
+        let tmp = self.directory.join(TEMP_NAME);
+        // The update lock excludes peers from this staging path. An editor
+        // killed before rename may have left an unpublished file here.
+        match fs::remove_file(&tmp) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let mut file = File::create_new(&tmp)?;
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        let published = written.and_then(|()| fs::rename(&tmp, self.directory.join(FILE_NAME)));
+        if published.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        published
+    }
+}
+
+fn local_settings_directory() -> io::Result<PathBuf> {
+    fn absolute_env(name: &str) -> Option<PathBuf> {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    }
+
+    #[cfg(windows)]
+    let directory = absolute_env("LOCALAPPDATA").map(|path| path.join("PostRust"));
+    #[cfg(target_os = "macos")]
+    let directory =
+        absolute_env("HOME").map(|path| path.join("Library/Application Support/PostRust"));
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let directory = absolute_env("XDG_CONFIG_HOME")
+        .or_else(|| absolute_env("HOME").map(|path| path.join(".config")))
+        .map(|path| path.join("postrust"));
+
+    directory.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "user settings directory is unavailable",
+        )
+    })
+}
+
+fn canonical_directory(path: &Path) -> io::Result<PathBuf> {
+    let canonical = path.canonicalize()?;
+    if !canonical.metadata()?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            "expected a directory",
+        ));
+    }
+    Ok(canonical)
+}
+
+// Wire format: versioned header, native encoding tag, optional directory,
+// then a one-byte recent count followed by that many paths. A path is a
+// little-endian u32 byte count and its native bytes. Zero denotes absence.
+fn encode(preferences: &Preferences) -> io::Result<Vec<u8>> {
+    let mut bytes = HEADER.to_vec();
+    bytes.push(NATIVE_ENCODING);
+    write_path(&mut bytes, preferences.project_directory.as_deref())?;
+    bytes.push(preferences.recent_projects.len() as u8);
+    for path in &preferences.recent_projects {
+        write_path(&mut bytes, Some(path))?;
+    }
+    Ok(bytes)
+}
+
+fn write_path(output: &mut Vec<u8>, path: Option<&Path>) -> io::Result<()> {
+    let bytes = path.map(encode_native_path).unwrap_or_default();
+    if bytes.len() > MAX_PATH_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "editor preferences path exceeds its size limit",
+        ));
+    }
+    output.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    output.extend_from_slice(&bytes);
+    Ok(())
+}
+
+fn decode(bytes: &[u8]) -> io::Result<Preferences> {
+    let mut remaining = bytes
+        .strip_prefix(HEADER)
+        .ok_or_else(|| invalid_data("unsupported editor preferences file version"))?;
+    if take(&mut remaining, 1)?[0] != NATIVE_ENCODING {
+        return Err(invalid_data(
+            "editor preferences use a foreign path encoding",
+        ));
+    }
+    let project_directory = read_path(&mut remaining)?;
+    let recent_count = usize::from(take(&mut remaining, 1)?[0]);
+    if recent_count > MAX_RECENT {
+        return Err(invalid_data("too many recent projects"));
+    }
+    let mut recent_projects = Vec::with_capacity(recent_count);
+    for _ in 0..recent_count {
+        let path = read_path(&mut remaining)?
+            .ok_or_else(|| invalid_data("recent project path is missing"))?;
+        if recent_projects.contains(&path) {
+            return Err(invalid_data("duplicate recent project path"));
+        }
+        recent_projects.push(path);
+    }
+    if !remaining.is_empty() {
+        return Err(invalid_data("unexpected bytes after editor preferences"));
+    }
+    Ok(Preferences {
+        project_directory,
+        recent_projects,
+    })
+}
+
+fn read_path(bytes: &mut &[u8]) -> io::Result<Option<PathBuf>> {
+    let mut length = [0; 4];
+    length.copy_from_slice(take(bytes, 4)?);
+    let length = u32::from_le_bytes(length) as usize;
+    if length == 0 {
+        return Ok(None);
+    }
+    if length > MAX_PATH_BYTES {
+        return Err(invalid_data(
+            "editor preferences path exceeds its size limit",
+        ));
+    }
+    let path = decode_native_path(take(bytes, length)?)?;
+    if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
+        return Err(invalid_data("invalid editor preferences path"));
+    }
+    Ok(Some(path))
+}
+
+fn take<'a>(bytes: &mut &'a [u8], length: usize) -> io::Result<&'a [u8]> {
+    let (prefix, rest) = bytes
+        .split_at_checked(length)
+        .ok_or_else(|| invalid_data("truncated editor preferences"))?;
+    *bytes = rest;
+    Ok(prefix)
+}
+
+fn invalid_data(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(unix)]
+fn encode_native_path(path: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+
+    path.as_os_str().as_bytes().to_owned()
+}
+
+#[cfg(unix)]
+fn decode_native_path(bytes: &[u8]) -> io::Result<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+#[cfg(windows)]
+fn encode_native_path(path: &Path) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt;
+
+    path.as_os_str()
+        .encode_wide()
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+#[cfg(windows)]
+fn decode_native_path(bytes: &[u8]) -> io::Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+
+    let (units, remaining) = bytes.as_chunks::<2>();
+    if !remaining.is_empty() {
+        return Err(invalid_data("truncated Windows path in editor preferences"));
+    }
+    let wide: Vec<_> = units.iter().copied().map(u16::from_le_bytes).collect();
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(&wide)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Barrier};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// The monotonic per-process scratch counter — the same
+    /// coarse-clock collision fix as the hub's `scratch_root` (PR
+    /// #85's macOS flake: parallel threads drawing the same
+    /// nanosecond). The counter makes same-process collisions
+    /// impossible.
+    static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(label: &str) -> Self {
+            let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().canonicalize().unwrap().join(format!(
+                "postrust-preferences-{label}-{}-{seq}-{nonce}",
+                std::process::id()
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn store(&self) -> PreferencesStore {
+            PreferencesStore {
+                directory: self.0.join("settings"),
+            }
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn native_paths_round_trip_without_unicode_conversion() {
+        #[cfg(unix)]
+        let root = {
+            use std::os::unix::ffi::OsStrExt;
+            PathBuf::from(std::ffi::OsStr::from_bytes(b"/projects/native-\xff"))
+        };
+        #[cfg(windows)]
+        let root = {
+            use std::os::windows::ffi::OsStringExt;
+            let mut units: Vec<_> = "C:\\projects\\native-".encode_utf16().collect();
+            units.extend([0xd800, 0x0061, 0xdc00]);
+            PathBuf::from(std::ffi::OsString::from_wide(&units))
+        };
+
+        let settings = Preferences {
+            project_directory: Some(root.clone()),
+            recent_projects: vec![root],
+        };
+        assert_eq!(decode(&encode(&settings).unwrap()).unwrap(), settings);
+    }
+
+    #[test]
+    fn recent_projects_are_bounded_deduplicated_and_removable_after_disappearance() {
+        let scratch = Scratch::new("recent");
+        let store = scratch.store();
+        assert_eq!(store.load().unwrap(), Preferences::default());
+        assert!(!store.directory.exists(), "loading defaults writes nothing");
+        let root = scratch.0.canonicalize().unwrap();
+        assert_eq!(
+            store
+                .set_project_directory(Some(&root))
+                .unwrap()
+                .project_directory(),
+            Some(root.as_path())
+        );
+        let projects: Vec<_> = (0..MAX_RECENT + 1)
+            .map(|index| {
+                let project = root.join(format!("room-{index}-\u{1f3e0}"));
+                fs::create_dir(&project).unwrap();
+                store.record_opened_project(&project).unwrap();
+                project
+            })
+            .collect();
+        let recent = scratch.store().load().unwrap();
+        assert_eq!(recent.project_directory(), Some(root.as_path()));
+        let expected: Vec<_> = projects.iter().rev().take(MAX_RECENT).cloned().collect();
+        assert_eq!(recent.recent_projects(), expected);
+        let moved = &projects[1];
+        fs::write(store.directory.join(TEMP_NAME), b"abandoned update").unwrap();
+        let current = store.record_opened_project(moved).unwrap();
+        assert_eq!(current.recent_projects()[0], *moved);
+        assert_eq!(current.recent_projects().len(), MAX_RECENT);
+        assert!(!store.directory.join(TEMP_NAME).exists());
+        fs::remove_dir(moved).unwrap();
+        let current = store.forget_recent_project(moved).unwrap();
+        assert!(!current.recent_projects().contains(moved));
+        assert_eq!(current.recent_projects().len(), MAX_RECENT - 1);
+        assert_eq!(
+            store
+                .set_project_directory(None)
+                .unwrap()
+                .project_directory(),
+            None
+        );
+        assert_eq!(
+            scratch.store().load().unwrap().recent_projects(),
+            current.recent_projects()
+        );
+    }
+
+    #[test]
+    fn concurrent_settings_instances_preserve_both_updates() {
+        let scratch = Scratch::new("concurrent");
+        let barrier = Arc::new(Barrier::new(2));
+        let paths = [scratch.0.join("one"), scratch.0.join("two")];
+        let threads = paths.each_ref().map(|path| {
+            fs::create_dir(path).unwrap();
+            let path = path.clone();
+            let store = scratch.store();
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                store.record_opened_project(&path).unwrap();
+            })
+        });
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        let settings = scratch.store().load().unwrap();
+        assert_eq!(settings.recent_projects().len(), paths.len());
+        for path in paths {
+            assert!(
+                settings
+                    .recent_projects()
+                    .contains(&path.canonicalize().unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn corrupt_or_oversized_settings_are_refused_without_replacing_them() {
+        let scratch = Scratch::new("invalid");
+        let store = scratch.store();
+        fs::create_dir(&store.directory).unwrap();
+        let path = store.directory.join(FILE_NAME);
+        for bytes in [b"unknown-version".to_vec(), vec![0; MAX_FILE_BYTES + 1]] {
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(store.load().unwrap_err().kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                store.record_opened_project(&scratch.0).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert!(!store.directory.join(TEMP_NAME).exists());
+        }
+    }
+}

@@ -39,22 +39,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod common;
+
 /// A fresh unique temp dir per test (the b3_matrix TestDir shape).
 struct TestDir(PathBuf);
 
 impl TestDir {
     fn new(tag: &str) -> Self {
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "postRust-memory-lane-{}-{}-{}",
-            tag,
-            std::process::id(),
-            n
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("the temp dir creates");
-        TestDir(dir)
+        TestDir(common::temp_root(&format!("postRust-memory-lane-{tag}")))
     }
 
     fn store(&self) -> PathBuf {
@@ -997,7 +989,8 @@ fn a_late_classification_survives_the_reopen() {
     drop(recovered_book);
 }
 
-/// P1-B04 (the engineering-excellence corrective): a classification-sync
+/// P1-B04 (the engineering-excellence corrective; the brief was swept
+/// 2026-11-28, recoverable at `ba46501`): a classification-sync
 /// flush whose journal capture SUCCEEDED but whose apply failed is
 /// completed by the apply only, AND the sync bookkeeping established at
 /// the failure boundary (the journal holds the sync as fact) means the
@@ -1133,7 +1126,8 @@ fn a_journaled_classification_flush_completes_without_a_duplicate() {
     drop(reopened);
 }
 
-/// P1-B04 (the engineering-excellence corrective): a classification-sync
+/// P1-B04 (the engineering-excellence corrective; the brief was swept
+/// 2026-11-28, recoverable at `ba46501`): a classification-sync
 /// flush whose STAGE was definitely rejected (nothing durable) is
 /// re-staged by the retry under the SAME episode identity — the
 /// unit-marker span shape and a FRESH plan (the current sync) — never a

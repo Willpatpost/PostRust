@@ -39,7 +39,7 @@ use engine_core::wire::MAX_TAG_LEN;
 use engine_core::{Decoder, SaveError};
 
 use crate::composite_manifest::{self, CompositeManifest, MAX_CHUNK_BYTES, SESSION_CHUNK_DOMAIN};
-use crate::hash::Hash;
+use crate::hash::{Hash, hash_object};
 use crate::medium::{MediumError, StoredObject};
 use crate::record::RevisionRecord;
 
@@ -131,39 +131,54 @@ impl std::fmt::Display for CompositeAdmissionError {
     }
 }
 
-/// Fully verifies ONE chunk dependency's bytes against its manifest
-/// entry — the SAME discipline for newly supplied and reused chunks
-/// (the R4 equivalence): the content identity (the SHA-256 over the
-/// actual bytes equals the declared identity), the chunk domain,
-/// the section tag, the length-prefixed payload under the schema's
-/// per-chunk bound, the manifest's declared payload length, and the
-/// complete consumption with no trailing data.
-pub fn verify_chunk_dependency(
+/// (PERSIST-05, nov29audit order 6) The dependency's borrowed-slice
+/// content-identity check — the framing probe and the hash
+/// comparison, semantically verbatim from the single-pass form: the
+/// SAME leading-domain-tag validation `StoredObject::new` performs
+/// (the same `MAX_TAG_LEN` bound, the same "stored-object" section,
+/// the same `MediumError::Format` surface) and the same
+/// `hash_object` equality, WITHOUT the full-chunk copy the audit
+/// found (a `bytes.to_vec()` made only to hash and frame bytes that
+/// are read in place).
+fn verify_chunk_content_identity(
     bytes: &[u8],
     identity: &Hash,
-    manifest: &CompositeManifest,
+) -> Result<(), CompositeAdmissionError> {
+    let frame_refusal = |error: SaveError| CompositeAdmissionError::Dependency {
+        identity: *identity,
+        detail: format!(
+            "the bytes do not frame as an object: {:?}",
+            MediumError::Format(error)
+        ),
+    };
+    Decoder::new(bytes)
+        .read_str(MAX_TAG_LEN, "stored-object")
+        .map_err(frame_refusal)?;
+    if hash_object(bytes) != *identity {
+        return Err(CompositeAdmissionError::Dependency {
+            identity: *identity,
+            detail: "the bytes do not hash to the declared identity".to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// (PERSIST-05, nov29audit order 6) The dependency's envelope check
+/// against its declared manifest entry — the chunk domain, the
+/// section tag, the length-prefixed payload under the schema's
+/// per-chunk bound, the manifest's declared payload length, and the
+/// complete consumption with no trailing data; verbatim from the
+/// single-pass form.
+fn verify_chunk_envelope(
+    bytes: &[u8],
+    identity: &Hash,
+    entry: &crate::composite_manifest::ManifestEntry,
 ) -> Result<(), CompositeAdmissionError> {
     let refuse = |detail: String| CompositeAdmissionError::Dependency {
         identity: *identity,
         detail,
     };
-    let object = StoredObject::new(bytes.to_vec())
-        .map_err(|error| refuse(format!("the bytes do not frame as an object: {error:?}")))?;
-    if object.hash() != *identity {
-        return Err(refuse(
-            "the bytes do not hash to the declared identity".to_owned(),
-        ));
-    }
-    let Some(entry) = manifest
-        .entries
-        .iter()
-        .find(|entry| &entry.identity == identity)
-    else {
-        return Err(refuse(
-            "the identity is not declared by the manifest".to_owned(),
-        ));
-    };
-    let mut decoder = Decoder::new(object.bytes());
+    let mut decoder = Decoder::new(bytes);
     let observed_domain = decoder
         .read_str(MAX_TAG_LEN, "k2c1-chunk")
         .map_err(|error| refuse(format!("the envelope does not decode: {error:?}")))?;
@@ -195,6 +210,59 @@ pub fn verify_chunk_dependency(
         .finish()
         .map_err(|error| refuse(format!("the object carries trailing data: {error:?}")))?;
     Ok(())
+}
+
+/// The undeclared-identity refusal (both lookup forms' miss).
+fn not_declared_by_manifest(identity: &Hash) -> CompositeAdmissionError {
+    CompositeAdmissionError::Dependency {
+        identity: *identity,
+        detail: "the identity is not declared by the manifest".to_owned(),
+    }
+}
+
+/// Fully verifies ONE chunk dependency's bytes against its manifest
+/// entry — the SAME discipline for newly supplied and reused chunks
+/// (the R4 equivalence): the content identity (the SHA-256 over the
+/// actual bytes equals the declared identity), the chunk domain,
+/// the section tag, the length-prefixed payload under the schema's
+/// per-chunk bound, the manifest's declared payload length, and the
+/// complete consumption with no trailing data. The single-shot
+/// form: the linear entry lookup (one scan, no index build — the
+/// walks verifying one chunk against an already-loaded manifest).
+/// (PERSIST-05, nov29audit order 6) the identity check hashes the
+/// BORROWED slice — no full-chunk copy.
+pub fn verify_chunk_dependency(
+    bytes: &[u8],
+    identity: &Hash,
+    manifest: &CompositeManifest,
+) -> Result<(), CompositeAdmissionError> {
+    verify_chunk_content_identity(bytes, identity)?;
+    let Some(entry) = manifest
+        .entries
+        .iter()
+        .find(|entry| &entry.identity == identity)
+    else {
+        return Err(not_declared_by_manifest(identity));
+    };
+    verify_chunk_envelope(bytes, identity, entry)
+}
+
+/// (PERSIST-05, nov29audit order 6) The indexed form — the
+/// closure-scale verification (every chunk of one manifest): ONE
+/// [`crate::composite_manifest::ChunkEntryIndex`] build per
+/// manifest, O(1) lookups per chunk — result-identical to the
+/// linear form across the valid corpus and every refusal class
+/// (the composite-append differential's pinned law).
+pub fn verify_chunk_dependency_indexed(
+    bytes: &[u8],
+    identity: &Hash,
+    index: &crate::composite_manifest::ChunkEntryIndex,
+) -> Result<(), CompositeAdmissionError> {
+    verify_chunk_content_identity(bytes, identity)?;
+    let Some(entry) = index.get(identity) else {
+        return Err(not_declared_by_manifest(identity));
+    };
+    verify_chunk_envelope(bytes, identity, entry)
 }
 
 /// The K2-C2 ACTIVATION BARRIER: composite publication is disabled
@@ -310,16 +378,20 @@ pub fn admit_composite(
         });
     }
     // (4) EVERY chunk fully verified: the new chunks against their
-    // supplied bytes, the reused through the medium.
+    // supplied bytes, the reused through the medium — through the
+    // manifest's entry index (PERSIST-05, nov29audit order 6: ONE
+    // index build, O(1) per-chunk lookups — the linear per-chunk
+    // scan the audit found).
+    let entry_index = manifest.entry_index();
     for chunk in request.new_chunks {
-        verify_chunk_dependency(chunk.bytes(), &chunk.hash(), &manifest)?;
+        verify_chunk_dependency_indexed(chunk.bytes(), &chunk.hash(), &entry_index)?;
     }
     for identity in request.reused_chunks {
         let bytes = read_reused(identity).map_err(|error| CompositeAdmissionError::Dependency {
             identity: *identity,
             detail: format!("the medium read failed: {error:?}"),
         })?;
-        verify_chunk_dependency(&bytes, identity, &manifest)?;
+        verify_chunk_dependency_indexed(&bytes, identity, &entry_index)?;
     }
     Ok(manifest)
 }
@@ -365,6 +437,9 @@ pub(crate) fn fence_reused_dependencies(
     mut load: impl FnMut(&Hash) -> Result<Vec<u8>, MediumError>,
 ) -> Result<(), MediumError> {
     let manifest = composite_manifest::decode(root_bytes).map_err(MediumError::Format)?;
+    // (PERSIST-05, nov29audit order 6) the entry index: ONE build
+    // for the whole revalidation pass — O(1) per-chunk lookups.
+    let entry_index = manifest.entry_index();
     for entry in &manifest.entries {
         if supplied.contains(&entry.identity) {
             // Rewritten by this append's own insert path — the
@@ -372,11 +447,11 @@ pub(crate) fn fence_reused_dependencies(
             continue;
         }
         let bytes = load(&entry.identity)?;
-        verify_chunk_dependency(&bytes, &entry.identity, &manifest).map_err(|error| {
-            MediumError::CompositeAdmission {
+        verify_chunk_dependency_indexed(&bytes, &entry.identity, &entry_index).map_err(
+            |error| MediumError::CompositeAdmission {
                 detail: format!("the publication fence refused: {error}"),
-            }
-        })?;
+            },
+        )?;
     }
     Ok(())
 }

@@ -22,20 +22,14 @@ use engine_persist::{
 use engine_slice::store::{MediumSource, SessionStore, StoreLocation};
 use engine_slice::worker::{IoWorker, WorkerFault};
 
+mod common;
+
 /// The routing fixture: founding → P1 → R1(shared+private) → SK →
 /// MK(the meta) → the published audit — the evidence chain the
 /// begin admission verifies. The begin itself is published BY the
 /// routing under test.
 fn begin_ready_sqlite(label: &str) -> (PathBuf, SessionStore, Hash, Hash) {
-    let root = std::env::temp_dir().join(format!(
-        "s7-cp1-route-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::temp_root(&format!("s7-cp1-route-{label}"));
     let mut medium = SessionStore::open(&StoreLocation::Database(root.join("db.sqlite"))).unwrap();
     let shared = StoredObject::new({
         let mut enc = Encoder::new();

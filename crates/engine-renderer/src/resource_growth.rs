@@ -252,6 +252,32 @@ impl RetirementGate {
             .filter_map(|(slot, &adopted)| (!adopted).then_some(slot))
             .collect()
     }
+
+    /// D-G8-2's pressure adoption, per carve (RENDER-15's precision
+    /// half): after the shared growth window drained the UNION of
+    /// the retiring generations' unadopted slots, ONE generation
+    /// adopts exactly ITS OWN unadopted slots — never a blanket
+    /// re-adoption of a sibling's already-adopted slot (the union is
+    /// the window's WAIT list, not the adoption list). The drain's
+    /// proof is carried as data: every slot this gate still needs
+    /// must appear in `drained` (the window's Ok covered it), and a
+    /// slot outside that proof refuses typed — the same fail-closed
+    /// rule as [`RetirementGate::adopt`], so a wiring bug that waits
+    /// the wrong list can never adopt on an unproven say-so. Returns
+    /// the adopted slots (the per-carve precision's observable: the
+    /// already-adopted never reappear).
+    pub fn adopt_drained(&mut self, drained: &[usize]) -> Result<Vec<usize>, AdoptionBeforeFence> {
+        let pending = self.unadopted_slots();
+        for &slot in &pending {
+            if !drained.contains(&slot) {
+                return Err(AdoptionBeforeFence { slot });
+            }
+        }
+        for &slot in &pending {
+            self.adopted[slot] = true;
+        }
+        Ok(pending)
+    }
 }
 
 /// One backing generation in a [`VersionedBackings`] registry.
@@ -766,6 +792,60 @@ mod tests {
         );
         gate.adopt(2, true).expect("the waited adoption");
         assert_eq!(gate.unadopted_slots(), vec![0, 1]);
+        assert!(!gate.ready());
+    }
+
+    /// RENDER-15's per-carve precision (D-G8-2's pressure adoption,
+    /// the gate half): the shared window drains the UNION of the
+    /// retiring generations' unadopted slots — one generation's
+    /// pressure adoption takes EXACTLY its own unadopted slots from
+    /// that union, never a blanket re-adoption of a slot it already
+    /// adopted. The returned adoption list is the observable: the
+    /// already-adopted slot must not reappear (the pre-fix wiring
+    /// force-adopted the whole union against every carve).
+    #[test]
+    fn the_pressure_adoption_takes_exactly_the_carves_own_unadopted_slots() {
+        let mut gate = RetirementGate::new(3);
+        gate.adopt(0, true)
+            .expect("slot 0 adopted at its Phase-3 hook");
+        // The window's union covers every carve's unadopted — slot 0
+        // appears only because a SIBLING carve still needs it.
+        let adopted = gate
+            .adopt_drained(&[0, 1, 2])
+            .expect("the union covers this gate's own unadopted");
+        assert_eq!(
+            adopted,
+            vec![1, 2],
+            "the already-adopted slot 0 never re-adopts"
+        );
+        assert!(gate.ready(), "every own slot adopted");
+        // A fully-adopted carve adopts nothing more.
+        assert_eq!(
+            gate.adopt_drained(&[0, 1, 2]).expect("nothing pending"),
+            Vec::<usize>::new()
+        );
+    }
+
+    /// RENDER-15's fail-closed proof rule: a pressure adoption asked
+    /// to take a slot the window's drain list did NOT prove refuses
+    /// typed and adopts NOTHING — the wiring bug that waits the wrong
+    /// list can never adopt on an unproven say-so (the same rule as
+    /// `adopt`'s fence proof, carried as data).
+    #[test]
+    fn the_pressure_adoption_refuses_an_unproven_slot_without_adopting_anything() {
+        let mut gate = RetirementGate::new(3);
+        gate.adopt(0, true)
+            .expect("slot 0 adopted at its Phase-3 hook");
+        assert_eq!(
+            gate.adopt_drained(&[1]),
+            Err(AdoptionBeforeFence { slot: 2 }),
+            "slot 2 needs the drain's proof — the list does not carry it"
+        );
+        assert_eq!(
+            gate.unadopted_slots(),
+            vec![1, 2],
+            "the refusal adopted nothing"
+        );
         assert!(!gate.ready());
     }
 

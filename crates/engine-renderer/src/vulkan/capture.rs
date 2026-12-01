@@ -26,6 +26,11 @@ use super::swapchain::SwapchainState;
 /// [`crate::Renderer`] each frame.
 static VALIDATION_QUEUE: Mutex<Vec<(u8, String)>> = Mutex::new(Vec::new());
 
+/// Environment messages dropped at the queue's 256-entry bound
+/// (RENDER-10's census): counted here, surfaced as ONE synthesized
+/// marker by the next drain — a drop at the bound is never silent.
+static ENVIRONMENT_DROPPED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Updates to the hint are serialized with queue mutations. An inactive
 /// renderer can skip the queue mutex when no environment message is pending.
 static ENVIRONMENT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -37,25 +42,48 @@ pub(crate) fn environment_pending() -> bool {
 }
 
 /// Takes the queued messages and clears their hint under the same lock.
+/// A nonzero drop census at the bound surfaces here as ONE trailing
+/// marker message (RENDER-10): the drain is the run summary's channel,
+/// so the bounded queue's losses are diagnosable, never silent.
 pub(crate) fn drain_validation_messages() -> Vec<(u8, String)> {
     let mut queue = VALIDATION_QUEUE
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     ENVIRONMENT_PENDING.store(false, Ordering::Relaxed);
-    std::mem::take(&mut *queue)
+    let mut messages = std::mem::take(&mut *queue);
+    let dropped = ENVIRONMENT_DROPPED.swap(0, Ordering::Relaxed);
+    if dropped > 0 {
+        messages.push((
+            1,
+            format!(
+                "{dropped} environment message(s) dropped at the diagnostics \
+                 queue's 256-entry bound"
+            ),
+        ));
+    }
+    messages
 }
 
 /// Records a renderer-observed environment limitation into the
 /// validation diagnostics queue (class 1 = warning) — the existing
 /// channel every run summary drains, so the limitation is explicitly
 /// diagnosable without new architecture (Mac 2 review follow-up B).
+/// RENDER-10: neither failure arm is silent — a poisoned mutex
+/// recovers the queue (the drain's own `into_inner` discipline: the
+/// data is intact, only the locking thread died), a full bound
+/// counts into the drop census the next drain surfaces, and the
+/// pending hint latches on EVERY arm so an inactive renderer still
+/// drains.
 pub(super) fn queue_environment_message(text: String) {
-    if let Ok(mut queue) = VALIDATION_QUEUE.lock()
-        && queue.len() < 256
-    {
+    let mut queue = VALIDATION_QUEUE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if queue.len() < 256 {
         queue.push((1, text));
-        ENVIRONMENT_PENDING.store(true, Ordering::Relaxed);
+    } else {
+        ENVIRONMENT_DROPPED.fetch_add(1, Ordering::Relaxed);
     }
+    ENVIRONMENT_PENDING.store(true, Ordering::Relaxed);
 }
 
 pub(super) unsafe extern "system" fn validation_callback(
@@ -64,7 +92,12 @@ pub(super) unsafe extern "system" fn validation_callback(
     data: *const vk::DebugUtilsMessengerCallbackDataEXT,
     _user_data: *mut core::ffi::c_void,
 ) -> vk::Bool32 {
+    // SAFETY: the debug-utils callback contract — the layer passes
+    // a valid `data` pointer for the duration of the call; the null
+    // check guards the spec's reserved-null edge before the read.
     if let Some(record) = (!data.is_null()).then(|| unsafe { &*data }) {
+        // SAFETY: `p_message` is a spec-guaranteed NUL-terminated
+        // string the layer owns for the duration of the callback.
         let text = unsafe { CStr::from_ptr(record.p_message) }
             .to_string_lossy()
             .into_owned();
@@ -225,6 +258,15 @@ impl CaptureState {
     }
 
     pub(super) fn destroy(&mut self, ctx: &VulkanContext) {
+        // SAFETY: the pair and mapping are this capture state's
+        // own; both destroy sites are fence-proven idle — the
+        // frame-state teardown runs after the owning Renderer's
+        // device idle (the manifest's ladder), and the ensure
+        // reallocation runs only under the single-flight policy
+        // (a pending request implies no published capture, and the
+        // last take waited its recording slot's fence), so no
+        // pending copy reads the mapping; the null resets below
+        // make the destroy exactly-once.
         unsafe {
             if self.buffer != vk::Buffer::null() {
                 if !self.mapped.is_null() {
@@ -435,12 +477,21 @@ pub(crate) fn take_capture(
             capture.format,
         )
     };
+    // SAFETY: ash FFI — the fence is the recording slot's own (the
+    // take discipline's wait, the same fence the next frame on
+    // that slot waits); the wait is bounded by WAIT_TIMEOUT_NS and
+    // proves the recorded copy complete before the read below.
     unsafe {
         ctx.device
             .wait_for_fences(&[frames.in_flight[slot]], true, WAIT_TIMEOUT_NS)
             .map_err(|error| RendererError::vk(error, "wait_for_fences (capture)"))?;
     }
     let mut bytes = vec![0u8; byte_len];
+    // SAFETY: the fence wait above proved this capture's copy
+    // complete, so the mapping holds the frame's bytes; the source
+    // is the destination's own live mapping and the read is
+    // exactly `byte_len` — the destination's checked size (the
+    // ensure ladder's footprint arithmetic).
     unsafe {
         std::ptr::copy_nonoverlapping(
             frames.capture.mapped as *const u8,
@@ -581,8 +632,18 @@ pub fn capture_publication(
 mod policy_tests {
     use super::*;
 
+    /// The diagnostics queue is a process-global static: every test
+    /// that records or drains it serializes here, so their counts
+    /// cannot interleave (the tests stay order-independent). The
+    /// recover form: a failing queue test's assertion panic must not
+    /// poison this lock and cascade into the others.
+    static QUEUE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn environment_enumeration_failure_is_queued_as_a_warning() {
+        let _guard = QUEUE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         // Mac 2 review follow-up B: a loader-enumeration failure must
         // be explicitly diagnosable — it rides the existing validation
         // diagnostics queue the run summary drains.
@@ -592,6 +653,80 @@ mod policy_tests {
         let queued = drain_validation_messages();
         assert!(!environment_pending());
         assert_eq!(queued, vec![(1, String::from("enumeration probe"))]);
+    }
+
+    /// RENDER-10's bound arm: the diagnostics queue is bounded at 256
+    /// entries; a message that arrives at the full bound must never
+    /// vanish silently — the pending hint stays latched and the next
+    /// drain surfaces ONE synthesized census marker naming the count
+    /// (the run summary's environment channel stays honest about what
+    /// it could not keep).
+    #[test]
+    fn environment_messages_dropped_at_the_bound_surface_a_census_marker() {
+        let _guard = QUEUE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        drain_validation_messages();
+        assert!(!environment_pending());
+        for index in 0..256 {
+            queue_environment_message(format!("environment message {index}"));
+        }
+        assert!(environment_pending());
+        queue_environment_message("the one past the bound".to_string());
+        assert!(
+            environment_pending(),
+            "a drop at the bound must keep the drain hint latched"
+        );
+        let drained = drain_validation_messages();
+        assert_eq!(
+            drained.len(),
+            257,
+            "the 256 bounded entries plus the overflow census marker"
+        );
+        assert_eq!(
+            drained[256],
+            (
+                1,
+                String::from(
+                    "1 environment message(s) dropped at the diagnostics queue's 256-entry bound"
+                )
+            )
+        );
+        assert!(!environment_pending());
+        // The census cleared with the drain — nothing carries over.
+        let again = drain_validation_messages();
+        assert!(again.is_empty());
+    }
+
+    /// RENDER-10's poison arm: a panic in some other thread while
+    /// holding the diagnostics queue's mutex must not silence the
+    /// renderer's environment channel — the queue's data is intact
+    /// (only the locking thread died), so recording recovers exactly
+    /// like the drain already does (`into_inner`), never a silent
+    /// drop. Measured std semantics (probed locally): the poison
+    /// flag PERSISTS past `into_inner` — every later queue user in
+    /// this process locks a poisoned mutex, which the fixed
+    /// record/drain pair absorbs by always recovering; at the defect
+    /// tree the pre-existing enumeration test goes red alongside
+    /// this witness, which is the finding's own blast radius (the
+    /// poisoned mutex silences the channel it pins).
+    #[test]
+    fn a_poisoned_queue_mutex_never_drops_environment_messages() {
+        let _guard = QUEUE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        drain_validation_messages();
+        let _ = std::panic::catch_unwind(|| {
+            let _guard = VALIDATION_QUEUE.lock().unwrap();
+            panic!("poison the diagnostics queue's mutex");
+        });
+        queue_environment_message("recorded under poison".to_string());
+        let drained = drain_validation_messages();
+        assert_eq!(
+            drained,
+            vec![(1, String::from("recorded under poison"))],
+            "a poisoned mutex must recover the queue, not drop the message"
+        );
     }
 
     /// The post-orientation hardening's H3 format contract: the

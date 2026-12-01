@@ -2,7 +2,8 @@
 //! canonical medium (the accepted v1.8 architecture's §5.3 nine-step
 //! CAS protocol, §5.3.2 validation cost model, and §5.3.3 v1.4 orphan
 //! protocol; the implementation record is
-//! `docs/STAGE5-B2-STORAGE-RECORD.md`).
+//! `docs/STAGE5-B2-STORAGE-RECORD.md`, swept 2026-11-28, recoverable
+//! at `ba46501`).
 //!
 //! **Dependency direction (ratified):** `engine-core → engine-persist
 //! → application` — this crate uses the Batch 1 wire primitives and
@@ -109,6 +110,13 @@ pub mod worker_stats;
 
 #[cfg(test)]
 mod tests;
+// (PERSIST-17's p17 follow-up lane) The walk lock census battery:
+// every converted walk core's OBJECT reads pinned at ZERO
+// per-object HEAD.lock acquisitions (the na18 witness pattern
+// extended to this lane's cores) + the read_record twin's measured
+// record. Runs in BOTH configurations (the local medium only).
+#[cfg(test)]
+mod walk_lock_census;
 // The sqlite-touching test batteries (D-EE-10 item 4): the sqlite
 // parity battery, the migration battery, and the local-vs-sqlite
 // walk differential all require the provider; the crate-root test

@@ -141,13 +141,33 @@ pub const SUPPORTED_SURFACE_FORMATS: [vk::Format; 3] = [
     vk::Format::A8B8G8R8_UNORM_PACK32,
 ];
 
+/// §3.3 (the sRGB post generation): the ladder's sRGB-ATTACHMENT tier —
+/// the `*_SRGB` surfaces the no-encode post generation serves, in the
+/// UNORM tier's own preference order. Admitted ONLY when no plain-UNORM
+/// pair is offered (the additive property: a surface offering both
+/// keeps its exact UNORM pick and the encode generation, so every
+/// existing consumer's path is unchanged).
+pub const SUPPORTED_SURFACE_SRGB_FORMATS: [vk::Format; 3] = [
+    vk::Format::B8G8R8A8_SRGB,
+    vk::Format::R8G8B8A8_SRGB,
+    vk::Format::A8B8G8R8_SRGB_PACK32,
+];
+
 /// The surface-format DECISION (the ladder replacing "prefer BGRA8
 /// UNORM + sRGB nonlinear, else take whatever is first"): scan the
 /// surface's offered pairs for the first supported format under
-/// `SRGB_NONLINEAR`, and refuse — naming what was offered and the two
-/// follow-up arms — when no supported pair exists. Pure: the CPU
-/// witnesses exercise the whole table; `pick_surface_format` routes
-/// through this.
+/// `SRGB_NONLINEAR`, and refuse — naming what was offered and the
+/// remaining follow-up arm — when no supported pair exists. Pure: the
+/// CPU witnesses exercise the whole table; `pick_surface_format`
+/// routes through this.
+///
+/// §3.3: the ladder's SECOND tier — the `*_SRGB` attachments the
+/// no-encode post generation serves (the hardware-write transfer),
+/// scanned only after the plain-UNORM tier misses. This is the
+/// refusal narrowing DECISION-G5's contract item 3 records: before
+/// the second generation existed, an sRGB-attachment-ONLY surface
+/// refused fail-visibly rather than double-encode; now it composes,
+/// with exactly one transfer (the hardware's write-side encode).
 pub fn surface_format_decision(
     available: &[(vk::Format, vk::ColorSpaceKHR)],
 ) -> Result<(vk::Format, vk::ColorSpaceKHR, DisplayTransfer), RendererError> {
@@ -165,13 +185,27 @@ pub fn surface_format_decision(
             ));
         }
     }
+    // §3.3: the sRGB-attachment tier — the no-encode post
+    // generation's pairs (the hardware encodes on write; the shader
+    // stays linear), admitted only when the plain-UNORM tier found
+    // nothing.
+    for preferred in SUPPORTED_SURFACE_SRGB_FORMATS {
+        if available.iter().any(|(format, space)| {
+            *format == preferred && *space == vk::ColorSpaceKHR::SRGB_NONLINEAR
+        }) {
+            return Ok((
+                preferred,
+                vk::ColorSpaceKHR::SRGB_NONLINEAR,
+                DisplayTransfer::HardwareSrgbWrite,
+            ));
+        }
+    }
     Err(RendererError::Vulkan(format!(
-        "no supported surface pair: the presentation contract supports {:?} \
-         + SRGB_NONLINEAR (the shader-encoded post generation); an _SRGB \
-         attachment (hardware write transfer) and non-sRGB-nonlinear color \
-         spaces are refused until their shader generations exist; offered \
-         {available:?}",
-        SUPPORTED_SURFACE_FORMATS
+        "no supported surface pair: the presentation contract supports {:?} or {:?} \
+         + SRGB_NONLINEAR (the shader-encoded and hardware-write post generations); \
+         non-sRGB-nonlinear color spaces are refused until their transfer definitions \
+         exist; offered {available:?}",
+        SUPPORTED_SURFACE_FORMATS, SUPPORTED_SURFACE_SRGB_FORMATS
     )))
 }
 
@@ -365,18 +399,27 @@ pub struct MipLevel {
 /// channel, taps in raster order — identical bytes on every platform.
 /// Level extents follow Vulkan's floor rule, so every box's 2×2 taps
 /// always sit inside the previous level (an odd tail texel is dropped,
-/// never replicated — power-of-two shapes are exact). Panics on a
-/// malformed base (a length that does not match the extent).
+/// never replicated — power-of-two shapes are exact). Refuses a
+/// malformed base TYPED — a length that does not match the extent
+/// (RENDER-02: no assert-panic on the public attach path; this is
+/// the defense-in-depth half behind the admission cross-check, which
+/// refuses a mismatched texel size device-free before anything is
+/// built).
 pub fn generate_mip_chain(
     semantics: ColorSemantics,
     extent: vk::Extent2D,
     base_texels: &[u8],
-) -> Vec<MipLevel> {
-    assert_eq!(
-        base_texels.len(),
-        (extent.width as usize) * (extent.height as usize) * 4,
-        "the base level must be tightly packed RGBA8 for {extent:?}"
-    );
+) -> Result<Vec<MipLevel>, RendererError> {
+    let tightly_packed = (extent.width as usize) * (extent.height as usize) * 4;
+    if base_texels.len() != tightly_packed {
+        return Err(RendererError::Vulkan(format!(
+            "a mip chain's base level is {} bytes but its extent {extent:?} \
+             tightly packs {} (RGBA8, 4 B/texel) — the base and the extent \
+             disagree on the texel size (author 4-byte RGBA8 texels)",
+            base_texels.len(),
+            tightly_packed
+        )));
+    }
     let mut chain = vec![MipLevel {
         extent,
         texels: base_texels.to_vec(),
@@ -421,7 +464,7 @@ pub fn generate_mip_chain(
             texels,
         });
     }
-    chain
+    Ok(chain)
 }
 
 /// The chain's exact device-local storage: the sum of every level's
@@ -624,6 +667,24 @@ impl Texture {
                 "expected tightly packed, nonempty texture".into(),
             ));
         }
+        Self::create_image_levels(ctx, format, extent, 1)
+    }
+
+    /// The pooled image-creation CORE (§3.2: the single-level and mip
+    /// forms share it — a second real consumer earns the split): the
+    /// device's format/usage support at the requested extent, the
+    /// IMAGE-ONLY device-local allocation, and the view over every
+    /// level. The byte-length packing contract is the CALLER's (the
+    /// single-level form's whole-extent tight packing; the mip form's
+    /// per-level floor-rule/tight-packing validation). Partial-failure
+    /// safe (the tracked handles release on any step's failure, the
+    /// same closure discipline).
+    fn create_image_levels(
+        ctx: &VulkanContext,
+        format: vk::Format,
+        extent: vk::Extent2D,
+        mip_levels: u32,
+    ) -> Result<Self, RendererError> {
         Self::validate_extent(ctx, format, extent)?;
         let usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
         let mut texture = Self {
@@ -642,7 +703,7 @@ impl Texture {
                 .image_type(vk::ImageType::TYPE_2D)
                 .format(format)
                 .extent(image_extent)
-                .mip_levels(1)
+                .mip_levels(mip_levels)
                 .array_layers(1)
                 .samples(vk::SampleCountFlags::TYPE_1)
                 .tiling(vk::ImageTiling::OPTIMAL)
@@ -685,7 +746,7 @@ impl Texture {
                 .subresource_range(
                     vk::ImageSubresourceRange::default()
                         .aspect_mask(vk::ImageAspectFlags::COLOR)
-                        .level_count(1)
+                        .level_count(mip_levels)
                         .layer_count(1),
                 );
             texture.view = ctx
@@ -962,17 +1023,20 @@ impl Texture {
         Ok(texture)
     }
 
-    /// The OFFLINE-AUTHORED asset upload (G5, audit R2): a full mip
-    /// chain into ONE image — `chain.len()` levels (level 0 is the
-    /// base), one barrier pair spanning the whole chain, and ONE
-    /// `cmd_copy_buffer_to_image` with one region per level (each at
-    /// its own staging offset and `mip_level`). This is the
-    /// pre-R3 per-object shape — its own staging buffer, submit and
-    /// inline wait — because the pooled batch's replay log records
-    /// single-level copies only (a `StagingRecord` mip extension is
-    /// the flagged follow-up for the G4 texture-role integration;
-    /// today nothing calls this form, so every pooled device's
-    /// behavior and census are unchanged). The chain's extents must
+    /// The OFFLINE-AUTHORED asset upload's RETAINED per-object form
+    /// (G5, audit R2): a full mip chain into ONE image —
+    /// `chain.len()` levels (level 0 is the base), one barrier pair
+    /// spanning the whole chain, and ONE `cmd_copy_buffer_to_image`
+    /// with one region per level (each at its own staging offset and
+    /// `mip_level`). Since §3.2 this is the FALLBACK arm, exactly
+    /// [`Self::upload_unpooled`]'s discipline: the POOL-UNAVAILABLE
+    /// device (no HOST_VISIBLE|HOST_COHERENT backing type) and the
+    /// CHUNKED attach (whose R10 row tiler is single-level — a chain
+    /// cannot tile) keep this own-submit shape; every attach served
+    /// by the pool rides [`Self::upload_mip_chain_in`] instead — the
+    /// same command sequence through the shared batch's ONE
+    /// submission (the differential oracle in `staging.rs`'s test
+    /// battery pins the plans' equality). The chain's extents must
     /// follow Vulkan's floor rule — level k is `max(1, base >> k)` —
     /// with tightly packed per-level texels; a malformed chain is a
     /// typed refusal, never a runtime shape guess.
@@ -1267,6 +1331,76 @@ impl Texture {
         Ok(texture)
     }
 
+    /// IDEA-BOARD §3.2 — the BATCHED mip-chain form: the chain's whole
+    /// packed layout staged through the caller's shared pool and ONE
+    /// [`StagingRecord::TextureCopyMips`] record (mip level +
+    /// per-level offsets — the pooled per-level copies), so the chain
+    /// rides the attach's ONE submission instead of its own. The
+    /// executed command sequence is the retained form's own, verbatim
+    /// (the barrier pair spanning every level + ONE
+    /// `cmd_copy_buffer_to_image` with one region per level); the
+    /// staged BYTES are each level's texels at the SAME relative
+    /// offsets — byte-identical device contents (the differential
+    /// oracle in `staging.rs`'s test battery). The retained form
+    /// remains the POOL-UNAVAILABLE arm (and the chunked attach's),
+    /// exactly [`Self::upload_unpooled`]'s discipline.
+    pub(crate) fn upload_mip_chain_in(
+        batch: &mut StagingBatch<'_>,
+        ctx: &VulkanContext,
+        format: vk::Format,
+        chain: &[MipLevel],
+    ) -> Result<Self, RendererError> {
+        let bytes_per_pixel = texel_bytes(format)?;
+        let Some(base) = chain.first() else {
+            return Err(RendererError::Vulkan(
+                "expected a nonempty mip chain".into(),
+            ));
+        };
+        // The floor-rule extents and tight packing, checked through
+        // the SHARED planner (the retained form's own contract — a
+        // malformed chain refuses typed, device-free, before anything
+        // is built).
+        let planned =
+            super::staging::plan_mip_levels(base.extent, chain.len() as u32, bytes_per_pixel);
+        for (mip, plan) in chain.iter().zip(&planned) {
+            if mip.extent.width != plan.extent.width
+                || mip.extent.height != plan.extent.height
+                || mip.texels.len() as u64 != plan.len
+            {
+                return Err(RendererError::Vulkan(
+                    "mip chain level breaks the floor-halving/tight-packing contract".into(),
+                ));
+            }
+        }
+        let mut texture = Self::create_image_levels(ctx, format, base.extent, chain.len() as u32)?;
+        let result = (|| {
+            let slices: Vec<&[u8]> = chain.iter().map(|mip| mip.texels.as_slice()).collect();
+            let region = batch.stage_mip_chain(bytes_per_pixel, base.extent, &slices)?;
+            batch.record_texture_mip_chain(
+                texture.image,
+                base.extent,
+                chain.len() as u32,
+                bytes_per_pixel,
+                region,
+            );
+            // T03 §3.3: the destination registers with the open
+            // batch — on a `SubmittedUnwaited` flush the registration
+            // moves to the ticket's quarantine (the single-level
+            // pooled form's own discipline).
+            batch.register_destination(super::staging::StagingDestination::Image {
+                image: texture.image,
+                memory: texture.memory,
+                view: texture.view,
+            });
+            Ok(())
+        })();
+        if let Err(e) = result {
+            texture.destroy(ctx);
+            return Err(e);
+        }
+        Ok(texture)
+    }
+
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
         // SAFETY: idle or partial init. Vulkan accepts null handles in these
         // destructors. Reset ownership before releasing the backing memory.
@@ -1277,6 +1411,31 @@ impl Texture {
             ctx.device.free_memory(texture.memory, None);
         }
     }
+}
+
+/// IDEA-BOARD §3.2 — the chain's exact STAGED demand: the packed
+/// layout's total (every level's bytes plus the 4-alignment padding
+/// between them — [`staging::plan_mip_levels`]'s last range end), the
+/// bytes the pooled form reserves for the whole chain at attach. The
+/// residency accounting's [`mip_chain_storage_bytes`] sums the raw
+/// texel bytes; THIS is the transfer-side demand (identical for RGBA8
+/// chains — 4-byte texels never pad — one alignment quantum per odd
+/// R8 tail).
+pub(crate) fn mip_chain_staged_bytes(
+    format: vk::Format,
+    chain: &[MipLevel],
+) -> Result<u64, RendererError> {
+    let bytes_per_pixel = texel_bytes(format)?;
+    let Some(base) = chain.first() else {
+        return Err(RendererError::Vulkan(
+            "expected a nonempty mip chain".into(),
+        ));
+    };
+    Ok(
+        super::staging::plan_mip_levels(base.extent, chain.len() as u32, bytes_per_pixel)
+            .last()
+            .map_or(0, |level| level.offset + level.len),
+    )
 }
 
 /// The scene's sampler pool (G5: the ASSET SAMPLER POLICY's serving

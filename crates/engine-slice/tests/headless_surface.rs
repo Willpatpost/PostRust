@@ -25,6 +25,8 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+mod common;
+
 fn run_binary(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_engine-slice"))
         .args(args)
@@ -34,15 +36,7 @@ fn run_binary(args: &[&str]) -> Output {
 
 #[cfg(not(feature = "presentation"))]
 fn fresh_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "e10-headless-surface-{label}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    common::temp_root(&format!("e10-headless-surface-{label}"))
 }
 
 /// The refusal shape every presentation mode must take in a headless
@@ -161,6 +155,8 @@ fn headless_build_refuses_every_presentation_mode_with_the_feature_message() {
         &["--benchmark-render"][..],
         &["--benchmark-encounter"][..],
         &["--benchmark-ripple-visibility"][..],
+        #[cfg(feature = "sqlite")]
+        &["--app"][..],
     ] {
         let output = run_binary(args);
         assert_feature_refusal(&output, args[0]);
@@ -250,7 +246,10 @@ fn preference_mirror_matches_the_renderer_enums_exactly() {
         assert_eq!(
             format!("{preference:?}"),
             format!("{renderer:?}"),
-            "the Debug formatting (the resolved-settings prints) must match"
+            "the Debug formatting must match (the resolved-settings \
+             prints ride as_str — the SHELL-10 correction — whose parity \
+             the assert above pins; the Debug parity keeps the two enums' \
+             whole observable surface identical)"
         );
     }
     for preference in [

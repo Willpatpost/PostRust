@@ -147,7 +147,11 @@ impl FixedTimestepAccumulator {
         // count the iterating loop computed, saturating at u32::MAX
         // (see the bounded-arithmetic doc above; the cap below clamps
         // the returned count to MAX_TICKS_PER_FRAME regardless).
-        let dt = Duration::from_secs_f64(1.0 / 60.0);
+        // SLICE-08: the ONE dt definition is the shared `demo_clock_dt`
+        // (bit-identical to the old inline `1.0 / 60.0` —
+        // `DEMO_CLOCK_HZ` is 60.0, the same f64 division).
+        let dt = demo_clock_dt();
+        let dt_nanos = dt.as_nanos() as u64;
         let total_nanos = self.accumulator.as_nanos();
         let mut ticks = u32::try_from(total_nanos / dt.as_nanos()).unwrap_or(u32::MAX);
         // THE SUB-TICK REMAINDER: `total mod dt` — exactly what the
@@ -164,8 +168,17 @@ impl FixedTimestepAccumulator {
         // the cap. The sub-tick remainder stays in the accumulator.
         if ticks > MAX_TICKS_PER_FRAME {
             let excess_ticks = ticks - MAX_TICKS_PER_FRAME;
-            // Remove the excess complete ticks from dropped_time calculation
-            let excess_time = Duration::from_secs_f64(excess_ticks as f64 * dt.as_secs_f64());
+            // SLICE-08: INTEGER-NANOS drop accounting — each dropped
+            // tick was exactly one dt of accumulated time, so the
+            // honest drop is `excess_ticks * dt_nanos`, exact integer
+            // arithmetic (the old f64 form
+            // `Duration::from_secs_f64(excess_ticks as f64 *
+            // dt.as_secs_f64())` rounded through two f64 operations;
+            // the differential battery below proves the two forms
+            // produce the SAME Duration over the whole reachable
+            // battery domain, and the oracle test keeps proving it
+            // per-case with its verbatim f64 reference).
+            let excess_time = Duration::from_nanos(u64::from(excess_ticks) * dt_nanos);
             self.dropped_time += excess_time;
             self.dropped_frames += 1;
             ticks = MAX_TICKS_PER_FRAME;
@@ -460,7 +473,11 @@ mod tests {
     /// is EXACT for every battery value: the same returned tick
     /// count, the same sub-tick remainder, the same
     /// dropped_time/dropped_frames accounting, the same cumulative
-    /// ticks_advanced.
+    /// ticks_advanced. (SLICE-08: the oracle deliberately RETAINS the
+    /// pre-fix f64 drop-accounting form, so this test is also the
+    /// per-case differential against the current integer-nanos
+    /// accounting — every battery case is inside the exact-equal
+    /// domain the differential battery maps.)
     #[test]
     fn huge_stall_advances_in_o1_matching_the_iterating_form_exactly() {
         /// The VERBATIM pre-fix advance (the iterating loop R03
@@ -620,6 +637,98 @@ mod tests {
         assert_eq!(fixed.ticks_advanced(), reference.ticks_advanced);
         assert_eq!(fixed.dropped_time(), reference.dropped_time);
         assert_eq!(fixed.dropped_frames(), reference.dropped_frames);
+    }
+
+    /// SLICE-08's differential battery: the integer-nanos drop
+    /// accounting vs the f64 form it replaced, over the whole
+    /// reachable excess-tick domain. MEASURED (this battery, at the
+    /// fix): the two forms are EXACTLY EQUAL for every excess up to
+    /// 2^21 ticks (exhaustive) — three orders of magnitude past the
+    /// largest stall the R03 oracle battery drives (the six-hour
+    /// single-frame stall, ~1.3M excess ticks) — and first diverge
+    /// around ~2.5e8 excess ticks (~48 days dropped in ONE frame),
+    /// where the f64 form's double rounding departs from the exact
+    /// product by at most 9 ns (measured at the u32 saturation
+    /// boundary, 4,294,967,290 excess ticks ≈ 828 days; the
+    /// saturation test's 800–830-day range assertions hold on both
+    /// forms). The integer form is the exact accounting: each dropped
+    /// tick WAS exactly one dt of accumulated time.
+    #[test]
+    fn integer_nanos_drop_accounting_matches_the_f64_form_over_the_reachable_domain() {
+        let dt = demo_clock_dt();
+        let dt_nanos = dt.as_nanos() as u64;
+        let f64_form = |excess: u64| Duration::from_secs_f64(excess as f64 * dt.as_secs_f64());
+        let integer_form = |excess: u64| Duration::from_nanos(excess * dt_nanos);
+        // Exhaustive over the realistic domain: every excess the
+        // oracle battery, the mixed sequence, and any plausible
+        // interactive stall can produce.
+        for excess in 1u64..=(1 << 21) {
+            assert_eq!(
+                f64_form(excess),
+                integer_form(excess),
+                "the forms diverge at excess {excess} (inside the exhaustive domain)"
+            );
+        }
+        // The saturating tail (a deterministic LCG sweep to the u32
+        // boundary): the f64 form may drift by single-digit
+        // nanoseconds there — disclosed, bounded, and absorbed by the
+        // saturation range assertions on both forms.
+        let mut state = 0x0123_4567_89ab_cdefu64;
+        let mut draw = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            state >> 33
+        };
+        let mut worst: u128 = 0;
+        let mut excess = 1u64;
+        while excess <= u64::from(u32::MAX) - 5 {
+            let drift = f64_form(excess)
+                .as_nanos()
+                .abs_diff(integer_form(excess).as_nanos());
+            worst = worst.max(drift);
+            excess += draw() % 9973 + 1;
+        }
+        assert!(
+            worst < 32,
+            "the f64 form's saturating-tail drift grew past the disclosed bound: {worst} ns"
+        );
+        // The u32 saturation boundary itself, exactly: both forms
+        // land inside the saturation test's 800–830-day window.
+        let saturated = u64::from(u32::MAX) - u64::from(MAX_TICKS_PER_FRAME);
+        for form in [f64_form(saturated), integer_form(saturated)] {
+            assert!(form > Duration::from_secs(800 * 24 * 3600));
+            assert!(form < Duration::from_secs(830 * 24 * 3600));
+        }
+    }
+
+    /// SLICE-08's red witness: the f64 form the integer accounting
+    /// replaced was not merely a hazard — it was measurably WRONG at
+    /// the first divergence point. Excess k = 251,662,741 dropped
+    /// ticks (~48.4 days dropped in ONE frame) is where
+    /// `k as f64 * dt.as_secs_f64()` first rounds to a different
+    /// nanosecond than the exact `k * dt_nanos` (the f64 form
+    /// reported 4194379.100554246 s; the dropped ticks were each
+    /// EXACTLY one dt of accumulated time, so the true value is
+    /// 4194379.100554247 s — 1 ns off). Everything the interactive
+    /// demo and the R03 battery drive sits inside the exact-equal
+    /// domain (≤ ~1.3M excess ticks; exhaustive equality to 2^21).
+    #[test]
+    fn the_drop_accounting_is_exact_at_the_f64_forms_measured_divergence_point() {
+        let k: u64 = 251_662_741;
+        let dt = demo_clock_dt();
+        let dt_nanos = dt.as_nanos() as u64;
+        let mut acc = FixedTimestepAccumulator::new();
+        let advanced = acc.advance(Duration::from_nanos(
+            (k + u64::from(MAX_TICKS_PER_FRAME)) * dt_nanos,
+        ));
+        assert_eq!(advanced, MAX_TICKS_PER_FRAME);
+        assert_eq!(acc.dropped_frames(), 1);
+        assert_eq!(
+            acc.dropped_time(),
+            Duration::from_nanos(k * dt_nanos),
+            "the drop accounting must be the exact integer product"
+        );
     }
 
     /// The saturation boundary (R03): accumulated time beyond

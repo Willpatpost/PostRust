@@ -7,7 +7,8 @@
 #![cfg(feature = "presentation")]
 
 //! The Era-1 wet-ground reflection gates (see
-//! docs/CYCLE6-ERA1-BRIEF.md, package 7): the known-answer blend
+//! docs/CYCLE6-ERA1-BRIEF.md, package 7 — swept 2026-11-28,
+//! recoverable at `ba46501`): the known-answer blend
 //! checks at grazing vs overhead view angles — the CPU function
 //! (`planar.rs`) is the reference — through the REAL render path;
 //! the dry path's byte-identity; the reflection state's one-time
