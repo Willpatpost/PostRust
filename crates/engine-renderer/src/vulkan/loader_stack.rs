@@ -227,9 +227,10 @@ fn scan_bundled_layout(exe_dir: &Path) -> LayoutScan {
 }
 
 /// The bounded manifest pre-flight (NOT a JSON parser — the
-/// dependency pillar): read at most [`MANIFEST_READ_BOUND`] bytes,
-/// require UTF-8, extract the `library_path` string member, and
-/// require it to resolve to a file beside the manifest. The loader
+/// dependency pillar): read at most [`MANIFEST_READ_BOUND`] bytes
+/// plus one overflow probe, require UTF-8, extract the
+/// `library_path` string member, and require it to resolve to a
+/// file beside the manifest. The loader
 /// remains the authority on full manifest validity; this catches
 /// exactly the corruption classes that would otherwise surface as a
 /// confusing no-device refusal after a silent zero-ICD instance.
@@ -484,11 +485,12 @@ fn sdl_open(raw_path: *const core::ffi::c_char, message: &str) -> Result<(), Ren
 /// whole stack stays relocatable with the directory.
 fn apply_icd_filenames(manifest: &Path) {
     // SAFETY: `set_var`'s contract forbids concurrent environment
-    // reads from other threads. The write happens exactly once, at
-    // renderer construction on the application's main thread, after
-    // SDL's own initialization reads (they happen at `SDL_Init`, on
-    // the calling thread, before this renderer exists) and before
-    // the hub opens any project (the persistence workers spawn at
+    // reads from other threads. Every write happens at renderer
+    // construction on the application's main thread, and the value
+    // is idempotent (the same absolute manifest path): after SDL's
+    // own initialization reads (they happen at `SDL_Init`, on the
+    // calling thread, before this renderer exists) and before the
+    // hub opens any project (the persistence workers spawn at
     // project open, after `run_hub` constructs this renderer); no
     // engine code reads the process environment from a background
     // thread — the tree's environment reads are main-thread paths
