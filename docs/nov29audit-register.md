@@ -4,8 +4,10 @@ The per-finding state for the nov29audit engagement (the owner-authorized
 work-the-branch directive, OVERNIGHT-DIRECTIVE-2026-11-30.md item 6). The
 audit text (`docs/nov29audit.md` on this branch) remains the authority for
 finding detail; the P2 dispatch directions are pre-ratified in
-`docs/nov29audit-pre-ratifications.md` (branch `nov29audit-pre-rat`,
-overridable at the owner's morning review). Every fix lands under the full
+`docs/nov29audit-pre-ratifications.md` (landed on this branch by the
+2026-12-03 cleanup merge 4433a44 — the former `nov29audit-pre-rat` branch is
+deleted, its tip `05d98e7` reachable here; overridable at the owner's morning
+review). Every fix lands under the full
 standard protocol: red witness first, the repo-root AGENTS.md law, measured
 pins, verify-before-merge, 20/20 green.
 
