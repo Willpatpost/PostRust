@@ -1,15 +1,16 @@
-# DECISION-P2 (DRAFT) — the macOS runtime stack: bundle + self-configure (a1), the evidence-favored working hypothesis
+# DECISION-P2 — the macOS runtime stack: bundle + self-configure (a1)
 
-Status: **DRAFT — OWNER-RATIFICATION-REQUESTED.** The 2026-12-01
-night consolidated directive (§5, "DRAFT NOW, RATIFY AFTER") rules
-that this document is drafted now and **the ruling stays the
-owner's**: a1 below is the evidence-favored WORKING HYPOTHESIS, not
-a settled choice, and **no P2 code lands before the owner ratifies
-this doc**. Lane pp2m, branch `ee/pp2m-mac-stack`, base `7c8c9d8`
-(the pp1l tip = `5c9d9d9` + the two held P1-linux docs commits).
-Filed 2026-12-02 by the pp2m lane under the platform-parity
-engagement (OWNER-DIRECTIVE-2026-12-02-platform-parity.md §3, the
-companion plan's P2 stage).
+Status: **RATIFIED 2026-12-03 — a1 SELECTED.** The owner directive
+`OWNER-DIRECTIVE-2026-12-03-PP1L-HOLD-PP2M-RATIFY.md` (sha256
+`3a8249851b4bca0ae3c1614fc7b6566f4090b41b672b758ecca39f85aadffa5a`)
+ruled all six §10 points as drafted (precedence, the fail-closed
+policy and its message drafts, the bundled names, the clean-Mac
+form, the count shape as prediction). Drafted 2026-12-02 by lane
+pp2m, branch `ee/pp2m-mac-stack`, base `7c8c9d8` (the pp1l tip =
+`5c9d9d9` + the two held P1-linux docs commits), under the
+platform-parity engagement (OWNER-DIRECTIVE-2026-12-02-platform-parity.md
+§3, the companion plan's P2 stage); implemented post-ratification
+by the pp2c lane on the same branch.
 
 **The gating evidence record:** the CONSOLIDATED P0-mac record
 (`OWNER-DIRECTIVE-2026-12-01-night-P0MAC-CONSOLIDATED.md` in the
@@ -111,12 +112,12 @@ directory has to answer.
   explicit-path loading. **Expected REJECTED; recorded as
   considered.**
 
-## 5. The working hypothesis (a1) + its trades — OWNER-RATIFICATION-REQUESTED
+## 5. The selected option (a1) + its trades — RATIFIED
 
-**RATIFICATION REQUESTED: the a1 selection itself** (vs a2/b/c
-above). The consolidated record's §4-1 finding states the
-expectation ("P2 must bundle/self-configure"); this doc drafts the
-shape; the ruling is the owner's.
+**RATIFIED: the a1 selection itself** (vs a2/b/c above). The
+consolidated record's §4-1 finding states the expectation ("P2 must
+bundle/self-configure"); this doc drafted the shape; the owner
+directive of 2026-12-03 selected a1.
 
 The trades a1 accepts, recorded:
 
@@ -142,11 +143,13 @@ The trades a1 accepts, recorded:
    MacBook is this workflow); the distributed alpha has no user env,
    so the bundle applies where it must.
 
-## 6. The a1 implementation shape (DESIGN ONLY — nothing lands pre-ratification)
+## 6. The a1 implementation shape (ratified; implemented by pp2c)
 
-Everything in this section is the documented design for the
-post-ratification lane. One file of starting material exists
-(§9); no code is declared, compiled, or landed.
+Everything in this section is the documented design, now
+implemented: the module is declared, the context seam is one call,
+and the decision cores the starting material stubbed are filled
+(§9). The §6.4 message drafts are implemented AS DRAFTED (their
+exact wording rides the composed PR for review before merge).
 
 ### 6.1 The loading seam (verified against the source at `7c8c9d8`)
 
@@ -221,7 +224,7 @@ hub opens any project (the persistence workers spawn at project
 open, after `run_hub` constructs the renderer); no engine code
 reads the process environment from a background thread).
 
-**RATIFICATION REQUESTED: the precedence.** An EXPLICIT user
+**RATIFIED: the precedence.** An EXPLICIT user
 `VK_ICD_FILENAMES` wins over the bundled manifest (the environment
 is left untouched; the loader still opens from the bundle — the
 search blocker is orthogonal to driver selection). Rationale: the
@@ -261,10 +264,10 @@ enum arm; three payload classes:
 - **Off-macOS: byte-identical to today** — `NoLoader` carrying the
   raw ash failure, unchanged (witnessed).
 
-**RATIFICATION REQUESTED: the fail-closed partial/corrupt policy**
-(refuse, never silently fall back — §5.3) **and the message drafts
-above** (wording is owner-reviewable; the family and mechanism are
-not in question).
+**RATIFIED: the fail-closed partial/corrupt policy** (refuse,
+never silently fall back — §5.3) **and the message drafts above**
+(the family and mechanism are ratified; the exact wording rides the
+code-lane PR for review before merge).
 
 The manifest pre-flight is a BOUNDED member scan, not a JSON
 parser (the dependency pillar): read at most 8 KiB, extract the
@@ -357,12 +360,13 @@ pin companion are the SEAT's, never the lane's.
 ### 6.7 The self-containment acceptance bar — OWNER RULES THE WHEN
 
 **The bar:** a Mac WITHOUT the Vulkan SDK opens the bundled alpha
-and the hub appears. **RATIFICATION REQUESTED: the when + the form**
-— a second machine, OR a fresh test user account on the MacBook;
-**never breaking the owner's own environment to fake a clean
-machine** (the owner's `/usr/local/lib` stack stays untouched; a
-fresh user account has no `DYLD_*` env and no SDK — the honest
-clean-Mac analog).
+and the hub appears. **RATIFIED: the when + the form** — a FRESH
+TEST USER ACCOUNT on the MacBook (a genuinely separate machine, if
+conveniently available, repeats the leg before the final distribute
+ruling — not required for the ratification); **never breaking the
+owner's own environment to fake a clean machine** (the owner's
+`/usr/local/lib` stack stays untouched; a fresh user account has no
+`DYLD_*` env and no SDK — the honest clean-Mac analog).
 
 The verification legs (owner-MacBook, post-ratification):
 
@@ -451,31 +455,28 @@ rule this records: "shipping loader/MoltenVK dylibs beside the exe
 is PACKAGING, not a registry dep" (the platform-parity directive
 §7).
 
-## 9. What exists as code today (UNLANDED pre-ratification material)
+## 9. The implementation (landed on the lane branch)
 
-One file, committed on `ee/pp2m-mac-stack` as post-ratification
-starting material, explicitly NOT part of this draft's deliverable:
+`crates/engine-renderer/src/vulkan/loader_stack.rs` is declared in
+`vulkan.rs` and compiled into the renderer; the context seam is the
+single call `super::loader_stack::open()?` (§6.1). The three
+logic cores the starting material stubbed are filled (the bounded
+layout scan + manifest member pre-flight, the pure `plan` decision
+with the recorded precedence and the fail-closed refusals, the
+activation-aware no-stack refusal), and the `open` / SDL-open /
+env-apply arms (§6.2/§6.3) load the bundled loader by explicit path
+at both entry points. The §6.6 witness battery (12 test functions:
+the 10 platform-independent logic witnesses + the cfg-gate twin
+pair, one of which runs per platform) measured RED against the
+stubs (8 failed / 3 passed — the three unchanged-behavior pins) and
+GREEN after the fill (11 passed on Linux, 316 pre-existing lib
+tests filtered). The full gate set + the count companion + the
+off-macOS byte-identity witnesses are the pp2c lane's evidence
+(`reports/pp2c-<sha>.md` in the campaign logs); the
+platform-real macOS arms are the owner-MacBook legs (§6.7), since
+the pod cannot execute macOS code.
 
-- `crates/engine-renderer/src/vulkan/loader_stack.rs` — the module
-  draft: the full witness battery of §6.6 (12 test functions = the
-  10 platform-independent witnesses + the cfg-gate twin pair), the
-  three logic cores STUBBED to pre-change behavior (the red-first
-  baseline), and the drafted `open` / SDL-open / env-apply arms
-  (§6.2/§6.3). It is deliberately UNDECLARED (no
-  `mod loader_stack;` in `vulkan.rs`) — an unwired module would
-  fail the workspace `-D warnings` dead-code gate, so
-  present-but-undeclared is the only clean pre-wiring state:
-  nothing compiles it into any artifact, no gate sees it, no
-  behavior exists. Rustfmt-clean standalone (verified).
-
-Remaining post-ratification work (the lane or its successor):
-declare the module, rewire the context seam (§6.1), fill the three
-stubs, run the RED → GREEN measurement, the full gate set (fmt +
-clippy both configs, the E10 headless gate verbatim, the
-fingerprint/save selftests byte-identical), the count companion,
-the owner-MacBook verification legs (§6.7).
-
-## 10. Ratification requested — the owner's decision points
+## 10. The ratification points — RULED 2026-12-03 (all as drafted)
 
 1. **The a1 selection** (vs a2/b/c — §3/§4/§5).
 2. **The `VK_ICD_FILENAMES` precedence**: explicit user env wins

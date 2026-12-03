@@ -342,32 +342,12 @@ impl VulkanContext {
         atlas: &crate::glyph_atlas::GlyphAtlas,
         config: &RenderConfig,
     ) -> Result<(VulkanContext, bool, bool), RendererError> {
-        // SAFETY: ash FFI loading the process-global Vulkan loader —
-        // ash's unsafe contract is that the loaded library obeys the
-        // Vulkan ABI (trusting the environment's runtime); called
-        // once here at renderer construction, before any Vulkan
-        // state exists to interfere with.
-        let entry = unsafe { Entry::load() }
-            .map_err(|error| RendererError::NoLoader(format!("{error}")))?;
-
-        // SDL must hold the Vulkan loader open before the extension
-        // query: its offscreen video driver (headless smoke) only
-        // advertises VK_EXT_headless_surface when its own enumeration
-        // can see it, and that enumeration needs SDL's loader handle.
-        // Windowed drivers return their static platform list either
-        // way. The library stays open for the process lifetime next to
-        // ash's own dlopen; SDL_Quit releases SDL's handle.
-        // SAFETY: SDL FFI opening the loader process-globally — the
-        // null argument selects SDL's default Vulkan loader; called
-        // before any SDL Vulkan enumeration (the ordering the
-        // adjacent comment names) and released only by SDL_Quit at
-        // process exit, so nothing tears it down under a live
-        // renderer.
-        if !unsafe { sdl3::sys::vulkan::SDL_Vulkan_LoadLibrary(core::ptr::null()) } {
-            return Err(RendererError::Surface(
-                "SDL could not open the Vulkan loader".into(),
-            ));
-        }
+        // The loader acquisition is one module's concern (the P2
+        // ruling): both loader entry points — ash's `Entry` and SDL's
+        // process-global handle, in the ordering the extension query
+        // below requires — plus the bundled-stack detection, the
+        // self-configuration, and the fail-closed refusals.
+        let entry = super::loader_stack::open()?;
 
         let sdl_extensions = window
             .vulkan_instance_extensions()

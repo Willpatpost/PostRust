@@ -122,6 +122,7 @@
 mod capture;
 mod context;
 mod frame;
+mod loader_stack;
 pub(crate) mod pipelines;
 mod resources;
 pub(crate) mod staging;

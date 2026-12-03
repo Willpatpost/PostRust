@@ -3,17 +3,13 @@
 //! campaign's P2 ruling; the recorded trade lives in
 //! `docs/engineering-excellence/DECISION-P2-macos-runtime-stack.md`).
 //!
-//! **STATE (the 2026-12-01 night consolidated directive §5:
-//! DRAFT-NOT-LAND):** this file is UNLANDED PRE-RATIFICATION
-//! STARTING MATERIAL. It is deliberately NOT declared in
-//! `vulkan.rs` (no `mod loader_stack;`) — an unwired module would
-//! fail the workspace `-D warnings` dead-code gate, so
-//! undeclared-but-present is the only clean pre-wiring state. The
-//! three decision cores below are STUBS carrying the pre-change
-//! behavior (the red-first baseline: every new-behavior witness in
-//! the battery fails against them); the post-ratification lane
-//! fills the stubs, declares the module, and rewires the context
-//! seam. Nothing here compiles into any artifact today.
+//! **STATE:** RATIFIED (the owner directive
+//! `OWNER-DIRECTIVE-2026-12-03-PP1L-HOLD-PP2M-RATIFY.md`, the
+//! pp2m decision's §10 points all ruled). The module is declared
+//! in `vulkan.rs`, the context seam is one call
+//! (`super::loader_stack::open()?`), and the witness battery below
+//! was RED against the pre-change stubs before the three decision
+//! cores were filled (the measured red-first baseline).
 //!
 //! ONE concern (AGENTS.md priority 2): everything between "renderer
 //! construction" and "a live ash `Entry`" — the detection of a
@@ -132,6 +128,7 @@ const MANIFEST_READ_BOUND: usize = 8 * 1024;
 /// directory stays relocatable; the loader resolves a relative
 /// `library_path` against the manifest's own directory — its
 /// documented behavior, which the scan's resolution check mirrors).
+#[cfg(test)]
 const BUNDLED_MANIFEST_CONTENT: &str = "{\n    \"file_format_version\" : \"1.0.0\",\n    \"ICD\" : {\n        \"library_path\" : \"./libMoltenVK.dylib\",\n        \"api_version\" : \"1.2.357\"\n    }\n}\n";
 
 /// The activation gate — the module's single cfg surface (see the
@@ -195,9 +192,95 @@ enum StackPlan {
 /// fs — no environment, no unsafe — so the witness battery drives it
 /// against a temp layout on every platform.
 fn scan_bundled_layout(exe_dir: &Path) -> LayoutScan {
-    // STUB (pre-change behavior — the RED-first measurement state).
-    let _ = exe_dir;
-    LayoutScan::Absent
+    let loader = exe_dir.join(BUNDLED_LOADER_NAME);
+    let driver = exe_dir.join(BUNDLED_DRIVER_NAME);
+    let manifest = exe_dir.join(BUNDLED_MANIFEST_NAME);
+
+    // Presence is the layout's fixed order (loader, driver,
+    // manifest), so the refusal names missing entries in the order
+    // the recipe copies them. `exists` (not `is_file`): a named
+    // entry that is not a regular file is PRESENT-but-unusable —
+    // the manifest pre-flight classifies it (unreadable) instead of
+    // misreporting it as missing, and an unopenable loader lands in
+    // the typed bundled-loader-open refusal.
+    let present = [
+        (BUNDLED_LOADER_NAME, loader.exists()),
+        (BUNDLED_DRIVER_NAME, driver.exists()),
+        (BUNDLED_MANIFEST_NAME, manifest.exists()),
+    ];
+    let missing: Vec<&'static str> = present
+        .iter()
+        .filter(|(_, there)| !there)
+        .map(|(name, _)| *name)
+        .collect();
+    if missing.len() == present.len() {
+        return LayoutScan::Absent;
+    }
+    if !missing.is_empty() {
+        return LayoutScan::Incomplete { missing };
+    }
+
+    match preflight_manifest(&manifest) {
+        Ok(()) => LayoutScan::Complete { loader, manifest },
+        Err(problem) => LayoutScan::CorruptManifest { manifest, problem },
+    }
+}
+
+/// The bounded manifest pre-flight (NOT a JSON parser — the
+/// dependency pillar): read at most [`MANIFEST_READ_BOUND`] bytes,
+/// require UTF-8, extract the `library_path` string member, and
+/// require it to resolve to a file beside the manifest. The loader
+/// remains the authority on full manifest validity; this catches
+/// exactly the corruption classes that would otherwise surface as a
+/// confusing no-device refusal after a silent zero-ICD instance.
+fn preflight_manifest(manifest: &Path) -> Result<(), &'static str> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(manifest).map_err(|_| "the file could not be read")?;
+    let mut bytes = Vec::new();
+    file.take(MANIFEST_READ_BOUND as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "the file could not be read")?;
+    if bytes.len() > MANIFEST_READ_BOUND {
+        return Err("the file exceeds the manifest read bound (not a manifest this recipe writes)");
+    }
+    let text = String::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text")?;
+    let library_path =
+        scan_library_path_member(&text).ok_or("the file carries no library_path member")?;
+    if library_path.is_empty() {
+        return Err("the file's library_path is empty");
+    }
+    // The loader resolves a relative `library_path` against the
+    // manifest's own directory (its documented behavior) — the
+    // recipe's `"library_path": "./libMoltenVK.dylib"` relies on
+    // exactly that, and so does this check.
+    let target = Path::new(library_path);
+    let resolved = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        manifest
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(target)
+    };
+    if !resolved.is_file() {
+        return Err("its library_path names no file beside it");
+    }
+    Ok(())
+}
+
+/// The bounded member scan: the first `"library_path"` key, its
+/// colon, and its string value — the one member the pre-flight
+/// needs (full validity stays the loader's). Returns `None` when
+/// the key or its `:` / quoted value is absent (the corrupt class
+/// the refusal names).
+fn scan_library_path_member(manifest_text: &str) -> Option<&str> {
+    const KEY: &str = "\"library_path\"";
+    let after_key = &manifest_text[manifest_text.find(KEY)? + KEY.len()..];
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    let value = after_colon.strip_prefix('"')?;
+    let end = value.find('"')?;
+    Some(&value[..end])
 }
 
 /// The decision core (PURE — no fs, no env, no unsafe): given what
@@ -212,9 +295,38 @@ fn plan(
     user_icd: Option<&OsStr>,
     bundled_activation: bool,
 ) -> Result<StackPlan, RendererError> {
-    // STUB (pre-change behavior — the RED-first measurement state).
-    let _ = (scan, user_icd, bundled_activation);
-    Ok(StackPlan::System)
+    // Off the activation platform the module is inert: the scan (if
+    // any) cannot change the platform's always-system contract, so
+    // the refusal text and every other observable stay
+    // byte-identical to the pre-pp2m behavior.
+    if !bundled_activation {
+        return Ok(StackPlan::System);
+    }
+    match scan {
+        LayoutScan::Absent => Ok(StackPlan::System),
+        LayoutScan::Complete { loader, manifest } => Ok(StackPlan::Bundled {
+            loader,
+            // The recorded precedence: an explicit user value wins
+            // (set-but-empty included); the loader still opens from
+            // the bundle — the search blocker is orthogonal to driver
+            // selection.
+            manifest_to_apply: if user_icd.is_some() {
+                None
+            } else {
+                Some(manifest)
+            },
+        }),
+        LayoutScan::Incomplete { missing } => Err(RendererError::NoLoader(format!(
+            "the bundled Vulkan stack beside the executable is incomplete — {} missing; \
+             restore the alpha's original files",
+            missing.join(", ")
+        ))),
+        LayoutScan::CorruptManifest { manifest, problem } => Err(RendererError::NoLoader(format!(
+            "the bundled Vulkan ICD manifest {} is corrupt ({problem}); \
+                 restore the alpha's original files",
+            manifest.display()
+        ))),
+    }
 }
 
 /// The refusal when NO stack exists: the scan found no bundle and
@@ -227,9 +339,14 @@ fn plan(
 /// this module existed (witnessed:
 /// `the_system_refusal_off_macos_keeps_the_family_message_exact`).
 fn no_stack_refusal(failure: &str, bundled_activation: bool) -> RendererError {
-    // STUB (pre-change behavior — the RED-first measurement state).
-    let _ = bundled_activation;
-    RendererError::NoLoader(failure.to_owned())
+    if !bundled_activation {
+        return RendererError::NoLoader(failure.to_owned());
+    }
+    RendererError::NoLoader(format!(
+        "no system Vulkan loader ({failure}) and no bundled stack beside the executable — \
+         restore the alpha's bundled Vulkan files ({BUNDLED_LOADER_NAME}, {BUNDLED_DRIVER_NAME}, \
+         {BUNDLED_MANIFEST_NAME}) or install a Vulkan runtime (MoltenVK or the Vulkan SDK)"
+    ))
 }
 
 /// Opens the Vulkan loader — BOTH entry points, in the order the
@@ -243,7 +360,7 @@ fn no_stack_refusal(failure: &str, bundled_activation: bool) -> RendererError {
 /// the live `Entry`; SDL's handle stays SDL's own (the library stays
 /// open for the process lifetime next to ash's own dlopen;
 /// `SDL_Quit` releases it at process exit).
-fn open() -> Result<Entry, RendererError> {
+pub(super) fn open() -> Result<Entry, RendererError> {
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));
@@ -724,10 +841,12 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_bundled_activation_gate_is_compiled_in_on_macos() {
-        assert!(
-            BUNDLED_STACK_ACTIVATION,
-            "the a1 activation platform: the gate must be open here"
-        );
+        const {
+            assert!(
+                BUNDLED_STACK_ACTIVATION,
+                "the a1 activation platform: the gate must be open here"
+            )
+        };
     }
 
     /// WITNESS (the activation gate, everywhere else): the gate
@@ -736,9 +855,11 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_bundled_activation_gate_is_compiled_out_elsewhere() {
-        assert!(
-            !BUNDLED_STACK_ACTIVATION,
-            "the bundled stack never activates off macOS"
-        );
+        const {
+            assert!(
+                !BUNDLED_STACK_ACTIVATION,
+                "the bundled stack never activates off macOS"
+            )
+        };
     }
 }
