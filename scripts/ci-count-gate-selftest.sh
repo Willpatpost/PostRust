@@ -264,12 +264,15 @@ n=$(grep -c 'expected_results=' "$wf")
 # read the SAME log (a log-name drift would parse a stale or empty
 # file and silently miscount), and the three shards' Linux pins must
 # decompose the superseded aggregate main-shard pin EXACTLY (the sum
-# control: core + persist + renderer = 1937 passed (the astra integration merge: renderer 369 -> 371) / 2 ignored / 48
-# result lines — the P5-era aggregate pin at bca4c05, confirmed green
-# by run 46308852852 at the bc9 base tree f2b5a94 and re-measured
-# per shard on the dev pod with the workflow's own awk; a shard pin
-# that moves without its siblings reconciling fails here — the same
-# forced-touchpoint discipline as the workflow's own count gates).
+# control: core + persist + renderer = the aggregate_passed /
+# aggregate_ignored / aggregate_results variables defined below —
+# 2033/2/48 today, each landing re-pinned from measured actuals; the
+# bc9-base values were 1937/2/48 at bca4c05 (the astra integration
+# merge: renderer 369 -> 371), confirmed green by run 46308852852 at
+# the bc9 base tree f2b5a94 and re-measured per shard on the dev pod
+# with the workflow's own awk; a shard pin that moves without its
+# siblings reconciling fails here — the same forced-touchpoint
+# discipline as the workflow's own count gates).
 aggregate_passed=2033
 aggregate_ignored=2
 aggregate_results=48
@@ -350,15 +353,17 @@ done
 # here fails. (nov29audit na1, 2026-11-30: all three moved +1 — the
 # PERSIST-01 envelope witness is platform-uniform.)
 blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
-if printf '%s\n' "$blk" | grep -qF 'Darwin) expected=919'; then
-  note "persist Darwin pin 919 present (922 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated)"
+persist_darwin_pin=919
+if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
+  note "persist Darwin pin $persist_darwin_pin present (922 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated)"
 else
-  failed "persist Darwin pin 887 missing"
+  failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-if printf '%s\n' "$blk" | grep -qF '*) expected=868'; then
-  note "persist Windows pin 868 retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated)"
+persist_windows_pin=868
+if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
+  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated)"
 else
-  failed "persist Windows pin 860 lost from the case statement"
+  failed "persist Windows pin $persist_windows_pin lost from the case statement"
 fi
 
 # The renderer shard's macOS leg: PLATFORM-UNIFORM — the step must
@@ -550,18 +555,50 @@ done
 # doctored workflow with ONE group's passed pin moved by one breaks
 # the sum control; a doctored workflow with ONE g3 target also
 # listed in g2 breaks the partition control.
+# (dec2audit AUD-CI-01, 2026-12-03) The sum negative control now
+# DERIVES its expectation from the live values. The original form
+# compared the doctored sum against a frozen literal two re-pins
+# stale (931; live 1008), so a normal doctoring (1009) AND a no-op
+# doctoring that left the pins untouched (1008) both took the
+# success branch — the control could not bite while reporting that
+# it had. Now the doctored sum must differ from the live sum by
+# EXACTLY one (a silent sed no-op — the hardcoded-indentation match
+# failing — and a multi-match both fail loudly), which is precisely
+# the off-by-one the real sum predicate (sum == heavy_sum_p,
+# verified against the aggregate literal above) rejects; a no-op
+# fixture additionally proves the no-op detection itself bites.
+sum_control_bites() { # $1 = doctored workflow; 0 iff exactly one group pin moved by one
+  dsum=0
+  for g in g1 g2 g3; do
+    dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$1" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
+    dsum=$((dsum + dp))
+  done
+  if [ "$dsum" -eq "$heavy_sum_p" ]; then
+    printf '  (sum control: the doctoring was a no-op - the sum is still %s)\n' "$dsum" >&2
+    return 1
+  fi
+  if [ "$dsum" -ne $((heavy_sum_p + 1)) ]; then
+    printf '  (sum control: broken fixture - the sum moved %s -> %s, want exactly +1)\n' "$heavy_sum_p" "$dsum" >&2
+    return 1
+  fi
+  return 0
+}
 doctor="$tmp/bc11-doctored.yml"
 ep1=$(sed -n "/- name: Tests (heavy shard g1 /,/RESULT-LINE MISMATCH/p" "$wf" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
 sed "s/^          expected=$ep1\$/          expected=$((ep1 + 1))/" "$wf" > "$doctor"
-dsum=0
-for g in g1 g2 g3; do
-  dp=$(sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$doctor" | sed -n 's/^ *expected=\([0-9][0-9]*\)$/\1/p' | head -1)
-  dsum=$((dsum + dp))
-done
-if [ "$dsum" -eq 931 ]; then
-  failed "a moved group pin still summed to 931 (the sum control cannot bite)"
+if sum_control_bites "$doctor"; then
+  note "a moved group pin breaks the sum control (sum $heavy_sum_p -> $((heavy_sum_p + 1)), off the aggregate the positive control verified)"
 else
-  note "a moved group pin breaks the sum control (doctored sum $dsum)"
+  failed "the heavy-sum negative control did not bite on a real pin move"
+fi
+# The no-op fixture: a doctoring whose sed pattern cannot match (the
+# exact hardcoded-indentation hazard) must be DETECTED as a no-op,
+# not reported as a biting control.
+sed "s/^        expected=$ep1\$/        expected=$((ep1 + 1))/" "$wf" > "$doctor"
+if sum_control_bites "$doctor"; then
+  failed "a NO-OP doctoring passed the sum negative control (the cannot-bite detection is itself vacuous)"
+else
+  note "a no-op doctoring is caught (a silent sed match failure cannot masquerade as a biting control)"
 fi
 sed "s/ --test audit_f07_persistence/ --test audit_f07_persistence --test s6_soak/" "$wf" > "$doctor"
 dlisted=$(for g in g1 g2 g3; do
