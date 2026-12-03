@@ -107,7 +107,8 @@ consolidation's say-so.
 
 | Field | Value |
 |---|---|
-| Base SHA | `1aef8bbf54bd0e325ac53b24ed90b58ed23fec14` (clean worktree, branch `ee/dec2-c0-baseline`) |
+| Base SHA | `1aef8bbf54bd0e325ac53b24ed90b58ed23fec14` (clean worktree, branch `ee/dec2-c0-baseline`; measurement base for every gate below) |
+| Landing-branch sync | Lane branch merges `origin/main` before every landing per the standing rule: at C0 close, `0a807390af02b5e67836f042277ecf05eeb088ef` = merge of `164f9dd848bc48759d0ecadb75a5a06a22ca1418` (PR #143, workflow glob fix) on top of `dacde49` (PR #142, dec2 docs set + CI paths entries). Both advances are docs/one-workflow-line only, file-disjoint from every measured source file; measured results at 1aef8bb are therefore current for this tree. |
 | rustc | `1.99.1 (58cf8f9c3 2026-10-13)`, host `x86_64-unknown-linux-gnu`, LLVM 23.1.1 |
 | cargo | `1.99.1 (5f94df478 2026-08-27)` |
 | OS | Ubuntu 24.04.2 LTS, kernel `6.8.0-90-generic` x86_64 |
@@ -125,6 +126,14 @@ Raw environment capture: `/tmp/opencode/dec2-c0/env.txt`.
 | format | `cargo fmt --all -- --check` | 0 | `/tmp/opencode/dec2-c0/fmt.log` (empty) |
 | clippy | `cargo clippy --workspace --all-targets -- -D warnings` | 0 | `/tmp/opencode/dec2-c0/clippy-workspace.log` (cold build, 52.98 s) |
 | count-gate selftest | `bash scripts/ci-count-gate-selftest.sh` | 0 | `/tmp/opencode/dec2-c0/selftest.log` (all cases green; mutation + no-op controls bite) |
+| docs gate (G4) | `bash scripts/ci-docs-gate.sh` | 0 | `/tmp/opencode/dec2-c0/final-docsgate.log` |
+
+The three required landing gates were re-run on the synced landing tree (branch
+tip carrying `dacde49` + `164f9dd`): `cargo fmt --all -- --check` 0,
+`cargo clippy --workspace --all-targets -- -D warnings` 0 (separate commands),
+`bash scripts/ci-count-gate-selftest.sh` 0, plus `bash scripts/ci-docs-gate.sh`
+0 (`/tmp/opencode/dec2-c0/final-*.log`). They are separate chained gates, not one
+combined command.
 
 ### B.3 Test shards (Linux CI forms; per-binary counts)
 
@@ -160,6 +169,64 @@ Per-binary result lines (all `failed=0`):
 
 Raw logs: `/tmp/opencode/dec2-c0/tests-shard-core.log`,
 `tests-shard-persist.log`, `tests-shard-renderer.log`, `pp_b1_backup.log`.
+
+**Heavy groups** (engine-slice `crash-test-seams` battery, run serially after the
+shard triple; CI's own awk/occurrence counters applied to the raw logs):
+
+| Group | Exit | Measured passed/ignored/result-lines | Declared pin | Match |
+|---|---:|---|---|---|
+| g1 (lib/bins/doc-tests + 49 integration binaries) | 0 | 647 / 48 / 59 | 647 / 48 / 59 | exact |
+| g2 (14 integration binaries) | 0 | 104 / 14 / 14 | 104 / 14 / 14 | exact |
+| g3 (18 integration binaries) | 0 | 257 / 7 / 20 | 257 / 7 / 20 | exact |
+| **heavy sum** | — | **1,008 / 69 / 93** | 1,008 / 69 / 93 | exact |
+
+Per-binary counts (`passed/ignored`; child-twin batteries show the final parent
+summary, child process summaries remain in the raw logs):
+
+```text
+g1  lib 307/1  main 18/0  b5_lifecycle 3/0  build_provenance 10/0
+    census_attach 0/2  census_composition 0/1  census_ripple 1/1  census_vram 1/3
+    cli_fps_rejection 4/0  combat_world 22/0  composite_default_off 1/0
+    composite_fence 7/0  composite_final 14/0  crossing 32/0
+    frame_grouping 4/0  frame_timing 4/0  headless_surface 3/0  npc_lod 10/0
+    npc_memory_lane 19/0  occ3_cp1_begin_routing 3/0  player_movement 6/0
+    player_presentation 8/0  pp_b1_backup 17/0  pp_b1_migration 2/0
+    pp_b3_rotation 15/0  pp_b4_frontiers 10/0  pp_b4_maintenance 35/0
+    pp_b4_seam 1/0  pp_b4_worker 20/0  presentation_feature 2/0
+    render_corner 0/1  render_encounter 0/1  render_garage 0/1
+    render_glyph_atlas 0/1  render_instanced 2/8  render_lifecycle_faults 0/10
+    render_orientation 0/1  render_overflow 0/1  render_post 1/7
+    render_reflection 0/7  render_scene_separation 0/1  render_sky 0/1
+    replay_fixture 4/0  sample_alpha 4/0  session 10/0  sim_determinism 8/0
+    sustained_load 9/0  trace_session_policy 2/0
+    v2w_f4_authority_boundary 2/0  v2w_f4_bound_lifecycle 18/0
+    window_presentation 1/0  doc-tests 0/0
+g2  audit_f07_persistence 7/0  census_repack 4/2  composite_safety 4/0
+    history_retention 9/0  npc_save 6/0  pp_b2_compaction 7/0
+    pp_b3_checkpoint 4/0  pp_b4_orchestrated 26/0  regions 18/0
+    render_weather 1/11  s6_evidence 6/1  sim_time_debt 6/0
+    skeletal_assets 3/0  world_config_boundary 3/0
+g3  b4_process 3/0  cli_corpus 27/0  composite_corrective 5/0
+    crossing_locality 5/0  encounter_static_range 7/1  encounter_world 33/0
+    integration_demo 13/0  k1_chunks 19/1  k2b_reader 13/1
+    playable_world 10/0  pp_b1_sqlite_lifecycle 3/0  pp_b3_reclaim 34/0
+    pp_b4_pending 13/0  region_render 5/0  region_save 11/0
+    render_shadows 5/4  s6_burst 15/0  s6_soak 34/0
+```
+
+Additional standard CI compositions:
+
+| Composition | Commands | Exit | Result |
+|---|---|---:|---|
+| Renderer release | `cargo test -p engine-renderer --release` | 0 | 398/0/9, same per-binary shape as debug (lib 316/0; 8 witness binaries; doc-tests 0) |
+| Headless E10 compile | `cargo check -p engine-slice --no-default-features --features sqlite` | 0 | clean |
+| Headless E10 graph | `cargo tree -p engine-slice -e no-dev --no-default-features --features sqlite` grep | — | `HEADLESS_GRAPH=CLEAN` (no sdl3/ash/vulkan/naga/wayland/engine-renderer/engine-shell) |
+| Headless E10 tests | `cargo test -p engine-slice --no-default-features --features sqlite --lib --bins --test presentation_feature --test headless_surface` | 0 | lib 134/0, main 12/0, headless_surface 5/0, presentation_feature 2/0 |
+| Headless fingerprint parity | headless `cargo run -q -p engine-slice --no-default-features --features sqlite -- --fingerprint-selftest` vs default | 0 | `HEADLESS_FP_PARITY=IDENTICAL` at `engine=6504123a47cab66f` / `state=937bd3b6f56f07e0` |
+
+Raw logs: `/tmp/opencode/dec2-c0/tests-heavy-g{1,2,3}.log`,
+`tests-renderer-release.log`, `headless-check.log`, `tests-headless.log`,
+`headless-fp.err`, `default-fp.err`.
 
 ### B.4 Fingerprint / save double-runs
 
@@ -206,12 +273,37 @@ the S-01 omissions is recorded here so C4/C5 work from one census.
 
 ### B.6 Compiler-confirmed dead code / suppression coverage
 
-_Pending: derived from compiler output (`cargo clippy`/`cargo check` diagnostics
-and targeted `cargo check` feature configurations), never textual search. Scope:
-confirm F-18/F-19/F-21 still present as described; enumerate `dead_code`
-allowances the compiler actually exercises; record the renderer SAFETY-lint
-baseline (F-03) only when C3 runs, after pp2c's renderer files are no longer in
-flight._
+**Method (compiler-driven, not textual search).** Each command below is a
+non-mutating `cargo rustc ... -- --force-warn dead_code`; `--force-warn` promotes
+`dead_code` to a warning even through `#[allow(dead_code)]` /
+`cfg_attr(..., allow(dead_code))`, so every suppressed candidate is exercised
+while the normal `clippy -D warnings` gate remains the unsuppressed-cleanliness
+witness. All five exited 0. Raw logs:
+`/tmp/opencode/dec2-c0/deadcode-*.log`.
+
+| Crate / configuration | Forced diagnostics | Adjudication |
+|---|---|---|
+| engine-persist (default) | `authenticate_audit_tx_unused` `sqlite/reclaim_exec.rs:660`; `ArchiveSeal.path` `migrate.rs:708`; `discover_keyed_set` `reclaim/discovery.rs:1298` | F-18, F-19, F-20 confirmed at C0; C2/C3 scope |
+| engine-renderer (default) | `ReleaseFailed` `vulkan.rs:525`; `VulkanContext.entry` `vulkan/context.rs:64`; `QuarantinedUpload.ticket` `vulkan/staging.rs:514` | all three documented retain/reserved cases: escalation arm named by design; loader-lifetime `entry` (explicit retain list); diagnostic reservation for a future per-ticket sweep. No C2 candidate |
+| engine-slice (default) | none | the asset surface is consumed in this configuration |
+| engine-slice (`--no-default-features --features sqlite`) | `register_asset`, `attach_asset`, `asset_references`, `read_asset` (`app/scene/assets.rs:87-170`), `asset_path`, `ASSET_DIR` | F-20 blanket `allow(dead_code)` confirmed in this configuration; C3 narrowing must cover all three feature shapes |
+| engine-slice (`--no-default-features`) | none | the asset surface is not compiled in this configuration |
+
+F-21 (`engine-renderer/src/scene_contract_design.rs`) is a compiler-visible
+private module with 145/145 lines of `//!` documentation and zero non-comment
+tokens; its only inbound references are comments
+(`scene_description.rs:141,876`, `renderer.rs:1139`,
+`vulkan/pipelines.rs:2092`). It has no executable consumers, so C2's verbatim
+relocation is a documentation move, not a behavior change.
+
+The renderer SAFETY-comment lint baseline (F-03) is deliberately not captured
+here: pp2c is actively editing engine-renderer, and the diagnostic census must
+be taken on the coordinated post-pp2c tree in C3.
+
+### B.7 Found, not in register (unrelated defects)
+
+None at C0. (S-01..S-07 are register-completeness findings, tracked in Part A,
+not unrelated code defects.)
 
 ### B.7 Found, not in register (unrelated defects)
 
