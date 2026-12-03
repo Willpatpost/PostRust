@@ -273,7 +273,12 @@ n=$(grep -c 'expected_results=' "$wf")
 # with the workflow's own awk; a shard pin that moves without its
 # siblings reconciling fails here — the same forced-touchpoint
 # discipline as the workflow's own count gates).
-aggregate_passed=2033
+# (P2-macOS a1, 2026-12-03, the pp2c lane) +11 renderer: the
+# loader-stack witness battery (10 platform-independent + the
+# cfg-gate twin per platform; no new binary, ignored/result lines
+# unmoved) — the shard sum moves 2033 -> 2044, MEASURED 409/0/9 at
+# the lane tree 163e0ee (debug and release, the predicted +11).
+aggregate_passed=2044
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
