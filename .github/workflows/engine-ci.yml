@@ -66,6 +66,18 @@ on:
       - "README.md"
       - "docs/README.md"
       - "docs/PLAYER-INPUT.md"
+      # (dec2 campaign, 2026-12-03) The December 2026 audit set joins
+      # the list, same reason as the entries above (branch protection
+      # demands a green run on every PR; docs-only PRs touching
+      # maintained records must be verifiable): the consolidated
+      # register and its ruling log, the three audit sources, the
+      # campaign log and baseline manifest the execution lanes will
+      # add, and the Ergo subagent archive (provenance). The landing
+      # is owner-ruled (2026-12-03): visibility, not adoption - CD-07
+      # (control-plane entry-document status) remains unruled.
+      - "docs/dec2*.md"
+      - "docs/GLM*Dec2.md"
+      - "docs/ergo-archive/**"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
