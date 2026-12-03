@@ -8,18 +8,20 @@ the owner is veto-holder; this session never merges. Register of record:
 lands). Rulings: `docs/dec2rulings.md` — never edited here.
 
 **Base at C0 start:** `origin/main` = `1aef8bbf54bd0e325ac53b24ed90b58ed23fec14`.
-**Landing constraint:** PR #142 (dec2 docs set + CI paths entries) is OPEN/HELD on
-the `docs/GLM*Dec2.md` coverage finding. Until it merges, a docs-only PR touching
-only `docs/dec2*.md` fires zero required checks from `main` and is unmergeable
-(PR #120 class). C0 work is done now and staged on the lane branch; the first
-docs-only landing is sequenced behind #142's resolution. Re-check #142 before
-every landing.
+**Landing constraint (resolved):** PR #142 MERGED 21:29:55Z (`dacde49`) and
+PR #143 (the rig-lead-owned `docs/GLM*Dec2*.md` glob fix) MERGED 23:10:30Z
+(`164f9dd`). The sequencing condition is MET — docs-only dec2 PRs now fire the
+full CI matrix from `main`. Standing rule remains: re-check `origin/main` right
+before every landing and merge it into the lane branch; the workflow file is
+never touched here (`.github/workflows/engine-ci.yml` is one-writer,
+rig-lead-owned). C0 landed as **PR #144** from tree `a4baaae` (carrying
+`164f9dd`).
 
 ## Lane register
 
 | Lane | Item (register row) | Branch | PR | Evidence summary | Status |
 |---|---|---|---|---|---|
-| C0 | Completeness sweep + baseline manifest (`docs/dec2baseline.md`) | `ee/dec2-c0-baseline` | pending #142 | Sweep S-01..S-07 (register-completeness findings); fmt/clippy/shards/selftest/fingerprint/save/census in `dec2baseline.md` Part B | in-flight |
+| C0 | Completeness sweep + baseline manifest (`docs/dec2baseline.md`) | `ee/dec2-c0-baseline` | **#144** (open; lead merges) | Sweep S-01..S-07; fmt/clippy/selftest/docs-gate 0; shards 2,033/2/48 + heavy 1,008/69/93 + renderer release 398/0/9 + headless E10 all match pins; fingerprint/save double-runs identical; forced dead-code census; physical/nonblank census | PR open |
 | C1 | Current-truth docs F-04..F-17 (persist boundary, batch-domain prose, front door, roadmap, renderer prose, audio/asset headers, control plane, anchors) + standing destructive-path doc-vs-code sweeps | `ee/dec2-c1-doctruth` (planned) | — | — | pending |
 | C2 | Dead surface F-18/F-19/F-21 + C0 compiler-confirmed items | `ee/dec2-c2-dead-surface` (planned) | — | — | pending |
 | C3 | Lint/suppression narrowing: F-03, F-20, F-30 seen-sets, F-31 test-support, F-27 wording, v1 near-mask ordering | `ee/dec2-c3-lint` (planned) | — | coordinate with pp2c (`ee/pp2m-mac-stack`, engine-renderer): no shared-file interleave; if F-03 lands first, new renderer code carries SAFETY comments | pending |
@@ -35,6 +37,20 @@ every landing.
 None yet. The C0 sweep findings S-01..S-07 are *register-completeness* findings
 (routed to C5/F-36 or named lanes), recorded in `docs/dec2baseline.md` Part A —
 they are not unrelated code defects.
+
+## Session routing and events
+
+- **Owner routing ruling (23:29Z, future spawned agents only):** lane agents that
+  would have run Ergo (normal or hard) run `odu/glm-5.3-w4a8#max` explicitly;
+  explore/read-only agents stay `odu/glm-5.3-w4a8#high`. The lead session stays
+  Ergo#high. Per-lane start/end timestamps go in `[dec2]` LOG lines where
+  convenient (the next hard lane doubles as a GLM#max vs pp2c A/B).
+- **Worktree isolation (owner relay, binding):** one dedicated worktree per lane
+  under `/home/coder/PostRust-worktrees/dec2-<slug>` created before any writes or
+  gate runs; `/home/coder/PostRust` is never a write surface; one writer per file;
+  measurement serialization stands; file-disjoint lanes run in parallel.
+- **Sync checkpoints:** C0 branch merged `dacde49` at `8a8109f` and `164f9dd` at
+  `0a80739`; landing tree `a4baaae` (tree `deb571d`).
 
 ## Cross-references (never edited here)
 
