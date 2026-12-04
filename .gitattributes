@@ -1,1 +1,17 @@
 * text=auto
+
+# (dec2 w-baseline) The perf-baseline artifact tree commits RAW capture
+# bytes verbatim (the campaign's raw-samples law): the routes' stdout/
+# stderr tees, cargo build/test --no-run output, and verbatim /proc
+# dumps. Those bytes are machine-produced evidence — trailing blanks
+# and libtest's "test name ... " alignment spaces included — not
+# hand-written source, so the whitespace gate (git diff --check) is
+# scoped off exactly that class. Every hand-written file and every
+# summarizer-generated table (manifests, summaries, runs.tsv, index/
+# environment json, README/AVAILABILITY) stays fully checked.
+perf-artifacts/**/run-*.stdout.txt -whitespace
+perf-artifacts/**/run-*.stderr.txt -whitespace
+perf-artifacts/**/build/*.txt -whitespace
+perf-artifacts/**/environment/cpuinfo.txt -whitespace
+perf-artifacts/**/environment/meminfo.txt -whitespace
+perf-artifacts/**/environment/loadavg-*.txt -whitespace
