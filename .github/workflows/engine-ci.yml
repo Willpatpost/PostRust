@@ -562,7 +562,16 @@ jobs:
           # sha256-identical to base in BOTH profiles, the composed
           # source round-trips the base monolith byte-for-byte); the
           # shard sum control moves 2028 -> 2033 in step.
-          expected=398
+          # (P2-macOS a1, 2026-12-03, the pp2c lane) +11
+          # platform-uniform passed: the loader-stack witness battery
+          # (10 platform-independent logic witnesses + the cfg-gate
+          # twin per platform; NO new test binary, result lines
+          # unmoved) — RED 8-failed/3-passed against the stubs, GREEN
+          # 11/11 at the lane tree; MEASURED 409/0/9 at 163e0ee (this
+          # step's awk, debug and release, zero failures — the
+          # predicted +11); the shard sum control moves 2033 -> 2044
+          # in step.
+          expected=409
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2635,7 +2644,14 @@ jobs:
           # with rationale (every still-unsupported shape keeps its
           # refusal + a new out-of-both-tiers refusal case); the
           # shard sum control moves 2028 -> 2033 in step.
-          expected=398
+          # (P2-macOS a1, 2026-12-03, the pp2c lane) +11
+          # platform-uniform passed: the loader-stack witness battery
+          # (10 logic witnesses + the cfg-gate twin per platform; NO
+          # new test binary) — RED 8-failed/3-passed against the
+          # stubs, GREEN 11/11 at the lane tree; MEASURED 409/0/9 at
+          # 163e0ee (this step's awk, zero failures — the predicted
+          # +11); the shard sum control moves 2033 -> 2044 in step.
+          expected=409
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)

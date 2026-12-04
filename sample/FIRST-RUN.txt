@@ -5,20 +5,52 @@ This is a portable alpha: a plain directory you copied. There is no
 installer and nothing was written anywhere on the machine by the copy
 itself. To remove it, delete the directory.
 
+What you need differs by platform (the next two sections); the
+first-run steps and everything after them are the same on every
+platform.
+
 What you need
 -------------
 
-- Windows 10 or 11 with a Vulkan-capable graphics driver. The editor
+Windows:
+  Windows 10 or 11 with a Vulkan-capable graphics driver. The editor
   loads the Vulkan loader from the system (the component a GPU driver
   installs); it ships no graphics libraries of its own.
-- Nothing else — no runtime install of any kind. The C-runtime piece
+  Nothing else — no runtime install of any kind. The C-runtime piece
   Windows programs need (`vcruntime140.dll`, about 90 KB) ships in
   this folder beside the executable, and the window layer, the
   database, and every shader are built into the single executable.
 
+Linux:
+  A 64-bit Linux with a Vulkan-capable graphics driver. The editor
+  loads the Vulkan loader (`libvulkan.so.1`) from the system — the
+  component a graphics driver or Mesa provides; it ships no graphics
+  libraries of its own. To check it is there, run this in a terminal:
+  `ldconfig -p | grep libvulkan.so.1` — if nothing prints, install
+  your distribution's Vulkan driver package (`mesa-vulkan-drivers`
+  on Debian and Ubuntu; other distributions name it equivalently) or
+  the GPU vendor's driver, then run the check again.
+  Nothing else — no runtime install of any kind. The C runtime is
+  part of the system itself, and the window layer, the database, and
+  every shader are built into the single executable.
+
+macOS:
+  A Mac (measured on an Apple-silicon MacBook). macOS ships no
+  Vulkan loader of its own, so this folder carries one: the three
+  Vulkan files listed below sit beside the editor, and the editor
+  finds them by itself when it starts — no Vulkan SDK, no runtime
+  install, no setup of any kind. Keep those three files where
+  they are; if they go missing or get damaged, the editor refuses
+  to start with a message naming exactly what to restore
+  (re-copy this folder). The alpha is not code-signed, so the
+  first launch may ask you to confirm it: right-click the editor
+  and choose Open — the standard macOS step for apps like this,
+  and one confirmation covers the whole folder.
+
 What is in this directory
 -------------------------
 
+Windows:
     engine-slice.exe        the editor (run it)
     README.txt              this guide
     crate-mesh.glb          a glTF mesh for the import walkthrough
@@ -27,11 +59,42 @@ What is in this directory
                             needed; Windows puts it beside programs
                             on purpose)
 
+Linux:
+    engine-slice            the editor (run it)
+    README.txt              this guide
+    crate-mesh.glb          a glTF mesh for the import walkthrough
+
+  Three entries, no fourth: the C-runtime piece Windows needs is part
+  of Linux itself, so nothing ships beside the editor, this guide,
+  and the mesh.
+
+macOS:
+    engine-slice            the editor (run it)
+    README.txt              this guide
+    crate-mesh.glb          a glTF mesh for the import walkthrough
+    libvulkan.1.dylib       the Vulkan loader the editor uses
+    libMoltenVK.dylib       the Vulkan driver (MoltenVK — Vulkan on
+                            the Mac's GPU)
+    MoltenVK_icd.json       the driver list pointing at it
+
+  Six entries: macOS does not ship a Vulkan loader, so the alpha
+  carries its own — those three files are what makes
+  double-click-and-run work. They are Apache-2.0-licensed
+  redistributable files, copied beside the editor when this
+  folder was assembled.
+
 First run
 ---------
 
-1. Run `engine-slice.exe` (double-click, or from a terminal). The
-   project hub opens: New, Open, Recent, Settings, Guides, Quit.
+1. Run the editor. On Windows: `engine-slice.exe` (double-click, or
+   from a terminal). On Linux: from a terminal in this directory,
+   `./engine-slice` — if the copy arrived without the executable
+   permission, restore it once (`chmod +x engine-slice`). On macOS:
+   double-click `engine-slice`, or `./engine-slice` from a terminal
+   (the same `chmod +x` note as Linux if the copy lost the
+   permission; the first launch may need the right-click → Open
+   step from "What you need" above). The project hub opens: New,
+   Open, Recent, Settings, Guides, Quit.
 
 2. Choose New and create a project folder (anywhere you like),
    press I (Import), and give it the path to `crate-mesh.glb` (the
@@ -83,7 +146,7 @@ Expected refusals (both leave the project usable)
 --------------------------------------------------
 
 - Missing asset: delete the mesh file inside your project's
-  `assets\` folder, then reopen the project. The project opens, the
+  `assets` folder, then reopen the project. The project opens, the
   room renders, and the crate falls back to the built-in box while a
   typed error line names the missing asset. Edits still save.
   Restore the file and make one more move (or reopen): the mesh
@@ -98,14 +161,15 @@ Where data lives
 ----------------
 
 - A project is a folder: `store.db` (the versioned database),
-  `journal.t1` (the transaction journal), and `assets\` (imported
+  `journal.t1` (the transaction journal), and `assets` (imported
   files, named by their content hash). A project is also bound to
   its folder's location: a copy of the folder made anywhere else
   refuses to open, with a typed error naming the mismatch. Moving a
   project between paths or machines is not supported in this alpha.
 - Editor preferences (the recent-projects list and the default
-  projects directory) live in `%LOCALAPPDATA%\PostRust`, separate
-  from any project.
+  projects directory) live outside any project, per user:
+  `%LOCALAPPDATA%\PostRust` on Windows, `~/.config/postrust` on
+  Linux, `~/Library/Application Support/PostRust` on macOS.
 
 Honest limits of this alpha
 ---------------------------
@@ -118,5 +182,5 @@ Honest limits of this alpha
 - Do not use the backup/restore tools on valuable data yet; that
   release gate is still open.
 - While a mesh is placed, its file must stay in the project's
-  `assets\` folder (the missing-asset behavior above is the honest
+  `assets` folder (the missing-asset behavior above is the honest
   refusal, not data loss).

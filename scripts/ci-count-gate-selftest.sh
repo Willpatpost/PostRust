@@ -265,15 +265,20 @@ n=$(grep -c 'expected_results=' "$wf")
 # file and silently miscount), and the three shards' Linux pins must
 # decompose the superseded aggregate main-shard pin EXACTLY (the sum
 # control: core + persist + renderer = the aggregate_passed /
-# aggregate_ignored / aggregate_results variables defined below —
-# 2033/2/48 today, each landing re-pinned from measured actuals; the
-# bc9-base values were 1937/2/48 at bca4c05 (the astra integration
+# aggregate_ignored / aggregate_results variables defined below
+# (each landing re-pins them from measured actuals); the bc9-base
+# values were 1937/2/48 at bca4c05 (the astra integration
 # merge: renderer 369 -> 371), confirmed green by run 46308852852 at
 # the bc9 base tree f2b5a94 and re-measured per shard on the dev pod
 # with the workflow's own awk; a shard pin that moves without its
 # siblings reconciling fails here — the same forced-touchpoint
 # discipline as the workflow's own count gates).
-aggregate_passed=2033
+# (P2-macOS a1, 2026-12-03, the pp2c lane) +11 renderer: the
+# loader-stack witness battery (10 platform-independent + the
+# cfg-gate twin per platform; no new binary, ignored/result lines
+# unmoved) — the shard sum moves 2033 -> 2044, MEASURED 409/0/9 at
+# the lane tree 163e0ee (debug and release, the predicted +11).
+aggregate_passed=2044
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0

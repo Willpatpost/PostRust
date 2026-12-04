@@ -46,12 +46,12 @@ recursive audits.
   `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
   actuals at each integration — the literals live in `engine-ci.yml` and are the
-  verifiable truth at each tree):** at the 2026-12-01 m5a landing (the glTF SUBSET
-  importer — the M4M5 chain §1c LAW: hand-rolled JSON/GLB/base64 readers, zero
-  dependencies, fail-closed typed refusals, admit-at-import into the SceneProgram
-  tier; the tests-shard legs unmoved through #134) the
-  tests-shard legs are core 713 / persist 922
-  / renderer 398 (sum **2033** passed / 2 ignored / 48 result lines; the core
+  verifiable truth at each tree):** at the 2026-12-03 P2-macOS a1 landing (the
+  pp2c lane: the bundled Vulkan loader stack — module declared, seam rewired,
+  three decision cores filled; the 11-witness battery RED first, then measured
+  debug + release; the m5a snapshot's renderer 398 / aggregate 2033 moved to
+  409 / 2044) the tests-shard legs are core 713 / persist 922
+  / renderer 409 (sum **2044** passed / 2 ignored / 48 result lines; the core
   leg's Darwin variant 647/1/18 — engine-shell is excluded on Darwin, the
   engine-core witnesses are platform-uniform; persist's case statement
   922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
@@ -66,9 +66,11 @@ recursive audits.
   unmoved; the E10 headless counts move 10→12 bins / 4→5 surface — measured,
   not workflow-pinned);
   the main-matrix job's renderer-release leg carries
-  **398 / 0 / 9** (+5 from measured actuals — the mip_chain_pool_oracle battery +
-  the two sRGB-generation witnesses, red-first at a546f08; every existing battery
-  unregressed, post.spv byte-identical to base in both profiles);
+  **409 / 0 / 9** (the P2 a1 lane's +11 witness battery, measured at 163e0ee;
+  the preceding 398 / 0 / 9 was +5 from measured actuals — the
+  mip_chain_pool_oracle battery + the two sRGB-generation witnesses, red-first
+  at a546f08; every existing battery unregressed, post.spv byte-identical to
+  base in both profiles);
   the persist local-only battery's exclusion map is **154
   (153 non-Linux) over 12 result lines**. The five pin-carrying jobs: the main
   matrix (its renderer-release battery), the tests-shard core/persist/renderer
