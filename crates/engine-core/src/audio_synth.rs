@@ -91,7 +91,8 @@ const THUMP_ALPHA: f32 = 0.008;
 const THUMP_MIX: f32 = 0.6;
 
 /// One footstep as mono i16 PCM: a short enveloped noise burst
-/// — seeded white noise through a fast linear attack (4 ms) and
+/// — seeded white noise through a fast linear attack (sample rate /
+/// [`FOOTSTEP_ATTACK_SECONDS_DIVISOR`], ≈10 ms at 48 kHz) and
 /// an exponential-ish decay (the [`FOOTSTEP_DECAY_PER_SECOND`]
 /// repeated-multiplication law), at [`FOOTSTEP_AMPLITUDE`]
 /// peak. Exactly `sample_rate · 0.08` samples — computed in

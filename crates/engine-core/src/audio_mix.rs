@@ -129,14 +129,18 @@ const PAN_GAINS: [[f32; 2]; 65] = [
 ///
 /// The law is evaluated through [`PAN_GAINS`] with LINEAR
 /// interpolation between adjacent entries — no runtime cos/sin
-/// (the libm-free law). Pan values outside [−1, 1] are clamped
-/// (a caller's out-of-range pan is a policy bug; the mixer's
-/// guarded answer is the hard stop, never a NaN). Pan values at
-/// table nodes (multiples of 1/32) return the table entry
-/// exactly; the hard endpoints (1, 0) and (0, 1) and the center
-/// (√2/2, √2/2) are therefore bit-exact known answers.
-/// Interpolated values carry the documented ≤ 7.6e-5 error
-/// against the true equal-power law (see [`PAN_GAINS`]).
+/// (the libm-free law). Finite pan values outside [−1, 1] are
+/// clamped (a caller's out-of-range pan is a policy bug; the
+/// mixer's guarded answer is the hard stop). Pan values at table
+/// nodes (multiples of 1/32) return the table entry exactly; the
+/// hard endpoints (1, 0) and (0, 1) and the center (√2/2, √2/2)
+/// are therefore bit-exact known answers. Interpolated values
+/// carry the documented ≤ 7.6e-5 error against the true
+/// equal-power law (see [`PAN_GAINS`]).
+///
+/// Non-finite inputs are outside this contract: this function
+/// does not sanitize them, and their deterministic public-boundary
+/// policy remains the open CD-03 decision (dec2 F-08).
 pub fn pan_gains(pan: f32) -> (f32, f32) {
     // Table position: pan −1 → 0, 0 → 32, +1 → 64.
     let position = (pan.clamp(-1.0, 1.0) + 1.0) * 32.0;
@@ -167,8 +171,13 @@ pub fn pan_gains(pan: f32) -> (f32, f32) {
 /// Degenerate guards (documented choices, fail-safe audible
 /// rather than silent): a non-positive `ref_distance` or a
 /// non-positive `rolloff` returns 1.0 (no attenuation) — policy
-/// parameters the caller validates upstream; the mixer never
-/// divides by zero or produces NaN.
+/// parameters the caller validates upstream. For finite inputs
+/// these guards keep the denominator positive; the mixer then
+/// never divides by zero or produces NaN.
+///
+/// Non-finite inputs are outside this contract and may propagate
+/// NaN; their deterministic public-boundary policy remains the
+/// open CD-03 decision (dec2 F-08).
 pub fn attenuation(distance: f32, ref_distance: f32, rolloff: f32) -> f32 {
     if ref_distance <= 0.0 || rolloff <= 0.0 || distance <= ref_distance {
         return 1.0;
@@ -197,7 +206,11 @@ pub fn attenuation(distance: f32, ref_distance: f32, rolloff: f32) -> f32 {
 /// the source is on the right/left axis, 0 on the forward axis
 /// AND dead behind, ±0.5 on the 45° diagonals). A source at the
 /// listener's exact position (both projections zero) returns 0
-/// (center) — the guarded answer, never a NaN.
+/// (center) through the explicit coincident-source guard.
+///
+/// Non-finite inputs are outside this contract and may propagate
+/// NaN; their deterministic public-boundary policy remains the
+/// open CD-03 decision (dec2 F-08).
 pub fn pan_from_listener(
     position: [f32; 3],
     listener_pos: [f32; 3],

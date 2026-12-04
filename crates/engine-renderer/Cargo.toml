@@ -6,6 +6,21 @@ rust-version.workspace = true
 description = "PostRust — Vulkan presentation backend (ash)"
 license.workspace = true
 
+# (dec2 F-03, 2026-12-04) Crate-local lint table — exactly ONE lint,
+# deliberately NOT `workspace = true`: the workspace table also
+# carries `unsafe_code = "deny"` (root Cargo.toml [workspace.lints.rust]),
+# which this crate's Vulkan FFI surface cannot take — the Stage-2
+# containment keeps the deny at the SOURCE level (lib.rs
+# `#![deny(unsafe_code)]` with the private `vulkan` module's own
+# `#![allow(unsafe_code)]` override) precisely because a Cargo-level
+# deny rides the rustc command line, which in-source allows cannot
+# override. Inheriting the whole table would break that containment;
+# opting into this one lint alone gives the renderer the same
+# SAFETY-comment parity the other five crates already enforce under
+# the workspace table (nov29audit SHELL-15), with the deny untouched.
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
 [dependencies]
 # Vulkan binding (T-03 investigation concluded: ash 0.38, the de-facto
 # standard raw Vulkan binding, actively maintained, pairs with sdl3-sys's

@@ -52,7 +52,9 @@ is the authoritative statement. [V]
 ## 1. Executive verdict (both audits' verdicts, merged)
 
 PostRust is a six-crate deterministic simulation, persistence, rendering, shell,
-animation, and editor stack (~348 tracked Rust files, 412,786 physical lines) with an
+animation, and editor stack (348 tracked Rust files / 412,786 physical lines at the
+audited `5c9d9d9` snapshot; C5 later measured 349 / 413,654 at `90e5026` — both are
+event-time whole-tree counts; the per-file census of record is §2.4) with an
 unusually strong evidence culture: canonical save bytes, replay fingerprints, exact
 test-count CI pins, allocation witnesses, crash seams, bounded-input contracts, and a
 measurement-before-claims law. The central engineering claim survives adversarial
@@ -236,16 +238,25 @@ each repaired link; commit-pinned permalinks preserved for provenance. [V]
 (`engine-persist/src/sqlite/reclaim_exec.rs:659-765`); the active path is the wrapper at
 `:645-657`. The strongest deletion candidate: private, named unused, drift-prone.
 Delete only it and its suppression, after reference confirmation. [V]
+**C2 event-time annotation (`4572362`, PR #147):** deleted exactly; the forced
+`dead_code` diagnostic is gone while the active wrapper and `authenticate_audit_on`
+remain.
 
 **F-19 — `ArchiveSeal.path` is written but never read** (ERGO — AUD-DEAD-02):
 `migrate.rs:706-710` (rationale), `:746-753` (populate); only `head` participates in
 the report. Remove the field or add a tested diagnostic consumer; do not touch seal
 validation. [V]
+**C2 event-time annotation (`4572362`, PR #147):** the private in-memory field was
+confirmed unserialized and removed with its initializer/suppression; the seal's
+`entry.path()` validation reads and bounded `MIGRATED` decoding remain.
 
 **F-20 — suppression candidates** (ERGO — AUD-DEAD-03): `reclaim/discovery.rs:1294-1305`
 `discover_keyed_set` under `cfg_attr(not(test), allow(dead_code))` (production uses
 `_via`); `app/scene/assets.rs:158` blankets the now-consumed asset impl. Narrow across
 all three feature configurations; compiler output, not textual search. [V]
+**C2 event-time annotation (`4572362`, PR #147):** after F-18/F-19 removal,
+`discover_keyed_set` is the sole remaining engine-persist default-row forced
+diagnostic. It remains F-20/C3's live narrowing lane, not C2-deleted surface.
 
 **F-21 — a design record is compiled as a private production module** (ERGO —
 AUD-DEAD-04, 08): `engine-renderer/src/scene_contract_design.rs` (145 lines) is
@@ -253,6 +264,11 @@ included via `lib.rs:67` though it is a design record, and live comments navigat
 through it. Relocate verbatim to the design/archive area with source-SHA provenance;
 remove the module declaration; repair links (compiler check proves no executable
 consumers). [V]
+**C2 event-time annotation (`4572362`, PR #147):** relocation COMPLETE on that lane
+to `docs/engineering-excellence/designs/CA-14-scene-contract.md` — the original
+8,014 bytes are byte-identical, followed by a marked provenance section; the private
+module declaration is removed and the renderer compiles. Historical old-path
+mentions in this register are preserved as event-time citations, not live navigation.
 
 **Retain list (explicit non-candidates — both audits):** wire/domain strings and legacy
 compatibility readers; crash-test seams and composite activation barriers; test-common
@@ -285,6 +301,21 @@ between the source censuses: the delivered doc's §5.5 numbers are physical **ex
 | `engine-slice/src/main.rs` | 2,690 | 2,609 | Keep one parse authority (ERGO) |
 | `engine-renderer/src/vulkan/frame.rs` | 4,666 | 4,557 | Internally phased; split only if feature work touches it (GLM) |
 | `engine-shell/src/audio.rs` | 2,448 | 2,338 | Two surfaces, independent consumers — consumer-justified split under the second-consumer rule (GLM) — CD-02/CD-13 |
+| `engine-renderer/src/scene_description.rs` | 4,603 | 4,467 | S-01 union row: source-listed second-tier candidate; census alone assigns no C4 home and implies no split (GLM §15) |
+| `engine-renderer/src/submission.rs` | 4,031 | 3,984 | S-01 union row: source-listed second-tier candidate; census alone assigns no C4 home and implies no split (GLM §15) |
+| `engine-core/src/npc_memory.rs` | 3,240 | 2,993 | S-01 union row: C4 seam via GLM P0.5; the ONE retention order must stay in exactly one place |
+| `engine-persist/src/journal.rs` | 5,759 | 5,477 | S-01 union row: census carried; no structural home assigned and no split implied |
+| `engine-persist/src/recovery_classification.rs` | 8,072 | 7,847 | S-01 union row: census carried; no structural home assigned and no split implied |
+| `engine-persist/src/ancestry_witness.rs` | 7,533 | 7,340 | S-01 union row: census carried; no structural home assigned and no split implied |
+| `engine-persist/src/local/exclusion_tests.rs` | 9,251 | 9,161 | S-01 union row: census carried; no structural home assigned and no split implied |
+
+**S-01 completeness correction (C5 packet, adjudicated C1).** The original 12
+rows above were the AUD §5.5 list plus `vulkan/frame.rs` and `audio.rs` — not
+the union of the three source censuses. The final seven rows are the
+source-listed omissions, measured at the C0 tree and already recorded in
+`dec2baseline.md` B.5; this register now carries the same complete 19-row union.
+Only `npc_memory` gains a structural-home pointer (the existing GLM P0.5 seam);
+the other rows are census carriage, not new split commitments.
 
 Invariant warnings that travel with any split (GLM §13.1): the ONE retention order in
 `npc_memory` must stay in exactly one place; each wire-invisible rebuild rule stays
@@ -308,7 +339,7 @@ single; the `cell_grid` constants above.
 | F-33 | Windows directory-sync no-op (ratified limitation; mitigated by `ProcessCrashOnly` tier honesty and the OC-P2 reclamation refusal) | GLM §13.15 |
 | F-34 | Dark modules `pub` in production builds (documented inert; dangerous halves feature-gated) | GLM §13.16 |
 | F-35 | Location-bound projects as a UX cliff (owner-ruled design consequence; recovery-path wording not surveyed end-to-end) + alpha prepared-not-released | BOTH (GLM §13.12, AUD-PROD-01) → CD-06 |
-| F-36 | Record-vs-tree minor discrepancies (m2c "three passthroughs" vs four; shader 21/9 note vs 23/11/91; pipeline expects 3→4). Census variance resolved by the §2.4 re-measure: spine 16,015 and player.rs 5,945 were nonblank counts against physical 16,539/6,221; `vulkan/frame.rs` recorded as 4,557 in both source docs is the nonblank count — physical is 4,666 | GLM §15 + §2.4 re-measure → C5 reconciliation |
+| F-36 | Record-vs-tree minor discrepancies (m2c "three passthroughs" vs four; shader 21/9 note vs 23/11/91; pipeline expects 3→4). Census variance resolved by the §2.4 re-measure: spine 16,015 and player.rs 5,945 were nonblank counts against physical 16,539/6,221; `vulkan/frame.rs` recorded as 4,557 in both source docs is the nonblank count — physical is 4,666 | GLM §15 + §2.4 re-measure → C5 reconciliation (PR #146); C1 integration: the seven S-01 rows are now carried above, GLM's variance records remain historical evidence, and C5's whole-tree snapshot at `90e5026` is 349 tracked Rust files / 413,654 physical lines (earlier 348 / 412,786 retained as event-time) |
 
 ### 2.6 P3 — hygiene
 
@@ -455,8 +486,10 @@ landing bit-compared against the slower path.
   sqrt-only with rationale); deterministic debugging fixtures. Scripting hosts and new
   dependencies stay owner-gated (CD-09/CD-10).
 - **R5 — measured optimization.** Selection from W1–W12 only; renderer arc A (the
-  four-step material-count migration recorded in `scene_contract_design.rs`, then
-  bindless, multithreaded recording, GPU-driven culling) with W6/W7 evidence first.
+  four-step material-count migration recorded in `scene_contract_design.rs` at the
+  audited tree — C2 event-time `4572362`/PR #147 relocated the CA-14 record to
+  `docs/engineering-excellence/designs/CA-14-scene-contract.md` — then bindless,
+  multithreaded recording, GPU-driven culling) with W6/W7 evidence first.
 - **R6 — breadth and differentiators.** Asset pipeline (BCn first — the rig is
   NVIDIA), UI toolkit, renderer arc B, 2D pass family, editor hardening; then the
   determinism cash-ins (lockstep/rollback networking, time-travel debugging UX,
@@ -484,7 +517,7 @@ NEW = created by this consolidation.
 | CD-08 | Goal posture: "most optimized" pursued within the tie-break law (determinism/correctness outrank speed) — the law is the moat, not the brake | Keep the law | GLM D-1 |
 | CD-09 | Scripting ladder timing: Rust-native step 1 now; Rhai/wasmi gate only on measured external need | As stated | GLM D-2 |
 | CD-10 | Dependency additions under breadth pressure (fonts, physics sub-features, netcode transport): each against the elimination ladder | Hand-roll-first, case-by-case | GLM D-3 |
-| CD-11 | The two unratified policies on destructive persistence paths (F-23): deletion-prefix resume Option A/B/C; prior-batch premise trust | Ratify before Phase R4 grows the write surface | GLM D-4 |
+| CD-11 | The two unratified policies on destructive persistence paths (F-23): deletion-prefix resume Option A/B/C; prior-batch premise trust. **Evidence note (dec2-sweep1 at `90e5026`, behavior only):** the SQLite provider's pass 1 deletes inside ONE transaction (`sqlite/reclaim_exec.rs:496-498`), so a genuine interruption rolls back to all-present; a deletion-prefix-shaped absence on SQLite is therefore always external degradation, yet the provider accepts it under the same pending Option A/B/C tolerance (`:499-504`). The local provider's genuine-interruption rationale does not transfer to SQLite. This records the accepted current shape and does not ratify or recommend an option | Ratify before Phase R4 grows the write surface; the owner decision must account for the SQLite atomic-rollback nuance | GLM D-4 + dec2-sweep1 §4 |
 | CD-12 | Scratch-key (F-11): corrected doc now, or strengthen the entropy source within the zero-dep pillar | Corrected doc; revisit only if scratch transport crosses a trust boundary | GLM D-5 |
 | CD-13 | `CUES` table (F-28): keep pinned or generate during the audio.rs split (removing the hazard class) | Generate during the split — if CD-02 picks audio.rs first; otherwise a standalone landing | GLM D-6 (conditioned by CD-02) |
 | CD-14 | `WIRE_MAXIMUM` (F-24): leave documented default + convention-enforced `restore_with_limits`, or make limits mandatory at the crossing | Leave open until the v2 anchor lands; then mandatory | GLM D-8 |

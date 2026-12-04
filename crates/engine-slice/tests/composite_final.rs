@@ -7,10 +7,12 @@
 //! missing, hash-mismatched, hash-valid-but-malformed, and
 //! domain-unreadable suffixes all refuse; the trusted cursor never
 //! advances on failure), the cold/suffix/hot accounting agreement,
-//! and the production-default activation-refusal proof (a genuinely
-//! feature-disabled process: this test file runs WITHOUT the
-//! composite-test-fixture feature — it is NOT in the required-features
-//! set and contains NO activation calls).
+//! and the explicit-activation half of the publication barrier. The
+//! fixture feature reaches TEST builds only through the dev-dependency
+//! (the production binary never sees it), and the tests below call
+//! `test_enable_composite_publication()` explicitly before publishing.
+//! The production-default refusal is the separate `composite_default_off`
+//! binary, whose own process never activates.
 
 use engine_persist::composite_manifest::{self, CompositeManifest, ManifestEntry, SectionKind};
 use engine_persist::local::LocalFileMedium;

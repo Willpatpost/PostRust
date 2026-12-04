@@ -178,6 +178,7 @@ snapshot above.
 | `audits/*` (pre-handover set) | **frozen** audit evidence: strict-audit-IV, core/persist/renderer/shell/slice, full-95408c9 |
 | `INDEPENDENT-AUDIT-be910bf.md` | **frozen** independent audit (at this directory's ROOT, not under `audits/` — the placement the row below formerly misstated) |
 | `designs/T10-oversized-lane.md` | kept: cited by the live audit's SIM-08 finding (removable when the audit becomes historical) |
+| `designs/R2-D0-scene-document-contract.md` | kept: the dec2 R2 D0 scene-document contract (CD-04's approved D0, PROPOSED for owner ratification; the D1–D3 stages cite it — removable when R2 D3 closes) |
 | `FUTURE-APP.md` | the engine-app product plan (owner-ratified direction, D-EE-13) |
 | `FUTURE-SCRIPTING-AND-DEPS.md` | the scripting ladder, dependency elimination, build-own physics (D-EE-13) |
 

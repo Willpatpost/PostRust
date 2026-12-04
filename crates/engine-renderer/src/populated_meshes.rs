@@ -204,10 +204,10 @@ pub fn humanoid_mesh() -> Vec<ProxyVertex> {
 /// (E-S1, DECISION-A06 §4: moved here from the animation module —
 /// the derivation consumes THIS module's unskinned mesh, a renderer
 /// asset; `SkinnedVertex` and `BOX_JOINT` come from engine-animation.
-/// The animation compatibility shim re-exports this function so the
-/// `crate::animation::skinned_humanoid_mesh` and
-/// `engine_renderer::animation::skinned_humanoid_mesh` paths are
-/// stable.)
+/// The stable public path is `engine_renderer::skinned_humanoid_mesh`
+/// (the root re-export); `animation` keeps a crate-internal alias for
+/// its own consumers — the old `engine_renderer::animation::
+/// skinned_humanoid_mesh` public path was deleted at E-S3.)
 pub fn skinned_humanoid_mesh() -> Vec<SkinnedVertex> {
     let unskinned = humanoid_mesh();
 

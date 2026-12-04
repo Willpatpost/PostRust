@@ -272,8 +272,9 @@ mod tests {
     /// EXACTLY (the hand-rotated known answer), and the shipped
     /// mesh's weights sum to one. (E-S1: stayed renderer-side — it
     /// consumes the shipped `skinned_humanoid_mesh`, a renderer
-    /// asset — and now reaches `skin_vertex`/`SkinnedVertex` THROUGH
-    /// this shim's re-exports, the path-stability proof.)
+    /// asset — and reaches `skin_vertex`/`SkinnedVertex` through this
+    /// module's crate-internal aliases of `engine-animation`, the
+    /// post-E-S3 internal-path proof.)
     #[test]
     fn skin_vertex_rigid_follows_its_joint() {
         let skeleton = humanoid_skeleton();
