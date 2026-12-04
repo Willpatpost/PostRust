@@ -278,7 +278,14 @@ n=$(grep -c 'expected_results=' "$wf")
 # cfg-gate twin per platform; no new binary, ignored/result lines
 # unmoved) — the shard sum moves 2033 -> 2044, MEASURED 409/0/9 at
 # the lane tree 163e0ee (debug and release, the predicted +11).
-aggregate_passed=2044
+# (dec2 CD-03, 2026-12-04, the audio non-finite hardening lane)
+# +4 core: engine-core lib +3 (the audio_mix non-finite refusal
+# battery) + engine-shell lib +1 (the listener-path
+# counted-refusal witness) — the shard sum moves 2044 -> 2048,
+# MEASURED 717/2/25 at the lane tree (the workflow's own awk,
+# exit 0, zero failures; the core Darwin pin moves 647 -> 650 by
+# the platform-uniform inference).
+aggregate_passed=2048
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -347,10 +354,10 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=647' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=650' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 647/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 650/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta

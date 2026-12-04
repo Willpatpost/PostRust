@@ -2350,11 +2350,25 @@ jobs:
           # platform-uniform inference (engine-core is not excluded
           # there); the shard sum control moves 2019 -> 2021 in
           # step.
-          expected=713
+          # (dec2 CD-03, 2026-12-04, the audio non-finite hardening
+          # lane — F-08, owner-ruled) +4 platform-uniform passed:
+          # engine-core lib 467 -> 470 (the audio_mix non-finite
+          # refusal battery — pan_gains/attenuation/
+          # pan_from_listener guarded fallbacks, RED first) +
+          # engine-shell lib 40 -> 41 (the listener-path
+          # counted-refusal witness over the new pans_refused
+          # counter) — MEASURED 717/2/25 at the lane tree (this
+          # step's awk, exit 0, zero failures; the pre-lane
+          # baseline measured 713/2/25 at the same tree SHA
+          # 2397349); the Darwin leg moves 647 -> 650 by the
+          # platform-uniform inference (engine-core only — bc10
+          # excludes engine-shell there); the shard sum control
+          # moves 2044 -> 2048 in step.
+          expected=717
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=647
+            expected=650
             expected_ignored=1
             expected_results=18
           fi
