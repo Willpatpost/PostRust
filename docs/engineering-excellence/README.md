@@ -4,7 +4,34 @@
 before any package work. This file is the concise index; details live in the linked
 files. One status page, no monolithic log.
 
-**AUTHORITATIVE STATUS (2026-11-30, the nov29audit DOCS-08 reconciliation):** the
+**CURRENT STATUS (2026-12-04, at main `90e5026` = PR #145 from `ee/pp1m-mac-docs`):**
+the **nov29audit engagement is CLOSED — 109/109 at the owner ceiling** (P2 12/12 /
+P3 33/33 / P4 64/64; the register closure `600641b`, final content SHA `ae6c6bf`,
+the closure run 46553139772 all 20 checks green). The two P3 items the na15 record
+below last carried as remaining both landed: SHELL-03 (the na17 citation pass,
+PR #112 = `3f76940`) and DOCS-09 (PR #121 = `0bb0780`, the closed-unmerged #120's
+records folded through it — the register `fe1e4f4` records P3 COMPLETE 33/33).
+**A06 is complete** — E-S3 (the shim deletion + the root re-point) at `fcecedd`
+and E-S4 (the minimal-consumer re-measure, "THE A06 MIGRATION COMPLETE" per its
+landing record) at `915e09c`. The governing engagement since the close is the
+**dec2 consolidation-and-cleanup campaign** (the C0 baseline
+[dec2baseline.md](../dec2baseline.md), the findings register
+[dec2consolidated.md](../dec2consolidated.md), the rulings
+[dec2rulings.md](../dec2rulings.md)), its waves landed through PRs #141–#145 (the
+register branch `docs/dec2audit` at #142, the C0 baseline branch
+`ee/dec2-c0-baseline` at #144) — this tree is the #145 product. The CI pin snapshot
+in the pins bullet below (the 2026-12-03 pp2c refresh) is current at this tree —
+the shard literals re-verified against `engine-ci.yml` at `90e5026`: core 713 /
+persist 922 / renderer 409; heavy g1 647 / g2 104 / g3 257; renderer-release 409;
+persist local-only excluded 154 (153 non-Linux) over 12 result lines. Whole-tree
+census measured at `90e5026` (2026-12-04): **349 tracked `*.rs` files, 413,654
+physical lines** (`git ls-files '*.rs' | wc -l`;
+`git ls-files -z '*.rs' | xargs -0 wc -l | tail -1`) — the per-hotspot census of
+record is the dec2 register's §2.4 re-measure (physical/nonblank, convention-named).
+
+**AUTHORITATIVE STATUS (2026-11-30, the nov29audit DOCS-08 reconciliation —
+EVENT-TIME historical block, superseded where it dates itself by the 2026-12-04
+snapshot above):** the
 governing engagement is the **nov29audit** — the November 29/30 full-project audit
 (109 findings across the six crates, the build surface, CI, scripts and the
 maintained docs; the findings record `nov29audit.md` and the per-finding register
@@ -20,20 +47,23 @@ witness first, seat teeth check, the workflow's own awk measurements, pin
 companions from actuals only). The nov29audit P2 wave is landed (the durable-input
 bounds, the public-path panics, the exact-arithmetic edges, the soak-flag
 strictness, the revision-grouped restage, the DOCS-02/03 control-plane refresh);
-the P3 waves are landing lane by lane (the register branch is the live per-finding
-state). The relay state (lease, queue, the sitting orchestrator) lives outside the
-repo in `~/postrust-logs/review-campaign/STATE.md` + `LOG.md` — the campaign
+the P3 waves landed lane by lane to the engagement close (the closure record
+lives in the 2026-12-04 snapshot above). The relay state (lease, queue, the
+sitting orchestrator) lives outside the repo in
+`~/postrust-logs/review-campaign/STATE.md` + `LOG.md` — the campaign
 discipline is unchanged: verify-before-merge, pins only from measured actuals,
 recursive audits.
 
 - **Baseline:** `main` @ `5b9316742b2f9fe4d0fca2a9743275f91a2ff6aa` = tag
   `pre-excellence-5b93167` (unchanged; the charter's one permitted tag).
 - **Integration:** `main` (PRs only; never pushed to directly by lanes). Origin
-  carries main plus the campaign's `ee/*` lane branches and the `docs/nov29audit`
-  register branch; the pre-campaign integration branch
+  carries main plus the campaign's `ee/*` lane branches and the `docs/nov29audit` +
+  `docs/dec2audit` register branches; the pre-campaign integration branch
   `refactor/engineering-excellence` was deleted after its PR #75 merge (the CI
   push filter was reconciled to this at the DOCS-06 fix).
-- **Campaign state at the na15 landing (PR #111, through main `d419a65` = PR #110):**
+- **Campaign state at the na15 landing (PR #111, through main `d419a65` = PR #110) —
+  EVENT-TIME (2026-11-30/12-01), retained as history; superseded by the 2026-12-04
+  snapshot above:**
   the nov29audit P2s landed (na1–na5: PERSIST-01/SLICE-01, RENDER-01/02,
   CORE-01/02, SHELL-01, PERSIST-02 + DOCS-02/03), the s31/M2 items, and the P3
   waves 1–4: **31 of 33 P3 findings** (the scoreboard was recounted 2026-11-30 —
@@ -41,7 +71,8 @@ recursive audits.
   register on `docs/nov29audit` carries the provenance) — every landing with its
   measured pin companions. Remaining: SHELL-03 (the na17 citation pass, in
   flight) and DOCS-09 (owner-confirm-first by directive — never lands
-  unconfirmed). The frozen prior
+  unconfirmed) — BOTH SINCE LANDED (PR #112 `3f76940`; PR #121 `0bb0780`; the
+  closure record in the 2026-12-04 snapshot above). The frozen prior
   records (`FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md`, `REVIEW-REGISTER.md`,
   `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
@@ -85,9 +116,11 @@ recursive audits.
   (the seat lands those; a lane's report carries the prediction).
 - **Owner items open:** the device/rig bars (see `NEXT-STEPS.md` §2 — the
   IDEA-BOARD §1 rows; G1's exposed-vs-occluded comparison, G5's display delta,
-  the E8 fixed-camera compare among them) and the nov29audit ratification items
-  the landing lanes file on the register (the DOCS-05 entry-document inventory
-  edit and the DOCS-06 new-branch CI rule among the first).
+  the E8 fixed-camera compare among them) and the ratification items the landing
+  lanes filed on the register (the DOCS-05 entry-document inventory edit and the
+  DOCS-06 push-filter reconciliation both landed at `be7250a`, the na15 docs batch;
+  the future-side-branch push-CI rule itself stays the filed owner ratification
+  item — no policy invented, per its register row).
 
 ## The eight rubrics (each ≥ 9/10, independently reviewed — charter §9)
 
@@ -119,8 +152,12 @@ Post-split structure: `engine-renderer/src/vulkan.rs` is a root facade over `vul
 (7 module files + `passes/`); `engine-persist/src` carries `local/`, `sqlite/`,
 `reclaim/` submodule trees under root facades. `engine-animation` (the A06/T19
 extraction) is the sixth workspace crate — pure skeleton/clip/pose evaluation, GPU
-packing renderer-side. The line census at `1d4ecc9` (pre-campaign) recorded
-production ≈ 126k / test ≈ 205k lines; the bonus cleanup wave re-measures.
+packing renderer-side. The line census at `1d4ecc9` (pre-campaign, EVENT-TIME)
+recorded production ≈ 126k / test ≈ 205k lines; the dec2 campaign's census of
+record is the register's §2.4 re-measure at `5c9d9d9`
+([dec2consolidated.md](../dec2consolidated.md) — per-hotspot physical/nonblank,
+convention-named), and the whole-tree count at `90e5026` lives in the 2026-12-04
+snapshot above.
 
 ## File map
 
@@ -133,6 +170,8 @@ production ≈ 126k / test ≈ 205k lines; the bonus cleanup wave re-measures.
 | `AGENTS.md` | session/lane registry (orchestrator relay holders, lanes, audits) |
 | `DECISIONS.md` | program decisions D-EE-01..D-EE-13 |
 | `DECISION-<PKG>-*.md` | current-campaign decision docs (owner-ratification vehicles) |
+| [`DECISION-R9-cascade-for-retirement.md`](DECISION-R9-cascade-for-retirement.md) | the legacy `cascade_for` retirement + its forced write set (owner-ratified 2026-12-01 on the rig session's row-5 device proof) — indexed per the dec2 baseline S-02 |
+| [`DECISION-M4-journal-as-undo.md`](DECISION-M4-journal-as-undo.md) | the journal-as-undo adapter's recovery semantics (lane m4b's recorded choice, M4M5 chain directive §1b) — indexed per the dec2 baseline S-02 |
 | `NEXT-STEPS.md` | the owner's morning decision list (open items the campaigns leave at their owner-gated ceilings) |
 | `IDEA-BOARD.md` | the §-numbered future-work board (cited by README owner items; the F-1/F-2 optimization outcomes live in §3.12) |
 | `FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md` | **frozen** pre-handover records (the overnight log stays readable: the live audit cites its T13/T14 revert record) |
