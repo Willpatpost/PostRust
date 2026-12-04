@@ -68,3 +68,50 @@ by-SHA citations of merged lanes resolve from main (preservation is for unmerged
 content only; the nov29audit-pre-rat lesson). The lead swept the fifteen dec2 lane
 branches, each verified an ancestor of main before deletion; pp1m/pp2m sweep with
 their live pod worktrees.
+
+## 2026-12-04 — the morning set's contact-session supplement (owner live in the
+contact session ~16:08Z, relayed directly; folded by the lead at lead contact per
+the channel law; the verbatim relay is filed in the campaign store at
+reports/dec2-owner-morning-rulings-2026-12-04-contact.md)
+
+Ruled beyond the four CD rows above (same set, same authority):
+
+| # | Item | Ruling |
+|---|---|---|
+| residuals | L1 (F-06 fourth dispatch arm) + M2 (F-15 selected-only weapon HUD clause) | **BOTH DISPATCHED** as fix lanes |
+| C4 | the split order | **CONTINUES per CD-02**: `crossing.rs` next (audio.rs landed as #151 with the CD-13 CUES generation), then `hub.rs`, then the §2.4 census candidates, `spine.rs` last |
+| new-harness | W2/W5 vs W10/W11 | **W2 (10k-cell wrapper) + W5 (paired 60Hz runner) POD-side** (dispatched); **W10 (audio-callback timing) + W11 (editor-cold-interactive) rig-shaped** — queue for the owner-rig sessions |
+| CD-05 | the rig session | **GO** — the lead runs W6 (populated-corner-frame) + W7 (render-scaling-residency) + the K-slope release-curve verification with the owner at the next sitting; the d81f120 baselines are the denominators and the landed #154 checklist the guide; results arrive through the lead channel; no dispatch blocked on it |
+| CD-06 | destructive-persistence phase | **stays closed until the M5 gates pass** — no action |
+
+Record-truth outcomes (ruled with the set, one each):
+
+- **A — the overnight CD-04 provenance**: NO owner message ruling CD-04 exists in
+  the relay-53 log at 02:23:52Z. What the log records there is the R2-D0 dispatch
+  ("CD-04 RULED 'Approve D0 as specified' — the overnight GO's named non-gated
+  work item"), and the overnight GO's own text names the D0 design doc as
+  "CD-04's prescribed first step, work not a ruling". INTEGRITY FINDING (recorded
+  plainly per the owner's word): the overnight row above (commit 660e363,
+  04:56:40Z, rig-side) cites an owner relay that does not resolve in the pod
+  relay record, records as ruled what the authorizing GO framed as work, and was
+  a rig-side edit of this lead-maintained file; the pod relay's own 02:23:52Z
+  line carried the same overstatement. The content stands — doubly ratified
+  today (this set + PR #160); the provenance does not.
+- **B — channel law**: reaffirmed with the repair; the paragraph above stands.
+- **C — branch hygiene**: the fifteen-branch dec2 sweep verified (zero dec2-*
+  heads remain on origin); the pp sweep EXECUTED by the lead's hand after #160
+  landed — pp1l, pp1m, pp2m each verified an ancestor of main with a clean
+  worktree, then worktree + local branch + remote branch deleted; #160's own
+  vehicle deleted post-merge per the restored convention. Census: main +
+  docs/nov29audit.
+- **D — bookkeeping**: 63 commits / 16 PRs since 164f9dd (the brief's 41 counted
+  only the standing-go window; #144 C0 landed 00:37Z, pre-go); the overnight
+  zero-delta verifications were the pod lead seat's own-hand lead-channel
+  method; the contact seat independently re-verified 16/16 PR merges zero-delta,
+  #145's pp1m tree-identity claim, and all pp2m binding conditions.
+
+Dispatched on receipt (the DISPATCH NOW list, all through the lead channel): the
+D1 lane, the CD-03 lane, the two residual lanes (L1, M2), the CD-07 adoption
+commit, the crossing.rs split lane, the W2/W5 harness authoring, and CD-11's
+tabling step (implementation follows the mapping, under the guard). No
+/tmp/opencode cleanup ordered.

@@ -2,6 +2,7 @@
 
 - [Engine review at `d2e8fdc` (2026-11-29)](ENGINE-REVIEW-2026-11-29.md) records eight findings, their evidence, and proposed regression tests.
 - [Desktop editor development roadmap](EDITOR-ROADMAP.md) sequences project safety, the first durable scene edit, play mode, and an installable alpha.
+- [December 2026 consolidated audit register](dec2consolidated.md) is the maintained control-plane entry doc (owner ruling 2026-12-04, CD-07: ADOPT): the merged findings register, cleanup program, workload portfolio, roadmap, and owner decision register for the December 2026 audit; the three source audits ([docs/GLMDec2Audit.md](GLMDec2Audit.md), [docs/GLMForwardPlanDec2.md](GLMForwardPlanDec2.md), and the `docs/ergo-archive/` material) remain provenance, unchanged.
 
 The engineering program's control plane lives in **`engineering-excellence/`** —
 start at its `README.md`. Everything else from the earlier development eras
