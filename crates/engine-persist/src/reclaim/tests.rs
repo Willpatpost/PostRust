@@ -887,10 +887,7 @@ fn the_generic_append_refuses_the_begin_family() {
     let root = std::env::temp_dir().join(format!(
         "s7-occ1-gate-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = LocalFileMedium::open(&root).unwrap();
@@ -1014,10 +1011,7 @@ fn the_generic_append_refuses_every_completion_family_domain() {
     let root = std::env::temp_dir().join(format!(
         "s7-c1f1-gate-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = LocalFileMedium::open(&root).unwrap();
@@ -1196,10 +1190,7 @@ fn the_composite_admission_refuses_the_begin_family() {
     let root = std::env::temp_dir().join(format!(
         "s7-occ1-comp-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = LocalFileMedium::open(&root).unwrap();
@@ -1385,10 +1376,7 @@ fn the_v1_ledger_publication_refuses_a_saturated_head_epoch_typed() {
     let root = std::env::temp_dir().join(format!(
         "s7-f14-ledger-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = LocalFileMedium::open(&root).unwrap();
@@ -1702,10 +1690,7 @@ fn the_survivor_walk_reads_each_content_object_once_per_record() {
     let root = std::env::temp_dir().join(format!(
         "p3l7-persist04-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     // The corpus objects: the legacy /1 save domain — no ledger

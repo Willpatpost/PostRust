@@ -88,10 +88,7 @@ pub(super) fn temp_db(label: &str) -> (std::path::PathBuf, SqliteMedium) {
     let path = std::env::temp_dir().join(format!(
         "s7-c5b-{label}-{}-{}.db",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     let medium = SqliteMedium::open(&path).unwrap();
     (path, medium)

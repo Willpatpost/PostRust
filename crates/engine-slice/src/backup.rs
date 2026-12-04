@@ -1614,10 +1614,7 @@ mod tests {
             let path = std::env::temp_dir().join(format!(
                 "s7-pp-b1-inline-{name}-{}-{}",
                 std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
+                crate::test_roots::next_seq()
             ));
             std::fs::create_dir_all(&path).expect("create test root");
             TestDir(path)
