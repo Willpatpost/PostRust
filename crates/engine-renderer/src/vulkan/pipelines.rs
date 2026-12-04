@@ -390,7 +390,7 @@ impl CornerPipelineGroup {
 
 impl Drop for CornerPipelineGroup {
     fn drop(&mut self) {
-        // SAFETY (RENDER-08, ctx-outlives-self): dereferencing
+        // SAFETY: (RENDER-08, ctx-outlives-self) dereferencing
         // `self.ctx` is sound because the group never outlives its
         // context — it is dropped (or adopted, its handles nulled by
         // `adopt_into`) before the assembly call that created it
