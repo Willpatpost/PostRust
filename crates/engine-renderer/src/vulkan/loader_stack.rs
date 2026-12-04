@@ -516,10 +516,10 @@ mod tests {
             let path = std::env::temp_dir().join(format!(
                 "engine-renderer-loader-stack-{}-{}-{name}",
                 std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
+                {
+                    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                }
             ));
             std::fs::create_dir_all(&path).unwrap();
             Scratch(path)

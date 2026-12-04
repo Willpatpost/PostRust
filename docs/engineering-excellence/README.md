@@ -20,12 +20,15 @@ landing record) at `915e09c`. The governing engagement since the close is the
 [dec2rulings.md](../dec2rulings.md)), its waves landed through PRs #141–#145 (the
 register branch `docs/dec2audit` at #142, the C0 baseline branch
 `ee/dec2-c0-baseline` at #144) — this tree is the #145 product. The CI pin snapshot
-in the pins bullet below (the 2026-12-03 pp2c refresh + the 2026-12-04 dec2-d1
-heavy-g1 re-pin) is current at this tree — the shard literals re-verified
-against `engine-ci.yml` (pp2c at `90e5026`; the dec2-d1 g1 move 647 → 683
-measured with the workflow's own awk at the dec2-d1 lane tree, sum 1008 → 1044):
-core 713 /
-persist 922 / renderer 409; heavy g1 683 / g2 104 / g3 257; renderer-release 409;
+in the pins bullet below (the 2026-12-03 pp2c refresh, then the 2026-12-04 #166
+CD-03 and #169 flake-corrective shard moves composed with the dec2-d1 heavy-g1
+re-pin) is current at this tree — the shard literals re-verified
+against `engine-ci.yml` (pp2c at `90e5026`; CD-03 core 713 → 717 and the
+corrective persist 922 → 923 / g1 647 → 648 through #169; the dec2-d1 lane's
++36 composed via the #169 conflict-resolution re-measure — g1 648 → 684, heavy
+sum 1009 → 1045, measured with the workflow's own awk at the resolved head):
+core 717 /
+persist 923 / renderer 409; heavy g1 684 / g2 104 / g3 257; renderer-release 409;
 persist local-only excluded 154 (153 non-Linux) over 12 result lines. Whole-tree
 census measured at `90e5026` (2026-12-04): **349 tracked `*.rs` files, 413,654
 physical lines** (`git ls-files '*.rs' | wc -l`;
@@ -85,14 +88,15 @@ recursive audits.
   three decision cores filled; the 11-witness battery RED first, then measured
   debug + release; the m5a snapshot's renderer 398 / aggregate 2033 moved to
   409 / 2044) the tests-shard legs are core 713 / persist 922
-  / renderer 409 (sum **2044** passed / 2 ignored / 48 result lines; the core
-  leg's Darwin variant 647/1/18 — engine-shell is excluded on Darwin, the
+  / renderer 409 (sum **2049** passed / 2 ignored / 48 result lines — the #166
+  CD-03 +4 and the #169 flake corrective +1 composed over the pp2c 2044; the core
+  leg's Darwin variant 650/1/18 — engine-shell is excluded on Darwin, the
   engine-core witnesses are platform-uniform; persist's case statement
-  922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
+  923/920/869 — the a12 flow witness is unix-gated, Windows +7); the heavy
   battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 683 / g2 104 / g3 257 (sum
-  **1044 / 69 / 93**; g1 +2 + g3 +2 from measured actuals at the lane tree
+  the heavy-shard matrix's THREE groups — g1 684 / g2 104 / g3 257 (sum
+  **1045 / 69 / 93**; g1 +2 + g3 +2 from measured actuals at the lane tree
   5aea367 — the wf1 walkthrough-findings lane: the front-door ruling's parse
   and corpus witnesses [zero args → the hub, --stdin → the prompt, the headless
   typed refusal], red-first at 623f1b7, the deliberate owner-authorized CLI
@@ -102,7 +106,10 @@ recursive audits.
   authored scene document, OWNER-RATIFIED under CD-04] moves g1 +36 — the
   engine-slice lib authored-document battery, red-first at the permissive
   draft + teeth x3, no new binaries, the census stays 81, ignored/result
-  lines unmoved);
+  lines unmoved; the #169 conflict resolution then composes the flake
+  corrective's +1 — the crossing lib's concurrent-mint witness — with this
+  lane's +36: g1 648 → 684 and the sum 1009 → 1045, re-measured at the
+  resolved head with the workflow's own awk);
   the main-matrix job's renderer-release leg carries
   **409 / 0 / 9** (the P2 a1 lane's +11 witness battery, measured at 163e0ee;
   the preceding 398 / 0 / 9 was +5 from measured actuals — the
@@ -188,6 +195,7 @@ snapshot above.
 | `designs/R2-D0-scene-document-contract.md` | kept: the dec2 R2 D0 scene-document contract (CD-04's approved D0, PROPOSED for owner ratification; the D1–D3 stages cite it — removable when R2 D3 closes) |
 | `designs/CA-14-scene-contract.md` | kept: the scene-contract design record relocated byte-identically from the engine-renderer crate by dec2 C2, cited by the renderer's scene-binding-family docs (removable when the G8 family generalization lands) |
 | [`R3-RIG-LEG-PREP.md`](R3-RIG-LEG-PREP.md) | kept: the dec2 R3 prep lane's owner-rig checklist for the M5 distribution gate's two physical legs (the clean-Windows walkthrough + both semaphore-replacement branches on the GPU), with the lane's pod-side headless replay/sample evidence at `39a22c2` (removable when the M5 gate closes and the walkthrough record supersedes it) |
+| [`CD-11-F-23-RULED-SHAPE-MAPPING.md`](CD-11-F-23-RULED-SHAPE-MAPPING.md) | kept: the dec2 CD-11 tabling lane's guard table — the source audit's VERBATIM Option A/B/C (sourced from the in-code policy-status comments + the P2-R1 git history, per the recorded citation finding) mapped against the owner's 2026-12-04 ruled shape; the verdict is a synthesis with two stop-and-record deltas (the local clause's interruption-point evidence class; the prior-batch premise trust's journal evidence class) the owner must confirm before the implementing lane proceeds (removable when the CD-11 implementation lands and the rulings row supersedes it) |
 | `FUTURE-APP.md` | the engine-app product plan (owner-ratified direction, D-EE-13) |
 | `FUTURE-SCRIPTING-AND-DEPS.md` | the scripting ladder, dependency elimination, build-own physics (D-EE-13) |
 

@@ -20,14 +20,10 @@ use engine_persist::sqlite::SqliteMedium;
 use engine_persist::{Hash, StoredObject};
 
 fn temp_root(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "s7-k2c1-{name}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = std::env::temp_dir().join(format!("s7-k2c1-{name}-{}-{}", std::process::id(), {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    }));
     std::fs::create_dir_all(&root).unwrap();
     root
 }

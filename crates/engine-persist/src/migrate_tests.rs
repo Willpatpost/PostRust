@@ -34,11 +34,9 @@ struct TestDir(PathBuf);
 impl TestDir {
     fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!(
-            "s7-pp-b1-migrate-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            "s7-pp-b1-migrate-{name}-{}-{}",
+            std::process::id(),
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&path).unwrap();
         TestDir(path)

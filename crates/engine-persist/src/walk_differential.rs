@@ -590,10 +590,7 @@ impl Case {
         let root = std::env::temp_dir().join(format!(
             "s7-wdiff-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         fs::create_dir_all(&root).unwrap();
         Case {

@@ -38,6 +38,22 @@
 //! (√2/2, √2/2), so both channels sum to constant power (a
 //! centered source is neither quieter nor louder than a hard-
 //! panned one). The runtime evaluates it through [`PAN_GAINS`].
+//!
+//! # THE NON-FINITE POLICY (CD-03, dec2 F-08 — owner-ruled
+//! 2026-12-04)
+//! Every public float entry point below is TOTAL: a non-finite
+//! input (NaN or ±inf) is REFUSED to a deterministic guarded
+//! fallback — the CENTER gains for [`pan_gains`], no attenuation
+//! (1.0) for [`attenuation`], the CENTER pan (0.0) for
+//! [`pan_from_listener`] — never a propagating NaN ("the mixer's
+//! guarded answer is the hard stop"). The refusal is deterministic
+//! (the same input always yields the same guarded answer) and it
+//! is COUNTED by the caller that owns telemetry — the mixer's
+//! device layer counts it fail-visibly (`pans_refused`); this
+//! module is pure math with no counters, no state, by law. Finite
+//! inputs are untouched by the guards: their arithmetic — and
+//! therefore every fingerprint and save byte — is bit-identical
+//! to the pre-policy shape.
 
 /// The equal-power pan table: 65 entries, entry `i` at pan
 /// `−1 + i/32` (angle `i·π/128`), `[left, right]` gains.
@@ -138,10 +154,22 @@ const PAN_GAINS: [[f32; 2]; 65] = [
 /// carry the documented ≤ 7.6e-5 error against the true
 /// equal-power law (see [`PAN_GAINS`]).
 ///
-/// Non-finite inputs are outside this contract: this function
-/// does not sanitize them, and their deterministic public-boundary
-/// policy remains the open CD-03 decision (dec2 F-08).
+/// NON-FINITE INPUTS (CD-03, the module's policy): a NaN or ±inf
+/// pan is REFUSED to the guarded CENTER answer — the table's
+/// center node, bit-exact (√2/2, √2/2) — the fail-safe audible
+/// choice: a refused source stays centered and audible, never a
+/// NaN gain pair (which the i16 boundary would silently saturate
+/// to silence) and never a hard stop (which ±inf's clamp
+/// saturation used to pick by accident). The caller that owns
+/// telemetry counts the refusal; this pure function has no
+/// counter by the module's no-state law.
 pub fn pan_gains(pan: f32) -> (f32, f32) {
+    if !pan.is_finite() {
+        // CD-03: the guarded center answer — the table's center
+        // node, bit-exact, deterministic for every non-finite
+        // input class (NaN, +inf, −inf) alike.
+        return (PAN_GAINS[32][0], PAN_GAINS[32][1]);
+    }
     // Table position: pan −1 → 0, 0 → 32, +1 → 64.
     let position = (pan.clamp(-1.0, 1.0) + 1.0) * 32.0;
     let lower = (position as usize).min(PAN_GAINS.len() - 2);
@@ -175,18 +203,32 @@ pub fn pan_gains(pan: f32) -> (f32, f32) {
 /// these guards keep the denominator positive; the mixer then
 /// never divides by zero or produces NaN.
 ///
-/// Non-finite inputs are outside this contract and may propagate
-/// NaN; their deterministic public-boundary policy remains the
-/// open CD-03 decision (dec2 F-08).
+/// NON-FINITE INPUTS (CD-03, the module's policy): a NaN or ±inf
+/// `distance`, `ref_distance`, or `rolloff` is REFUSED to 1.0 —
+/// the same fail-safe audible choice as the degenerate guards
+/// (a refused source stays audible; the anomaly is heard, never
+/// a silent NaN, which the i16 boundary would saturate to
+/// silence). The caller that owns telemetry counts the refusal;
+/// this pure function has no counter by the module's no-state
+/// law.
 pub fn attenuation(distance: f32, ref_distance: f32, rolloff: f32) -> f32 {
+    if !distance.is_finite() || !ref_distance.is_finite() || !rolloff.is_finite() {
+        // CD-03: the fail-safe audible refusal — a non-finite
+        // parameter never becomes a NaN gain (pre-hardening, a
+        // NaN fell through every comparison guard below and
+        // NaN-poisoned the division and the clamp).
+        return 1.0;
+    }
     if ref_distance <= 0.0 || rolloff <= 0.0 || distance <= ref_distance {
         return 1.0;
     }
     let denominator = ref_distance + rolloff * (distance - ref_distance);
     if denominator <= 0.0 {
-        // Unreachable while the guards above hold (denominator ≥
-        // ref_distance > 0); kept as the belt-and-braces NaN
-        // refusal for malformed f32 inputs.
+        // Unreachable while the guards above hold (finite inputs
+        // keep the denominator ≥ ref_distance > 0; non-finite
+        // inputs are refused at the top) — kept as the
+        // belt-and-braces refusal, never a division by a
+        // non-positive denominator.
         return 1.0;
     }
     (ref_distance / denominator).clamp(0.0, 1.0)
@@ -208,15 +250,34 @@ pub fn attenuation(distance: f32, ref_distance: f32, rolloff: f32) -> f32 {
 /// listener's exact position (both projections zero) returns 0
 /// (center) through the explicit coincident-source guard.
 ///
-/// Non-finite inputs are outside this contract and may propagate
-/// NaN; their deterministic public-boundary policy remains the
-/// open CD-03 decision (dec2 F-08).
+/// NON-FINITE INPUTS (CD-03, the module's policy): any non-finite
+/// coordinate in `position`, `listener_pos`, `listener_forward`,
+/// or `listener_right` is REFUSED to the guarded CENTER pan 0.0 —
+/// the ratio form's `inf − inf` (coincident infinities in the
+/// delta) and `inf/inf` (an infinite projection over an infinite
+/// combined magnitude) never become a NaN pan. The belt at the
+/// ratio: FINITE inputs of overflowing magnitude (a source near
+/// f32::MAX against a multi-component basis sums both
+/// projections past f32::MAX) refuse to center too — "never a
+/// NaN" is unconditional. The caller that owns telemetry counts
+/// the input refusal; this pure function has no counter by the
+/// module's no-state law.
 pub fn pan_from_listener(
     position: [f32; 3],
     listener_pos: [f32; 3],
     listener_forward: [f32; 3],
     listener_right: [f32; 3],
 ) -> f32 {
+    if !position.iter().all(|v| v.is_finite())
+        || !listener_pos.iter().all(|v| v.is_finite())
+        || !listener_forward.iter().all(|v| v.is_finite())
+        || !listener_right.iter().all(|v| v.is_finite())
+    {
+        // CD-03: the guarded center answer — deterministic for
+        // every non-finite input class, killing the inf − inf
+        // and inf/inf formations before they form.
+        return 0.0;
+    }
     let delta = [
         position[0] - listener_pos[0],
         position[1] - listener_pos[1],
@@ -229,7 +290,17 @@ pub fn pan_from_listener(
         + delta[2] * listener_forward[2];
     let combined = right_projection.abs() + forward_projection.abs();
     if combined > 0.0 {
-        (right_projection / combined).clamp(-1.0, 1.0)
+        let pan = (right_projection / combined).clamp(-1.0, 1.0);
+        if pan.is_finite() {
+            pan
+        } else {
+            // The belt-and-braces totality guard (the attenuation
+            // denominator-guard precedent): every INPUT was
+            // finite, but overflowing magnitudes can make both
+            // projections inf — the ratio inf/inf. The guarded
+            // answer is center; never a NaN out.
+            0.0
+        }
     } else {
         0.0
     }
@@ -442,6 +513,120 @@ mod tests {
         assert_eq!(
             pan_from_listener([0.0, 0.0, 0.0], moved, forward, right),
             1.0
+        );
+    }
+
+    /// CD-03 (dec2 F-08, the owner-ruled hardening 2026-12-04): a
+    /// non-finite pan is REFUSED to the guarded CENTER answer —
+    /// the table's center node, bit-exact — never a propagating
+    /// NaN. The pre-hardening shape propagated NaN through the
+    /// clamp (NaN passes), the index cast (`NaN as usize` = 0),
+    /// both interpolation guards (every comparison is false on
+    /// NaN), and the lerp; ±inf clamped to a hard stop only by
+    /// accident of saturation. All three non-finite classes now
+    /// take ONE deterministic answer.
+    #[test]
+    fn pan_gains_non_finite_inputs_refuse_to_center() {
+        let center = pan_gains(0.0);
+        for pan in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let (left, right) = pan_gains(pan);
+            assert_eq!(
+                (left, right),
+                center,
+                "pan {pan} refuses to the guarded center answer"
+            );
+            assert!(left.is_finite() && right.is_finite(), "never a NaN gain");
+        }
+    }
+
+    /// CD-03: a non-finite distance, `ref_distance`, or `rolloff`
+    /// is REFUSED to 1.0 — the fail-safe audible answer, the same
+    /// documented choice as `attenuation`'s own degenerate guards
+    /// (a refused source stays audible; the anomaly is heard,
+    /// never a silent NaN). Pre-hardening, a NaN fell through
+    /// every comparison guard (`NaN <= ref` is false,
+    /// `denominator <= 0.0` is false) and NaN-poisoned the
+    /// division and the clamp.
+    #[test]
+    fn attenuation_non_finite_inputs_refuse_to_fail_safe_audible() {
+        for distance in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(
+                attenuation(distance, 4.0, 1.0),
+                1.0,
+                "distance {distance} refuses to no-attenuation"
+            );
+        }
+        for ref_distance in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(
+                attenuation(8.0, ref_distance, 1.0),
+                1.0,
+                "ref_distance {ref_distance} refuses to no-attenuation"
+            );
+        }
+        for rolloff in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(
+                attenuation(8.0, 4.0, rolloff),
+                1.0,
+                "rolloff {rolloff} refuses to no-attenuation"
+            );
+        }
+    }
+
+    /// CD-03: any non-finite coordinate on the listener path
+    /// (source position, listener position, or either basis
+    /// vector) is REFUSED to the guarded CENTER pan 0.0 — the
+    /// `inf/inf` and `inf − inf` formations the ratio law can
+    /// otherwise produce never become a NaN pan. The belt case at
+    /// the bottom: FINITE inputs of overflowing magnitude (a
+    /// source near f32::MAX against a three-component basis makes
+    /// both projections inf → `inf/inf`) also refuse to center —
+    /// "never a NaN" is unconditional, not scoped to finite
+    /// magnitudes.
+    #[test]
+    fn pan_from_listener_non_finite_inputs_refuse_to_center() {
+        let forward = [0.0, 0.0, 1.0];
+        let right = [1.0, 0.0, 0.0];
+        let listener = [0.0, 0.0, 0.0];
+        // A poisoned basis vector: the right projection overflows
+        // to inf while the combined magnitude is inf — the audit's
+        // inf/inf listener pathway (NaN pre-hardening).
+        let poisoned_right = [f32::INFINITY, 0.0, 0.0];
+        assert_eq!(
+            pan_from_listener([5.0, 0.0, 0.0], listener, forward, poisoned_right),
+            0.0,
+            "an infinite basis vector refuses to center"
+        );
+        // A NaN anywhere on the path (source, listener, basis).
+        assert_eq!(
+            pan_from_listener([f32::NAN, 0.0, 0.0], listener, forward, right),
+            0.0
+        );
+        assert_eq!(
+            pan_from_listener([5.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0], forward, right),
+            0.0
+        );
+        assert_eq!(
+            pan_from_listener([5.0, 0.0, 0.0], listener, [0.0, f32::NAN, 1.0], right),
+            0.0
+        );
+        // The coincident infinities: position and listener both
+        // infinite form `inf − inf` in the delta.
+        let infinite = [f32::INFINITY, 0.0, 0.0];
+        assert_eq!(
+            pan_from_listener(infinite, infinite, forward, right),
+            0.0,
+            "inf − inf in the delta refuses to center"
+        );
+        // The overflow belt: every input FINITE, but the
+        // three-component basis sums both projections past f32::MAX
+        // — the ratio would be inf/inf. The basis shape is
+        // irrelevant to the magnitude case; the point is totality.
+        let wide = [1.0, 1.0, 1.0];
+        let source = [1.2e38, 1.2e38, 1.2e38];
+        assert_eq!(
+            pan_from_listener(source, listener, [1.0, 1.0, -1.0], wide),
+            0.0,
+            "finite-but-overflowing magnitudes refuse to center"
         );
     }
 
