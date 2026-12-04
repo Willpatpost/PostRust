@@ -1,0 +1,33 @@
+# perf-w2-10k-cell — the W2 `spine-10k-active` exact-cell wrapper
+# (dec2audit.md §8.5 W2 + §8.6-1 "required active-work wrappers").
+#
+# A STANDALONE measurement package, deliberately NOT a workspace
+# member (the root Cargo.toml's member list is owner territory and the
+# CI census — clippy's live units, the count-gate pins — must not
+# move): the empty `[workspace]` table below makes this manifest its
+# own workspace root, so `cargo metadata`/`cargo fmt --all`/clippy at
+# the repository root never see it. It is measured tooling exactly
+# like scripts/perf-baseline.sh — built by that runner (phase 1,
+# build/09) into the lane-local target dir and executed as the
+# `w2-10k-active` route.
+#
+# The dependency shape is the DOCUMENTED headless composition
+# (crates/engine-slice/Cargo.toml, DECISION-E10): default-features =
+# false compiles no SDL/Vulkan/naga and no SQLite — the sustained-load
+# cell machinery is pure CPU. The committed Cargo.lock pins the
+# resolution so the runner's `--offline` build is reproducible from
+# the local registry cache.
+
+[package]
+name = "perf-w2-10k-cell"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+engine-core = { path = "../../crates/engine-core" }
+engine-slice = { path = "../../crates/engine-slice", default-features = false }

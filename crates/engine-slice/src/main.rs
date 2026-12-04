@@ -2315,6 +2315,32 @@ mod tests {
         );
     }
 
+    /// The front door's FOURTH branch (the F-06 residual the dec2
+    /// C1 review closeout registered 2026-12-04): a presentation
+    /// build WITHOUT SQLite has no persistence backend for the hub,
+    /// so the zero-argument default refuses typed — naming the
+    /// missing feature exactly as the explicit `--app` flag does
+    /// there (the wf1 shape, `parse_command`'s no-mode comment) —
+    /// never a silent fall-back to the stdin prompt. `--stdin` stays
+    /// the explicit prompt route in this composition too (the
+    /// unconditional witness above). The exact message is pinned:
+    /// the refusal is a product surface.
+    #[test]
+    #[cfg(all(not(feature = "sqlite"), feature = "presentation"))]
+    fn presentation_without_sqlite_zero_arguments_refuse_typed_naming_the_missing_backend() {
+        assert_eq!(
+            refusal(&[]),
+            "--app requires the sqlite feature (the no-mode default is the project hub)"
+        );
+        // Positional junk falls through to the same refusal (the
+        // no-mode guard's considered minimal-change shape — an
+        // ignored junk token stays ignored, never a new error class).
+        assert_eq!(
+            refusal(&["extra"]),
+            "--app requires the sqlite feature (the no-mode default is the project hub)"
+        );
+    }
+
     #[test]
     fn ambiguous_mode_selection_is_refused() {
         // The cascade silently resolved these by precedence order

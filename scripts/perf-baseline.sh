@@ -34,10 +34,14 @@
 # unratified): every number here is a measured denominator, pod-
 # observational. W6/W7 are owner-rig legs and are NEVER run here;
 # W10/W11 need new harnesses and are recorded as named-unavailable.
-# The W2 exactly-10k-active cell and the W5 paired-60 Hz runner are
-# likewise recorded as named-unavailable (both need wrapper code;
-# separate lanes per the audit's own "add only missing ... wrappers"
-# boundary). See AVAILABILITY.md (written by the summarizer).
+# The W2 exactly-10k-active cell and the W5 paired-60 Hz runner ARE
+# in this runner (the dec2 w2w5 lane): the two measurement wrappers
+# the audit named — standalone packages under scripts/ (deliberately
+# NOT workspace members; the root member list and the CI census stay
+# untouched), built by phase 1 into the lane-local target dir and
+# executed as the w2-10k-active / w5-paired-60hz routes through the
+# same public engine entry points the existing routes use. See
+# AVAILABILITY.md (written by the summarizer).
 #
 # TRIAL PROTOCOL (07 §6.3, referenced by consolidated §4): timing
 # routes run ONE retained cold/warm-up entry (run-00 — the first
@@ -139,10 +143,23 @@ if [ -z "${CARGO_TARGET_DIR:-}" ]; then
   export CARGO_TARGET_DIR
 fi
 BIN="$CARGO_TARGET_DIR/release/engine-slice"
+# The two measurement wrappers (dec2 w2w5 lane): standalone packages
+# under scripts/, built by phase 1 into the same lane-local target
+# dir. NOT workspace members — see each package's Cargo.toml.
+W2_BIN="$CARGO_TARGET_DIR/release/perf-w2-10k-cell"
+W5_BIN="$CARGO_TARGET_DIR/release/perf-w5-paired-60hz"
 
 command -v python3 >/dev/null 2>&1 || die "python3 is required (stdlib only)"
 command -v git       >/dev/null 2>&1 || die "git is required"
 [ -x "$BIN" ] || [ "$SKIP_BUILD" -eq 0 ] || die "--skip-build but $BIN is missing"
+# A selected wrapper route with --skip-build needs its built binary
+# (the same honest refusal as the product binary above).
+if printf '%s\n' "$ROUTE_SEL" | grep -qw w2-10k-active; then
+  [ -x "$W2_BIN" ] || [ "$SKIP_BUILD" -eq 0 ] || die "--skip-build but $W2_BIN is missing (the w2-10k-active route needs it)"
+fi
+if printf '%s\n' "$ROUTE_SEL" | grep -qw w5-paired-60hz; then
+  [ -x "$W5_BIN" ] || [ "$SKIP_BUILD" -eq 0 ] || die "--skip-build but $W5_BIN is missing (the w5-paired-60hz route needs it)"
+fi
 
 # The lavapipe environment for the two device-needing correctness
 # routes (the pod has no physical GPU; a software rasterizer is
@@ -163,7 +180,7 @@ LAVAPIPE_PREFIX="env SDL_VIDEODRIVER=offscreen LD_LIBRARY_PATH=$VULKAN_LOCAL/usr
 # Every command is the EXISTING route; the W tags map to dec2audit
 # §8.5 (10-report numbering; the CD-17 fold is unratified).
 # --------------------------------------------------------------------------
-TIMING_ROUTES="w1-entity-scale w2-locomotion w2-sustained-demo w2-matrix w2-envelope w3-behavior w3-queued-0 w3-queued-100 w3-queued-1000 w3-queued-10000 w3-queued-100000 w4-collide-1 w4-collide-8 w4-collide-64 w4-collide-512 w4-collide-4096 w5-persistence instr-ab w12-shell-soak"
+TIMING_ROUTES="w1-entity-scale w2-locomotion w2-sustained-demo w2-matrix w2-envelope w2-10k-active w3-behavior w3-queued-0 w3-queued-100 w3-queued-1000 w3-queued-10000 w3-queued-100000 w4-collide-1 w4-collide-8 w4-collide-64 w4-collide-512 w4-collide-4096 w5-persistence w5-paired-60hz instr-ab w12-shell-soak"
 CORRECTNESS_ROUTES="oracle-fingerprint oracle-save w1-sim-double w1-sim-determinism w3-sustained-test w4-core-spatial w5-pp w5-persist-demo w8-core-alloc w8-animation-alloc w8-shell-audio w8-census-repack w9-history w9-residency w9-retention-model w12-s6 w12-e10-parity w12-real-soak w12-soak-loop"
 ALL_ROUTES="$TIMING_ROUTES $CORRECTNESS_ROUTES"
 [ -z "$ROUTE_SEL" ] && ROUTE_SEL=$ALL_ROUTES
@@ -175,7 +192,7 @@ done
 
 route_kind() {
   case "$1" in
-    w1-entity-scale|w2-*|w3-behavior|w3-queued-*|w4-collide-*|w5-persistence|instr-ab|w12-shell-soak) echo timing ;;
+    w1-entity-scale|w2-*|w3-behavior|w3-queued-*|w4-collide-*|w5-persistence|w5-paired-60hz|instr-ab|w12-shell-soak) echo timing ;;
     *) echo correctness ;;
   esac
 }
@@ -188,7 +205,10 @@ route_kind() {
 # heavy shards' exact shape); the other crates' batteries plain debug
 # (the core/persist shards' shape); the product binary and the two
 # ignored measurement legs (census_repack, the 60 s shell soak) in
-# RELEASE — the standing measurement rule. The debug shape for the
+# RELEASE — the standing measurement rule; the two wrapper routes
+# (w2-10k-active via $W2_BIN, w5-paired-60hz via the bespoke block
+# below — it needs fresh campaign/evidence dirs per run) in RELEASE —
+# the same standing rule. The debug shape for the
 # correctness batteries is a measured decision, not convenience: the
 # engine-core K-slope battery (witness_query_cost_is_flat_in_ledger_
 # size) asserts scan-growth ratios calibrated for the unoptimized
@@ -215,6 +235,7 @@ route_cmd() {
     w4-collide-512)    printf '%s\n' "$BIN --benchmark-perf-sweep collide-512" ;;
     w4-collide-4096)   printf '%s\n' "$BIN --benchmark-perf-sweep collide-4096" ;;
     w5-persistence)    printf '%s\n' "$BIN --benchmark-persistence" ;;
+    w2-10k-active)     printf '%s\n' "$W2_BIN" ;;
     instr-ab)          printf '%s\n' "$BIN --benchmark-instrumentation" ;;
     w12-shell-soak)    printf '%s\n' "cargo test --release -p engine-shell --test soak -- --ignored --nocapture" ;;
     w1-sim-determinism) printf '%s\n' "cargo test -p engine-slice --features engine-slice/crash-test-seams --test sim_determinism -- --nocapture" ;;
@@ -238,6 +259,8 @@ route_cmd() {
 # ambient env is captured once, curated, in environment/).
 route_env_note() {
   case "$1" in
+    w2-10k-active) echo "ambient pod environment; headless CPU route (the perf-w2-10k-cell wrapper binary — the sustained-load cell machinery via its public entry points); the /proc sampler observes the wrapper process itself" ;;
+    w5-paired-60hz) echo "ambient pod environment; headless CPU route (the perf-w5-paired-60hz wrapper binary — the campaign machinery via its public entry points, SQLite provider; the frame side is the harness's own deadline-paced loop, no device); the /proc sampler observes the wrapper process itself" ;;
     w12-real-soak) echo "$LAVAPIPE_PREFIX — lavapipe software ICD, CORRECTNESS ONLY, never timing evidence; the external watchdog wraps the engine process so the /proc sampler observes the watchdog, not the engine" ;;
     w12-soak-loop) echo "$LAVAPIPE_PREFIX — lavapipe software ICD, CORRECTNESS ONLY, never timing evidence (the Stage-1 SDL loop soak's frame pacing on a software rasterizer is not GPU evidence)" ;;
     w12-shell-soak) echo "ambient pod environment; SDL dummy driver forced in-test; the /proc sampler observes the cargo parent — the battery's own printed rss lines are the memory evidence" ;;
@@ -354,6 +377,28 @@ if [ "$SKIP_BUILD" -ne 1 ]; then
   else
     cat "$OUT/build/08-persist-tests-debug.txt" >&2
     die "cargo test --no-run (engine-persist debug) failed"
+  fi
+  # 9. The W2 exact-10k-cell wrapper (dec2 w2w5 lane): the standalone
+  #    measurement package under scripts/perf-w2-10k-cell — its own
+  #    workspace root (never a workspace member), path-dep on the
+  #    tree's crates, RELEASE per the standing measurement rule. The
+  #    committed Cargo.lock pins the resolution.
+  if cargo build --release --manifest-path scripts/perf-w2-10k-cell/Cargo.toml \
+      > "$OUT/build/09-w2-10k-cell-wrapper.txt" 2>&1; then
+    note "perf-w2-10k-cell wrapper built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/09-w2-10k-cell-wrapper.txt"))"
+  else
+    cat "$OUT/build/09-w2-10k-cell-wrapper.txt" >&2
+    die "cargo build (perf-w2-10k-cell wrapper) failed"
+  fi
+  # 10. The W5 paired-60 Hz runner wrapper (dec2 w2w5 lane): the
+  #     standalone package under scripts/perf-w5-paired-60hz — the
+  #     DOCUMENTED headless composition (sqlite, no presentation).
+  if cargo build --release --manifest-path scripts/perf-w5-paired-60hz/Cargo.toml \
+      > "$OUT/build/10-w5-paired-60hz-wrapper.txt" 2>&1; then
+    note "perf-w5-paired-60hz wrapper built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/10-w5-paired-60hz-wrapper.txt"))"
+  else
+    cat "$OUT/build/10-w5-paired-60hz-wrapper.txt" >&2
+    die "cargo build (perf-w5-paired-60hz wrapper) failed"
   fi
 fi
 [ -x "$BIN" ] || die "$BIN is missing (build first, or fix CARGO_TARGET_DIR)"
@@ -500,6 +545,11 @@ echo "phase 3: timing routes ($TRIALS measured processes each, serial)"
 cat /proc/loadavg > "$ENVDIR/loadavg-before-timing.txt" 2>&1
 for route in $ROUTE_SEL; do
   [ "$(route_kind "$route")" = "timing" ] || continue
+  # w5-paired-60hz is timing-kind but bespoke: it needs fresh
+  # campaign/evidence dirs per run (the w5-persist-demo convention) —
+  # the dedicated block after this loop runs it with the same
+  # cold + measured protocol.
+  [ "$route" = "w5-paired-60hz" ] && continue
   echo "  route $route"
   cmd=$(route_cmd "$route")
   init_route_dir "$route" "$cmd"
@@ -514,6 +564,60 @@ for route in $ROUTE_SEL; do
   done
   note "$route: $((TRIALS + 1)) runs captured (1 cold + $TRIALS measured)"
 done
+
+# w5-paired-60hz — the W5 paired 60 Hz integrated runner (dec2 w2w5
+# lane): the wrapper binary over a FRESH campaign + evidence dir pair
+# per run (the w5-persist-demo convention — the collector refuses a
+# pre-existing package and the campaign must never be reused across
+# processes), the timing protocol (cold + measured, serial), each
+# run's campaign and evidence digests + sizes retained beside its raw
+# output, and ONE measured run's evidence packages retained as a
+# size-bounded raw witness (the w12-real-soak convention — the S6-C1
+# streams are this route's primary measurement artifact, kept
+# auditable against the harness's family parse). The wrapper's own
+# output carries the equivalence gates
+# (recovery/roundtrip/close/conservation) and the S6-C1 latency
+# families; a nonzero exit is the failure signal.
+if printf '%s\n' "$ROUTE_SEL" | grep -qw w5-paired-60hz; then
+  route=w5-paired-60hz
+  echo "  route $route (the paired 60 Hz integrated runner — fresh dirs per run)"
+  W5_RUNS_ROOT=/tmp/opencode/perf-baseline-w5-paired
+  init_route_dir "$route" "$W5_BIN <campaign-dir> <evidence-dir>  (cold + $TRIALS measured, fresh dirs per run)"
+  i=0
+  while [ "$i" -le "$TRIALS" ]; do
+    if [ "$i" -eq 0 ]; then label=cold; else label=measured; fi
+    idx=$(printf '%02d' "$i")
+    camp="$W5_RUNS_ROOT/run-$idx/campaign"
+    evid="$W5_RUNS_ROOT/run-$idx/evidence"
+    rm -rf "$camp" "$evid"
+    if run_sampled "$W5_BIN $camp $evid" \
+        "$OUT/$route/run-$idx-$label.stdout.txt" "$OUT/$route/runs.tsv" "$label"; then :; else
+      failed "$route run-$idx-$label exited nonzero (see $route/run-$idx-$label.stdout.txt)"
+    fi
+    find "$camp" -type f | LC_ALL=C sort | xargs sha256sum > "$OUT/$route/run-$idx-campaign.sha256" 2>/dev/null
+    du -sk "$camp" > "$OUT/$route/run-$idx-campaign.size" 2>/dev/null
+    find "$evid" -type f | LC_ALL=C sort | xargs sha256sum > "$OUT/$route/run-$idx-evidence.sha256" 2>/dev/null
+    du -sk "$evid" > "$OUT/$route/run-$idx-evidence.size" 2>/dev/null
+    i=$((i + 1))
+  done
+  # The S6-C1 packages are this route's primary measurement artifact
+  # (the latency families' raw per-sample streams): retain ONE
+  # measured run's evidence root as a size-bounded raw witness (the
+  # w12-real-soak convention — the first measured run, never the cold
+  # entry), so the harness's jsonl family parse stays auditable
+  # against raw bytes in-tree. Above the bound, digests only (named).
+  evi_witness="$W5_RUNS_ROOT/run-01/evidence"
+  if [ -d "$evi_witness" ]; then
+    size_kb=$(awk '{print $1}' "$OUT/$route/run-01-evidence.size")
+    if [ "$size_kb" -le 5120 ] 2>/dev/null; then
+      cp -r "$evi_witness" "$OUT/$route/run-01-evidence"
+      note "$route: run-01 evidence packages retained as the raw witness ($size_kb KiB)"
+    else
+      note "$route: run-01 evidence too large to copy ($size_kb KiB) — digests recorded only"
+    fi
+  fi
+  note "$route: $((TRIALS + 1)) runs captured (1 cold + $TRIALS measured; per-run campaign/evidence digests + sizes retained)"
+fi
 cat /proc/loadavg > "$ENVDIR/loadavg-after-timing.txt" 2>&1
 
 # --------------------------------------------------------------------------

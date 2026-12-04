@@ -1,0 +1,23 @@
+# w4-collide-64 — timing
+
+## headline metrics across the measured processes (median / min / max, n; the cold entry is listed separately and never mixed in)
+
+row	metric	median	min	max	n	cold
+cell-segment_hit	max_ns	35538	13262	51730	10	17094
+cell-segment_hit	mean_ns	706.6	691.5	721.8	10	690.4
+cell-segment_hit	min_ns	394	394	395	10	393
+cell-segment_hit	p50_ns	685	681	695	10	680
+cell-segment_hit	p90_ns	954	936	975	10	936
+cell-segment_hit	p99_ns	1135	1058	1317	10	1057
+cell-sweep_axis	max_ns	26127	10416	83316	10	29457
+cell-sweep_axis	mean_ns	350.4	343.9	359.7	10	343.8
+cell-sweep_axis	min_ns	323	322	325	10	322
+cell-sweep_axis	p50_ns	326	326	329	10	326
+cell-sweep_axis	p90_ns	403	392	410	10	391
+cell-sweep_axis	p99_ns	483	449	616	10	448
+
+process wall (the runner's outer measurement, launch to exit): median 212 / min 209 / max 216 ms over 10 measured processes; cold entry 215 ms
+sampled peak RSS: median 4608 / max 4608 KiB over 11 sampled runs (0 run(s) shorter than the 100 ms poll interval — recorded as unsampled, never as zero)
+
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

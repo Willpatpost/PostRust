@@ -1,0 +1,75 @@
+demo-persist: dir=/tmp/opencode/perf-baseline-real-soak headless=false ticks=600 action-at=none fps=60 frames=none present=fifo validation=On overlay=true scenario=stage6-v1-short soak-wall-seconds=40
+Sektor7 Slice 0 — integrated interactive persistence demonstration
+  campaign: founded · db /tmp/opencode/perf-baseline-real-soak/campaign.db · journal /tmp/opencode/perf-baseline-real-soak/journal.t1
+  recovery anchor verified: 03dd4928bc1e9150ccecd55473e1ed2d25cdda6c096cb1e8ec9240d6745000c3
+  device: cpu llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan 1.4.318)
+  present: fifo (supported: mailbox/fifo) · 5 swapchain images · 1280x720 · validation: true
+  controls: WASD move · mouse look · Q/E roll · R/F up/down · Shift fast · Space action (the region's durable consequence cycle — one at a time) · O overlay · Esc/close quit (runs the graceful durable close)
+--- S6-C3 integrated soak: the measured window opens — 40s · scenario stage6-v1-short (seed 1398032134) ---
+action completed: excursion r0 @ tick 115 (3 ticks) — captured-delta 125 · applied 125 keys @ e382143023b1f518e99add14176496ad240b4204fd7af517cd2bdf7b7011dbfa · credits 0→125
+--- run summary ---
+presented 2390 frames over 40.0s (59.7 fps avg)
+cpu work (poll→present, includes Vulkan waits): p50 5.37 ms · p95 8.19 ms · p99 9.96 ms · max 91.24 ms (2390 samples)
+paced frame interval (incl. pacing sleep): p50 16.78 ms · p95 16.78 ms · p99 16.78 ms · max 91.25 ms (2390 samples)
+gpu render (timestamps, 2388 samples): p50 4.16 ms · p95 6.88 ms · p99 7.27 ms · max 87.28 ms
+present mode fifo · swapchain recreations 0 · validation err/warn 0/0
+region transition boundary (includes confirmation): p95 85.245 ms · p99 85.245 ms · max 85.245 ms (12 ticks)
+region geometry: 0 vertices omitted (peak 9288 / capacity 16384)
+overlay geometry: 0 vertices omitted (peak 6618 / capacity 8192)
+--- simulation summary (the one authoritative session) ---
+config: 10 Hz tick rate · budget 200 · near reserve 60 (default) · catch-up 8/frame
+sim time: advanced 39992.5 ms this session · campaign ticks due 399 = start 0 + session 399 (absolute, never discarded)
+conservation: due 399 == campaign tick 399 + outstanding 0
+campaign tick 399 · executed 18470 · late arrivals 0 · late executions 8239
+backlog pending 375 (near 125 / far 250) · blocked 0 · budget-exhausted ticks 52
+lanes near 10753 (backlogged ticks 52) · far 7717 (backlogged ticks 26)
+orchestrated tick time (gate + transitions + spine): p50 0.073 ms · p95 0.397 ms (per-tick, 399 samples)
+complete boundary time (tick + confirmation + action lifecycle): p50 0.088 ms · p95 0.725 ms · max 85.245 ms (per-tick, 399 samples)
+full-run boundary max 85.245 ms at campaign tick 239 (survives the rolling window)
+watermark max_executed_due 399 · processed_through 302
+npc activity steps 8550 · fingerprints engine-lanes 92b04974aee0405a · state-lanes 46a764c70af951d7
+--- regions ---
+  levels: F E D D D D D E
+  transitions: activations 15 · deactivations 20 · invalid 0
+  reconstruction: activities 14063 · replay 10 / synthesis 5 · captured 233 · reapplied 233
+  activation latency (observational): p50 0.20 ms · p95 0.41 ms · worst 0.41 ms
+  deactivation-install latency (the crossing's director install phase — the FULL crossings carry their own per-transition durations in the evidence regions stream): p50 0.00 ms · p95 0.09 ms · worst 0.10 ms
+  fingerprints: stage4 e13e05f4e4dedddf · held f53209031cd3c264
+--- campaign ---
+  action: excursion r0 @ tick 115 (3 ticks) — captured-delta 125 · applied 125 keys @ e382143023b1f518e99add14176496ad240b4204fd7af517cd2bdf7b7011dbfa · credits 0→125
+  last publication: ACCEPTED db898b31ba34dcfa14aabdfa8819a1d64a6afbc742cca488afb63257e312fc6c (TransactionalWalFull)
+  captures: pending 0 · applied 233 · last commit nothing pending
+  confirmed revision: fa59864799cbc121bd9df63be96cf118636182f7e1ab78c57a4c41ba1623182c
+--- campaign close ---
+  final revision: 536ce392938b6ef520470a3607c15cdbcb4ecf8705c42363558e1c20ab43430a
+  final tier: Some(TransactionalWalFull)
+  lifecycle checkpoint: true · required settled: true
+  completions: 4
+  worker join: clean
+  close: COMPLETE — verified final snapshot + lifecycle checkpoint + settled confirmations + clean join
+--- evidence ---
+schema s6-evidence/2 · scenario stage6-v1-short · verdict COMPLETE
+  frames: produced 2390 · written 2390 · lost 0 · write-failed 0 · flush-failed 0
+  ticks: produced 399 · written 399 · lost 0 · write-failed 0 · flush-failed 0
+  persistence: produced 23 · written 23 · lost 0 · write-failed 0 · flush-failed 0
+  regions: produced 71 · written 71 · lost 0 · write-failed 0 · flush-failed 0
+  memory: produced 40 · written 40 · lost 0 · write-failed 0 · flush-failed 0
+relaunch with the same --demo-persist directory to recover this campaign (no input replay, no duplicated consequences)
+--- S6-C3 integrated soak report ---
+  measured window: requested 40s · actual 40.0s · cutoff reached true
+  cutoff state: campaign tick 399 · fixed-step debt 0 · scripted ticks 399 in window · missing to horizon 0 (horizon 300)
+  coverage (in window): 9/9 phases · horizon reached true (the horizon's final tick is structurally post-cutoff — the gate requires the workload-completeness boundary, never the horizon tick)
+  coverage threshold: the workload-completeness boundary (266 ticks) is a workload-CORRECTNESS threshold — it is NOT evidence of sustained 10 Hz performance throughout the measured window; the performance tolerance is S6-C4's separate owner decision
+  drain: 0 → 0 outstanding · 0 post-cutoff ticks · 0.0 ms (deadline 300s) · completed true · time accounting true
+  drain attribution: the post-cutoff ticks consume the deterministic scripted inputs for already-accrued logical time — honestly attributed to the drain, never counted as in-window coverage
+  scenario: stage6-v1-short · seed 1398032134 · registered 9920 · rejected 0 · verdict PASS
+  cohort 1: expected 200 · executed 200 · queued 0 · blocked 0 · held 0 · missing 0 · duplicates 0 (full-ledger)
+  cohort 2: expected 60 · executed 60 · queued 0 · blocked 0 · held 0 · missing 0 · duplicates 0 (full-ledger)
+  cohort 3: expected 40 · executed 40 · queued 0 · blocked 0 · held 0 · missing 0 · duplicates 0 (full-ledger)
+  cohort 5: expected 9600 · executed 9600 · queued 0 · blocked 0 · held 0 · missing 0 · duplicates 0 (full-ledger)
+  cohort 7: expected 20 · executed 20 · queued 0 · blocked 0 · held 0 · missing 0 · duplicates 0 (full-ledger)
+  terminal scripted ticks: 399/300 (the drain's post-cutoff ticks are included in the terminal count)
+  validation: requested true · active true · err/warn 0/0
+  evidence package: verified complete (independently, from disk)
+  summary: /tmp/opencode/perf-baseline-real-soak/soak-summary.json
+  workload gate: PASS

@@ -1,0 +1,9 @@
+S6-C1 instrumentation overhead (POD results — observational, not physical-rig evidence)
+  the sample produce path (construct + enqueue): min 0.000 / median 0.000 / p95 0.000 / p99 0.000 / max 0.013 ms (n=10000)
+  micro run: 10000 samples · verdict complete = true
+action @ tick 300: excursion r0 @ tick 300 (3 ticks) — captured-delta 252 · excursion running · credits 0→…
+action @ tick 300: excursion r0 @ tick 300 (3 ticks) — captured-delta 252 · excursion running · credits 0→…
+  run wall (600 ticks + the action): plain 156.2 ms vs instrumented 187.7 ms
+  evidence: 633 samples · verdict complete = true
+  logical fingerprints identical: c57bda7c509be032 (closed at tick 600)
+  limitations: single-process pod timing, dev-profile scheduler noise, one repetition each; the authoritative overhead evidence is the owner's rig (S6-C4); never CI pass/fail thresholds

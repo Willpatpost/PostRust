@@ -3,12 +3,14 @@
 //! The binary is a typed CLI dispatcher (E11, DECISION-E11-cli-strictness):
 //! argv is parsed once into per-mode commands — the SDL shell, Vulkan
 //! render, headless sim, persistence demo, soak and selftest modes. The
-//! zero-argument front door has three branches: presentation+SQLite
-//! builds open the project hub, headless builds refuse typed, and the
-//! interactive stdin prompt is reachable only through explicit `--stdin`
-//! (the owner-ruled 2026-12-02 front door; `--app` remains the explicit
-//! hub route). All logic lives here so tests drive the same code paths
-//! without spawning a process.
+//! zero-argument front door has four branches: presentation+SQLite
+//! builds open the project hub; a presentation build without SQLite
+//! refuses typed, naming the missing persistence backend the hub needs
+//! (the same refusal the explicit `--app` flag gets there); a headless
+//! build refuses typed; and the interactive stdin prompt is reachable
+//! only through explicit `--stdin` (the owner-ruled 2026-12-02 front
+//! door; `--app` remains the explicit hub route). All logic lives here
+//! so tests drive the same code paths without spawning a process.
 
 #[cfg(feature = "sqlite")]
 pub mod app;
