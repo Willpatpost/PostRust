@@ -650,10 +650,7 @@ mod a2_tests {
         std::env::temp_dir().join(format!(
             "s7-a2-{prefix}-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 
@@ -1440,10 +1437,7 @@ mod a2f_tests {
         std::env::temp_dir().join(format!(
             "s7-a2f-{prefix}-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 
@@ -1805,10 +1799,7 @@ mod a2b_tests {
         std::env::temp_dir().join(format!(
             "s7-a2b-{prefix}-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 

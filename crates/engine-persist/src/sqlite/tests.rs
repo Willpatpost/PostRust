@@ -2,12 +2,10 @@ use super::*;
 
 fn temp_db(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
-        "s7-pp-b1-{}-{}",
+        "s7-pp-b1-{}-{}-{}",
         name,
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        std::process::id(),
+        crate::test_roots::next_seq()
     ));
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(format!("{}-wal", path.display()));

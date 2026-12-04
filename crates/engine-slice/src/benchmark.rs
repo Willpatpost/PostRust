@@ -113,11 +113,16 @@ pub(crate) fn scenario_pair(
 /// A unique campaign directory under the system temp dir.
 fn campaign_dir(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
-        "s7-b5-benchmark-{name}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        "s7-b5-benchmark-{name}-{}-{}",
+        std::process::id(),
+        // A production module (the --benchmark-render campaign output):
+        // the crate's test_roots counter is cfg(test)-gated, so this site
+        // carries its own local static — the house {pid}-{seq} shape, no
+        // wall-clock lottery.
+        {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        }
     ));
     std::fs::create_dir_all(&path).unwrap();
     path
