@@ -922,11 +922,9 @@ mod recovery_single_decode_tests {
     impl TestDir {
         fn new(name: &str) -> Self {
             let path = std::env::temp_dir().join(format!(
-                "s7-p3l4-single-decode-{name}-{}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
+                "s7-p3l4-single-decode-{name}-{}-{}",
+                std::process::id(),
+                crate::test_roots::next_seq()
             ));
             std::fs::create_dir_all(&path).unwrap();
             TestDir(path)

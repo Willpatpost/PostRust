@@ -1448,13 +1448,44 @@ mod oc_c1_reader_tests {
         let root = std::env::temp_dir().join(format!(
             "s7-occ1-reader-{name}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn concurrent_same_label_temp_roots_are_distinct() {
+        // (dec2 flake corrective, 2026-12-04) The minting-discipline
+        // invariant, this binary's twin of the persist witness: N
+        // threads minting the SAME label concurrently receive N
+        // DISTINCT roots (run 47370583031's same-nanosecond
+        // collision class, retired by the shared counter — one
+        // process-wide counter cannot return twice; the pid keeps
+        // the cross-process namespace disjoint).
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut joins = Vec::new();
+        for _ in 0..16 {
+            let tx = tx.clone();
+            joins.push(std::thread::spawn(move || {
+                tx.send(temp_store("concurrent-mint")).unwrap();
+            }));
+        }
+        drop(tx);
+        let mut roots = Vec::new();
+        while let Ok(root) = rx.recv() {
+            roots.push(root);
+        }
+        for join in joins {
+            join.join().unwrap();
+        }
+        assert_eq!(roots.len(), 16, "every minting thread reported a root");
+        let distinct: std::collections::HashSet<_> = roots.iter().collect();
+        assert_eq!(
+            distinct.len(),
+            16,
+            "same-label concurrent mints are pairwise distinct — the collision class is structurally impossible"
+        );
     }
 
     #[test]
@@ -1637,10 +1668,7 @@ mod a1r_reader_tests {
         let root = std::env::temp_dir().join(format!(
             "s7-a1r-reader-{name}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -1650,10 +1678,7 @@ mod a1r_reader_tests {
         std::env::temp_dir().join(format!(
             "s7-a1r-journal-{name}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 
@@ -1910,10 +1935,7 @@ mod a1r_reader_tests {
         let path = std::env::temp_dir().join(format!(
             "s7-a1r-sqlite-{}-{}.db",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         let journal = temp_journal("sqlite");
         let mut medium = engine_persist::sqlite::SqliteMedium::open(&path).unwrap();
@@ -2477,10 +2499,7 @@ mod c5c_reader_tests {
         let root = std::env::temp_dir().join(format!(
             "s7-c5c-reader-{name}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
