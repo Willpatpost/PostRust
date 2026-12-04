@@ -17,6 +17,15 @@ const SCENE_DOMAIN: &str = "postrust/editor-scene/1";
 // second writer.
 pub(in crate::app) mod assets;
 
+// R2-D0 (OWNER-RATIFIED 2026-12-04, CD-04): the deterministic
+// authored document — the v2 collection form this scene's revisions
+// migrate to. Private to the scene module at D1 (no production
+// consumer until the D2 service fold); the re-export below is the
+// D2 hand-off shape, matching `save_document`/`load_document`'s
+// visibility so their signatures stay nameable at the app tier.
+mod document;
+pub(super) use document::{DocumentDecodeLimits, SceneDocument};
+
 /// The asset-reference section's domain tag — the asset-bearing
 /// form's own versioned identity (M5 §1d, subset-scoped). The
 /// section rides INSIDE the scene content object AFTER the
@@ -27,6 +36,16 @@ pub(in crate::app) mod assets;
 /// the section refuses it typed (the base decoder's own
 /// fail-closed `Trailing` error), never guesses across versions.
 const ASSETS_SECTION_DOMAIN: &str = "postrust/editor-scene/assets/1";
+
+/// The v2 authored-document domain (R2-D0 §2.1 row 1): the wire
+/// identity of the deterministic scene document — the versioned,
+/// canonically ordered object collection plus the id watermark
+/// (see [`document`]). A reader that does not know the form
+/// refuses it at this tag, exactly the fail-closed domain law
+/// every versioned section carries; the FAMILY prefix
+/// `postrust/editor-scene/` is unchanged, so the load/undo family
+/// walks match both versions under the one prefix.
+const SCENE_DOCUMENT_DOMAIN: &str = "postrust/editor-scene/2";
 
 /// The documented maximum for a scene's asset-reference count (the
 /// wire discipline: every collection count carries a documented
@@ -114,6 +133,18 @@ impl Default for SceneObject {
 impl SceneObject {
     fn encode(&self) -> Vec<u8> {
         let mut encoder = Encoder::new();
+        self.encode_into(&mut encoder);
+        encoder.into_bytes()
+    }
+
+    /// Appends this object's canonical v1 bytes to `encoder` —
+    /// byte-for-byte the form [`Self::encode`] produces, split out
+    /// so the v2 document encoder emits each held object's bytes
+    /// VERBATIM (the embed property, R2-D0 §5.3 promise 3: a
+    /// document is the v2 header plus the unmodified v1 bytes of
+    /// every object it holds — the v1 born/moved pins remain the
+    /// object-level witnesses inside it).
+    fn encode_into(&self, encoder: &mut Encoder) {
         encoder.write_str(SCENE_DOMAIN);
         encoder.write_u64(self.id);
         encoder.write_str(&self.name);
@@ -131,7 +162,6 @@ impl SceneObject {
                 encoder.write_bytes(reference.hash.as_bytes());
             }
         }
-        encoder.into_bytes()
     }
 
     /// Decodes one authored-scene content object. `load` walks the
@@ -151,6 +181,46 @@ impl SceneObject {
     pub(super) fn decode(bytes: &[u8]) -> Result<Self, SaveError> {
         let mut decoder = Decoder::new(bytes);
         decoder.read_domain(SCENE_DOMAIN)?;
+        let (object, section) = Self::parse_fields(&mut decoder)?;
+        // A tag that is not the asset section's is a section this
+        // reader does not know (a future version, or — in a v2
+        // document stream — the next object's leading tag, which a
+        // v1 reader equally refuses to interpret): refuse exactly
+        // the Domain error the base decoder's own gate produced,
+        // the identical error the v1 battery pins.
+        if let Some(observed) = section {
+            return Err(SaveError::Domain {
+                expected: ASSETS_SECTION_DOMAIN,
+                observed,
+            });
+        }
+        decoder.finish()?;
+        if object.id == 0
+            || object.name.trim().is_empty()
+            || !object.translation.iter().all(|v| v.is_finite())
+        {
+            return Err(SaveError::Integrity("editor-scene/invalid-object"));
+        }
+        Ok(object)
+    }
+
+    /// Parses one object's fields AFTER its leading domain tag —
+    /// the shared parse, one implementation with two callers (the
+    /// v1 reader above and the v2 document stream in [`document`],
+    /// the `scene.rs` one-decoder law lifted to the collection).
+    ///
+    /// The section decision: bytes that remain after the
+    /// translation carry EITHER this object's asset-reference
+    /// section OR — only in a document stream — the NEXT object's
+    /// leading domain tag. The house `Decoder` cannot peek without
+    /// consuming, so the parse reads the tag to classify it and
+    /// hands a non-assets tag back as `Some(observed)`: the v1
+    /// caller re-mints the exact `Domain` refusal above (the v1
+    /// error shape is part of the format's compatibility surface),
+    /// and the document caller adopts it as the next object's
+    /// leading tag. The reads, their order, and every error below
+    /// are the v1 decoder's own, unchanged.
+    fn parse_fields(decoder: &mut Decoder) -> Result<(Self, Option<String>), SaveError> {
         let id = decoder.read_u64()?;
         let name = decoder.read_str(256, SCENE_DOMAIN)?.to_owned();
         let translation = [
@@ -159,7 +229,18 @@ impl SceneObject {
             f32::from_bits(decoder.read_u32()?),
         ];
         let assets = if decoder.remaining() > 0 {
-            decoder.read_domain(ASSETS_SECTION_DOMAIN)?;
+            let observed = decoder.read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")?;
+            if observed != ASSETS_SECTION_DOMAIN {
+                return Ok((
+                    Self {
+                        id,
+                        name,
+                        translation,
+                        assets: Vec::new(),
+                    },
+                    Some(observed.to_owned()),
+                ));
+            }
             let count = decoder.read_count(
                 MAX_SCENE_ASSETS,
                 ASSETS_SECTION_DOMAIN,
@@ -193,16 +274,15 @@ impl SceneObject {
         } else {
             Vec::new()
         };
-        decoder.finish()?;
-        if id == 0 || name.trim().is_empty() || !translation.iter().all(|v| v.is_finite()) {
-            return Err(SaveError::Integrity("editor-scene/invalid-object"));
-        }
-        Ok(Self {
-            id,
-            name,
-            translation,
-            assets,
-        })
+        Ok((
+            Self {
+                id,
+                name,
+                translation,
+                assets,
+            },
+            None,
+        ))
     }
 }
 
@@ -264,5 +344,118 @@ pub(super) fn save(
         AppendOutcome::Unknown { reason } => Err(format!(
             "the scene save outcome is uncertain ({reason:?}). Reopen the project to recover it"
         )),
+    }
+}
+
+// (R2-D0 D1, 2026-12-04) The v2 document's journal seams are
+// landed WITHOUT a production consumer by design: the D2 service
+// fold is the consumer that drives them through the one project
+// boundary, and D1's scope ends at the format + the migration
+// contract (the wire, its fixtures, and its refusals are complete
+// and tested below). The allow therefore fires in non-test builds
+// only (the F-20 shape): an allowed item stays a live root, so
+// when D2 wires these into the service surface the attribute goes
+// and the compiler speaks again. The bodies deliberately MIRROR
+// `save`/`load` above verbatim rather than refactoring them — the
+// v1 pair is frozen at D1 (byte-identity of its keys and outcomes
+// is the compatibility surface this lane must not move), and the
+// D2 fold owns unifying the three into the one service path.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn save_document(
+    medium: &mut impl CanonicalMedium,
+    document: &SceneDocument,
+    tick: u64,
+) -> Result<(), String> {
+    let parent = medium
+        .head()
+        .map_err(|error| error.to_string())?
+        .ok_or("the project campaign is unfounded")?;
+    let parent_epoch = medium
+        .read_record(&parent)
+        .map_err(|error| error.to_string())?
+        .epoch;
+    let content = StoredObject::new(document.encode()).map_err(|error| error.to_string())?;
+    // The idempotency-key law unchanged in shape (R2-D0 §3.2): the
+    // `/2` domain bytes + 0x00 + parent + content hash — the family
+    // prefix `postrust/editor-scene/` is identical, so the load and
+    // undo family walks match both versions under the one prefix.
+    let mut key = SCENE_DOCUMENT_DOMAIN.as_bytes().to_vec();
+    key.push(0);
+    key.extend_from_slice(parent.as_bytes());
+    key.extend_from_slice(content.hash().as_bytes());
+    let record = RevisionRecord::try_regular(parent, parent_epoch, tick)
+        .ok_or("the project revision counter is exhausted")?
+        .with_content_refs(vec![content.hash()])
+        .with_idempotency_key(key);
+
+    match medium
+        .append(&record, &[content], Some(parent))
+        .map_err(|error| error.to_string())?
+    {
+        AppendOutcome::Accepted { .. } => Ok(()),
+        AppendOutcome::RejectedStaleParent { .. } => {
+            Err("the project changed during the edit. Reopen it before retrying".to_owned())
+        }
+        AppendOutcome::Unknown { reason } => Err(format!(
+            "the scene save outcome is uncertain ({reason:?}). Reopen the project to recover it"
+        )),
+    }
+}
+
+// Same D1 hand-off shape as `save_document` above: no production
+// consumer until the D2 service fold; the battery below is the
+// exercising caller.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn load_document(
+    medium: &mut impl CanonicalMedium,
+    limits: &DocumentDecodeLimits,
+) -> Result<SceneDocument, String> {
+    let mut next = medium.head().map_err(|error| error.to_string())?;
+    while let Some(id) = next {
+        let record = medium.read_record(&id).map_err(|error| error.to_string())?;
+        if record
+            .idempotency_key
+            .as_deref()
+            .is_some_and(|key| key.starts_with(SCENE_FAMILY.as_bytes()))
+        {
+            let [hash] = record.content_refs.as_slice() else {
+                return Err("authored scene revision must reference one object".to_owned());
+            };
+            let bytes = medium
+                .read_object(hash)
+                .map_err(|error| error.to_string())?;
+            return decode_family_head(&bytes, limits)
+                .map_err(|error| format!("read authored scene: {error}"));
+        }
+        next = record.parent;
+    }
+    // Projects created by the first terminal scaffold have only a runtime snapshot.
+    SceneDocument::from_v1_object(&SceneObject::default())
+        .map_err(|error| format!("read authored scene: {error}"))
+}
+
+/// The two-decoder dispatch (R2-D0 §5.6: one walk, each revision
+/// decoded by ITS OWN domain tag — two formats, two decoders, never
+/// a guess across versions): peeks the content object's leading
+/// length-prefixed domain tag and hands the bytes to the decoder
+/// that owns it — the `/2` document decoder, or the v1 object
+/// decoder followed by the explicit migration. Any other tag under
+/// the scene family refuses typed naming this walk's newest
+/// supported form (the `/1` form is dispatched before the refusal
+/// can fire); a family record is never skipped to reach an older
+/// one — the head's refusal IS the walk's refusal (§5.2).
+fn decode_family_head(
+    bytes: &[u8],
+    limits: &DocumentDecodeLimits,
+) -> Result<SceneDocument, SaveError> {
+    let mut peek = Decoder::new(bytes);
+    let observed = peek.read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")?;
+    match observed {
+        SCENE_DOCUMENT_DOMAIN => SceneDocument::decode(bytes, limits),
+        SCENE_DOMAIN => SceneDocument::from_v1_object(&SceneObject::decode(bytes)?),
+        observed => Err(SaveError::Domain {
+            expected: SCENE_DOCUMENT_DOMAIN,
+            observed: observed.to_owned(),
+        }),
     }
 }
