@@ -35,11 +35,17 @@ Linux:
   every shader are built into the single executable.
 
 macOS:
-  PENDING — the macOS alpha is not assembled yet; whether it carries
-  its own Vulkan stack or requires an install is a ruling not yet
-  made. The macOS facts arrive with the macOS section of
-  `docs/engineering-excellence/ALPHA-PORTABLE.md`; this guide states
-  nothing else about macOS until then.
+  A Mac (measured on an Apple-silicon MacBook). macOS ships no
+  Vulkan loader of its own, so this folder carries one: the three
+  Vulkan files listed below sit beside the editor, and the editor
+  finds them by itself when it starts — no Vulkan SDK, no runtime
+  install, no setup of any kind. Keep those three files where
+  they are; if they go missing or get damaged, the editor refuses
+  to start with a message naming exactly what to restore
+  (re-copy this folder). The alpha is not code-signed, so the
+  first launch may ask you to confirm it: right-click the editor
+  and choose Open — the standard macOS step for apps like this,
+  and one confirmation covers the whole folder.
 
 What is in this directory
 -------------------------
@@ -62,7 +68,20 @@ Linux:
   of Linux itself, so nothing ships beside the editor, this guide,
   and the mesh.
 
-macOS: pending — see "What you need" above.
+macOS:
+    engine-slice            the editor (run it)
+    README.txt              this guide
+    crate-mesh.glb          a glTF mesh for the import walkthrough
+    libvulkan.1.dylib       the Vulkan loader the editor uses
+    libMoltenVK.dylib       the Vulkan driver (MoltenVK — Vulkan on
+                            the Mac's GPU)
+    MoltenVK_icd.json       the driver list pointing at it
+
+  Six entries: macOS does not ship a Vulkan loader, so the alpha
+  carries its own — those three files are what makes
+  double-click-and-run work. They are Apache-2.0-licensed
+  redistributable files, copied beside the editor when this
+  folder was assembled.
 
 First run
 ---------
@@ -70,8 +89,12 @@ First run
 1. Run the editor. On Windows: `engine-slice.exe` (double-click, or
    from a terminal). On Linux: from a terminal in this directory,
    `./engine-slice` — if the copy arrived without the executable
-   permission, restore it once (`chmod +x engine-slice`). The project
-   hub opens: New, Open, Recent, Settings, Guides, Quit.
+   permission, restore it once (`chmod +x engine-slice`). On macOS:
+   double-click `engine-slice`, or `./engine-slice` from a terminal
+   (the same `chmod +x` note as Linux if the copy lost the
+   permission; the first launch may need the right-click → Open
+   step from "What you need" above). The project hub opens: New,
+   Open, Recent, Settings, Guides, Quit.
 
 2. Choose New and create a project folder (anywhere you like),
    press I (Import), and give it the path to `crate-mesh.glb` (the
@@ -146,7 +169,7 @@ Where data lives
 - Editor preferences (the recent-projects list and the default
   projects directory) live outside any project, per user:
   `%LOCALAPPDATA%\PostRust` on Windows, `~/.config/postrust` on
-  Linux.
+  Linux, `~/Library/Application Support/PostRust` on macOS.
 
 Honest limits of this alpha
 ---------------------------

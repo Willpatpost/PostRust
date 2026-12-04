@@ -14,7 +14,13 @@ measured at `5c9d9d9` — the copy list, the runtime pieces, the
 first-Linux-tester caveat, the walkthrough checklist; see "The
 Linux platform section" below; the Windows alpha's definition stays
 pinned at `5c9d9d9` and untouched per the engagement's §2
-amendment). §1e is
+amendment). The 2026-12-03 P2-macOS ruling (RATIFIED —
+`DECISION-P2-macos-runtime-stack.md`, option a1: bundle +
+self-configure) adds the macOS platform section and the Linux SDL
+build-requirements statement (lane pp1m, docs-only; the macOS
+behavior itself is lane pp2c's implementation, live on this
+branch — see "The macOS platform section" and "The Linux
+build-requirements statement" below). §1e is
 LAW (the repo-root AGENTS.md priority 10): the
 alpha is a SELF-CONTAINED PORTABLE DIRECTORY — the exe, its runtime
 pieces, and the first-run guide. No installer
@@ -523,6 +529,238 @@ machine from the assembled three-entry directory.
    the same hard stop as Windows); this checklist PREPARES the
    Linux ruling; nothing in this repo or its CI distributes
    anything.
+
+## The macOS platform section (the platform-parity engagement, lane pp1m — the ratified a1 bundle)
+
+The 2026-12-03 P2-macOS ruling closes the one platform without an
+in-box Vulkan loader: **the macOS alpha carries its own Vulkan
+stack beside the executable and configures itself at renderer
+start** — option (a1), bundle + self-configure, RATIFIED in
+`DECISION-P2-macos-runtime-stack.md` (the owner directive of
+2026-12-03 ruled all six §10 points as drafted). The behavior is
+LIVE on this branch (lane pp2c's implementation:
+`crates/engine-renderer/src/vulkan/loader_stack.rs`, the context
+seam now one call); this section is the docs half (lane pp1m,
+docs-only) and resolves `sample/FIRST-RUN.txt`'s macOS PENDING
+stub. The macOS facts below are the CONSOLIDATED P0-mac record's
+(owner-MacBook, machine-witnessed at the exact `5c9d9d9` tree —
+Apple M1, macOS 26); the pod cannot execute macOS code and claims
+nothing platform-real — the logic layer is witnessed on Linux CI
+(below), and the platform-real arms are the owner-MacBook
+verification legs.
+
+### The macOS copy list (six entries — the bundled Vulkan stack)
+
+```text
+PostRustAlpha/
+  engine-slice            the release editor (no suffix)
+  README.txt              the first-run guide (copied from sample/FIRST-RUN.txt)
+  crate-mesh.glb          the walkthrough's import mesh (copied from sample/)
+  libvulkan.1.dylib       the Vulkan loader (Vulkan-Loader project, Apache-2.0)
+  libMoltenVK.dylib       the MoltenVK ICD runtime (Apache-2.0)
+  MoltenVK_icd.json       the ICD manifest (WRITTEN by this recipe)
+```
+
+SIX entries: the Linux three plus the bundled Vulkan stack — the
+measured macOS blocker (below) makes them necessary, and they are
+what keeps the §1e self-contained-directory law true on the one
+platform whose clean machines carry no loader at all. The two
+dylibs are COPIED from the build machine's installed stack (the
+owner's MacBook carries both measured — the `/usr/local/lib`
+loader 1.4.363 + MoltenVK; the Vulkan SDK or `brew molten-vk`
+provides the same files), never patched (option (c) rejected);
+the manifest is WRITTEN by the recipe — the SDK's own manifest
+uses installation-relative paths that do not survive copying, so
+the recipe writes the same shape with a manifest-relative
+`library_path`, keeping the directory relocatable:
+
+```json
+{
+    "file_format_version" : "1.0.0",
+    "ICD" : {
+        "library_path" : "./libMoltenVK.dylib",
+        "api_version" : "1.2.357"
+    }
+}
+```
+
+(the loader resolves a relative `library_path` against the
+manifest's own directory — its documented behavior, which the
+detection code's pre-flight mirrors, so a dangling `library_path`
+refuses at construction, typed).
+
+- **Pre-assembly verification (owner-side, the decision §7):**
+  `otool -L` both dylibs — expect Apple in-box frameworks +
+  libSystem only (no transitive bundling needed); check the
+  dylibs' license notices at copy time.
+- **LICENSING NOTE (the vcruntime-note pattern):**
+  `libvulkan.1.dylib` (the Vulkan-Loader project) and
+  `libMoltenVK.dylib` (MoltenVK) are Apache-2.0 — redistributable
+  — the two non-tree-origin files the macOS directory ships (the
+  manifest is recipe-authored content, not a redistributed file).
+  The MIT OR Apache-2.0 tree (`LICENSE-MIT` / `LICENSE-APACHE`)
+  is unaffected. THE REPO SHIPS CODE + RECIPE ONLY: never a
+  committed dylib, never a Cargo dependency, never a build.rs
+  fetch — bundling is PACKAGING per §1e, the dependency pillar
+  untouched.
+- **Quarantine note (the decision §7's record for this docs
+  lane):** an unsigned dylib beside an unsigned exe inherits the
+  same Gatekeeper quarantine handling as the exe itself
+  (right-click open, or `xattr -d com.apple.quarantine` on the
+  directory — one command covers every entry); a
+  quarantine-blocked dlopen lands in the typed bundled-loader-open
+  refusal (below), never a silent failure. Codesigning stays
+  deferred to the installer stage per `FUTURE-APP.md`.
+
+### The measured macOS runtime pieces (the consolidated P0-mac record)
+
+Measured on the owner's MacBook (Apple M1, macOS 26) at the exact
+`5c9d9d9` tree, machine-witnessed:
+
+- **The release exe is self-contained on macOS exactly as on
+  Windows/Linux**: `otool -L` = Apple in-box frameworks +
+  libSystem/libiconv/libobjc ONLY — SDL static, SQLite bundled,
+  shaders embedded, the reference room file-free. The Vulkan
+  loader plus an ICD is the ONE external runtime need, and macOS
+  has NO in-box one.
+- **THE BLOCKER (measured):** macOS 26 does NOT search
+  `/usr/local/lib` — the loader there is found ONLY via
+  `DYLD_FALLBACK_LIBRARY_PATH=/usr/local/lib`, which every GUI leg
+  of the P0-mac battery needed. A double-clicked portable alpha
+  cannot rely on an env var, and dyld reads the `DYLD_*` variables
+  at process LAUNCH, so an in-process `set_var` cannot help
+  either. The bundle answers exactly this: explicit-path loading.
+- **The driver is MoltenVK** (the default, patch `357`), proven by
+  differential run against the second Metal-backed ICD — the
+  engine runs on BOTH, `--corner --validation on` 601 frames
+  validation 0/0 on both; `VK_EXT_metal_surface` present (the
+  engine's only surface-extension need).
+- **GUI walkthrough-class parity with Windows ACHIEVED at
+  `5c9d9d9`** modulo the loader env var (a packaging question,
+  not an engine defect): B0 the hub, B1 the full authoring loop
+  (import/drag/save, undo-redo 0-byte identities, numeric edit,
+  play/pause/step/stop, quit-relaunch-reopen, undo-after-reopen),
+  B2 window gymnastics, B3 the fail-closed refusal battery — zero
+  crashes across ~46 states.
+- **Determinism:** the fingerprint pins are platform-uniform and
+  byte-exact on this hardware (`engine=6504123a47cab66f` /
+  `state=937bd3b6f56f07e0`); the loader path cannot move them
+  (the §6.7 determinism legs re-prove it through the bundled
+  stack).
+- **Preferences are per-user at `~/Library/Application
+  Support/PostRust` on macOS** — the `cfg(target_os = "macos")`
+  branch of the preferences directory
+  (`crates/engine-slice/src/app/preferences.rs`), NOT the Linux
+  `~/.config/postrust`; created at runtime, never shipped.
+
+### The self-configuration + the recorded precedence (live on this branch)
+
+At renderer construction — BEFORE either loader open (ash's
+`Entry` and SDL's `SDL_Vulkan_LoadLibrary`; both entry points now
+live in `loader_stack.rs`, the context seam one call) — the module
+scans the executable's own directory for the three bundled names;
+when the layout is complete and no user `VK_ICD_FILENAMES` is
+set, it writes the bundled manifest's absolute path into
+`VK_ICD_FILENAMES` (the loader's documented ICD override, read at
+instance construction) and opens the bundled `libvulkan.1.dylib`
+BY EXPLICIT PATH at both entry points (dlopen by name cannot find
+a file beside the executable on any platform; the same absolute
+path serves ash and SDL, so ONE loaded library serves both
+handles). The manifest pre-flight is a BOUNDED member scan, not a
+JSON parser (the dependency pillar): read at most 8 KiB, extract
+the `library_path` string member, refuse if absent/empty/dangling.
+**A clean Mac needs no user action: no SDK, no runtime install,
+no env vars — the bundle is the whole answer.**
+
+**The recorded precedence (RATIFIED):** an EXPLICIT user
+`VK_ICD_FILENAMES` wins over the bundled manifest — the
+environment is left untouched (the loader still opens from the
+bundle; the search blocker is orthogonal to driver selection). A
+set-but-EMPTY value is an explicit user choice and also wins.
+This keeps the developer's differential-driver workflow (MoltenVK
+against a second ICD — the owner's own MacBook practice) working
+on a bundled build; a distributed alpha has no user env, so the
+bundle applies precisely where it must.
+
+**Fail-closed on a damaged bundle (RATIFIED):** a partial or
+corrupt bundle REFUSES typed — never a silent fall-back to the
+system loader, which would hide a packaging error behind a
+confusing no-device refusal at instance time. All four ride the
+EXISTING typed family `RendererError::NoLoader` (its `Display`
+wraps the payload as `no Vulkan loader available — is a Vulkan
+runtime installed? (…)`), quoted EXACTLY as they appear in
+`loader_stack.rs` (the decision §6.4 drafts ride the composed PR
+for the owner's wording review):
+
+1. **No stack** (bundle absent + the by-name system load failed):
+   `no system Vulkan loader ({failure}) and no bundled stack
+   beside the executable — restore the alpha's bundled Vulkan
+   files (libvulkan.1.dylib, libMoltenVK.dylib, MoltenVK_icd.json)
+   or install a Vulkan runtime (MoltenVK or the Vulkan SDK)`
+   ({failure} carries the raw loader-library error).
+2. **Partial bundle**: `the bundled Vulkan stack beside the
+   executable is incomplete — {missing names} missing; restore the
+   alpha's original files` ({missing names} lists the absent
+   entries in the layout's fixed order: loader, driver, manifest).
+3. **Corrupt manifest**: `the bundled Vulkan ICD manifest {path}
+   is corrupt ({problem}); restore the alpha's original files` —
+   {problem} is one of: the file could not be read / the file is
+   not UTF-8 text / the file exceeds the manifest read bound (not
+   a manifest this recipe writes) / the file carries no
+   library_path member / the file's library_path is empty / its
+   library_path names no file beside it.
+4. **Bundled loader open failure** (fail-closed: no silent system
+   fallback once the bundle is chosen — a quarantine-blocked
+   dlopen lands here): `the bundled Vulkan loader {path} could not
+   be opened ({error}); restore the alpha's original files`.
+
+(An SDL-side open failure of the bundled path refuses through the
+neighboring `RendererError::Surface` family, naming the file:
+`SDL could not open the Vulkan loader ({path})`.) Off macOS the
+module is inert — the activation gate is one cfg'd constant, true
+only on `target_os = "macos"`, and with it closed every observable
+is byte-identical to the pre-P2 behavior (witnessed:
+`the_system_refusal_off_macos_keeps_the_family_message_exact`).
+The logic layer is platform-independent and Linux-testable: the
+pp2c witness battery (the 10 platform-independent logic witnesses
++ the cfg-gate twin pair, one twin per platform) runs green on
+Linux CI against a temp fake bundled layout — measured in the
+count companion (renderer 398 → 409, both shards) — which is how
+this behavior is tested without a Mac.
+
+### The honest clean-Mac verification form (owner rules the when)
+
+**The bar:** a Mac WITHOUT the Vulkan SDK opens the bundled alpha
+and the hub appears. **RATIFIED — the when and the form:** a
+FRESH TEST USER ACCOUNT on the MacBook (a genuinely separate
+machine, if conveniently available, repeats the leg before the
+final distribute ruling — not required for the ratification);
+**never a wiped machine, never breaking the owner's own
+environment to fake a clean one** (the owner's `/usr/local/lib`
+stack stays untouched; a fresh user account has no `DYLD_*` env
+and no SDK — the honest clean-Mac analog). The verification legs
+(owner-MacBook, post-ratification; the pod cannot execute macOS
+code — the platform-real dlopen arms are exactly these legs):
+
+1. **The positive leg:** assemble the bundle per the recipe above;
+   on the clean Mac/user, double-click (or `./engine-slice` from a
+   terminal) → the hub window appears — through the bundled loader
+   + MoltenVK, zero env vars.
+2. **The negative legs:** remove the three bundled files → the
+   typed no-stack refusal with the hint; corrupt the manifest →
+   the typed packaging refusal; verify the app never silently
+   degrades.
+3. **The developer-override leg:** `VK_ICD_FILENAMES` set to a
+   custom manifest → the custom driver wins (the precedence
+   proof).
+4. **The determinism legs:** `--fingerprint-selftest` = the
+   platform-uniform pins through the bundled stack.
+
+**Distribute remains owner-gated (§4, the same hard stop as
+Windows and Linux):** this section PREPARES the macOS ruling; the
+macOS alpha is assembled owner-side per the recipe above (the repo
+ships code + recipe only), and nothing in this repo or its CI
+distributes anything.
 
 ## The sample-project generator (landed — the m5d stop-and-record resolved)
 
