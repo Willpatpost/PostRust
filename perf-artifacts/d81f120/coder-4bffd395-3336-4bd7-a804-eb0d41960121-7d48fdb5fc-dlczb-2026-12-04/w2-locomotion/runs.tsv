@@ -1,0 +1,12 @@
+label	file	exit	wall_ms	peak_rss_kib	vmhwm_kib
+cold	run-00-cold.stdout.txt	0	522	3456	3456
+measured	run-01-measured.stdout.txt	0	525	3456	3456
+measured	run-02-measured.stdout.txt	0	428	3456	3456
+measured	run-03-measured.stdout.txt	0	428	3456	3456
+measured	run-04-measured.stdout.txt	0	528	3456	3456
+measured	run-05-measured.stdout.txt	0	530	3456	3456
+measured	run-06-measured.stdout.txt	0	534	3456	3456
+measured	run-07-measured.stdout.txt	0	524	3456	3456
+measured	run-08-measured.stdout.txt	0	422	2304	2304
+measured	run-09-measured.stdout.txt	0	423	3456	3456
+measured	run-10-measured.stdout.txt	0	523	3456	3456

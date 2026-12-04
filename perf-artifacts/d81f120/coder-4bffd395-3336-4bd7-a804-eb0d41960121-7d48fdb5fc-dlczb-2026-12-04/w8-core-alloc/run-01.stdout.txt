@@ -1,0 +1,89 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running tests/spatial_query_allocations.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/spatial_query_allocations-fc28bfb9bd2924f3)
+
+running 1 test
+[q09-allocations] family       pop  arm          path      allocs/q    bytes/q      ns/q
+[q09-allocations] static       64 box_miss     linear         0.000       0.0     2902.9
+[q09-allocations] static       64 dep_miss     linear         0.000       0.0     3311.1
+[q09-allocations] static       64 dep_hit      linear         0.000       0.0     3878.4
+[q09-allocations] static       64 sweep        linear         0.000       0.0     3465.9
+[q09-allocations] static       64 cam_ray      linear         0.000       0.0     2501.8
+[q09-allocations] static       64 diag_ray     linear         0.000       0.0     7710.6
+[q09-allocations] static      127 box_miss     linear         0.000       0.0     5739.5
+[q09-allocations] static      127 dep_miss     linear         0.000       0.0     6465.7
+[q09-allocations] static      127 dep_hit      linear         0.000       0.0     7186.8
+[q09-allocations] static      127 sweep        linear         0.000       0.0     6717.5
+[q09-allocations] static      127 cam_ray      linear         0.000       0.0     4659.4
+[q09-allocations] static      127 diag_ray     linear         0.000       0.0    12384.7
+[q09-allocations] static      128 box_miss     grid           0.001       0.0     1173.7
+[q09-allocations] static      128 dep_miss     grid           0.000       0.0     1166.3
+[q09-allocations] static      128 dep_hit      grid           0.000       0.0     2818.6
+[q09-allocations] static      128 sweep        grid           0.000       0.0     1831.3
+[q09-allocations] static      128 cam_ray      grid           0.000       0.0     2650.7
+[q09-allocations] static      128 diag_ray     grid           0.000       0.0    12787.4
+[q09-allocations] static     2048 box_miss     grid           0.003       0.1     1145.1
+[q09-allocations] static     2048 dep_miss     grid           0.000       0.0     1161.8
+[q09-allocations] static     2048 dep_hit      grid           0.000       0.0     2828.5
+[q09-allocations] static     2048 sweep        grid           0.000       0.0     1838.9
+[q09-allocations] static     2048 cam_ray      grid           0.000       0.0     2632.4
+[q09-allocations] static     2048 diag_ray     grid           0.027      55.9  1860175.3
+[q09-allocations] static    32768 box_miss     grid           0.010       0.3     1201.5
+[q09-allocations] static    32768 dep_miss     grid           0.000       0.0     1173.3
+[q09-allocations] static    32768 dep_hit      grid           0.000       0.0     2818.6
+[q09-allocations] static    32768 sweep        grid           0.000       0.0     1868.4
+[q09-allocations] static    32768 cam_ray      grid           0.000       0.0     2725.6
+[q09-allocations] static    32768 diag_ray     grid           0.080     163.2  1901139.5
+[q09-allocations] static     2048 box_miss     grid           0.003       1.1     4072.8
+[q09-allocations] static     2048 dep_miss     grid           0.000       0.0     4297.3
+[q09-allocations] static     2048 dep_hit      grid           0.007     107.7  1294340.6
+[q09-allocations] static     2048 sweep        grid           0.000       0.0     5003.5
+[q09-allocations] static     2048 cam_ray      grid           0.000       0.0     4773.4
+[q09-allocations] static     2048 diag_ray     grid           0.003     143.6  4179167.6
+[q09-allocations] combat      128 shot         grid           0.002       0.1    11021.0
+[q09-allocations] combat      128 shot         linear         0.000       0.0    28636.6
+[q09-allocations] combat      128 diagonal     grid           0.000       0.0    30446.8
+[q09-allocations] combat      128 diagonal     linear         0.000       0.0    30148.2
+[q09-allocations] combat      128 miss         grid           0.000       0.0    33747.9
+[q09-allocations] combat      128 miss         linear         0.000       0.0    24079.7
+[q09-allocations] combat     2048 shot         grid           0.010       0.4    11116.8
+[q09-allocations] combat     2048 shot         linear         0.000       0.0   413636.4
+[q09-allocations] combat     2048 diagonal     grid           0.000       0.0   469330.8
+[q09-allocations] combat     2048 diagonal     linear         0.000       0.0   469130.8
+[q09-allocations] combat     2048 miss         grid           0.000       0.0    33531.4
+[q09-allocations] combat     2048 miss         linear         0.000       0.0   374791.2
+[q09-allocations] combat    32768 shot         grid           0.030       1.1    11263.0
+[q09-allocations] combat    32768 shot         linear         0.000       0.0  6349318.4
+[q09-allocations] combat    32768 diagonal     grid           0.110    2620.2 40091848.7
+[q09-allocations] combat    32768 diagonal     linear         0.000       0.0  7431841.0
+[q09-allocations] combat    32768 miss         grid           0.000       0.0    33807.4
+[q09-allocations] combat    32768 miss         linear         0.000       0.0  6063844.1
+[q09-allocations] census      512 perceive     grid-warm      0.000       0.0     1570.4
+[q09-allocations] census      512 perceive     linear         0.000       0.0     3851.0
+[q09-allocations] census      512 rebuild+query grid-warm      0.000       0.0   249287.0
+[q09-allocations] census     2048 perceive     grid-warm      0.000       0.0     1783.9
+[q09-allocations] census     2048 perceive     linear         0.000       0.0    15401.8
+[q09-allocations] census     2048 rebuild+query grid-warm      0.000       0.0   790509.0
+test spatial_query_allocation_census ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.68s
+
+     Running tests/spine_allocations.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/spine_allocations-ee189fc03381207d)
+
+running 1 test
+test spine_main_path_allocations_are_pinned ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/spine_queued_transition_allocations.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/spine_queued_transition_allocations-0ddb0694a71524c0)
+
+running 1 test
+t09 allocation census (population   1000, target owns 40): with-members suspend 21 events / 9864 bytes first, 19 / 8600 steady-state (the O(m) band — the split order varies with the extraction order); empty-membership arm 0 / 0 — measured actuals, pod-observational
+t09 allocation census (population   5000, target owns 40): with-members suspend 21 events / 9864 bytes first, 19 / 8600 steady-state (the O(m) band — the split order varies with the extraction order); empty-membership arm 0 / 0 — measured actuals, pod-observational
+t09 allocation census (population  20000, target owns 40): with-members suspend 21 events / 9864 bytes first, 19 / 8600 steady-state (the O(m) band — the split order varies with the extraction order); empty-membership arm 0 / 0 — measured actuals, pod-observational
+t09 allocation census (population 100000, target owns 40): with-members suspend 21 events / 9864 bytes first, 19 / 8600 steady-state (the O(m) band — the split order varies with the extraction order); empty-membership arm 0 / 0 — measured actuals, pod-observational
+t09 stage-2 workload allocations (population   2000): plain      628 events /    754800 bytes vs index-live      948 /    919496 (delta 320 events / 164696 bytes — the class-index nodes plus the keyed lanes' positions-map structural growth, named) — measured actuals, deterministic
+t09 stage-2 workload allocations (population  20000): plain     5896 events /   7303520 bytes vs index-live     9245 /   8793240 (delta 3349 events / 1489720 bytes — the class-index nodes plus the keyed lanes' positions-map structural growth, named) — measured actuals, deterministic
+test with_members_queued_transition_allocations_are_flat_in_unrelated_population ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+

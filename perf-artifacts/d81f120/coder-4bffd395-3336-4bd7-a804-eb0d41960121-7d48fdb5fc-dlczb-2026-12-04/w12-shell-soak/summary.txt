@@ -1,0 +1,20 @@
+# w12-shell-soak — timing
+
+## headline metrics across the measured processes (median / min / max, n; the cold entry is listed separately and never mixed in)
+
+row	metric	median	min	max	n	cold
+cell	avg_ms	16.66	16.66	16.66	10	16.66
+cell	frames	3601	3601	3601	10	3601
+cell	max_ms	16.73	16.67	19.32	10	16.81
+cell	p50_ms	16.67	16.67	16.67	10	16.67
+cell	p95_ms	16.67	16.67	16.67	10	16.67
+cell	p99_ms	16.67	16.67	16.67	10	16.67
+cell	rss_end_kib	2304	2304	3456	10	3456
+cell	rss_start_kib	2304	2304	3456	10	3456
+cell	wall_s	60	60	60	10	60.0
+
+process wall (the runner's outer measurement, launch to exit): median 60149 / min 60112 / max 60175 ms over 10 measured processes; cold entry 60198 ms
+sampled peak RSS: median 26496 / max 26496 KiB over 11 sampled runs (0 run(s) shorter than the 100 ms poll interval — recorded as unsampled, never as zero)
+
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

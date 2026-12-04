@@ -1,0 +1,8 @@
+demo-persist: dir=/tmp/opencode/perf-baseline-persist-demo-1 headless=true ticks=150 action-at=none fps=60 frames=none present=fifo validation=Auto overlay=true scenario=none soak-wall-seconds=none
+Slice 0 integration demonstration — headless report
+  campaign: founded · db /tmp/opencode/perf-baseline-persist-demo-1/campaign.db · journal /tmp/opencode/perf-baseline-persist-demo-1/journal.t1
+  recovery anchor: 03dd4928bc1e9150ccecd55473e1ed2d25cdda6c096cb1e8ec9240d6745000c3
+  complete boundary time (tick + confirmation + action lifecycle): p50 0.015 ms · p95 0.050 ms · max 0.071 ms (150 samples)
+  full-run boundary max 0.071 ms at campaign tick 79 (survives the rolling window)
+  closed at tick 150 · ticks due 150 · outstanding 0 · conservation true · stage4 fingerprint 3f14d6f8fe382422
+  close: final 57884190542662ea5ca581407afb6300092643e3823334755b986ac6030ae332 · checkpoint true · required settled true · failure None

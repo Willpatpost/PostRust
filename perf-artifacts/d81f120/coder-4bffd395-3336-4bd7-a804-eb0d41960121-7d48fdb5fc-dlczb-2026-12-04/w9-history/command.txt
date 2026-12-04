@@ -1,0 +1,1 @@
+cargo test -p engine-slice --features engine-slice/crash-test-seams --test history_retention -- --nocapture

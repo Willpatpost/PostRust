@@ -1,0 +1,18 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+     Running tests/headless_surface.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/headless_surface-f5b1c5e28308544c)
+
+running 3 tests
+test demo_options_preferences_are_feature_independent ... ok
+test preference_mirror_matches_the_renderer_enums_exactly ... ok
+test graphical_modes_keep_their_e11_option_refusals_under_the_feature ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/presentation_feature.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/presentation_feature-3cdcb7eec9bdf17c)
+
+running 2 tests
+test presentation_is_a_default_on_feature_of_the_integration_crate ... ok
+test renderer_and_shell_dependencies_are_optional_behind_presentation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
