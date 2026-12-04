@@ -1,0 +1,841 @@
+#!/usr/bin/env python3
+"""perf-baseline-summary.py — fold a perf-baseline.sh artifact tree into
+per-route manifests and summaries.
+
+Companion of scripts/perf-baseline.sh (the runner captures raw; this
+script never replaces a raw sample with a summary — every run's full
+stdout/stderr stays on disk next to what is written here). It emits,
+per route, the dec2audit.md §8.4 manifest (tree SHA, dirty state,
+command/cwd/env note, exit statuses, workload parameters and actual-
+work counters as the route's own printed logical lines, warm-up/
+sample counts, estimator, allocation-census cross-references, RSS/
+VmHWM, fingerprints/digests) plus a summary table of the headline
+metrics with across-run dispersion (median/min/max over the measured
+processes; the cold entry is reported separately and never mixed
+in), and the top-level index.json / environment.json / AVAILABILITY.md
+/ README.md.
+
+It re-checks, as defects (nonzero exit): any run's nonzero exit
+status; a timing route whose metric parser matched nothing (parser
+rot); a cargo route with no `test result:` lines; cross-run logical-
+line divergence; a double-run route whose comparison diverged; and
+the two pin oracles against the values recorded in
+docs/dec2baseline.md (the C0 evidence table).
+
+python3 stdlib only (the ci-* house discipline).
+"""
+
+import json
+import os
+import re
+import sys
+
+# The campaign pins, from docs/dec2baseline.md's C0 evidence table
+# (fingerprint #1 / save #1 rows) — the current-HEAD identity this
+# baseline must observe unmoved.
+PIN_ENGINE = "6504123a47cab66f"
+PIN_STATE = "937bd3b6f56f07e0"
+PIN_SAVE_LEN = "1209"
+PIN_SAVE_FNV = "c6c1b46c7d21843b"
+
+TIMING_ROUTES = {
+    "w1-entity-scale", "w2-locomotion", "w2-sustained-demo", "w2-matrix",
+    "w2-envelope", "w3-behavior", "w3-queued-0", "w3-queued-100",
+    "w3-queued-1000", "w3-queued-10000", "w3-queued-100000",
+    "w4-collide-1", "w4-collide-8", "w4-collide-64", "w4-collide-512",
+    "w4-collide-4096", "w5-persistence", "instr-ab", "w12-shell-soak",
+}
+DOUBLE_RUN_ROUTES = {"oracle-fingerprint", "oracle-save", "w1-sim-double", "w5-persist-demo"}
+
+# --------------------------------------------------------------------------
+# Per-route parse specs. row_keys: (regex, key-template) pairs that set the
+# current row context; metrics: (names, regex, key_group-or-None); logical:
+# the cross-run identity line set, with masks that blank measured quantities
+# inside otherwise-deterministic lines.
+# --------------------------------------------------------------------------
+
+def _spec(w, rows=None, metrics=None, logical=None, masks=None, notes=None):
+    return {
+        "w": w,
+        "row_keys": [(re.compile(r), t) for r, t in (rows or [])],
+        "metrics": [(names, re.compile(r), key) for (names, r, key) in (metrics or [])],
+        "logical_re": re.compile(logical) if logical else None,
+        "masks": [(re.compile(p), repl) for p, repl in (masks or [])],
+        "notes": notes or "",
+    }
+
+SUSTAINED_LOGICAL = (
+    r"^sustained-load cell:|^  logical progress:|^  fidelity level:|^  backlog |"
+    r"^  classification:|^  latency:|^  determinism:|^  failure/saturation:|"
+    r"^  determinism proof:|^-- population|^   \[N/A\]|^sustained-load composition table|^  population \d+ scenario"
+)
+SUSTAINED_MASKS = [
+    (r"D_base [\d.]+", "D_base <measured>"),
+    (r"base [\d.]+ ≥", "base <measured> ≥"),
+]
+SUSTAINED_METRICS = [
+    (("exec_p50_ms", "exec_p95_ms"),
+     r"^  computational cost \(public-boundary split, ms/window\): execution p50 ([\d.]+) / p95 ([\d.]+)", None),
+    (("admission_p50_ms", "accounting_p50_ms"),
+     r"admission p50 ([\d.]+) · accounting p50 ([\d.]+)$", None),
+    (("mem_resident_B", "mem_snapshot_B", "mem_snapshot_us"),
+     r"^  memory: resident (\d+) / snapshot (\d+) B in (\d+) us", None),
+]
+SUSTAINED_W = ("W2 spine-10k-active (the sustained codec binds routine identity to the "
+               "world entity count, so the chains are genuinely active — the executed/"
+               "scheduled/backlog counters are the active-work proof); W3 demand classes; "
+               "W9 ledger-size-dependent memory")
+
+ROUTE_SPEC = {
+    "w1-entity-scale": _spec(
+        w="W1 spine-small-typical (population growth, typical mixes); the 5k/20k rows are "
+          "the W2 entity-lod-scale variant — see the codec caveat",
+        rows=[(r"^  scale (\d+) scenario (\w+)", "scale{0}-{1}")],
+        metrics=[
+            (("tick_min_ms", "tick_median_ms", "tick_p95_ms", "tick_p99_ms", "tick_max_ms", "tick_n"),
+             r"^  tick wall time: min ([\d.]+) / median ([\d.]+) / p95 ([\d.]+) / p99 ([\d.]+) / max ([\d.]+) ms \(n=(\d+)\)", None),
+        ],
+        logical=r"^  scale |^  fingerprint [0-9a-f]{8,}|^  executed |^  determinism:",
+        notes="the entity-scale codec binds recurring routine chains to the first 1000 "
+              "identities (the withdrawn limitation, npc.rs routine_payload_parts): the "
+              "5k/20k rows are honest population-growth and fingerprint-feed evidence "
+              "with that caveat, and the genuinely-active population evidence lives in "
+              "the sustained-load routes (w2-matrix/w2-envelope). The route prints its "
+              "own per-row double-run determinism verdicts.",
+    ),
+    "w2-locomotion": _spec(
+        w="W2 (the consolidated §4 fold of 07-W5 locomotion-batch as a W2 variant)",
+        metrics=[
+            (("npcs", "samples", "p50_ms", "p99_ms", "max_ms"),
+             r"^  ([^:]+): (\d+) NPCs, (\d+) samples — p50 ([\d.]+) ms, p99 ([\d.]+) ms, max ([\d.]+) ms", 0),
+        ],
+        logical=r"^  determinism:|^Locomotion-batch",
+        notes="per-configuration batch-step cost; the route prints its own DOUBLE-RUN "
+              "determinism verdict (every configuration).",
+    ),
+    "w2-sustained-demo": _spec(
+        w=SUSTAINED_W + " — the single 1k demo cell",
+        rows=[(r"^sustained-load cell: class ([\w-]+) / population (\d+) / scenario (\w+)", "cell-{0}-pop{1}-{2}")],
+        metrics=SUSTAINED_METRICS,
+        logical=SUSTAINED_LOGICAL,
+        masks=SUSTAINED_MASKS,
+        notes="the F-08/F-12 single-cell sustained-load benchmark (real routine chains + "
+              "exact-count overlays); budget 200 / near reserve 60 fixed inside the route.",
+    ),
+    "w2-matrix": _spec(
+        w=SUSTAINED_W + " — the full 9-cell reference matrix (populations 1k/5k/20k × "
+          "full/mixed/event-driven), double-run per cell",
+        rows=[(r"^sustained-load cell: class ([\w-]+) / population (\d+) / scenario (\w+)", "cell-{0}-pop{1}-{2}")],
+        metrics=SUSTAINED_METRICS,
+        logical=SUSTAINED_LOGICAL,
+        masks=SUSTAINED_MASKS,
+        notes="overload cells at population ≥ 5k are bounded to horizon 300 and recovery "
+              "horizons are derived/capped with the caps printed as [horizon] lines — "
+              "the reason-coded [N/A] skips are retained, never padded. Populations are "
+              "fixed at 1k/5k/20k: there is no exactly-10k cell (see AVAILABILITY.md).",
+    ),
+    "w2-envelope": _spec(
+        w="W2/W3 capacity envelope (budget sweep 200..3200 per population/scenario, real "
+          "chains, no overlay)",
+        rows=[
+            (r"^-- population (\d+) scenario (\w+)", "pop{0}-{1}"),
+            (r"^-- P1\.1 spine isolation", "P1.1-spine"),
+        ],
+        metrics=[
+            (("spine_us_per_event", "spine_executed"),
+             r"^  spine @ (\d+) events/tick: ([\d.]+) us/event · executed (\d+)", 0),
+            (("executed_per_tick", "work_events_per_ms", "late_p95_ticks"),
+             r"^  budget\s+(\d+) \(reserve \d+\): executed (\d+)/tick · work ([\d.]+) events/ms .* late p95 ([\d.]+) · verdict", 0),
+        ],
+        logical=r"^-- |^  ENVELOPE:|^  COMPARISON|^  spine @",
+        masks=[
+            (r"[\d.]+ us/event", "<measured> us/event"),
+            (r"work [\d. →]+ events/ms", "work <measured> events/ms"),
+        ],
+        notes="the sweep's work-rate (events/ms) is the measured quantity — masked in the "
+              "cross-run identity check; executed/verdict/conservation fields compare "
+              "verbatim. The 20k-full row honestly reports NOT-sustained-within-sweep.",
+    ),
+    "w3-behavior": _spec(
+        w="W3 (behavior-witness activation fold): sustained behavior matrix, witness "
+          "enumeration, activation/crossover, skip-cost curves, the stall worst case; "
+          "W1/W2 memory-per-NPC tier tables",
+        rows=[
+            (r"^sustained cell: class ([\w-]+) / population (\d+) / synchrony (\w+)", "sust-{0}-pop{1}-{2}"),
+            (r"^witness cell: population (\d+) / mix (\w+)", "witness-pop{0}-{1}"),
+            (r"^activation cell: k (\d+)", "activation-k{0}"),
+            (r"^skip cell: duration (\d+) events (\d+)", "skip-d{0}-e{1}"),
+            (r"^stall cell:", "stall"),
+        ],
+        metrics=[
+            (("cost_p50_ms", "cost_p99_ms", "cost_max_ms", "samples"),
+             r"^  cost p50/p99/max ([\d.]+)/([\d.]+)/([\d.]+) ms/window \((\d+) samples\)", None),
+            (("census_p50_us", "census_p99_us", "census_samples"),
+             r"^  census p50/p99 ([\d.]+)/([\d.]+) µs per significant event \((\d+) samples\)", None),
+            (("full_event_p50_us", "full_event_p99_us"),
+             r"^  full-event p50/p99 ([\d.]+)/([\d.]+) µs per event", None),
+            (("replay_p50_ms", "replay_p99_ms"),
+             r"^  replay p50/p99 ([\d.]+)/([\d.]+) ms per activation", None),
+            (("synthesis_p50_ms", "synthesis_p99_ms"),
+             r"^  synthesis p50/p99 ([\d.]+)/([\d.]+) ms per activation", None),
+            (("skip_elapsed_ms", "skip_ms_per_1000_events"),
+             r"^  elapsed ([\d.]+) ms, ([\d.]+) ms per 1000 events", None),
+            (("stall_p50_ms", "stall_p99_ms", "stall_max_ms", "stall_frames"),
+             r"^  per-frame cost p50/p99/max ([\d.]+)/([\d.]+)/([\d.]+) ms \((\d+) frames", None),
+        ],
+        logical=(
+            r"^(sustained cell|witness cell|activation cell|skip cell|stall cell|"
+            r"memory table|  demand:|  logical progress:|  late executions|"
+            r"  admitted witnesses:|  outcome divergence|  post-activation queues|"
+            r"  crossover:|  determinism:|  worst-case|  drain:|"
+            r"  budget-exhaustion attribution|  entries per NPC|  Full |  Simplified |"
+            r"  EventDriven |  Dormant |    Full |    Simplified |    EventDriven |"
+            r"    Dormant |  population-scale|  measured composed world|"
+            r"  E-09 crossover|  the machinery:|  the script:)"
+        ),
+        notes="the activation section's synthesis digests are predictions by design "
+              "(the finding-28 labeling, printed in the output); the stall worst case "
+              "drives the --sim route's own SimDriver through the irregular cadence. "
+              "The per-NPC memory tables are deterministic structure sizes.",
+    ),
+    "w3-queued-0": None, "w3-queued-100": None, "w3-queued-1000": None,
+    "w3-queued-10000": None, "w3-queued-100000": None,
+    "w4-collide-1": None, "w4-collide-8": None, "w4-collide-64": None,
+    "w4-collide-512": None, "w4-collide-4096": None,
+    "w5-persistence": _spec(
+        w="W5 persistence-roundtrip (component distributions; LocalFile and SQLite "
+          "provider sections printed separately by the route and kept separate here)",
+        metrics=[
+            (("min_ms", "median_ms", "p95_ms", "p99_ms", "max_ms", "n"),
+             r"^  ([^:]+): min ([\d.]+) / median ([\d.]+) / p95 ([\d.]+) / p99 ([\d.]+) / max ([\d.]+) ms \(n=(\d+)\)", 0),
+            (("coldopen_ms", "store_B"),
+             r"^  chain cold-open validation at (\d+) revisions: ([\d.]+) ms \(store (\d+) B\)", 0),
+            (("growth_B_per_snapshot", "total_B", "publications"),
+             r"^  store growth: ~(\d+) B per snapshot publication \(total (\d+) B over (\d+)\)", None),
+        ],
+        logical=r"^(Sektor7|workload:|campaign root:|SQLite provider path|store growth:|"
+                r"  chain cold-open validation|9\. PP-B4|  interpretation:)",
+        masks=[(r": [0-9.]+ ms \(", ": <measured> ms (")],
+        notes="fsync-bearing medians are device-dependent (pod filesystem, honestly "
+              "observational); byte counts and store digests are deterministic and "
+              "compare verbatim across runs. The route prints the PP-B1 SQLite provider "
+              "section separately — the summary tables keep each printed label (which "
+              "names its provider) as its own row.",
+    ),
+    "instr-ab": _spec(
+        w="cross-cutting instrumentation A/B (consolidated §4: the cost of measurement "
+          "itself; the W1–W5 route runs are plain and this dedicated paired route is "
+          "the disabled/enabled comparison)",
+        metrics=[
+            (("plain_ms", "instrumented_ms"),
+             r"^  run wall \(600 ticks \+ the action\): plain ([\d.]+) ms vs instrumented ([\d.]+) ms", None),
+            (("produce_min_ms", "produce_median_ms", "produce_p95_ms", "produce_p99_ms", "produce_max_ms"),
+             r"^  the sample produce path \(construct \+ enqueue\): min ([\d.]+) / median ([\d.]+) / p95 ([\d.]+) / p99 ([\d.]+) / max ([\d.]+) ms", None),
+        ],
+        logical=r"^(S6-C1|  micro run:|  evidence:|  logical fingerprints identical:|"
+                r"  limitations:|^action @ tick)",
+        notes="the route asserts logical fingerprint equality between the plain and "
+              "instrumented arms (printed); single-process pod timing, the owner rig is "
+              "the authoritative overhead evidence (S6-C4).",
+    ),
+    "w12-shell-soak": _spec(
+        w="W12 (the engine-shell 60 s SDL-loop soak leg, dummy driver)",
+        metrics=[
+            (("frames", "wall_s", "avg_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "rss_start_kib", "rss_end_kib"),
+             r"^soak: (\d+) frames over ([\d.]+)s — interval avg ([\d.]+) ms · p50 ([\d.]+) · p95 ([\d.]+) · p99 ([\d.]+) · max ([\d.]+) · rss Some\((\d+)\) -> Some\((\d+)\) KiB", None),
+        ],
+        logical=None,
+        notes="the soak summary line is wall-clock dependent (no stable logical lines); "
+              "the battery's own internal assertions (≥ 55·60 frames at the 60 fps "
+              "target, quit reason, rss) plus the exit status are the gate. The /proc "
+              "sampler observes the cargo parent — the printed rss lines are the "
+              "memory evidence.",
+    ),
+}
+
+PERF_SWEEP_SPEC = _spec(
+    w="",
+    metrics=[
+        (("fullrun_min_ns", "fullrun_p50_ns", "fullrun_p90_ns", "fullrun_p99_ns", "fullrun_max_ns", "fullrun_mean_ns"),
+         r"^run_tick wall \(ns\): min=(\d+) p50=(\d+) p90=(\d+) p99=(\d+) max=(\d+) mean=([\d.]+)", None),
+        (("postwarm_p50_ns", "postwarm_p90_ns", "postwarm_p99_ns", "postwarm_max_ns", "postwarm_mean_ns"),
+         r"^run_tick wall \(ns, ticks 61\+ post-warmup\): p50=(\d+) p90=(\d+) p99=(\d+) max=(\d+) mean=([\d.]+)", None),
+        (("rss_start_kib", "rss_end_kib", "rss_delta_kib"),
+         r"^rss: start=(\d+)kB end=(\d+)kB delta=(\d+)kB", None),
+    ],
+    logical=r"^=== cell|^spec:|^counters:",
+    notes="the cell's own warm-up separation is the 'ticks 61+ post-warmup' line; the "
+          "spec/counters lines are the logical identity (fixed seed, exact counts).",
+)
+for _r in ("w3-queued-0", "w3-queued-100", "w3-queued-1000", "w3-queued-10000", "w3-queued-100000"):
+    _s = dict(PERF_SWEEP_SPEC)
+    _s["w"] = ("W3 queued-* perf-sweep cell (queue maintenance under pending depth); "
+               "a W2 selected cell per the design program")
+    ROUTE_SPEC[_r] = _s
+COLLIDE_SPEC = _spec(
+    w="",
+    metrics=[
+        (("min_ns", "p50_ns", "p90_ns", "p99_ns", "max_ns", "mean_ns"),
+         r"^(segment_hit|sweep_axis) \(ns\): min=(\d+) p50=(\d+) p90=(\d+) p99=(\d+) max=(\d+) mean=([\d.]+)", 0),
+    ],
+    logical=r"^=== cell|^spec:",
+    notes="the two collision-query paths (segment_hit vs sweep_axis) are "
+          "separate rows; the spec line (obstacles/queries/seed/path) is "
+          "the logical identity.",
+)
+for _r in ("w4-collide-1", "w4-collide-8", "w4-collide-64", "w4-collide-512", "w4-collide-4096"):
+    _s = dict(COLLIDE_SPEC)
+    _s["w"] = "W4 spatial-scaling (collide-* perf-sweep cell — the small-set vs indexed crossover ladder)"
+    ROUTE_SPEC[_r] = _s
+
+# Correctness/census routes: no timing metrics; the manifest carries the
+# battery's own result lines and (where present) the runner's comparison.
+CORRECTNESS_INFO = {
+    "oracle-fingerprint": "W12/W1 — the fingerprint pin oracle, doubled (byte-compared); "
+                          "verified against docs/dec2baseline.md's C0 evidence table.",
+    "oracle-save": "W12/W5 — the save pin oracle, doubled (byte-compared); verified "
+                   "against docs/dec2baseline.md's C0 evidence table.",
+    "w1-sim-double": "W1 — the --sim route doubled; logical digest lines compared.",
+    "w1-sim-determinism": "W1 — the sim_determinism battery (crash-test-seams shape, as CI's heavy g1 shard runs it).",
+    "w3-sustained-test": "W3/W9 — the sustained_load battery (seams shape, as CI's heavy g1 shard runs it).",
+    "w4-core-spatial": "W4 — the engine-core lib battery (spatial/combat/perception and "
+                       "the rest of the existing battery), debug — the CI core shard's "
+                       "exact shape. The K-slope battery inside it "
+                       "(witness_query_cost_is_flat_in_ledger_size) asserts scan-growth "
+                       "ratios calibrated for the unoptimized test profile; its own "
+                       "comment reserves the release curve to the rig lane, and in "
+                       "release on this pod the smallest-size leg carries a ~100 µs "
+                       "floor that fails the ratio even idle (measured twice, isolated) "
+                       "— the debug shape is the CI-true and profile-calibrated one.",
+    "w5-pp": "W5/W9 — the PP persistence batteries (B1 providers/migration, B2 compaction, B3 checkpoint/reclaim/rotation, B4 frontiers/maintenance/orchestrated/pending/seam/worker; seams shape, as CI's heavy shards run them).",
+    "w5-persist-demo": "W5 — the durable demo, headless, doubled with fresh campaign dirs; logical outcome lines compared and per-file campaign digests retained.",
+    "w8-core-alloc": "W8/W1 — the three engine-core allocation census batteries (spine, spatial query, queued transitions).",
+    "w8-animation-alloc": "W8 — the engine-animation battery (the CORE-05 post-first-frame allocation witnesses).",
+    "w8-shell-audio": "W8/W10-functional — the engine-shell lib battery (the host-alloc seam witnesses) + the audio device-path test (dummy driver, forced in-test).",
+    "w8-census-repack": "W8/W7-CPU — the census_repack battery's #[ignore]d pure-CPU measurement legs (release, serial; the standing measurement rule).",
+    "w9-history": "W9 — the history_retention battery (seams shape, as CI's heavy g2 shard runs it).",
+    "w9-residency": "W9 — the p2_migration_residency VmHWM witness (Linux + sqlite, default features).",
+    "w9-retention-model": "W9 — the engine-persist retirement-protocol model and PP-B3 membership batteries.",
+    "w12-s6": "W12/W3 — the s6_soak + s6_burst batteries (seams shape, as CI's heavy g3 shard runs them): the four cadence patterns (one-tick, real-time, catch-up batches, deep stall + drain).",
+    "w12-e10-parity": "W12 — the E10 headless/presentation parity batteries (headless_surface + presentation_feature, seams shape).",
+    "w12-real-soak": "W12 — the S6-C3 integrated soak smoke protocol (window + drain + close + "
+                     "evidence package + fresh-process recovery relaunch, 40 s window under a "
+                     "300 s external watchdog, validation on) over the REAL binary under "
+                     "lavapipe (correctness only, never timing evidence). CI runs this protocol "
+                     "on the debug cargo-run shape; this lane runs it on the release binary — "
+                     "recorded here, honestly, as the release-shape witness.",
+    "w12-soak-loop": "W12 — the Stage-1 SDL loop soak (--soak 5 --real) under lavapipe/offscreen (correctness only, never timing evidence).",
+}
+
+AVAILABILITY = [
+    ("W1", "spine-small-typical",
+     "w1-entity-scale, w1-sim-double, w1-sim-determinism, w8-core-alloc (spine/spatial allocation censuses)",
+     "—"),
+    ("W2", "spine-10k-active",
+     "w2-matrix, w2-envelope, w2-sustained-demo, w2-locomotion, w3-queued-* (the selected perf-sweep cells)",
+     "the EXACT 10k-active cell: no existing CLI entry point emits it (matrix/envelope "
+     "populations are fixed at 1k/5k/20k, sustained_load.rs); the audit's own 'thin "
+     "named wrapper' is a code change — a separate lane, not this runner. The "
+     "genuinely-active-work proof at ≥ 5k populations is carried by w2-matrix/"
+     "w2-envelope (the sustained codec binds routine identity to the world entity "
+     "count). The entity-scale 5k/20k rows are NOT active-chain evidence (that codec "
+     "binds recurring chains to the first 1000 identities) — recorded as the codec "
+     "caveat on w1-entity-scale."),
+    ("W3", "overload-stall-recovery",
+     "w2-matrix (demand classes), w2-envelope, w3-behavior (stall worst case), "
+     "w3-queued-*, w3-sustained-test, w12-s6 (the irregular driver cadences)",
+     "—"),
+    ("W4", "spatial-scaling",
+     "w4-collide-1/8/64/512/4096, w4-core-spatial, w8-core-alloc (spatial_query_allocations)",
+     "—"),
+    ("W5", "persistence-roundtrip-60hz",
+     "w5-persistence (LocalFile + SQLite sections printed separately by the route), "
+     "w5-persist-demo, w5-pp",
+     "the paired 60 Hz integrated runner (save/load under a live 60 Hz presentation "
+     "load): no existing route — the audit names it a wrapper to add; separate lane."),
+    ("W6", "populated-corner-frame", "NONE",
+     "owner-rig pending: the --corner maximal-composition route, the corner RouteSeries, "
+     "and the census_composition/census_attach/census_vram/census_ripple rig batteries "
+     "are #[ignore]d real-device legs; this pod has no physical GPU (lavapipe is "
+     "correctness-only and these are rig measurement legs)."),
+    ("W7", "render-scaling-residency",
+     "the census_repack CPU legs ride W8 (w8-census-repack)",
+     "owner-rig pending: census_vram/attach/composition and the render_* batteries are "
+     "real-device rig legs; the render-CPU-derived-path sub-case belongs to the rig "
+     "session."),
+    ("W8", "allocation-census",
+     "w8-core-alloc, w8-animation-alloc, w8-shell-audio, w8-census-repack (including the "
+     "#[ignore]d measurement legs)",
+     "the composition census gate: census_composition is a real-device rig battery "
+     "(owner-rig)."),
+    ("W9", "history-retention-boundedness",
+     "w9-history, w9-residency, w9-retention-model, w5-pp (compaction/reclamation), "
+     "w2-matrix + w3-sustained-test (sustained-load ledger growth)",
+     "—"),
+    ("W10", "audio-callback-input", "NONE",
+     "named-unavailable: requires the new release timing harness (the audit's §8.2 "
+     "missing-harness list). The existing engine-shell audio/host-alloc batteries are "
+     "functional coverage only (they ride W8)."),
+    ("W11", "editor-cold-interactive", "NONE",
+     "named-unavailable: requires the new launcher harness (the audit's §8.2 "
+     "missing-harness list)."),
+    ("W12", "integrated-soak-determinism",
+     "w12-s6, w12-shell-soak, w12-real-soak, w12-soak-loop, w12-e10-parity, "
+     "oracle-fingerprint, oracle-save, w1-sim-double",
+     "—"),
+]
+
+TEST_RESULT_RE = re.compile(
+    r"^test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured")
+RUNNING_RE = re.compile(r"^\s*Running (.+) \(")
+
+
+def median(values):
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+def parse_runs_tsv(path):
+    rows = []
+    with open(path, "r", encoding="utf-8") as handle:
+        header = handle.readline()
+        if not header.startswith("label\t"):
+            raise SystemExit(f"summarize: {path} is missing its header line")
+        for line in handle:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) != 6:
+                raise SystemExit(f"summarize: {path} has a malformed row: {line!r}")
+            rows.append({
+                "label": parts[0], "file": parts[1], "exit": int(parts[2]),
+                "wall_ms": int(parts[3]), "rss": parts[4], "vmhwm": parts[5],
+            })
+    return rows
+
+
+def mask_line(line, masks):
+    for pattern, repl in masks:
+        line = pattern.sub(repl, line)
+    return line
+
+
+def extract(spec, text):
+    """One raw output -> (metrics {(key,name): value}, logical [masked lines])."""
+    metrics = {}
+    logical = []
+    row = "cell"
+    for line in text.splitlines():
+        for row_re, template in spec["row_keys"]:
+            match = row_re.match(line)
+            if match:
+                row = template.format(*match.groups())
+                break
+        for names, metric_re, key_group in spec["metrics"]:
+            match = metric_re.search(line)
+            if not match:
+                continue
+            groups = match.groups()
+            if key_group is None:
+                key = row
+                pairs = list(zip(names, groups))
+            else:
+                key = f"{row}-{groups[key_group]}"
+                value_groups = [g for i, g in enumerate(groups) if i != key_group]
+                pairs = list(zip(names, value_groups))
+            for name, value in pairs:
+                metrics[(key, name)] = value
+        if spec["logical_re"] is not None and spec["logical_re"].match(line):
+            logical.append(mask_line(line, spec["masks"]))
+    return metrics, logical
+
+
+def parse_test_results(text):
+    results = []
+    current = "(unknown target)"
+    for line in text.splitlines():
+        running = RUNNING_RE.match(line)
+        if running:
+            current = running.group(1)
+            continue
+        match = TEST_RESULT_RE.match(line)
+        if match:
+            results.append({
+                "target": current,
+                "status": match.group(1),
+                "passed": int(match.group(2)),
+                "failed": int(match.group(3)),
+                "ignored": int(match.group(4)),
+                "measured": int(match.group(5)),
+            })
+    return results
+
+
+def fmt(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if number == int(number) and abs(number) < 1e15:
+        return str(int(number))
+    return f"{number:g}"
+
+
+def distribution(values):
+    """median/min/max over float-parseable values; None if none parse."""
+    numbers = []
+    categorical = set()
+    for value in values:
+        try:
+            numbers.append(float(value))
+        except (TypeError, ValueError):
+            categorical.add(str(value))
+    if numbers:
+        return (median(numbers), min(numbers), max(numbers), len(numbers), None)
+    if categorical:
+        return (None, None, None, 0, sorted(categorical))
+    return None
+
+
+def write_manifest(route, spec, runs, extra_lines, out_dir):
+    lines = []
+    kind = "timing" if route in TIMING_ROUTES else "correctness"
+    if route in DOUBLE_RUN_ROUTES:
+        protocol = "double run (two fresh processes, compared)"
+    elif route == "w12-real-soak":
+        protocol = "soak window + fresh-process recovery relaunch (correctness only)"
+    elif kind == "timing":
+        protocol = f"one retained cold entry + {len([r for r in runs if r['label'] == 'measured'])} measured processes, serial"
+    else:
+        protocol = "single execution (deterministic count/pin battery)"
+    lines.append(f"route: {route}")
+    lines.append(f"workloads: {spec['w'] if spec else CORRECTNESS_INFO.get(route, '')}")
+    lines.append(f"kind: {kind}")
+    lines.append(f"protocol: {protocol}")
+    command = read_text(os.path.join(out_dir, "command.txt")) or "(missing)"
+    context = read_text(os.path.join(out_dir, "context.txt")) or "(missing)"
+    lines.append(f"command: {command.strip()}")
+    for context_line in context.strip().splitlines():
+        lines.append(f"context-{context_line}")
+    lines.append(f"runs (label / file / exit / wall_ms / peak_rss_kib / vmhwm_kib):")
+    for run in runs:
+        lines.append(f"  {run['label']} / {run['file']} / {run['exit']} / "
+                     f"{run['wall_ms']} / {run['rss']} / {run['vmhwm']}")
+    lines.append(f"exit-status-check: {'ALL ZERO' if all(r['exit'] == 0 for r in runs) else 'FAILURES PRESENT'}")
+    lines.extend(extra_lines)
+    if spec and spec["notes"]:
+        lines.append(f"caveats: {spec['notes']}")
+    lines.append("allocation-census cross-references: w8-core-alloc, "
+                 "w8-animation-alloc, w8-shell-audio, w8-census-repack")
+    lines.append("estimator: the routes print their own min/median/p95/p99/max "
+                 "(sorted samples, ceil(q·n)-1 indexing, the benchmark::report shape); "
+                 "across-run aggregation in summary.txt uses sort + upper median "
+                 "(index n//2) over the measured processes only — the cold entry is "
+                 "never mixed in, and component medians are never added into an "
+                 "end-to-end median")
+    with open(os.path.join(out_dir, "manifest.txt"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def main():
+    if len(sys.argv) < 4:
+        raise SystemExit("usage: perf-baseline-summary.py OUT TRIALS ROUTES...")
+    out_root, routes = sys.argv[1], sys.argv[3:]
+    try:
+        trials = int(sys.argv[2])
+    except ValueError:
+        raise SystemExit("usage: perf-baseline-summary.py OUT TRIALS ROUTES... (TRIALS must be an integer)")
+    defects = []
+    index = []
+
+    # ---- environment.json ----
+    environment = {}
+    env_dir = os.path.join(out_root, "environment")
+    if os.path.isdir(env_dir):
+        for name in sorted(os.listdir(env_dir)):
+            content = read_text(os.path.join(env_dir, name))
+            if content is not None:
+                environment[name.replace(".txt", "")] = content.strip()
+    with open(os.path.join(out_root, "environment.json"), "w", encoding="utf-8") as handle:
+        json.dump(environment, handle, indent=1, sort_keys=True)
+        handle.write("\n")
+
+    # ---- per-route ----
+    for route in routes:
+        out_dir = os.path.join(out_root, route)
+        tsv_path = os.path.join(out_dir, "runs.tsv")
+        if not os.path.isfile(tsv_path):
+            defects.append(f"{route}: no runs.tsv (the route never ran)")
+            continue
+        runs = parse_runs_tsv(tsv_path)
+        spec = ROUTE_SPEC.get(route)
+        kind = "timing" if route in TIMING_ROUTES else "correctness"
+
+        for run in runs:
+            if run["exit"] != 0:
+                defects.append(f"{route}/{run['file']}: exit status {run['exit']}")
+            if not os.path.isfile(os.path.join(out_dir, run["file"])):
+                defects.append(f"{route}/{run['file']}: listed in runs.tsv but missing")
+
+        extra = []
+        summary_lines = [f"# {route} — {kind}", ""]
+
+        if kind == "timing" and spec is not None:
+            per_run = []
+            for run in runs:
+                text = read_text(os.path.join(out_dir, run["file"]))
+                if text is None:
+                    defects.append(f"{route}/{run['file']}: unreadable")
+                    continue
+                metrics, logical = extract(spec, text)
+                per_run.append((run, metrics, logical))
+            # cross-run logical identity (all runs, cold included)
+            if spec["logical_re"] is None:
+                identity = "no stable logical lines (see caveats — the battery's own " \
+                           "assertions and exit status are the gate)"
+            else:
+                reference = per_run[0][2]
+                identity = "IDENTICAL"
+                for run, _, logical in per_run[1:]:
+                    if logical != reference:
+                        identity = "DIVERGED"
+                        defects.append(
+                            f"{route}: cross-run logical lines diverged "
+                            f"(run {run['file']} vs {per_run[0][0]['file']})")
+                        break
+            # metric table
+            collected = {}
+            for run, metrics, _ in per_run:
+                for (key, name), value in metrics.items():
+                    collected.setdefault((key, name), {})[run["label"]] = value
+            if not collected:
+                defects.append(f"{route}: the metric parser matched nothing "
+                               f"(parser rot vs the route output)")
+            summary_lines.append(
+                "## headline metrics across the measured processes "
+                "(median / min / max, n; the cold entry is listed separately and "
+                "never mixed in)")
+            summary_lines.append("")
+            summary_lines.append("row\tmetric\tmedian\tmin\tmax\tn\tcold")
+            ordered = sorted(collected.items(), key=lambda item: (item[0][0], item[0][1]))
+            for (key, name), by_label in ordered:
+                measured = [by_label[l] for l in by_label if l == "measured"]
+                dist = distribution(measured)
+                cold = by_label.get("cold", "-")
+                if dist is None:
+                    summary_lines.append(f"{key}\t{name}\t(categorical) "
+                                         f"{sorted(set(measured))}\t-\t-\t{len(measured)}\t{cold}")
+                else:
+                    med, lo, hi, count, cats = dist
+                    med_s = fmt(med) if med is not None else "-"
+                    summary_lines.append(
+                        f"{key}\t{name}\t{med_s}\t{fmt(lo)}\t{fmt(hi)}\t{count}\t{cold}")
+            summary_lines.append("")
+            wall_measured = [r["wall_ms"] for r in runs if r["label"] == "measured"]
+            wall_cold = [r["wall_ms"] for r in runs if r["label"] == "cold"]
+            if wall_measured:
+                summary_lines.append(
+                    f"process wall (the runner's outer measurement, launch to exit): "
+                    f"median {median(wall_measured)} / min {min(wall_measured)} / "
+                    f"max {max(wall_measured)} ms over {len(wall_measured)} measured "
+                    f"processes; cold entry {wall_cold[0] if wall_cold else '-'} ms")
+            sampled = [r for r in runs if r["rss"] != "-"]
+            if sampled:
+                peaks = [int(r["rss"]) for r in sampled]
+                summary_lines.append(
+                    f"sampled peak RSS: median {median(peaks)} / max {max(peaks)} KiB "
+                    f"over {len(peaks)} sampled runs ({len(runs) - len(sampled)} run(s) "
+                    f"shorter than the 100 ms poll interval — recorded as unsampled, "
+                    f"never as zero)")
+            summary_lines.append("")
+            extra.append(f"cross-run logical-line identity: {identity}")
+            if spec["logical_re"] is not None and per_run[0][2]:
+                extra.append(f"logical lines ({per_run[0][0]['file']} — the route's "
+                             "own workload parameters, actual-work counters and "
+                             "fingerprints):")
+                extra.extend("  " + line for line in per_run[0][2])
+            entry = {
+                "route": route, "kind": kind, "workloads": spec["w"],
+                "runs": len(runs),
+                "exits": sorted({r["exit"] for r in runs}),
+                "identity": identity,
+                "metrics": len(collected),
+                "wall_ms_median": median(wall_measured) if wall_measured else None,
+            }
+        else:
+            info = CORRECTNESS_INFO.get(route, "")
+            if kind == "timing" and spec is None:
+                defects.append(f"{route}: timing route without a parse spec")
+            # correctness routes: battery result lines + any comparison verdict
+            test_total = None
+            for run in runs:
+                text = read_text(os.path.join(out_dir, run["file"])) or ""
+                results = parse_test_results(text)
+                if results:
+                    test_total = results
+                    break
+            if test_total is not None:
+                extra.append("battery result lines (the harness's own counts):")
+                passed = failed = ignored = 0
+                for result in test_total:
+                    extra.append(f"  {result['target']}: {result['status']} · "
+                                 f"{result['passed']} passed / {result['failed']} failed "
+                                 f"/ {result['ignored']} ignored / {result['measured']} measured")
+                    passed += result["passed"]
+                    failed += result["failed"]
+                    ignored += result["ignored"]
+                    if result["failed"]:
+                        defects.append(f"{route}: {result['target']} reports "
+                                       f"{result['failed']} failed test(s)")
+                extra.append(f"  totals: {passed} passed / {failed} failed / "
+                             f"{ignored} ignored")
+                summary_lines.append(
+                    f"battery totals: {passed} passed / {failed} failed / "
+                    f"{ignored} ignored across {len(test_total)} result lines")
+            elif route in ("w1-sim-double", "w5-persist-demo", "oracle-fingerprint",
+                           "oracle-save", "w12-real-soak", "w12-soak-loop"):
+                pass  # bespoke routes: the comparison verdict below is the evidence
+            else:
+                defects.append(f"{route}: no `test result:` lines found in its output")
+            verdict = read_text(os.path.join(out_dir, "correctness.txt"))
+            if verdict is not None:
+                extra.append(f"comparison verdict: {verdict.strip()}")
+                if "DIVERGED" in verdict:
+                    defects.append(f"{route}: the double-run comparison diverged")
+                summary_lines.append(f"comparison verdict: {verdict.strip()}")
+            # pin checks for the oracles (docs/dec2baseline.md's C0 evidence table)
+            if route == "oracle-fingerprint":
+                text = read_text(os.path.join(out_dir, "run-01.stdout.txt")) or ""
+                pins = dict(line.strip().split("=", 1) for line in text.splitlines() if "=" in line)
+                if pins.get("engine") != PIN_ENGINE or pins.get("state") != PIN_STATE:
+                    defects.append(
+                        f"{route}: pins moved (engine={pins.get('engine')} "
+                        f"state={pins.get('state')}; expected {PIN_ENGINE}/{PIN_STATE} "
+                        f"per docs/dec2baseline.md)")
+                else:
+                    extra.append(f"pin check vs docs/dec2baseline.md: engine={PIN_ENGINE} "
+                                 f"state={PIN_STATE} — UNMOVED")
+                    summary_lines.append(f"pins unmoved: engine={PIN_ENGINE} state={PIN_STATE}")
+            if route == "oracle-save":
+                text = read_text(os.path.join(out_dir, "run-01.stdout.txt")) or ""
+                pins = dict(line.strip().split("=", 1) for line in text.splitlines() if "=" in line)
+                if (pins.get("save-len") != PIN_SAVE_LEN
+                        or pins.get("save-fnv") != PIN_SAVE_FNV):
+                    defects.append(
+                        f"{route}: save pins moved (save-len={pins.get('save-len')} "
+                        f"save-fnv={pins.get('save-fnv')}; expected {PIN_SAVE_LEN}/"
+                        f"{PIN_SAVE_FNV} per docs/dec2baseline.md)")
+                else:
+                    extra.append(f"pin check vs docs/dec2baseline.md: save-len={PIN_SAVE_LEN} "
+                                 f"save-fnv={PIN_SAVE_FNV} — UNMOVED")
+                    summary_lines.append(
+                        f"save pins unmoved: save-len={PIN_SAVE_LEN} save-fnv={PIN_SAVE_FNV}")
+            if spec is not None and spec["notes"]:
+                extra.append(f"caveats: {spec['notes']}")
+            entry = {
+                "route": route, "kind": kind, "workloads": info,
+                "runs": len(runs),
+                "exits": sorted({r["exit"] for r in runs}),
+                "identity": (read_text(os.path.join(out_dir, "correctness.txt"))
+                             or "").strip() or "single execution",
+            }
+
+        write_manifest(route, spec, runs, extra, out_dir)
+        summary_lines.append("")
+        summary_lines.append("raw samples: every run's full stdout+stderr is retained "
+                             "in this directory (never summarized away).")
+        with open(os.path.join(out_dir, "summary.txt"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(summary_lines) + "\n")
+        index.append(entry)
+
+    # ---- index.json ----
+    with open(os.path.join(out_root, "index.json"), "w", encoding="utf-8") as handle:
+        json.dump({
+            "runner": "scripts/perf-baseline.sh",
+            "summarizer": "scripts/perf-baseline-summary.py",
+            "routes": index,
+            "defects": defects,
+        }, handle, indent=1)
+        handle.write("\n")
+
+    # ---- AVAILABILITY.md ----
+    avail = ["# W-route availability — this baseline session", "",
+             "Generated by scripts/perf-baseline-summary.py. Claim law (the audit's "
+             "§8.7 and the consolidated §5): every number in this artifact tree is a "
+             "pod-observational denominator — no budgets (CD-18 unratified), no "
+             "optimization claims, raw samples retained per run. A result on an "
+             "unavailable platform route is inconclusive, never zero or fabricated.", "",
+             "| W | Named workload | Covered by (route dirs) | Unavailable routes and the reason |",
+             "|---|---|---|---|"]
+    for wid, name, covered, unavailable in AVAILABILITY:
+        avail.append(f"| {wid} | {name} | {covered} | {unavailable} |")
+    avail += ["",
+              "Cross-cutting modes (consolidated §4):",
+              "",
+              "- **Instrumentation A/B** is carried by `instr-ab` — the existing "
+              "`--benchmark-instrumentation` route measures the disabled/enabled pair "
+              "and asserts logical fingerprint equality. The W1–W5 route runs "
+              "themselves are plain (instrumentation off): this runner adds no code, "
+              "so the A/B requirement is satisfied by the dedicated paired route.",
+              "- **W5 provider separation**: the persistence benchmark prints its "
+              "LocalFile and SQLite sections separately; the raw outputs retain both "
+              "verbatim and the w5-persistence summary tables key every metric by the "
+              "route's own printed label, which names its provider.",
+              "- **W2/W3 active-work proof**: the sustained-load routes print "
+              "executed/scheduled/backlog counters per cell; each manifest carries "
+              "them verbatim under its logical-lines block.",
+              "",
+              "Locally-supported Ws (the dispatch scope): W1, W2, W3, W4, W5, W8, W9, "
+              "W12. W6/W7 are owner-rig legs (never run here); W10/W11 need new "
+              "harnesses (named-unavailable)."]
+    with open(os.path.join(out_root, "AVAILABILITY.md"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(avail) + "\n")
+
+    # ---- README.md ----
+    readme = [f"# perf-baseline artifact tree", "",
+              f"Written by `scripts/perf-baseline.sh` + "
+              f"`scripts/perf-baseline-summary.py` at the tree SHA recorded in "
+              f"`environment/git-sha.txt` (dirty state in `environment/git-status.txt`).",
+              "",
+              "- `build/` — the cargo build and `cargo test --no-run` logs (the "
+              "Compiling lines are the build-liveness witness; a lane-local "
+              "CARGO_TARGET_DIR, never the shared pool dir).",
+              "- `environment/` — the raw platform/toolchain/tree facts, honestly "
+              "recorded (including the explicit absence of a physical GPU and of host "
+              "power-mode control).",
+              "- one directory per route: `command.txt` (the exact invocation), "
+              "`context.txt` (cwd + environment note), `runs.tsv` (label / file / "
+              "exit / wall_ms / sampled RSS), every run's raw `run-*.stdout.txt`, "
+              "`manifest.txt` (the §8.4 manifest), `summary.txt` (the headline-metric "
+              "dispersion table).",
+              "- `index.json` — the machine-readable route index; `AVAILABILITY.md` — "
+              "the W1–W12 coverage and named-unavailability table.",
+              "",
+              "Trial protocol: timing routes = one retained cold entry + "
+              f"{trials} measured processes, serial (docs/ergo-archive/reports/"
+              "07-define-optimization-strategy.md §6.3); census/oracle routes = single "
+              "executions of deterministic count/pin batteries (their own internal "
+              "double-runs are the determinism proof), the pin oracles and the durable "
+              "demo doubled with comparison. Every number is pod-observational; the "
+              "two lavapipe routes are correctness evidence only, never timing "
+              "evidence."]
+    with open(os.path.join(out_root, "README.md"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(readme) + "\n")
+
+    if defects:
+        print("perf-baseline-summary: DEFECTS:")
+        for defect in defects:
+            print(f"  - {defect}")
+        return 1
+    print(f"perf-baseline-summary: {len(routes)} route(s) summarized, no defects")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
