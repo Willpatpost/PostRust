@@ -1,0 +1,7 @@
+=== cell queued-100 ===
+spec: pending_depth=100 due_per_tick=1(chain) ticks=600 seed=24301
+run_tick wall (ns): min=292 p50=299 p90=317 p99=1950 max=9089 mean=339.2
+run_tick wall (ns, ticks 61+ post-warmup): p50=299 p90=314 p99=1892 max=4526 mean=322.6
+counters: scheduled=701 executed=600 pending_final=101 budget_exhausted_ticks=0
+rss: start=2304kB end=3456kB delta=1152kB
+

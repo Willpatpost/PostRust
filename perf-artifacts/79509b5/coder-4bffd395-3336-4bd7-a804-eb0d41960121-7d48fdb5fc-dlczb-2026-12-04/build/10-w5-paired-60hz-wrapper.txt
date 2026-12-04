@@ -1,0 +1,9 @@
+   Compiling cc v1.11.3
+   Compiling hashbrown v0.17.2
+   Compiling engine-slice v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/crates/engine-slice)
+   Compiling hashlink v0.12.2
+   Compiling libsqlite3-sys v0.38.2
+   Compiling rusqlite v0.40.2
+   Compiling engine-persist v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/crates/engine-persist)
+   Compiling perf-w5-paired-60hz v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/scripts/perf-w5-paired-60hz)
+    Finished `release` profile [optimized] target(s) in 1m 33s

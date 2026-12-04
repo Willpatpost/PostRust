@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running tests/sustained_load.rs (/tmp/opencode/dec2-w2w5-build/debug/deps/sustained_load-709b01b04c006c7a)
+
+running 9 tests
+test classifier_recovery_drains_with_conservation ... ok
+test classifier_gradual_overload_reports_small_positive_rate ... ok
+test classifier_overload_measures_known_growth_rate ... ok
+test classifier_low_demand_is_zero_backlog ... ok
+test horizon_derivation_from_measured_drain ... ok
+test mixed_lod_split_far_cadence_vs_near_backlog ... ok
+test sustainability_at_measured_budget ... ok
+test double_run_determinism_all_classes ... ok
+test near_starvation_freedom_at_raised_budget ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.64s
+

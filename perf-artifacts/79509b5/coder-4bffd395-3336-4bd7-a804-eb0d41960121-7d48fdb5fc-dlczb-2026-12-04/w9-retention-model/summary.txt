@@ -1,0 +1,5 @@
+# w9-retention-model — correctness
+
+battery totals: 14 passed / 0 failed / 0 ignored across 2 result lines
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

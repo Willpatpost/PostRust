@@ -1,0 +1,18 @@
+# w2-sustained-demo — timing
+
+## headline metrics across the measured processes (median / min / max, n; the cold entry is listed separately and never mixed in)
+
+row	metric	median	min	max	n	cold
+cell-mixed-lod-pop1000-mixed	accounting_p50_ms	0.096	0.095	0.097	10	0.096
+cell-mixed-lod-pop1000-mixed	admission_p50_ms	0	0	0	10	0.000
+cell-mixed-lod-pop1000-mixed	exec_p50_ms	1.346	1.341	1.354	10	1.359
+cell-mixed-lod-pop1000-mixed	exec_p95_ms	1.427	1.418	1.434	10	1.438
+cell-mixed-lod-pop1000-mixed	mem_resident_B	7290880	7065600	7688192	10	6946816
+cell-mixed-lod-pop1000-mixed	mem_snapshot_B	1600208	1600208	1600208	10	1600208
+cell-mixed-lod-pop1000-mixed	mem_snapshot_us	1099	1090	1120	10	1117
+
+process wall (the runner's outer measurement, launch to exit): median 213 / min 210 / max 215 ms over 10 measured processes; cold entry 211 ms
+sampled peak RSS: median 5964 / max 6128 KiB over 11 sampled runs (0 run(s) shorter than the 100 ms poll interval — recorded as unsampled, never as zero)
+
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

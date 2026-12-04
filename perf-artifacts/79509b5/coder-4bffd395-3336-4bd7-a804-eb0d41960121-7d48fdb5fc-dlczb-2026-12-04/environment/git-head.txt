@@ -1,0 +1,1 @@
+79509b5266709430686c93f79531f41702d6f4bf 2026-12-04 17:59:26 +0000 dec2 w2w5: the W2 exact-10k cell + W5 paired-60Hz runner (the two named wrappers, scripts only)

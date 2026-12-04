@@ -1,0 +1,31 @@
+# w2-locomotion — timing
+
+## headline metrics across the measured processes (median / min / max, n; the cold entry is listed separately and never mixed in)
+
+row	metric	median	min	max	n	cold
+cell-all-present-1000 (no collision query)	max_ms	0.0243	0.0219	0.0803	10	0.1009
+cell-all-present-1000 (no collision query)	npcs	1000	1000	1000	10	1000
+cell-all-present-1000 (no collision query)	p50_ms	0.0145	0.0145	0.0145	10	0.0145
+cell-all-present-1000 (no collision query)	p99_ms	0.0192	0.0189	0.0415	10	0.0197
+cell-all-present-1000 (no collision query)	samples	2048	2048	2048	10	2048
+cell-all-present-1000 (queries miss)	max_ms	0.1107	0.0508	0.1489	10	0.0838
+cell-all-present-1000 (queries miss)	npcs	1000	1000	1000	10	1000
+cell-all-present-1000 (queries miss)	p50_ms	0.0328	0.0328	0.0348	10	0.0328
+cell-all-present-1000 (queries miss)	p99_ms	0.0466	0.0461	0.0901	10	0.0466
+cell-all-present-1000 (queries miss)	samples	2048	2048	2048	10	2048
+cell-all-present-1000-blocked (every walker pinned)	max_ms	0.0883	0.067	0.1276	10	0.1186
+cell-all-present-1000-blocked (every walker pinned)	npcs	1000	1000	1000	10	1000
+cell-all-present-1000-blocked (every walker pinned)	p50_ms	0.044	0.044	0.044	10	0.0440
+cell-all-present-1000-blocked (every walker pinned)	p99_ms	0.0507	0.0502	0.084	10	0.0507
+cell-all-present-1000-blocked (every walker pinned)	samples	2048	2048	2048	10	2048
+cell-corner-blocked (24 walkers, one pinned lane)	max_ms	0.0114	0.0111	0.0139	10	0.0066
+cell-corner-blocked (24 walkers, one pinned lane)	npcs	24	24	24	10	24
+cell-corner-blocked (24 walkers, one pinned lane)	p50_ms	0.0011	0.0011	0.0012	10	0.0011
+cell-corner-blocked (24 walkers, one pinned lane)	p99_ms	0.0012	0.0012	0.0013	10	0.0012
+cell-corner-blocked (24 walkers, one pinned lane)	samples	2048	2048	2048	10	2048
+
+process wall (the runner's outer measurement, launch to exit): median 526 / min 424 / max 533 ms over 10 measured processes; cold entry 425 ms
+sampled peak RSS: median 3456 / max 3456 KiB over 11 sampled runs (0 run(s) shorter than the 100 ms poll interval — recorded as unsampled, never as zero)
+
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).
