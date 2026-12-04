@@ -49,9 +49,13 @@
 //!   shortfall; NOT a device-underrun count — SDL's callback API
 //!   does not expose actual underruns), the callback count and the
 //!   worst callback cost in nanoseconds (the separate timing
-//!   metrics), the live voice count, voice steals, and dropped
-//!   triggers are Relaxed atomics — the truncation-counter pattern;
-//!   [`AudioStats`] reads them.
+//!   metrics), the live voice count, voice steals, dropped
+//!   triggers, and listener-path non-finite refusals (CD-03, dec2
+//!   F-08: a poisoned camera/pose feed is refused to the mixer
+//!   math's guarded center/no-attenuation answers and counted —
+//!   the voice stays audible, never a NaN gain) are Relaxed
+//!   atomics — the truncation-counter pattern; [`AudioStats`]
+//!   reads them.
 //! - **Lazy + typed degradation (§1.5, §4.6):** [`AudioDevice::try_new`]
 //!   runs when the application first asks for audio — never at
 //!   startup — and a machine with no playback device gets
@@ -262,6 +266,18 @@ pub struct AudioStats {
     /// Triggers refused because the ring was full — the audio thread
     /// had stopped draining (an engine bug, not a workload).
     pub triggers_dropped: u64,
+    /// Voice starts whose listener-path spatialization inputs were
+    /// non-finite (CD-03, dec2 F-08 — the owner-ruled hardening):
+    /// the source position, the listener position or basis, the
+    /// falloff parameters, or the derived Euclidean distance. Each
+    /// is REFUSED to the mixer math's guarded answers (center pan,
+    /// no attenuation — `audio_mix`'s entry-point guards), so the
+    /// voice still plays, AUDIBLE and finite: never a propagating
+    /// NaN gain pair, never the silent hole `to_i16`'s NaN
+    /// saturation would leave. One count per refused voice start —
+    /// the camera/pose layer that published the snapshot owns the
+    /// fix; zero is the healthy shape.
+    pub pans_refused: u64,
 }
 
 /// One queued command (the finding-9 atomic publication): a trigger
@@ -301,6 +317,10 @@ struct AudioCounters {
     voices_active: AtomicU32,
     voices_stolen: AtomicU64,
     triggers_dropped: AtomicU64,
+    /// CD-03's counted refusal: listener-path voice starts refused
+    /// for non-finite spatialization inputs (see
+    /// [`AudioStats::pans_refused`]).
+    pans_refused: AtomicU64,
 }
 
 /// The ONE shared cell between the main thread (producer: triggers,
@@ -349,6 +369,7 @@ impl SharedAudio {
                 voices_active: AtomicU32::new(0),
                 voices_stolen: AtomicU64::new(0),
                 triggers_dropped: AtomicU64::new(0),
+                pans_refused: AtomicU64::new(0),
             },
             #[cfg(test)]
             submit_lock_iterations: AtomicU64::new(0),
@@ -438,6 +459,34 @@ impl Voice {
 fn euclidean(a: [f32; 3], b: [f32; 3]) -> f32 {
     let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
     (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+/// CD-03 (dec2 F-08, the owner-ruled hardening 2026-12-04): the
+/// listener path's non-finite refusal predicate — the telemetry
+/// mirror of `audio_mix`'s entry-point guards, naming the SAME
+/// input set they refuse (the source position and listener
+/// snapshot the voice-start math consumes, plus the derived
+/// Euclidean distance `attenuation` consumes — finite positions
+/// past ~1.9e19 units square past f32::MAX). The mixer's
+/// [`AudioStats::pans_refused`] counts one refusal per voice
+/// start this predicate flags; the guarded entry points then keep
+/// the gains finite and audible on their own (the belt-and-braces
+/// layering: the pure functions stay total for ANY caller, the
+/// counter makes the refusal visible at the layer that owns
+/// state). Both sites must name the same input set — the test
+/// battery pins the agreement.
+fn listener_path_refused(trigger: &SoundTrigger, listener: &Listener, distance: f32) -> bool {
+    let inputs_finite = trigger
+        .position
+        .iter()
+        .chain(listener.position.iter())
+        .chain(listener.forward.iter())
+        .chain(listener.right.iter())
+        .all(|v| v.is_finite())
+        && listener.ref_distance.is_finite()
+        && listener.rolloff.is_finite()
+        && distance.is_finite();
+    !inputs_finite
 }
 
 /// The asset-time i16→f32 conversion (the synth's PCM into the
@@ -567,6 +616,13 @@ impl MixerCore {
     /// AT the mixer — §2.4's "derive LATER" contract), and the pool's
     /// free-slot-or-steal handout. Unmapped classes are silence (the
     /// policy table is authoritative — the trigger core's own law).
+    ///
+    /// CD-03: a non-finite listener path is REFUSED fail-visibly —
+    /// counted in [`AudioStats::pans_refused`] — while the entry
+    /// points' guarded answers (center pan, no attenuation) keep
+    /// the voice audible and finite: never a propagating NaN gain
+    /// pair (which the i16 boundary would silently saturate to
+    /// silence).
     fn start_voice(&mut self, trigger: SoundTrigger, listener: Listener) {
         let Some(slot) = source_for_class(trigger.class) else {
             return;
@@ -588,17 +644,24 @@ impl MixerCore {
             // (a district bed is everywhere, not at a point).
             pan_gains(0.0)
         } else {
+            // CD-03: the counted refusal — one per refused voice
+            // start, before the guarded math runs (the Relaxed
+            // atomic is this layer's fail-visible pattern:
+            // diagnostics, never synchronization).
+            let distance = euclidean(trigger.position, listener.position);
+            if listener_path_refused(&trigger, &listener, distance) {
+                self.shared
+                    .counters
+                    .pans_refused
+                    .fetch_add(1, Ordering::Relaxed);
+            }
             let pan = pan_from_listener(
                 trigger.position,
                 listener.position,
                 listener.forward,
                 listener.right,
             );
-            let reach = attenuation(
-                euclidean(trigger.position, listener.position),
-                listener.ref_distance,
-                listener.rolloff,
-            );
+            let reach = attenuation(distance, listener.ref_distance, listener.rolloff);
             let (left, right) = pan_gains(pan);
             (left * reach, right * reach)
         };
@@ -901,6 +964,7 @@ impl AudioDevice {
             voices_active: counters.voices_active.load(Ordering::Relaxed),
             voices_stolen: counters.voices_stolen.load(Ordering::Relaxed),
             triggers_dropped: counters.triggers_dropped.load(Ordering::Relaxed),
+            pans_refused: counters.pans_refused.load(Ordering::Relaxed),
         }
     }
 
@@ -1361,6 +1425,145 @@ mod device_tests {
             );
             let active = mixer.voices.iter().filter(|voice| voice.active).count();
             assert_eq!(active, VOICE_COUNT, "batch {batch}: the pool is the bound");
+        }
+    }
+
+    /// CD-03 (dec2 F-08, the owner-ruled hardening 2026-12-04): the
+    /// listener path's non-finite spatialization inputs are REFUSED
+    /// fail-visibly at the mixer — counted in
+    /// [`AudioStats::pans_refused`], one count per refused voice
+    /// start — while `audio_mix`'s entry-point guarded answers
+    /// (center pan, no attenuation) keep the voice AUDIBLE and
+    /// finite: never a propagating NaN gain pair, never the silent
+    /// hole `to_i16`'s NaN saturation would have left. The healthy
+    /// control first (a finite listener never counts), then the
+    /// three refusal classes: a NaN listener position (the whole
+    /// path refuses), an infinite basis vector (the pan refuses,
+    /// the distance stays real), and finite positions whose
+    /// DERIVED distance overflows to inf (the falloff refuses, the
+    /// pan stays real — the geometry is never distorted).
+    #[test]
+    fn listener_path_non_finite_refusals_are_counted_and_guarded() {
+        // The healthy control: the ordinary finite path — hard
+        // right at 5 units, the finding-9 shape — counts NOTHING.
+        {
+            let (mut mixer, shared) = core();
+            shared.submit(&[footstep_at([5.0, 0.0, 0.0])], Listener::default());
+            mixer.drain_commands();
+            let out = render_collect(&mut mixer, 256);
+            let left: i64 = (0..256).map(|frame| out[frame * 2].abs() as i64).sum();
+            let right: i64 = (0..256).map(|frame| out[frame * 2 + 1].abs() as i64).sum();
+            assert_eq!(left, 0, "the finite path is unchanged: hard right");
+            assert!(right > 1000, "the finite path is audible (energy {right})");
+            assert_eq!(
+                shared.counters.pans_refused.load(Ordering::Relaxed),
+                0,
+                "a finite listener path never refuses"
+            );
+        }
+        // A NaN listener position: the whole path refuses —
+        // counted once — and the guarded answers (center pan, no
+        // attenuation) keep the burst audible on BOTH channels.
+        {
+            let (mut mixer, shared) = core();
+            let listener = Listener {
+                position: [f32::NAN, 0.0, 0.0],
+                ..Listener::default()
+            };
+            shared.submit(&[footstep_at([5.0, 0.0, 0.0])], listener);
+            mixer.drain_commands();
+            assert_eq!(
+                shared.counters.pans_refused.load(Ordering::Relaxed),
+                1,
+                "the NaN listener position is counted, never silent"
+            );
+            let voice = mixer
+                .voices
+                .iter()
+                .find(|voice| voice.active)
+                .expect("the refused voice still plays — fail-safe audible");
+            assert_eq!(
+                voice.gain,
+                pan_gains(0.0),
+                "the guarded answer is the equal-power center at full reach"
+            );
+            let out = render_collect(&mut mixer, 256);
+            let left: i64 = (0..256).map(|frame| out[frame * 2].abs() as i64).sum();
+            let right: i64 = (0..256).map(|frame| out[frame * 2 + 1].abs() as i64).sum();
+            assert!(
+                left > 1000,
+                "the refused burst is audible left (energy {left})"
+            );
+            assert!(
+                right > 1000,
+                "the refused burst is audible right (energy {right})"
+            );
+        }
+        // An infinite basis vector (the audit's inf/inf pathway):
+        // the PAN refuses to center while the distance stays real —
+        // the falloff still applies (exactly 4/5 at 5 units past a
+        // 4-unit reference), so the guarded gains are the
+        // equal-power center scaled by the true reach.
+        {
+            let (mut mixer, shared) = core();
+            let listener = Listener {
+                right: [f32::INFINITY, 0.0, 0.0],
+                ..Listener::default()
+            };
+            shared.submit(&[footstep_at([5.0, 0.0, 0.0])], listener);
+            mixer.drain_commands();
+            assert_eq!(
+                shared.counters.pans_refused.load(Ordering::Relaxed),
+                1,
+                "the infinite basis vector is counted"
+            );
+            let voice = mixer
+                .voices
+                .iter()
+                .find(|voice| voice.active)
+                .expect("the refused voice still plays");
+            let (center, _) = pan_gains(0.0);
+            let reach = 4.0f32 / 5.0f32; // the real falloff at 5 units (exact f32 division)
+            assert_eq!(
+                voice.gain,
+                (center * reach, center * reach),
+                "center pan, real distance: the falloff is not distorted by the pan's refusal"
+            );
+            let out = render_collect(&mut mixer, 256);
+            let left: i64 = (0..256).map(|frame| out[frame * 2].abs() as i64).sum();
+            let right: i64 = (0..256).map(|frame| out[frame * 2 + 1].abs() as i64).sum();
+            assert!(left > 1000, "audible left (energy {left})");
+            assert!(right > 1000, "audible right (energy {right})");
+        }
+        // Finite positions, overflowing distance: a source past
+        // ~1.9e19 units squares past f32::MAX, so the DERIVED
+        // Euclidean distance is inf — the falloff refuses to
+        // no-attenuation and the refusal is counted, while the PAN
+        // stays REAL (hard right — every pan input was finite).
+        {
+            let (mut mixer, shared) = core();
+            shared.submit(&[footstep_at([1.0e20, 0.0, 0.0])], Listener::default());
+            mixer.drain_commands();
+            assert_eq!(
+                shared.counters.pans_refused.load(Ordering::Relaxed),
+                1,
+                "the overflowing derived distance is counted"
+            );
+            let voice = mixer
+                .voices
+                .iter()
+                .find(|voice| voice.active)
+                .expect("the refused voice still plays");
+            assert_eq!(
+                voice.gain,
+                pan_gains(1.0),
+                "the pan is real (hard right); only the falloff refused"
+            );
+            let out = render_collect(&mut mixer, 256);
+            let left: i64 = (0..256).map(|frame| out[frame * 2].abs() as i64).sum();
+            let right: i64 = (0..256).map(|frame| out[frame * 2 + 1].abs() as i64).sum();
+            assert_eq!(left, 0, "hard right is left-silent");
+            assert!(right > 1000, "audible right at full reach (energy {right})");
         }
     }
 
