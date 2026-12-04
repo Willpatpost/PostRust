@@ -1,0 +1,35 @@
+# perf-w5-paired-60hz — the W5 `persistence-roundtrip-60hz` paired
+# integrated runner (dec2audit.md §8.5 W5 + §8.6-1 "required
+# active-work wrappers").
+#
+# A STANDALONE measurement package, deliberately NOT a workspace
+# member (the root Cargo.toml's member list is owner territory and the
+# CI census — clippy's live units, the count-gate pins — must not
+# move): the empty `[workspace]` table below makes this manifest its
+# own workspace root, so `cargo metadata`/`cargo fmt --all`/clippy at
+# the repository root never see it. It is measured tooling exactly
+# like scripts/perf-baseline.sh — built by that runner (phase 1,
+# build/10) into the lane-local target dir and executed as the
+# `w5-paired-60hz` route.
+#
+# The dependency shape is the DOCUMENTED headless composition
+# (crates/engine-slice/Cargo.toml, DECISION-E10): default-features =
+# false with the `sqlite` feature compiles the persist machinery and
+# NO SDL/Vulkan/naga — the pod has no physical GPU, so the FRAME side
+# of the 60 Hz pairing is this harness's own deadline-paced loop, not
+# a presentation surface (the owner rig carries the presentation
+# pairing). The committed Cargo.lock pins the resolution so the
+# runner's build is reproducible from the local registry cache.
+
+[package]
+name = "perf-w5-paired-60hz"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+engine-slice = { path = "../../crates/engine-slice", default-features = false, features = ["sqlite"] }

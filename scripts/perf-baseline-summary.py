@@ -40,10 +40,11 @@ PIN_SAVE_FNV = "c6c1b46c7d21843b"
 
 TIMING_ROUTES = {
     "w1-entity-scale", "w2-locomotion", "w2-sustained-demo", "w2-matrix",
-    "w2-envelope", "w3-behavior", "w3-queued-0", "w3-queued-100",
-    "w3-queued-1000", "w3-queued-10000", "w3-queued-100000",
-    "w4-collide-1", "w4-collide-8", "w4-collide-64", "w4-collide-512",
-    "w4-collide-4096", "w5-persistence", "instr-ab", "w12-shell-soak",
+    "w2-envelope", "w2-10k-active", "w3-behavior", "w3-queued-0",
+    "w3-queued-100", "w3-queued-1000", "w3-queued-10000",
+    "w3-queued-100000", "w4-collide-1", "w4-collide-8", "w4-collide-64",
+    "w4-collide-512", "w4-collide-4096", "w5-persistence",
+    "w5-paired-60hz", "instr-ab", "w12-shell-soak",
 }
 DOUBLE_RUN_ROUTES = {"oracle-fingerprint", "oracle-save", "w1-sim-double", "w5-persist-demo"}
 
@@ -156,6 +157,51 @@ ROUTE_SPEC = {
               "cross-run identity check; executed/verdict/conservation fields compare "
               "verbatim. The 20k-full row honestly reports NOT-sustained-within-sweep.",
     ),
+    "w2-10k-active": _spec(
+        w="W2 spine-10k-active — the EXACT 10,000-genuinely-active cell (the dec2 w2w5 "
+          "lane's named wrapper): the sustained-load cell machinery at population 10,000 "
+          "via its public entry points, the matrix's own composition rules at this "
+          "population only, the compacted-representation variant, and the per-tick wall "
+          "pass",
+        rows=[
+            (r"^-- population 10000 scenario (\w+)", "pop-{0}"),
+            (r"^-- compacted-representation variant", "compacted"),
+            (r"^-- per-tick wall distribution", "per-tick"),
+        ],
+        metrics=SUSTAINED_METRICS + [
+            (("full_save_B", "compacted_save_B", "ledger_executed", "ledger_retain"),
+             r"^  compacted representation @ 10000: full save (\d+) B vs compacted (\d+) B \(executed (\d+), retain (\d+)", None),
+            (("tick_wall_min_ns", "tick_wall_p50_ns", "tick_wall_p95_ns",
+              "tick_wall_p99_ns", "tick_wall_max_ns"),
+             r"^tick wall \(ns, ticks 61\+ post-warmup\): min=([\d.]+) p50=([\d.]+) p95=([\d.]+) p99=([\d.]+) max=([\d.]+)", None),
+            (("harness_resident_B", "harness_vmhwm_kib"),
+             r"^  memory \(harness census\): resident (\d+) / VmHWM (\d+) KiB", None),
+        ],
+        logical=(
+            SUSTAINED_LOGICAL
+            + r"|^   \[horizon\]|^  active-work proof|^  final digest|^tick wall|"
+              r"^=== W2|^workload:|^harness:|^-- compacted|^-- per-tick"
+        ),
+        masks=SUSTAINED_MASKS + [
+            (r"min=[\d.]+ p50=[\d.]+ p95=[\d.]+ p99=[\d.]+ max=[\d.]+ mean=[\d.]+",
+             "min=<measured> p50=<measured> p95=<measured> p99=<measured> max=<measured> mean=<measured>"),
+            (r"resident \d+ / VmHWM \d+ KiB", "resident <measured> / VmHWM <measured> KiB"),
+        ],
+        notes="the exact-10k cell the d81f120 session named as this baseline's hole "
+              "(AVAILABILITY's named gap, closed by the dec2 w2w5 lane): the wrapper "
+              "drives the public cell machinery (calibrate_base_demand / CellSpec::base "
+              "/ run_cell_deterministic / measure_compacted_representation) with the "
+              "matrix's composition rules restated at population 10,000 only; the "
+              "[horizon] lines restate the matrix's own recovery-horizon derivation "
+              "(the upstream helper is private to sustained_load.rs; probe arc 100 / "
+              "probe horizon 600 / cap 1200, the cap STATED whenever it binds — never "
+              "hidden). The per-tick wall pass is the audit row's tick p50/p95/p99/max "
+              "(the cells sample execution per 50-tick window) — masked in the identity "
+              "check. The sustained codec binds routine identity to the world entity "
+              "count, so at population 10,000 the chains are genuinely active (the "
+              "entity-scale codec's first-1000-identities limitation does not apply to "
+              "this codec).",
+    ),
     "w3-behavior": _spec(
         w="W3 (behavior-witness activation fold): sustained behavior matrix, witness "
           "enumeration, activation/crossover, skip-cost curves, the stall worst case; "
@@ -221,6 +267,82 @@ ROUTE_SPEC = {
               "compare verbatim across runs. The route prints the PP-B1 SQLite provider "
               "section separately — the summary tables keep each printed label (which "
               "names its provider) as its own row.",
+    ),
+    "w5-paired-60hz": _spec(
+        w="W5 persistence-roundtrip-60hz — the paired 60 Hz integrated runner (the dec2 "
+          "w2w5 lane's named wrapper): save/load/publication latency measured WHILE a "
+          "60 Hz workload is active (the campaign fixed-step clock at 60 ticks/s under "
+          "a 60 frames/s deadline-paced loop; the graphical loop's FrameTiming policy — "
+          "each frame advances the accumulator by the full raw elapsed interval)",
+        rows=[
+            (r"^-- window 1 ", "window-1"),
+            (r"^-- recovery \+ the zero-advance roundtrip", "recovery"),
+            (r"^-- window 2 ", "window-2"),
+            (r"^-- persistence latency families", "families"),
+            (r"^-- campaign \+ evidence bytes", "bytes"),
+            (r"^  \[(window-1|roundtrip|window-2)\]", "families-{0}"),
+        ],
+        metrics=[
+            (("founded", "founding_open_ms"),
+             r"^  campaign: (founded|RECOVERED) · db \S+ · journal \S+ · founding open ([\d.]+) ms", None),
+            (("frames", "window_wall_ms", "interval_p50_ms", "interval_p95_ms",
+              "interval_p99_ms", "interval_max_ms", "over_budget_frames"),
+             r"^  frame loop: (\d+) frames over ([\d.]+) ms — interval p50 ([\d.]+) / p95 ([\d.]+) / p99 ([\d.]+) / max ([\d.]+) ms · frames over the 16\.667 ms budget (\d+)/\d+", None),
+            (("work_n", "work_p50_ms", "work_p95_ms", "work_p99_ms", "work_max_ms"),
+             r"^  frame work \(advance \+ persistence poll\): n=(\d+) p50 ([\d.]+) / p95 ([\d.]+) / p99 ([\d.]+) / max ([\d.]+) ms", None),
+            (("cutoff_tick", "cutoff_outstanding", "cutoff_peak", "window_executed",
+              "domain_clamped_frames"),
+             r"^  campaign at cutoff: tick (\d+) · outstanding debt (\d+) \(peak (\d+)\) · executed this window (\d+) · domain-clamped frames (\d+)", None),
+            (("drain_ticks", "drain_ms", "drain_deadline_s", "drain_completed",
+              "drain_outstanding_after", "drain_conservation"),
+             r"^  drain: (\d+) ticks in ([\d.]+) ms \(deadline (\d+) s\) — completed (\w+) · outstanding after (\d+) · conservation (\w+)", None),
+            (("closed_tick", "ticks_due", "closed_outstanding", "conservation"),
+             r"^  closed at tick (\d+) · ticks due (\d+) · outstanding (\d+) · conservation (\w+)", None),
+            (("tick_p50_ms", "tick_p99_ms", "boundary_p50_ms", "boundary_p95_ms",
+              "boundary_p99_ms", "boundary_max_ms", "boundary_samples",
+              "boundary_run_max_ms", "boundary_run_max_tick"),
+             r"^  tick boundary \(gate \+ transitions \+ spine\): p50 ([\d.]+) / p99 ([\d.]+) ms · complete boundary \(tick \+ confirmation \+ action lifecycle\): p50 ([\d.]+) / p95 ([\d.]+) / p99 ([\d.]+) / max ([\d.]+) ms \((\d+) samples\) · full-run max ([\d.]+) ms at campaign tick (\d+)", None),
+            (("scenario_seed", "scripted_ticks", "scenario_horizon", "registered",
+              "rejected", "publications", "expected_publications"),
+             r"^  scenario: ([\w-]+) · seed (\d+) · scripted ticks (\d+)/(\d+) · registered (\d+) · rejected (\d+) · publications (\d+) \(expected (\d+)\)", 0),
+            (("close_tier", "close_checkpoint", "close_required_settled", "close_failure",
+              "completions_confirmed", "completions_total"),
+             r"^  close ([^:]+): final (?:[0-9a-f]+|none) · tier (\S+) · checkpoint (\w+) · required settled (\w+) · failure (\w+) · completions confirmed (\d+)/(\d+)", 0),
+            (("evidence_samples", "evidence_verdict"),
+             r"^  evidence (\w+): (\d+) samples · verdict (\w+)", 0),
+            (("recovery_open_ms", "recovered_tick", "restored_fp"),
+             r"^  recovery: open ([\d.]+) ms · recovered at tick (\d+) · restored fingerprint ([0-9a-f?]+)", None),
+            (("reopen_ms", "roundtrip_restored_fp", "roundtrip_restored_cfg",
+              "roundtrip_recovered_tick"),
+             r"^  roundtrip: reopen ([\d.]+) ms · restored fingerprint ([0-9a-f?]+) · restored cfg ([0-9a-f?]+) · recovered at tick (\d+)", None),
+            (("family_n", "family_records", "family_p50_ms", "family_p95_ms",
+              "family_p99_ms", "family_max_ms"),
+             r"^  (\w+): n=(\d+) non-null of (\d+) — p50 ([\d.]+) / p95 ([\d.]+) / p99 ([\d.]+) / max ([\d.]+) ms", 0),
+            (("campaign_files", "campaign_total_B"),
+             r"^  campaign bytes: (\d+) files · (\d+) B total", None),
+            (("evidence_files", "evidence_total_B"),
+             r"^  evidence bytes: (\d+) files · (\d+) B total", None),
+        ],
+        logical=(
+            r"^  gate |^  scenario gate:|^=== W5|^workload:|^harness:|^shape:|"
+            r"^pairing honesty:|^sim config:|^  \(families with no records"
+        ),
+        masks=[],
+        notes="the wall-paced run's tick counts, clocks, fingerprints and revisions "
+              "derive from the real elapsed time of each process (the FrameTiming "
+              "policy accrues ALL elapsed time), so those quantities are METRICS, never "
+              "cross-run identity lines — the identity set is the wrapper's own gate "
+              "verdicts and its fixed workload-parameter lines, and the per-run "
+              "equivalence proof (recovered clock == closed clock; the save→load→save→"
+              "load roundtrip preserving the stage-4 state and behavior fingerprints; "
+              "the close/conservation/coverage/drain gates; the S6-C1 evidence "
+              "verdicts) is asserted INSIDE every run with a nonzero exit on "
+              "divergence. The pod has no physical GPU: the frame side is the "
+              "wrapper's deadline-paced loop (the vsync stand-in, stated in the "
+              "output), never a presentation claim — the owner rig carries the "
+              "presentation pairing. The SQLite provider is the campaign machinery's "
+              "own; the LocalFile provider's separate measurements remain "
+              "w5-persistence's own route (provider separation preserved).",
     ),
     "instr-ab": _spec(
         w="cross-cutting instrumentation A/B (consolidated §4: the cost of measurement "
@@ -332,15 +454,15 @@ AVAILABILITY = [
      "w1-entity-scale, w1-sim-double, w1-sim-determinism, w8-core-alloc (spine/spatial allocation censuses)",
      "—"),
     ("W2", "spine-10k-active",
-     "w2-matrix, w2-envelope, w2-sustained-demo, w2-locomotion, w3-queued-* (the selected perf-sweep cells)",
-     "the EXACT 10k-active cell: no existing CLI entry point emits it (matrix/envelope "
-     "populations are fixed at 1k/5k/20k, sustained_load.rs); the audit's own 'thin "
-     "named wrapper' is a code change — a separate lane, not this runner. The "
-     "genuinely-active-work proof at ≥ 5k populations is carried by w2-matrix/"
-     "w2-envelope (the sustained codec binds routine identity to the world entity "
-     "count). The entity-scale 5k/20k rows are NOT active-chain evidence (that codec "
-     "binds recurring chains to the first 1000 identities) — recorded as the codec "
-     "caveat on w1-entity-scale."),
+     "w2-10k-active (the EXACT 10k cell — the dec2 w2w5 lane's named wrapper), w2-matrix, "
+     "w2-envelope, w2-sustained-demo, w2-locomotion, w3-queued-* (the selected perf-sweep cells)",
+     "— (the d81f120 session's named hole — no CLI entry point emitted the exactly-10k cell "
+     "— is CLOSED by the dec2 w2w5 lane's wrapper: scripts/perf-w2-10k-cell drives the "
+     "public cell machinery at population 10,000 with the matrix's own composition rules). "
+     "The genuinely-active-work proof is the sustained codec's (it binds routine identity "
+     "to the world entity count). The entity-scale 5k/20k rows on w1-entity-scale are NOT "
+     "active-chain evidence (that codec binds recurring chains to the first 1000 "
+     "identities) — recorded as the codec caveat on w1-entity-scale."),
     ("W3", "overload-stall-recovery",
      "w2-matrix (demand classes), w2-envelope, w3-behavior (stall worst case), "
      "w3-queued-*, w3-sustained-test, w12-s6 (the irregular driver cadences)",
@@ -349,10 +471,16 @@ AVAILABILITY = [
      "w4-collide-1/8/64/512/4096, w4-core-spatial, w8-core-alloc (spatial_query_allocations)",
      "—"),
     ("W5", "persistence-roundtrip-60hz",
-     "w5-persistence (LocalFile + SQLite sections printed separately by the route), "
-     "w5-persist-demo, w5-pp",
-     "the paired 60 Hz integrated runner (save/load under a live 60 Hz presentation "
-     "load): no existing route — the audit names it a wrapper to add; separate lane."),
+     "w5-paired-60hz (the paired 60 Hz integrated runner — the dec2 w2w5 lane's named "
+     "wrapper), w5-persistence (LocalFile + SQLite sections printed separately by the "
+     "route), w5-persist-demo, w5-pp",
+     "the PRESENTATION side of the 60 Hz pairing on a physical GPU (owner-rig: this pod "
+     "has no physical GPU — the wrapper's frame side is a deadline-paced loop, the "
+     "vsync stand-in, stated in its own output). The d81f120 session's named hole — no "
+     "route measured save/load/publication latency while a 60 Hz workload was active — "
+     "is CLOSED pod-side by the dec2 w2w5 lane's wrapper: the campaign fixed-step clock "
+     "at 60 ticks/s under the 60 fps loop, the S6-C1 latency families, the "
+     "recovery/roundtrip/close equivalence gates asserted per run."),
     ("W6", "populated-corner-frame", "NONE",
      "owner-rig pending: the --corner maximal-composition route, the corner RouteSeries, "
      "and the census_composition/census_attach/census_vram/census_ripple rig batteries "
@@ -786,7 +914,11 @@ def main():
               "- **W5 provider separation**: the persistence benchmark prints its "
               "LocalFile and SQLite sections separately; the raw outputs retain both "
               "verbatim and the w5-persistence summary tables key every metric by the "
-              "route's own printed label, which names its provider.",
+              "route's own printed label, which names its provider. The paired 60 Hz "
+              "integrated runner (w5-paired-60hz) rides the campaign machinery's own "
+              "SQLite provider — its measurements are the integrated campaign's, never "
+              "a LocalFile substitute; the LocalFile provider's separate paired "
+              "measurements remain the component route's own.",
               "- **W2/W3 active-work proof**: the sustained-load routes print "
               "executed/scheduled/backlog counters per cell; each manifest carries "
               "them verbatim under its logical-lines block.",
