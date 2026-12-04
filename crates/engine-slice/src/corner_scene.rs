@@ -13,9 +13,10 @@
 //! reference-side (`engine_renderer::lit_scene`'s tables, the CPU
 //! oracle's own source: the shadow raycaster's boxes, the capture
 //! gates' material pins). S6 deleted the shim and the preference;
-//! THIS module is now the one builder, and the drift gate below
-//! still pins it to `lit_scene`'s reference tables — the CPU
-//! oracle and the attached GPU content cannot silently diverge.
+//! `corner_content.rs` is history, not a current path — THIS module
+//! is now the one builder, and the drift gate below still pins it
+//! to `lit_scene`'s reference tables — the CPU oracle and the
+//! attached GPU content cannot silently diverge.
 //!
 //! WHAT LIVES HERE (authored content, not mechanism): the four
 //! building masses, the three-entry material table, the ground

@@ -807,11 +807,12 @@ fn decode_entry(bytes: &[u8; ACCOUNTING_ENTRY_BYTES]) -> Result<AccountingEntry,
 // ============================== the scratch transport integrity
 
 /// The per-computation transport key: generated in-process from
-/// the operating system's entropy (two independent OS-seeded
-/// hasher states), never written to disk, and therefore not
-/// forgeable by any file rewrite between the spill and the merge.
-/// The MAC it keys is a TRANSPORT GUARD over the scratch bytes —
-/// never a classification input.
+/// std's OS-seeded `RandomState` key material (a thread-local
+/// OS-seeded key plus per-state counter variation — the two
+/// finishes are NOT independent OS entropy draws), never written to
+/// disk. The MAC it keys is a TRANSPORT GUARD over the scratch
+/// bytes against accidental corruption or a stale spool — never a
+/// cryptographic authenticator and never a classification input.
 #[derive(Clone, Copy)]
 struct ScratchKey([u8; 16]);
 

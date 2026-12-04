@@ -2,6 +2,11 @@
 
 Reviewed on 2026-11-29 after PR #73 merged. This review found eight issues in project backup and restore, player presentation, and Vulkan frame handling. Five were reproduced through public APIs on Windows. Three follow from source inspection and have a specific test proposed below. The earlier engineering campaign has its own [review register](engineering-excellence/REVIEW-REGISTER.md).
 
+> **Anchor note (2026-12-04, dec2 F-17):** links marked **(current tree)** were
+> re-pointed by symbol inspection after line drift; they are navigational repairs,
+> not new evidence. The review's original anchors remain in git history and in
+> the dec2 audit's Appendix B repair table.
+
 **Development decision.** Start editor work with disposable projects. Fix the two destructive file-handling paths before running backup or restore on valuable data. Gate Unix power-loss durability on the directory publication fix. The [editor roadmap](EDITOR-ROADMAP.md) schedules the presentation work against the milestones that exercise it.
 
 ## Backup and restore
@@ -10,25 +15,25 @@ Reviewed on 2026-11-29 after PR #73 merged. This review found eight issues in pr
 
 **Reproduced on Windows.** Restoring a verified backup to `CopY.db` and `copy.DB` on a case-insensitive volume returned `Ok(())`. Both names passed the initial existence checks. The second call to `File::create` truncated the database written by the first. The sole resulting file matched the journal bytes.
 
-**Fix and acceptance.** Claim both destinations with exclusive creation before copying either payload. Write through the claimed handles. If the second claim fails, release the first claim and clean up only the file created by this attempt. Test the case-only alias, a pre-existing destination, and a successful restore that ordinary recovery can open. [Copy helper](../crates/engine-slice/src/backup.rs#L390) · [Restore operation](../crates/engine-slice/src/backup.rs#L1384)
+**Fix and acceptance.** Claim both destinations with exclusive creation before copying either payload. Write through the claimed handles. If the second claim fails, release the first claim and clean up only the file created by this attempt. Test the case-only alias, a pre-existing destination, and a successful restore that ordinary recovery can open. [Copy helper — `copy_file_synced` (current tree)](../crates/engine-slice/src/backup.rs#L397) · [Restore operation — `restore_backup` (current tree)](../crates/engine-slice/src/backup.rs#L1407)
 
 ### 2. P1 — A rejected backup modifies the source
 
 **Reproduced on Windows.** Backing up an unrelated SQLite database containing one table returned an unfounded-chain error. The database then contained four tables. The backup uses the writable project constructor, which installs the engine schema and seeds metadata before chain validation.
 
-**Fix and acceptance.** Validate the existing source without writing, then checkpoint it through an existing-database open that cannot initialize a project. Verify that an unrelated database retains its contents, schema, and journal mode, a missing source stays absent, and a valid campaign still checkpoints and verifies. [Backup source open](../crates/engine-slice/src/backup.rs#L850) · [SQLite constructor](../crates/engine-persist/src/sqlite.rs#L300)
+**Fix and acceptance.** Validate the existing source without writing, then checkpoint it through an existing-database open that cannot initialize a project. Verify that an unrelated database retains its contents, schema, and journal mode, a missing source stays absent, and a valid campaign still checkpoints and verifies. [Backup source open — read-only validate before the journal lock (current tree)](../crates/engine-slice/src/backup.rs#L870) · [SQLite constructor — `SqliteMedium::open_with` (current tree)](../crates/engine-persist/src/sqlite.rs#L298)
 
 ### 3. P1 — Backup publication omits the parent-directory flush
 
 **Source finding, Unix.** Capture creates a new output directory. After the manifest rename, it syncs that directory, which covers the entries inside it. The output directory’s own name lives in its parent. The function can report durable completion before that parent entry has been flushed. A subsequent power loss can lose the name of the entire backup set.
 
-**Fix and acceptance.** Sync the parent before returning durable success. Test the order of artifact flushes, manifest rename, output-directory sync, and parent-directory sync. Inject failure at the last boundary and verify the reported durability error. The review did not include a physical power-loss test. [Directory creation](../crates/engine-slice/src/backup.rs#L847) · [Manifest publication](../crates/engine-slice/src/backup.rs#L1521)
+**Fix and acceptance.** Sync the parent before returning durable success. Test the order of artifact flushes, manifest rename, output-directory sync, and parent-directory sync. Inject failure at the last boundary and verify the reported durability error. The review did not include a physical power-loss test. [Directory creation/sync (current tree)](../crates/engine-slice/src/backup.rs#L870) · [Manifest publication — `write_manifest` / `sync_manifest_directories` (current tree)](../crates/engine-slice/src/backup.rs#L1541)
 
 ### 4. P2 — Restoring to bare filenames fails after both copies complete
 
 **Reproduced on Windows.** Restoring to `bare.db` and `bare.t1` in the current directory wrote both files and then returned a directory-sync error. For a single-component filename, `Path::parent()` yields an empty path. The sync attempts to open that path. A retry then encounters the two existing files.
 
-**Fix and acceptance.** Resolve an empty parent to the current directory. Restore a valid backup to bare filenames and run ordinary recovery on the result. [Restore destination sync](../crates/engine-slice/src/backup.rs#L1488)
+**Fix and acceptance.** Resolve an empty parent to the current directory. Restore a valid backup to bare filenames and run ordinary recovery on the result. [Restore destination sync — `containing_directory` (current tree)](../crates/engine-slice/src/backup.rs#L1499)
 
 ## Player and renderer
 
@@ -36,25 +41,25 @@ Reviewed on 2026-11-29 after PR #73 merged. This review found eight issues in pr
 
 **Reproduced through the CPU player API.** At 60 simulation ticks per second with forward held, displayed Z reached −0.0667 at a tick boundary and returned to −0.0333 half a tick later. Simulation Z held at −0.0667 throughout that half tick. Presentation uses alpha 1 at the boundary, then alpha 0.5 over the same pair of poses.
 
-**Fix and acceptance.** Choose a continuous translation timeline across exact and fractional boundaries. Test monotonic displayed motion under constant input and compare authoritative fingerprints across render cadences. Update the exact-boundary expectation in the presentation decision alongside the code. Preserve immediate local look, authoritative interaction rays, and explicit snaps on discontinuities. [Alpha policy](../crates/engine-core/src/player.rs#L2369) · [Presentation decision](engineering-excellence/DECISION-E9-interpolated-presentation.md)
+**Fix and acceptance.** Choose a continuous translation timeline across exact and fractional boundaries. Test monotonic displayed motion under constant input and compare authoritative fingerprints across render cadences. Update the exact-boundary expectation in the presentation decision alongside the code. Preserve immediate local look, authoritative interaction rays, and explicit snaps on discontinuities. [Alpha policy — `presentation_state` (current tree)](../crates/engine-core/src/player.rs#L2286) · [Presentation decision](engineering-excellence/DECISION-E9-interpolated-presentation.md)
 
 ### 6. P2 — First-person presentation panics after a rejected simulation step
 
 **Reproduced through the CPU player API.** With `pitch_limit = -1`, the driver counted one refused step. The next `presentation_state()` call panicked when the first-person pitch clamp received reversed bounds.
 
-**Fix and acceptance.** Enforce valid bounds when admitting the configuration or make presentation handle a rejected configuration consistently with simulation. Test the sequence from invalid input through refusal to the next presentation read. [First-person pitch clamp](../crates/engine-core/src/player.rs#L2407)
+**Fix and acceptance.** Enforce valid bounds when admitting the configuration or make presentation handle a rejected configuration consistently with simulation. Test the sequence from invalid input through refusal to the next presentation read. [First-person pitch clamp (current tree)](../crates/engine-core/src/player.rs#L1628)
 
 ### 7. P2 — A resize can terminate the garage and free-look demos
 
 **Source finding.** When present returns `ERROR_OUT_OF_DATE_KHR`, the renderer requests swapchain recreation. The returned frame has both `presented` and `deferred` false. Garage and corner free-look interpret that combination as fatal and exit before the next frame can recreate the swapchain.
 
-**Fix and acceptance.** Give callers a retryable result for an out-of-date present after submission. Test that disposition and each caller’s retry. On a Vulkan device, resize, minimize, restore, and confirm the same session continues presenting. [Present result](../crates/engine-renderer/src/vulkan/frame.rs#L2939) · [Garage caller](../crates/engine-slice/src/garage_demo.rs#L196) · [Free-look caller](../crates/engine-slice/src/corner_demo.rs#L1655)
+**Fix and acceptance.** Give callers a retryable result for an out-of-date present after submission. Test that disposition and each caller’s retry. On a Vulkan device, resize, minimize, restore, and confirm the same session continues presenting. [Present result — out-of-date handling (current tree)](../crates/engine-renderer/src/vulkan/frame.rs#L3229) · [Garage caller (current tree)](../crates/engine-slice/src/garage_demo.rs#L192) · [Free-look caller (current tree)](../crates/engine-slice/src/corner_demo.rs#L1633)
 
 ### 8. P2 — Failed semaphore replacement leaves a destroyed handle in frame state
 
 **Source finding.** The recovery path destroys an existing semaphore before allocating its replacement. If creation fails, frame state still holds the old handle. Renderer teardown visits the slot and destroys it again. Both acquire and present semaphore replacement use this ordering.
 
-**Fix and acceptance.** Allocate the replacement before retiring the old handle, or explicitly transfer the old handle out of the slot before destroying it. Exercise allocation failure for each branch and verify that teardown destroys every owned handle exactly once. [Acquire replacement](../crates/engine-renderer/src/vulkan/frame.rs#L1689) · [Present replacement](../crates/engine-renderer/src/vulkan/frame.rs#L1723) · [Frame teardown](../crates/engine-renderer/src/vulkan/frame.rs#L494)
+**Fix and acceptance.** Allocate the replacement before retiring the old handle, or explicitly transfer the old handle out of the slot before destroying it. Exercise allocation failure for each branch and verify that teardown destroys every owned handle exactly once. [Acquire replacement — semaphore replacement (current tree)](../crates/engine-renderer/src/vulkan/frame.rs#L1805) · [Present replacement (current tree)](../crates/engine-renderer/src/vulkan/frame.rs#L1838) · [Frame teardown — `destroy` (current tree)](../crates/engine-renderer/src/vulkan/frame.rs#L520)
 
 ## Verification at the reviewed revision
 

@@ -114,10 +114,11 @@ pub fn procedural_texture(index: u32) -> Vec<u8> {
 /// guess at upload.
 ///
 /// Built by ANY consumer from [`procedural_texture`] (the corner's
-/// set is indices `0..[`TEXTURE_COUNT`]` — see the migration shim,
-/// `corner_content.rs`); a future scene may attach any subset or
-/// reorder, as long as every material's index selects a supplied
-/// texture.
+/// set is indices `0..[`TEXTURE_COUNT`]`, built today in
+/// `engine-slice`'s `corner_scene`; the renderer-side
+/// `corner_content.rs` migration shim is deleted history, not a
+/// current path); a future scene may attach any subset or reorder,
+/// as long as every material's index selects a supplied texture.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProcTextureSet {
     /// One RGBA8 image per texture, in texture-index order.

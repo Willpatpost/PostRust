@@ -7,15 +7,17 @@
 //! EXTRACTED from engine-renderer at E-S1 (DECISION-A06 §4,
 //! owner-approved per D-EE-10 §2): this crate is the canonical home
 //! of the pose/skeleton/sampling machinery and the single-block pose
-//! byte serialization ([`pack_pose_bytes`]); engine-renderer's
-//! `animation` module is the compatibility shim re-exporting this
-//! surface beside the GPU packing layer (the retained repack, the
-//! capacity refusal, the generation gate) that stays renderer-side.
-//! [`sin_cos_turn`] moved here from engine-renderer's
-//! proxy_instances (which re-exports it for its existing consumers),
-//! and bytemuck is this crate's one dependency, carried by
-//! [`SkinnedVertex`]'s Pod derives — the byte-boundary type whose
-//! pure CPU skinning reference [`skin_vertex`] evaluates.
+//! byte serialization ([`pack_pose_bytes`]). Post-E-S3 the
+//! renderer's `animation` module is the GPU PACKING layer (retained
+//! repack, capacity refusal, generation gate) with crate-internal
+//! aliases of this crate; the stable public paths are the
+//! `engine_renderer::` root re-exports (the pure-core items point
+//! here, the packing items stay in `animation`). [`sin_cos_turn`]
+//! moved here from engine-renderer's proxy_instances (which
+//! re-exports it for its existing consumers), and bytemuck is this
+//! crate's one dependency, carried by [`SkinnedVertex`]'s Pod
+//! derives — the byte-boundary type whose pure CPU skinning
+//! reference [`skin_vertex`] evaluates.
 //!
 //! # DETERMINISM CONTRACT
 //! Every byte produced by this module is byte-identical on every
@@ -382,10 +384,10 @@ fn rotation_matrix_for_axis(turn: u16, axis: usize) -> [f32; 9] {
 /// of the product is A applied to B's column `col` (the same
 /// column-image rule [`matrix_multiply_4x4`] pins at 4x4). Pure f32
 /// in the fixed i-then-row order. Public here and re-exported
-/// crate-visibly by engine-renderer's animation shim (E-S1:
-/// `shadows.rs`'s populated oracle composes the same-convention
-/// rotations through this ONE implementation — the convention
-/// exists exactly once).
+/// crate-visibly inside engine-renderer's `animation` module (the
+/// GPU packing layer; E-S1: `shadows.rs`'s populated oracle composes
+/// the same-convention rotations through this ONE implementation —
+/// the convention exists exactly once).
 pub fn mat3_multiply(a: [f32; 9], b: [f32; 9]) -> [f32; 9] {
     let mut out = [0.0; 9];
     for col in 0..3 {

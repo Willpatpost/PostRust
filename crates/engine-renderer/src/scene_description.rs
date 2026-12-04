@@ -533,11 +533,12 @@ pub struct GroundRoles {
 
 /// Immutable, attach-once scene content (P4 §3.2): everything the
 /// renderer's lit/shadowed/wet/populated passes need that is
-/// AUTHORED rather than per-frame. Built by ANY consumer (the
-/// migration shim's corner builder, a future game's scene
-/// author) and handed to [`crate::Renderer::attach_scene`], which
-/// validates it whole ([`Self::validate`]) and uploads it once
-/// through the corner resources machinery. The per-frame half —
+/// AUTHORED rather than per-frame. Built by ANY consumer
+/// (`engine-slice`'s `corner_scene` holds the corner's builder; the
+/// garage scene holds the second consumer's) and handed to
+/// [`crate::Renderer::attach_scene`], which validates it whole
+/// ([`Self::validate`]) and uploads it once through the corner
+/// resources machinery. The per-frame half —
 /// cameras, lights, populations, effects — is the submission
 /// contract's ([`crate::submission::SceneFrame`]); the shadow
 /// cascade's BOUNDS live here at attach while the per-frame bias
@@ -2260,17 +2261,20 @@ struct LedgerEntry {
 ///   quarantine's catch — the failed number burns, the retry mints
 ///   fresh).
 ///
-/// THE WIRING BOUNDARY (honest): the live attach path publishes
-/// exactly ONE scene per renderer (context.rs's one-scene budget),
-/// and its failed-upload/retry half IS this ledger's
-/// abandon-then-retry shape — already landed as the T03 quarantine.
-/// Wiring the RETIREMENT half into `Renderer::attach_scene` needs
-/// the corner pipeline group's release-on-retirement and the
-/// context's live-scene swap (context.rs/pipelines.rs, outside this
-/// lane's file ownership) — flagged for the G8-coordinated
-/// follow-up (the plan's row: "coordinate scene generations and
-/// retirement with G8"). This ledger is the data contract that
-/// follow-up consumes.
+/// WIRING STATUS (current truth): the live attach path IS this
+/// ledger, wired. Every `Renderer::attach_scene`/`attach_program`
+/// mints a generation, publishes it only after the drain proves its
+/// uploads and bindings ready, and retires the previous generation
+/// on its LAST submission fence — the T03 quarantine's
+/// abandon-then-retry shape on failure, and the corner pipeline
+/// group's release-on-retirement on success (`renderer.rs:1048-1060`,
+/// `:1131-1226`, `:1321-1406`). One boundary remains: a renderer with
+/// any scene-binding pass family live (shadow, skinned,
+/// shadowed-populated, reflection, post) keeps the typed
+/// family-specific REPLACEMENT REFUSAL — those families bind the
+/// attached mesh/material buffers and need the dynamic-count rebuild
+/// to swap; construct a fresh renderer for that content today. This
+/// ledger is the data contract both paths share.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneLedger {
     /// The last-minted generation (monotonic; `None` before the
@@ -2500,12 +2504,14 @@ impl SceneLedger {
 
 /// The proof an attached scene exists (P4 §3.2): returned by
 /// [`crate::Renderer::attach_scene`] and carried by the renderer
-/// for its lifetime — ONE scene per renderer (the device-lifetime
-/// pass families — the retained skinned state, the shadow and
-/// reflection per-material sets — bind the attached mesh/material
-/// buffers; a second attachment would orphan them, so attach
-/// refuses while one lives, and a fresh renderer is the supported
-/// path for different content).
+/// while that generation is live. At most ONE live generation
+/// exists at a time. A later attach on the attach-only shape is a
+/// replacement: the old generation retires on its last submission
+/// fence. Once any scene-binding pass family (shadow, skinned,
+/// shadowed-populated, reflection, post) is live, replacement keeps
+/// the typed family-specific refusal — those families bind the
+/// attached mesh/material buffers, so a fresh renderer is the
+/// supported path for that content today.
 ///
 /// Plain `Copy` data, not an index: the handle carries the facts
 /// callers need to author against the attachment — the material

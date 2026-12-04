@@ -179,8 +179,10 @@ Honest limits of this alpha
   skins, animations, cameras, images, or scene graphs refuse with a
   typed message naming what was refused. This is by design at this
   stage.
-- Do not use the backup/restore tools on valuable data yet; that
-  release gate is still open.
+- The backup source-path alias defect is fixed and regression-covered.
+  Still do not use the backup/restore tools on valuable data until the
+  owner's release decision; the fix also requires exact-HEAD execution
+  evidence before that gate can close.
 - While a mesh is placed, its file must stay in the project's
   `assets` folder (the missing-asset behavior above is the honest
   refusal, not data loss).

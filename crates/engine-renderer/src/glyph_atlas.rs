@@ -11,16 +11,19 @@
 //! QUAD PER GLYPH (~4,500 vertices for the same text, a ~20x
 //! reduction in both CPU rasterization and upload bytes).
 //!
-//! DIVISION OF THIS MODULE (the 6-A scaffold boundary):
+//! DIVISION OF THIS MODULE:
 //! - DETERMINISTIC PURE (implemented here, fully tested): the atlas
 //!   bitmap construction from `font8x8::legacy::BASIC_LEGACY`, the
 //!   packed glyph-atlas layout, the UV lookup table, and the
 //!   glyph-quad emitter. No Vulkan, no allocation beyond the returned
 //!   arrays, bit-stable and cross-platform identical.
-//! - VULKAN UPLOAD (stubbed for the implementer): turning
-//!   [`GlyphAtlas::atlas_bitmap`] into a DEVICE_LOCAL R8 image with an
-//!   immutable sampler — `textures.rs` + the integration points named
-//!   in the brief.
+//! - VULKAN OWNERSHIP (live): `vulkan::context` uploads
+//!   [`GlyphAtlas::atlas_bitmap`] as a DEVICE_LOCAL R8 image with the
+//!   immutable nearest sampler (`textures.rs`'s `TextureRole::
+//!   GlyphAtlas`), and `overlay` consumes [`push_glyph_quads`] as the
+//!   live text path. The legacy CPU rasterizer is retained only for
+//!   the pixel-equivalence oracle and benchmark A/B comparisons, so
+//!   the atlas path must stay geometry/byte-equivalent to it.
 //!
 //! DETERMINISM CONTRACT: the atlas layout and UV table are pure
 //! functions of the font8x8 data (version-pinned in Cargo.lock) —
@@ -129,10 +132,9 @@ impl Default for GlyphAtlas {
 /// text position/size is IDENTICAL to the legacy form; the shader
 /// samples the atlas instead of the CPU rasterizing each texel.
 ///
-/// The implementer wires this into the overlay path behind the
-/// pixel-equivalence gate (the brief's acceptance criterion): the
-/// capture comparison against the legacy output before the live path
-/// switches.
+/// The overlay path consumes this behind the pixel-equivalence gate:
+/// the capture comparison against the legacy rasterizer keeps the
+/// live atlas path honest.
 pub fn push_glyph_quads(
     quads: &mut Vec<GlyphQuad>,
     origin: [f32; 2],
