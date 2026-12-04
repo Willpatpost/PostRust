@@ -265,9 +265,9 @@ n=$(grep -c 'expected_results=' "$wf")
 # file and silently miscount), and the three shards' Linux pins must
 # decompose the superseded aggregate main-shard pin EXACTLY (the sum
 # control: core + persist + renderer = the aggregate_passed /
-# aggregate_ignored / aggregate_results variables defined below —
-# 2033/2/48 today, each landing re-pinned from measured actuals; the
-# bc9-base values were 1937/2/48 at bca4c05 (the astra integration
+# aggregate_ignored / aggregate_results variables defined below
+# (each landing re-pins them from measured actuals); the bc9-base
+# values were 1937/2/48 at bca4c05 (the astra integration
 # merge: renderer 369 -> 371), confirmed green by run 46308852852 at
 # the bc9 base tree f2b5a94 and re-measured per shard on the dev pod
 # with the workflow's own awk; a shard pin that moves without its

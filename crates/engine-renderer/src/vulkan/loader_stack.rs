@@ -594,8 +594,12 @@ mod tests {
         let scratch = Scratch::new("user-wins");
         complete_layout(&scratch);
         let scan = scan_bundled_layout(&scratch.0);
-        let planned = plan(scan, Some(OsStr::new("/opt/alternate/icd.json")), true)
-            .expect("a complete layout plans the bundle");
+        let planned = plan(
+            scan.clone(),
+            Some(OsStr::new("/opt/alternate/icd.json")),
+            true,
+        )
+        .expect("a complete layout plans the bundle");
         assert_eq!(
             planned,
             StackPlan::Bundled {
@@ -603,6 +607,22 @@ mod tests {
                 manifest_to_apply: None,
             },
             "the user's explicit manifest wins; no environment write"
+        );
+
+        // The ratified precedence includes the set-but-EMPTY value
+        // (an explicit user choice): it wins exactly like a non-empty
+        // one, so the plan still leaves the environment untouched.
+        // Pinned here without a new test so the witness count stays
+        // uniform (the count companion's +11 shape).
+        let planned_empty =
+            plan(scan, Some(OsStr::new("")), true).expect("a complete layout plans the bundle");
+        assert_eq!(
+            planned_empty,
+            StackPlan::Bundled {
+                loader: scratch.0.join(BUNDLED_LOADER_NAME),
+                manifest_to_apply: None,
+            },
+            "a set-but-empty VK_ICD_FILENAMES is an explicit user choice too"
         );
     }
 
