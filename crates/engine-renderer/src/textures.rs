@@ -1402,9 +1402,17 @@ impl Texture {
     }
 
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
-        // SAFETY: idle or partial init. Vulkan accepts null handles in these
-        // destructors. Reset ownership before releasing the backing memory.
+        // Ownership reset first (the manifest's Ownership rule): the
+        // take moves the handles out and leaves a null-default self,
+        // so these are the texture's only releases.
         let texture = std::mem::take(self);
+        // SAFETY: idle or partial init. Every caller is an error path
+        // on a never-installed texture (the never-submitted upload
+        // rule) or a state teardown after `device_wait_idle` (the
+        // destruction-order manifest in `vulkan.rs`, the guarantor);
+        // the handles are this texture's own, and Vulkan accepts
+        // null handles in these destructors, so a partial init
+        // releases only what was created, exactly once.
         unsafe {
             ctx.device.destroy_image_view(texture.view, None);
             ctx.device.destroy_image(texture.image, None);

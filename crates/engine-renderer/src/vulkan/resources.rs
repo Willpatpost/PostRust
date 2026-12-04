@@ -639,7 +639,7 @@ impl ScopedMappedBuffer {
 impl Drop for ScopedMappedBuffer {
     fn drop(&mut self) {
         if self.buffer != vk::Buffer::null() {
-            // SAFETY (RENDER-08, ctx-outlives-self): dereferencing
+            // SAFETY: (RENDER-08, ctx-outlives-self) dereferencing
             // `self.ctx` is sound because the guard never outlives
             // its context — it is committed (disarmed, its handles
             // nulled) or dropped inside the one ensure/growth call
