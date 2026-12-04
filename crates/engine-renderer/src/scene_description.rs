@@ -138,7 +138,9 @@ pub fn triangle_list_boundary(vertex_index: u32) -> bool {
 }
 
 /// CA-14 (Q06 — the bounded first step of the scene-contract
-/// generalization; see `scene_contract_design` for the full plan):
+/// generalization; see the design record
+/// `docs/engineering-excellence/designs/CA-14-scene-contract.md`
+/// for the full plan):
 /// the TYPED texture extent. Before this type the admission checked
 /// the albedo set's bytes against a magic arithmetic
 /// (`TEXTURE_SIZE * TEXTURE_SIZE * 4`) with the extent implicit in
@@ -873,7 +875,8 @@ impl SceneDescription {
     /// texture was validated against and the upload's `Extent2D`
     /// source. The first pass family's single square RGBA8 shape
     /// today ([`TextureExtent::PROC_ALBEDO`]); per-set extents are
-    /// the design record's migration plan (`scene_contract_design`).
+    /// the design record's migration plan
+    /// (`docs/engineering-excellence/designs/CA-14-scene-contract.md`).
     pub fn albedo_extent(&self) -> TextureExtent {
         TextureExtent::PROC_ALBEDO
     }

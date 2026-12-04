@@ -64,7 +64,6 @@ pub mod shadows;
 pub mod sky;
 
 mod renderer;
-mod scene_contract_design;
 mod scene_description;
 mod submission;
 mod vulkan;
