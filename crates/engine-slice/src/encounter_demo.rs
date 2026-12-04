@@ -2,21 +2,18 @@
 //! ONE cohesive, interactively playable technical demonstration
 //! exercising the new engine mechanisms together.
 //!
-//! **Integration state (the dependency walls, named):** this module
-//! lands in three stages. (1) NOW: the full encounter LIFECYCLE —
-//! the dormant-start activation, the genuine terminal freeze with
-//! the immutable terminal record, the full-round reset, the ratified
-//! EVENT-TIMESTAMPS contract applied from the first commit, the
-//! single-precision weapon through the ACCEPTED combat contract
-//! (bit-identical to SEAT B's `try_fire` precision pattern per
-//! WEAPONS-INTERFACE §6.3 — the migration base), the victory/failure
-//! paths, and the deterministic headless scenarios. (2) WEAPONS
-//! (B's reviewed surface, at integration): the `Arsenal`/`try_fire`
-//! migration — the prepared wiring is contract-exact. (3) The
-//! multi-adversary wave composition (A's COMBATANTS-INTERFACE) and
-//! the rotated cover pieces (C's COLLISION-INTERFACE) — the arena
-//! literals reserve their slots; no population or rotated-geometry
-//! logic exists here before those contracts land (GO §2/§4).
+//! **Integration state (current):** the full encounter LIFECYCLE —
+//! dormant-start activation, genuine terminal freeze with the
+//! immutable terminal record, full-round reset, the ratified
+//! EVENT-TIMESTAMPS contract, the single-precision weapon through
+//! the accepted combat contract (bit-identical to `try_fire`'s
+//! precision pattern per WEAPONS-INTERFACE §6.3), victory/failure
+//! paths, and the deterministic headless scenarios — is landed.
+//! The `Arsenal`/`try_fire` weapon surface (the migration), the
+//! multi-adversary wave composition (COMBATANTS-INTERFACE), and the
+//! rotated cover pieces (COLLISION-INTERFACE) are all integrated:
+//! the arena literals, wave wakes, and rotated colliders below are
+//! the live composition, not reserved slots.
 //!
 //! **The timestamp contract (ratified v1, binding):** every event
 //! label is the SPINE-ALIGNED 1-BASED index of the executed logical
@@ -33,10 +30,9 @@
 //! Engine/game boundary: the mechanisms (hit resolution, damage,
 //! the adversary behavior machine, the spine) are engine-core's
 //! accepted surface; this module owns the encounter POLICY — the
-//! placeholder values, the activation lines, the wave composition
-//! (pending A), the weapon policy table (pending B's types), the
-//! target mapping, the HUD DATA (the rendering is SEAT F's), and
-//! the feedback wiring. Everything here is TRANSIENT,
+//! placeholder values, the activation lines, the wave composition,
+//! the weapon policy table, the target mapping, the HUD DATA (the
+//! rendering is SEAT F's), and the feedback wiring. Everything here is TRANSIENT,
 //! process-local, never persisted; the reset is an honest round
 //! reset, NOT a checkpoint.
 
@@ -91,9 +87,9 @@ use crate::player_controls::{Action, PlayerControls};
 // the far wall stays clear of every solid box (the scripted shots,
 // pursuit, and melee ride it). The central block and the wing walls
 // are AXIS-ALIGNED structural cover (the baseline the rotated
-// pieces extend); SEAT C's ROTATED cover slots are marked below and
-// land with the COLLISION-INTERFACE (no rotated logic exists here
-// before that contract).
+// pieces extend); SEAT C's rotated cover is live below as
+// `cover_slab`/`cover_pillar` — real collision/render geometry
+// (no visual-only hitboxes).
 
 /// One courtyard box: an axis-aligned extent plus its role.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,12 +158,11 @@ pub const ENCOUNTER_BOXES: &[EncounterBox] = &[
         max: [6.3, 2.4, -9.0],
         role: EncounterRole::WingWall,
     },
-    // SEAT C's rotated cover slots (COLLISION-INTERFACE pending):
-    // a ~30° slab across the x ∈ [−5, −1] lane at z ≈ −5, and a
-    // ~60° pillar near the second circuit at z ≈ −10 — deliberately
-    // NOT axis-aligned placeholders here: rotated geometry lands as
-    // real query-surface content or not at all (no visual-only
-    // hitboxes — GO §4).
+    // SEAT C's rotated cover lives OUTSIDE this axis-aligned table:
+    // `cover_slab()` (~30°, the x ∈ [−5, −1] lane at z ≈ −5) and
+    // `cover_pillar()` (~60°, near the second circuit at z ≈ −10)
+    // are real query-surface content, never visual-only hitboxes
+    // (GO §4).
 ];
 
 /// The player's spawn (the proven courtyard discipline: fall to the

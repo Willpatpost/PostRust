@@ -4,8 +4,8 @@ Resume-from-disk artifact for the dec2 execution session (owner brief
 `OWNER-BRIEF-2026-12-03-DEC2-EXECUTION.md`, filed at
 `~/postrust-logs/review-campaign/`). The lead session reviews and merges every PR;
 the owner is veto-holder; this session never merges. Register of record:
-`docs/dec2consolidated.md` (on `origin/docs/dec2audit` @ `85e7f24` until PR #142
-lands). Rulings: `docs/dec2rulings.md` — never edited here.
+`docs/dec2consolidated.md` (merged via PR #142 at `dacde49`). Rulings:
+`docs/dec2rulings.md` — never edited here.
 
 **Base at C0 start:** `origin/main` = `1aef8bbf54bd0e325ac53b24ed90b58ed23fec14`.
 **Landing constraint (resolved):** PR #142 MERGED 21:29:55Z (`dacde49`) and
@@ -21,14 +21,14 @@ rig-lead-owned). C0 landed as **PR #144** from tree `a4baaae` (carrying
 
 | Lane | Item (register row) | Branch | PR | Evidence summary | Status |
 |---|---|---|---|---|---|
-| C0 | Completeness sweep + baseline manifest (`docs/dec2baseline.md`) | `ee/dec2-c0-baseline` | **#144** (open; lead merges) | Sweep S-01..S-07; fmt/clippy/selftest/docs-gate 0; shards 2,033/2/48 + heavy 1,008/69/93 + renderer release 398/0/9 + headless E10 all match pins; fingerprint/save double-runs identical; forced dead-code census; physical/nonblank census | PR open |
-| C1 | Current-truth docs F-04..F-17 (persist boundary, batch-domain prose, front door, roadmap, renderer prose, audio/asset headers, control plane, anchors) + standing destructive-path doc-vs-code sweeps | `ee/dec2-c1-doctruth` (planned) | — | — | pending |
-| C2 | Dead surface F-18/F-19/F-21 + C0 compiler-confirmed items | `ee/dec2-c2-dead-surface` (planned) | — | — | pending |
-| C3 | Lint/suppression narrowing: F-03, F-20, F-30 seen-sets, F-31 test-support, F-27 wording, v1 near-mask ordering | `ee/dec2-c3-lint` (planned) | — | coordinate with pp2c (`ee/pp2m-mac-stack`, engine-renderer): no shared-file interleave; if F-03 lands first, new renderer code carries SAFETY comments | pending |
-| C4 | Structural splits in CD-02 order: `engine-shell/src/audio.rs` (+CUES generation, F-28/CD-13), `crossing.rs`, `app/hub.rs`, remaining §2.4 candidates, `spine.rs` last | per-split branches (planned) | — | ownership map per file before each split; pure-move + byte-identity proof | pending |
-| C5 | Control-plane/presentation hygiene: F-16, F-36 (incl. sweep S-01/S-02), F-37, F-38 | `ee/dec2-c5-hygiene` (planned) | — | — | pending |
+| C0 | Completeness sweep + baseline manifest (`docs/dec2baseline.md`) | `ee/dec2-c0-baseline` | **#144** merged (`83d99e9`) | Sweep S-01..S-07; fmt/clippy/selftest/docs-gate 0; shards 2,033/2/48 + heavy 1,008/69/93 + renderer release 398/0/9 + headless E10 all match pins; fingerprint/save double-runs identical; forced dead-code census; physical/nonblank census | merged |
+| C1 | Current-truth docs F-04..F-15 + F-17 (F-08 doc-truth half only; persist boundary, batch-domain prose, front door, roadmap, renderer prose, audio/encounter/composite headers, semantic anchors) + standing destructive-path doc-vs-code sweeps | `ee/dec2-c1-doctruth` | — (PR opens after gates) | Synced to `90e5026`; fmt/clippy/selftest/docs-gate 0 at the synced tree; G2: engine-renderer 409/0 (debug binaries) + composite 1+14/0 + encounter_world 33/0; `render_glyph_atlas` 0/0/1 (Vulkan+validation drawable, CI/rig leg); no pin/count/fingerprint/save changes (comment/docs-only). F-08 behavioral remedy is CD-03/BLOCKED-ON-OWNER | gates green; landing prep |
+| C2 | Dead surface F-18/F-19/F-21 + C0 compiler-confirmed items | `ee/dec2-c2-dead-surface` | **#147** (open; lead merges) | at `4572362`: F-18/F-19 forced diagnostics gone; F-21 CA-14 record relocated byte-identically + marked provenance; shard/heavy/fingerprint/save pins exact; B.6/F-21 annotations integrated by C1 | CI final; lead merge queue |
+| C3 | Lint/suppression narrowing: F-03, F-20, F-30 seen-sets, F-31 test-support, F-27 wording, v1 near-mask ordering + the two C1 file-handoffs below | `ee/dec2-c3-lint-narrowing` | pool session | coordinate with pp2c (`ee/pp2m-mac-stack`, engine-renderer): no shared-file interleave; if F-03 lands first, new renderer code carries SAFETY comments | in progress |
+| C4 | Structural splits in CD-02 order: `engine-shell/src/audio.rs` (+CUES generation, F-28/CD-13), `crossing.rs`, `app/hub.rs`, remaining §2.4 candidates, `spine.rs` last | `ee/dec2-c4-audio-split` (first) | pool session | ownership map per file before each split; pure-move + byte-identity proof | in progress |
+| C5 | Control-plane/presentation hygiene: F-16/F-36 (incl. S-01/S-02); F-37/F-38 queued; owns `engineering-excellence/README.md` + `AGENTS.md` | `ee/dec2-c5-ctrl-hygiene` | **#146** (open; lead merges) | at `9c77f85`: F-16/F-36 owned-file reconciliation + index rows; measured whole tree 349 tracked Rust files / 413,654 physical lines at `90e5026`; docs gate/fmt/clippy 0; S-01 census packet integrated by C1 | CI final; lead merge queue |
 | Harnesses | Unified baseline runner/manifest; editor cold-start; input-to-present; audio-callback timing | `ee/dec2-harness-*` (planned) | — | then CPU W1–W5/W8/W9 (+W10/W11 as harnesses allow) under the 10-process trial protocol | pending |
-| R2 | Editor data model D0–D3 | `ee/dec2-r2-d0` (planned) | — | D0 design doc first; **BLOCKED-ON-OWNER CD-04** after D0 | pending |
+| R2 | Editor data model D0–D3 | `ee/dec2-r2d0-contract` | pool session | D0 design-doc lane dispatched (architect @ GLM `#max`; one new `engineering-excellence/designs/` file + one README index row); D1–D3 **BLOCKED-ON-OWNER CD-04** after D0 | D0 in progress |
 | R3 | M5 distribution gate beyond the pp chain: headless replay/sample checks; owner-rig leg prep | `ee/dec2-r3-prep` (planned) | — | pp chain owns pp1l/pp2m/pp1m/composed PR (cross-reference only) | pending |
 | R4–R6 | Gameplay triad / measured optimization / breadth | — | — | **BLOCKED-ON-OWNER** CD-11 (R4), CD-18 (R5 budgets), per-item gates (R6) | blocked-on-owner |
 
@@ -50,7 +50,89 @@ they are not unrelated code defects.
   gate runs; `/home/coder/PostRust` is never a write surface; one writer per file;
   measurement serialization stands; file-disjoint lanes run in parallel.
 - **Sync checkpoints:** C0 branch merged `dacde49` at `8a8109f` and `164f9dd` at
-  `0a80739`; landing tree `a4baaae` (tree `deb571d`).
+  `0a80739`; landing tree `a4baaae` (tree `deb571d`), merged as #144 at
+  `83d99e9`. C1 started at `164f9dd`, then fast-forwarded to `83d99e9` before its
+  final gate run and campaign-log write.
+- **C1 file-ownership handoffs (scale-out, 2026-12-04):** F-16 left C1 for C5
+  (the pool dispatch names C5 owner of `engineering-excellence/README.md` +
+  `AGENTS.md`). Two C1 comment hunks likewise stay with C3's single-writer
+  files: the F-13 `engine-renderer/Cargo.toml` dependency-comment correction
+  (C3 edits that manifest for `[lints]`) and the F-15
+  `engine-slice/src/app/scene/assets.rs` suppression-comment correction (C3
+  narrows that `#[allow(dead_code)]`). C1's pre-notice source-comment set is
+  FROZEN. One narrow post-notice F-08 doc-truth correction is permitted in
+  `engine-core/src/audio_mix.rs`: engine-core is absent from the pool notice's
+  sibling-owned read-only set, and the owner brief explicitly routes this half
+  to C1. The lead's later sweep steer also routes the matching
+  `sample/FIRST-RUN.txt` F-14 warning to this lane. Every other post-notice C1
+  write is confined to `docs/dec2*` (sibling B.6/F-36 doc-side notes are
+  integrated there). C2/C3 own subsequent edits to
+  their named files, including `scene_description.rs` after C1's frozen
+  F-09/F-10 hunks; the lead sequences the merges and each sibling syncs main
+  before landing.
+- **C1 independent review closeout (2026-12-04):** reviewer child
+  `ses_dc14440f4ffeEvtd0VzknaigXB` returned M1/M2/L1. M1 (the required F-08
+  doc-truth half) is RESOLVED in `audio_mix.rs`: the three "never a NaN" claims
+  are now scoped to finite/guarded inputs and explicitly defer non-finite
+  public-boundary policy to CD-03; no behavior or tests changed. M2 is
+  REGISTERED FOR LEAD/FILE-OWNER ROUTING: `combat_demo.rs:1981-1985` still says
+  the weapon HUD block includes "the other weapon's readiness sub-line", but
+  the selected-only `WeaponHudLine` (`encounter_demo.rs:861-865`) and the
+  rendered HUD have no such sub-line; engine-slice is read-only to C1 this wave.
+  L1 is REGISTERED FOR THE SAME ROUTING: the zero-argument dispatcher also has a
+  presentation-without-SQLite typed refusal (`main.rs:554-557`) that the
+  three-branch prose in `engine-slice/src/lib.rs` and root `README.md` omits;
+  the register's own three-branch wording carried the gap, so C1 does not
+  silently broaden its frozen source/README set. Neither residual is claimed
+  fixed by C1.
+- **Sweep1 integration (lead steer, 2026-12-04):** the read-only sweep at
+  `90e5026` returned 23 SOUND / 2 DRIFTED (one F-14 family) / 0 DEFECT. Its
+  DC-sweep1-1 anchors are adjudicated into C1: the roadmap's three-state F-14
+  wording was already repaired in this lane (`backup.rs:857-874` read-only
+  validation + `pp_b1_backup` 17/0/1 at C0; exact-HEAD execution + owner
+  decision open; power-loss durability separate), the restore-contract link now
+  targets `restore_backup` `#L1407` and bound-root authorization
+  `#L1420-L1434`, and `sample/FIRST-RUN.txt:182-185` now carries the same
+  defect-fixed / owner-gate-open / exact-HEAD-execution distinction without
+  weakening the user-facing warning. DC-sweep1-2 is recorded in
+  `dec2consolidated.md`'s CD-11 evidence row: SQLite pass 1 is one transaction,
+  so prefix-shaped absence there is always external degradation although the
+  same unratified Option A/B/C tolerance accepts it; the local provider's
+  genuine-interruption rationale does not transfer. Behavior description only;
+  CD-11 remains **BLOCKED-ON-OWNER**, no option ratified or recommended by C1.
+- **Sibling-return integration (lead steer, 2026-12-04):** C5 (`9c77f85`, PR
+  #146) and C2 (`4572362`, PR #147) are in the lead's final-CI merge queue;
+  both lane reports are filed under `postrust-logs/review-campaign/reports/`.
+  C5's S-01 packet is adjudicated into `dec2consolidated.md` §2.4: the seven
+  omitted source-census rows are now carried (4,603/4,467, 4,031/3,984,
+  3,240/2,993, 5,759/5,477, 8,072/7,847, 7,533/7,340, 9,251/9,161), making the
+  complete 19-row B.5 union; only `npc_memory` retains a structural-home pointer,
+  no new split is implied. The GLM §15 variance records and `dec2audit.md:383`
+  are annotated as historical/mixed-convention evidence with §2.4 as census of
+  record; C5's whole-tree 349 / 413,654 at `90e5026` is recorded separately
+  from the prior 348 / 412,786 event-time snapshot. C2's B.6/F-18/F-19/F-20/F-21
+  confirmations are event-time annotated in `dec2consolidated.md`,
+  `dec2audit.md` (all three old-path sites), and `dec2baseline.md`: the F-18/F-19
+  diagnostics are gone at `4572362`, `discover_keyed_set` remains C3/F-20, and
+  the CA-14 record's byte-identical relocation + provenance is complete on PR
+  #147. The remaining `vulkan/pipelines.rs:2092` old-path comment stays
+  C3-owned; C2's engineering-excellence old-path queue stays outside C1.
+- **Pool expansion (lead LOG 2026-12-04T01:26Z; overnight GO ~01:35Z):** C2,
+  C3, C4 (audio first), C5, and the read-only sweep1 were dispatched at
+  GLM-5.3 `#max`; shared build target `/tmp/opencode/dec2-pool-build`; one
+  branch/PR each, lead merges on 20/20 CI without a per-PR owner wait (owner
+  veto retrospective); CD-gated items stay BLOCKED-ON-OWNER. The C1 lane is
+  unchanged (Ergo#high, owner exemption) and keeps `docs/dec2*` exclusive
+  ownership.
+- **Composed pp2 landing + C1 re-sync:** PR #145 MERGED 01:34:26Z; `main` =
+  `90e5026` (macOS loader stack; renderer pin 409/0/9; shard sum 2044). C1
+  merged `origin/main` at `90e5026` after the pool notice and re-runs its gates
+  on that synced tree.
+- **Subagent-depth empirical check (pool notice item 4):** the C1 lane's first
+  post-config natural fan-out SUCCEEDED — a read-only reviewer child spawned as
+  session `ses_dc14440f4ffeEvtd0VzknaigXB` on `odu/glm-5.3-w4a8#high` (no model
+  restart needed). Its findings are integrated before the C1 landing; the
+  lane's remaining direct gates stay serialized.
 
 ## Cross-references (never edited here)
 

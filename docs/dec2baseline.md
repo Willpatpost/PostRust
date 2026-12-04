@@ -247,7 +247,11 @@ move is rejected ("sum 1008 -> 1009") and a no-op doctoring is caught.
 Convention: **physical lines** (`wc -l`) and **nonblank lines** (`grep -c
 '[^[:space:]]'`), stated separately, never mixed. Measured at this tree
 (2026-12-03). The register's 12 rows reproduce exactly; the full union including
-the S-01 omissions is recorded here so C4/C5 work from one census.
+the S-01 omissions is recorded here so C4/C5 work from one census. This is the
+C0 event-time per-file snapshot; `dec2consolidated.md` §2.4 is the register's
+census of record. C5's later whole-tree snapshot at `90e5026` (349 tracked Rust
+files / 413,654 physical lines) is a different date/scope and does not rewrite
+these rows.
 
 | File | Physical | Nonblank |
 |---|---:|---:|
@@ -283,7 +287,7 @@ witness. All five exited 0. Raw logs:
 
 | Crate / configuration | Forced diagnostics | Adjudication |
 |---|---|---|
-| engine-persist (default) | `authenticate_audit_tx_unused` `sqlite/reclaim_exec.rs:660`; `ArchiveSeal.path` `migrate.rs:708`; `discover_keyed_set` `reclaim/discovery.rs:1298` | F-18, F-19, F-20 confirmed at C0; C2/C3 scope |
+| engine-persist (default) | `authenticate_audit_tx_unused` `sqlite/reclaim_exec.rs:660`; `ArchiveSeal.path` `migrate.rs:708`; `discover_keyed_set` `reclaim/discovery.rs:1298` | F-18, F-19, F-20 confirmed at C0; C2/C3 scope. **C2 event-time (`4572362`, PR #147):** F-18/F-19 forced diagnostics gone; only `discover_keyed_set` remains, live in F-20/C3 |
 | engine-renderer (default) | `ReleaseFailed` `vulkan.rs:525`; `VulkanContext.entry` `vulkan/context.rs:64`; `QuarantinedUpload.ticket` `vulkan/staging.rs:514` | all three documented retain/reserved cases: escalation arm named by design; loader-lifetime `entry` (explicit retain list); diagnostic reservation for a future per-ticket sweep. No C2 candidate |
 | engine-slice (default) | none | the asset surface is consumed in this configuration |
 | engine-slice (`--no-default-features --features sqlite`) | `register_asset`, `attach_asset`, `asset_references`, `read_asset` (`app/scene/assets.rs:87-170`), `asset_path`, `ASSET_DIR` | F-20 blanket `allow(dead_code)` confirmed in this configuration; C3 narrowing must cover all three feature shapes |
@@ -295,6 +299,15 @@ tokens; its only inbound references are comments
 (`scene_description.rs:141,876`, `renderer.rs:1139`,
 `vulkan/pipelines.rs:2092`). It has no executable consumers, so C2's verbatim
 relocation is a documentation move, not a behavior change.
+
+**C2 event-time annotation (`4572362`, PR #147):** relocation COMPLETE on that
+lane to `docs/engineering-excellence/designs/CA-14-scene-contract.md`. The first
+8,014 bytes are byte-identical to the 145-line module at `90e5026`; a marked
+provenance section is the only addition; git detects an 87% rename; the module
+declaration is removed and `cargo check -p engine-renderer` exits 0. This C0
+paragraph's old path remains the event-time citation. The remaining
+`vulkan/pipelines.rs:2092` old-path comment is C3-owned, not silently claimed
+repaired here.
 
 The renderer SAFETY-comment lint baseline (F-03) is deliberately not captured
 here: pp2c is actively editing engine-renderer, and the diagnostic census must

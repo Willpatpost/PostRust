@@ -365,6 +365,8 @@ This is low-risk dead state, but the comment claims an intended diagnostic role.
 
 `engine-renderer/src/scene_contract_design.rs` is a 145-line design record rather than executable implementation, but `engine-renderer/src/lib.rs:67` includes it as `mod scene_contract_design`. Live comments in `scene_description.rs`, `renderer.rs`, and `vulkan/pipelines.rs` still navigate through that module name. [V]
 
+**C2 event-time annotation (`4572362`, PR #147).** The relocation is complete on that lane: `docs/engineering-excellence/designs/CA-14-scene-contract.md` carries the original 8,014 bytes byte-identically plus a marked provenance section; `mod scene_contract_design` is removed; `cargo check -p engine-renderer` passes. The old path above is retained as the audited-event citation.
+
 **Remedy:** relocate the record verbatim to the maintained design/archive area with its original path, source SHA, and links to the implemented scene-contract types; remove the private module declaration; repair source and documentation navigation. Compiler checking establishes that the module had no executable consumers. This is a provenance-preserving relocation, not deletion of design history. [P]
 
 ### Explicit non-candidates for deletion
@@ -381,6 +383,8 @@ The following must be retained unless a separate ratified design says otherwise:
 ## 5.5 P2 — integration hotspots and ownership
 
 The following sizes are physical lines **including blank lines**, measured at the audited revision. Nonblank-only counts are smaller (`spine.rs` 16,015; `crossing.rs` 7,176, for example) and must not be mixed into the same census.
+
+**Census-of-record annotation (dec2 C1, event-time).** This table preserves the audited revision's physical-count source census. `dec2consolidated.md` §2.4 is the convention-named re-measure and census of record; its S-01 correction now carries the complete 19-row union. The GLM §15 variance records (`docs/GLMDec2Audit.md:60`, `:217-218`, `:822-823`; `docs/GLMForwardPlanDec2.md:126`, `:133`) remain historical evidence of the mixed-convention discrepancy, not competing current censuses. C5's later whole-tree snapshot at `90e5026` is 349 tracked Rust files / 413,654 physical lines; the earlier 348 / 412,786 snapshot remains event-time history.
 
 | File | Physical lines | Assessment |
 |---|---:|---|
@@ -481,6 +485,7 @@ Scope:
 - delete `authenticate_audit_tx_unused` only;
 - resolve `ArchiveSeal.path` by removal or a tested diagnostic use;
 - relocate `scene_contract_design.rs` verbatim to the design/archive area, remove its private module declaration, and repair all links in a separate documentation/move landing;
+  - **C2 event-time annotation (`4572362`, PR #147):** completed on that lane as recorded at AUD-DEAD-04 above; this old-path scope line is preserved as the plan of record.
 - address narrowly compiler-confirmed dead private functions/fields found during C0;
 - do not combine this with reclamation, migration, or retention behavior changes. [P]
 
@@ -895,6 +900,7 @@ The first implementation wave should be small enough to review and strong enough
 - [ ] Delete `authenticate_audit_tx_unused` with persistence and rotation/maintenance gates.
 - [ ] Resolve `ArchiveSeal.path`.
 - [ ] Relocate `scene_contract_design.rs` verbatim and remove its private module declaration with link/compiler proof.
+  - **C2 event-time annotation (`4572362`, PR #147):** completed on that lane (byte-identity + provenance + compiler proof at AUD-DEAD-04 above). The checkbox remains in its audit-time state; the annotation records the later event.
 - [ ] Narrow `discover_keyed_set` and asset-store dead-code suppressions across all feature shapes.
 - [ ] Preserve every test seam, compatibility reader, domain string, and lifetime-ownership field.
 

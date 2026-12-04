@@ -24,11 +24,17 @@
 //! histories), and the crash-window fault seam the real-process test
 //! matrix drives.
 //!
-//! **What deliberately does not live here (B3+):** the five-state
-//! gameplay CommitPipeline, T1 encounter journals, NpcWorld/
-//! RegionDirector codecs, networking, compaction/retention, and any
-//! asynchronous storage. SHA-256 here is object integrity, never
-//! signer authentication.
+//! **What lives here (current boundary):** canonical storage and
+//! provider selection; the journal, commit pipeline, and confirmation
+//! (`pipeline`, `encounter`, `rotation`, `residency`, reclamation);
+//! recovery/migration; retention and compaction of the storage's own
+//! records. The gameplay-facing commit vocabulary is the storage's
+//! durability contract, not gameplay policy. **Explicit non-goals:**
+//! gameplay policy, networking, renderer/device concerns, editor UI,
+//! and asynchronous storage. SHA-256 here is object integrity, never
+//! signer authentication. (The Batch 2 header described these later
+//! B3 surfaces as out of scope; they have since landed — the record
+//! is preserved at `docs/STAGE5-B2-STORAGE-RECORD.md`.)
 //!
 //! **Windows durability (the central review risk):** the custom
 //! provider is qualified for the process-crash tier only (the
