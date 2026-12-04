@@ -22,13 +22,13 @@ rig-lead-owned). C0 landed as **PR #144** from tree `a4baaae` (carrying
 | Lane | Item (register row) | Branch | PR | Evidence summary | Status |
 |---|---|---|---|---|---|
 | C0 | Completeness sweep + baseline manifest (`docs/dec2baseline.md`) | `ee/dec2-c0-baseline` | **#144** merged (`83d99e9`) | Sweep S-01..S-07; fmt/clippy/selftest/docs-gate 0; shards 2,033/2/48 + heavy 1,008/69/93 + renderer release 398/0/9 + headless E10 all match pins; fingerprint/save double-runs identical; forced dead-code census; physical/nonblank census | merged |
-| C1 | Current-truth docs F-04..F-15 + F-17 (F-08 doc-truth half only; persist boundary, batch-domain prose, front door, roadmap, renderer prose, audio/encounter/composite headers, semantic anchors) + standing destructive-path doc-vs-code sweeps | `ee/dec2-c1-doctruth` | **#149** (open; lead merges) | Synced through `70b3f2e` (#146 merged); fmt/clippy/selftest/docs-gate 0 at the synced tree; G2: engine-renderer 409/0 (debug binaries) + composite 1+14/0 + encounter_world 33/0; `render_glyph_atlas` 0/0/1 (Vulkan+validation drawable, CI/rig leg); no pin/count/fingerprint/save changes (comment/docs-only). F-08 behavioral remedy is CD-03/BLOCKED-ON-OWNER; reviewer M2/L1 and sweep/sibling packets adjudicated in-row | PR open; final base re-check + gates |
-| C2 | Dead surface F-18/F-19/F-21 + C0 compiler-confirmed items | `ee/dec2-c2-dead-surface` | **#147** (open; lead merges) | at `4572362`: F-18/F-19 forced diagnostics gone; F-21 CA-14 record relocated byte-identically + marked provenance; shard/heavy/fingerprint/save pins exact; B.6/F-21 annotations integrated by C1 | CI final; lead merge queue |
-| C3 | Lint/suppression narrowing: F-03, F-20, F-30 seen-sets, F-31 test-support, F-27 wording, v1 near-mask ordering + the two C1 file-handoffs below | `ee/dec2-c3-lint-narrowing` | pool session | coordinate with pp2c (`ee/pp2m-mac-stack`, engine-renderer): no shared-file interleave; if F-03 lands first, new renderer code carries SAFETY comments | in progress |
-| C4 | Structural splits in CD-02 order: `engine-shell/src/audio.rs` (+CUES generation, F-28/CD-13), `crossing.rs`, `app/hub.rs`, remaining §2.4 candidates, `spine.rs` last | `ee/dec2-c4-audio-split` (first) | pool session | ownership map per file before each split; pure-move + byte-identity proof | in progress |
+| C1 | Current-truth docs F-04..F-15 + F-17 (F-08 doc-truth half only; persist boundary, batch-domain prose, front door, roadmap, renderer prose, audio/encounter/composite headers, semantic anchors) + standing destructive-path doc-vs-code sweeps | `ee/dec2-c1-doctruth` | **#149** merged (`dc9896f`) | Synced through `70b3f2e` (#146 merged); fmt/clippy/selftest/docs-gate 0 at the synced tree; G2: engine-renderer 409/0 (debug binaries) + composite 1+14/0 + encounter_world 33/0; `render_glyph_atlas` 0/0/1 (Vulkan+validation drawable, CI/rig leg); no pin/count/fingerprint/save changes (comment/docs-only). F-08 behavioral remedy is CD-03/BLOCKED-ON-OWNER; reviewer M2/L1 and sweep/sibling packets adjudicated in-row; merged 2026-12-04T04:07:51Z → main `dc9896f`, merge-commit CI 20/20 | merged |
+| C2 | Dead surface F-18/F-19/F-21 + C0 compiler-confirmed items | `ee/dec2-c2-dead-surface` | **#147** merged (`705fb34`) | at `4572362`: F-18/F-19 forced diagnostics gone; F-21 CA-14 record relocated byte-identically + marked provenance; shard/heavy/fingerprint/save pins exact; B.6/F-21 annotations integrated by C1; merged 2026-12-04T03:10:37Z → main `705fb34`, merge-commit CI 20/20 | merged |
+| C3 | Lint/suppression narrowing: F-03, F-20, F-30 seen-sets, F-31 test-support, F-27 wording, v1 near-mask ordering + the two C1 file-handoffs below | `ee/dec2-c3-lint-narrowing` | **#148** merged (`ebbaabd`) | coordinate with pp2c (`ee/pp2m-mac-stack`, engine-renderer): no shared-file interleave; if F-03 lands first, new renderer code carries SAFETY comments; #148 landed F-03/F-20 + the F-15 assets.rs handoff 2026-12-04T03:33:27Z → main `ebbaabd`, merge-commit CI 20/20; the F-13 renderer-Cargo comment and the `vulkan/pipelines.rs:2092` old-path comment did not ride #148 (settle record below); F-30/F-31/F-27/v1 near-mask ordering unlanded | F-03/F-20 merged (#148); remaining lane items unlanded (settle record below) |
+| C4 | Structural splits in CD-02 order: `engine-shell/src/audio.rs` (+CUES generation, F-28/CD-13), `crossing.rs`, `app/hub.rs`, remaining §2.4 candidates, `spine.rs` last | `ee/dec2-c4-audio-split` (first) | **#151** merged (`08442bf`) | ownership map per file before each split; pure-move + byte-identity proof; the audio.rs split landed 2026-12-04T04:51:40Z → main `08442bf`, merge-commit CI 20/20 (root `engine-shell/src/audio.rs` + `audio/cue.rs` + `audio/device.rs`); `crossing.rs`, `app/hub.rs`, §2.4 candidates, `spine.rs` remain queued on the owner-gated dispatch ruling | audio split merged (#151); remaining splits queued |
 | C5 | Control-plane/presentation hygiene: F-16/F-36 (incl. S-01/S-02); F-37/F-38 queued; owns `engineering-excellence/README.md` + `AGENTS.md` | `ee/dec2-c5-ctrl-hygiene` | **#146** merged (`70b3f2e`) | at `9c77f85`: F-16/F-36 owned-file reconciliation + index rows; measured whole tree 349 tracked Rust files / 413,654 physical lines at `90e5026`; docs gate/fmt/clippy 0; S-01 census packet integrated by C1 | merged |
 | Harnesses | Unified baseline runner/manifest; editor cold-start; input-to-present; audio-callback timing | `ee/dec2-harness-*` (planned) | — | then CPU W1–W5/W8/W9 (+W10/W11 as harnesses allow) under the 10-process trial protocol | pending |
-| R2 | Editor data model D0–D3 | `ee/dec2-r2d0-contract` | pool session | D0 design-doc lane dispatched (architect @ GLM `#max`; one new `engineering-excellence/designs/` file + one README index row); D1–D3 **BLOCKED-ON-OWNER CD-04** after D0 | D0 in progress |
+| R2 | Editor data model D0–D3 | `ee/dec2-r2d0-contract` | **#150** merged (`cc27737`) | D0 design-doc lane dispatched (architect @ GLM `#max`; one new `engineering-excellence/designs/` file + one README index row); D1–D3 **BLOCKED-ON-OWNER CD-04** after D0; D0 landed 2026-12-04T04:30:29Z → main `cc27737` (`engineering-excellence/designs/R2-D0-scene-document-contract.md`, PROPOSED-FOR-OWNER-RATIFICATION), head-branch CI 20/20 | D0 merged (#150); D1–D3 blocked-on-owner CD-04 |
 | R3 | M5 distribution gate beyond the pp chain: headless replay/sample checks; owner-rig leg prep | `ee/dec2-r3-prep` (planned) | — | pp chain owns pp1l/pp2m/pp1m/composed PR (cross-reference only) | pending |
 | R4–R6 | Gameplay triad / measured optimization / breadth | — | — | **BLOCKED-ON-OWNER** CD-11 (R4), CD-18 (R5 budgets), per-item gates (R6) | blocked-on-owner |
 
@@ -117,8 +117,12 @@ they are not unrelated code defects.
   `dec2audit.md` (all three old-path sites), and `dec2baseline.md`: the F-18/F-19
   diagnostics are gone at `4572362`, `discover_keyed_set` remains C3/F-20, and
   the CA-14 record's byte-identical relocation + provenance is complete on PR
-  #147. The remaining `vulkan/pipelines.rs:2092` old-path comment stays
-  C3-owned; C2's engineering-excellence old-path queue stays outside C1.
+  #147. The remaining `vulkan/pipelines.rs:2092` old-path comment no longer
+  stays C3-owned — post-wave #153 repaired it (2026-12-04, merged at `39a22c2`)
+  together with the `DECISION-G8-resource-growth.md:100` + `IDEA-BOARD.md:153`
+  old-path repairs and the engineering-excellence README's CA-14 index row;
+  C2's engineering-excellence old-path queue (outside C1 throughout) is
+  cleared by the same landing.
 - **Pool expansion (lead LOG 2026-12-04T01:26Z; overnight GO ~01:35Z):** C2,
   C3, C4 (audio first), C5, and the read-only sweep1 were dispatched at
   GLM-5.3 `#max`; shared build target `/tmp/opencode/dec2-pool-build`; one
@@ -135,6 +139,21 @@ they are not unrelated code defects.
   session `ses_dc14440f4ffeEvtd0VzknaigXB` on `odu/glm-5.3-w4a8#high` (no model
   restart needed). Its findings are integrated before the C1 landing; the
   lane's remaining direct gates stay serialized.
+- **Settle record (sweep2-repairs lane, 2026-12-04):** the dec2 wave is settled
+  — #141–#153 ALL MERGED, settled head `39a22c2` (PR #153 merged
+  2026-12-04T05:48:37Z; push run 47276595952 on the merge head completed 20/20).
+  Per-lane remainders at this write: C3's unlanded comment residues did not
+  ride #148 — the `vulkan/pipelines.rs:2092` old-path comment landed via
+  post-wave #153 and the F-13 `engine-renderer/Cargo.toml` dependency comment
+  lands in this sweep2-repairs PR, while the F-15 assets.rs handoff did ride
+  #148; C4's remaining splits (`crossing.rs`, `app/hub.rs`, §2.4 candidates,
+  `spine.rs`) remain queued on their owner-gated dispatch ruling; R2's D1–D3
+  are **BLOCKED-ON-OWNER CD-04** (D1 gated on the owner ratifying the landed
+  `engineering-excellence/designs/R2-D0-scene-document-contract.md` text);
+  R3-prep's PR #154 merged after the settled head (2026-12-04T06:45:28Z → main
+  `ebaf6e3`, merged into this lane's base before its gates). Source: sweep2,
+  the settled-tree register audit (2026-12-04, tree `39a22c2`), whose RH-1/RH-2
+  findings dispatched this lane.
 
 ## Cross-references (never edited here)
 
