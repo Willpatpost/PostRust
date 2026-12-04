@@ -1979,11 +1979,14 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
             };
             // CONSUMPTION POINT B (WEAPONS-INTERFACE v1 §3 — the
             // weapon HUD block): the `WEAPON <name> [READY|<ready_at>]`
-            // block composes from the Arsenal reads — `selected()`,
-            // `is_ready(now)`, `ready_at(weapon)` — plus the other
-            // weapon's readiness sub-line. This single-adversary
-            // demonstration carries ONE implicit weapon, so the block
-            // is structural here.
+            // block composes from the SELECTED weapon's Arsenal
+            // reads — `selected()`, `is_ready(now)`,
+            // `ready_at(selected())` — the `WeaponHudLine`
+            // `EncounterDemo::hud` carries. The landed HUD presents
+            // no other-weapon readiness sub-line — that would be new
+            // surface, not a stale integration promise. This
+            // single-adversary demonstration carries ONE implicit
+            // weapon, so the block is structural here.
             // CONSUMPTION POINT A (COMBATANTS-INTERFACE v1 §4 — the
             // multi-adversary block): the wave-capable encounter path
             // carries the per-adversary HUD lines (`EncounterDemo::hud`
