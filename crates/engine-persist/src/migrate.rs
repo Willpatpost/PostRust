@@ -704,8 +704,6 @@ fn archive_path(root: &Path, stamp: u128, disambiguator: u32) -> PathBuf {
 /// a DIRECTORY carrying a valid bounded `MIGRATED` seal, never a
 /// name-family string match on an arbitrary directory entry).
 struct ArchiveSeal {
-    #[allow(dead_code)] // retained for diagnostics; the head is the evidence
-    path: PathBuf,
     head: Hash,
 }
 
@@ -750,7 +748,7 @@ fn find_archives(legacy_root: &Path) -> Result<Vec<ArchiveSeal>, MigrationError>
         }
         let bytes = fs::read(&seal).map_err(|e| io_err("read MIGRATED", &seal, e))?;
         let head = decode_tombstone(&bytes)?;
-        archives.push(ArchiveSeal { path, head });
+        archives.push(ArchiveSeal { head });
     }
     Ok(archives)
 }
