@@ -1,0 +1,35 @@
+    Finished `release` profile [optimized] target(s) in 0.10s
+     Running tests/census_repack.rs (/tmp/opencode/dec2-w2w5-build/release/deps/census_repack-210485d11dc10be3)
+
+running 2 tests
+test repack_matrix_full ... P5 §9.2 — the repack matrix (R2: BEFORE vs the dirty-generation AFTER): CPU us/frame per operation
+  carve context (§9.3 BEFORE — demand-independent): instance 786432 B / pose 5767168 B / region 1766400 B = 8320000 B total
+  per-cell BEFORE: instance-repack / pose-eval / slot-write (the always-repack fallback); AFTER: the same operations through the P5 §3.3 generation gates — 200 samples after 200 warmup
+  garage (6+1) x 0% (all stand): 0/6 walk/stand — BEFORE repack 0.45 / pose 0.07 / write 0.07 us; AFTER repack 0.13 / pose 0.03 / write 0.03 us (skips 1992); R7 ADMISSION 1.76 us (digest 672 B) (inst 672 B, pose 704 B)
+  garage (6+1) x stander mix (authored): 4/2 walk/stand — BEFORE repack 0.48 / pose 4.71 / write 0.13 us; AFTER repack 0.14 / pose 4.86 / write 0.09 us (skips 1195); R7 ADMISSION 11.05 us (digest 672 B) (inst 672 B, pose 3520 B)
+  garage (6+1) x 100% (all walk): 6/0 walk/stand — BEFORE repack 0.49 / pose 6.94 / write 0.14 us; AFTER repack 0.14 / pose 7.13 / write 0.10 us (skips 1195); R7 ADMISSION 12.20 us (digest 672 B) (inst 672 B, pose 4224 B)
+  corner (24+2) x 0% (all stand): 0/24 walk/stand — BEFORE repack 1.66 / pose 0.08 / write 0.09 us; AFTER repack 0.39 / pose 0.03 / write 0.03 us (skips 1992); R7 ADMISSION 3.55 us (digest 2496 B) (inst 2496 B, pose 704 B)
+  corner (24+2) x stander mix (authored): 16/8 walk/stand — BEFORE repack 1.83 / pose 18.36 / write 0.53 us; AFTER repack 0.42 / pose 19.31 / write 0.32 us (skips 1195); R7 ADMISSION 26.84 us (digest 2496 B) (inst 2496 B, pose 11968 B)
+  corner (24+2) x 100% (all walk): 24/0 walk/stand — BEFORE repack 1.70 / pose 27.60 / write 0.85 us; AFTER repack 0.43 / pose 28.88 / write 0.57 us (skips 1195); R7 ADMISSION 34.88 us (digest 2496 B) (inst 2496 B, pose 16896 B)
+  1k x 0% (all stand): 0/1000 walk/stand — BEFORE repack 57.73 / pose 0.84 / write 4.81 us; AFTER repack 13.83 / pose 0.03 / write 0.03 us (skips 1992); R7 ADMISSION 17.50 us (digest 3072 B) (inst 96000 B, pose 704 B)
+  1k x stander mix (authored): 664/336 walk/stand — BEFORE repack 57.86 / pose 774.38 / write 33.04 us; AFTER repack 14.99 / pose 801.16 / write 24.80 us (skips 1195); R7 ADMISSION 792.86 us (digest 3072 B) (inst 96000 B, pose 468160 B)
+  1k x 100% (all walk): 1000/0 walk/stand — BEFORE repack 57.91 / pose 1183.45 / write 56.83 us; AFTER repack 15.12 / pose 1235.72 / write 46.87 us (skips 1195); R7 ADMISSION 1148.28 us (digest 3072 B) (inst 96000 B, pose 704000 B)
+  4k (at cap) x 0% (all stand): 0/4096 walk/stand — BEFORE repack 237.27 / pose 3.19 / write 19.91 us; AFTER repack 56.37 / pose 0.04 / write 0.04 us (skips 1992); R7 ADMISSION 60.09 us (digest 3072 B) (inst 393216 B, pose 704 B)
+  4k (at cap) x stander mix (authored): 2728/1368 walk/stand — BEFORE repack 238.31 / pose 3133.42 / write 192.28 us; AFTER repack 61.13 / pose 3312.80 / write 158.39 us (skips 1195); R7 ADMISSION 3034.58 us (digest 3072 B) (inst 393216 B, pose 1921216 B)
+  4k (at cap) x 100% (all walk): 4096/0 walk/stand — BEFORE repack 238.87 / pose 4855.59 / write 282.02 us; AFTER repack 61.16 / pose 5139.59 / write 242.73 us (skips 1195); R7 ADMISSION 4491.75 us (digest 3072 B) (inst 393216 B, pose 2883584 B)
+  boundary (§9.7): repack at 4096 ok; 4097 refused; poses at 4096 ok; 4097 refused
+ok
+test sparse_matrix_full ... R7 — the sparse matrix (the snapshot path): CPU us/frame per leg + counted bytes, 200 samples after 200 warmup
+  corner (24+2) x static: admission 0.03 / mutation 0.05 / write 0.05 us — hashed 0 / packed 0 / uploaded 0 B (spans 0 B, 0 full copies, 600 skips)
+  corner (24+2) x 1% dirty: admission 0.03 / mutation 0.53 / write 0.25 us — hashed 0 / packed 19200 / uploaded 19200 B (spans 19200 B, 0 full copies, 400 skips)
+  corner (24+2) x fully animated: admission 0.03 / mutation 3.59 / write 0.70 us — hashed 0 / packed 3379200 / uploaded 3379200 B (spans 0 B, 200 full copies, 400 skips)
+  1k x static: admission 0.03 / mutation 0.05 / write 0.05 us — hashed 0 / packed 0 / uploaded 0 B (spans 0 B, 0 full copies, 600 skips)
+  1k x 1% dirty: admission 0.03 / mutation 3.62 / write 0.54 us — hashed 0 / packed 192000 / uploaded 192000 B (spans 192000 B, 0 full copies, 400 skips)
+  1k x fully animated: admission 0.06 / mutation 199.09 / write 44.98 us — hashed 0 / packed 140800000 / uploaded 140800000 B (spans 0 B, 200 full copies, 400 skips)
+  4k (at cap) x static: admission 0.03 / mutation 0.05 / write 0.05 us — hashed 0 / packed 0 / uploaded 0 B (spans 0 B, 0 full copies, 600 skips)
+  4k (at cap) x 1% dirty: admission 0.03 / mutation 13.08 / write 1.70 us — hashed 0 / packed 787200 / uploaded 787200 B (spans 787200 B, 0 full copies, 400 skips)
+  4k (at cap) x fully animated: admission 0.08 / mutation 869.80 / write 289.20 us — hashed 0 / packed 576716800 / uploaded 576716800 B (spans 0 B, 200 full copies, 400 skips)
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 17.75s
+

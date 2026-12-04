@@ -1,0 +1,50 @@
+route: w5-paired-60hz
+workloads: W5 persistence-roundtrip-60hz — the paired 60 Hz integrated runner (the dec2 w2w5 lane's named wrapper): save/load/publication latency measured WHILE a 60 Hz workload is active (the campaign fixed-step clock at 60 ticks/s under a 60 frames/s deadline-paced loop; the graphical loop's FrameTiming policy — each frame advances the accumulator by the full raw elapsed interval)
+kind: timing
+protocol: one retained cold entry + 10 measured processes, serial
+command: /tmp/opencode/dec2-w2w5-build/release/perf-w5-paired-60hz <campaign-dir> <evidence-dir>  (cold + 10 measured, fresh dirs per run)
+context-cwd	/home/coder/PostRust-worktrees/dec2-w2w5
+context-env	ambient pod environment; headless CPU route (the perf-w5-paired-60hz wrapper binary — the campaign machinery via its public entry points, SQLite provider; the frame side is the harness's own deadline-paced loop, no device); the /proc sampler observes the wrapper process itself
+runs (label / file / exit / wall_ms / peak_rss_kib / vmhwm_kib):
+  cold / run-00-cold.stdout.txt / 0 / 21226 / 21728 / 21728
+  measured / run-01-measured.stdout.txt / 0 / 21323 / 21956 / 21956
+  measured / run-02-measured.stdout.txt / 0 / 21243 / 18888 / 18888
+  measured / run-03-measured.stdout.txt / 0 / 21288 / 21492 / 21492
+  measured / run-04-measured.stdout.txt / 0 / 21319 / 18720 / 18720
+  measured / run-05-measured.stdout.txt / 0 / 21323 / 23328 / 23328
+  measured / run-06-measured.stdout.txt / 0 / 21262 / 18728 / 18728
+  measured / run-07-measured.stdout.txt / 0 / 21294 / 24044 / 24044
+  measured / run-08-measured.stdout.txt / 0 / 21314 / 20848 / 20848
+  measured / run-09-measured.stdout.txt / 0 / 21355 / 18720 / 18720
+  measured / run-10-measured.stdout.txt / 0 / 21259 / 20784 / 20784
+exit-status-check: ALL ZERO
+cross-run logical-line identity: IDENTICAL
+logical lines (run-00-cold.stdout.txt — the route's own workload parameters, actual-work counters and fingerprints):
+  === W5 persistence-roundtrip-60hz — the paired 60 Hz integrated runner (dec2 §8.5 W5) ===
+  workload: the stage6-v1-short scripted scenario (seed 1398032134) riding the campaign fixed-step clock at 60 ticks/s, paired with a 60 frames/s deadline-paced headless frame loop (each frame advances the accumulator by the FULL raw elapsed interval — the graphical loop's FrameTiming policy)
+  harness: PersistDemo via its public entry points (open_or_recover / advance / poll / publish / drain_bounded / wait_current / finalize), the S6-C1 evidence collector for the latency families; no engine source changed
+  shape: window 1 900 frames (fresh campaign, the scenario workload) → drain → close → recovery + zero-advance roundtrip (save→load→save→load equivalence) → window 2 300 frames (the recovered campaign under the same pairing, one mid-window publication) → drain → close · drain deadline 5 s
+  pairing honesty: this pod has no physical GPU — the FRAME side is this harness's own deadline-paced loop (the vsync stand-in), NOT a presentation surface; the owner rig carries the presentation pairing. The campaign side (ticks, persistence boundaries, the fixed-step debt) is the real public machinery
+  sim config: tick_rate_hz 60 · budget 200 · near_reserve 60 (default) · max_catchup_per_frame 8 (the product defaults except the paired tick rate)
+    gate window-1 founded a fresh campaign: PASS
+    gate drain (window-1): PASS
+    gate scenario-coverage (window-1): PASS
+    gate scenario verdict (window-1): PASS
+    gate close+evidence (window-1): PASS
+    gate confirmed publications meet the scenario expectation (window-1): PASS
+    gate the reopen recovers (never refounds): PASS
+    gate recovered clock == closed clock (frontier equivalence): PASS
+    gate close+evidence (roundtrip re-save): PASS
+    gate save→load→save→load preserves the stage-4 state fingerprint (roundtrip equivalence): PASS
+    gate the roundtrip preserves the behavioral-configuration fingerprint (SIM-05): PASS
+    gate the roundtrip leaves the clock unchanged: PASS
+    gate drain (window-2): PASS
+    gate close+evidence (window-2): PASS
+    gate the recovered campaign's publication confirmed: PASS
+    (families with no records in window-1: busy — named, never zero-filled)
+    (families with no records in roundtrip: capture, admission, busy, completion, confirmation — named, never zero-filled)
+    (families with no records in window-2: busy, confirmation — named, never zero-filled)
+  === W5 paired-60hz COMPLETE: window 1 (900 frames, scenario) + the zero-advance roundtrip + window 2 (300 frames, recovered) — every gate PASS ===
+caveats: the wall-paced run's tick counts, clocks, fingerprints and revisions derive from the real elapsed time of each process (the FrameTiming policy accrues ALL elapsed time), so those quantities are METRICS, never cross-run identity lines — the identity set is the wrapper's own gate verdicts and its fixed workload-parameter lines, and the per-run equivalence proof (recovered clock == closed clock; the save→load→save→load roundtrip preserving the stage-4 state and behavior fingerprints; the close/conservation/coverage/drain gates; the S6-C1 evidence verdicts) is asserted INSIDE every run with a nonzero exit on divergence. The pod has no physical GPU: the frame side is the wrapper's deadline-paced loop (the vsync stand-in, stated in the output), never a presentation claim — the owner rig carries the presentation pairing. The SQLite provider is the campaign machinery's own; the LocalFile provider's separate measurements remain w5-persistence's own route (provider separation preserved).
+allocation-census cross-references: w8-core-alloc, w8-animation-alloc, w8-shell-audio, w8-census-repack
+estimator: the routes print their own min/median/p95/p99/max (sorted samples, ceil(q·n)-1 indexing, the benchmark::report shape); across-run aggregation in summary.txt uses sort + upper median (index n//2) over the measured processes only — the cold entry is never mixed in, and component medians are never added into an end-to-end median

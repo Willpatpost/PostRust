@@ -1,0 +1,55 @@
+route: w2-envelope
+workloads: W2/W3 capacity envelope (budget sweep 200..3200 per population/scenario, real chains, no overlay)
+kind: timing
+protocol: one retained cold entry + 10 measured processes, serial
+command: /tmp/opencode/dec2-w2w5-build/release/engine-slice --sustained-load-capacity-envelope
+context-cwd	/home/coder/PostRust-worktrees/dec2-w2w5
+context-env	ambient pod environment; headless CPU route, no device route; the /proc sampler observes the engine-slice process itself
+runs (label / file / exit / wall_ms / peak_rss_kib / vmhwm_kib):
+  cold / run-00-cold.stdout.txt / 0 / 7142 / 56740 / 87924
+  measured / run-01-measured.stdout.txt / 0 / 6670 / 84452 / 85708
+  measured / run-02-measured.stdout.txt / 0 / 6676 / 54432 / 87380
+  measured / run-03-measured.stdout.txt / 0 / 6774 / 61424 / 86768
+  measured / run-04-measured.stdout.txt / 0 / 6583 / 57700 / 87256
+  measured / run-05-measured.stdout.txt / 0 / 6678 / 56736 / 86768
+  measured / run-06-measured.stdout.txt / 0 / 6672 / 76920 / 87288
+  measured / run-07-measured.stdout.txt / 0 / 6684 / 55584 / 87216
+  measured / run-08-measured.stdout.txt / 0 / 6686 / 83312 / 86768
+  measured / run-09-measured.stdout.txt / 0 / 6792 / 53900 / 84156
+  measured / run-10-measured.stdout.txt / 0 / 6785 / 80652 / 86720
+exit-status-check: ALL ZERO
+cross-run logical-line identity: IDENTICAL
+logical lines (run-00-cold.stdout.txt — the route's own workload parameters, actual-work counters and fingerprints):
+  -- P1.1 spine isolation (pure synthetic, demand == budget → steady execution at the exact rate) --
+    spine @ 200 events/tick: <measured> us/event · executed 30000 · overdue near 0 / far 0 · conservation true
+    spine @ 1000 events/tick: <measured> us/event · executed 150000 · overdue near 0 / far 0 · conservation true
+    spine @ 3000 events/tick: <measured> us/event · executed 450000 · overdue near 0 / far 0 · conservation true
+  -- population 1000 scenario full (D_base 154.1/tick realized at budget 200) --
+    ENVELOPE: population 1000 scenario full — the real chains are sustained (zero overdue, zero lateness) from budget 400 upward
+    COMPARISON (C1): budget 200 → 400: executed 152 → 152/tick · final overdue 0 → 0 · late p95 1.0 → 0 · work <measured> events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+  -- population 1000 scenario mixed (D_base 84.1/tick realized at budget 200) --
+    ENVELOPE: population 1000 scenario mixed — the real chains are sustained (zero overdue, zero lateness) from budget 200 upward
+    COMPARISON (C1): budget 200 → 200: executed 82 → 82/tick · final overdue 0 → 0 · late p95 0.0 → 0 · work <measured> events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+  -- population 1000 scenario event-driven (D_base 13.7/tick realized at budget 200) --
+    ENVELOPE: population 1000 scenario event-driven — the real chains are sustained (zero overdue, zero lateness) from budget 200 upward
+    COMPARISON (C1): budget 200 → 200: executed 12 → 12/tick · final overdue 0 → 0 · late p95 0.0 → 0 · work <measured> events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+  -- population 5000 scenario full (D_base 200.0/tick realized at budget 200) --
+    ENVELOPE: population 5000 scenario full — the real chains are sustained (zero overdue, zero lateness) from budget 1600 upward
+    COMPARISON (C1): budget 200 → 1600: executed 200 → 762/tick · final overdue 3507 → 0 · late p95 19.0 → 0 · work <measured> events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+  -- population 5000 scenario mixed (D_base 200.0/tick realized at budget 200) --
+    ENVELOPE: population 5000 scenario mixed — the real chains are sustained (zero overdue, zero lateness) from budget 800 upward
+    COMPARISON (C1): budget 200 → 800: executed 200 → 411/tick · final overdue 1276 → 0 · late p95 9.0 → 0 · work <measured> events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+  -- population 5000 scenario event-driven (D_base 69.2/tick realized at budget 200) --
+    ENVELOPE: population 5000 scenario event-driven — the real chains are sustained (zero overdue, zero lateness) from budget 200 upward
+    COMPARISON (C1): budget 200 → 200: executed 60 → 60/tick · final overdue 0 → 0 · late p95 0.0 → 0 · work <measured> events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+  -- population 20000 scenario full (D_base 200.0/tick realized at budget 200) --
+    ENVELOPE: population 20000 scenario full — NOT sustained within the sweep (max budget 3200); the measured slopes above are the honest limit
+  -- population 20000 scenario mixed (D_base 200.0/tick realized at budget 200) --
+    ENVELOPE: population 20000 scenario mixed — the real chains are sustained (zero overdue, zero lateness) from budget 3200 upward
+    COMPARISON (C1): budget 200 → 3200: executed 200 → 1645/tick · final overdue 9508 → 0 · late p95 155.0 → 0 · work <measured> events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+  -- population 20000 scenario event-driven (D_base 200.0/tick realized at budget 200) --
+    ENVELOPE: population 20000 scenario event-driven — the real chains are sustained (zero overdue, zero lateness) from budget 800 upward
+    COMPARISON (C1): budget 200 → 800: executed 185 → 242/tick · final overdue 5309 → 0 · late p95 28.0 → 0 · work <measured> events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+caveats: the sweep's work-rate (events/ms) is the measured quantity — masked in the cross-run identity check; executed/verdict/conservation fields compare verbatim. The 20k-full row honestly reports NOT-sustained-within-sweep.
+allocation-census cross-references: w8-core-alloc, w8-animation-alloc, w8-shell-audio, w8-census-repack
+estimator: the routes print their own min/median/p95/p99/max (sorted samples, ceil(q·n)-1 indexing, the benchmark::report shape); across-run aggregation in summary.txt uses sort + upper median (index n//2) over the measured processes only — the cold entry is never mixed in, and component medians are never added into an end-to-end median

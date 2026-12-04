@@ -1,0 +1,2 @@
+cwd	/home/coder/PostRust-worktrees/dec2-w2w5
+env	ambient pod environment; the /proc sampler observes the cargo parent process — the battery's own printed evidence lines are the memory source of truth

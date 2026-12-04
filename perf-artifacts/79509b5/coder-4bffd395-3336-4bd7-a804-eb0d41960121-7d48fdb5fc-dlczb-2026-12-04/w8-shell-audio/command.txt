@@ -1,0 +1,1 @@
+cargo test -p engine-shell --lib --test audio -- --nocapture

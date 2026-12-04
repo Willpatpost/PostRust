@@ -1,0 +1,5 @@
+# w12-e10-parity — correctness
+
+battery totals: 5 passed / 0 failed / 0 ignored across 2 result lines
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

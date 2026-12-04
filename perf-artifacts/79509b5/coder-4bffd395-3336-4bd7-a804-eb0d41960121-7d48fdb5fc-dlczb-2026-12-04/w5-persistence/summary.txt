@@ -1,0 +1,188 @@
+# w5-persistence — timing
+
+## headline metrics across the measured processes (median / min / max, n; the cold entry is listed separately and never mixed in)
+
+row	metric	median	min	max	n	cold
+cell	growth_B_per_snapshot	230747	230747	230747	10	230747
+cell	publications	20	20	20	10	20
+cell	total_B	4614958	4614958	4614958	10	4614958
+cell-11	coldopen_ms	14.387	14.333	14.457	10	14.445
+cell-11	store_B	2270496	2270496	2270496	10	2270496
+cell-21	coldopen_ms	29.331	29.107	30.105	10	29.092
+cell-21	store_B	4615144	4615144	4615144	10	4615144
+cell-6	coldopen_ms	7.165	7.14	7.189	10	7.205
+cell-6	store_B	1121639	1121639	1121639	10	1121639
+cell-T1 journal transaction (the durable deactivation composite)	max_ms	13.067	12.338	18.407	10	12.759
+cell-T1 journal transaction (the durable deactivation composite)	median_ms	12.245	11.961	13.426	10	12.357
+cell-T1 journal transaction (the durable deactivation composite)	min_ms	11.91	11.564	12.15	10	11.831
+cell-T1 journal transaction (the durable deactivation composite)	n	10	10	10	10	10
+cell-T1 journal transaction (the durable deactivation composite)	p95_ms	13.067	12.338	18.407	10	12.759
+cell-T1 journal transaction (the durable deactivation composite)	p99_ms	13.067	12.338	18.407	10	12.759
+cell-canonical confirmation (commit_canonical)	max_ms	7.583	7.023	10.299	10	7.502
+cell-canonical confirmation (commit_canonical)	median_ms	7.137	6.807	7.594	10	7.289
+cell-canonical confirmation (commit_canonical)	min_ms	6.766	6.545	7.143	10	7.060
+cell-canonical confirmation (commit_canonical)	n	10	10	10	10	10
+cell-canonical confirmation (commit_canonical)	p95_ms	7.583	7.023	10.299	10	7.502
+cell-canonical confirmation (commit_canonical)	p99_ms	7.583	7.023	10.299	10	7.502
+cell-canonical confirmation (commit_canonical, SQLite)	max_ms	6.566	5.586	13.125	10	5.847
+cell-canonical confirmation (commit_canonical, SQLite)	median_ms	5.566	5.268	5.924	10	5.487
+cell-canonical confirmation (commit_canonical, SQLite)	min_ms	5.2	5.152	5.534	10	5.223
+cell-canonical confirmation (commit_canonical, SQLite)	n	10	10	10	10	10
+cell-canonical confirmation (commit_canonical, SQLite)	p95_ms	6.566	5.586	13.125	10	5.847
+cell-canonical confirmation (commit_canonical, SQLite)	p99_ms	6.566	5.586	13.125	10	5.847
+cell-compacted deserialization (restore_session)	max_ms	0.438	0.4	0.521	10	0.393
+cell-compacted deserialization (restore_session)	median_ms	0.359	0.356	0.391	10	0.357
+cell-compacted deserialization (restore_session)	min_ms	0.351	0.348	0.357	10	0.351
+cell-compacted deserialization (restore_session)	n	20	20	20	10	20
+cell-compacted deserialization (restore_session)	p95_ms	0.382	0.365	0.484	10	0.374
+cell-compacted deserialization (restore_session)	p99_ms	0.438	0.4	0.521	10	0.393
+cell-compacted serialization (save_session, no I/O)	max_ms	0.145	0.128	0.305	10	0.124
+cell-compacted serialization (save_session, no I/O)	median_ms	0.082	0.081	0.085	10	0.082
+cell-compacted serialization (save_session, no I/O)	min_ms	0.081	0.08	0.083	10	0.081
+cell-compacted serialization (save_session, no I/O)	n	20	20	20	10	20
+cell-compacted serialization (save_session, no I/O)	p95_ms	0.113	0.091	0.141	10	0.116
+cell-compacted serialization (save_session, no I/O)	p99_ms	0.145	0.128	0.305	10	0.124
+cell-compacted snapshot publication (the B2 append incl. fsync)	max_ms	23.639	23.347	36.499	10	24.152
+cell-compacted snapshot publication (the B2 append incl. fsync)	median_ms	16.837	16.248	18.368	10	16.791
+cell-compacted snapshot publication (the B2 append incl. fsync)	min_ms	6.915	6.646	7.478	10	6.929
+cell-compacted snapshot publication (the B2 append incl. fsync)	n	10	10	10	10	10
+cell-compacted snapshot publication (the B2 append incl. fsync)	p95_ms	23.639	23.347	36.499	10	24.152
+cell-compacted snapshot publication (the B2 append incl. fsync)	p99_ms	23.639	23.347	36.499	10	24.152
+cell-full deserialization (restore_session)	max_ms	0.948	0.884	1.379	10	0.895
+cell-full deserialization (restore_session)	median_ms	0.858	0.856	0.954	10	0.854
+cell-full deserialization (restore_session)	min_ms	0.849	0.844	0.852	10	0.847
+cell-full deserialization (restore_session)	n	20	20	20	10	20
+cell-full deserialization (restore_session)	p95_ms	0.895	0.87	1.285	10	0.888
+cell-full deserialization (restore_session)	p99_ms	0.948	0.884	1.379	10	0.895
+cell-session compaction (compact_session, the 150-tick history)	max_ms	2.771	2.713	4.391	10	3.118
+cell-session compaction (compact_session, the 150-tick history)	median_ms	2.683	2.658	3.001	10	2.679
+cell-session compaction (compact_session, the 150-tick history)	min_ms	2.65	2.646	2.856	10	2.655
+cell-session compaction (compact_session, the 150-tick history)	n	10	10	10	10	10
+cell-session compaction (compact_session, the 150-tick history)	p95_ms	2.771	2.713	4.391	10	3.118
+cell-session compaction (compact_session, the 150-tick history)	p99_ms	2.771	2.713	4.391	10	3.118
+cell-session recovery (recover)	max_ms	18.419	18.251	23.473	10	18.291
+cell-session recovery (recover)	median_ms	18.022	17.491	19.288	10	17.596
+cell-session recovery (recover)	min_ms	17.533	17.412	18.723	10	17.456
+cell-session recovery (recover)	n	10	10	10	10	10
+cell-session recovery (recover)	p95_ms	18.419	18.251	23.473	10	18.291
+cell-session recovery (recover)	p99_ms	18.419	18.251	23.473	10	18.291
+cell-session recovery (recover_at, SQLite)	max_ms	22.174	20.808	27.271	10	25.055
+cell-session recovery (recover_at, SQLite)	median_ms	20.459	20.234	21.826	10	20.762
+cell-session recovery (recover_at, SQLite)	min_ms	20.266	20.056	21.25	10	20.314
+cell-session recovery (recover_at, SQLite)	n	10	10	10	10	10
+cell-session recovery (recover_at, SQLite)	p95_ms	22.174	20.808	27.271	10	25.055
+cell-session recovery (recover_at, SQLite)	p99_ms	22.174	20.808	27.271	10	25.055
+cell-session recovery from the compacted pair (recover)	max_ms	11.594	11.414	14.138	10	11.809
+cell-session recovery from the compacted pair (recover)	median_ms	11.302	10.738	11.615	10	11.330
+cell-session recovery from the compacted pair (recover)	min_ms	10.753	10.673	11.537	10	10.725
+cell-session recovery from the compacted pair (recover)	n	10	10	10	10	10
+cell-session recovery from the compacted pair (recover)	p95_ms	11.594	11.414	14.138	10	11.809
+cell-session recovery from the compacted pair (recover)	p99_ms	11.594	11.414	14.138	10	11.809
+cell-snapshot publication (the B2 append incl. fsync)	max_ms	67.949	67.385	68.93	10	67.735
+cell-snapshot publication (the B2 append incl. fsync)	median_ms	40.926	40.343	49.753	10	41.128
+cell-snapshot publication (the B2 append incl. fsync)	min_ms	10.353	10.054	11.164	10	10.679
+cell-snapshot publication (the B2 append incl. fsync)	n	20	20	20	10	20
+cell-snapshot publication (the B2 append incl. fsync)	p95_ms	65.134	64.443	66.062	10	65.363
+cell-snapshot publication (the B2 append incl. fsync)	p99_ms	67.949	67.385	68.93	10	67.735
+cell-snapshot publication (the SQLite append incl. commit)	max_ms	111.541	78.484	156.597	10	98.865
+cell-snapshot publication (the SQLite append incl. commit)	median_ms	43.852	42.793	46.967	10	43.073
+cell-snapshot publication (the SQLite append incl. commit)	min_ms	8.052	7.8	8.83	10	8.261
+cell-snapshot publication (the SQLite append incl. commit)	n	20	20	20	10	20
+cell-snapshot publication (the SQLite append incl. commit)	p95_ms	77.524	75.33	80.115	10	76.400
+cell-snapshot publication (the SQLite append incl. commit)	p99_ms	111.541	78.484	156.597	10	98.865
+cell-snapshot serialization (save_session, no I/O)	max_ms	0.507	0.481	0.705	10	0.511
+cell-snapshot serialization (save_session, no I/O)	median_ms	0.116	0.114	0.166	10	0.116
+cell-snapshot serialization (save_session, no I/O)	min_ms	0.115	0.113	0.116	10	0.115
+cell-snapshot serialization (save_session, no I/O)	n	20	20	20	10	20
+cell-snapshot serialization (save_session, no I/O)	p95_ms	0.275	0.269	0.69	10	0.278
+cell-snapshot serialization (save_session, no I/O)	p99_ms	0.507	0.481	0.705	10	0.511
+cell-the SQLite authoritative tick (idle worker)	max_ms	0.047	0.038	0.103	10	0.103
+cell-the SQLite authoritative tick (idle worker)	median_ms	0.015	0.015	0.041	10	0.041
+cell-the SQLite authoritative tick (idle worker)	min_ms	0.008	0.008	0.023	10	0.023
+cell-the SQLite authoritative tick (idle worker)	n	100	100	100	10	100
+cell-the SQLite authoritative tick (idle worker)	p95_ms	0.033	0.032	0.091	10	0.091
+cell-the SQLite authoritative tick (idle worker)	p99_ms	0.038	0.035	0.099	10	0.100
+cell-the T1 deactivation tick (the journal fsync inside the tick)	max_ms	89.17	70.69	105.798	10	80.702
+cell-the T1 deactivation tick (the journal fsync inside the tick)	median_ms	59.643	37.27	63.782	10	28.787
+cell-the T1 deactivation tick (the journal fsync inside the tick)	min_ms	14.42	12.919	17.313	10	13.090
+cell-the T1 deactivation tick (the journal fsync inside the tick)	n	10	10	10	10	10
+cell-the T1 deactivation tick (the journal fsync inside the tick)	p95_ms	89.17	70.69	105.798	10	80.702
+cell-the T1 deactivation tick (the journal fsync inside the tick)	p99_ms	89.17	70.69	105.798	10	80.702
+cell-the authoritative tick (idle worker)	max_ms	0.054	0.044	0.087	10	0.044
+cell-the authoritative tick (idle worker)	median_ms	0.015	0.015	0.016	10	0.015
+cell-the authoritative tick (idle worker)	min_ms	0.008	0.008	0.008	10	0.008
+cell-the authoritative tick (idle worker)	n	300	300	300	10	300
+cell-the authoritative tick (idle worker)	p95_ms	0.032	0.032	0.036	10	0.032
+cell-the authoritative tick (idle worker)	p99_ms	0.038	0.036	0.051	10	0.038
+cell-the checkpoint publication (compact + SK + MK)	max_ms	52.462	50.166	92.64	10	49.627
+cell-the checkpoint publication (compact + SK + MK)	median_ms	49.993	49.22	54.121	10	48.979
+cell-the checkpoint publication (compact + SK + MK)	min_ms	49.421	48.92	52.524	10	48.884
+cell-the checkpoint publication (compact + SK + MK)	n	5	5	5	10	5
+cell-the checkpoint publication (compact + SK + MK)	p95_ms	52.462	50.166	92.64	10	49.627
+cell-the checkpoint publication (compact + SK + MK)	p99_ms	52.462	50.166	92.64	10	49.627
+cell-the journal rotation (the survivor re-anchor + the flip)	max_ms	106.295	103.018	154.848	10	103.919
+cell-the journal rotation (the survivor re-anchor + the flip)	median_ms	104.398	102.3	111.039	10	102.854
+cell-the journal rotation (the survivor re-anchor + the flip)	min_ms	103.049	102.07	109.283	10	102.169
+cell-the journal rotation (the survivor re-anchor + the flip)	n	5	5	5	10	5
+cell-the journal rotation (the survivor re-anchor + the flip)	p95_ms	106.295	103.018	154.848	10	103.919
+cell-the journal rotation (the survivor re-anchor + the flip)	p99_ms	106.295	103.018	154.848	10	103.919
+cell-the maintenance barrier/drain	max_ms	0.33	0.294	0.454	10	0.140
+cell-the maintenance barrier/drain	median_ms	0.279	0.271	0.39	10	0.115
+cell-the maintenance barrier/drain	min_ms	0.27	0.266	0.28	10	0.113
+cell-the maintenance barrier/drain	n	10	10	10	10	10
+cell-the maintenance barrier/drain	p95_ms	0.33	0.294	0.454	10	0.140
+cell-the maintenance barrier/drain	p99_ms	0.33	0.294	0.454	10	0.140
+cell-the optional admission (the enqueue)	max_ms	0.008	0.007	0.021	10	0.008
+cell-the optional admission (the enqueue)	median_ms	0.003	0.003	0.003	10	0.003
+cell-the optional admission (the enqueue)	min_ms	0.003	0.002	0.003	10	0.003
+cell-the optional admission (the enqueue)	n	65	65	65	10	65
+cell-the optional admission (the enqueue)	p95_ms	0.005	0.005	0.011	10	0.004
+cell-the optional admission (the enqueue)	p99_ms	0.008	0.007	0.021	10	0.008
+cell-the orchestrated checkpoint (the lease + compact + SK + MK)	max_ms	40.283	34.194	46.485	10	34.545
+cell-the orchestrated checkpoint (the lease + compact + SK + MK)	median_ms	33.335	32.483	38.545	10	31.958
+cell-the orchestrated checkpoint (the lease + compact + SK + MK)	min_ms	31.977	20.757	32.83	10	27.488
+cell-the orchestrated checkpoint (the lease + compact + SK + MK)	n	5	5	5	10	5
+cell-the orchestrated checkpoint (the lease + compact + SK + MK)	p95_ms	40.283	34.194	46.485	10	34.545
+cell-the orchestrated checkpoint (the lease + compact + SK + MK)	p99_ms	40.283	34.194	46.485	10	34.545
+cell-the orchestrated reclamation (the lease + the audit + the deletes)	max_ms	276.241	272.029	436.547	10	280.446
+cell-the orchestrated reclamation (the lease + the audit + the deletes)	median_ms	271.771	268.178	279.801	10	268.596
+cell-the orchestrated reclamation (the lease + the audit + the deletes)	min_ms	268.685	256.056	274.576	10	250.161
+cell-the orchestrated reclamation (the lease + the audit + the deletes)	n	5	5	5	10	5
+cell-the orchestrated reclamation (the lease + the audit + the deletes)	p95_ms	276.241	272.029	436.547	10	280.446
+cell-the orchestrated reclamation (the lease + the audit + the deletes)	p99_ms	276.241	272.029	436.547	10	280.446
+cell-the orchestrated rotation (the lease + the survivor re-anchor + the flip)	max_ms	290.946	281.037	303.004	10	273.083
+cell-the orchestrated rotation (the lease + the survivor re-anchor + the flip)	median_ms	278.053	269.16	287.055	10	263.725
+cell-the orchestrated rotation (the lease + the survivor re-anchor + the flip)	min_ms	236.365	166.913	272.962	10	162.640
+cell-the orchestrated rotation (the lease + the survivor re-anchor + the flip)	n	5	5	5	10	5
+cell-the orchestrated rotation (the lease + the survivor re-anchor + the flip)	p95_ms	290.946	281.037	303.004	10	273.083
+cell-the orchestrated rotation (the lease + the survivor re-anchor + the flip)	p99_ms	290.946	281.037	303.004	10	273.083
+cell-the reclamation (the audit + the deletes)	max_ms	203.801	192.866	244.574	10	194.570
+cell-the reclamation (the audit + the deletes)	median_ms	196.234	192.028	212.9	10	192.545
+cell-the reclamation (the audit + the deletes)	min_ms	193.661	191.573	209.553	10	191.847
+cell-the reclamation (the audit + the deletes)	n	5	5	5	10	5
+cell-the reclamation (the audit + the deletes)	p95_ms	203.801	192.866	244.574	10	194.570
+cell-the reclamation (the audit + the deletes)	p99_ms	203.801	192.866	244.574	10	194.570
+cell-the required canonical confirmation (the worker-backed commit)	max_ms	20.969	12.578	38.012	10	12.613
+cell-the required canonical confirmation (the worker-backed commit)	median_ms	11.249	10.098	17.598	10	9.745
+cell-the required canonical confirmation (the worker-backed commit)	min_ms	5.967	5.581	7.984	10	5.984
+cell-the required canonical confirmation (the worker-backed commit)	n	10	10	10	10	10
+cell-the required canonical confirmation (the worker-backed commit)	p95_ms	20.969	12.578	38.012	10	12.613
+cell-the required canonical confirmation (the worker-backed commit)	p99_ms	20.969	12.578	38.012	10	12.613
+cell-the snapshot capture	max_ms	8.668	6.437	13.125	10	6.477
+cell-the snapshot capture	median_ms	6.276	6.223	6.71	10	6.232
+cell-the snapshot capture	min_ms	6.173	6.125	6.47	10	6.125
+cell-the snapshot capture	n	50	50	50	10	50
+cell-the snapshot capture	p95_ms	6.572	6.282	10.121	10	6.281
+cell-the snapshot capture	p99_ms	8.668	6.437	13.125	10	6.477
+cell-the tick during an executing publication (parked worker)	max_ms	0.048	0.038	0.122	10	0.038
+cell-the tick during an executing publication (parked worker)	median_ms	0.016	0.016	0.017	10	0.016
+cell-the tick during an executing publication (parked worker)	min_ms	0.009	0.009	0.009	10	0.009
+cell-the tick during an executing publication (parked worker)	n	100	100	100	10	100
+cell-the tick during an executing publication (parked worker)	p95_ms	0.035	0.033	0.044	10	0.037
+cell-the tick during an executing publication (parked worker)	p99_ms	0.039	0.038	0.057	10	0.038
+
+process wall (the runner's outer measurement, launch to exit): median 17868 / min 17182 / max 19559 ms over 10 measured processes; cold entry 16942 ms
+sampled peak RSS: median 59232 / max 62196 KiB over 11 sampled runs (0 run(s) shorter than the 100 ms poll interval — recorded as unsampled, never as zero)
+
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

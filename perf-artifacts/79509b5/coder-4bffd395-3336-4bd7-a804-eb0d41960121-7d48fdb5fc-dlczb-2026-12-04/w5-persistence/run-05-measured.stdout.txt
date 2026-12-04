@@ -1,0 +1,76 @@
+Sektor7 Stage 5 Batch 5 — persistence benchmark (POD results — NOT authoritative physical-rig evidence)
+workload: 1000 NPCs / 8 regions / the Lod scenario at 150 ticks (the accrual peak) / budget 200 near-reserve 60
+campaign root: /tmp
+  snapshot serialization (save_session, no I/O): min 0.115 / median 0.116 / p95 0.269 / p99 0.500 / max 0.500 ms (n=20)
+  snapshot publication (the B2 append incl. fsync): min 11.164 / median 40.825 / p95 64.443 / p99 67.821 / max 67.821 ms (n=20)
+  chain cold-open validation at 6 revisions: 7.140 ms (store 1121639 B)
+  chain cold-open validation at 11 revisions: 14.359 ms (store 2270496 B)
+  chain cold-open validation at 21 revisions: 29.331 ms (store 4615144 B)
+  store growth: ~230747 B per snapshot publication (total 4614958 B over 20)
+  T1 journal transaction (the durable deactivation composite): min 11.789 / median 12.025 / p95 12.338 / p99 12.338 / max 12.338 ms (n=10)
+  canonical confirmation (commit_canonical): min 6.744 / median 7.113 / p95 7.453 / p99 7.453 / max 7.453 ms (n=10)
+  session recovery (recover): min 17.422 / median 17.491 / p95 18.255 / p99 18.255 / max 18.255 ms (n=10)
+SQLite provider path (PP-B1 — the Database provider, the same workload):
+  snapshot publication (the SQLite append incl. commit): min 7.875 / median 43.852 / p95 75.544 / p99 107.623 / max 107.623 ms (n=20)
+  db growth: ~174694 B per snapshot publication (total 3493888 B over 20)
+  chain cold-open validation at 21 revisions: 35.031 ms (db 3497984 B)
+  canonical confirmation (commit_canonical, SQLite): min 5.199 / median 5.434 / p95 5.742 / p99 5.742 / max 5.742 ms (n=10)
+  session recovery (recover_at, SQLite): min 20.315 / median 20.459 / p95 20.818 / p99 20.818 / max 20.818 ms (n=10)
+storage-growth sweep (the LIFETIME history vs the bounded active state):
+  150 ticks: executed 3442 / scheduled 4442 (the known index) / the spine save 197982 B / the session snapshot 220438 B / the codec 0.132 ms
+  600 ticks: executed 13748 / scheduled 14748 (the known index) / the spine save 517468 B / the session snapshot 539924 B / the codec 0.394 ms
+  1200 ticks: executed 27283 / scheduled 28283 (the known index) / the spine save 937053 B / the session snapshot 959509 B / the codec 0.599 ms
+  2400 ticks: executed 54497 / scheduled 55497 (the known index) / the spine save 1780687 B / the session snapshot 1803143 B / the codec 1.064 ms
+  4800 ticks: executed 108984 / scheduled 109984 (the known index) / the spine save 3469784 B / the session snapshot 3492240 B / the codec 2.023 ms
+  derived: ~31.0 B per execution (the ledger's serialized share — the dominant lifetime growth); ~23 executions per tick in this fixture
+PP-B2 compaction (spine-history/2 — pod results, NOT authoritative physical-rig evidence):
+  session compaction (compact_session, the 150-tick history): min 2.646 / median 2.660 / p95 2.858 / p99 2.858 / max 2.858 ms (n=10)
+  compacted serialization (save_session, no I/O): min 0.080 / median 0.081 / p95 0.113 / p99 0.133 / max 0.133 ms (n=20)
+  compacted deserialization (restore_session): min 0.350 / median 0.356 / p95 0.365 / p99 0.400 / max 0.400 ms (n=20)
+  full deserialization (restore_session): min 0.846 / median 0.857 / p95 0.870 / p99 0.884 / max 0.884 ms (n=20)
+  the session snapshot at 150 ticks: full 220438 B vs compacted 124968 B (retain 100 records)
+  compacted snapshot publication (the B2 append incl. fsync): min 7.150 / median 16.424 / p95 23.624 / p99 23.624 / max 23.624 ms (n=10)
+  session recovery from the compacted pair (recover): min 10.692 / median 10.999 / p95 11.594 / p99 11.594 / max 11.594 ms (n=10)
+compaction growth sweep (the full lifetime growth vs the compacted steady state):
+  150 ticks: full 220438 B vs compacted 124968 B (retain 100) / the compaction 2.656 ms / summarized 3342 records
+  600 ticks: full 539924 B vs compacted 124968 B (retain 100) / the compaction 10.835 ms / summarized 13648 records
+  1200 ticks: full 959509 B vs compacted 124968 B (retain 100) / the compaction 22.257 ms / summarized 27183 records
+  2400 ticks: full 1803143 B vs compacted 124968 B (retain 100) / the compaction 43.382 ms / summarized 54397 records
+  4800 ticks: full 3492240 B vs compacted 124968 B (retain 100) / the compaction 88.716 ms / summarized 108884 records
+window sensitivity (the 4800-tick history, the compacted snapshot by retained window):
+  retain 0: 121868 B / the compaction 86.490 ms
+  retain 100: 124968 B / the compaction 86.320 ms
+  retain 1000: 152868 B / the compaction 85.690 ms
+  retain 5000: 276868 B / the compaction 82.509 ms
+  design §7.3 projection: the compacted steady state ≈250-400 KB (the active-state scale + the retained window) — compare the measured compacted sizes above
+8. PP-B3 retention (the checkpoint + the reclamation + the rotation)
+  150 ticks: 1021074 B → 414183 B after the reclamation (−59.4%, 6 objects removed)
+  600 ticks: 1655458 B → 418895 B after the reclamation (−74.7%, 6 objects removed)
+  1200 ticks: 2493357 B → 412664 B after the reclamation (−83.4%, 6 objects removed)
+  2400 ticks: 4184159 B → 414183 B after the reclamation (−90.1%, 6 objects removed)
+  2 publications per range: 1655458 B → 418895 B (6 objects removed)
+  8 publications per range: 6534373 B → 1605975 B (18 objects removed)
+  the checkpoint publication (compact + SK + MK): min 49.572 / median 49.993 / p95 50.603 / p99 50.603 / max 50.603 ms (n=5)
+  the journal rotation (the survivor re-anchor + the flip): min 103.561 / median 104.398 / p95 104.776 / p99 104.776 / max 104.776 ms (n=5)
+  the reclamation (the audit + the deletes): min 193.327 / median 196.234 / p95 197.399 / p99 197.399 / max 197.399 ms (n=5)
+  interpretation: docs/PP-B3-RETENTION-RECORD.md (swept 2026-11-28, recoverable at ba46501; the measured-vs-budget analysis; pod results, not physical-rig evidence)
+9. PP-B4 orchestration (the worker-backed session — pod results, not physical-rig evidence)
+  the authoritative tick (idle worker): min 0.008 / median 0.015 / p95 0.032 / p99 0.036 / max 0.044 ms (n=300)
+  the tick during an executing publication (parked worker): min 0.009 / median 0.016 / p95 0.037 / p99 0.039 / max 0.096 ms (n=100)
+  the snapshot capture: min 6.173 / median 6.255 / p95 6.421 / p99 6.541 / max 6.541 ms (n=50)
+  the saturation boundary: 65 admitted / 5 Busy (the bounded queue; the depth at the boundary is the admitted count)
+  the optional admission (the enqueue): min 0.003 / median 0.003 / p95 0.005 / p99 0.008 / max 0.008 ms (n=65)
+  the T1 deactivation tick (the journal fsync inside the tick): min 14.115 / median 60.464 / p95 89.111 / p99 89.111 / max 89.111 ms (n=10)
+  the required canonical confirmation (the worker-backed commit): min 5.993 / median 11.249 / p95 21.944 / p99 21.944 / max 21.944 ms (n=10)
+  the maintenance barrier/drain: min 0.266 / median 0.272 / p95 0.298 / p99 0.298 / max 0.298 ms (n=10)
+  the graceful close: 195.818 ms (n=1 — the full close sequence)
+  the orchestrated checkpoint (the lease + compact + SK + MK): min 32.340 / median 32.933 / p95 35.290 / p99 35.290 / max 35.290 ms (n=5)
+  the orchestrated rotation (the lease + the survivor re-anchor + the flip): min 268.343 / median 278.053 / p95 286.593 / p99 286.593 / max 286.593 ms (n=5)
+  the orchestrated reclamation (the lease + the audit + the deletes): min 268.685 / median 273.749 / p95 277.765 / p99 277.765 / max 277.765 ms (n=5)
+  the SQLite authoritative tick (idle worker): min 0.008 / median 0.015 / p95 0.034 / p99 0.038 / max 0.068 ms (n=100)
+  the SQLite T1 deactivation tick: 18.238 ms; the SQLite required confirmation: 5.114 ms (n=1 each)
+  the SQLite graceful close: 34.330 ms (n=1)
+  PP-B4 boundaries: the optional publication path is asynchronous for the authority thread (a bounded enqueue; a typed Busy at the boundary); T1 durability and protected maintenance retain their accepted SYNCHRONOUS boundaries — never a claim that all persistence is nonblocking; the 16.667 ms frame budget is the comparison reference, never a guaranteed maximum
+storage: the session snapshot object 220438 B AT 150 TICKS (lifetime-growing — see the sweep above); the journal 55127-55127 B for the first capture-bearing transaction on a fresh campaign
+frame budgets: 60 FPS = 16.667 ms / 144 FPS = 6.944 ms / 240 FPS = 4.167 ms per frame
+interpretation: docs/STAGE5-B5-LIFECYCLE-RECORD.md (swept 2026-11-28, recoverable at ba46501; the measured-vs-budget analysis; pod results, not physical-rig evidence)
