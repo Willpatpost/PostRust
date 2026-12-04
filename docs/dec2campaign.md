@@ -27,9 +27,9 @@ rig-lead-owned). C0 landed as **PR #144** from tree `a4baaae` (carrying
 | C3 | Lint/suppression narrowing: F-03, F-20, F-30 seen-sets, F-31 test-support, F-27 wording, v1 near-mask ordering + the two C1 file-handoffs below | `ee/dec2-c3-lint-narrowing` | **#148** merged (`ebbaabd`) | coordinate with pp2c (`ee/pp2m-mac-stack`, engine-renderer): no shared-file interleave; if F-03 lands first, new renderer code carries SAFETY comments; #148 landed F-03/F-20 + the F-15 assets.rs handoff 2026-12-04T03:33:27Z → main `ebbaabd`, merge-commit CI 20/20; the F-13 renderer-Cargo comment and the `vulkan/pipelines.rs:2092` old-path comment did not ride #148 (settle record below); F-30/F-31/F-27/v1 near-mask ordering unlanded | F-03/F-20 merged (#148); remaining lane items unlanded (settle record below) |
 | C4 | Structural splits in CD-02 order: `engine-shell/src/audio.rs` (+CUES generation, F-28/CD-13), `crossing.rs`, `app/hub.rs`, remaining §2.4 candidates, `spine.rs` last | `ee/dec2-c4-audio-split` (first) | **#151** merged (`08442bf`) | ownership map per file before each split; pure-move + byte-identity proof; the audio.rs split landed 2026-12-04T04:51:40Z → main `08442bf`, merge-commit CI 20/20 (root `engine-shell/src/audio.rs` + `audio/cue.rs` + `audio/device.rs`); `crossing.rs`, `app/hub.rs`, §2.4 candidates, `spine.rs` remain queued on the owner-gated dispatch ruling | audio split merged (#151); remaining splits queued |
 | C5 | Control-plane/presentation hygiene: F-16/F-36 (incl. S-01/S-02); F-37/F-38 queued; owns `engineering-excellence/README.md` + `AGENTS.md` | `ee/dec2-c5-ctrl-hygiene` | **#146** merged (`70b3f2e`) | at `9c77f85`: F-16/F-36 owned-file reconciliation + index rows; measured whole tree 349 tracked Rust files / 413,654 physical lines at `90e5026`; docs gate/fmt/clippy 0; S-01 census packet integrated by C1 | merged |
-| Harnesses | Unified baseline runner/manifest; editor cold-start; input-to-present; audio-callback timing | `ee/dec2-harness-*` (planned) | — | then CPU W1–W5/W8/W9 (+W10/W11 as harnesses allow) under the 10-process trial protocol | pending |
+| Harnesses | Unified baseline runner/manifest; editor cold-start; input-to-present; audio-callback timing | `ee/dec2-harness-wbase` (first) | **#156** merged (`1c451c0`) | CD-05 stage 1 pod-side leg: `scripts/perf-baseline.sh` (708 ln) + `scripts/perf-baseline-summary.py` (841 ln, stdlib-only) orchestrate the EXISTING routes with the full dec2audit §8.4 manifest per run (the pool cache-replay dir refused by guard); artifact tree `perf-artifacts/d81f120/<host>-2026-12-04/`: 233 process executions across 38 routes (19 timing × cold+10 measured serial, 19 correctness/oracle), all exit 0, `defects: []`, every timing route's logical lines identical across all 11 processes, oracle double-runs byte-identical, pins unmoved (`engine=6504123a47cab66f`, `state=937bd3b6f56f07e0`, `save-len=1209`, `save-fnv=c6c1b46c7d21843b`); correctness batteries in the CI-verbatim debug shape, release reserved to the rig legs (the engine-core K-slope release-floor finding queued there); W6/W7 owner-rig pending; W10/W11 + the exact-10k W2 cell + the paired-60Hz W5 runner named-unavailable per the audit's wrapper boundary; `.gitattributes` whitespace-gate scoping for the raw captures (hand-written files stay fully checked); merged 2026-12-04T09:20:32Z → main `1c451c0`, PR-run 47303149896 CI 20/20 on the exact head, zero reruns; lead-verified in full (composition 473 artifact + exactly 3 non-artifact files, crates/ + .github/ diff 0 lines, both-direction `.gitattributes` negative control, cross-run identity spot-checks, gates re-run from the lead's own hand) | baseline runner + W-baselines merged (#156); editor cold-start/input-to-present/audio-callback harnesses unstarted |
 | R2 | Editor data model D0–D3 | `ee/dec2-r2d0-contract` | **#150** merged (`cc27737`) | D0 design-doc lane dispatched (architect @ GLM `#max`; one new `engineering-excellence/designs/` file + one README index row); D1–D3 **BLOCKED-ON-OWNER CD-04** after D0; D0 landed 2026-12-04T04:30:29Z → main `cc27737` (`engineering-excellence/designs/R2-D0-scene-document-contract.md`, PROPOSED-FOR-OWNER-RATIFICATION), head-branch CI 20/20 | D0 merged (#150); D1–D3 blocked-on-owner CD-04 |
-| R3 | M5 distribution gate beyond the pp chain: headless replay/sample checks; owner-rig leg prep | `ee/dec2-r3-prep` (planned) | — | pp chain owns pp1l/pp2m/pp1m/composed PR (cross-reference only) | pending |
+| R3 | M5 distribution gate beyond the pp chain: headless replay/sample checks; owner-rig leg prep | `ee/dec2-r3-prep` | **#154** merged (`ebaf6e3`) | pp chain owns pp1l/pp2m/pp1m/composed PR (cross-reference only); the owner-rig leg prep landed as `engineering-excellence/R3-RIG-LEG-PREP.md` (Windows-walkthrough + physical-GPU checklist, anchor-verified by the lead) 2026-12-04T06:45:28Z → main `ebaf6e3`, merge-commit CI 20/20; #154 itself made no register edits — this row settled by the lead's post-#156 rows pass; the Windows-walkthrough + physical-GPU legs themselves are owner-rig-only | prep merged (#154); rig legs owner-rig-pending |
 | R4–R6 | Gameplay triad / measured optimization / breadth | — | — | **BLOCKED-ON-OWNER** CD-11 (R4), CD-18 (R5 budgets), per-item gates (R6) | blocked-on-owner |
 
 ## Found, not in register (unrelated defects)
@@ -154,6 +154,25 @@ they are not unrelated code defects.
   `ebaf6e3`, merged into this lane's base before its gates). Source: sweep2,
   the settled-tree register audit (2026-12-04, tree `39a22c2`), whose RH-1/RH-2
   findings dispatched this lane.
+- **Settle record (lead rows pass, 2026-12-04, post-#156):** the W-baseline
+  lane's PR #156 merged 2026-12-04T09:20:32Z → main `1c451c0` (merge
+  `4f304d3 8fbe129`; tree zero-delta lead-verified both sides
+  `27341956df91bcd3576de87e79483099d6167737`; PR-run 47303149896 CI 20/20 on
+  the exact head `8fbe129`, zero reruns; the merge-head push run is
+  47305624520). This pass settles the two rows the landings left stale: the
+  Harnesses row (planned/`—`/pending → the #156 merged facts in-row) and the
+  R3 row (planned/`—`/pending → the #154 prep-landing facts in-row; #154
+  itself made no register edits — its diff vs the settled head `39a22c2` is
+  empty for this file — and the sweep2-repairs settle record above had carried
+  the fact in its tail only). The lane's two disclosures are lead-accepted:
+  the engine-core K-slope release-floor finding is queued for the owner-rig
+  W6/W7 legs (the battery untouched — correctness ran the CI-verbatim debug
+  shape, its own comment reserves the release curve to the rig lane), and the
+  summarizer dispersion re-fold was re-folded from intact raw samples (no raw
+  byte touched). Remaining Harnesses items (editor cold-start,
+  input-to-present, audio-callback timing harnesses) and the
+  named-unavailable routes (W10/W11, the exact-10k W2 cell, the paired-60Hz
+  W5 runner) await their follow-up lanes per the audit's wrapper boundary.
 
 ## Cross-references (never edited here)
 
