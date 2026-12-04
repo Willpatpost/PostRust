@@ -76,7 +76,7 @@ on:
       # is owner-ruled (2026-12-03): visibility, not adoption - CD-07
       # (control-plane entry-document status) remains unruled.
       - "docs/dec2*.md"
-      - "docs/GLM*Dec2.md"
+      - "docs/GLM*Dec2*.md"
       - "docs/ergo-archive/**"
   workflow_dispatch:
 
