@@ -1,0 +1,23 @@
+Sustained-load benchmark (F-08/F-12) — pod results, observational (never CI thresholds)
+workload: real routine chains (SustainedWorld) + exact-count demand overlays, budget 200 / near reserve 60
+sustained-load composition table (measured D_base per cell, budget 200 / reserve 60)
+  population 1000 scenario full: D_base 154.1/tick · low-demand N/A (base ≥ target) · near-saturation overlay · overload overlay · recovery overlay
+  population 1000 scenario mixed: D_base 84.1/tick · low-demand overlay · near-saturation overlay · overload overlay · recovery overlay
+  population 1000 scenario event-driven: D_base 13.7/tick · low-demand overlay · near-saturation overlay · overload overlay · recovery overlay
+  population 5000 scenario full: D_base 200.0/tick · low-demand N/A (base ≥ target) · near-saturation N/A (base ≥ target) · overload overlay · recovery overlay
+  population 5000 scenario mixed: D_base 200.0/tick · low-demand N/A (base ≥ target) · near-saturation N/A (base ≥ target) · overload overlay · recovery overlay
+  population 5000 scenario event-driven: D_base 69.2/tick · low-demand overlay · near-saturation overlay · overload overlay · recovery overlay
+  population 20000 scenario full: D_base 200.0/tick · low-demand N/A (base ≥ target) · near-saturation N/A (base ≥ target) · overload overlay · recovery overlay
+  population 20000 scenario mixed: D_base 200.0/tick · low-demand N/A (base ≥ target) · near-saturation N/A (base ≥ target) · overload overlay · recovery overlay
+  population 20000 scenario event-driven: D_base 200.0/tick · low-demand N/A (base ≥ target) · near-saturation N/A (base ≥ target) · overload overlay · recovery overlay
+sustained-load cell: class mixed-lod / population 1000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 0 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.353 / p95 1.435 · admission p50 0.000 · accounting p50 0.098
+  logical progress: scheduled 50869 / executed 49869 (near 45956 / far 3913) / processed_through Some(600)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 0 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near sustainable / far sustainable
+  latency: late executions 0 (p95 magnitude 0.0 ticks late, max 0)
+  memory: resident 8126464 / snapshot 1600208 B in 1150 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 5949d6c873ccd155 / world fingerprint 62324f6df3e056ba
+  failure/saturation: budget-exhausted ticks 0 (near-backlogged 0 / far-backlogged 0) · conservation holds
+  determinism proof: DOUBLE-RUN IDENTICAL

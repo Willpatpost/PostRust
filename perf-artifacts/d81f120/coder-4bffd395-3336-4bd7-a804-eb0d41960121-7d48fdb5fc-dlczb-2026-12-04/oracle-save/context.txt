@@ -1,0 +1,2 @@
+cwd	/home/coder/PostRust-worktrees/dec2-wbase
+env	ambient pod environment; headless CPU route, no device route; the /proc sampler observes the engine-slice process itself

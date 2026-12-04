@@ -1,0 +1,5 @@
+   Compiling engine-persist v0.1.0 (/home/coder/PostRust-worktrees/dec2-wbase/crates/engine-persist)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.22s
+  Executable tests/p2_migration_residency.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/p2_migration_residency-84dc3e51a3fbd653)
+  Executable tests/pp_b3_membership.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/pp_b3_membership-b0b47e2bb3c06f9f)
+  Executable tests/retirement_model.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/retirement_model-a6fcb85e043ecad4)

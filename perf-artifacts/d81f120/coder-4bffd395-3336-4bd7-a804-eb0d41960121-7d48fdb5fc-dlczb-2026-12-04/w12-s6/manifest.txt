@@ -1,0 +1,16 @@
+route: w12-s6
+workloads: W12/W3 — the s6_soak + s6_burst batteries (seams shape, as CI's heavy g3 shard runs them): the four cadence patterns (one-tick, real-time, catch-up batches, deep stall + drain).
+kind: correctness
+protocol: single execution (deterministic count/pin battery)
+command: cargo test -p engine-slice --features engine-slice/crash-test-seams --test s6_soak --test s6_burst -- --nocapture
+context-cwd	/home/coder/PostRust-worktrees/dec2-wbase
+context-env	ambient pod environment; the /proc sampler observes the cargo parent process — the battery's own printed evidence lines are the memory source of truth
+runs (label / file / exit / wall_ms / peak_rss_kib / vmhwm_kib):
+  single / run-01.stdout.txt / 0 / 78446 / 31104 / 31104
+exit-status-check: ALL ZERO
+battery result lines (the harness's own counts):
+  tests/s6_burst.rs: ok · 15 passed / 0 failed / 0 ignored / 0 measured
+  tests/s6_soak.rs: ok · 34 passed / 0 failed / 0 ignored / 0 measured
+  totals: 49 passed / 0 failed / 0 ignored
+allocation-census cross-references: w8-core-alloc, w8-animation-alloc, w8-shell-audio, w8-census-repack
+estimator: the routes print their own min/median/p95/p99/max (sorted samples, ceil(q·n)-1 indexing, the benchmark::report shape); across-run aggregation in summary.txt uses sort + upper median (index n//2) over the measured processes only — the cold entry is never mixed in, and component medians are never added into an end-to-end median

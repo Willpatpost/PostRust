@@ -1,0 +1,2 @@
+cwd	/home/coder/PostRust-worktrees/dec2-wbase
+env	env SDL_VIDEODRIVER=offscreen LD_LIBRARY_PATH=/tmp/opencode/vulkan-local/usr/lib/x86_64-linux-gnu VK_ICD_FILENAMES=/tmp/opencode/vulkan-local/usr/share/vulkan/icd.d/lvp_icd.json VK_LAYER_PATH=/tmp/opencode/vulkan-local/usr/share/vulkan/explicit_layer.d — lavapipe software ICD, CORRECTNESS ONLY, never timing evidence; the external watchdog wraps the engine process so the /proc sampler observes the watchdog, not the engine

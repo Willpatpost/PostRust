@@ -1,0 +1,25 @@
+# w3-queued-10000 — timing
+
+## headline metrics across the measured processes (median / min / max, n; the cold entry is listed separately and never mixed in)
+
+row	metric	median	min	max	n	cold
+cell	fullrun_max_ns	20457	12460	33687	10	14865
+cell	fullrun_mean_ns	525.2	499.6	554.4	10	522.4
+cell	fullrun_min_ns	440	421	453	10	454
+cell	fullrun_p50_ns	452	435	468	10	468
+cell	fullrun_p90_ns	468	449	482	10	485
+cell	fullrun_p99_ns	2803	2703	2886	10	2800
+cell	postwarm_max_ns	7013	2923	20457	10	4417
+cell	postwarm_mean_ns	493.3	463.3	532.8	10	499.3
+cell	postwarm_p50_ns	452	435	467	10	468
+cell	postwarm_p90_ns	465	447	481	10	481
+cell	postwarm_p99_ns	2803	2703	2886	10	2800
+cell	rss_delta_kib	2304	2304	2304	10	2304
+cell	rss_end_kib	4608	4608	4608	10	4608
+cell	rss_start_kib	2304	2304	2304	10	2304
+
+process wall (the runner's outer measurement, launch to exit): median 107 / min 106 / max 109 ms over 10 measured processes; cold entry 107 ms
+sampled peak RSS: median 3456 / max 3456 KiB over 10 sampled runs (1 run(s) shorter than the 100 ms poll interval — recorded as unsampled, never as zero)
+
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

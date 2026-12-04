@@ -1,0 +1,18 @@
+# instr-ab — timing
+
+## headline metrics across the measured processes (median / min / max, n; the cold entry is listed separately and never mixed in)
+
+row	metric	median	min	max	n	cold
+cell	instrumented_ms	160.7	131.9	197.4	10	153.7
+cell	plain_ms	149.7	113.8	190.8	10	124.0
+cell	produce_max_ms	0.008	0	0.014	10	0.010
+cell	produce_median_ms	0	0	0	10	0.000
+cell	produce_min_ms	0	0	0	10	0.000
+cell	produce_p95_ms	0	0	0	10	0.000
+cell	produce_p99_ms	0	0	0	10	0.000
+
+process wall (the runner's outer measurement, launch to exit): median 528 / min 421 / max 536 ms over 10 measured processes; cold entry 422 ms
+sampled peak RSS: median 16420 / max 19568 KiB over 11 sampled runs (0 run(s) shorter than the 100 ms poll interval — recorded as unsampled, never as zero)
+
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

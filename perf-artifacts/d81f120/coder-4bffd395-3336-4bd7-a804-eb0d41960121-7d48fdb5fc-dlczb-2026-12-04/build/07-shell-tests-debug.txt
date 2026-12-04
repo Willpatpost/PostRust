@@ -1,0 +1,6 @@
+   Compiling sdl3-sys v0.7.2+SDL-3.4.18
+   Compiling sdl3 v0.20.0
+   Compiling engine-shell v0.1.0 (/home/coder/PostRust-worktrees/dec2-wbase/crates/engine-shell)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 53.29s
+  Executable unittests src/lib.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/engine_shell-c0ccfe7ac21b6b2c)
+  Executable tests/audio.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/audio-734e4e9d1b1224f6)

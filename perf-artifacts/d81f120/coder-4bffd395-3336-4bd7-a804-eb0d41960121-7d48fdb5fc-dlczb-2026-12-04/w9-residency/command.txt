@@ -1,0 +1,1 @@
+cargo test -p engine-persist --test p2_migration_residency -- --nocapture

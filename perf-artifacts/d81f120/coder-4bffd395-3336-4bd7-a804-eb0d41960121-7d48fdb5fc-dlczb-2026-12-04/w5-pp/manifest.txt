@@ -1,0 +1,36 @@
+route: w5-pp
+workloads: W5/W9 — the PP persistence batteries (B1 providers/migration, B2 compaction, B3 checkpoint/reclaim/rotation, B4 frontiers/maintenance/orchestrated/pending/seam/worker; seams shape, as CI's heavy shards run them).
+kind: correctness
+protocol: single execution (deterministic count/pin battery)
+command: cargo test -p engine-slice --features engine-slice/crash-test-seams --test pp_b1_backup --test pp_b1_migration --test pp_b1_sqlite_lifecycle --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b3_reclaim --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_orchestrated --test pp_b4_pending --test pp_b4_seam --test pp_b4_worker -- --nocapture
+context-cwd	/home/coder/PostRust-worktrees/dec2-wbase
+context-env	ambient pod environment; the /proc sampler observes the cargo parent process — the battery's own printed evidence lines are the memory source of truth
+runs (label / file / exit / wall_ms / peak_rss_kib / vmhwm_kib):
+  single / run-01.stdout.txt / 0 / 117779 / 31104 / 31104
+exit-status-check: ALL ZERO
+battery result lines (the harness's own counts):
+  tests/pp_b1_backup.rs: ok · 17 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b1_migration.rs: ok · 2 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b1_sqlite_lifecycle.rs: ok · 3 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b2_compaction.rs: ok · 7 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_checkpoint.rs: ok · 4 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_reclaim.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_reclaim.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_reclaim.rs: ok · 34 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_rotation.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_rotation.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_rotation.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_rotation.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_rotation.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_rotation.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_rotation.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b3_rotation.rs: ok · 15 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b4_frontiers.rs: ok · 10 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b4_maintenance.rs: ok · 35 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b4_orchestrated.rs: ok · 26 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b4_pending.rs: ok · 13 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b4_seam.rs: ok · 1 passed / 0 failed / 0 ignored / 0 measured
+  tests/pp_b4_worker.rs: ok · 20 passed / 0 failed / 0 ignored / 0 measured
+  totals: 196 passed / 0 failed / 0 ignored
+allocation-census cross-references: w8-core-alloc, w8-animation-alloc, w8-shell-audio, w8-census-repack
+estimator: the routes print their own min/median/p95/p99/max (sorted samples, ceil(q·n)-1 indexing, the benchmark::report shape); across-run aggregation in summary.txt uses sort + upper median (index n//2) over the measured processes only — the cold entry is never mixed in, and component medians are never added into an end-to-end median

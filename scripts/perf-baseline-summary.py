@@ -613,7 +613,7 @@ def main():
             collected = {}
             for run, metrics, _ in per_run:
                 for (key, name), value in metrics.items():
-                    collected.setdefault((key, name), {})[run["label"]] = value
+                    collected.setdefault((key, name), []).append((run["label"], value))
             if not collected:
                 defects.append(f"{route}: the metric parser matched nothing "
                                f"(parser rot vs the route output)")
@@ -624,10 +624,10 @@ def main():
             summary_lines.append("")
             summary_lines.append("row\tmetric\tmedian\tmin\tmax\tn\tcold")
             ordered = sorted(collected.items(), key=lambda item: (item[0][0], item[0][1]))
-            for (key, name), by_label in ordered:
-                measured = [by_label[l] for l in by_label if l == "measured"]
+            for (key, name), pairs in ordered:
+                measured = [v for lbl, v in pairs if lbl == "measured"]
+                cold = next((v for lbl, v in pairs if lbl == "cold"), "-")
                 dist = distribution(measured)
-                cold = by_label.get("cold", "-")
                 if dist is None:
                     summary_lines.append(f"{key}\t{name}\t(categorical) "
                                          f"{sorted(set(measured))}\t-\t-\t{len(measured)}\t{cold}")

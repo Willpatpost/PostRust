@@ -1,0 +1,388 @@
+=== SUSTAINED-LOAD REFERENCE MATRIX (F-08/F-12) — pod evidence, double-run per cell ===
+-- population 1000 scenario full (measured D_base 154.1/tick) --
+   [N/A] low-demand: base 154.1 ≥ target 100 — the class is undefined here (reason-coded, never padded)
+sustained-load cell: class near-saturation / population 1000 / scenario full / budget 200 (reserve 60) / horizon 600 / overlay near 46 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.105 / p95 3.840 · admission p50 0.250 · accounting p50 0.115
+  logical progress: scheduled 120441 / executed 119395 (near 119395 / far 0) / processed_through Some(599)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 46 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near saturated / far sustainable
+  latency: late executions 12192 (p95 magnitude 1.0 ticks late, max 1)
+  memory: resident 12976128 / snapshot 3757262 B in 3619 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 4844a94769790cd2 / world fingerprint 5d6f6e0cbf9b7878
+  failure/saturation: budget-exhausted ticks 557 (near-backlogged 557 / far-backlogged 0) · conservation holds
+sustained-load cell: class overload / population 1000 / scenario full / budget 200 (reserve 60) / horizon 600 / overlay near 246 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 2.696 / p95 3.388 · admission p50 1.670 · accounting p50 4.399
+  logical progress: scheduled 157408 / executed 120000 (near 120000 / far 0) / processed_through Some(452)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 246 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 37103 (slope +57.04/tick, max overdue age 147) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far sustainable
+  latency: late executions 119734 (p95 magnitude 147.0 ticks late, max 148)
+  memory: resident 19812352 / snapshot 5157773 B in 5325 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 6744b1130696f07f / world fingerprint a541e2db22180cbf
+  failure/saturation: budget-exhausted ticks 600 (near-backlogged 600 / far-backlogged 0) · conservation holds
+   [horizon] recovery @ population 1000: drain measured 100 ticks after a 100-tick arc → derived 10× = 1000 ticks
+sustained-load cell: class recovery / population 1000 / scenario full / budget 200 (reserve 60) / horizon 1000 / overlay near 246 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 2.547 / p95 2.847 · admission p50 0.000 · accounting p50 0.102
+  logical progress: scheduled 161684 / executed 160684 (near 160684 / far 0) / processed_through Some(1000)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 246 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope -3.82/tick, max overdue age 33) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far sustainable
+  latency: late executions 29983 (p95 magnitude 45.0 ticks late, max 47)
+  memory: resident 16711680 / snapshot 5035473 B in 2192 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 2612b90ffd78a3f7 / world fingerprint 31e1338f9bcbbe11
+  failure/saturation: budget-exhausted ticks 155 (near-backlogged 155 / far-backlogged 0) · conservation holds
+-- population 1000 scenario mixed (measured D_base 84.1/tick) --
+sustained-load cell: class low-demand / population 1000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 16 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.549 / p95 1.567 · admission p50 0.075 · accounting p50 0.098
+  logical progress: scheduled 60469 / executed 59469 (near 55556 / far 3913) / processed_through Some(600)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 16 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near sustainable / far sustainable
+  latency: late executions 0 (p95 magnitude 0.0 ticks late, max 0)
+  memory: resident 8450048 / snapshot 1897808 B in 1393 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 0942ef9e3228dc61 / world fingerprint 62324f6df3e056ba
+  failure/saturation: budget-exhausted ticks 0 (near-backlogged 0 / far-backlogged 0) · conservation holds
+sustained-load cell: class near-saturation / population 1000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 116 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 2.514 / p95 2.674 · admission p50 0.645 · accounting p50 0.113
+  logical progress: scheduled 120469 / executed 119458 (near 115545 / far 3913) / processed_through Some(599)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 116 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near saturated / far sustainable
+  latency: late executions 8016 (p95 magnitude 1.0 ticks late, max 1)
+  memory: resident 11988992 / snapshot 3757885 B in 2623 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 3559327ace47d9ea / world fingerprint 62324f6df3e056ba
+  failure/saturation: budget-exhausted ticks 538 (near-backlogged 538 / far-backlogged 0) · conservation holds
+sustained-load cell: class overload / population 1000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 316 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 2.662 / p95 2.999 · admission p50 2.055 · accounting p50 7.165
+  logical progress: scheduled 197712 / executed 120000 (near 116087 / far 3913) / processed_through Some(357)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 316 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 76884 (slope +126.40/tick, max overdue age 242) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far sustainable
+  latency: late executions 115858 (p95 magnitude 242.0 ticks late, max 243)
+  memory: resident 32591872 / snapshot 6689325 B in 9865 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 45723f380f1f4433 / world fingerprint a5f1148da8c54c7b
+  failure/saturation: budget-exhausted ticks 600 (near-backlogged 600 / far-backlogged 0) · conservation holds
+   [horizon] recovery @ population 1000: drain measured 100 ticks after a 100-tick arc → derived 10× = 1000 ticks
+sustained-load cell: class recovery / population 1000 / scenario mixed / budget 200 (reserve 60) / horizon 1000 / overlay near 316 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.305 / p95 2.463 · admission p50 0.000 · accounting p50 0.097
+  logical progress: scheduled 105113 / executed 104113 (near 97441 / far 6672) / processed_through Some(1000)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 316 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope -6.66/tick, max overdue age 63) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far sustainable
+  latency: late executions 33938 (p95 magnitude 73.0 ticks late, max 74)
+  memory: resident 27930624 / snapshot 3281772 B in 1377 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest ca675ef200cfa3a2 / world fingerprint 67b58d3e881c5f90
+  failure/saturation: budget-exhausted ticks 175 (near-backlogged 175 / far-backlogged 0) · conservation holds
+sustained-load cell: class mixed-lod / population 1000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 0 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.290 / p95 1.368 · admission p50 0.000 · accounting p50 0.096
+  logical progress: scheduled 50869 / executed 49869 (near 45956 / far 3913) / processed_through Some(600)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 0 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near sustainable / far sustainable
+  latency: late executions 0 (p95 magnitude 0.0 ticks late, max 0)
+  memory: resident 27930624 / snapshot 1600208 B in 697 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 5949d6c873ccd155 / world fingerprint 62324f6df3e056ba
+  failure/saturation: budget-exhausted ticks 0 (near-backlogged 0 / far-backlogged 0) · conservation holds
+-- population 1000 scenario event-driven (measured D_base 13.7/tick) --
+sustained-load cell: class low-demand / population 1000 / scenario event-driven / budget 200 (reserve 60) / horizon 600 / overlay near 86 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 0.923 / p95 0.940 · admission p50 0.350 · accounting p50 0.097
+  logical progress: scheduled 60428 / executed 59428 (near 51600 / far 7828) / processed_through Some(600)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 86 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near sustainable / far sustainable
+  latency: late executions 0 (p95 magnitude 0.0 ticks late, max 0)
+  memory: resident 27930624 / snapshot 1896537 B in 792 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest cf04d34f01784c61 / world fingerprint 1becf033169072bd
+  failure/saturation: budget-exhausted ticks 0 (near-backlogged 0 / far-backlogged 0) · conservation holds
+sustained-load cell: class near-saturation / population 1000 / scenario event-driven / budget 200 (reserve 60) / horizon 600 / overlay near 186 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.844 / p95 1.863 · admission p50 0.871 · accounting p50 0.112
+  logical progress: scheduled 120428 / executed 119404 (near 111576 / far 7828) / processed_through Some(599)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 186 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near saturated / far sustainable
+  latency: late executions 7971 (p95 magnitude 1.0 ticks late, max 1)
+  memory: resident 27930624 / snapshot 3756705 B in 1317 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest c1a679bb51a87c71 / world fingerprint 1becf033169072bd
+  failure/saturation: budget-exhausted ticks 490 (near-backlogged 490 / far-backlogged 0) · conservation holds
+sustained-load cell: class overload / population 1000 / scenario event-driven / budget 200 (reserve 60) / horizon 600 / overlay near 386 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 2.624 / p95 3.272 · admission p50 2.463 · accounting p50 9.629
+  logical progress: scheduled 240428 / executed 120000 (near 112172 / far 7828) / processed_through Some(290)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 386 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 119042 (slope +199.68/tick, max overdue age 309) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far sustainable
+  latency: late executions 111973 (p95 magnitude 308.0 ticks late, max 309)
+  memory: resident 43266048 / snapshot 8312533 B in 16398 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 54544d6284fa3edf / world fingerprint 1becf033169072bd
+  failure/saturation: budget-exhausted ticks 600 (near-backlogged 600 / far-backlogged 0) · conservation holds
+   [horizon] recovery @ population 1000: drain measured 150 ticks after a 100-tick arc → derived 10× = 1500 ticks — CAPPED at 1200 for bounded pod resources (stated, not hidden)
+sustained-load cell: class recovery / population 1000 / scenario event-driven / budget 200 (reserve 60) / horizon 1200 / overlay near 386 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 0.189 / p95 2.456 · admission p50 0.000 · accounting p50 0.092
+  logical progress: scheduled 55694 / executed 54694 (near 38600 / far 16094) / processed_through Some(1200)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 386 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope -7.18/tick, max overdue age 102) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far sustainable
+  latency: late executions 38401 (p95 magnitude 105.0 ticks late, max 105)
+  memory: resident 21692416 / snapshot 1749783 B in 775 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest c6cc6d81bb8c4a94 / world fingerprint 7c60260db1deef7d
+  failure/saturation: budget-exhausted ticks 204 (near-backlogged 204 / far-backlogged 0) · conservation holds
+sustained-load cell: class changing-presence / population 1000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 0 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 0.233 / p95 1.308 · admission p50 0.000 · accounting p50 0.092
+  logical progress: scheduled 23025 / executed 22025 (near 15612 / far 6413) / processed_through Some(600)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 0 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near sustainable / far sustainable
+  latency: late executions 0 (p95 magnitude 0.0 ticks late, max 0)
+  memory: resident 21692416 / snapshot 737044 B in 361 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 5d674298fa8d3dcb / world fingerprint e819a742d435f234
+  failure/saturation: budget-exhausted ticks 0 (near-backlogged 0 / far-backlogged 0) · conservation holds
+-- population 5000 scenario full (measured D_base 200.0/tick) --
+   [N/A] low-demand: base 200.0 ≥ target 100 — the class is undefined here (reason-coded, never padded)
+   [N/A] near-saturation: base 200.0 ≥ target 200 — the class is undefined here (reason-coded, never padded)
+sustained-load cell: class overload / population 5000 / scenario full / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.064 / p95 3.487 · admission p50 1.236 · accounting p50 3.129
+  logical progress: scheduled 86000 / executed 60000 (near 60000 / far 0) / processed_through Some(195)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 25465 (slope +57.72/tick, max overdue age 104) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far sustainable
+  latency: late executions 59800 (p95 magnitude 104.0 ticks late, max 105)
+  memory: resident 21692416 / snapshot 2928269 B in 3143 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 945aee5ae09c1bf9 / world fingerprint 1e37d42fcb65c74d
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 0) · conservation holds
+   [horizon] recovery @ population 5000: NO complete drain within the 600-tick probe (the post-arc base alone meets/exceeds the budget, or drains slower than the probe) — explicit bounded observation window of 300 ticks; the backlog/age trend is reported and NO complete recovery is claimed
+sustained-load cell: class recovery / population 5000 / scenario full / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.762 / p95 6.885 · admission p50 0.000 · accounting p50 2.050
+  logical progress: scheduled 65000 / executed 60000 (near 60000 / far 0) / processed_through Some(281)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 3500 (slope -43.17/tick, max overdue age 68) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far sustainable
+  latency: late executions 59800 (p95 magnitude 75.0 ticks late, max 76)
+  memory: resident 21692416 / snapshot 2130269 B in 5282 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 349e6043db030d6b / world fingerprint 710516962b735c23
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 0) · conservation holds
+-- population 5000 scenario mixed (measured D_base 200.0/tick) --
+   [N/A] low-demand: base 200.0 ≥ target 100 — the class is undefined here (reason-coded, never padded)
+   [N/A] near-saturation: base 200.0 ≥ target 200 — the class is undefined here (reason-coded, never padded)
+sustained-load cell: class overload / population 5000 / scenario mixed / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.310 / p95 3.384 · admission p50 1.258 · accounting p50 2.954
+  logical progress: scheduled 86200 / executed 60000 (near 50874 / far 9126) / processed_through Some(194)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 23343 (slope +64.86/tick, max overdue age 105) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far sustainable
+  latency: late executions 50690 (p95 magnitude 105.0 ticks late, max 106)
+  memory: resident 21692416 / snapshot 2935869 B in 3856 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 06f097dd94ef7162 / world fingerprint 7801544c6690c7e5
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 0) · conservation holds
+   [horizon] recovery @ population 5000: NO complete drain within the 600-tick probe (the post-arc base alone meets/exceeds the budget, or drains slower than the probe) — explicit bounded observation window of 300 ticks; the backlog/age trend is reported and NO complete recovery is claimed
+sustained-load cell: class recovery / population 5000 / scenario mixed / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.483 / p95 3.856 · admission p50 0.000 · accounting p50 1.056
+  logical progress: scheduled 65000 / executed 60000 (near 50874 / far 9126) / processed_through Some(291)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 1275 (slope -35.24/tick, max overdue age 62) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far sustainable
+  latency: late executions 50690 (p95 magnitude 67.0 ticks late, max 68)
+  memory: resident 21692416 / snapshot 2130269 B in 1028 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest f12a1dc7dab0d5d7 / world fingerprint 10240562689b9ee5
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 0) · conservation holds
+sustained-load cell: class mixed-lod / population 5000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 0 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.841 / p95 4.070 · admission p50 0.000 · accounting p50 1.007
+  logical progress: scheduled 125000 / executed 120000 (near 100527 / far 19473) / processed_through Some(591)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 0 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 1233 (slope +0.08/tick, max overdue age 8) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near saturated / far sustainable
+  latency: late executions 99749 (p95 magnitude 9.0 ticks late, max 9)
+  memory: resident 21692416 / snapshot 3990269 B in 1873 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 00bf4e252f8e3cfb / world fingerprint 1724ab19f856cbcb
+  failure/saturation: budget-exhausted ticks 600 (near-backlogged 600 / far-backlogged 0) · conservation holds
+-- population 5000 scenario event-driven (measured D_base 69.2/tick) --
+sustained-load cell: class low-demand / population 5000 / scenario event-driven / budget 200 (reserve 60) / horizon 600 / overlay near 31 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.621 / p95 1.759 · admission p50 0.153 · accounting p50 0.575
+  logical progress: scheduled 62491 / executed 57491 (near 18600 / far 38891) / processed_through Some(600)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 31 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near sustainable / far sustainable
+  latency: late executions 0 (p95 magnitude 0.0 ticks late, max 0)
+  memory: resident 21692416 / snapshot 2052490 B in 989 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest b6b738c5460c8989 / world fingerprint fee1133d55c8d1cc
+  failure/saturation: budget-exhausted ticks 0 (near-backlogged 0 / far-backlogged 0) · conservation holds
+sustained-load cell: class near-saturation / population 5000 / scenario event-driven / budget 200 (reserve 60) / horizon 600 / overlay near 131 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 2.635 / p95 2.855 · admission p50 0.711 · accounting p50 0.612
+  logical progress: scheduled 122491 / executed 117465 (near 78574 / far 38891) / processed_through Some(599)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 131 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near saturated / far sustainable
+  latency: late executions 31347 (p95 magnitude 1.0 ticks late, max 1)
+  memory: resident 21692416 / snapshot 3912672 B in 1857 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 65443f1a7cbd35af / world fingerprint fee1133d55c8d1cc
+  failure/saturation: budget-exhausted ticks 525 (near-backlogged 525 / far-backlogged 0) · conservation holds
+sustained-load cell: class overload / population 5000 / scenario event-driven / budget 200 (reserve 60) / horizon 300 / overlay near 331 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.319 / p95 3.425 · admission p50 2.093 · accounting p50 4.629
+  logical progress: scheduled 122487 / executed 60000 (near 41813 / far 18187) / processed_through Some(126)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 331 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 57156 (slope +197.78/tick, max overdue age 173) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far sustainable
+  latency: late executions 41633 (p95 magnitude 172.0 ticks late, max 174)
+  memory: resident 24051712 / snapshot 4314775 B in 6309 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest aff6f990adcc589f / world fingerprint ae6c7c5f15ea3d2c
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 0) · conservation holds
+   [horizon] recovery @ population 5000: drain measured 150 ticks after a 100-tick arc → derived 10× = 1500 ticks — CAPPED at 1200 for bounded pod resources (stated, not hidden)
+sustained-load cell: class recovery / population 5000 / scenario event-driven / budget 200 (reserve 60) / horizon 1200 / overlay near 331 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.362 / p95 3.163 · admission p50 0.000 · accounting p50 0.579
+  logical progress: scheduled 118402 / executed 113402 (near 33100 / far 80302) / processed_through Some(1200)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 331 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope -7.20/tick, max overdue age 113) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far sustainable
+  latency: late executions 32920 (p95 magnitude 133.0 ticks late, max 134)
+  memory: resident 24051712 / snapshot 3785731 B in 2131 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest f1230231a6d7d2a2 / world fingerprint d16dad1450ac3f6d
+  failure/saturation: budget-exhausted ticks 233 (near-backlogged 233 / far-backlogged 0) · conservation holds
+sustained-load cell: class changing-presence / population 5000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 0 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.517 / p95 3.958 · admission p50 0.000 · accounting p50 0.611
+  logical progress: scheduled 73586 / executed 68586 (near 36613 / far 31973) / processed_through Some(600)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 0 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope -2.72/tick, max overdue age 8) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far saturated
+  latency: late executions 36253 (p95 magnitude 9.0 ticks late, max 9)
+  memory: resident 24051712 / snapshot 2396435 B in 1223 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 3a35a87669b11236 / world fingerprint 6acaf7cba2891903
+  failure/saturation: budget-exhausted ticks 251 (near-backlogged 213 / far-backlogged 38) · conservation holds
+-- population 20000 scenario full (measured D_base 200.0/tick) --
+   [N/A] low-demand: base 200.0 ≥ target 100 — the class is undefined here (reason-coded, never padded)
+   [N/A] near-saturation: base 200.0 ≥ target 200 — the class is undefined here (reason-coded, never padded)
+sustained-load cell: class overload / population 20000 / scenario full / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.945 / p95 5.107 · admission p50 1.280 · accounting p50 7.616
+  logical progress: scheduled 118400 / executed 60000 (near 60000 / far 0) / processed_through Some(108)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 57497 (slope +116.11/tick, max overdue age 191) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far sustainable
+  latency: late executions 59800 (p95 magnitude 191.0 ticks late, max 192)
+  memory: resident 24051712 / snapshot 4399469 B in 6936 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 248b4b917ca62451 / world fingerprint ae6ade1db6e3eea6
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 0) · conservation holds
+   [horizon] recovery @ population 20000: NO complete drain within the 600-tick probe (the post-arc base alone meets/exceeds the budget, or drains slower than the probe) — explicit bounded observation window of 300 ticks; the backlog/age trend is reported and NO complete recovery is claimed
+sustained-load cell: class recovery / population 20000 / scenario full / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 3.678 / p95 4.892 · admission p50 0.000 · accounting p50 4.843
+  logical progress: scheduled 80000 / executed 60000 (near 60000 / far 0) / processed_through Some(118)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 18501 (slope -52.11/tick, max overdue age 181) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far sustainable
+  latency: late executions 59800 (p95 magnitude 184.0 ticks late, max 185)
+  memory: resident 25231360 / snapshot 2940269 B in 2230 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest f15d2891c16f41b1 / world fingerprint b787c1854ae9c9e6
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 0) · conservation holds
+-- population 20000 scenario mixed (measured D_base 200.0/tick) --
+   [N/A] low-demand: base 200.0 ≥ target 100 — the class is undefined here (reason-coded, never padded)
+   [N/A] near-saturation: base 200.0 ≥ target 200 — the class is undefined here (reason-coded, never padded)
+sustained-load cell: class overload / population 20000 / scenario mixed / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 4.665 / p95 5.155 · admission p50 1.290 · accounting p50 7.299
+  logical progress: scheduled 130600 / executed 60000 (near 23684 / far 36316) / processed_through Some(47)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 60283 (slope +168.76/tick, max overdue age 252) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far saturated
+  latency: late executions 30306 (p95 magnitude 251.0 ticks late, max 252)
+  memory: resident 27590656 / snapshot 4863069 B in 6418 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest bce62e2b87aca6a5 / world fingerprint 264d2acaaaa9b8f8
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 176) · conservation holds
+   [horizon] recovery @ population 20000: NO complete drain within the 600-tick probe (the post-arc base alone meets/exceeds the budget, or drains slower than the probe) — explicit bounded observation window of 300 ticks; the backlog/age trend is reported and NO complete recovery is claimed
+sustained-load cell: class recovery / population 20000 / scenario mixed / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 4.457 / p95 5.091 · admission p50 0.000 · accounting p50 5.320
+  logical progress: scheduled 90600 / executed 60000 (near 23684 / far 36316) / processed_through Some(47)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 20483 (slope -1.76/tick, max overdue age 252) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far saturated
+  latency: late executions 30306 (p95 magnitude 251.0 ticks late, max 252)
+  memory: resident 27590656 / snapshot 3343069 B in 3192 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest a8bf78d26da1ecfb / world fingerprint 264d2acaaaa9b8f8
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 176) · conservation holds
+sustained-load cell: class mixed-lod / population 20000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 0 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 4.811 / p95 5.892 · admission p50 0.000 · accounting p50 3.095
+  logical progress: scheduled 140000 / executed 120000 (near 42321 / far 77679) / processed_through Some(445)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 0 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 9525 (slope +0.32/tick, max overdue age 154) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far saturated
+  latency: late executions 50531 (p95 magnitude 155.0 ticks late, max 155)
+  memory: resident 27590656 / snapshot 4800269 B in 2822 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest a6f19b65d5e4cd86 / world fingerprint 52a68d7d89127b50
+  failure/saturation: budget-exhausted ticks 600 (near-backlogged 600 / far-backlogged 363) · conservation holds
+-- population 20000 scenario event-driven (measured D_base 200.0/tick) --
+   [N/A] low-demand: base 200.0 ≥ target 100 — the class is undefined here (reason-coded, never padded)
+   [N/A] near-saturation: base 200.0 ≥ target 200 — the class is undefined here (reason-coded, never padded)
+sustained-load cell: class overload / population 20000 / scenario event-driven / budget 200 (reserve 60) / horizon 300 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 4.714 / p95 4.786 · admission p50 1.282 · accounting p50 6.821
+  logical progress: scheduled 121825 / executed 60000 (near 18175 / far 41825) / processed_through Some(90)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 41625 (slope +139.78/tick, max overdue age 209) / far 9718 (slope +38.01/tick, max overdue age 70)
+  classification: near overloaded / far overloaded
+  latency: late executions 50806 (p95 magnitude 203.0 ticks late, max 209)
+  memory: resident 27590656 / snapshot 4529619 B in 5748 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 2be7ec5fbe3cff5f / world fingerprint b94dccb47d4419e5
+  failure/saturation: budget-exhausted ticks 300 (near-backlogged 300 / far-backlogged 278) · conservation holds
+   [horizon] recovery @ population 20000: drain measured 250 ticks after a 100-tick arc → derived 10× = 2500 ticks — CAPPED at 1200 for bounded pod resources (stated, not hidden)
+sustained-load cell: class recovery / population 20000 / scenario event-driven / budget 200 (reserve 60) / horizon 1200 / overlay near 200 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 4.747 / p95 5.008 · admission p50 0.000 · accounting p50 3.543
+  logical progress: scheduled 260000 / executed 240000 (near 20000 / far 220000) / processed_through Some(1172)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 200 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope -7.61/tick, max overdue age 209) / far 5293 (slope -1.44/tick, max overdue age 70)
+  classification: near recovering / far recovering
+  latency: late executions 230806 (p95 magnitude 225.0 ticks late, max 231)
+  memory: resident 28770304 / snapshot 8520269 B in 5430 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 2b70a91dc6464167 / world fingerprint 5ecfd80e2f5874c6
+  failure/saturation: budget-exhausted ticks 1200 (near-backlogged 330 / far-backlogged 1178) · conservation holds
+sustained-load cell: class changing-presence / population 20000 / scenario mixed / budget 200 (reserve 60) / horizon 600 / overlay near 0 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 4.645 / p95 5.570 · admission p50 0.000 · accounting p50 3.490
+  logical progress: scheduled 140000 / executed 120000 (near 27365 / far 92635) / processed_through Some(572)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 0 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope -22.64/tick, max overdue age 156) / far 5290 (slope +13.17/tick, max overdue age 27)
+  classification: near recovering / far overloaded
+  latency: late executions 93813 (p95 magnitude 157.0 ticks late, max 158)
+  memory: resident 22765568 / snapshot 4800269 B in 4210 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 0e09cd78cc9dc2d2 / world fingerprint 924d2b863b4ac18a
+  failure/saturation: budget-exhausted ticks 600 (near-backlogged 362 / far-backlogged 489) · conservation holds
+-- reduced-budget variants (budget 100 / reserve 30, 1k-mixed) --
+   [N/A] low-demand (reduced budget): base 84.0 ≥ target 50 — the comfort is budget-relative
+sustained-load cell: class near-saturation / population 1000 / scenario mixed / budget 100 (reserve 30) / horizon 600 / overlay near 16 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 2.073 / p95 2.388 · admission p50 0.107 · accounting p50 0.164
+  logical progress: scheduled 60393 / executed 59386 (near 55473 / far 3913) / processed_through Some(599)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 16 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near saturated / far sustainable
+  latency: late executions 5676 (p95 magnitude 1.0 ticks late, max 1)
+  memory: resident 22765568 / snapshot 1895501 B in 1545 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 05e76a85a1b154b4 / world fingerprint f089a7162f340bba
+  failure/saturation: budget-exhausted ticks 508 (near-backlogged 508 / far-backlogged 0) · conservation holds
+sustained-load cell: class overload / population 1000 / scenario mixed / budget 100 (reserve 30) / horizon 600 / overlay near 116 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.365 / p95 1.571 · admission p50 0.635 · accounting p50 1.716
+  logical progress: scheduled 78838 / executed 60000 (near 56087 / far 3913) / processed_through Some(446)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 116 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 18208 (slope +28.23/tick, max overdue age 153) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near overloaded / far sustainable
+  latency: late executions 55958 (p95 magnitude 153.0 ticks late, max 154)
+  memory: resident 22765568 / snapshot 2592113 B in 2500 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 05cb5937a82a1cb8 / world fingerprint 568ca5bf4c6a893b
+  failure/saturation: budget-exhausted ticks 600 (near-backlogged 600 / far-backlogged 0) · conservation holds
+   [horizon] recovery @ population 1000: drain measured 100 ticks after a 100-tick arc → derived 10× = 1000 ticks
+sustained-load cell: class recovery / population 1000 / scenario mixed / budget 100 (reserve 30) / horizon 1000 / overlay near 116 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.307 / p95 1.392 · admission p50 0.000 · accounting p50 0.096
+  logical progress: scheduled 87248 / executed 86248 (near 79576 / far 6672) / processed_through Some(1000)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 116 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope -1.84/tick, max overdue age 33) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near recovering / far sustainable
+  latency: late executions 14383 (p95 magnitude 46.0 ticks late, max 47)
+  memory: resident 22765568 / snapshot 2727957 B in 1286 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest a29fbc82b9f98835 / world fingerprint 81a27116b8cc9d17
+  failure/saturation: budget-exhausted ticks 174 (near-backlogged 174 / far-backlogged 0) · conservation holds
+sustained-load cell: class mixed-lod / population 1000 / scenario mixed / budget 100 (reserve 30) / horizon 600 / overlay near 16 far 0 per tick
+  computational cost (public-boundary split, ms/window): execution p50 1.464 / p95 1.557 · admission p50 0.061 · accounting p50 0.106
+  logical progress: scheduled 60393 / executed 59386 (near 55473 / far 3913) / processed_through Some(599)
+  fidelity level: real chains at the scenario's designed cadences + synthetic overlay (near 16 / far 0 per tick); completed obligations are the executed counts above; deferred work is the per-lane backlog below — budget-limiting is NOT reported as efficiency, and no equivalence beyond the region routine contracts is claimed
+  backlog (per lane, never summed): near 0 (slope +0.00/tick, max overdue age 0) / far 0 (slope +0.00/tick, max overdue age 0)
+  classification: near saturated / far sustainable
+  latency: late executions 5676 (p95 magnitude 1.0 ticks late, max 1)
+  memory: resident 22765568 / snapshot 1895501 B in 870 us (ledger-size dependent — the lifetime history is part of the measured representation cost)
+  determinism: trace digest 05e76a85a1b154b4 / world fingerprint f089a7162f340bba
+  failure/saturation: budget-exhausted ticks 508 (near-backlogged 508 / far-backlogged 0) · conservation holds
+-- compacted-representation variants (F3) --
+  compacted representation @ 1000: full save 820992 B vs compacted 437675 B (executed 24733, retain 12366 records) — the lifetime ledger dominates the full form; dimension 6 percentiles are never taken on the compacted form
+  compacted representation @ 5000: full save 2130269 B vs compacted 1200329 B (executed 60000, retain 30000 records) — the lifetime ledger dominates the full form; dimension 6 percentiles are never taken on the compacted form
+  compacted representation @ 20000: full save 2940269 B vs compacted 2010329 B (executed 60000, retain 30000 records) — the lifetime ledger dominates the full form; dimension 6 percentiles are never taken on the compacted form
+=== matrix composition: 35 cells measured (each double-run) + 3 compacted-representation variants, 12 N/A reason-coded — the honest effective matrix, never padded; partial never called complete ===

@@ -1,0 +1,2 @@
+observed min nonzero perf_counter_ns delta: 112 ns over 200000 back-to-back reads
+routes time with std::time::Instant (Linux CLOCK_MONOTONIC); this is the host's userspace monotonic granularity probe

@@ -1,0 +1,15 @@
+route: w9-residency
+workloads: W9 — the p2_migration_residency VmHWM witness (Linux + sqlite, default features).
+kind: correctness
+protocol: single execution (deterministic count/pin battery)
+command: cargo test -p engine-persist --test p2_migration_residency -- --nocapture
+context-cwd	/home/coder/PostRust-worktrees/dec2-wbase
+context-env	ambient pod environment; the /proc sampler observes the cargo parent process — the battery's own printed evidence lines are the memory source of truth
+runs (label / file / exit / wall_ms / peak_rss_kib / vmhwm_kib):
+  single / run-01.stdout.txt / 0 / 34212 / 26496 / 26496
+exit-status-check: ALL ZERO
+battery result lines (the harness's own counts):
+  tests/p2_migration_residency.rs: ok · 2 passed / 0 failed / 0 ignored / 0 measured
+  totals: 2 passed / 0 failed / 0 ignored
+allocation-census cross-references: w8-core-alloc, w8-animation-alloc, w8-shell-audio, w8-census-repack
+estimator: the routes print their own min/median/p95/p99/max (sorted samples, ceil(q·n)-1 indexing, the benchmark::report shape); across-run aggregation in summary.txt uses sort + upper median (index n//2) over the measured processes only — the cold entry is never mixed in, and component medians are never added into an end-to-end median
