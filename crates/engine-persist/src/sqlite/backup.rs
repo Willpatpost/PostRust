@@ -130,10 +130,7 @@ mod tests {
             "s7-ca19-{}-{}-{}",
             label,
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&dir).expect("create the test directory");
         dir.join("store.db")

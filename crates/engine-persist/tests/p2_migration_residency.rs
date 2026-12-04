@@ -145,10 +145,10 @@ impl TestDir {
         let path = env::temp_dir().join(format!(
             "s7-p2-residency-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            {
+                static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            }
         ));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create the test root");

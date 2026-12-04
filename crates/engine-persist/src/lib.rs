@@ -116,6 +116,30 @@ pub mod worker_stats;
 
 #[cfg(test)]
 mod tests;
+// (dec2 flake corrective, 2026-12-04) The shared per-test-binary temp-root
+// sequence: every `s7-*` test directory minted by this crate's lib tests
+// draws its unique component from ONE process-wide counter instead of the
+// retired SystemTime-nanos lottery (run 47370583031, attempt 1: two
+// same-label roots minted the same nanosecond on a macOS runner and one
+// battery lost its store — the collision class the census retired).
+// Cross-process uniqueness stays the pid's job, which every migrated
+// format string already carries; one counter cannot return twice, so the
+// in-process same-nanosecond class is structurally impossible — and a
+// shared counter is immune to prefix duplication (four generic
+// `s7-{label}` sites in this binary made per-helper counters
+// re-collide). House precedent: tests.rs's TestDir/DIR_SEQ.
+#[cfg(test)]
+pub(crate) mod test_roots {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    /// The next unique component for a test temp root (monotonic within
+    /// this test binary).
+    pub(crate) fn next_seq() -> u64 {
+        SEQ.fetch_add(1, Ordering::SeqCst)
+    }
+}
 // (PERSIST-17's p17 follow-up lane) The walk lock census battery:
 // every converted walk core's OBJECT reads pinned at ZERO
 // per-object HEAD.lock acquisitions (the na18 witness pattern

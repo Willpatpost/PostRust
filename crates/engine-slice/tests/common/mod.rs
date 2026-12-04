@@ -141,14 +141,10 @@ unsafe impl GlobalAlloc for HostAllocCounter {
 /// shape) opens a provider AT this path, so a directory form would
 /// break the open.
 pub(crate) fn temp_path(prefix: &str) -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
-        "{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ))
+    std::env::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    }))
 }
 
 /// A fresh scratch directory under the system temp dir: the caller's
