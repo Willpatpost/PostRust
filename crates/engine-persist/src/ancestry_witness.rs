@@ -3213,10 +3213,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "s7-a11-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&root).unwrap();
         (root.clone(), crate::LocalFileMedium::open(root).unwrap())
@@ -3710,10 +3707,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "s7-a11-sqlite-{}-{}.sqlite",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         let mut medium = crate::SqliteMedium::open(&path).unwrap();
         let plain = plain_object(b"a11-sqlite-payload");
@@ -3802,10 +3796,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "s7-f14-witness-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let mut medium = LocalFileMedium::open(&root).unwrap();
@@ -3884,10 +3875,7 @@ pub(crate) mod a12_tests {
         format!(
             "{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         )
     }
 
@@ -6205,10 +6193,7 @@ mod a13_tests {
         let root = std::env::temp_dir().join(format!(
             "s7-a13-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&root).unwrap();
         (root.clone(), crate::LocalFileMedium::open(root).unwrap())
@@ -6218,10 +6203,7 @@ mod a13_tests {
         std::env::temp_dir().join(format!(
             "s7-a13-journal-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 
@@ -6296,10 +6278,7 @@ mod a13_tests {
         let path = std::env::temp_dir().join(format!(
             "s7-a13-sqlite-{}-{}.db",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         let journal = a13_journal_root("sqlite-verified");
         let mut medium = crate::SqliteMedium::open(&path).unwrap();
@@ -6921,10 +6900,7 @@ mod bp1_production_tests {
         std::env::temp_dir().join(format!(
             "s7-bp1-{prefix}-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 

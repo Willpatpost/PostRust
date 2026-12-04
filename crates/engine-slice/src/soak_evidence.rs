@@ -1929,11 +1929,9 @@ mod tests {
         // a fresh leaf under it (the HOLD-2 no-overwrite contract:
         // `start` creates its destination exclusively).
         let root = std::env::temp_dir().join(format!(
-            "s6-evidence-{tag}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            "s6-evidence-{tag}-{}-{}",
+            std::process::id(),
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&root).unwrap();
         root

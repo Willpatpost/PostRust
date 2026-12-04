@@ -2346,10 +2346,7 @@ mod a3_scratch_tests {
         std::env::temp_dir().join(format!(
             "s7-a3s-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 
@@ -3137,10 +3134,7 @@ mod a3_tests {
         std::env::temp_dir().join(format!(
             "s7-a3-{prefix}-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 

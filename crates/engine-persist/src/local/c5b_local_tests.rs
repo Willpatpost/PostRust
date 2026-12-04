@@ -360,10 +360,7 @@ fn the_unfounded_store_refuses_typed() {
     let root = std::env::temp_dir().join(format!(
         "s7-c5b-unfounded-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = LocalFileMedium::open(&root).unwrap();
@@ -387,10 +384,7 @@ pub(super) fn a_root(label: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!(
         "s7-c5b-{label}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     root

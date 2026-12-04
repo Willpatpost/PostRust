@@ -4481,10 +4481,7 @@ mod r1a2_production_tests {
         std::env::temp_dir().join(format!(
             "s7-r1a2-{prefix}-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 
@@ -5740,10 +5737,7 @@ mod r1a3_degradation_tests {
         std::env::temp_dir().join(format!(
             "s7-r1a3-{prefix}-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 
@@ -7194,10 +7188,7 @@ mod r1a4_witness_tests {
         std::env::temp_dir().join(format!(
             "s7-r1a4-{prefix}-{label}-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ))
     }
 

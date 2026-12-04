@@ -16,10 +16,7 @@ fn a_successful_exclusion_walk_over_a_real_checkpoint_range_sqlite() {
     let root = std::env::temp_dir().join(format!(
         "s7-p2sqlex-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -105,10 +102,7 @@ fn the_verifier_crosses_a_reclaimed_gap_on_sqlite() {
     let root = std::env::temp_dir().join(format!(
         "s7-p2b2sq-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -228,10 +222,7 @@ fn the_first_installed_wrong_manifest_refuses_on_sqlite() {
         let root = std::env::temp_dir().join(format!(
             "s7-p2c3s-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            crate::test_roots::next_seq()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -312,10 +303,7 @@ fn the_trusted_directive_executes_on_sqlite() {
     let root = std::env::temp_dir().join(format!(
         "s7-p2txs-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -460,10 +448,7 @@ fn a_corrupted_object_row_refuses_and_rolls_back_on_sqlite() {
     let root = std::env::temp_dir().join(format!(
         "s7-p2cor-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -634,10 +619,7 @@ fn a_non_prefix_absence_refuses_on_sqlite() {
     let root = std::env::temp_dir().join(format!(
         "s7-p2np-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -770,10 +752,7 @@ fn the_trusted_completion_receipt_installs_on_sqlite() {
     let root = std::env::temp_dir().join(format!(
         "s7-p2cmp-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -900,10 +879,7 @@ fn the_historical_accounting_classifies_sqlite_failures_typed() {
     let root = std::env::temp_dir().join(format!(
         "s7-p2has-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -1089,10 +1065,7 @@ fn the_sqlite_two_retirement_attribution_cascade_verifies_and_refuses() {
     let root = std::env::temp_dir().join(format!(
         "s7-p2casc-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -1344,10 +1317,7 @@ fn the_trusted_begin_admission_publishes_on_sqlite() {
     let root = std::env::temp_dir().join(format!(
         "s7-occ2-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -1464,10 +1434,7 @@ fn the_sqlite_begin_admission_refuses_corrupt_and_orphan_evidence() {
     let root = std::env::temp_dir().join(format!(
         "s7-occ2c-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let build = |label: &str| {
@@ -1684,10 +1651,7 @@ fn sqlite_begin_store(
     let root = std::env::temp_dir().join(format!(
         "s7-occ2r4-{label}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -2244,10 +2208,7 @@ fn the_sqlite_begin_founding_crosses_compacted_history() {
     let root = std::env::temp_dir().join(format!(
         "s7-occ2r4-gap-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -3522,10 +3483,7 @@ fn the_v2_sqlite_publication_and_capacity_matrix() {
     let root = std::env::temp_dir().join(format!(
         "s7-occ2r4-{label}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -3701,10 +3659,7 @@ fn the_v2_f3_sqlite_second_reference_integrity() {
     let root = std::env::temp_dir().join(format!(
         "s7-occ2r4-{label}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let build = |label_postfix: &str| -> (SqliteMedium, Hash, Hash, std::path::PathBuf) {
@@ -3853,10 +3808,7 @@ fn the_v2_sqlite_reader_matrix() {
     let root = std::env::temp_dir().join(format!(
         "s7-{label}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
@@ -3999,10 +3951,7 @@ fn v2x_sqlite_reconcile_campaign(
     let root = std::env::temp_dir().join(format!(
         "s7-{label}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        crate::test_roots::next_seq()
     ));
     std::fs::create_dir_all(&root).unwrap();
     let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();

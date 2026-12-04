@@ -836,11 +836,12 @@ fn the_reader_verifies_objects_published_through_a_real_local_file_medium() {
     // adapter — every hash verified against the real provider's
     // stored bytes.
     let dir = std::env::temp_dir().join(format!(
-        "s7-k2b-reader-real-medium-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        "s7-k2b-reader-real-medium-{}-{}",
+        std::process::id(),
+        {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        }
     ));
     let store_root = dir.join("store");
     let mut medium = LocalFileMedium::open(&store_root).unwrap();
