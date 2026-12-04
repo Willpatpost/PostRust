@@ -143,3 +143,23 @@
 //! (the corner, the garage — the captures prove no existing
 //! contract moved), and the new-topology fixture's matched
 //! captures (the CPU oracle's own discipline).
+---
+
+<!-- RELOCATION PROVENANCE — NEW section added at the dec2 C2 landing
+     (2026-12-04); the 145 lines above are byte-identical to the
+     original module and are never edited. -->
+
+**Relocation provenance (dec2 C2, register row F-21).** This CA-14 design
+record was relocated verbatim from the compiled private module
+`crates/engine-renderer/src/scene_contract_design.rs` at origin tree
+`90e5026` (PR #145's merge head). The module was 145/145 lines of `//!`
+documentation with zero non-comment tokens and no executable consumers
+(dec2baseline.md §B.6, compiler-confirmed); its declaration
+`mod scene_contract_design;` was removed from
+`crates/engine-renderer/src/lib.rs` in the same landing. The `//!` line
+prefixes and the intra-doc references (`crate::scene_description` and kin)
+are the original module-documentation form, preserved byte-for-byte — they
+resolved inside `engine-renderer` at the origin tree and are retained here
+as historical text, not live links. The implemented first step the record
+recommains remains live in `crates/engine-renderer/src/scene_description.rs`
+(`TextureExtent`, `DrawTable`, `SceneMesh::admit_draws`).
