@@ -98,6 +98,12 @@
 #      owner-authorized contract change re-pinned from actuals;
 #      RED first at 623f1b7; NO new binaries, the census stays 81,
 #      ignored/result lines unmoved) — 647/1008/69/93),
+#      then the 2026-12-04 dec2 D1 lane (the R2-D0 §8 D1
+#      deterministic authored scene document, OWNER-RATIFIED
+#      under CD-04): g1 +36 (the engine-slice lib
+#      authored-document battery; RED first at the permissive
+#      draft, teeth x3; NO new binaries, the census stays 81,
+#      ignored/result lines unmoved) — 683/1044/69/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -518,7 +524,7 @@ for g in g1 g2 g3; do
     failed "heavy-shard $g pin literals incomplete (passed='$ep' ignored='$ei' results='$er')"
   fi
 done
-[ "$heavy_sum_p" -eq 1008 ] && note "the three heavy-group passed pins sum to the current aggregate (1008)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1008"
+[ "$heavy_sum_p" -eq 1044 ] && note "the three heavy-group passed pins sum to the current aggregate (1044)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1044"
 [ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 

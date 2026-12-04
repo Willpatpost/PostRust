@@ -4559,7 +4559,27 @@ jobs:
           # the heavy sum control moves 1004 -> 1008 in step (the
           # ignored sum 69, the result-line sum 93, the census 81:
           # all unmoved).
-          expected=647
+          # (2026-12-04, the dec2 D1 lane — the R2-D0 §8 D1
+          # deterministic authored scene document, OWNER-RATIFIED
+          # under CD-04) +36 platform-uniform passed: the
+          # engine-slice lib 307 -> 343 (the 36-witness document
+          # battery — the born/moved 115-byte form pins + the
+          # embedded-v1-bytes witness, the round-trip byte
+          # identity, the 18-class refusal corpus, the
+          # id-allocation/watermark laws, the compile-boundary
+          # check, the journal migration + failed-migration
+          # non-destructive fixtures), no new binaries, RED first
+          # at the permissive draft (the corpus's 11 staged
+          # classes) and teeth x3 on the final tree (the version
+          # gate, the union ceiling, the watermark rule — each
+          # neutralized -> its witness RED, restored
+          # byte-identical); MEASURED 683/48/59 at the lane tree
+          # (base 2397349 + the document module; this step's own
+          # awk incl. the --doc leg, exit 0, zero failures); the
+          # heavy sum control moves 1008 -> 1044 in step (the
+          # ignored sum 69, the result-line sum 93, the census 81:
+          # all unmoved).
+          expected=683
           expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

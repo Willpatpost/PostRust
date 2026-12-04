@@ -20,9 +20,12 @@ landing record) at `915e09c`. The governing engagement since the close is the
 [dec2rulings.md](../dec2rulings.md)), its waves landed through PRs #141–#145 (the
 register branch `docs/dec2audit` at #142, the C0 baseline branch
 `ee/dec2-c0-baseline` at #144) — this tree is the #145 product. The CI pin snapshot
-in the pins bullet below (the 2026-12-03 pp2c refresh) is current at this tree —
-the shard literals re-verified against `engine-ci.yml` at `90e5026`: core 713 /
-persist 922 / renderer 409; heavy g1 647 / g2 104 / g3 257; renderer-release 409;
+in the pins bullet below (the 2026-12-03 pp2c refresh + the 2026-12-04 dec2-d1
+heavy-g1 re-pin) is current at this tree — the shard literals re-verified
+against `engine-ci.yml` (pp2c at `90e5026`; the dec2-d1 g1 move 647 → 683
+measured with the workflow's own awk at the dec2-d1 lane tree, sum 1008 → 1044):
+core 713 /
+persist 922 / renderer 409; heavy g1 683 / g2 104 / g3 257; renderer-release 409;
 persist local-only excluded 154 (153 non-Linux) over 12 result lines. Whole-tree
 census measured at `90e5026` (2026-12-04): **349 tracked `*.rs` files, 413,654
 physical lines** (`git ls-files '*.rs' | wc -l`;
@@ -88,14 +91,18 @@ recursive audits.
   922/919/868 — the a12 flow witness is unix-gated, Windows +7); the heavy
   battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 647 / g2 104 / g3 257 (sum
-  **1008 / 69 / 93**; g1 +2 + g3 +2 from measured actuals at the lane tree
+  the heavy-shard matrix's THREE groups — g1 683 / g2 104 / g3 257 (sum
+  **1044 / 69 / 93**; g1 +2 + g3 +2 from measured actuals at the lane tree
   5aea367 — the wf1 walkthrough-findings lane: the front-door ruling's parse
   and corpus witnesses [zero args → the hub, --stdin → the prompt, the headless
   typed refusal], red-first at 623f1b7, the deliberate owner-authorized CLI
   contract change; no new binaries, the census stays 81, ignored/result lines
   unmoved; the E10 headless counts move 10→12 bins / 4→5 surface — measured,
-  not workflow-pinned);
+  not workflow-pinned; then the dec2 D1 lane [2026-12-04, the R2-D0 §8 D1
+  authored scene document, OWNER-RATIFIED under CD-04] moves g1 +36 — the
+  engine-slice lib authored-document battery, red-first at the permissive
+  draft + teeth x3, no new binaries, the census stays 81, ignored/result
+  lines unmoved);
   the main-matrix job's renderer-release leg carries
   **409 / 0 / 9** (the P2 a1 lane's +11 witness battery, measured at 163e0ee;
   the preceding 398 / 0 / 9 was +5 from measured actuals — the
