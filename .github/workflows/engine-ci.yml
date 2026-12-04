@@ -2350,11 +2350,25 @@ jobs:
           # platform-uniform inference (engine-core is not excluded
           # there); the shard sum control moves 2019 -> 2021 in
           # step.
-          expected=713
+          # (dec2 CD-03, 2026-12-04, the audio non-finite hardening
+          # lane — F-08, owner-ruled) +4 platform-uniform passed:
+          # engine-core lib 467 -> 470 (the audio_mix non-finite
+          # refusal battery — pan_gains/attenuation/
+          # pan_from_listener guarded fallbacks, RED first) +
+          # engine-shell lib 40 -> 41 (the listener-path
+          # counted-refusal witness over the new pans_refused
+          # counter) — MEASURED 717/2/25 at the lane tree (this
+          # step's awk, exit 0, zero failures; the pre-lane
+          # baseline measured 713/2/25 at the same tree SHA
+          # 2397349); the Darwin leg moves 647 -> 650 by the
+          # platform-uniform inference (engine-core only — bc10
+          # excludes engine-shell there); the shard sum control
+          # moves 2044 -> 2048 in step.
+          expected=717
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=647
+            expected=650
             expected_ignored=1
             expected_results=18
           fi
@@ -2515,13 +2529,27 @@ jobs:
           # w/ teeth — the call-site revert -> the census RED at 4);
           # the a12 witness is unix-gated (Windows +7); the shard
           # sum control moves 2021 -> 2029 in step.
-          expected=922
+          # (dec2 flake corrective, 2026-12-04) +1
+          # platform-uniform passed: the persist lib's
+          # concurrent_same_label_temp_roots_are_distinct
+          # witness (16 same-label concurrent mints, pairwise
+          # distinct — run 47370583031's same-nanosecond
+          # temp-root collision class retired by the shared
+          # test_roots counter) — MEASURED 869/0/14 at the
+          # lane tree dc52dfa on the Windows other leg with
+          # this step's exact command (exit 0, zero
+          # failures); Linux 922 -> 923 and Darwin 919 -> 920
+          # by the platform-uniform inference (the witness is
+          # not platform-gated); the shard sum control moves
+          # 2048 -> 2049 in step (composed with the CD-03 +4
+          # through #166).
+          expected=923
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=919 ;;
-            *) expected=868 ;;
+            Darwin) expected=920 ;;
+            *) expected=869 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -4559,7 +4587,17 @@ jobs:
           # the heavy sum control moves 1004 -> 1008 in step (the
           # ignored sum 69, the result-line sum 93, the census 81:
           # all unmoved).
-          expected=647
+          # (dec2 flake corrective, 2026-12-04) +1 passed: the
+          # oc_c1_reader_tests concurrent_same_label_temp_
+          # roots_are_distinct witness (the persist twin — run
+          # 47370583031's same-nanosecond collision class
+          # retired by the slice test_roots counter) — MEASURED
+          # 648/48/59 at the lane tree dc52dfa with this step's
+          # exact command pair incl. the --doc leg (exit 0,
+          # zero failures); the heavy sum control moves
+          # 1008 -> 1009 in step (ignored 48 and the
+          # result-line sum 59 unmoved).
+          expected=648
           expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

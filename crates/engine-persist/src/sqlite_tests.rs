@@ -32,11 +32,9 @@ use crate::sqlite::{
 
 fn temp_db(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
-        "s7-pp-b1-matrix-{name}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        "s7-pp-b1-matrix-{name}-{}-{}",
+        std::process::id(),
+        crate::test_roots::next_seq()
     ));
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(format!("{}-wal", path.display()));
@@ -46,11 +44,9 @@ fn temp_db(name: &str) -> PathBuf {
 
 fn temp_dir(name: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
-        "s7-pp-b1-matrix-dir-{name}-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        "s7-pp-b1-matrix-dir-{name}-{}-{}",
+        std::process::id(),
+        crate::test_roots::next_seq()
     ));
     let _ = std::fs::remove_dir_all(&path);
     path
