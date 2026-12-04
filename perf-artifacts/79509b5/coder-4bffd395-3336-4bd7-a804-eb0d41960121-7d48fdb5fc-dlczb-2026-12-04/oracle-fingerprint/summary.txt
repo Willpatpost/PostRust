@@ -1,0 +1,6 @@
+# oracle-fingerprint — correctness
+
+comparison verdict: double-run outputs BYTE-IDENTICAL (the pins are stable across processes)
+pins unmoved: engine=6504123a47cab66f state=937bd3b6f56f07e0
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

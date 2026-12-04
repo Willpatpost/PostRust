@@ -1,0 +1,584 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running unittests src/lib.rs (/tmp/opencode/dec2-w2w5-build/debug/deps/engine_core-733922509224a7a7)
+
+running 468 tests
+test adversary::tests::adversarial_scale_measurements ... ignored
+test adversary::tests::all_defeated_and_defeated_count_reads ... ok
+test adversary::tests::combatants_slice_ids_boxes_and_terminal_exclusion ... ok
+test adversary::tests::codec_round_trip_and_world_guards ... ok
+test adversary::tests::dormant_activation_wakes_into_patrol ... ok
+test adversary::tests::h31_1_routine_payload_cannot_activate_a_dormant_adversary ... ok
+test adversary::tests::duplicate_activation_cannot_fork_a_chain ... ok
+test adversary::tests::individual_activation_among_dormant_peers ... ok
+test adversary::tests::attack_seam_resolves_through_the_combat_contract ... ok
+test adversary::tests::installer_schedules_only_eligible_adversaries ... ok
+test adversary::tests::multiple_adversaries_attack_on_one_logical_tick ... ok
+test adversary::tests::defeated_drains_and_terminates ... ok
+test adversary::tests::player_sample_validity_refusals ... ok
+test adversary::tests::pursuit_stops_at_colliders ... ok
+test adversary::tests::patrol_follows_seeded_waypoints ... ok
+test adversary::tests::idle_adversaries_hold_one_wake_up_each ... ok
+test adversary::tests::cooldown_edge_cases_zero_and_large_values ... ok
+test adversary::tests::cooldown_is_canonical_logical_ticks_across_cadence_mixes ... ok
+test adversary::tests::pursuit_converges_on_last_perceived_position ... ok
+test adversary::tests::set_dormant_refuses_a_live_chain ... ok
+test audio_mix::tests::attenuation_known_answers ... ok
+test adversary::tests::state_machine_transitions_and_attack_cadence_are_deterministic ... ok
+test audio_mix::tests::crossfade_endpoints_and_midpoint ... ok
+test adversary::tests::perception_hysteresis_and_provocation ... ok
+test adversary::tests::world_fingerprint_is_deterministic_and_state_sensitive ... ok
+test audio_mix::tests::mix_into_accumulates_stereo_interleaved ... ok
+test adversary::tests::reset_restores_every_combatant_to_construction_state ... ok
+test audio_mix::tests::mix_into_shorter_length_wins ... ok
+test adversary::tests::recover_window_freezes_then_reaggros ... ok
+test audio_mix::tests::pan_clamps_out_of_range ... ok
+test adversary::tests::snap_branch_respects_colliders_at_default_cadences ... ok
+test audio_mix::tests::pan_endpoints_and_center ... ok
+test audio_mix::tests::pan_from_listener_known_answers ... ok
+test adversary::tests::three_adversaries_threaten_simultaneously_through_the_state_machine ... ok
+test audio_mix::tests::pan_half_nodes_mirror ... ok
+test audio_mix::tests::pan_interpolation_tracks_the_law ... ok
+test audio_mix::tests::pan_table_equal_power_and_monotone ... ok
+test adversary::tests::installer_is_idempotent_double_install_forks_nothing ... ok
+test audio_mix::tests::to_i16_clamps_and_rounds ... ok
+test audio_triggers::tests::dormant_tiers_never_project ... ok
+test audio_triggers::tests::the_output_order_is_the_input_order ... ok
+test audio_triggers::tests::the_pool_bound_is_a_typed_refusal ... ok
+test audio_triggers::tests::unmapped_classes_are_silence ... ok
+test audio_triggers::tests::trigger_digest_pin ... ok
+test audio_triggers::tests::world_emitters_digest_differently_from_npc ... ok
+test audio_synth::tests::footstep_envelope_shape ... ok
+test collision::tests::c4r1_camera_obstruction_pulls_in_behind_margin_expanded_rotated_cover ... ok
+test collision::tests::a_translated_collider_answers_with_current_geometry ... ok
+test audio_synth::tests::footstep_length_pins ... ok
+test collision::tests::c4r1_the_directive_counterexample_reports_the_true_hits ... ok
+test collision::tests::construction_refuses_nonfinite_and_degenerate_shapes ... ok
+test collision::tests::construction_refuses_unrepresentable_derived_bounds ... ok
+test collision::tests::inside_start_reports_zero_t_with_the_sentinel_normal ... ok
+test collision::tests::local_frame_round_trip_and_distance_preservation ... ok
+test collision::tests::c4r1_the_world_segment_hit_path_agrees_across_the_margin_band ... ok
+test collision::tests::margin_expands_the_local_slabs_like_the_aabb_path ... ok
+test collision::tests::push_out_box_exits_through_the_near_face_skin_clear ... ok
+test audio_synth::tests::footstep_seeds_are_distinct ... ok
+test collision::tests::segment_corner_tie_resolves_by_axis_order ... ok
+test collision::tests::segment_query_agrees_exactly_with_the_aabb_slab_at_yaw_zero ... ok
+test collision::tests::segment_query_hits_the_rotated_face_exactly_with_the_true_normal ... ok
+test collision::tests::segment_query_uses_the_true_rotated_shape_not_the_world_aabb ... ok
+test collision::tests::sweep_and_push_parity_with_the_aabb_path_at_yaw_zero ... ok
+test collision::tests::tangent_contact_is_clear_and_a_hair_inside_overlaps ... ok
+test collision::tests::sweep_axis_gates_near_parallel_and_perpendicular_cases ... ok
+test collision::tests::the_true_shape_discriminates_against_the_stand_in_at_three_yaws ... ok
+test collision::tests::vertical_sweep_lands_skin_short_and_resting_never_blocks ... ok
+test collision::tests::c4r1_no_false_negatives_vs_the_local_reference_across_yaws_and_margins ... ok
+test collision::tests::whole_value_replacements_equal_reconstruction ... ok
+test collision::tests::world_aabb_exactly_bounds_the_rotated_corners ... ok
+test audio_synth::tests::footstep_is_deterministic ... ok
+test collision::tests::zero_extent_segments_report_inside_or_miss ... ok
+test combat::tests::codec_refuses_out_of_bound_ids_never_truncating ... ok
+test combat::tests::codec_round_trips_every_kind ... ok
+test combat::tests::combat_fingerprint_domain_pins_a_fixed_scenario ... ok
+test collision::tests::translated_colliders_are_found_below_and_above_the_grid_gate ... ok
+test combat::tests::combat_index_oversized_hitbox_is_bounded_not_amplified ... ok
+test combat::tests::combat_index_oversized_second_level_structure ... ok
+test combat::tests::combat_index_roster_contract_refuses_wrong_roster ... ok
+test combat::tests::combat_index_ties_resolve_identically ... ok
+test combat::tests::damage_transitions_hit_the_documented_boundaries ... ok
+test combat::tests::equal_distances_break_to_the_lowest_id_order_independently ... ok
+test combat::tests::foreign_payloads_never_decode_as_combat ... ok
+test combat::tests::healing_saturates_at_maximum_with_applied_amounts ... ok
+test combat::tests::health_refusals_leave_the_value_bit_identical ... ok
+test combat::tests::huge_range_keeps_the_occlusion_ordering_geometric ... ok
+test combat::tests::huge_range_never_invents_a_hit_behind_the_origin ... ok
+test combat::tests::invalid_targets_are_skipped_never_displacing_a_valid_candidate ... ok
+test combat::tests::point_blank_target_containing_the_origin_hits_at_zero ... ok
+test combat::tests::range_boundary_hits_exactly_at_range_and_misses_beyond ... ok
+test combat::tests::request_refusals_are_typed_and_exhaustive ... ok
+test combat::tests::resolution_is_pure_and_bitwise_repeatable ... ok
+test combat::tests::resolves_nearest_target_with_a_clear_line ... ok
+test combat::tests::segment_box_hit_matches_the_world_query_on_identical_boxes ... ok
+test combat::tests::segment_box_hit_refuses_an_out_of_slab_origin_at_an_infinite_step ... ok
+test combat::tests::the_wall_wins_distance_ties ... ok
+test combat::tests::thin_wall_occludes_exactly_no_sampling_aliasing ... ok
+test combat::tests::transition_sequences_are_bitwise_repeatable ... ok
+test combat::tests::unnormalized_directions_are_normalized_by_the_resolver ... ok
+test combat::tests::zero_damage_is_a_valid_graze_not_a_refusal ... ok
+test combat::tests::zero_maximum_is_a_valid_born_defeated_combatant ... ok
+test diag::tests::bounded_retention_evicts_oldest_and_counts_dropped ... ok
+test diag::tests::capacity_one_retains_the_latest ... ok
+test diag::tests::level_parse_round_trips ... ok
+test diag::tests::off_stays_empty_with_the_bounded_fields ... ok
+test diag::tests::off_suppresses_everything ... ok
+test diag::tests::threshold_drops_less_severe_records ... ok
+test diag::tests::would_log_matches_the_threshold_gates ... ok
+test fingerprint::tests::embedded_nul_strings_do_not_collide ... ok
+test fingerprint::tests::fnv1a_reference_vectors ... ok
+test fingerprint::tests::hex_form_is_sixteen_lowercase_characters ... ok
+test fingerprint::tests::write_str_length_prefix_separates_splits ... ok
+test interaction::tests::cone_rejects_behind_and_beside ... ok
+test interaction::tests::empty_and_out_of_range_return_none ... ok
+test interaction::tests::nonfinite_inputs_refused_or_skipped ... ok
+test interaction::tests::query_validity_contract ... ok
+test combat::tests::combat_index_gate_boundary ... ok
+test interaction::tests::selection_is_order_independent ... ok
+test combat::tests::combat_index_oversized_fanout_is_coarse_localized ... ok
+test interaction::tests::selects_nearest_target_in_range ... ok
+test interaction::tests::target_radius_validity ... ok
+test interaction::tests::tie_breaks_by_id_stable ... ok
+test interaction::tests::zero_distance_ties_break_by_lowest_id ... ok
+test interaction::tests::zero_distance_ties_with_clamped_surface_by_lowest_id ... ok
+test npc_behavior::tests::decision_digest_pin ... ok
+test npc_behavior::tests::due_commitment_overrides_the_table ... ok
+test npc_behavior::tests::identity_wire_golden_record_and_asymmetric_round_trip ... ok
+test npc_behavior::tests::need_decay_clamps_and_scales ... ok
+test npc_behavior::tests::out_of_range_need_indices_are_refused_at_admission ... ok
+test npc_behavior::tests::rng_stream_is_pure_and_bounded ... ok
+test npc_behavior::tests::satisfied_needs_do_not_fire_their_rules ... ok
+test npc_behavior::tests::ties_break_by_the_own_stream_deterministically ... ok
+test npc_behavior::tests::urgency_outranks_base_priority ... ok
+test npc_behavior::tests::witness_matcher_changes_the_reaction ... ok
+test npc_execution::tests::both_evaluators_fail_closed_on_an_out_of_range_need_index ... ok
+test npc_execution::tests::enumerate_witnesses_fail_closed_on_invalid_radius ... ok
+test audio_synth::tests::bed_loop_is_clean ... ok
+test npc_execution::tests::enumerate_witnesses_is_inverted_ordered_and_tier_gated ... ok
+test npc_execution::tests::execution_digest_is_pure_and_entry_sensitive ... ok
+test npc_execution::tests::late_arrival_shifts_effects_honestly ... ok
+test npc_execution::tests::payload_codecs_round_trip_and_refuse_foreign ... ok
+test npc_execution::tests::retain_trace_evicts_oldest_first_at_the_budget ... ok
+test audio_synth::tests::bed_is_quiet_but_not_silent ... ok
+test npc_execution::tests::indexed_census_campaign_matches_the_pinned_stream_digest ... ok
+test npc_execution::tests::seeded_campaign_stream_digest_pin ... ok
+test npc_execution::tests::wake_evaluation_decays_lazily_and_selects_the_commitment ... ok
+test npc_execution::tests::wake_evaluation_fails_closed_on_a_foreign_commitment ... ok
+test npc_execution::tests::seeded_campaign_double_run_byte_identical ... ok
+test audio_synth::tests::bed_length_pins ... ok
+test npc_execution::tests::synchrony_cluster_executes_within_the_near_reservation ... ok
+test npc_execution::tests::wake_evaluation_rearm_anchors_at_actual_execution ... ok
+test npc_execution::tests::witness_evaluation_reacts_to_the_fired_class_and_subject ... ok
+test npc_execution::tests::witness_evaluation_selects_from_the_table ... ok
+test npc_execution::tests::witness_evaluation_takes_the_newest_bounded_suffix ... ok
+test npc_locomotion::tests::advance_batch_skips_absent_and_foreign ... ok
+test npc_locomotion::tests::advance_exact_known_answer ... ok
+test npc_locomotion::tests::clip_for_bands ... ok
+test npc_locomotion::tests::collision_blocks_pin_and_freeze ... ok
+test npc_locomotion::tests::collision_rollback_restores_leg_and_distance_pair ... ok
+test npc_execution::tests::witness_wakes_carry_the_census_with_causality ... ok
+test npc_locomotion::tests::committed_cell_known_answers ... ok
+test npc_locomotion::tests::crossing_guard_settles_at_last_admitted_crossing ... ok
+test npc_locomotion::tests::destination_arrival_snaps_and_stands ... ok
+test npc_locomotion::tests::digest_purity_and_sensitivity ... ok
+test npc_locomotion::tests::lateral_fade_no_corner_pop ... ok
+test npc_locomotion::tests::leg_crossing_carries_remainder_exact ... ok
+test npc_locomotion::tests::route_construction_geometry_exact ... ok
+test npc_locomotion::tests::loop_wrap_continues_forever ... ok
+test npc_locomotion::tests::route_construction_refuses ... ok
+test npc_locomotion::tests::set_destination_semantics ... ok
+test npc_locomotion::tests::start_route_known_state ... ok
+test npc_locomotion::tests::start_route_refusals ... ok
+test npc_locomotion::tests::tiny_stride_tick_completes_phase_bounded ... ok
+test npc_locomotion::tests::turn_blend_shortest_way ... ok
+test npc_memory::tests::canonical_bytes_decode_round_trips_and_refuses ... ok
+test npc_locomotion::tests::seeded_campaign_locomotion_digest_pin ... ok
+test npc_memory::tests::capture_always_materializes_live ... ok
+test npc_memory::tests::capture_dormant_accumulates_ledger_only ... ok
+test npc_memory::tests::capture_is_idempotent_and_first_wins ... ok
+test npc_memory::tests::classification_is_exactly_once_and_durable ... ok
+test npc_memory::tests::confirm_moves_the_record_byte_identically ... ok
+test npc_locomotion::tests::seeded_campaign_double_run_byte_identical ... ok
+test npc_memory::tests::conservation_produced_equals_pending_plus_confirmed ... ok
+test npc_memory::tests::deactivate_then_activate_rebuilds_byte_identically ... ok
+test npc_memory::tests::delta_canonical_bytes_pinned ... ok
+test npc_memory::tests::diagnostic_digest_distinguishes_dormancy_the_compatibility_digest_cannot ... ok
+test npc_memory::tests::episodic_retention_bounds_the_rebuild ... ok
+test npc_memory::tests::key_canonical_byte_layout_pinned ... ok
+test npc_memory::tests::inactive_witness_accumulates_and_materializes_at_activation ... ok
+test npc_memory::tests::key_order_is_event_then_witness_then_kind ... ok
+test npc_memory::tests::lane_digest_is_pure_and_order_sensitive ... ok
+test npc_memory::tests::lane_digest_pin ... ok
+test npc_memory::tests::rebuild_never_invents ... ok
+test npc_memory::tests::record_validation_refuses_kind_and_observer_mismatches ... ok
+test npc_memory::tests::relationship_accumulation_is_checked_and_ordered ... ok
+test npc_memory::tests::reputation_score_folds_accepted_only ... ok
+test npc_memory::tests::the_one_retention_order_survives_the_dormancy_round_trip ... ok
+test npc_memory::tests::witness_records_span_both_phases_in_key_order ... ok
+test audio_synth::tests::sample_digest_pins ... ok
+test npc_execution::tests::enumerate_witnesses_indexed_matches_linear_at_the_seam ... ok
+test npc_perception::tests::indexed_census_counting_sort_layout_pinned ... ok
+test npc_memory::tests::the_recovery_replay_rebuilds_the_identical_index_and_digests ... ok
+test npc_perception::tests::indexed_census_failclosed_domains_and_rebuild_cadence ... ok
+test npc_perception::tests::indexed_census_gate_boundary ... ok
+test npc_perception::tests::indexed_census_order_is_population_order ... ok
+test npc_perception::tests::perceive_boundary_on_radius_is_inclusive ... ok
+test npc_perception::tests::perceive_fail_closed_on_degenerate_radii_and_positions ... ok
+test npc_perception::tests::perceive_is_pure_and_empty_population_is_quiet ... ok
+test npc_perception::tests::perceive_known_answers ... ok
+test npc_perception::tests::perceive_order_is_population_order_not_distance_order ... ok
+test npc_perception::tests::perception_budget_table_values ... ok
+test npc_perception::tests::trace_canonical_byte_layout_pinned ... ok
+test npc_perception::tests::trace_sequence_digest_is_pure_and_order_sensitive ... ok
+test npc_perception::tests::trace_sequence_digest_pin ... ok
+test npc_schedule::tests::cadence_zero_period_is_refused ... ok
+test npc_schedule::tests::due_sequence_digest_is_pure_and_span_sensitive ... ok
+test npc_schedule::tests::due_sequence_digest_pin ... ok
+test npc_schedule::tests::empty_schedule_is_due_nowhere ... ok
+test npc_schedule::tests::multiple_due_same_tick_in_fixed_order ... ok
+test npc_schedule::tests::next_due_across_boundaries ... ok
+test npc_schedule::tests::next_due_saturates_to_none_not_wraparound ... ok
+test npc_schedule::tests::one_shot_due_only_at_its_tick ... ok
+test npc_schedule::tests::recurring_from_later_start ... ok
+test npc_schedule::tests::recurring_period_ten_known_answers ... ok
+a09 scaling (witnesses   24, ledger   1000 records, witness 0 owns 40): witness_records scan    165161 ns vs indexed    63041 ns; witness_classifications scan     8217 ns vs indexed    5837 ns; activate    44048 ns (pod-observational, test profile)
+test audio_synth::tests::bed_is_deterministic_and_distinct ... ok
+test npc_world_save::tests::a_truncated_section_fails_closed ... ok
+test npc_world_save::tests::active_positions_face_one_gate_in_memory_and_on_the_wire ... ok
+test npc_world_save::tests::an_incompatible_identity_count_is_refused_never_resized ... ok
+test npc_world_save::tests::an_invalid_configuration_is_refused_at_the_budget_derivation ... ok
+test npc_world_save::tests::an_off_grid_position_is_refused ... ok
+test npc_world_save::tests::cross_region_uniqueness_is_the_bounded_merge_on_every_shape ... ok
+test npc_world_save::tests::dormant_blocks_are_record_only_and_occupied_sized ... ok
+test npc_world_save::tests::identity_tables_round_trip_through_real_section_storage ... ok
+test npc_world_save::tests::mismatched_counts_and_configurations_are_refused_never_resized ... ok
+test npc_world_save::tests::small_configured_budgets_refuse_the_decode_transients_before_reserving ... ok
+test npc_world_save::tests::small_configured_limits_refuse_the_over_budget_aggregate ... ok
+test npc_perception::tests::indexed_census_candidate_superset_property ... ok
+test npc_world_save::tests::the_config_derived_budget_refuses_declarations_beyond_the_authored_workload ... ok
+test npc_world_save::tests::the_domains_dispatch_and_reject_one_another ... ok
+test npc_world_save::tests::the_fixed_world_declares_the_production_domain_and_delegates ... ok
+test npc_world_save::tests::the_remaining_identity_budget_bounds_each_region_before_reservation ... ok
+test npc_world_save::tests::the_reserve_bytes_budget_bounds_every_decode_transient ... ok
+test npc_world_save::tests::the_section_round_trips_under_its_own_codec ... ok
+test npc_world_save::tests::the_v1_walk_loads_an_independently_authored_golden_byte_stream ... ok
+test npc_world_save::tests::the_validated_encoding_path_refuses_what_restore_would ... ok
+test npc_world_save::tests::truncated_declarations_fail_at_the_whole_input_minimum_gate ... ok
+test npc_world_save::tests::truncated_v2_sections_fail_closed ... ok
+test npc_memory::tests::witness_indexed_queries_are_byte_identical_to_the_scan_forms ... ok
+test npc_world_save::tests::unknown_discriminants_and_mask_overflow_fail_closed ... ok
+test particle::tests::already_below_spawn_impact_is_finite_on_oversized_step ... ok
+[interaction-census] targets     4 ·     324.1 ns/query · 200000 runs
+test particle::tests::combined_y_extent_refuses_parts_finite ... ok
+test particle::tests::deaths_are_exposed_and_the_census_holds_at_saturation ... ok
+test particle::tests::different_seeds_differ ... ok
+a09 scaling (witnesses   24, ledger  10000 records, witness 0 owns 40): witness_records scan    776593 ns vs indexed    56240 ns; witness_classifications scan    70055 ns vs indexed    7417 ns; activate    49346 ns (pod-observational, test profile)
+test npc_world_save::tests::the_config_derived_budget_admits_every_section_its_config_carries ... ok
+test particle::tests::five_tick_infinite_survivor_witness_leaves_no_live_particle_at_infinity ... ok
+test particle::tests::digest_pin ... ok
+test particle::tests::kill_death_impact_crossing_with_lateral_drift ... ok
+test npc_world_save::tests::v2_round_trips_at_multiple_scales ... ok
+test particle::tests::kill_plane_impact_is_total_on_nonfinite_post ... ok
+test particle::tests::kill_plane_impact_known_answers ... ok
+test particle::tests::known_answer_drag_terminal_shape ... ok
+test particle::tests::known_answer_gravity_only_single_step ... ok
+test particle::tests::known_answer_kill_plane ... ok
+test particle::tests::kill_death_observation_known_answer_and_delegation_equivalence ... ok
+test particle::tests::n_emitters_compose_byte_identically_with_standalone ... ok
+test particle::tests::nonfinite_configurations_are_refused_typed ... ok
+test particle::tests::overflow_typed_never_silent ... ok
+test particle::tests::refused_refresh_preserves_state ... ok
+test particle::tests::no_op_refresh_preserves_stream_position ... ok
+test particle::tests::stable_order_compaction ... ok
+test particle::tests::tick_duration_refusals_advance_nothing ... ok
+test particle::tests::validation_refusals ... ok
+test particle::tests::velocity_gate_refuses_life_under_one ... ok
+test player::tests::a_chaotic_walk_never_penetrates_the_rotated_world ... ok
+test player::tests::axes_map_to_world_velocity ... ok
+test particle::tests::fixed_seed_sequence_byte_identical ... ok
+test player::tests::broad_phase_failclosed_domains ... ok
+test player::tests::broad_phase_gate_boundary ... ok
+test particle::tests::reset_replays_identically ... ok
+test player::tests::broad_phase_mathematical_ties_resolve_identically ... ok
+test player::tests::broad_phase_oversized_collider_is_bounded_not_amplified ... ok
+test player::tests::broad_phase_oversized_canonical_order_through_coarse_level ... ok
+test npc_world_save::tests::a_configured_world_loads_and_runs_at_scale ... ok
+test player::tests::broad_phase_oversized_queries_bit_identical_with_order_tie ... ok
+test player::tests::broad_phase_oversized_second_level_structure ... ok
+test player::tests::broad_phase_oversized_fanout_is_coarse_localized ... ok
+test player::tests::camera_min_distance_floor ... ok
+test player::tests::camera_obstruction_pulls_in ... ok
+test player::tests::camera_pose_first_person_from_state ... ok
+test player::tests::camera_pose_third_person_offset ... ok
+test player::tests::camera_toggle_preserves_player_state_bitwise ... ok
+test player::tests::camera_unobstructed_matches_desired ... ok
+test player::tests::ceiling_blocks_ascent ... ok
+test player::tests::corner_collision_stable ... ok
+test player::tests::deterministic_trace_reproducible ... ok
+test player::tests::driver_reports_refused_steps_explicitly ... ok
+test player::tests::fixed_step_batch_equivalence ... ok
+test player::tests::gravity_bounded_by_terminal_velocity ... ok
+test player::tests::ground_contact_box_top_and_plane ... ok
+test player::tests::horizontal_speed_capped ... ok
+test player::tests::idle_player_settles_and_stays ... ok
+test player::tests::invalid_finite_configs_refused_before_mutation ... ok
+test player::tests::inverted_movement_bounds_refuse_instead_of_phantom_walling ... ok
+test player::tests::jump_requires_ground_and_fresh_press ... ok
+test player::tests::jump_settles_stably ... ok
+test player::tests::live_input_consumes_displacement_and_jump_once ... ok
+test player::tests::los_blocked_and_clear_pairs_through_one_rotated_cover ... ok
+test player::tests::nan_look_delta_does_not_poison_the_pending_look_buffer ... ok
+test player::tests::nan_movement_bounds_fail_closed_not_open ... ok
+test player::tests::no_discard_accounting ... ok
+test player::tests::no_tunneling_at_max_speed ... ok
+test player::tests::nonfinite_intent_sanitized ... ok
+test player::tests::nonfinite_timestep_and_config_refused ... ok
+test player::tests::nonpenetration_holds_after_resolution ... ok
+test player::tests::observed_world_changes_apply_between_batch_steps ... ok
+test player::tests::period_zero_is_impossible_and_tiny_advances_execute ... ok
+test player::tests::pitch_limit_at_or_above_the_vertical_is_refused ... ok
+test player::tests::pitch_limit_below_the_vertical_stays_valid ... ok
+test player::tests::segment_hit_from_inside_clamps_to_zero ... ok
+test player::tests::segment_hit_refuses_an_out_of_slab_origin_at_an_infinite_step ... ok
+test player::tests::segment_hit_registers_thin_walls_without_aliasing ... ok
+test player::tests::segment_hit_returns_the_exact_first_face ... ok
+test player::tests::step_player_climbs_onto_a_rotated_top_at_the_mid_face ... ok
+test player::tests::step_player_never_tunnels_through_a_thin_rotated_wall_at_speed ... ok
+test player::tests::step_player_slides_along_a_rotated_face_in_axis_decomposed_steps ... ok
+test player::tests::step_player_stops_at_the_true_rotated_face_not_the_aabb_gap ... ok
+test player::tests::step_up_climbs_small_boxes ... ok
+test player::tests::step_up_diagonal_low_corner ... ok
+test player::tests::step_up_disabled_preserves_cycle1_behavior ... ok
+test player::tests::step_up_refuses_tall_obstacles ... ok
+test player::tests::step_up_requires_ground ... ok
+test player::tests::tick_rate_policy_clamps_into_the_representable_range ... ok
+test player::tests::valid_inputs_produce_no_refusals ... ok
+test player::tests::wall_collision_zeroes_axis_velocity ... ok
+test player::tests::wide_tick_accounting_survives_the_two_pow32_counterexample ... ok
+test player::tests::world_bounds_clamp ... ok
+test ripple::tests::author_ring_known_answers ... ok
+test ripple::tests::census_conservation ... ok
+test ripple::tests::decimation_known_answer ... ok
+test npc_perception::tests::indexed_census_equivalence_battery ... ok
+[interaction-census] targets    64 ·    3722.5 ns/query · 31250 runs
+[census-index-scaling] pop    512 · cells 512 · witnesses 1 · candidates 4 · ns/query indexed    1799.2 vs linear    3896.0 · rebuild  338801.2
+measured ripple campaign digest: 13157441224951405170
+test ripple::tests::digest_pin ... ok
+test ripple::tests::known_answer_aging_and_expiry ... ok
+test ripple::tests::known_answer_spawn_shape ... ok
+test ripple::tests::observe_death_refuses_nonfinite_landings_observably ... ok
+test ripple::tests::overflow_typed_never_silent ... ok
+[oversized-k-slope] K     0 · street segment median grid    1892.6 ns vs linear   21278.3 ns
+measured kill deaths over 732 ticks: 5227 (a) / 5227 (b), final live rings 4
+test ripple::tests::fixed_seed_campaign_deterministic ... ok
+test ripple::tests::stable_order_compaction ... ok
+test ripple::tests::tick_duration_refusals_advance_nothing ... ok
+test ripple::tests::validation_refusals ... ok
+test ripple::tests::reset_replays_identically ... ok
+test sha256::tests::nist_vectors ... ok
+test sha256::tests::streaming_splits_equal_one_shot ... ok
+test spine::tests::a_legacy_over_f_save_restores_and_releases_once_bounded_by_its_saved_fan_in ... ok
+test spine::tests::a_validated_replacement_installs_and_saves_cleanly ... ok
+test spine::tests::adversarial_parking_storm_is_housekeeping_bounded ... ok
+test spine::tests::adversarial_release_storm_is_atomic_bounded_and_deferred ... ok
+test spine::tests::blocked_work_survives_phase_boundary_save_restore_with_identical_counters ... ok
+test spine::tests::bulk_partition_handles_empty_and_single_entry_lanes ... ok
+test spine::tests::bulk_partition_outcomes_are_heap_layout_independent ... ok
+test spine::tests::bulk_partition_preserves_the_canonical_due_seq_order ... ok
+test combat::tests::combat_index_equivalence_battery ... ok
+ca08 scaling (population   1000, target owns 40): held_view scan     62540 ns (walks    500) vs indexed    17934 ns (walks 40); resume scan    164090 ns (walks    500) vs indexed   120928 ns (walks 40); empty-class suspend scan    170882 ns (walks    500) vs indexed     414 ns (walks  0); with-members suspend scan    599590 ns (walks    540) vs indexed   174199 ns (walks 40) (pod-observational timings; the walk counts are the deterministic pins)
+test sha256::tests::million_a_vector ... ok
+[oversized-k-slope] K    16 · street segment median grid    2280.8 ns vs linear   22534.3 ns
+[interaction-census] targets   512 ·   29207.0 ns/query · 3906 runs
+test spine::tests::class_indexed_transitions_match_the_predicate_forms_bit_for_bit ... ok
+test spine::tests::dead_prefix_round_trips_byte_identical_and_restores_tight ... ok
+test spine::tests::declarations_on_executed_prerequisites_are_free ... ok
+test spine::tests::dependency_declarations_are_capped_before_seq_allocation ... ok
+test spine::tests::derived_counts_survive_suspend_resume_and_reconstruction ... ok
+test spine::tests::duplicate_and_held_dependencies_count_correctly ... ok
+test spine::tests::execution_record_stride_is_thirty_two_bytes ... ok
+test spine::tests::explicit_compact_between_frontier_holdings_keeps_the_frontier_coherent ... ok
+test spine::tests::follow_up_submission_beyond_the_cap_refuses_typed_at_the_producer ... ok
+test spine::tests::follow_ups_beyond_the_admission_cap_are_cropped_counted_and_fail_visible ... ok
+test spine::tests::healthy_ratio_never_trips_the_allowance ... ok
+test spine::tests::held_and_cross_lane_declarers_count_with_suspension_invariance ... ok
+test spine::tests::housekeeping_counters_separate_parks_registrations_and_releases ... ok
+test spine::tests::housekeeping_exhaustion_is_observational_only ... ok
+test spine::tests::housekeeping_publishes_worst_tick_work_and_the_exhaustion_backlog ... ok
+[oversized-k-slope] K    64 · street segment median grid    2337.8 ns vs linear   25727.7 ns
+ca08 update cost (population   2000): schedule+execute workload plain     6763027 ns vs index-live    21095741 ns (3.12×, pod-observational, test profile; the deterministic pins: 4201 membership mutations, 18642 element moves over 4001 lane ops, 0 rebuild passes)
+ca08 scaling (population  10000, target owns 40): held_view scan    655118 ns (walks   5000) vs indexed    22350 ns (walks 40); resume scan    614442 ns (walks   5000) vs indexed   151611 ns (walks 40); empty-class suspend scan   1675565 ns (walks   5000) vs indexed     414 ns (walks  0); with-members suspend scan   6341629 ns (walks   5040) vs indexed   204754 ns (walks 40) (pod-observational timings; the walk counts are the deterministic pins)
+[broad-phase-scaling] pop    128 · build    0.625 ms · cells 588 · entries 588 · oversized 0 · queries 4687
+[broad-phase-scaling] pop    128 · ns/query grid vs linear — box_miss    1187.5/   5626.8 · dep_miss    1206.7/   6461.9 · dep_hit    2783.3/   7213.2 · sweep    1823.6/   6557.6 · cam_ray    2615.1/   4637.9 · diag_ray   12653.2/  12732.8
+[census-index-scaling] pop   2048 · cells 2048 · witnesses 1 · candidates 4 · ns/query indexed    1790.1 vs linear   15372.3 · rebuild 1355937.6
+[oversized-k-slope] K   256 · street segment median grid    2370.5 ns vs linear   38632.9 ns
+[interaction-census] targets  4096 ·  236388.0 ns/query · 1000 runs
+test interaction::tests::select_target_census_disposition_evidence ... ok
+test spine::tests::over_cap_declarers_never_exist_and_cycles_stay_structurally_impossible ... ok
+test spine::tests::permanently_free_eligibility_and_the_alias_reproduce_the_classic_sawtooth ... ok
+test spine::tests::policy_backlog_drains_one_chunk_per_tick ... ok
+test spine::tests::policy_cadence_equals_the_equivalent_explicit_compaction ... ok
+test spine::tests::policy_compaction_bumps_a_logical_head_with_amortized_moves ... ok
+test spine::tests::policy_compaction_preserves_the_identity_authority ... ok
+test spine::tests::prerequisite_fan_in_is_capped_before_seq_allocation ... ok
+test spine::tests::reclassification_visits_canonically_on_live_and_restored_spines ... ok
+test spine::tests::reconstruct_held_refuses_a_repeated_replacement_identity ... ok
+test spine::tests::reconstruct_held_refuses_a_surviving_identity_before_mutation ... ok
+
+thread 'spine::tests::reconstruct_held_surfaces_a_conflicting_replacement_loudly' (3315187) panicked at crates/engine-core/src/spine.rs:3675:52:
+reconstruct_held requires a replacement set whose identities are unique among themselves and free of every surviving obligation — a conflicting set would give one identity two simultaneous obligations and manufacture a save the restore gates refuse as Duplicate; use try_reconstruct_held for the typed refusal (ReconstructionError); an inconsistent reconstruction input is a documented contract violation surfaced loudly, never a silent duplicate install: SurvivingIdentity { id: EventId { seq: 0 } }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test spine::tests::reconstruct_held_surfaces_a_conflicting_replacement_loudly - should panic ... ok
+test spine::tests::reconstruction_transfers_declarations_through_the_recount ... ok
+test spine::tests::record_wire_bytes_matches_the_save_encoding ... ok
+test spine::tests::release_fanout_stays_once_and_in_order_under_the_allowance ... ok
+test spine::tests::restore_reconfigure_next_compact_matches_the_control_with_unresolved_consequences ... ok
+a09 scaling (witnesses   24, ledger 100000 records, witness 0 owns 40): witness_records scan   7913006 ns vs indexed    61821 ns; witness_classifications scan   713845 ns vs indexed    9164 ns; activate    56447 ns (pod-observational, test profile)
+test spine::tests::one_hundred_thousand_unrelated_obligations_drain_within_the_closed_form ... ok
+test spine::tests::retention_frontier_advances_in_clamped_steps_matching_the_explicit_sequence ... ok
+test spine::tests::retention_frontier_consumer_rate_governs_the_ledger_bound ... ok
+test spine::tests::retention_frontier_holds_the_cut_below_a_registered_consumers_need ... ok
+test spine::tests::retention_frontier_late_join_vouches_the_standing_cut ... ok
+[broad-phase-scaling] pop    512 · build    2.567 ms · cells 2346 · entries 2346 · oversized 0 · queries 1171
+[broad-phase-scaling] pop    512 · ns/query grid vs linear — box_miss    1158.9/  22067.9 · dep_miss    1172.4/  25503.7 · dep_hit    2756.2/  28430.9 · sweep    1822.8/  25667.4 · cam_ray    2615.6/  17473.6 · diag_ray   50297.4/  46823.0
+test spine::tests::retention_frontier_min_over_consumers_names_the_gate ... ok
+test spine::tests::retention_frontier_cadence_matches_the_no_policy_twin_at_every_tick ... ok
+a09 scaling (witnesses 1000, ledger   1000 records, witness 0 owns 40): witness_records scan    107487 ns vs indexed    50426 ns; witness_classifications scan     7605 ns vs indexed    5359 ns; activate    41318 ns (pod-observational, test profile)
+test spine::tests::retention_frontier_refusals_are_typed ... ok
+test spine::tests::retention_frontier_restore_requires_fresh_registration ... ok
+test spine::tests::retention_policy_is_opt_in_and_its_presence_changes_nothing ... ok
+test spine::tests::runtime_admission_tightening_binds_future_admissions_never_stranding_admitted_work ... ok
+test spine::tests::save_restore_rebuilds_declared_fan_in_and_resumes_at_default_bounds ... ok
+test spine::tests::save_restore_rebuilds_remaining_counts_byte_identically ... ok
+[combat-index-scaling] pop    128 · roster build    0.014 ms · index build    0.354 ms · cells 294 · entries 294 · oversized 0 · queries 4687
+[combat-index-scaling] pop    128 · ns/query grid vs linear — shot   11219.7/  28617.8 · diagonal   29869.9/  30325.6 · miss   33802.0/  23894.2
+sim04 census (population   1000, affected 40): indexed sequence touches 40+0+40 (exactly m at every phase, 0 rebuild passes) vs the generic baseline's 2 enumerations over 999 queued + 1 blocked entries plus 1000 sort-and-rebuild visits; sift moves 124 (depth ≤ 10)
+test spine::tests::retention_policy_fires_at_the_documented_cadence ... ok
+[census-index-scaling] pop   8192 · cells 8192 · witnesses 1 · candidates 4 · ns/query indexed    1803.5 vs linear   61026.0 · rebuild 5654321.0
+test spine::tests::storms_re_pinned_at_a_configured_fan_in ... ok
+test spine::tests::suspension_visits_canonically_on_live_and_restored_spines ... ok
+sim04 census (population   5000, affected 40): indexed sequence touches 40+0+40 (exactly m at every phase, 0 rebuild passes) vs the generic baseline's 2 enumerations over 4999 queued + 1 blocked entries plus 5000 sort-and-rebuild visits; sift moves 133 (depth ≤ 13)
+a09 scaling (witnesses 1000, ledger  10000 records, witness 0 owns 40): witness_records scan    772792 ns vs indexed    56351 ns; witness_classifications scan    70271 ns vs indexed    7540 ns; activate    49343 ns (pod-observational, test profile)
+[oversized-k-slope] K  1024 · street segment median grid    2295.2 ns vs linear   97093.6 ns
+[oversized-diagonal-walls] 100.0 m (coarse) ×  16 · street segment median grid    2260.6 ns
+[oversized-diagonal-walls] 100.0 m (coarse) ×  64 · street segment median grid    2266.2 ns
+[oversized-diagonal-walls] 200.0 m (residual) ×  16 · street segment median grid    4282.0 ns
+sim04 census (population  20000, affected 40): indexed sequence touches 40+0+40 (exactly m at every phase, 0 rebuild passes) vs the generic baseline's 2 enumerations over 19999 queued + 1 blocked entries plus 20000 sort-and-rebuild visits; sift moves 126 (depth ≤ 15)
+[oversized-diagonal-walls] 200.0 m (residual) ×  64 · street segment median grid   11121.8 ns
+[census-index-scaling] pop  32768 · cells 32768 · witnesses 1 · candidates 4 · ns/query indexed    1817.3 vs linear  245105.9 · rebuild 22591510.8
+test player::tests::broad_phase_equivalence_battery ... ok
+[combat-oversized-k-slope] K     0 · street resolve median grid    2562.8 ns vs linear  391843.5 ns
+test spine::tests::t09_indexed_lane_matches_the_std_heap_on_seeded_op_sequences ... ok
+[combat-index-scaling] pop    512 · roster build    0.036 ms · index build    1.337 ms · cells 1173 · entries 1173 · oversized 0 · queries 1171
+[combat-index-scaling] pop    512 · ns/query grid vs linear — shot   10974.1/ 107656.5 · diagonal  117585.8/ 116255.1 · miss   34555.8/  94732.4
+[oversized-dense] 256 slabs ON the street · segment median grid   83561.1 ns vs linear   39521.6 ns
+test spine::tests::t09_keyed_and_plain_lanes_agree_on_randomized_mixed_sequences ... ok
+t09 stage-2 census (one-lane, population    100, target owns 40): entries touched 40 (exactly m), keyed element moves 112 (depth bound 640), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 100 with 72 heapify compares
+t09 stage-2 census (one-lane, population   1000, target owns 40): entries touched 40 (exactly m), keyed element moves 131 (depth bound 880), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 1000 with 1265 heapify compares
+t09 stage-2 census (one-lane, population   5000, target owns 40): entries touched 40 (exactly m), keyed element moves 112 (depth bound 1120), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 5000 with 6794 heapify compares
+a09 scaling (witnesses 1000, ledger 100000 records, witness 0 owns 40): witness_records scan   7930068 ns vs indexed    61934 ns; witness_classifications scan   713469 ns vs indexed    9313 ns; activate    56630 ns (pod-observational, test profile)
+test npc_memory::tests::witness_query_cost_is_flat_in_ledger_size ... ok
+t09 slope (one-lane, population    100, target owns 40): with-members suspend scan    172465 ns (max-of-9    464431) vs indexed   175814 ns (max-of-9   203794) — pod-observational, test profile
+t09 stage-2 census (one-lane, population  20000, target owns 40): entries touched 40 (exactly m), keyed element moves 129 (depth bound 1280), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 20000 with 26927 heapify compares
+t09 slope (one-lane, population   1000, target owns 40): with-members suspend scan   1186843 ns (max-of-9   1288297) vs indexed   164510 ns (max-of-9   173964) — pod-observational, test profile
+[broad-phase-scaling] pop   2048 · build   10.138 ms · cells 9252 · entries 9252 · oversized 0 · queries 292
+[broad-phase-scaling] pop   2048 · ns/query grid vs linear — box_miss    1207.3/ 100547.1 · dep_miss    1198.6/ 102645.4 · dep_hit    2814.9/ 105048.6 · sweep    1818.3/ 115086.6 · cam_ray    2632.1/  69942.0 · diag_ray 1874301.2/ 134335.3
+t09 slope (one-lane, population   5000, target owns 40): with-members suspend scan   6679652 ns (max-of-9   7099761) vs indexed   175452 ns (max-of-9   189050) — pod-observational, test profile
+[census-index-scaling] pop 131072 · cells 131063 · witnesses 1 · candidates 4 · ns/query indexed    1823.3 vs linear  986084.0 · rebuild 95725885.8
+[census-index-scaling] slope per 1k records — indexed query       0.2 ns · linear query    7524.8 ns · rebuild  731758.8 ns
+[census-index-scaling] pop    512 · crossover ≈   161.6 queries per batch (rebuild 338801.2 ns / saved   2096.8 ns)
+[census-index-scaling] pop   2048 · crossover ≈    99.8 queries per batch (rebuild 1355937.6 ns / saved  13582.2 ns)
+[census-index-scaling] pop   8192 · crossover ≈    95.5 queries per batch (rebuild 5654321.0 ns / saved  59222.4 ns)
+[census-index-scaling] pop  32768 · crossover ≈    92.9 queries per batch (rebuild 22591510.8 ns / saved 243288.6 ns)
+[census-index-scaling] pop 131072 · crossover ≈    97.3 queries per batch (rebuild 95725885.8 ns / saved 984260.7 ns)
+test npc_perception::tests::census_index_scaling_evidence ... ok
+t09 seeded regression the left-child-only sift-down: caught on 8/8 seeded plans
+t09 seeded regression the removal without its sift-up: caught on 6/8 seeded plans
+t09 seeded regression the sift without positions upkeep: caught on 8/8 seeded plans
+test spine::tests::t09_the_oracle_catches_the_seeded_sift_regressions ... ok
+test spine::tests::the_class_index_is_wire_invisible_and_rebuilds_identically ... ok
+test spine::tests::the_composite_per_tick_maximum_respects_the_closed_form_ceiling ... ok
+test spine::tests::the_declared_vs_registered_gap_measures_the_f_cap_conservatism ... ok
+[combat-index-scaling] pop   2048 · roster build    0.148 ms · index build    5.457 ms · cells 4626 · entries 4626 · oversized 0 · queries 292
+[combat-index-scaling] pop   2048 · ns/query grid vs linear — shot   11005.5/ 409267.0 · diagonal  460849.9/ 466329.6 · miss   33642.2/ 371913.4
+sim04 census (population 100000, affected 40): indexed sequence touches 40+0+40 (exactly m at every phase, 0 rebuild passes) vs the generic baseline's 2 enumerations over 99999 queued + 1 blocked entries plus 100000 sort-and-rebuild visits; sift moves 127 (depth ≤ 17)
+t09 stage-2 census (one-lane, population 100000, target owns 40): entries touched 40 (exactly m), keyed element moves 116 (depth bound 1440), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 100000 with 133519 heapify compares
+t09 stage-2 census (both-lanes, population    100, target owns 40): entries touched 40 (exactly m), keyed element moves 94 (depth bound 640), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 100 with 66 heapify compares
+t09 stage-2 census (both-lanes, population   1000, target owns 40): entries touched 40 (exactly m), keyed element moves 136 (depth bound 880), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 1000 with 1204 heapify compares
+test spine::tests::the_default_cap_headroom_audit_measures_observed_maxima ... ok
+test spine::tests::the_fan_in_cap_bounds_the_atomic_release_exactly ... ok
+t09 slope (one-lane, population  20000, target owns 40): with-members suspend scan  29922209 ns (max-of-9  31693800) vs indexed   178425 ns (max-of-9   221290) — pod-observational, test profile
+test spine::tests::sustained_load_keeps_the_resident_ledger_at_the_bound ... ok
+[broad-phase-scaling] pop   8192 · build   45.515 ms · cells 37002 · entries 37002 · oversized 0 · queries 100
+[broad-phase-scaling] pop   8192 · ns/query grid vs linear — box_miss    1200.1/ 357792.8 · dep_miss    1208.3/ 408681.1 · dep_hit    2798.6/ 413139.8 · sweep    1914.5/ 409883.2 · cam_ray    2917.7/ 277261.7 · diag_ray 1879951.4/ 441886.0
+t09 stage-2 census (both-lanes, population   5000, target owns 40): entries touched 40 (exactly m), keyed element moves 124 (depth bound 1120), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 5000 with 6398 heapify compares
+t09 stage-2 census (both-lanes, population  20000, target owns 40): entries touched 40 (exactly m), keyed element moves 130 (depth bound 1280), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 20000 with 25200 heapify compares
+test spine::tests::the_production_scale_composite_pins_the_per_tick_ceiling_at_the_caps ... ok
+test spine::tests::unacknowledged_retention_bounds_refuse_and_expose_the_lag ... ok
+test spine::tests::watermark_blocked_arm_matches_the_scan_form_across_interleavings ... ok
+watermark query at 1000 parked: 189 ns median per query (64 queries, 0 blocked entries touched, 64 index consults)
+test spine::tests::the_sustained_matrix_measures_the_housekeeping_per_execution_ratio ... ok
+test timing::tests::whole_run_keeps_early_stalls_with_bounded_percentile_error ... ok
+test weapons::tests::contract_types_are_nameable_together ... ok
+test weapons::tests::cooldown_is_canonical_per_weapon_and_switch_never_resets ... ok
+test weapons::tests::equal_inputs_give_bitwise_equal_volleys ... ok
+test weapons::tests::placeholder_specs_are_the_documented_values ... ok
+test weapons::tests::precision_shot_is_bit_identical_to_the_direct_contract_call ... ok
+test weapons::tests::refusal_taxonomy_leaves_deadlines_unchanged ... ok
+test weapons::tests::single_ray_spread_equals_precision_and_large_cooldowns_saturate ... ok
+test weapons::tests::spread_fan_directions_are_exact ... ok
+test weapons::tests::spread_hits_multiple_targets_and_respects_cover ... ok
+test weapons::tests::vertical_aim_collapses_the_fan ... ok
+test weather::tests::derived_rain_config_passes_validation ... ok
+test weather::tests::derived_rain_emitter_holds_a_steady_state_within_the_pool ... ok
+test weather::tests::kill_plane_is_the_world_receiver_never_the_observed_floor ... ok
+test weather::tests::rain_derivation_fields_are_exact ... ok
+test weather::tests::rain_derivation_returns_none_when_dry ... ok
+test weather::tests::validated_rain_refuses_out_of_range_policy_data ... ok
+test weather::tests::weather_frame_clamps_the_cycle_position ... ok
+test weather::tests::weather_state_clamps_and_classifies ... ok
+test wire::tests::byte_order_is_little_endian ... ok
+test wire::tests::count_beyond_documented_maximum_is_rejected ... ok
+test wire::tests::count_beyond_remaining_is_rejected_before_allocation ... ok
+test wire::tests::domain_mismatch_names_both_tags ... ok
+test wire::tests::encoder_is_deterministic ... ok
+test wire::tests::invalid_utf8_is_rejected ... ok
+test wire::tests::length_prefixes_separate_splits ... ok
+test wire::tests::primitives_round_trip ... ok
+test wire::tests::trailing_bytes_are_rejected ... ok
+test wire::tests::truncation_rejected_at_every_boundary ... ok
+test world_config::tests::invalid_configurations_are_refused_never_repaired ... ok
+test world_config::tests::the_admitted_domain_is_bounded_on_every_axis ... ok
+test world_config::tests::the_v1_interpretation_is_the_documented_triple ... ok
+watermark query at 10000 parked: 194 ns median per query (64 queries, 0 blocked entries touched, 64 index consults)
+test spine::tests::sim04_crossing_sequence_census_the_staged_path_touches_exactly_its_ids ... ok
+test spine::tests::watermark_queries_never_walk_the_blocked_map ... ok
+ca08 scaling (population 100000, target owns 40): held_view scan   6718174 ns (walks  50000) vs indexed    25194 ns (walks 40); resume scan   6237342 ns (walks  50000) vs indexed   183595 ns (walks 40); empty-class suspend scan  17467899 ns (walks  50000) vs indexed     415 ns (walks  0); with-members suspend scan  76794638 ns (walks  50040) vs indexed   233105 ns (walks 40) (pod-observational timings; the walk counts are the deterministic pins)
+test spine::tests::class_indexed_queries_are_flat_in_unrelated_population ... ok
+[oversized-movement] 64 movers × 50 ticks vs street(1024) · per mover-tick grid   10623.5 ns vs linear  313476.3 ns (matched results, bit-compared)
+test player::tests::broad_phase_oversized_k_slope_evidence ... ok
+t09 stage-2 census (both-lanes, population 100000, target owns 40): entries touched 40 (exactly m), keyed element moves 112 (depth bound 1440), rebuild passes 0; the stage-1 scan-mirror baseline beside it touched 100000 with 128062 heapify compares
+[combat-oversized-k-slope] K    64 · street resolve median grid    2962.8 ns vs linear  404716.9 ns
+test spine::tests::t09_queued_census_the_indexed_arm_touches_exactly_its_members ... ok
+ca08 update cost (population  20000): schedule+execute workload plain    82450565 ns vs index-live   274214712 ns (3.33×, pod-observational, test profile; the deterministic pins: 42001 membership mutations, 253422 element moves over 40001 lane ops, 0 rebuild passes)
+test spine::tests::class_index_maintenance_overhead_is_bounded_and_the_index_stays_lazy ... ok
+[broad-phase-scaling] pop  32768 · build  169.923 ms · cells 147468 · entries 147468 · oversized 0 · queries 100
+[broad-phase-scaling] pop  32768 · ns/query grid vs linear — box_miss    1173.8/1493553.9 · dep_miss    1168.2/1651107.6 · dep_hit    2775.2/1640308.3 · sweep    1818.8/1642380.0 · cam_ray    2609.9/1142556.4 · diag_ray 1859653.3/1582272.1
+[broad-phase-scaling] slope box_miss : grid      -0.3 vs linear   45543.7 ns per 1k colliders
+[broad-phase-scaling] slope dep_miss : grid      -0.8 vs linear   45543.7 ns per 1k colliders (linear reference: box_miss arm)
+[broad-phase-scaling] slope dep_hit  : grid      -0.3 vs linear   45543.7 ns per 1k colliders (linear reference: box_miss arm)
+[broad-phase-scaling] slope sweep    : grid      -0.2 vs linear   45543.7 ns per 1k colliders (linear reference: box_miss arm)
+[broad-phase-scaling] slope cam_ray  : grid      -0.5 vs linear   45543.7 ns per 1k colliders (linear reference: box_miss arm)
+[broad-phase-scaling] slope diag_ray : grid   40098.4 vs linear   47633.3 ns per 1k colliders (the guard's mixed regime: linear below ~1k pop, grid above)
+test player::tests::broad_phase_scaling_evidence ... ok
+[combat-oversized-k-slope] K   256 · street resolve median grid    3010.8 ns vs linear  444008.1 ns
+t09 slope (one-lane, population 100000, target owns 40): with-members suspend scan 166913562 ns (max-of-9 182148137) vs indexed   217371 ns (max-of-9   359188) — pod-observational, test profile
+t09 slope (both-lanes, population    100, target owns 40): with-members suspend scan    152446 ns (max-of-9    180579) vs indexed   171441 ns (max-of-9   176483) — pod-observational, test profile
+t09 slope (both-lanes, population   1000, target owns 40): with-members suspend scan   1119207 ns (max-of-9   1164913) vs indexed   176896 ns (max-of-9   190061) — pod-observational, test profile
+t09 slope (both-lanes, population   5000, target owns 40): with-members suspend scan   6203742 ns (max-of-9   6455628) vs indexed   169432 ns (max-of-9   189132) — pod-observational, test profile
+[collide-q512-characterization] segment_hit crossing: aabb 40844 ns vs rotated 85532 ns · far: aabb 11816 ns vs rotated 11722 ns · sweep_axis: aabb 37836 ns vs rotated 41363 ns
+[collide-q512-cross-check] hit=true allowed=2.892792
+test collision::tests::rotated_query_cost_characterization_at_q512 ... ok
+t09 slope (both-lanes, population  20000, target owns 40): with-members suspend scan  29034999 ns (max-of-9  33359025) vs indexed   195416 ns (max-of-9   616395) — pod-observational, test profile
+[combat-index-scaling] pop   8192 · roster build    0.544 ms · index build   21.889 ms · cells 18501 · entries 18501 · oversized 0 · queries 100
+[combat-index-scaling] pop   8192 · ns/query grid vs linear — shot   11017.9/1607168.7 · diagonal 26586604.8/1863057.1 · miss   33679.9/1506428.7
+[combat-oversized-k-slope] K  1024 · street resolve median grid    2938.1 ns vs linear  611457.8 ns
+[combat-oversized-rebuild] K     0 · 32 revisions × build+32 resolves ·  22153592.2 ns per revision
+t09 slope (both-lanes, population 100000, target owns 40): with-members suspend scan 162064572 ns (max-of-9 178634221) vs indexed   235666 ns (max-of-9   293303) — pod-observational, test profile
+test spine::tests::t09_queued_slope_at_the_audit_sizes_the_indexed_arm_is_flat ... ok
+[combat-oversized-rebuild] K  1024 · 32 revisions × build+32 resolves ·  47096028.8 ns per revision
+test combat::tests::combat_index_oversized_k_slope_evidence ... ok
+[combat-index-scaling] pop  32768 · roster build    2.345 ms · index build   89.471 ms · cells 73734 · entries 73734 · oversized 0 · queries 100
+[combat-index-scaling] pop  32768 · ns/query grid vs linear — shot   11056.6/6295556.7 · diagonal 40544072.5/7046284.0 · miss   33778.2/5926907.2
+[combat-index-scaling] slope shot    : grid      -0.5 vs linear  191818.5 ns per 1k combatants
+[combat-index-scaling] slope diagonal: grid 1250852.9 vs linear  214639.7 ns per 1k combatants
+[combat-index-scaling] slope miss    : grid      -7.4 vs linear  180813.3 ns per 1k combatants
+test combat::tests::combat_index_scaling_evidence ... ok
+
+test result: ok. 467 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 11.21s
+

@@ -1,0 +1,1 @@
+cargo test -p engine-persist --test retirement_model --test pp_b3_membership -- --nocapture
