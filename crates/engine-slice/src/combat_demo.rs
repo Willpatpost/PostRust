@@ -1978,24 +1978,22 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
                 _ => "no recent damage".to_string(),
             };
             // CONSUMPTION POINT B (WEAPONS-INTERFACE v1 §3 — the
-            // weapon HUD block, at the w-int integration): compose
-            // the `WEAPON <name> [READY|<ready_at>]` block from the
-            // Arsenal reads — `selected()` (the discriminant),
+            // weapon HUD block): the `WEAPON <name> [READY|<ready_at>]`
+            // block composes from the Arsenal reads — `selected()`,
             // `is_ready(now)`, `ready_at(weapon)` — plus the other
-            // weapon's readiness sub-line. The single-adversary
+            // weapon's readiness sub-line. This single-adversary
             // demonstration carries ONE implicit weapon, so the block
-            // is structural there; the wiring lands with B's
-            // compilable form (the orchestrator relays it).
+            // is structural here.
             // CONSUMPTION POINT A (COMBATANTS-INTERFACE v1 §4 — the
-            // multi-adversary block, at the w-int integration): one
-            // HUD line per NON-DEFEATED adversary from `combatants()`
-            // + the per-adversary reads (identity `id -
-            // adversary_id_base`, the state word, `health_bar`) with
-            // the defeat tally header (`defeated_count()`/`count()`)
-            // and the aim-selected target marker (D's targeting
-            // hook). The per-adversary lines and the
-            // `Cue::AdversaryDefeated` per-defeat wiring land with
-            // A's + D's compilable forms.
+            // multi-adversary block): the wave-capable encounter path
+            // carries the per-adversary HUD lines (`EncounterDemo::hud`
+            // reads the spine's adversary world) and the per-defeat
+            // `Cue::AdversaryDefeated` (`encounter_frame::cues_for`).
+            // `EncounterHud` has no separate defeat tally or
+            // aim-selected target marker — those would be new surface,
+            // not a stale integration promise. This single-adversary
+            // module reads `adversary(0)` directly (below); the two
+            // paths are separate by design.
             let player_bar = health_bar(demo.encounter.player.current, demo.encounter.player.maximum);
             let adversary = demo.spine.world().adversary(0);
             let adversary_bar = health_bar(adversary.health.current, adversary.health.maximum);

@@ -88,10 +88,10 @@ Document a small glTF subset, beginning with a static mesh and material. Give as
 
 | Decision point | Evidence needed |
 |---|---|
-| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. A [reproduced backup source-path alias](engineering-excellence/WORKLOG-SOL.md#pr-2-stop-record--a-missing-source-aliases-the-journal-lock) keeps this gate open. |
+| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. The [reproduced backup source-path alias](engineering-excellence/WORKLOG-SOL.md#pr-2-stop-record--a-missing-source-aliases-the-journal-lock) is **source/test-closed**: the read-only source/chain validation runs before the journal lock (`backup.rs:857-874`) and `pp_b1_backup.rs:423-480` carries the regression (C0 baseline executed it in `pp_b1_backup` at 17/0/1). Exact-HEAD execution and the owner's valuable-data decision are still required; power-loss durability remains a separate evidence class. |
 | Expose restore in the product | Bare filenames, existing destinations, and a second-destination failure all produce the expected filesystem state. |
 | Claim Unix power-loss durability | The publication protocol covers the new backup directory’s parent, including failure at the final sync. |
-| Offer project exchange or “import as copy” | Specify how the imported project gets its identity and prove the original and copy can evolve independently. The current bound restore accepts only the original logical root. [Restore contract](../crates/engine-slice/src/backup.rs#L1355) |
+| Offer project exchange or “import as copy” | Specify how the imported project gets its identity and prove the original and copy can evolve independently. The current bound restore accepts only the original logical root. [Restore contract — `restore_backup`](../crates/engine-slice/src/backup.rs#L1407) (bound-root authorization at [`#L1420-L1434`](../crates/engine-slice/src/backup.rs#L1420-L1434)) |
 | Hand viewport builds to testers | Both existing interactive demo callers survive an out-of-date present. The editor continues after resize, minimize, and restore on the physical GPU. |
 | Distribute the alpha | The clean-machine authoring walkthrough passes, headless deterministic checks pass, and renderer teardown handles failed replacement cleanly. |
 

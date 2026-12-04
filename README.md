@@ -119,6 +119,11 @@ cargo run --release -p engine-slice -- --sim --ticks 300    # the deterministic 
 cargo run --release -p engine-slice -- --fingerprint-selftest  # the pinned engine/state fingerprints
 ```
 
+With zero arguments the binary follows the owner-ruled front-door contract:
+presentation + SQLite builds open the project hub, headless builds refuse
+typed (no silent prompt), and the workbench stdin prompt is available only
+through explicit `--stdin`; `--app` remains the explicit hub route.
+
 [Player controls](docs/PLAYER-INPUT.md) covers rebinding, mouse sensitivity, and encounter HUD scale.
 
 ### One Corner of the City

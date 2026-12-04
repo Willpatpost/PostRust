@@ -150,12 +150,22 @@ fn asset_path(root: &Path, hash: &Hash) -> PathBuf {
     root.join(ASSET_DIR).join(hash.hex())
 }
 
-// The import flow (the m5c lane, dispatched after this one lands)
-// is the production consumer of this Project surface; the battery
-// below is its first. The allow silences the not-yet-wired methods
-// in the non-test build only (an allowed item stays a live root,
-// so the store's own helpers below it stay covered with it).
-#[allow(dead_code)]
+// (dec2 F-20, 2026-12-04, compiler-verified at 90e5026 by the
+// force-warn dead_code census across all three feature shapes)
+// The production consumer is the LANDED hub import flow — the
+// mesh form's register/attach and the composed scene's read, plus
+// the project screen's references readout — all under the
+// `presentation` feature: the surface is LIVE in the default
+// composition and dead ONLY in the E10 headless composition
+// (`--no-default-features --features sqlite`), where this module
+// still compiles (the store is pure CPU + the project dir, M5
+// §1d) but its presentation-gated consumer does not. The allow
+// therefore fires in the headless shape only (an allowed item
+// stays a live root, so the store's own helpers above and the
+// refusal type stay covered with it); in the presentation shape
+// there is NO suppression — if the import flow ever stops
+// consuming the surface, the compiler speaks.
+#[cfg_attr(not(feature = "presentation"), allow(dead_code))]
 impl Project {
     /// Registers admitted asset bytes into the project's asset
     /// store and returns their reference (the identity + the kind

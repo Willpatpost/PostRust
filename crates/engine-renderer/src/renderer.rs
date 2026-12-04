@@ -1136,7 +1136,9 @@ impl Renderer {
         // shadow, skinned, shadowed-populated, reflection, and post
         // families) cannot survive the swap without a rebuild against
         // the new scene (the dynamic-count generalization the
-        // `scene_contract_design.rs` migration plan flags), so a
+        // CA-14 design record's migration plan flags,
+        // `docs/engineering-excellence/designs/CA-14-scene-contract.md`),
+        // so a
         // renderer with ANY of them live keeps the typed refusal,
         // naming the blockers. The swappable shape — no scene-backed
         // frame drew yet (the attach-only renderer) — holds the old

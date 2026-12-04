@@ -1294,6 +1294,14 @@ pub(crate) type DiscoveredKeys = std::collections::BTreeMap<Vec<u8>, (Hash, Hash
 /// (V2X-CP2) The medium-based convenience wrapper — the production
 /// paths use the reader-generic form under their own coordination;
 /// this one remains for the in-crate regression suites.
+// (dec2 F-20, 2026-12-04, compiler-verified at 90e5026 by the
+// force-warn dead_code census in both feature shapes) Dead in
+// every non-test build: the only consumers are the in-crate CP1
+// equivalence regressions (`local/exclusion_tests.rs`, cfg(test));
+// production composes the reader-generic `discover_keyed_set_via`
+// under its own coordination. The allow is scoped to exactly this
+// fn and the non-test cfg — the census names no other item under
+// it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn discover_keyed_set(
     medium: &mut dyn CanonicalMedium,

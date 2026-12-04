@@ -14,7 +14,7 @@
 //!
 //! **Canonical confirmation (the rule, never relaxed):** a
 //! consequence is confirmed iff (1) the revision carrying its
-//! `consequence-batch/1` content object is **included in the verified
+//! `consequence-batch/2` content object is **included in the verified
 //! chain** — re-read and hash-verified through the medium, never a
 //! bare `Accepted`, never inferred from time, local receipts,
 //! counter matches, T1 fsync, or caches; (2) the batch object is read
@@ -27,7 +27,7 @@
 //! [`PipelineError::ConfirmationInvalid`], never a false T3.
 //!
 //! **The canonical batch (requirement A):** the multi-key batch is a
-//! versioned `consequence-batch/1` content object referenced via the
+//! versioned `consequence-batch/2` content object referenced via the
 //! revision's `content_refs` — carrying the complete validated key
 //! set with per-consequence occurrence coverage — never an opaque
 //! batch idempotency key. The revision's idempotency key **is** the
@@ -1610,7 +1610,7 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     }
     /// Opens the verifier: the session-open chain walk (O(chain),
     /// documented honestly — never per tick) collects every
-    /// chain-confirmed key from the `consequence-batch/1` objects and
+    /// chain-confirmed key from the `consequence-batch/2` objects and
     /// establishes the founding authority.
     pub fn open(medium: M) -> Result<Self, PipelineError> {
         let tier = medium.durability_tier();
@@ -2611,7 +2611,7 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
 
     /// The verified chain walk: re-reads every new record
     /// (hash-verified by the medium) from the head down to the last
-    /// processed revision, collects every `consequence-batch/1`
+    /// processed revision, collects every `consequence-batch/2`
     /// entry per key (the suppression authority), and promotes
     /// tracked keys. Non-batch content objects are skipped — the
     /// store is domain-agnostic; only consequence batches carry
@@ -2882,7 +2882,7 @@ impl<M: CanonicalMedium> CommitPipeline<M> {
     /// boundary — the batch collection stops there, the founding
     /// arrives from the ledger's directory, and the medium's own cold
     /// walk remains the ancestry verifier below) collects every
-    /// chain-confirmed key from the `consequence-batch/1` objects,
+    /// chain-confirmed key from the `consequence-batch/2` objects,
     /// promotes them, and establishes the founding authority.
     ///
     /// (CA-17 stage 2) THE OPEN RESTAGE: the tracked identities whose
