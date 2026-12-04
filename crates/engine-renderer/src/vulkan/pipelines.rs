@@ -2089,8 +2089,10 @@ impl PipelineState {
     /// and the post chain (its pipelines bind the corner group's
     /// layouts) — cannot survive a live-scene swap without a rebuild
     /// against the NEW scene's resources (the dynamic-count
-    /// generalization `scene_contract_design.rs`'s migration plan
-    /// step 1 flags). A replacement attach on a renderer with ANY of
+    /// generalization the CA-14 design record's migration plan
+    /// flags,
+    /// `docs/engineering-excellence/designs/CA-14-scene-contract.md`).
+    /// A replacement attach on a renderer with ANY of
     /// these live refuses typed, naming them; the swappable shape is
     /// the attach-only renderer (no scene-backed frame drew yet —
     /// the CI/test shape and the author-then-replace flow). The

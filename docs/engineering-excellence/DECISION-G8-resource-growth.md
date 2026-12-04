@@ -97,8 +97,9 @@ reap) WHEN no scene-binding pass family exists (shadow depth, skinned retained, 
 skinned, shadowed-populated, wet reflection, post — the families that bind the live
 scene's buffers or the corner group's layouts). If any exists, the attach keeps a typed
 refusal naming the blockers: those families need the dynamic-count rebuild against the
-new scene (`scene_contract_design.rs`'s migration plan step 1 — the flagged
-generalization). The swappable shape (attach-only renderer, no scene-backed frame drew)
+new scene (the CA-14 design record's migration plan step 1 — the flagged
+generalization, `docs/engineering-excellence/designs/CA-14-scene-contract.md`). The
+swappable shape (attach-only renderer, no scene-backed frame drew)
 covers the CI/test composition and the author-then-replace flow.
 
 **Rationale.** G4 landed the ledger as the data contract with the retirement wiring

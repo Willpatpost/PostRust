@@ -150,13 +150,14 @@ bars = owner rig, §1). Each entry names its natural landing surface as the reco
 - **3.6 G8 scene-swap family generalization + the pose tier's versioned descriptor
   sets.** WHAT: the D-G8-4 boundary — `attach_scene` replacement currently keeps a
   typed refusal while any scene-binding pass family is live; the dynamic-count rebuild
-  (the scene_contract_design migration plan step 1) removes blockers one family at a
-  time. And D-G8-3's follow-up — versioned DESCRIPTOR SETS for the pose tier (new
-  pools/sets per pose generation, the shadowed family's binding-5 sets included; the
-  pure `VersionedBackings` model already carries the contract). THE BAR: rig ink gates
-  pin the current set topology; retirement provable per-slot; the audit's "version
-  backing buffers AND THEIR DESCRIPTOR SETS". POINTERS: register R10 flags F-G8-1/F-G8-2;
-  [DECISION-G8](DECISION-G8-resource-growth.md) D-G8-3/D-G8-4.
+  (the CA-14 design record's migration plan step 1,
+  `docs/engineering-excellence/designs/CA-14-scene-contract.md`) removes blockers one
+  family at a time. And D-G8-3's follow-up — versioned DESCRIPTOR SETS for the pose
+  tier (new pools/sets per pose generation, the shadowed family's binding-5 sets
+  included; the pure `VersionedBackings` model already carries the contract). THE BAR:
+  rig ink gates pin the current set topology; retirement provable per-slot; the
+  audit's "version backing buffers AND THEIR DESCRIPTOR SETS". POINTERS: register R10
+  flags F-G8-1/F-G8-2; [DECISION-G8](DECISION-G8-resource-growth.md) D-G8-3/D-G8-4.
 - **3.7 X2 CI archival wiring + the runbook `/2` vocabulary.** WHAT: the archival
   mechanism is available but unwired — a release pipeline can stamp
   `S7_BUILD_REVISION` / `S7_BUILD_TREE_STATUS` for archival artifacts; wiring it into a
