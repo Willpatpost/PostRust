@@ -120,9 +120,11 @@ cargo run --release -p engine-slice -- --fingerprint-selftest  # the pinned engi
 ```
 
 With zero arguments the binary follows the owner-ruled front-door contract:
-presentation + SQLite builds open the project hub, headless builds refuse
-typed (no silent prompt), and the workbench stdin prompt is available only
-through explicit `--stdin`; `--app` remains the explicit hub route.
+presentation + SQLite builds open the project hub; a presentation build
+without SQLite refuses typed, naming the missing persistence backend the
+hub needs; headless builds refuse typed (no silent prompt); and the
+workbench stdin prompt is available only through explicit `--stdin`;
+`--app` remains the explicit hub route.
 
 [Player controls](docs/PLAYER-INPUT.md) covers rebinding, mouse sensitivity, and encounter HUD scale.
 
