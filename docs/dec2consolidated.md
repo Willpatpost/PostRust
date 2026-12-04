@@ -1,8 +1,10 @@
 # PostRust — December 2026 consolidated audit register and program
 
-**Status:** PROPOSED REGISTER OF RECORD, pending owner ratification. Compiled 2026-12-03
-by the technical-lead (GLM) session. Nothing in this file was executed; it is a
-consolidation of three independent read-only audits, all at tree
+**Status:** THE MAINTAINED CONTROL-PLANE ENTRY DOC (CD-07 RULED: ADOPT, 2026-12-04 —
+the `docs/README.md` pointer + the §6 DECISIONS folds are the adoption's first
+housekeeping step, this commit; the three source audits remain provenance, unchanged).
+Compiled 2026-12-03 by the technical-lead (GLM) session. Nothing in this file was
+executed; it is a consolidation of three independent read-only audits, all at tree
 `5c9d9d9b79888f781086312e381df0a2813d94ce` (PR #140 merge).
 
 ## 0. Provenance, supersession, and reading rules
@@ -507,24 +509,27 @@ Exit criteria per stage: `dec2audit.md` §9.2–9.7 and Appendix D (definition o
 
 ---
 
-## 6. Owner decision register (merged; PENDING RATIFICATION)
+## 6. Owner decision register (merged; rulings fold in as event-time row annotations)
 
 Their = `dec2audit.md` §12 (1–7); GLM = `GLMForwardPlanDec2.md` §11 (D-1..D-10);
-NEW = created by this consolidation.
+NEW = created by this consolidation. Ruled outcomes fold onto their rows as
+event-time **RULED** annotations quoting `dec2rulings.md`, the lead-maintained owner
+ruling log (the 2026-12-04 morning set + its contact-session supplement); unruled
+rows keep their tabled recommendations at their natural gates.
 
 | # | Decision | Recommendation | Source |
 |---|---|---|---|
 | CD-01 | Cleanup authorization: C0–C5 as behavior-preserving, separately reviewed landings | Approve | Their 1 + GLM P0 |
 | CD-02 | **First structural split** — the one ordering conflict: `app/hub.rs` (editor decomposition; `app.rs` stays composition point) vs `engine-shell/src/audio.rs` (consumer-justified dual surface) then `crossing.rs` | Either is evidence-supported; audio.rs is the smaller/risk-lighter first landing, hub.rs the higher-product-value one; `crossing.rs` qualifies now under both; `spine.rs` last | Their 2 vs GLM P0.5 (NEW framing) |
-| CD-03 | Audio non-finite policy (F-08): deterministic guarded fallback + counted refusal on the three entry points, or tested caller-side finiteness boundary | The hardening (matches the crate's fail-visible pattern) | Their 3 = GLM D-7 |
-| CD-04 | Scene-document migration: authorize the D0 design + compatibility/migration contract before implementation | Approve D0 as specified | Their 4 |
+| CD-03 | Audio non-finite policy (F-08): deterministic guarded fallback + counted refusal on the three entry points, or tested caller-side finiteness boundary | The hardening (matches the crate's fail-visible pattern). **RULED 2026-12-04 — the hardening:** deterministic guarded fallback + counted refusal at the three entry points (`pan_from_listener`'s `inf/inf`, `attenuation`'s NaN distance, the mixer guards), the crate's fail-visible pattern; the dispatch lane is running | Their 3 = GLM D-7 + dec2rulings 2026-12-04 |
+| CD-04 | Scene-document migration: authorize the D0 design + compatibility/migration contract before implementation | Approve D0 as specified. **RULED 2026-12-04 — RATIFIED AS LANDED:** D0 (PR #150, `docs/engineering-excellence/designs/R2-D0-scene-document-contract.md`) with OD-1..OD-10 as recommended; D1 authorized; D2/D3 at their natural staircase gates; the ruling stands on its own today — the overnight row's content doubly ratified, its provenance not (the record-truth finding) | Their 4 + dec2rulings 2026-12-04 |
 | CD-05 | Performance evidence cadence: current-HEAD baseline capture + owner-rig W6/W7/W11 sessions before any optimization claim | Approve; schedule the first rig session after C0 | Their 5 + GLM 1e |
-| CD-06 | Alpha sequence: keep distribution closed until the M5 gates pass; choose first-run sample authoring vs fixed-path tooling post-alpha | Keep closed; first-run authoring at the installed path | Their 6 + GLM Phase 2 |
-| CD-07 | Control-plane adoption: make this register the maintained entry document (docs-gate/CI coverage) with the three sources as provenance, or keep everything as dated snapshots | Adopt on ratification; then the control-plane pointer + DECISIONS rows land as the first housekeeping commit | Their 7 (generalized) + NEW |
+| CD-06 | Alpha sequence: keep distribution closed until the M5 gates pass; choose first-run sample authoring vs fixed-path tooling post-alpha | Keep closed; first-run authoring at the installed path. **RULED 2026-12-04 (the morning set's contact-session supplement): stays closed until the M5 gates pass — no action**; the post-alpha first-run authoring choice stays at its gate | Their 6 + GLM Phase 2 + dec2rulings 2026-12-04 |
+| CD-07 | Control-plane adoption: make this register the maintained entry document (docs-gate/CI coverage) with the three sources as provenance, or keep everything as dated snapshots | Adopt on ratification; then the control-plane pointer + DECISIONS rows land as the first housekeeping commit. **RULED 2026-12-04 — ADOPT:** this register becomes the maintained control-plane entry doc; the `docs/README.md` pointer + these §6 folds are the adoption's first housekeeping step (this commit); the three source audits remain provenance, unchanged | Their 7 (generalized) + NEW + dec2rulings 2026-12-04 |
 | CD-08 | Goal posture: "most optimized" pursued within the tie-break law (determinism/correctness outrank speed) — the law is the moat, not the brake | Keep the law | GLM D-1 |
 | CD-09 | Scripting ladder timing: Rust-native step 1 now; Rhai/wasmi gate only on measured external need | As stated | GLM D-2 |
 | CD-10 | Dependency additions under breadth pressure (fonts, physics sub-features, netcode transport): each against the elimination ladder | Hand-roll-first, case-by-case | GLM D-3 |
-| CD-11 | The two unratified policies on destructive persistence paths (F-23): deletion-prefix resume Option A/B/C; prior-batch premise trust. **Evidence note (dec2-sweep1 at `90e5026`, behavior only):** the SQLite provider's pass 1 deletes inside ONE transaction (`sqlite/reclaim_exec.rs:496-498`), so a genuine interruption rolls back to all-present; a deletion-prefix-shaped absence on SQLite is therefore always external degradation, yet the provider accepts it under the same pending Option A/B/C tolerance (`:499-504`). The local provider's genuine-interruption rationale does not transfer to SQLite. This records the accepted current shape and does not ratify or recommend an option | Ratify before Phase R4 grows the write surface; the owner decision must account for the SQLite atomic-rollback nuance | GLM D-4 + dec2-sweep1 §4 |
+| CD-11 | The two unratified policies on destructive persistence paths (F-23): deletion-prefix resume Option A/B/C; prior-batch premise trust. **Evidence note (dec2-sweep1 at `90e5026`, behavior only):** the SQLite provider's pass 1 deletes inside ONE transaction (`sqlite/reclaim_exec.rs:496-498`), so a genuine interruption rolls back to all-present; a deletion-prefix-shaped absence on SQLite is therefore always external degradation, yet the provider accepts it under the same pending Option A/B/C tolerance (`:499-504`). The local provider's genuine-interruption rationale does not transfer to SQLite. This records the accepted current shape and does not ratify or recommend an option | Ratify before Phase R4 grows the write surface; the owner decision must account for the SQLite atomic-rollback nuance. **RULED 2026-12-04 — IN SHAPE, implementation guarded:** the SQLite provider refuses a deletion-prefix-shaped absence, typed as external degradation; the local provider's tolerance is evidence-gated — accepted only where the hash-chained journal proves the interruption at exactly that point; prior-batch premises are trusted only where the journal chain proves them; the implementing lane tables the source audit's verbatim Option A/B/C mapped to this shape BEFORE implementing; any divergence is stop-and-record, never silent reinterpretation | GLM D-4 + dec2-sweep1 §4 + dec2rulings 2026-12-04 |
 | CD-12 | Scratch-key (F-11): corrected doc now, or strengthen the entropy source within the zero-dep pillar | Corrected doc; revisit only if scratch transport crosses a trust boundary | GLM D-5 |
 | CD-13 | `CUES` table (F-28): keep pinned or generate during the audio.rs split (removing the hazard class) | Generate during the split — if CD-02 picks audio.rs first; otherwise a standalone landing | GLM D-6 (conditioned by CD-02) |
 | CD-14 | `WIRE_MAXIMUM` (F-24): leave documented default + convention-enforced `restore_with_limits`, or make limits mandatory at the crossing | Leave open until the v2 anchor lands; then mandatory | GLM D-8 |
