@@ -304,8 +304,3 @@ be taken on the coordinated post-pp2c tree in C3.
 
 None at C0. (S-01..S-07 are register-completeness findings, tracked in Part A,
 not unrelated code defects.)
-
-### B.7 Found, not in register (unrelated defects)
-
-None at C0. (S-01..S-07 are register-completeness findings, tracked in Part A,
-not unrelated code defects.)
