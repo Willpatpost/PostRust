@@ -97,3 +97,23 @@ pub mod sustained_load;
 pub mod window_demo;
 pub mod worker;
 pub mod world;
+
+// (dec2 flake corrective, 2026-12-04) The shared per-test-binary temp-root
+// sequence for this crate's lib tests (the engine-persist test_roots twin;
+// run 47370583031's same-nanosecond collision class retired the
+// SystemTime-nanos lottery). One counter per binary: it cannot return
+// twice, so concurrent same-label roots cannot collide; cross-process
+// uniqueness stays the pid's job, already carried by every migrated
+// format string.
+#[cfg(test)]
+pub(crate) mod test_roots {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    /// The next unique component for a test temp root (monotonic within
+    /// this test binary).
+    pub(crate) fn next_seq() -> u64 {
+        SEQ.fetch_add(1, Ordering::SeqCst)
+    }
+}
