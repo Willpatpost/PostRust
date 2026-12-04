@@ -47,7 +47,7 @@ cargo run -p engine-slice -- --app open "./Test Project"
 
 Grow an app module and an `--app` entry point inside engine-slice. Provide New, Open, Recent Projects, Settings, Guides, and Quit. Store preferences separately from project data. Use a campaign root for project identity and locking. Support one project per editor instance.
 
-Define what is authored, what belongs to a running simulation, and what is a local preference. The existing recovery API returns a `Spine<NpcWorld>`, a `RegionDirector`, and a session crossing. The editor also needs stable object IDs, transforms, asset references, and a versioned representation of edits. Work out how one authored object saves and recovers before committing several UI panels to that format. [Session recovery](../crates/engine-slice/src/crossing.rs#L3333)
+Define what is authored, what belongs to a running simulation, and what is a local preference. The existing recovery API returns a `Spine<NpcWorld>`, a `RegionDirector`, and a session crossing. The editor also needs stable object IDs, transforms, asset references, and a versioned representation of edits. Work out how one authored object saves and recovers before committing several UI panels to that format. [Session recovery — `recover_at`](../crates/engine-slice/src/crossing/session/recovery.rs#L32)
 
 **Exit demonstration.** Create two projects, close and reopen each, and open them in separate processes. A second writer to one project receives a useful refusal. A missing recent project leaves the hub usable. Headless simulation still builds and runs.
 
