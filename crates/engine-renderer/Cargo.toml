@@ -36,8 +36,11 @@ sdl3 = { version = "=0.20.0", default-features = false, features = ["build-from-
 engine-core = { path = "../engine-core" }
 # The deterministic animation core (A06 extraction, DECISION-A06 §4
 # E-S1, owner-approved per D-EE-10 §2): the pure pose/skeleton/
-# sampling machinery, re-exported through the animation
-# compatibility shim so every existing import path is stable.
+# sampling machinery and the single-block pose byte serialization —
+# this crate is their canonical home. Post-E-S3 the renderer's
+# `animation` module is the GPU packing layer with crate-internal
+# aliases of this crate; the stable public paths are the
+# `engine_renderer::` root re-exports (dec2 F-13, 2026-12-04).
 engine-animation = { path = "../engine-animation" }
 # Debug-overlay font: public-domain 8x8 bitmap data, no code (Stage 2
 # authorization item 4 — minimal overlay, no UI framework).

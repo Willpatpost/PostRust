@@ -195,6 +195,13 @@ shim.** (ERGO — AUD-DOC-04 row 6, 08 SC-01.) `engine-animation/src/lib.rs:6-12
 `:378-387`; `engine-renderer/src/animation.rs:271-275`; `engine-renderer/Cargo.toml:21-25`.
 Truth: `engine-animation` is canonical; the renderer owns GPU packing and internal
 aliases; selected stable paths are root re-exports. [V]
+**dec2-s2repairs event-time annotation (2026-12-04, this PR):** the
+`engine-renderer/Cargo.toml` dependency comment is repaired to the E-S3 truth —
+`engine-animation` canonical, the renderer's `animation` module the GPU packing
+layer with crate-internal aliases, the stable public paths the
+`engine_renderer::` root re-exports. The other F-13 sites were already healed on
+the settled head `39a22c2` (sweep2 W8, file:line: `engine-animation/src/lib.rs:1-20`;
+`engine-renderer/src/animation.rs:1-11`, `:271-277`).
 
 **F-14 — the editor roadmap keeps a closed safety gate and a drifted anchor; the
 backup/restore status needs three-state wording.** (ERGO — AUD-DOC-05 + AUD-SAFE-02;
