@@ -326,7 +326,11 @@ CARGO_TARGET_DIR=/tmp/opencode/pp1l-build cargo build --release -p engine-slice
   the m5d-era `a027061` tree's number; the wf1 front-door landing
   changed `main.rs` and with it the exe, so THIS tree's fresh
   measurement governs (the pp0l lane measures independently at the
-  same tree; the seat reconciles at integration).
+  same tree; the seat reconciles at integration). CLASS NOTE (the
+  build-requirements statement below): this measurement is the
+  POD-CLASS build — offscreen/dummy video backends only; a
+  desktop-class build produces different bytes, so the recorded
+  sha is the evidence record, not the shippable exe.
 - **`ldd` prints EXACTLY the libc family** (exit 0):
 
   ```text
@@ -371,6 +375,86 @@ CARGO_TARGET_DIR=/tmp/opencode/pp1l-build cargo build --release -p engine-slice
 shipped files.** Every dependency is in-box (glibc) or built in
 (SDL static, SQLite bundled, shaders embedded); and — only when a
 window opens — the system Vulkan loader plus a driver.
+
+### The Linux build-requirements statement (the SDL backend set — pp0l §3.4–3.5)
+
+SDL is VENDORED-STATIC and compiles the video backends the BUILD
+machine's development headers allow — the one build-requirements
+fact a Linux alpha assembler must know (the owner's 2026-12-03
+requirement on the pp1l docs: the SDL backend-set finding must be
+carried IN the docs; this is that carrying).
+
+- **The linkage (the Windows enumeration's fact, unchanged):** the
+  engine links SDL through the wrapper's `build-from-source-static`
+  feature — vendored SDL 3.4.18 (crate `sdl3-src` 3.4.18) built by
+  CMake at `cargo build` time, linked statically into the exe; no
+  system SDL anywhere (`crates/engine-shell/Cargo.toml` and
+  `crates/engine-renderer/Cargo.toml`, both `sdl3 = "=0.20.0"`).
+- **The console-build enabler (verified on this branch):** both
+  crates carry `sdl-unix-console-build` on `sdl3-sys = "=0.7.2"`
+  under `[target.'cfg(unix)'.dependencies]`
+  (`grep sdl-unix-console-build crates/engine-renderer/Cargo.toml`
+  → the crate's line 57, exit 0; engine-shell carries its copy
+  beside its wrapper entry — the isolated release battery builds
+  engine-renderer alone, so the enabler must live there too;
+  inert on Windows). SDL's own semantics, read in the vendored
+  source (`cmake/macros.cmake`, the pp0l §3.5 research): WITHOUT
+  the feature, a Unix build that finds NEITHER X11 NOR Wayland
+  development libraries is a configure FATAL_ERROR; WITH it, the
+  check is skipped and whatever backends ARE found still compile
+  in — console mode permits the headless build, it does not
+  disable x11.
+- **A desktop-capable Linux alpha therefore requires the X11 (or
+  Wayland) development libraries present at BUILD time** — the
+  dev-header set the pod's SDL CMake cache named NOTFOUND (X11
+  headers; Xcursor/Xext/Xfixes/Xinput2/Xrandr/Xrender; pkg-config;
+  wayland-scanner). This is a BUILD-ENVIRONMENT difference, never
+  a Cargo.toml change, and the same tree keeps building headless
+  on CI runners without the headers — the console-build feature
+  guarantees exactly that (the cross-platform build-matrix
+  question the pp0l §3.5 assessment recorded as an owner
+  decision, never a lane's convenience).
+- **A pod-class build is offscreen/dummy-only and refuses real X11
+  typed — good behavior, and this doc keeps saying so:** measured
+  at `5c9d9d9` (pp0l §3.4, with the Xvfb display PROVEN live at
+  that moment, so the refusal is attributable precisely to the
+  static SDL's backend set — not the display, not the engine),
+  every entry point refuses immediately, fail-closed, with the
+  corrective hint:
+
+  ```text
+  $ DISPLAY=:99 SDL_VIDEODRIVER=x11 engine-slice --window --frames 120
+  error: x11 not available
+  (no graphical session available? use `--window --dummy` for the headless smoke)
+  EXIT 1 — immediate, typed
+  ```
+
+  With `SDL_VIDEODRIVER` unset on the same live display:
+  `error: No available video device`, EXIT 1; with
+  `SDL_VIDEODRIVER=offscreen`: the window leg runs green (the
+  offscreen driver ignores DISPLAY entirely). No silent fallback,
+  no crash — the fail-closed posture the walkthrough checklist's
+  refusal legs rely on.
+- **The measured-class distinction (doc-truth):** the recorded exe
+  measurement above — 12,189,216 bytes, sha256 `81b9ab7b…` — is
+  the POD-CLASS (offscreen/dummy-only) build: the pod has no
+  X11/Wayland dev headers, so its vendored SDL compiled
+  `SDL_VIDEO_DRIVER_DUMMY` + `SDL_VIDEO_DRIVER_OFFSCREEN` only
+  (the build's `SDL_build_config.h`; the exe's `strings` carries
+  `dummy`/`offscreen` and NO x11/wayland/kmsdrm driver
+  descriptor). A DESKTOP-CLASS build — the build a shippable
+  Linux alpha needs, assembled where the dev headers exist —
+  compiles the real video backends in and PRODUCES DIFFERENT
+  BYTES. The docs must not imply the recorded bytes are the
+  shippable ones: they are the pod-class evidence record;
+  RE-MEASURE the size and sha at Linux alpha assembly. The
+  walkthrough checklist below presumes the desktop-class build (a
+  pod-class exe cannot open a real window, by construction). The
+  copy-list conclusion is UNCHANGED in both classes: SDL's x11
+  backend builds `SDL_X11_SHARED` — it dlopens `libX11.so.6` at
+  RUNTIME, and a machine with a desktop (every tester machine)
+  already has the runtime libraries, so nothing links into the
+  exe and the three-entry copy list ships no fourth library.
 
 ### The honest clean-machine caveat (the first-Linux-tester model)
 
