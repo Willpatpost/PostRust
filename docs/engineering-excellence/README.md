@@ -180,6 +180,7 @@ snapshot above.
 | `designs/T10-oversized-lane.md` | kept: cited by the live audit's SIM-08 finding (removable when the audit becomes historical) |
 | `designs/R2-D0-scene-document-contract.md` | kept: the dec2 R2 D0 scene-document contract (CD-04's approved D0, PROPOSED for owner ratification; the D1–D3 stages cite it — removable when R2 D3 closes) |
 | `designs/CA-14-scene-contract.md` | kept: the scene-contract design record relocated byte-identically from the engine-renderer crate by dec2 C2, cited by the renderer's scene-binding-family docs (removable when the G8 family generalization lands) |
+| [`R3-RIG-LEG-PREP.md`](R3-RIG-LEG-PREP.md) | kept: the dec2 R3 prep lane's owner-rig checklist for the M5 distribution gate's two physical legs (the clean-Windows walkthrough + both semaphore-replacement branches on the GPU), with the lane's pod-side headless replay/sample evidence at `39a22c2` (removable when the M5 gate closes and the walkthrough record supersedes it) |
 | `FUTURE-APP.md` | the engine-app product plan (owner-ratified direction, D-EE-13) |
 | `FUTURE-SCRIPTING-AND-DEPS.md` | the scripting ladder, dependency elimination, build-own physics (D-EE-13) |
 
