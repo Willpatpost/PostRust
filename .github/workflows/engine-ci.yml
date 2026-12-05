@@ -1269,6 +1269,40 @@ jobs:
         run: |
           set -o pipefail
           cargo clippy -p engine-slice --no-default-features --features presentation --lib --bins -- -D warnings
+      # (dec2 #163 seats, 2026-12-04 — the owner night relay's
+      # residuals wave, first item) The composition matrix's
+      # missing TEST leg: the clippy seat above proves the
+      # not(sqlite)+presentation arm compiles clean, but the
+      # composition's witness —
+      # presentation_without_sqlite_zero_arguments_refuse_typed_
+      # naming_the_missing_backend, the F-06 fourth-branch
+      # front-door refusal pinned in main.rs's tests module (a
+      # BIN-target test) — was compiled and run by NO CI leg
+      # (the E10 headless step covers the OPPOSITE arm; the
+      # matrix legs run default features; the clippy seat lints
+      # but never executes). The :1194 E10 precedent shape: a
+      # single witness run by full name as the filter argument,
+      # fail-visible both ways (a zero-run filter reports 0
+      # passed; a broken refusal fails its assertion), scoped to
+      # --bins — the target the witness lives in (the
+      # sqlite-gated integration tests do not compile under
+      # not(sqlite) by design, the sqlite legs own them — the
+      # clippy seat's own scoping note). MEASURED green at the
+      # base head d9ce2be (exit 0, the witness named with
+      # "1 passed; 17 filtered out"; RED-first: a doctored
+      # expected-refusal string in the witness flips this seat
+      # RED at exit 101 while the default-features legs stay
+      # green). No count-gate surface: this step pins no counts
+      # (the E10 single-test precedent shape, not a tee'd
+      # count-gated battery) and the selftest censuses anchor to
+      # named count-bearing step blocks — no pin moves (the
+      # selftest verified green before and after this step,
+      # identical case set).
+      - name: Witness test on the presentation-without-sqlite composition (#163 seat — presentation on, sqlite off)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p engine-slice --no-default-features --features presentation --bins presentation_without_sqlite_zero_arguments_refuse_typed_naming_the_missing_backend
 
   # (bc9, 2026-11-29 — the owner-directed CI test sharding, the
   # "windows a/b" ask implemented as the per-crate cut) The
