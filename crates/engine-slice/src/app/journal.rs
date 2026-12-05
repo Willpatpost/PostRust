@@ -79,9 +79,9 @@ use engine_persist::{CanonicalMedium, SqliteMedium};
 
 use super::ops::{OP_HISTORY_DEPTH, SceneField, SceneOp};
 use super::scene::{SCENE_FAMILY, decode_family_head};
+use super::service::DOCUMENT_DECODE_LIMITS;
 #[cfg(test)]
 use super::service::ProjectService;
-use super::service::DOCUMENT_DECODE_LIMITS;
 
 /// The journal-recovered undo history: the scene-family chain's
 /// consecutive before/after pairs, OLDEST-first (a served pair
@@ -310,9 +310,7 @@ mod tests {
         for step in 0..count {
             let epoch = medium.read_record(&head).unwrap().epoch;
             let record = RevisionRecord::regular(head, epoch, 10_000 + step as u64)
-                .with_idempotency_key(
-                    format!("postrust/test-history-noise/{step}").into_bytes(),
-                );
+                .with_idempotency_key(format!("postrust/test-history-noise/{step}").into_bytes());
             head = match medium.append(&record, &[], Some(head)).unwrap() {
                 AppendOutcome::Accepted { id, .. } => id,
                 other => panic!("the unrelated append must be accepted: {other:?}"),

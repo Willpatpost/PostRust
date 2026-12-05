@@ -605,7 +605,8 @@ fn the_generated_project_reopens_with_the_reference_translation_and_composition_
     let source = fs::read(&mesh).unwrap();
 
     // THE REOPEN at the born pose.
-    let mut project = ProjectService::open(&root.join("sample-project")).expect("the reopen is clean");
+    let mut project =
+        ProjectService::open(&root.join("sample-project")).expect("the reopen is clean");
     assert_eq!(project.object().id, 1);
     assert_eq!(project.object().translation, [0.0; 3]);
     assert_eq!(project.object().assets, vec![reference]);
@@ -635,7 +636,8 @@ fn the_generated_project_reopens_with_the_reference_translation_and_composition_
         .move_object(1, [1.25, 0.0, -1.5])
         .expect("the edit saves");
     project.close().expect("the close");
-    let reopened = ProjectService::open(&root.join("sample-project")).expect("the second reopen is clean");
+    let reopened =
+        ProjectService::open(&root.join("sample-project")).expect("the second reopen is clean");
     assert_eq!(reopened.object().translation, [1.25, 0.0, -1.5]);
     assert_eq!(
         reopened.object().assets,
@@ -696,7 +698,8 @@ fn a_missing_asset_refuses_at_use_with_the_project_usable() {
     // THE CORRUPT asset: garbage at the identity path refuses typed
     // — never repaired.
     fs::write(&asset, b"tampered").unwrap();
-    let again = ProjectService::open(&root.join("sample-project")).expect("the corrupt reopen is clean");
+    let again =
+        ProjectService::open(&root.join("sample-project")).expect("the corrupt reopen is clean");
     match again.read_asset(&reference) {
         Err(AssetError::Corrupt { hash }) => assert_eq!(hash, reference.hash),
         other => panic!("the corrupt asset refuses typed at use, not {other:?}"),

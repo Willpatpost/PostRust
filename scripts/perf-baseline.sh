@@ -51,7 +51,14 @@
 # FIXED cleared dirs — --app new/open/move and the release --ignored
 # sample-project generator — with per-run path-stripped artifact
 # digests as the project/save-equivalence oracle) are in this runner
-# the same way.
+# the same way. Since R2-D2 (2026-12-05) those arms are also the
+# STABLE SERVICE-BOUNDARY workload: new/open/move create, open,
+# edit, and save through the same ProjectService the hub consumes,
+# and the sample arm composes its document/asset operations there.
+# The boundary's semantic/durability evidence is the D2 service
+# battery; W11 stays a process/RSS/artifact-identity route. No
+# timing-delta or interactive-latency claim follows from the
+# boundary itself (the interactive fields remain owner-rig).
 # See AVAILABILITY.md (written by the summarizer).
 #
 # TRIAL PROTOCOL (07 §6.3, referenced by consolidated §4): timing

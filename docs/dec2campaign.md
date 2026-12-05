@@ -209,6 +209,21 @@ they are not unrelated code defects.
   any merge — and #163's seats/freshness + #167's rebase still owed by the
   pod).
 
+- **D2 W11 service-boundary record (2026-12-05, `ee/dec2-d2`):** the
+  R2-D0 §8 D2 stable workload is the `ProjectService` boundary, not a new
+  timing harness. The existing W11 `new` / `open` / `move` arms drive the
+  `--app` routes that now create/open/edit/save through the same service the
+  hub consumes, and the `sample` arm composes its document/asset operations
+  there too; the route's fresh-process cold-start, RSS/VmHWM, and
+  path-stripped project/save-equivalence oracle therefore measure one stable
+  service-boundary workload. The service battery carries operation and
+  durability semantics. `perf-artifacts/d584443/...` remains the pre-D2
+  measured denominator (the artifact is not rewritten); this lane claims NO
+  timing delta. First usable frame, input-to-present, steady-state
+  interactive, and VRAM remain named owner-rig absences — no interactive
+  latency was measured on the deviceless pod. The companion D2 hotspot delta
+  (hub split shape −19/+28/0, net +9 physical/+9 nonblank) is recorded in the
+  register §2.4.
 - **Night settle record (lead rows pass, 2026-12-04 night, post-#167):** the
   owner's night rulings arrived relay-delivered (armed relay, fired verbatim
   22:05:22Z; archived rig-side in the ergo archive — the ruling of record until

@@ -4748,7 +4748,19 @@ jobs:
           # the workflow's own awk); no new binaries, the census stays
           # 81, ignored/result lines unmoved; the heavy sum control
           # moves 1045 -> 1047 in step.
-          expected=686
+          # (dec2 D2, 2026-12-05, the R2-D0 §8 D2 one
+          # project/application service boundary) +14 engine-slice
+          # lib tests: the 12-witness service battery (every
+          # operation and typed refusal, incl. the REAL SQLite
+          # stale-parent outcome and both REAL Unknown commit
+          # windows), the service's v2 asset-byte witness, and the
+          # recovery walk's total-record-budget witness — MEASURED
+          # 700/48/59 at this tree with this step's exact command
+          # pair incl. the --doc leg (exit 0, zero failures, the
+          # workflow's own awk); no new binaries, the census stays
+          # 81, ignored/result lines unmoved; the heavy sum control
+          # moves 1047 -> 1061 in step.
+          expected=700
           expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

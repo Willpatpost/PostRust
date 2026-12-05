@@ -268,9 +268,9 @@ impl ProjectScreen {
         let outcome = self.edit.frame(snapshot, extent, logical);
         if let Some(before) = outcome.committed {
             let id = self.service.object().id;
-            if let Err(error) = self
-                .service
-                .record_completed_edit(id, before, self.edit.translation())
+            if let Err(error) =
+                self.service
+                    .record_completed_edit(id, before, self.edit.translation())
             {
                 self.refusal = Some(error.to_string());
             }
@@ -675,7 +675,9 @@ impl Hub {
         let path = Path::new(&field.value);
         let result = match choice {
             ProjectChoice::New => match self.preferences.project_directory() {
-                Some(directory) if !path.is_absolute() => ProjectService::create(&directory.join(path)),
+                Some(directory) if !path.is_absolute() => {
+                    ProjectService::create(&directory.join(path))
+                }
                 _ => ProjectService::create(path),
             },
             ProjectChoice::Open => ProjectService::open(path),
@@ -774,11 +776,7 @@ impl Hub {
             return;
         }
         self.error = None;
-        state.play = Some(
-            state
-                .service
-                .derive_play_instance(state.edit.translation()),
-        );
+        state.play = Some(state.service.derive_play_instance(state.edit.translation()));
     }
 
     /// M4: toggles the play pause (the movement clock's freeze —

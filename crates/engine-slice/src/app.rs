@@ -31,9 +31,7 @@ mod preferences;
 pub mod play;
 mod scene;
 pub use scene::assets::AssetError;
-pub use scene::{
-    AssetKind, AssetRef, DocumentDecodeLimits, SceneDocument, SceneObject,
-};
+pub use scene::{AssetKind, AssetRef, DocumentDecodeLimits, SceneDocument, SceneObject};
 #[cfg(feature = "presentation")]
 mod edit;
 // The M5 glTF subset importer (the M4M5 chain §1c): pure CPU over
@@ -75,8 +73,8 @@ pub use hub::run_hub;
 
 mod service;
 pub use service::{
-    EditOp, EditOperation, EditOutcome, HistoryOutcome, ProjectEdit, ProjectService,
-    ServiceError, ServiceResult,
+    EditOp, EditOperation, EditOutcome, HistoryOutcome, ProjectEdit, ProjectService, ServiceError,
+    ServiceResult,
 };
 
 /// The campaign/session half of one open project — the runtime

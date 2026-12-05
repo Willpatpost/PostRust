@@ -60,9 +60,7 @@ use std::mem::size_of;
 
 use engine_core::{Decoder, Encoder, SaveError};
 
-use super::{
-    ASSETS_SECTION_DOMAIN, AssetRef, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN, SceneObject,
-};
+use super::{ASSETS_SECTION_DOMAIN, AssetRef, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN, SceneObject};
 
 /// The v2 document's schema version (§2.1 row 2, OD-9's dual gate:
 /// the domain tag AND this field must both name the form — a
@@ -541,8 +539,7 @@ mod tests {
     use super::super::super::{ProjectRuntime, ProjectService};
     use super::super::{
         ASSETS_SECTION_DOMAIN, AssetKind, AssetRef, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN,
-        SCENE_FAMILY, SceneObject, load as load_v1, load_document, save as save_v1,
-        save_document,
+        SCENE_FAMILY, SceneObject, load as load_v1, load_document, save as save_v1, save_document,
     };
     use super::{
         DOCUMENT_VERSION, DocumentDecodeLimits, MAX_DOCUMENT_ASSETS, MAX_DOCUMENT_OBJECTS,
@@ -661,7 +658,6 @@ mod tests {
         drop(medium);
         runtime.close().unwrap();
     }
-
 
     /// Parses a lowercase hex string into bytes (the pin form).
     fn bytes_from_hex(text: &str) -> Vec<u8> {

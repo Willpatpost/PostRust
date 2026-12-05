@@ -416,11 +416,7 @@ fn append_prepared_document(
     prepared: PreparedDocumentAppend,
 ) -> Result<AppendOutcome, String> {
     medium
-        .append(
-            &prepared.record,
-            &[prepared.content],
-            Some(prepared.parent),
-        )
+        .append(&prepared.record, &[prepared.content], Some(prepared.parent))
         .map_err(|error| error.to_string())
 }
 

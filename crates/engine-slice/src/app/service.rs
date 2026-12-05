@@ -208,8 +208,9 @@ impl ProjectService {
     /// upgrade: the born document embeds the pinned v1 born form).
     pub fn create(root: &Path) -> ServiceResult<Self> {
         let runtime = ProjectRuntime::create(root).map_err(ServiceError::Refusal)?;
-        let born = SceneDocument::from_v1_object(&SceneObject::default())
-            .map_err(|error| ServiceError::Refusal(format!("initialize the authored scene: {error}")))?;
+        let born = SceneDocument::from_v1_object(&SceneObject::default()).map_err(|error| {
+            ServiceError::Refusal(format!("initialize the authored scene: {error}"))
+        })?;
         let mut service = Self {
             runtime,
             document: born.clone(),
@@ -341,10 +342,7 @@ impl ProjectService {
     /// sets [`Self::recovery_required`]. The typed channel preserves
     /// all three outcomes for the caller; presentation converts them
     /// to the historical refusal strings only at its edge.
-    pub fn save_document(
-        &mut self,
-        document: &SceneDocument,
-    ) -> ServiceResult<AppendOutcome> {
+    pub fn save_document(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
         self.ensure_writable()?;
         let before = self.document.clone();
         let outcome = self.append_document(document)?;
@@ -590,11 +588,8 @@ impl ProjectService {
         id: u64,
         translation: [f32; 3],
     ) -> ServiceResult<Option<AppendOutcome>> {
-        self.apply_edit_inner(
-            EditOp::MoveObject { id, translation },
-            false,
-        )
-        .map(|outcome| outcome.durability)
+        self.apply_edit_inner(EditOp::MoveObject { id, translation }, false)
+            .map(|outcome| outcome.durability)
     }
 
     /// The offerable undo depth (in-session stack + recovered tail).
@@ -642,11 +637,7 @@ impl ProjectService {
     #[cfg(feature = "presentation")]
     pub fn undo(&mut self) -> ServiceResult<HistoryOutcome> {
         self.ensure_writable()?;
-        let Some(op) = self
-            .ops
-            .next_undo()
-            .or_else(|| self.history.next_tail())
-        else {
+        let Some(op) = self.ops.next_undo().or_else(|| self.history.next_tail()) else {
             return Ok(HistoryOutcome {
                 applied: false,
                 translation: None,
@@ -698,11 +689,8 @@ impl ProjectService {
         id: u64,
         translation: [f32; 3],
     ) -> ServiceResult<Option<AppendOutcome>> {
-        self.apply_edit_inner(
-            EditOp::MoveObject { id, translation },
-            false,
-        )
-        .map(|outcome| outcome.durability)
+        self.apply_edit_inner(EditOp::MoveObject { id, translation }, false)
+            .map(|outcome| outcome.durability)
     }
 
     /// Derives the runtime play instance from a WORKING translation
@@ -734,7 +722,6 @@ impl fmt::Debug for ProjectService {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -756,17 +743,14 @@ mod tests {
 
     fn scratch_root() -> PathBuf {
         let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!(
-                "postrust-service-{}-{seq}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "postrust-service-{}-{seq}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         fs::create_dir(&root).unwrap();
         root
     }
@@ -1006,7 +990,11 @@ mod tests {
         assert_eq!(service.document(), &known);
         assert!(!service.recovery_required());
         let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
-        assert_eq!(audit.head().unwrap(), head, "the refused save appended nothing");
+        assert_eq!(
+            audit.head().unwrap(),
+            head,
+            "the refused save appended nothing"
+        );
         drop(audit);
 
         let mut multi = SceneDocument::from_v1_object(service.object()).unwrap();
@@ -1075,10 +1063,7 @@ mod tests {
         let mut service = ProjectService::create(&restart).unwrap();
         for translation in [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]] {
             service
-                .apply_edit(EditOp::MoveObject {
-                    id,
-                    translation,
-                })
+                .apply_edit(EditOp::MoveObject { id, translation })
                 .unwrap();
         }
         service.close().unwrap();
@@ -1086,22 +1071,10 @@ mod tests {
         let mut reopened = ProjectService::open(&restart).unwrap();
         assert_eq!(reopened.in_session_undo_depth(), 0);
         assert_eq!(reopened.undo_depth(), 2, "the journal tail recovered");
-        assert_eq!(
-            reopened.undo().unwrap().translation,
-            Some([1.0, 0.0, 0.0])
-        );
-        assert_eq!(
-            reopened.undo().unwrap().translation,
-            Some([0.0, 0.0, 0.0])
-        );
-        assert_eq!(
-            reopened.redo().unwrap().translation,
-            Some([1.0, 0.0, 0.0])
-        );
-        assert_eq!(
-            reopened.redo().unwrap().translation,
-            Some([2.0, 0.0, 0.0])
-        );
+        assert_eq!(reopened.undo().unwrap().translation, Some([1.0, 0.0, 0.0]));
+        assert_eq!(reopened.undo().unwrap().translation, Some([0.0, 0.0, 0.0]));
+        assert_eq!(reopened.redo().unwrap().translation, Some([1.0, 0.0, 0.0]));
+        assert_eq!(reopened.redo().unwrap().translation, Some([2.0, 0.0, 0.0]));
         assert!(!reopened.can_redo());
         reopened.close().unwrap();
         fs::remove_dir_all(root).unwrap();
@@ -1233,10 +1206,7 @@ mod tests {
         let journal = dir.join("journal.t1");
         let before = fs::read(&journal).unwrap();
         let refusal = ProjectService::open(&dir).unwrap_err().to_string();
-        assert!(
-            refusal.contains("checked arithmetic overflow"),
-            "{refusal}"
-        );
+        assert!(refusal.contains("checked arithmetic overflow"), "{refusal}");
         assert_eq!(
             fs::read(&journal).unwrap(),
             before,
@@ -1371,9 +1341,8 @@ mod tests {
         let foreign_write = foreign_document.clone();
         let outcome = service
             .append_document_for_test(&candidate, None, || {
-                let mut foreign =
-                    SqliteMedium::open_existing(foreign_dir.join("store.db"))
-                        .map_err(|error| error.to_string())?;
+                let mut foreign = SqliteMedium::open_existing(foreign_dir.join("store.db"))
+                    .map_err(|error| error.to_string())?;
                 match scene::save_document(&mut foreign, &foreign_write, 0)? {
                     AppendOutcome::Accepted { .. } => Ok(()),
                     other => Err(format!("the foreign write was not accepted: {other:?}")),
@@ -1468,7 +1437,11 @@ mod tests {
             let durable = service.load_document().unwrap();
             assert_eq!(
                 durable,
-                if installed { candidate.clone() } else { born.clone() },
+                if installed {
+                    candidate.clone()
+                } else {
+                    born.clone()
+                },
                 "the fault window's durable truth is established by a fresh read"
             );
             assert_eq!(

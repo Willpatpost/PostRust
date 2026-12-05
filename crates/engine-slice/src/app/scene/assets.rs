@@ -171,11 +171,7 @@ impl ProjectService {
     /// never re-derived), so a re-registration finds the file
     /// present and hash-verified and returns the same reference
     /// (dedup and reimport detection by hash comparison, §1d).
-    pub fn register_asset(
-        &self,
-        kind: AssetKind,
-        bytes: Vec<u8>,
-    ) -> Result<AssetRef, AssetError> {
+    pub fn register_asset(&self, kind: AssetKind, bytes: Vec<u8>) -> Result<AssetRef, AssetError> {
         let object =
             StoredObject::new(bytes).map_err(|refusal| AssetError::Inadmissible { refusal })?;
         let hash = object.hash();
@@ -244,10 +240,9 @@ impl ProjectService {
         // The value-producing edit: the runtime never mutates the
         // document in place; the service adopts the new value only
         // after the append is accepted.
-        let edited = self
-            .document()
-            .with_object(object)
-            .map_err(|error| ServiceError::Refusal(format!("the scene edit is invalid: {error}")))?;
+        let edited = self.document().with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
         match self.save_document(&edited)? {
             engine_persist::AppendOutcome::Accepted { .. } => Ok(()),
             outcome => Err(ServiceError::Durability(outcome)),
@@ -383,7 +378,6 @@ mod tests {
         drop(medium);
         runtime.close().unwrap();
     }
-
 
     /// Parses a lowercase hex string into bytes (the pin form).
     fn bytes_from_hex(text: &str) -> Vec<u8> {
@@ -578,8 +572,7 @@ mod tests {
             translation: [1.25, 0.0, -1.5],
             ..SceneObject::default()
         };
-        let moved_document =
-            super::super::SceneDocument::from_v1_object(&moved_object).unwrap();
+        let moved_document = super::super::SceneDocument::from_v1_object(&moved_object).unwrap();
         assert_eq!(moved, moved_document.encode(), "the moved document is v2");
         assert_eq!(
             &moved[51..],

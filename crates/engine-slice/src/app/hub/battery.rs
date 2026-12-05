@@ -690,7 +690,11 @@ mod tests {
                 held,
                 "the last valid value holds — never state a store could not hold"
             );
-            assert_eq!(state.service.in_session_undo_depth(), 1, "the refused commit minted no op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the refused commit minted no op"
+            );
         }
         // The keyboard suspension while the entry is live: an S
         // routes into the entry, not Save (the never-fight key
@@ -716,7 +720,11 @@ mod tests {
             assert!(hub.error.is_none(), "{:?}", hub.error);
             assert!(!state.inspector.is_active());
             assert_eq!(state.edit.translation(), [3.5, held[1], held[2]]);
-            assert_eq!(state.service.in_session_undo_depth(), 2, "the corrected draft committed one op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the corrected draft committed one op"
+            );
         }
         // The cancel path: begin the Y field, type garbage, cancel —
         // the draft discards and the value holds.
@@ -1089,7 +1097,11 @@ mod tests {
                 "the working translation returns"
             );
             assert_eq!(state.edit.dirty(), dirty, "the dirty flag returns");
-            assert_eq!(state.service.in_session_undo_depth(), ops, "the op history returns");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                ops,
+                "the op history returns"
+            );
             assert_eq!(state.outliner.selected(), selected, "the selection returns");
             assert!(!state.inspector.is_active());
         }
@@ -1505,7 +1517,11 @@ mod tests {
                 panic!("new did not open a project");
             };
             let dragged = drag_the_crate_stepwise(state);
-            assert_eq!(state.service.in_session_undo_depth(), 1, "the drag minted its one op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the drag minted its one op"
+            );
             dragged
         };
         {
@@ -1527,7 +1543,11 @@ mod tests {
             let Screen::Project(state) = &hub.screen else {
                 panic!("the commit left the project screen");
             };
-            assert_eq!(state.service.in_session_undo_depth(), 2, "the numeric edit committed an op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the numeric edit committed an op"
+            );
         }
 
         // UNDO — the journaled inverse: the op's before-value (the
@@ -2234,7 +2254,11 @@ mod tests {
                 "reopen/import select nothing"
             );
             let dragged = drag_the_crate_stepwise(state);
-            assert_eq!(state.service.in_session_undo_depth(), 1, "the completed drag minted its one op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the completed drag minted its one op"
+            );
             assert_eq!(
                 state.outliner.selected(),
                 Some(1),
@@ -2277,7 +2301,11 @@ mod tests {
             };
             let numeric = [10.5, dragged[1], dragged[2]];
             assert_eq!(state.edit.translation(), numeric);
-            assert_eq!(state.service.in_session_undo_depth(), 2, "the numeric edit committed an op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the numeric edit committed an op"
+            );
             let program = state
                 .composed_program()
                 .expect("the numeric commit recomposes the placed scene");

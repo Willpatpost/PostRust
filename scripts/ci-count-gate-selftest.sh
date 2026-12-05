@@ -111,6 +111,13 @@
 #      behavior seam): g1 +2 (the gatehouse captured-input replay's
 #      double-run identity + the typed fail-visible divergence teeth)
 #      — g1 684 -> 686, heavy 1045 -> 1047 — 686/1047/69/93),
+#      then the 2026-12-05 dec2 D2 lane (the R2-D0 §8 D2 one
+#      project/application service boundary): g1 +14 (the 12-witness
+#      service battery — every operation/typed refusal, incl. the real
+#      SQLite stale-parent and both real Unknown commit windows — plus
+#      the service's v2 asset-byte witness and the recovery walk's
+#      total-record-budget witness) — g1 686 -> 700, heavy 1047 ->
+#      1061 — 700/1061/69/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -593,7 +600,15 @@ done
 # sum 1045 -> 1047, MEASURED at this tree with the CI's exact
 # command pair incl. the --doc leg, exit 0, zero failures (ignored
 # 69 and result lines 93 unmoved).
-[ "$heavy_sum_p" -eq 1047 ] && note "the three heavy-group passed pins sum to the current aggregate (1047)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1047"
+# (dec2 D2, 2026-12-05, the R2-D0 §8 D2 one project/application
+# service boundary) +14 g1: the 12-witness service battery (every
+# operation/typed refusal, incl. the real SQLite stale-parent and
+# both real Unknown commit windows), the service's v2 asset-byte
+# witness, and the recovery walk's total-record-budget witness —
+# g1 686 -> 700 and the heavy sum 1047 -> 1061, MEASURED at this
+# tree with the CI's exact command pair incl. the --doc leg, exit 0,
+# zero failures (ignored 69 and result lines 93 unmoved).
+[ "$heavy_sum_p" -eq 1061 ] && note "the three heavy-group passed pins sum to the current aggregate (1061)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1061"
 [ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 
