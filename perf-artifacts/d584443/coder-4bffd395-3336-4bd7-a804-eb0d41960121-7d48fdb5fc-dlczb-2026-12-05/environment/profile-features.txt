@@ -1,0 +1,3 @@
+workspace [profile.release] overrides: none (cargo default release profile)
+engine-slice default features: "sqlite", "presentation"
+engine-persist default features: "sqlite"

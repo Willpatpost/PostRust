@@ -1,0 +1,38 @@
+# perf-w10-audio-callback — the W10 `audio-callback-input` harness
+# (dec2audit.md §8.5 W10 + §8.2's missing "standalone audio callback
+# timing benchmark" + §8.6-1's baseline/oracle layer).
+#
+# A STANDALONE measurement package, deliberately NOT a workspace
+# member (the root Cargo.toml's member list is owner territory and
+# the CI census — clippy's live units, the count-gate pins — must not
+# move): the empty `[workspace]` table below makes this manifest its
+# own workspace root, so `cargo metadata`/`cargo fmt --all`/clippy at
+# the repository root never see it. It is measured tooling exactly
+# like scripts/perf-baseline.sh — built by that runner (phase 1)
+# into the lane-local target dir and executed as the
+# `w10-audio-callback` route. Same shape as the dec2 w2w5 wrappers
+# (scripts/perf-w2-10k-cell, scripts/perf-w5-paired-60hz).
+#
+# The dependency shape: engine-core (the trigger projection, the
+# mix/synth cores — pure CPU) + engine-shell (the SDL3 device layer
+# whose real mixer this harness drives through the W10 measurement
+# surface `engine_shell::audio::AudioCallbackBench`, plus the device
+# boundary itself for the unavailable-device and dummy-driver arms).
+# engine-shell pulls the vendored static SDL build — release, the
+# standing measurement rule. The committed Cargo.lock pins the
+# resolution so the runner's build is reproducible from the local
+# registry cache.
+
+[package]
+name = "perf-w10-audio-callback"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+engine-core = { path = "../../crates/engine-core" }
+engine-shell = { path = "../../crates/engine-shell" }
