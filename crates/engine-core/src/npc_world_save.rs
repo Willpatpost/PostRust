@@ -1874,6 +1874,69 @@ mod tests {
         assert!(NpcWorldSection::restore(&mut dec).is_err());
     }
 
+    #[test]
+    fn a_wide_near_mask_refuses_before_the_column_walks() {
+        // (PR #176, the dec2 C3 gate-ordering item —
+        // docs/dec2consolidated.md:405-407) The v1 near-mask bound
+        // fires at the READ, ahead of the seven 1,000-element column
+        // walks: a wide mask refuses the section by its own typed
+        // vocabulary before the decoder spends the column
+        // reservations on input it will reject anyway
+        // (wasted-work-on-corrupt-input only; valid input is
+        // unaffected). Both refusal shapes are pinned — the
+        // truncated tail (pre-#176 surfaced the walk's own Truncated
+        // refusal only after the reservations) and the well-framed
+        // corrupt column (pre-#176 surfaced position-bounds only
+        // after the walks ran) — with a differential isolating the
+        // mask width and the widest legal mask restoring untouched.
+        let mut section = sample_section();
+        section.near_mask = 1 << 63;
+        let bytes = encode(&section);
+        // The framing is complete through the mask's read (seed +
+        // near_mask); nothing later in the walk is present.
+        let mut dec = Decoder::new(&bytes[..16]);
+        assert_eq!(
+            NpcWorldSection::restore(&mut dec),
+            Err(SaveError::Integrity("npc-world-save/near-mask"))
+        );
+
+        // The differential control: the byte-identical truncation
+        // under the sample's legal mask never surfaces a mask
+        // refusal — the section starves the walk it would feed, so
+        // the refusal above is the mask bound's, not the short
+        // tail's.
+        let bytes = encode(&sample_section());
+        let mut dec = Decoder::new(&bytes[..16]);
+        assert_eq!(
+            NpcWorldSection::restore(&mut dec),
+            Err(SaveError::Truncated)
+        );
+
+        // The well-framed wasted-work shape: a full section whose
+        // positions column is corrupt — the mask bound wins BEFORE
+        // the walks run (pre-#176 this surfaced position-bounds only
+        // after all seven columns were reserved and read).
+        let mut section = sample_section();
+        section.near_mask = 1 << REGION_COUNT;
+        section.positions[5] = (REGION_GRID, 0);
+        let bytes = encode(&section);
+        let mut dec = Decoder::new(&bytes);
+        assert_eq!(
+            NpcWorldSection::restore(&mut dec),
+            Err(SaveError::Integrity("npc-world-save/near-mask"))
+        );
+
+        // The well-framed input path is unaffected: the widest legal
+        // mask (every REGION_COUNT bit set) round-trips the section
+        // unchanged.
+        let mut section = sample_section();
+        section.near_mask = (1 << REGION_COUNT) - 1;
+        let bytes = encode(&section);
+        let mut dec = Decoder::new(&bytes);
+        assert_eq!(NpcWorldSection::restore(&mut dec), Ok(section));
+        dec.finish().unwrap();
+    }
+
     // ---- npc-world-save/2 (P2 L8, A05/B12) -------------------------
     //
     // The mandated battery: (1) the v1-load compatibility (a golden
