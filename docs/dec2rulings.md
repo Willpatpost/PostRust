@@ -1,10 +1,16 @@
 # dec2rulings — the owner ruling log for the December 2026 consolidated register
 
 **Status:** RULING LOG (living). Each entry records an owner decision made in
-conversation, with date and scope. The register itself (`dec2consolidated.md` §6,
-CD-01..CD-18) remains a proposed document until CD-07 is ruled; partial ratification
-accumulates here. When CD-07 is ruled for adoption, these entries fold into the
-control-plane DECISIONS rows as the first housekeeping commit.
+conversation, with date and scope. (Corrected at the night fold, 2026-12-04: this
+paragraph's pre-adoption wording — "the register itself (`dec2consolidated.md` §6,
+CD-01..CD-18) remains a proposed document until CD-07 is ruled; partial
+ratification accumulates here. When CD-07 is ruled for adoption, these entries
+fold into the control-plane DECISIONS rows as the first housekeeping commit" — is
+superseded: CD-07 was RULED ADOPT in the 2026-12-04 morning set and that first
+housekeeping fold landed with it. The register is the adopted control-plane entry
+doc; rulings made after adoption record here first and fold onto its §6 rows as
+each docs vehicle lands — the night set's CD-17/CD-18/staircase row updates are
+that fold.)
 
 ## 2026-12-03 — the campaign start set
 
@@ -75,7 +81,9 @@ their live pod worktrees.
 contact session ~16:08Z, relayed directly; folded by the lead at lead contact per
 the channel law. Landing provenance, corrected 2026-12-04: this fold's vehicle —
 PR #161, branch head `e6facd1` — merged OUT-OF-CHANNEL at 16:38:10Z (merge
-`94a4f40`, one of the three events in the out-of-channel record below); the
+`94a4f40`, one of the then-three events in the out-of-channel record below —
+the fourth and fifth (#163 at 21:46:34Z, #167 at 23:56:16Z) postdate this fold
+and are recorded in the night set); the
 content was lead-authored and proven zero-delta post-hoc. The verbatim relay is
 filed POD-SIDE, external to this repo, at
 `~/postrust-logs/review-campaign/reports/dec2-owner-morning-rulings-2026-12-04-contact.md`
@@ -157,9 +165,15 @@ already-proven fact is speculative duplication of evidence classes.
 
 ## 2026-12-04 — the out-of-channel merge events (forensic record)
 
-Three dec2 PRs merged outside the lead channel on 2026-12-04, all under the
+Five dec2 PRs merged outside the lead channel on 2026-12-04, all under the
 shared owner GitHub account (merge actor therefore unattributable rig-side):
-#161 at 16:38:10Z (merge `94a4f40`), #164 at 17:13:17Z, #165 at 18:07:24Z.
+#161 at 16:38:10Z (merge `94a4f40`), #164 at 17:13:17Z, #165 at 18:07:24Z, #163
+at 21:46:34Z (merge `f83c0c2`), and #167 at 23:56:16Z (merge `5e258b3` — the
+crossing split, recorded with its adjudication in the night set below).
+(Corrected at the night fold, 2026-12-04: this entry originally said "Three",
+written before the #163 and #167 events; #167's merge landed during this fold's
+own authoring, minutes after the lead had verified its final gates and ordered
+the merge — the ordered merge's abort-on-state-change held, no double merge.)
 Resolution (the post-hoc forensic review is the real gate; mechanical channel
 enforcement is theater under a shared account): all three proven ZERO-DELTA
 (merge tree = branch-head tree) and their content lead-verified line-by-line —
@@ -173,3 +187,87 @@ session/transcript cleanup before export — the only independent provenance for
 the morning-rulings contact record was lost with it. Standing direction: any
 future pod-side deletion exports to the ergo archive FIRST
 (`PostRust-ergo-archive/`, outside this public repo) before the delete runs.
+
+## 2026-12-04 — the night ruling set (owner, via the armed relay)
+
+Ruled by the owner on the lead's night recommendations ("I agree with your
+recommendations"), delivered verbatim through the armed relay agent at
+2026-12-04 22:05:22Z. The relay text is archived rig-side, outside this public
+repo, at `PostRust-ergo-archive/RELAY-2026-12-04-night.md` (the standing
+export-first direction); from delivery until this fold it was the ruling of
+record — the fold was deferred to the open-PR queue flush by the relay's own
+instruction, so the in-flight branches would not go behind twice. Main stood at
+`f83c0c2` at relay time; it stands at `d9ce2be` at this fold (the night's
+landings, below).
+
+| # | Decision | Ruling |
+|---|---|---|
+| CD-18 | 07's proposed budget numbers (register §4 pointer) | **RATIFIED — acceptance gates, as tabled.** Source of record: `docs/ergo-archive/reports/07-define-optimization-strategy.md` §7.2–7.8. In full: the correctness gate binds every performance landing (zero unexplained fingerprint/trace/canonical-save/packed-byte/approved-pixel differences, zero new validation errors, zero omitted vertices in W9, exact conservation, no test weakening); the interactive frame budget is 60 Hz — CPU p99 ≤ 16.667 ms AND GPU p99 ≤ 16.667 ms on the named W9 route, with complete GPU timestamps and presented cadence reported separately; 5% is a screening threshold, never proof, and every optimization must beat observed run-to-run noise with no guardrail metric regressing materially; the simulation/backlog budget (low demand = zero backlog growth; near-saturation = bounded/oscillating; overload reported as overload, never converted into a favorable throughput claim); the allocation/residency budget (zero-alloc contracts stay exactly zero; no unexplained post-warmup growth; peak AND end-state reported); the persistence budget (frontier capture stays O(1) in publication count; any sync op whose p99 approaches the frame reference is explicitly flagged as frame-boundary risk); the audio budget (zero write rejections, zero dropped triggers on the maximal route; the absolute callback threshold only after the distribution is established). 144/240 Hz remain qualification tiers until separately ratified as product requirements. These bind every R5 optimization landing from here on. The current denominator set: the `d81f120` pod session + the 2026-12-04 CD-05 rig session (`docs/engineering-excellence/RIG-SESSION-2026-12-04-CD05.md`); no historical number is a denominator |
+| CD-17 | The W-union folds (register §4) | **CONFIRMED** — as tabled: 07's six workload questions enter as modes/variants of W1–W12, no new rows |
+| R2 staircase | CD-04's D2/D3 gating | **CONFIRMED** — D2 (the project/application service boundary + the editor migration onto it) dispatches the moment #168 lands, sequenced AFTER the hub split (one writer per file on `app/hub.rs`; D2 builds on the decomposed shape); D3 follows D2 at its natural gate. Precondition met at this fold: #168 landed as `d9ce2be` — R2-D1 complete |
+
+Dispatched with the set (owner GO, collision-free as listed):
+
+1. The CD-11/F-23 implementing lane — the ruled shape (the §4.2/§4.3 resolutions
+   in the entry above) mapped against the source audit's verbatim Option A/B/C in
+   `docs/engineering-excellence/CD-11-F-23-RULED-SHAPE-MAPPING.md`; RED-first
+   batteries with teeth ×2 minimum; fail-closed preserved; no dedicated
+   premise-proof record; the lane MEASURES the reclamation-cost delta; any
+   divergence from the mapping table is stop-and-record, never silent
+   reinterpretation.
+2. The residuals wave — FIRST ITEM the #163 seat completion main-side (both seats
+   exactly as verdicted, `issuecomment-7421518373`: the single-test seat at the
+   :1194 precedent, name-exact, no pin moves, plus the composition clippy seat),
+   then F-27/F-30/F-31/the v1 near-mask gate ordering, F-37/F-38, and the M2
+   prose line. `engine-ci.yml` strictly one writer at a time: #168's clippy seat
+   first (it rode the #168 branch), then the #163 seats lane, then F-37.
+3. The W10/W11 harnesses (the audit's §8.2 list, the #156 manifest discipline) +
+   their first baseline captures; W11's physical sessions are owner-rig,
+   dispatched separately by the owner.
+4. The `hub.rs` split (CD-02 continuation): the ownership map first, then the
+   pure-move split with byte-identity proof — the #151 template; `app.rs` stays
+   the composition point; glTF follows; the §2.4 candidates ride feature work;
+   `spine.rs` last.
+5. R4-1a, the Rust-native behavior seam (scripting ladder step 1, zero new
+   dependencies — CD-09's standing posture): the replay fixture the first
+   consumer, the sample project the second, scripted logic inside the
+   determinism perimeter; 1b/1c dispatch after, driven by the one real
+   interaction the owner names.
+
+Part 4 of the relay restated the law every lane inherits (one concern per
+landing, one writer per file per lane, no test weakening, pure moves proved,
+pins from measured actuals only, the rig discipline) — unchanged; nothing new
+was ruled there.
+
+The #163 out-of-channel event (the fourth — the forensic entry above is
+corrected to four by this fold): #163 merged OUT-OF-CHANNEL as `f83c0c2` at
+21:46:34Z on head `dca1a02`, against the verdict hold `issuecomment-7421518373`,
+under the shared owner GitHub account (actor unattributable rig-side). CI was
+green on the head, but NEITHER seat landed: the fourth-arm witness
+`presentation_without_sqlite` reached main compiled and run by no CI leg.
+Adjudication (no revert): the content had been verdicted PASS (additive,
+cfg-gated); the seats became the residuals wave's FIRST item (dispatch 2); the
+push run on `f83c0c2` (47431878103) completed green; the forensic record is
+`issuecomment-7425316984`. #168's delivered clippy seat (`15601fc`, merged in
+`d9ce2be`) has since fulfilled the remedy's clippy half — the seats lane's
+remaining item is the single-test seat alone, under the one-writer chain above.
+
+Night landings (lead-channel merges; 20/20 CI on the exact heads; zero-delta
+proven on both; the push runs on `f83c0c2` 47431878103, `0142d8a` 47436079524,
+and `d9ce2be` 47447717906 all completed green): #170 merged as `0142d8a` at
+22:13:04Z (head `b732ccf`; both wrapper Cargo.locks verified equal to the root
+pins on every drifted name; the W2/W5 baselines captured — the workload
+portfolio stands at 10/12); #168 merged as `d9ce2be` at 23:33:36Z (head
+`1e1948f`; the g1 684 / heavy_sum 1045 re-pins live on main; the 36-witness D1
+document battery in-channel; the clippy seat closes the composition matrix —
+the staircase's D2 precondition is met). #167 (the `crossing.rs` split) stands
+content-PASS at `9cc50b8` (`issuecomment-7425877761` — the pure-move multiset
+proof, lead-executed); the pod delivered the pure freshness fold `9b63c4e`
+onto `d9ce2be` (merge-base = the main tip; the payload-identity diff over the
+crossing corpus + EDITOR-ROADMAP.md EMPTY) with CI 20/20 on the exact head —
+and the merge then landed OUT-OF-CHANNEL as `5e258b3` at 23:56:16Z (the fifth
+event, forensic entry above), minutes ahead of the lead's own ordered merge
+(the ordered merge's abort-on-state-change held). Verified post-hoc:
+zero-delta PROVEN (merge tree = branch tree `c024862d`); no revert — it
+delivered exactly the verdicted outcome. With it the original four-PR night
+queue is FLUSHED, and this fold's PR is the queue's closing act.

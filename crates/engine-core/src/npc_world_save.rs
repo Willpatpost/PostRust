@@ -189,10 +189,12 @@ impl NpcWorldSection {
 
     /// Restores the section (fail-closed): the exact production walk
     /// — every count bounded before allocation, every discriminant
-    /// typed, the fixed identity set, the grid-position bounds with
-    /// the dormant-discard sentinel, the near-mask bound — consuming
-    /// exactly the production encoding or returning the production
-    /// typed error. Malformed input is never repaired.
+    /// typed, the fixed identity set, the near-mask bound at the
+    /// mask's read (BEFORE the column reservations — a corrupt mask
+    /// refuses before the 1,000-element column walks), the
+    /// grid-position bounds with the dormant-discard sentinel —
+    /// consuming exactly the production encoding or returning the
+    /// production typed error. Malformed input is never repaired.
     ///
     /// T21 (the transient arithmetic stated): the v1 workload is
     /// FIXED — 1,000 identities, eight regions — so this walk's
@@ -208,6 +210,18 @@ impl NpcWorldSection {
         const SECTION: &str = "npc-world-save";
         let seed = dec.read_u64()?;
         let near_mask = dec.read_u64()?;
+        // The near-region mask is a REGION_COUNT-bit mask — set bits
+        // above it are not this workload's configuration. The bound
+        // fires HERE, at the read and BEFORE the seven 1,000-element
+        // column walks: a wide mask refuses the section before the
+        // decoder spends the column reservations on input it will
+        // reject anyway (the dec2 C3 gate-ordering item —
+        // wasted-work-on-corrupt-input only; valid input is
+        // unaffected, the mask being fully read before anything
+        // later in the walk consults it).
+        if near_mask >> REGION_COUNT != 0 {
+            return Err(SaveError::Integrity("npc-world-save/near-mask"));
+        }
         let activity_period = dec.read_u64()?;
         let simplify_factor = dec.read_u64()?;
         let commitment_window = dec.read_u64()?;
@@ -281,11 +295,6 @@ impl NpcWorldSection {
                     });
                 }
             };
-        }
-        // The near-region mask is a REGION_COUNT-bit mask — set bits
-        // above it are not this workload's configuration.
-        if near_mask >> REGION_COUNT != 0 {
-            return Err(SaveError::Integrity("npc-world-save/near-mask"));
         }
         Ok(NpcWorldSection {
             seed,
