@@ -322,7 +322,14 @@ n=$(grep -c 'expected_results=' "$wf")
 # zero failures, the workflow's own awk); the core Darwin pin moves
 # 650 -> 652 by the platform-uniform inference (engine-core only,
 # no cfg gates, no new binaries).
-aggregate_passed=2056
+# (dec2 F-30, 2026-12-05, the seen-set hardening) +2 persist: the
+# probe_confirmed and walk_chain cyclic-descent refusal witnesses —
+# the shard sum moves 2056 -> 2058, MEASURED 930/0/14 at the lane
+# tree with the shard persist step's exact command and awk (exit 0,
+# zero failures); the persist Darwin pin moves 925 -> 927 and the
+# Windows pin 872 -> 874 by the platform-uniform inference
+# (local-medium-only witnesses, no cfg gates, no new binaries).
+aggregate_passed=2058
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -402,15 +409,21 @@ done
 # here fails. (nov29audit na1, 2026-11-30: all three moved +1 — the
 # PERSIST-01 envelope witness is platform-uniform.)
 blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
-persist_darwin_pin=925
+# (dec2 F-30, 2026-12-05, the seen-set hardening) both platform
+# pins move +2 with Linux: the probe_confirmed and walk_chain
+# cyclic-descent refusal witnesses are local-medium-only, no cfg
+# gates, no new binary — Darwin 925 -> 927, Windows 872 -> 874 by
+# the platform-uniform inference (Linux MEASURED 930/0/14 at the
+# lane tree with the shard persist step's exact command and awk).
+persist_darwin_pin=927
 if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
-  note "persist Darwin pin $persist_darwin_pin present (928 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5, platform-uniform)"
+  note "persist Darwin pin $persist_darwin_pin present (930 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5 + the dec2 F-30 cyclic-descent witnesses +2, platform-uniform)"
 else
   failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-persist_windows_pin=872
+persist_windows_pin=874
 if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
-  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
+  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three + the dec2 F-30 cyclic-descent witnesses +2, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
 else
   failed "persist Windows pin $persist_windows_pin lost from the case statement"
 fi
