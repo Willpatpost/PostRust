@@ -336,7 +336,18 @@ n=$(grep -c 'expected_results=' "$wf")
 # zero failures); the persist Darwin pin moves 925 -> 927 and the
 # Windows pin 872 -> 874 by the platform-uniform inference
 # (local-medium-only witnesses, no cfg gates, no new binaries).
-aggregate_passed=2058
+# (dec2 v1w, 2026-12-05, the v1 near-mask witness) +1 core: the v1
+# near-mask gate-ordering witness in engine-core's lib — PR #176's
+# bound at the read pinned ahead of the seven column walks (the
+# typed refusal's exact vocabulary + the truncated-tail
+# differential + the well-framed corrupt-column shape + the
+# widest-legal-mask round-trip; teeth RED-first at the neutralized
+# bound) — the shard sum moves 2058 -> 2059, MEASURED 720/2/25 at
+# this tree with the shard core step's exact command (exit 0, zero
+# failures, the workflow's own awk); the core Darwin pin moves
+# 652 -> 653 by the platform-uniform inference (engine-core only,
+# no cfg gates, no new binaries).
+aggregate_passed=2059
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -405,10 +416,10 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=652' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=653' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 652/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 653/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2 + the dec2 v1w near-mask witness +1, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
