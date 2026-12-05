@@ -1978,7 +1978,7 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
                 _ => "no recent damage".to_string(),
             };
             // CONSUMPTION POINT B (WEAPONS-INTERFACE v1 §3 — the
-            // weapon HUD block): the `WEAPON <name> [READY|<ready_at>]`
+            // weapon HUD block): the `WEAPON <name> [READY|COOLING]`
             // block composes from the SELECTED weapon's Arsenal
             // reads — `selected()`, `is_ready(now)`,
             // `ready_at(selected())` — the `WeaponHudLine`
