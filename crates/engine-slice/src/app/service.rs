@@ -755,6 +755,37 @@ mod tests {
         root
     }
 
+    /// Scratch cleanup is test mechanics only. Windows cannot unlink
+    /// a database another handle still has open, and even after every
+    /// owner has dropped, the OS/AV release can lag the final close.
+    /// Retry only that sharing violation, bounded; every other error
+    /// and an exhausted budget stay a hard failure.
+    #[cfg(windows)]
+    fn remove_scratch_root(root: &Path) {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut backoff = Duration::from_millis(10);
+        loop {
+            match fs::remove_dir_all(root) {
+                Ok(()) => break,
+                Err(error)
+                    if error.raw_os_error() == Some(32)
+                        && started.elapsed() < Duration::from_secs(2) =>
+                {
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_millis(50));
+                }
+                Err(error) => panic!("remove scratch project {}: {error}", root.display()),
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn remove_scratch_root(root: &Path) {
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// A real pre-D2 project: runtime snapshot plus v1 scene
     /// revisions through the frozen test-tier v1 seam.
     fn create_v1_project(dir: &Path, moves: &[[f32; 3]]) {
@@ -847,7 +878,7 @@ mod tests {
         assert_eq!(reopened.document(), &edited);
         assert_eq!(reopened.object().translation, [1.25, 0.0, -1.5]);
         reopened.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (b): register/read/verify are service operations; the
@@ -905,7 +936,7 @@ mod tests {
             "corruption is evidence: verify/read never repair or delete it"
         );
         service.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (c): the validated edit operation is value-producing,
@@ -963,7 +994,7 @@ mod tests {
         ));
         assert_eq!(service.object().translation, [1.0, 2.0, 3.0]);
         service.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (c), the lineage half: a raw document save may change the
@@ -1014,7 +1045,7 @@ mod tests {
         );
         drop(audit);
         service.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (e): undo/redo are service operations, and the journal is
@@ -1077,7 +1108,7 @@ mod tests {
         assert_eq!(reopened.redo().unwrap().translation, Some([2.0, 0.0, 0.0]));
         assert!(!reopened.can_redo());
         reopened.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (e), the direct-save half: an accepted raw document save
@@ -1107,7 +1138,7 @@ mod tests {
         assert_eq!(redone.translation, Some([4.0, 0.5, -2.0]));
         assert_eq!(service.document(), &edited);
         service.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (f): play derives from the authored value by value; the
@@ -1138,7 +1169,7 @@ mod tests {
         drop(play);
         assert_eq!(service.document(), &authored, "stopping is dropping");
         service.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (g): reopen-and-walk is the interruption recovery. An
@@ -1167,7 +1198,7 @@ mod tests {
             "the recovered value is the journal head"
         );
         recovered.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (g), the old-project leg: the service opens a v1 head by
@@ -1217,7 +1248,7 @@ mod tests {
         assert_eq!(old.id, u64::MAX);
         assert_eq!(old.name, "Ceiling");
         drop(audit);
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (h): `Accepted`, `RejectedStaleParent`, and `Unknown` stay
@@ -1315,7 +1346,7 @@ mod tests {
             "recovery re-derives from the real journal, never the simulated in-memory candidate"
         );
         recovered.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (h), the real stale-parent leg: a foreign writer commits
@@ -1360,6 +1391,9 @@ mod tests {
         };
         let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
         assert_eq!(observed, audit.head().unwrap());
+        // Windows cannot remove a directory while the audit connection
+        // still holds the database open; release it before cleanup.
+        drop(audit);
         assert_eq!(
             service.load_document().unwrap(),
             foreign_document,
@@ -1396,7 +1430,7 @@ mod tests {
             "the project changed during the edit. Reopen it before retrying"
         );
         service.close().unwrap();
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 
     /// D2 (h), the real uncertainty legs: the existing SQLite fault
@@ -1500,6 +1534,6 @@ mod tests {
             );
             recovered.close().unwrap();
         }
-        fs::remove_dir_all(root).unwrap();
+        remove_scratch_root(&root);
     }
 }
