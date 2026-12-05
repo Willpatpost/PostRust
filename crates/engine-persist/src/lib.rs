@@ -147,6 +147,11 @@ pub(crate) mod test_roots {
 // record. Runs in BOTH configurations (the local medium only).
 #[cfg(test)]
 mod walk_lock_census;
+// (dec2 F-30) The two head-down descents' termination witnesses:
+// probe_confirmed and CommitVerifier::walk_chain each carry their own
+// visited-set, so a cyclic medium refuses typed instead of looping.
+#[cfg(test)]
+mod descent_cycles;
 // The sqlite-touching test batteries (D-EE-10 item 4): the sqlite
 // parity battery, the migration battery, and the local-vs-sqlite
 // walk differential all require the provider; the crate-root test

@@ -1190,6 +1190,14 @@ jobs:
           # 156 != 154 — the pin this entry reconciles);
           # non-Linux 155 = the same +2 platform-uniform sqlite
           # boundary.
+          # (dec2 F-30, 2026-12-05, the seen-set hardening) +2
+          # platform-uniform lib witnesses (the probe_confirmed and
+          # walk_chain cyclic-descent refusals) — MEASURED plain 834
+          # / local-only 678 / 12 result lines / excluded 156 Linux
+          # at the lane tree (this step's own awk, exit 0, zero
+          # failures); the exclusion map is UNMOVED — both builds
+          # gain the same two tests (the witness module is
+          # local-medium-only, no sqlite gate).
           expected_excluded=156
           if [ "$(uname -s)" != "Linux" ]; then expected_excluded=155; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
@@ -2641,13 +2649,24 @@ jobs:
           # witness's ProcessCrashOnly leg is the platform branch
           # INSIDE one uniform test). The shard sum control moves
           # 2049 -> 2054 in step (Linux pins).
-          expected=928
+          # (dec2 F-30, 2026-12-05, the seen-set hardening) +2
+          # platform-uniform lib witnesses: the probe_confirmed and
+          # walk_chain descents each refuse a crafted cyclic medium
+          # `cycle`-typed (the reachable skip-jump form, the
+          # survivor walk's own corpus shape) — MEASURED 930/0/14 at
+          # the lane tree with this step's exact command and awk
+          # (exit 0, zero failures); Linux 928 -> 930, Darwin
+          # 925 -> 927, Windows 872 -> 874 (the witness module is
+          # local-medium-only, no cfg gates, no new binary — the
+          # census stays 81); the shard sum control moves
+          # 2056 -> 2058 in step (Linux pins).
+          expected=930
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=925 ;;
-            *) expected=872 ;;
+            Darwin) expected=927 ;;
+            *) expected=874 ;;
           esac
           expected_ignored=0
           expected_results=14

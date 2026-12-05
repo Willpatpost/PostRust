@@ -192,6 +192,10 @@ use engine_core::{Decoder, Encoder, SaveError};
 ///   descent). This is the honest cold cost the design record's
 ///   stage-2 gate measures; the working set stays bounded (one batch
 ///   object at a time, never the chain materialized).
+/// * **Termination is structural, not emergent** (F-30): a
+///   visited-set refuses a cyclic medium `cycle`-typed at the first
+///   repeated revision — the descent can never loop, whatever the
+///   store's shape.
 pub(crate) fn probe_confirmed<M: CanonicalMedium>(
     medium: &mut M,
     id: ConsequenceId,
@@ -208,12 +212,20 @@ pub(crate) fn probe_confirmed<M: CanonicalMedium>(
     // check fires at the first duplicate; a third can never matter).
     let mut newest_claim: Option<(Hash, u64, BatchEntry)> = None;
     let mut cursor = head;
+    // (F-30) The descent's own termination guarantee: a revision
+    // already visited refuses `cycle`-typed — the survivor walk's
+    // rule, mirrored — so a crafted cyclic medium can never loop
+    // here, whatever the store's shape.
+    let mut seen: std::collections::BTreeSet<Hash> = std::collections::BTreeSet::new();
     // The compacted-mode skip table (PP-B3): an absent parent is a
     // gap legitimate only under the most recent on-chain MK's skip
     // table — the walk's rule, mirrored exactly (owner/self-skip
     // selection included).
     let mut skip_table: Option<(Hash, CheckpointMetadata)> = None;
     loop {
+        if !seen.insert(cursor) {
+            return Err(MediumError::Chain { rule: "cycle" }.into());
+        }
         let record: RevisionRecord = medium.read_record(&cursor)?;
         let parent = record.parent;
         let current = cursor;
