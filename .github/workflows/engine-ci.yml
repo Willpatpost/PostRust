@@ -2434,11 +2434,19 @@ jobs:
           # platform-uniform inference (engine-core only — bc10
           # excludes engine-shell there); the shard sum control
           # moves 2044 -> 2048 in step.
-          expected=717
+          # (dec2 R4-1a, 2026-12-05, the Rust-native behavior seam)
+          # +2 platform-uniform engine-core lib tests: deterministic
+          # replay/ticking and typed initial/step divergence — MEASURED
+          # 719/2/25 at this tree with this step's exact command (the
+          # local run, exit 0, zero failures, the workflow's own awk);
+          # the Darwin leg moves 650 -> 652 by the platform-uniform
+          # inference (engine-core only; no cfg gates, no new binaries);
+          # the shard sum control moves 2054 -> 2056 in step.
+          expected=719
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=650
+            expected=652
             expected_ignored=1
             expected_results=18
           fi
@@ -4712,7 +4720,16 @@ jobs:
           # control moves 1009 -> 1045 in step (the ignored sum
           # 69, the result-line sum 93, the census 81: all
           # unmoved).
-          expected=684
+          # (dec2 R4-1a, 2026-12-05, the Rust-native behavior seam)
+          # +2 platform-uniform engine-slice lib tests: the gatehouse
+          # captured-input replay's double-run identity and the typed
+          # fail-visible divergence teeth (initial + per-tick) —
+          # MEASURED 686/48/59 at this tree with this step's exact
+          # command pair incl. the --doc leg (exit 0, zero failures,
+          # the workflow's own awk); no new binaries, the census stays
+          # 81, ignored/result lines unmoved; the heavy sum control
+          # moves 1045 -> 1047 in step.
+          expected=686
           expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
