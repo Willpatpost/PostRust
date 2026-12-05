@@ -302,7 +302,16 @@ n=$(grep -c 'expected_results=' "$wf")
 # (exit 0, zero failures; Linux/Darwin +1 by the
 # platform-uniform inference). The slice twin (+1) rides the
 # HEAVY g1 control (1008 -> 1009), not this sum.
-aggregate_passed=2049
+# (dec2 CD-11 §4.2/§4.3, 2026-12-05, the reclamation evidence
+# lane) +5 persist on Linux/Darwin: the §4.2 SQLite C1 pair + the
+# §4.3 accounting pair (composite a3) + the §4.3 /2 publication-
+# boundary admission witness — the shard sum moves 2049 -> 2054,
+# MEASURED 928/0/14 at the lane tree with the persist shard step's
+# exact command and awk (exit 0, zero failures). The composite a3
+# pair is cfg(unix)-gated with its store helper, so Windows gains
+# the other three (869 -> 872). No engine-slice test count moved
+# (the heavy pins stand).
+aggregate_passed=2054
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -382,15 +391,15 @@ done
 # here fails. (nov29audit na1, 2026-11-30: all three moved +1 — the
 # PERSIST-01 envelope witness is platform-uniform.)
 blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
-persist_darwin_pin=920
+persist_darwin_pin=925
 if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
-  note "persist Darwin pin $persist_darwin_pin present (923 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1, platform-uniform)"
+  note "persist Darwin pin $persist_darwin_pin present (928 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5, platform-uniform)"
 else
   failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-persist_windows_pin=869
+persist_windows_pin=872
 if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
-  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1, platform-uniform)"
+  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
 else
   failed "persist Windows pin $persist_windows_pin lost from the case statement"
 fi

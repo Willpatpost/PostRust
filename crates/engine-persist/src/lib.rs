@@ -269,10 +269,10 @@ pub use reclaim::{
     RECLAMATION_LEDGER_VERSION, RECLAMATION_PLAN_DOMAIN, RECLAMATION_PLAN_KEY_DOMAIN,
     RECLAMATION_PLAN_VERSION, ReclaimDirective, ReclaimOutcome, ReclaimPlan, ReclaimUnit,
     ReclamationComplete, ReclamationLedger, ReclamationLedgerV2, V2ExecutionReadiness,
-    is_reclamation_ledger_family, publish_reclamation_complete, publish_reclamation_ledger,
-    reclamation_complete_idempotency_key, reclamation_ledger_idempotency_key,
-    reclamation_ledger_v2_idempotency_key, reclamation_plan_idempotency_key,
-    verify_v2_execution_readiness,
+    is_reclamation_ledger_family, publish_reclamation_complete, publish_reclamation_complete_v2,
+    publish_reclamation_ledger, reclamation_complete_idempotency_key,
+    reclamation_ledger_idempotency_key, reclamation_ledger_v2_idempotency_key,
+    reclamation_plan_idempotency_key, verify_v2_execution_readiness,
 };
 pub use record::{AuthorityMode, RECORD_DOMAIN, RECORD_VERSION, RecordKind, RevisionRecord};
 // (CA-17 stage 2, D-EE-11 item 3) The rotation-authored confirmed

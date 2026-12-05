@@ -438,6 +438,152 @@ pub fn enforce_reclamation_begin_gate(objects: &[StoredObject]) -> Result<(), Me
     Ok(())
 }
 
+// ------------------------------------- the §4.2 reclamation-progress codec
+//
+// The 2026-12-04 §4.2 ruling (CD-11 F-23 §4.2, the STRONG reading):
+// PASS 1 of the LOCAL provider's trusted reclamation journals ONE
+// durable point-evidence record per deleted unit, IN the
+// hash-chained journal, BEFORE the deletion it accounts. The begin
+// stays the AUTHORIZATION evidence; these records are the EXECUTION
+// evidence — the per-unit proof that a resume's prefix-shaped
+// absence is THIS execution's own journaled work, never external
+// degradation. C1 (the same ruling's SQLite arm) never writes them:
+// on that provider a prefix-shaped absence is ALWAYS external
+// degradation, so the record has NO SQLite installation path and
+// the generic gate below refuses the family on every provider.
+
+/// The ratified progress-record domain (37 UTF-8 bytes).
+pub const RECLAMATION_PROGRESS_DOMAIN: &str = "engine-persist/reclamation-progress/1";
+
+/// The ratified progress-record version.
+pub const RECLAMATION_PROGRESS_VERSION: u32 = 1;
+
+/// The progress-family prefix: EVERY version in this family is
+/// refused by the generic publication path (an unsupported future
+/// variant can never ride it).
+pub const RECLAMATION_PROGRESS_FAMILY: &str = "engine-persist/reclamation-progress/";
+
+/// The progress record's deterministic key domain (one record per
+/// (MK, unit) pair — the per-unit point evidence; a resumed PASS 1
+/// recognizes its own prior journal through this key).
+pub const RECLAMATION_PROGRESS_KEY_DOMAIN: &str = "engine-persist/reclamation-progress-key/1";
+
+/// Whether a domain belongs to the reclamation-progress family (any
+/// version).
+pub fn is_reclamation_progress_family(domain: &str) -> bool {
+    domain.starts_with(RECLAMATION_PROGRESS_FAMILY)
+}
+
+/// The progress record's deterministic idempotency key (derived
+/// from the reclaimed MK and the retiring unit's record identity).
+pub fn reclamation_progress_idempotency_key(mk: &Hash, unit: &Hash) -> Vec<u8> {
+    format!(
+        "{RECLAMATION_PROGRESS_KEY_DOMAIN}:{}:{}",
+        mk.hex(),
+        unit.hex()
+    )
+    .into_bytes()
+}
+
+/// The ratified per-unit PASS-1 point evidence (the §4.2 execution
+/// record): the exact MK, the installed source-audit identity (the
+/// begin's source semantics — transitively the whole hash-verified
+/// ledger), the retiring unit's record identity, and the unit's
+/// position in the ledger's newest-first order. One record is
+/// journaled in the hash-chained journal immediately BEFORE the
+/// deletion it accounts; a resume's reader re-establishes the
+/// coverage from the chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReclamationProgress {
+    /// The retired checkpoint's key-record identity.
+    pub mk: Hash,
+    /// The installed v1 audit's revision identity.
+    pub source: Hash,
+    /// The retiring unit's record identity.
+    pub unit: Hash,
+    /// The unit's position in the ledger's newest-first unit order.
+    pub position: u64,
+}
+
+impl ReclamationProgress {
+    /// The canonical 185-byte encoding (the ratified layout: the
+    /// u64-length-prefixed 37-byte domain, the u32-LE version,
+    /// three u64-length-prefixed 32-byte fields, and the
+    /// u64-length-prefixed 8-byte position).
+    pub fn canonical_bytes(&self) -> Vec<u8> {
+        let mut enc = Encoder::new();
+        enc.write_str(RECLAMATION_PROGRESS_DOMAIN);
+        enc.write_u32(RECLAMATION_PROGRESS_VERSION);
+        enc.write_bytes(self.mk.as_bytes());
+        enc.write_bytes(self.source.as_bytes());
+        enc.write_bytes(self.unit.as_bytes());
+        enc.write_bytes(&self.position.to_le_bytes());
+        enc.into_bytes()
+    }
+
+    /// The strict decode: the exact domain and version, the exact
+    /// hash widths, the zero-identity refusal, the exact position
+    /// width, and the trailing-data refusal — every malformed input
+    /// is a typed failure, never a panic.
+    pub fn decode(bytes: &[u8]) -> Result<Self, SaveError> {
+        const SECTION: &str = "reclamation-progress";
+        let mut dec = Decoder::new(bytes);
+        dec.read_domain(RECLAMATION_PROGRESS_DOMAIN)?;
+        let version = dec.read_u32()?;
+        if version != RECLAMATION_PROGRESS_VERSION {
+            return Err(SaveError::Version {
+                observed: version,
+                supported: RECLAMATION_PROGRESS_VERSION,
+            });
+        }
+        let read_progress_hash = |dec: &mut Decoder| -> Result<Hash, SaveError> {
+            let bytes = dec.read_bytes(Hash::WIDTH, SECTION)?;
+            Hash::from_bytes(bytes).ok_or(SaveError::Integrity("reclamation-progress/hash-width"))
+        };
+        let mk = read_progress_hash(&mut dec)?;
+        let source = read_progress_hash(&mut dec)?;
+        let unit = read_progress_hash(&mut dec)?;
+        if mk == Hash::ZERO || source == Hash::ZERO || unit == Hash::ZERO {
+            return Err(SaveError::Integrity("reclamation-progress/zero-identity"));
+        }
+        let position_bytes = dec.read_bytes(8, SECTION)?;
+        if position_bytes.len() != 8 {
+            return Err(SaveError::Integrity("reclamation-progress/position-width"));
+        }
+        let mut position_wire = [0u8; 8];
+        position_wire.copy_from_slice(position_bytes);
+        let position = u64::from_le_bytes(position_wire);
+        dec.finish()?;
+        Ok(Self {
+            mk,
+            source,
+            unit,
+            position,
+        })
+    }
+}
+
+/// The progress-family publication gate: NO version of
+/// engine-persist/reclamation-progress/ may enter the chain through
+/// the unrestricted generic append — the point evidence is
+/// execution-trail authority, installable only through the LOCAL
+/// provider's in-execution journal (the append-before-delete
+/// discipline inside the already-held HEAD.lock, after every
+/// authorization refusal has passed). A valid codec alone never
+/// grants publication authority, and the SQLite provider has NO
+/// installation path at all (C1 — its prefix-shaped absence is
+/// always external degradation).
+pub fn enforce_reclamation_progress_gate(objects: &[StoredObject]) -> Result<(), MediumError> {
+    for object in objects {
+        if is_reclamation_progress_family(object.domain()) {
+            return Err(MediumError::Chain {
+                rule: "reclamation-progress/generic-append-refused",
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The plan-family publication gate (V2-W, the W2-A exclusion): no
 /// reclamation-plan object (any version) may enter the chain through
 /// the unrestricted generic append — the plan is the all-audits-first

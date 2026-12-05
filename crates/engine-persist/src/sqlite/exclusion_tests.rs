@@ -742,6 +742,290 @@ fn a_non_prefix_absence_refuses_on_sqlite() {
     let _ = std::fs::remove_dir_all(&root);
 }
 #[test]
+fn a_prefix_absence_refuses_as_external_degradation_on_sqlite() {
+    // (C1, THE 2026-12-04 §4.2 RULING — the SQLite clause) A
+    // deletion-prefix-shaped absence is ALWAYS external
+    // degradation on this provider — pass 1 deletes inside ONE
+    // transaction, so a genuine interruption rolls back to the
+    // all-present state and NO begin/evidence combination
+    // legitimates the shape. Even with a valid, durably
+    // installed begin (the strongest evidence this provider can
+    // hold), a missing retiring record ROW in the prefix shape
+    // (the newest unit gone while the older digest member
+    // remains) refuses typed NAMING the corruption possibility;
+    // nothing further is deleted.
+    let root = std::env::temp_dir().join(format!(
+        "s7-p2px-{}-{}",
+        std::process::id(),
+        crate::test_roots::next_seq()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
+    let shared = StoredObject::new({
+        let mut enc = Encoder::new();
+        enc.write_str("sektor7/save/1");
+        enc.write_bytes(b"shared-payload");
+        enc.into_bytes()
+    })
+    .unwrap();
+    let private = StoredObject::new({
+        let mut enc = Encoder::new();
+        enc.write_str("sektor7/save/1");
+        enc.write_bytes(b"private-payload");
+        enc.into_bytes()
+    })
+    .unwrap();
+    let founding = RevisionRecord::founding(AuthorityMode::Standalone, "p2px", 0)
+        .with_content_refs(vec![shared.hash()]);
+    medium
+        .append(&founding, std::slice::from_ref(&shared), None)
+        .unwrap();
+    let step = |medium: &mut SqliteMedium, objects: &[StoredObject]| -> Hash {
+        let head = medium.head().unwrap().unwrap();
+        let epoch = medium.read_record(&head).unwrap().epoch;
+        let refs: Vec<Hash> = objects.iter().map(|o| o.hash()).collect();
+        let record =
+            RevisionRecord::regular(head, epoch, refs.len() as u64 + 10).with_content_refs(refs);
+        medium.append(&record, objects, Some(head)).unwrap();
+        record.id()
+    };
+    let _p1 = step(&mut medium, std::slice::from_ref(&shared));
+    let r1 = step(&mut medium, &[shared.clone(), private.clone()]);
+    let sk = step(&mut medium, std::slice::from_ref(&shared));
+    let seed = crate::checkpoint::compute_digest_seed(&founding.id());
+    let r1_bytes = medium.read_record(&r1).unwrap().canonical_bytes();
+    let range_digest = crate::checkpoint::chain_range_digest(&seed, &[r1_bytes]);
+    let meta = CheckpointMetadata::new(
+        sk,
+        r1,
+        vec![SkipEntry::new(Hash::ZERO, _p1)],
+        vec![
+            ReclaimedIndexEntry::new(None, r1, 2),
+            ReclaimedIndexEntry::new(None, sk, 3),
+        ],
+        range_digest,
+        seed,
+    );
+    let meta_object = StoredObject::new(meta.canonical_bytes()).unwrap();
+    let mk = RevisionRecord::regular(sk, 3, 14).with_content_refs(vec![meta_object.hash()]);
+    medium
+        .append(&mk, std::slice::from_ref(&meta_object), Some(sk))
+        .unwrap();
+    let r1_refs = medium.read_record(&r1).unwrap().content_refs.clone();
+    let sk_refs = medium.read_record(&sk).unwrap().content_refs.clone();
+    let ledger = crate::reclaim::ReclamationLedger {
+        mk: mk.id(),
+        sk,
+        range_digest: meta.range_digest,
+        seed: meta.seed,
+        records: 2,
+        reclaimed_keys: 0,
+        journal_files: Vec::new(),
+        units: vec![
+            crate::reclaim::ReclaimUnit {
+                record: sk,
+                objects: sk_refs,
+            },
+            crate::reclaim::ReclaimUnit {
+                record: r1,
+                objects: r1_refs,
+            },
+        ],
+    };
+    let (audit, outcome) =
+        crate::reclaim::publish_reclamation_ledger(&mut medium, &ledger, 5).unwrap();
+    assert!(matches!(
+        outcome,
+        crate::medium::AppendOutcome::Accepted { .. }
+    ));
+    let directive = crate::reclaim::ReclaimDirective {
+        audit_record: audit,
+        units: ledger.units.clone(),
+    };
+    // The strongest evidence this provider can hold: a valid,
+    // durably installed begin over the fully intact originals.
+    let begin_outcome = medium.begin_reclamation(&audit, &mk.id(), 221).unwrap();
+    assert!(
+        matches!(
+            begin_outcome,
+            crate::reclaim::BeginPublicationOutcome::Accepted { .. }
+                | crate::reclaim::BeginPublicationOutcome::DuplicateVerified { .. }
+        ),
+        "the fixture's begin admits: {begin_outcome:?}"
+    );
+    // The prefix-shaped absence: the NEWEST unit's row (the
+    // first deletion position) is gone while the older digest
+    // member remains — the shape this provider's atomic
+    // boundary never produces itself.
+    medium
+        .conn
+        .execute(
+            "DELETE FROM records WHERE hash = ?1",
+            params![sk.as_bytes()],
+        )
+        .unwrap();
+    // THE RULED REFUSAL — under the valid begin, the absence is
+    // still named as the corruption possibility it is.
+    let error = medium.reclaim(&directive).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            MediumError::Chain {
+                rule: "reclaim/absence-external-degradation"
+            }
+        ),
+        "the prefix absence refuses as external degradation: {error:?}"
+    );
+    // Nothing further deleted: the older member's row and both
+    // objects remain.
+    let exists = |table: &str, id: Hash| -> i64 {
+        medium
+            .conn
+            .query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE hash = ?1)"),
+                params![id.as_bytes()],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(exists("records", r1), 1);
+    assert_eq!(exists("objects", private.hash()), 1);
+    assert_eq!(exists("objects", shared.hash()), 1);
+    drop(medium);
+    let _ = std::fs::remove_dir_all(&root);
+}
+#[test]
+fn the_completed_reclaim_retry_refuses_the_degradation_shape_on_sqlite() {
+    // (C1, THE 2026-12-04 §4.2 RULING — the completed-state arm)
+    // After a fully committed retirement, every retiring record
+    // ROW is absent — a full-prefix absence, which on this
+    // provider is the SAME external-degradation shape at the
+    // execution gate (the gate cannot distinguish a completed
+    // retirement from degradation; the completed state is the
+    // MARKER's claim, established through the admission-controlled
+    // completion boundary, and the crossing's whole-manifest
+    // completion check — the advisory probe over the audited
+    // manifest — routes the completed state to the
+    // terminal/nothing-eligible path without ever re-entering
+    // the destructive gate). The provider-level retry therefore
+    // refuses typed naming the corruption possibility — never a
+    // silent idempotent re-execution.
+    let root = std::env::temp_dir().join(format!(
+        "s7-p2cr-{}-{}",
+        std::process::id(),
+        crate::test_roots::next_seq()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut medium = SqliteMedium::open(root.join("db.sqlite")).unwrap();
+    let shared = StoredObject::new({
+        let mut enc = Encoder::new();
+        enc.write_str("sektor7/save/1");
+        enc.write_bytes(b"shared-payload");
+        enc.into_bytes()
+    })
+    .unwrap();
+    let private = StoredObject::new({
+        let mut enc = Encoder::new();
+        enc.write_str("sektor7/save/1");
+        enc.write_bytes(b"private-payload");
+        enc.into_bytes()
+    })
+    .unwrap();
+    let founding = RevisionRecord::founding(AuthorityMode::Standalone, "p2cr", 0)
+        .with_content_refs(vec![shared.hash()]);
+    medium
+        .append(&founding, std::slice::from_ref(&shared), None)
+        .unwrap();
+    let step = |medium: &mut SqliteMedium, objects: &[StoredObject]| -> Hash {
+        let head = medium.head().unwrap().unwrap();
+        let epoch = medium.read_record(&head).unwrap().epoch;
+        let refs: Vec<Hash> = objects.iter().map(|o| o.hash()).collect();
+        let record =
+            RevisionRecord::regular(head, epoch, refs.len() as u64 + 10).with_content_refs(refs);
+        medium.append(&record, objects, Some(head)).unwrap();
+        record.id()
+    };
+    let _p1 = step(&mut medium, std::slice::from_ref(&shared));
+    let r1 = step(&mut medium, &[shared.clone(), private.clone()]);
+    let sk = step(&mut medium, std::slice::from_ref(&shared));
+    let seed = crate::checkpoint::compute_digest_seed(&founding.id());
+    let r1_bytes = medium.read_record(&r1).unwrap().canonical_bytes();
+    let range_digest = crate::checkpoint::chain_range_digest(&seed, &[r1_bytes]);
+    let meta = CheckpointMetadata::new(
+        sk,
+        r1,
+        vec![SkipEntry::new(Hash::ZERO, _p1)],
+        vec![
+            ReclaimedIndexEntry::new(None, r1, 2),
+            ReclaimedIndexEntry::new(None, sk, 3),
+        ],
+        range_digest,
+        seed,
+    );
+    let meta_object = StoredObject::new(meta.canonical_bytes()).unwrap();
+    let mk = RevisionRecord::regular(sk, 3, 14).with_content_refs(vec![meta_object.hash()]);
+    medium
+        .append(&mk, std::slice::from_ref(&meta_object), Some(sk))
+        .unwrap();
+    let r1_refs = medium.read_record(&r1).unwrap().content_refs.clone();
+    let sk_refs = medium.read_record(&sk).unwrap().content_refs.clone();
+    let ledger = crate::reclaim::ReclamationLedger {
+        mk: mk.id(),
+        sk,
+        range_digest: meta.range_digest,
+        seed: meta.seed,
+        records: 2,
+        reclaimed_keys: 0,
+        journal_files: Vec::new(),
+        units: vec![
+            crate::reclaim::ReclaimUnit {
+                record: sk,
+                objects: sk_refs,
+            },
+            crate::reclaim::ReclaimUnit {
+                record: r1,
+                objects: r1_refs,
+            },
+        ],
+    };
+    let (audit, outcome) =
+        crate::reclaim::publish_reclamation_ledger(&mut medium, &ledger, 5).unwrap();
+    assert!(matches!(
+        outcome,
+        crate::medium::AppendOutcome::Accepted { .. }
+    ));
+    let directive = crate::reclaim::ReclaimDirective {
+        audit_record: audit,
+        units: ledger.units.clone(),
+    };
+    let begin_outcome = medium.begin_reclamation(&audit, &mk.id(), 221).unwrap();
+    assert!(
+        matches!(
+            begin_outcome,
+            crate::reclaim::BeginPublicationOutcome::Accepted { .. }
+                | crate::reclaim::BeginPublicationOutcome::DuplicateVerified { .. }
+        ),
+        "the fixture's begin admits: {begin_outcome:?}"
+    );
+    // The retirement executes atomically.
+    let first = medium.reclaim(&directive).unwrap();
+    assert_eq!(first.deferred, vec![shared.hash()]);
+    // THE RULED REFUSAL: the completed state's all-absent rows
+    // are the full-prefix degradation shape at this gate.
+    let error = medium.reclaim(&directive).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            MediumError::Chain {
+                rule: "reclaim/absence-external-degradation"
+            }
+        ),
+        "the completed retry refuses the degradation shape: {error:?}"
+    );
+    drop(medium);
+    let _ = std::fs::remove_dir_all(&root);
+}
+#[test]
 fn the_trusted_completion_receipt_installs_on_sqlite() {
     // (P2-F4) The trusted completion receipt on the second
     // provider: the executed retirement under the atomic
@@ -3149,7 +3433,10 @@ fn the_r1_attack_refuses_at_every_boundary() {
     // retirement evidence DELETED after the fact — the
     // DEGRADATION shape the attack presents — and NO begin ever
     // published. Refused at the provider deletion gate (the
-    // definite begin absence), at the direct completion
+    // 2026-12-04 §4.2 C1 naming — the prefix-shaped absence is
+    // ALWAYS external degradation on this provider, the typed
+    // corruption-possibility refusal firing before the definite
+    // begin absence beneath it), at the direct completion
     // publication, and at the completion wrapper; the failed
     // fresh admission (the degraded evidence) never manufactures
     // a retroactive begin. (The distinct FABRICATED-evidence
@@ -3184,7 +3471,7 @@ fn the_r1_attack_refuses_at_every_boundary() {
         matches!(
             error,
             MediumError::Chain {
-                rule: "execution/begin-absent"
+                rule: "reclaim/absence-external-degradation"
             }
         ),
         "the R1 state refuses at the provider gate: {error:?}"
@@ -3207,7 +3494,7 @@ fn the_r1_attack_refuses_at_every_boundary() {
         matches!(
             error,
             MediumError::Chain {
-                rule: "execution/begin-absent"
+                rule: "reclaim/absence-external-degradation"
             }
         ),
         "the gate still refuses after the failed admission: {error:?}"

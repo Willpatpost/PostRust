@@ -567,6 +567,14 @@ pub trait CanonicalMedium {
         // append — the same admission-boundary discipline as the
         // completion marker.
         crate::reclaim::enforce_reclamation_begin_gate(objects)?;
+        // The §4.2 progress-family gate (the 2026-12-04 ruling): no
+        // reclamation-progress object (any version) may enter the
+        // chain through the generic append — the per-unit point
+        // evidence is installable only through the LOCAL provider's
+        // in-execution append-before-delete journal (and NEVER on
+        // SQLite, where the prefix-shaped absence is always external
+        // degradation).
+        crate::reclaim::enforce_reclamation_progress_gate(objects)?;
         // (V2-W, W2-A) The reclamation publication fence: no v1 or
         // v2 reclamation audit and no reclamation plan (any version)
         // may enter the chain through the generic append — the

@@ -490,20 +490,22 @@ pub(super) fn reclaim_authorized_tx(
     }
     // (E2) The newest-first retirement order.
     crate::reclaim::verify_newest_first_order(&ledger.units, &metadata)?;
-    // The manifest reread with the resume tolerance (the records-
-    // table read; an absent retiring record is the protocol-
-    // accounted resume — but ONLY in the deletion-prefix shape: the
-    // (E1) recovery boundary. This provider's pass 1 deletes
-    // newest-first under one transaction, so a GENUINE process
+    // The manifest reread (the records-table read). (E1, the
+    // 2026-12-04 §4.2 ruling — C1, THE UNCONDITIONAL EXTERNAL-
+    // DEGRADATION REFUSAL): this provider's pass 1 deletes
+    // newest-first under ONE transaction, so a genuine process
     // interruption rolls back to the all-present state — a
-    // prefix-shaped absence here is always external degradation,
-    // currently accepted under the SAME unresolved recovery-policy
-    // question as the file provider (the owner decision PENDING —
-    // Options A/B/C, none ratified; no durable begin-record exists
-    // on this provider, whose atomic boundary never produces the
-    // partial shape itself). A non-prefix pattern is evidence of
-    // missing storage, never proof of a prior authorized deletion —
-    // the fabricated-audit-with-missing-data shape fails closed).
+    // prefix-shaped absence here is ALWAYS external degradation,
+    // never a resumable crash window, and the ruling forbids
+    // accepting it under ANY begin/evidence combination (§4.2's
+    // durable per-unit point evidence is the local journal's
+    // discipline; no progress record exists on this provider).
+    // A non-prefix pattern keeps its distinct, more specific
+    // corruption diagnosis; every other absence — prefix-shaped
+    // or complete (the completed-state retry arm) — is the typed
+    // degradation refusal naming the corruption possibility,
+    // BEFORE the begin gate (a valid begin changes nothing: the
+    // atomic boundary never produces the partial shape itself).
     let mut present_seen = false;
     for unit in &ledger.units {
         if record_exists(tx, &unit.record)? {
@@ -518,6 +520,10 @@ pub(super) fn reclaim_authorized_tx(
         } else if present_seen {
             return Err(MediumError::Chain {
                 rule: "reclaim/absence-not-deletion-prefix",
+            });
+        } else {
+            return Err(MediumError::Chain {
+                rule: "reclaim/absence-external-degradation",
             });
         }
     }
@@ -554,41 +560,38 @@ pub(super) fn reclaim_authorized_tx(
     let exclusion: BTreeSet<Hash> = ledger.units.iter().map(|unit| unit.record).collect();
     let walked = walk_chain_excluding(tx, head, &exclusion)?;
     crate::reclaim::verify_founding_seed(&metadata, &walked.cursor.founding)?;
-    let mut all_present = true;
-    for unit in &ledger.units {
-        if unit.record != ledger.sk && !record_exists(tx, &unit.record)? {
-            all_present = false;
-            break;
-        }
-    }
-    if all_present {
-        let mut digest_members: Vec<(u64, Hash)> = ledger
-            .units
-            .iter()
-            .filter(|unit| unit.record != ledger.sk)
-            .filter_map(|unit| {
-                metadata
-                    .index
-                    .iter()
-                    .find(|e| e.hash == unit.record)
-                    .map(|e| (e.epoch, unit.record))
-            })
-            .collect();
-        digest_members.sort_unstable_by_key(|(epoch, _)| *epoch);
-        let mut range_bytes = Vec::with_capacity(digest_members.len());
-        for (_, record) in digest_members {
-            range_bytes.push(load_record_verified(tx, &record)?);
-        }
-        let recomputed = crate::checkpoint::chain_range_digest(&metadata.seed, &range_bytes);
-        if recomputed != ledger.range_digest {
-            return Err(MediumError::Chain {
-                rule: "reclaim/range-digest-mismatch",
-            });
-        }
-    }
     let survivors = walked.cursor.reachable;
     let mut partition = crate::reclaim::partition_reclaim(&ledger.units, &survivors)?;
     let mut removed = 0u64;
+    // (E1 continued) The unconditional degradation refusal above
+    // guarantees every range publication row is present at this
+    // point, so the FIRST-EXECUTION digest recomputation always
+    // runs — the resume-after-unit-0 window no longer exists on
+    // this provider (no partial state is tolerated, so there is
+    // no resume whose digest obligations differ).
+    let mut digest_members: Vec<(u64, Hash)> = ledger
+        .units
+        .iter()
+        .filter(|unit| unit.record != ledger.sk)
+        .filter_map(|unit| {
+            metadata
+                .index
+                .iter()
+                .find(|e| e.hash == unit.record)
+                .map(|e| (e.epoch, unit.record))
+        })
+        .collect();
+    digest_members.sort_unstable_by_key(|(epoch, _)| *epoch);
+    let mut range_bytes = Vec::with_capacity(digest_members.len());
+    for (_, record) in digest_members {
+        range_bytes.push(load_record_verified(tx, &record)?);
+    }
+    let recomputed = crate::checkpoint::chain_range_digest(&metadata.seed, &range_bytes);
+    if recomputed != ledger.range_digest {
+        return Err(MediumError::Chain {
+            rule: "reclaim/range-digest-mismatch",
+        });
+    }
     // PASS 1 — the retiring records, newest-first (the ledger's unit
     // order), idempotent.
     for unit in &ledger.units {
@@ -662,16 +665,22 @@ pub(super) fn reclaim_pending_authorized(
     conn: &Connection,
     directive: &crate::reclaim::ReclaimDirective,
 ) -> Result<bool, MediumError> {
-    let (ledger, _metadata, head) = authenticate_audit_conn(conn, &directive.audit_record)?;
-    if ledger.units != directive.units {
+    // (§4.3) The DUAL-GENERATION admission — the local twin's
+    // discipline: the residue probe authenticates EITHER ledger
+    // generation (a V1 campaign audit or a V2 batch audit), because
+    // the observation serves BOTH completion publications' residue
+    // checks. The destructive `reclaim` keeps its V1-only
+    // generation gate; this probe never executes anything.
+    let (audit, _metadata, head) = authenticate_audit_either_on(conn, &directive.audit_record)?;
+    if audit.units() != directive.units.as_slice() {
         return Err(MediumError::Chain {
             rule: "reclaim/directive-units-mismatch",
         });
     }
-    let exclusion: BTreeSet<Hash> = ledger.units.iter().map(|unit| unit.record).collect();
+    let exclusion: BTreeSet<Hash> = audit.units().iter().map(|unit| unit.record).collect();
     let walked = walk_chain_excluding(conn, head, &exclusion)?;
     let survivors = walked.cursor.reachable;
-    let partition = crate::reclaim::partition_reclaim(&ledger.units, &survivors)?;
+    let partition = crate::reclaim::partition_reclaim(audit.units(), &survivors)?;
     for identity in &partition.mandatory {
         let present: i64 = conn
             .query_row(
@@ -687,32 +696,13 @@ pub(super) fn reclaim_pending_authorized(
     Ok(false)
 }
 
-/// The plain-connection variant of the audit authentication (the
-/// probe path — the same checks over the unlocked reads).
-fn authenticate_audit_conn(
-    conn: &Connection,
-    audit_record: &Hash,
-) -> Result<
-    (
-        crate::reclaim::ReclamationLedger,
-        crate::checkpoint::CheckpointMetadata,
-        Hash,
-    ),
-    MediumError,
-> {
-    // The identical discipline over the plain connection: reuse the
-    // transaction form through the connection's own implicit read
-    // consistency (SQLite's connection-scoped snapshot).
-    authenticate_audit_on(conn, audit_record)
-}
-
 /// The shared descent over ANY connection or transaction handle.
-fn authenticate_audit_on(
+fn authenticate_audit_either_on(
     conn: &Connection,
     audit_record: &Hash,
 ) -> Result<
     (
-        crate::reclaim::ReclamationLedger,
+        crate::reclaim::AuthenticatedAudit,
         crate::checkpoint::CheckpointMetadata,
         Hash,
     ),
@@ -721,7 +711,7 @@ fn authenticate_audit_on(
     const MAX_DESCENT: u64 = 1 << 20;
     let mut current = read_meta_head(conn)?.ok_or(MediumError::Chain { rule: "unfounded" })?;
     let head = current;
-    let mut ledger: Option<crate::reclaim::ReclamationLedger> = None;
+    let mut ledger: Option<crate::reclaim::AuthenticatedAudit> = None;
     let mut metadata: Option<crate::checkpoint::CheckpointMetadata> = None;
     let mut skip_table: Option<crate::checkpoint::CheckpointMetadata> = None;
     for _ in 0..MAX_DESCENT {
@@ -735,8 +725,8 @@ fn authenticate_audit_on(
                 let decoded = crate::checkpoint::CheckpointMetadata::decode(&object_bytes)
                     .map_err(MediumError::Format)?;
                 skip_table = Some(decoded.clone());
-                if let Some(ledger) = ledger.as_ref()
-                    && current == ledger.mk
+                if let Some(audit) = ledger.as_ref()
+                    && current == audit.mk()
                 {
                     if decoded.sk != parent.unwrap_or(Hash::ZERO) {
                         return Err(MediumError::Chain {
@@ -756,7 +746,29 @@ fn authenticate_audit_on(
                         rule: "reclaim/audit-key-mismatch",
                     });
                 }
-                ledger = Some(decoded);
+                ledger = Some(crate::reclaim::AuthenticatedAudit::V1(decoded));
+            } else if domain == crate::reclaim::RECLAMATION_LEDGER_V2_DOMAIN
+                && current == *audit_record
+            {
+                // (§4.3) The batch-generation arm: the SAME identity
+                // and key discipline over the V2 ledger's
+                // deterministic MK-and-batch key — the probe path's
+                // admission of the multi-batch protocol's audit,
+                // never a new destructive route (the V1-only
+                // wrapper below is the execution boundary's
+                // generation gate).
+                let decoded = crate::reclaim::ReclamationLedgerV2::decode(&object_bytes)
+                    .map_err(MediumError::Format)?;
+                let expected = crate::reclaim::reclamation_ledger_v2_idempotency_key(
+                    &decoded.mk,
+                    decoded.batch,
+                );
+                if record.idempotency_key != Some(expected) {
+                    return Err(MediumError::Chain {
+                        rule: "reclaim/audit-key-mismatch",
+                    });
+                }
+                ledger = Some(crate::reclaim::AuthenticatedAudit::V2(decoded));
             }
         }
         if ledger.is_some() && metadata.is_some() {
@@ -786,7 +798,7 @@ fn authenticate_audit_on(
             current = target;
         }
     }
-    let Some(ledger) = ledger else {
+    let Some(audit) = ledger else {
         return Err(MediumError::Chain {
             rule: "reclaim/audit-not-canonical",
         });
@@ -796,22 +808,48 @@ fn authenticate_audit_on(
             rule: "reclaim/mk-not-a-checkpoint",
         });
     };
-    if ledger.sk != metadata.sk
-        || ledger.range_digest != metadata.range_digest
-        || ledger.seed != metadata.seed
-    {
+    let (sk, range_digest, seed) = audit.bindings();
+    if sk != metadata.sk || range_digest != metadata.range_digest || seed != metadata.seed {
         return Err(MediumError::Chain {
             rule: "reclaim/binding-mismatch",
         });
     }
     let index: BTreeSet<Hash> = metadata.index.iter().map(|entry| entry.hash).collect();
-    let units: BTreeSet<Hash> = ledger.units.iter().map(|unit| unit.record).collect();
-    if index.len() != metadata.index.len() || units.len() != ledger.units.len() || index != units {
+    let units: BTreeSet<Hash> = audit.units().iter().map(|unit| unit.record).collect();
+    if index.len() != metadata.index.len() || units.len() != audit.units().len() || index != units {
         return Err(MediumError::Chain {
             rule: "reclaim/units-index-mismatch",
         });
     }
-    Ok((ledger, metadata, head))
+    Ok((audit, metadata, head))
+}
+
+/// The V1-only audit authentication (the DESTRUCTIVE and
+/// authorization boundary's form): the dual-generation walk with
+/// the generation gate — a V2 batch audit refuses the SAME typed
+/// rule the unrecognized domain always produced
+/// (`reclaim/audit-not-canonical`), because no v2 executor exists
+/// and this path feeds the execution boundary. The probe path
+/// ([`authenticate_audit_either_on`]) is where both generations are
+/// admitted.
+fn authenticate_audit_on(
+    conn: &Connection,
+    audit_record: &Hash,
+) -> Result<
+    (
+        crate::reclaim::ReclamationLedger,
+        crate::checkpoint::CheckpointMetadata,
+        Hash,
+    ),
+    MediumError,
+> {
+    let (audit, metadata, head) = authenticate_audit_either_on(conn, audit_record)?;
+    match audit {
+        crate::reclaim::AuthenticatedAudit::V1(ledger) => Ok((ledger, metadata, head)),
+        crate::reclaim::AuthenticatedAudit::V2(_) => Err(MediumError::Chain {
+            rule: "reclaim/audit-not-canonical",
+        }),
+    }
 }
 
 // ------------------------------------------------------------ the inserts
