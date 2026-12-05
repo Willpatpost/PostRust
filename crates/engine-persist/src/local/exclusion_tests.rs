@@ -372,6 +372,456 @@ fn the_marker_publication_admits_verifies_and_cas_binds() {
     let _ = std::fs::remove_dir_all(&root);
 }
 #[test]
+fn the_v2_completion_publication_admits_only_the_verified_state() {
+    // (§4.3, the 2026-12-04 ruling) The V2 `/2` Batch completion
+    // marker's admission-controlled publication — the ruled
+    // installation discipline ("installable only through the
+    // admission-controlled `publish_reclamation_complete`
+    // boundary"): every context binding is derived from the
+    // medium's OWN discoveries (the plan, the batch audit, the
+    // provider-durable begin authority), the receipt is checked
+    // against the ACTUAL post-execution state, and the
+    // role-qualified counters are derived from the verified
+    // partition — never the caller's claims. The fabricated-MK,
+    // wrong-plan, not-in-plan, wrong-audit, wrong-begin,
+    // unexecuted, and counter-mismatched markers each refuse
+    // typed with nothing mutated; the genuine marker over the
+    // completed batch installs, and the accounting's chain-verified
+    // reader (the §4.3 graduation's exact composition) accepts
+    // exactly that install. The classification commitment rides
+    // as the executor's HISTORICAL claim (the C3-ratified
+    // commitment boundary — never rederived by the boundary).
+    let root = temp_store("v2-completion-authority");
+    // The campaign's bound-journal location — a fresh path (the
+    // journal file the bound-journal creation mints there), never
+    // a pre-created directory.
+    let journal_root = std::env::temp_dir().join(format!(
+        "s7-p2f1-v2-completion-journal-{}-{}",
+        std::process::id(),
+        crate::test_roots::next_seq()
+    ));
+    let mut medium = LocalFileMedium::open(&root).unwrap();
+    let make_object = |payload: &[u8]| {
+        StoredObject::new({
+            let mut enc = Encoder::new();
+            enc.write_str("sektor7/save/1");
+            enc.write_bytes(payload);
+            enc.into_bytes()
+        })
+        .unwrap()
+    };
+    // The SHARED object (referenced by the surviving anchor p1 and
+    // the founding — the deferred survivor) and the PRIVATE object
+    // (referenced only by the retiring p2 — the mandatory one).
+    let shared = make_object(b"v2c-shared");
+    let private = make_object(b"v2c-private");
+    // The real-checkpoint chain: F(0) → p1(1) → p2(2) → SK(3) →
+    // MK(4), the index covering {p2, SK} with the self-skip to
+    // p1 — p1 survives as the range boundary (shared's protector).
+    let founding = RevisionRecord::founding(AuthorityMode::Standalone, "v2c", 0)
+        .with_content_refs(vec![shared.hash()]);
+    medium
+        .append(&founding, std::slice::from_ref(&shared), None)
+        .unwrap();
+    let founding_id = founding.id();
+    // The campaign's bound journal — minted and bound at the
+    // fresh-bootstrap shape (the head IS the founding), the
+    // trusted bootstrap's journal-first ordering.
+    let location = crate::reclaim::JournalRootBinding::normalize_location(&journal_root);
+    let binding_root = crate::reclaim::journal_root_id(&founding_id, &location);
+    drop(
+        crate::reclaim::create_campaign_bound_journal(&mut medium, &journal_root, &founding_id)
+            .unwrap(),
+    );
+    let (_binding, _binding_outcome) = crate::reclaim::publish_journal_root_binding(
+        &mut medium,
+        &founding_id,
+        &binding_root,
+        &location,
+        1,
+    )
+    .unwrap();
+    let p1 = {
+        let head = medium.head().unwrap().unwrap();
+        let epoch = medium.read_record(&head).unwrap().epoch;
+        let record = RevisionRecord::regular(head, epoch, 1).with_content_refs(vec![shared.hash()]);
+        medium
+            .append(&record, std::slice::from_ref(&shared), Some(head))
+            .unwrap();
+        record.id()
+    };
+    let (p2, sk) = {
+        let head = medium.head().unwrap().unwrap();
+        let epoch = medium.read_record(&head).unwrap().epoch;
+        let record = RevisionRecord::regular(head, epoch, 2)
+            .with_content_refs(vec![shared.hash(), private.hash()]);
+        medium
+            .append(&record, &[shared.clone(), private.clone()], Some(head))
+            .unwrap();
+        let p2 = record.id();
+        let head = medium.head().unwrap().unwrap();
+        let epoch = medium.read_record(&head).unwrap().epoch;
+        let record = RevisionRecord::regular(head, epoch, 3).with_content_refs(vec![shared.hash()]);
+        medium
+            .append(&record, std::slice::from_ref(&shared), Some(head))
+            .unwrap();
+        (p2, record.id())
+    };
+    let sk_epoch = medium.read_record(&sk).unwrap().epoch;
+    let seed = crate::checkpoint::compute_digest_seed(&founding_id);
+    let p2_bytes = medium.read_record(&p2).unwrap().canonical_bytes();
+    let range_digest = crate::checkpoint::chain_range_digest(&seed, &[p2_bytes]);
+    let metadata = CheckpointMetadata::new(
+        sk,
+        p2,
+        vec![SkipEntry::new(Hash::ZERO, p1)],
+        vec![
+            ReclaimedIndexEntry::new(None, p2, 2),
+            ReclaimedIndexEntry::new(None, sk, sk_epoch),
+        ],
+        range_digest,
+        seed,
+    );
+    let meta_object = StoredObject::new(metadata.canonical_bytes()).unwrap();
+    let mk = {
+        let head = medium.head().unwrap().unwrap();
+        let epoch = medium.read_record(&head).unwrap().epoch;
+        let record =
+            RevisionRecord::regular(sk, epoch, 5).with_content_refs(vec![meta_object.hash()]);
+        medium
+            .append(&record, std::slice::from_ref(&meta_object), Some(sk))
+            .unwrap();
+        record.id()
+    };
+    // The campaign's plan (the two-member index under one generous
+    // ledger limit — ONE batch) and the batch's V2 audit — the
+    // real publications, never hand-crafted records. The bound
+    // journal above (minted at the fresh-bootstrap shape) is the
+    // plan publication's authority.
+    let (plan_revision, _plan_outcome) =
+        crate::reclaim::publish_reclamation_plan(&mut medium, &mk, 10_000, &journal_root, 7)
+            .unwrap();
+    let (_plan_record, plan) = crate::reclaim::find_installed_plan(&mut medium, &mk)
+        .unwrap()
+        .unwrap();
+    assert_eq!(plan.batches.len(), 1, "the two-member index is one batch");
+    let batch_index = plan.batches[0].index;
+    let (audit_revision, _audit_outcome) =
+        crate::reclaim::publish_reclamation_ledger_v2(&mut medium, &mk, batch_index, 8).unwrap();
+    let (_audit_record, ledger) =
+        crate::reclaim::find_installed_v2_audit(&mut medium, &mk, batch_index)
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        ledger
+            .units
+            .iter()
+            .map(|unit| unit.record)
+            .collect::<Vec<Hash>>(),
+        vec![sk, p2],
+        "the batch covers SK then p2, newest-first"
+    );
+    // The plan-bound V2 begin — the authorization evidence the /2
+    // marker binds. On the ineligible platform tier the boundary is
+    // unreachable, and the refusal arrives in two fail-closed
+    // legs: begin ADMISSION refuses the destructive grade typed
+    // (v2-begin-admission/tier-insufficient — the independent
+    // ProcessCrashOnly proof), so no begin authority exists, and
+    // the completion boundary's verification of that authority
+    // then refuses the genuine absence (v2-begin-authority/absent
+    // — the boundary never substitutes a caller-supplied begin
+    // revision, nor a tier refusal for missing evidence). Nothing
+    // mutates on either leg; the POSIX path below carries the
+    // admission battery.
+    if medium.durability_tier() != crate::medium::SyncTier::FullPosixSequence {
+        let begin_error = medium.begin_reclamation_v2(&mk, 9).unwrap_err();
+        assert!(
+            matches!(
+                begin_error,
+                MediumError::Chain {
+                    rule: "v2-begin-admission/tier-insufficient"
+                }
+            ),
+            "the platform tier refuses begin admission first: {begin_error:?}"
+        );
+        let head = medium.head().unwrap().unwrap();
+        let marker = crate::batch_completion::BatchCompletionMarkerV2 {
+            mk,
+            plan: plan_revision,
+            batch_index,
+            audit: audit_revision,
+            begin: hash_object(b"v2c-unreachable-begin"),
+            commitment: hash_object(b"v2c-commitment"),
+            counters: crate::batch_completion::ClassificationCounters {
+                mandatory_records: 2,
+                deferred_records: 0,
+                mandatory_objects: 1,
+                deferred_objects: 1,
+            },
+        };
+        let error = crate::reclaim::publish_reclamation_complete_v2(&mut medium, &marker, head, 9)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "v2-begin-authority/absent"
+                }
+            ),
+            "with no admissible begin installed, the boundary refuses the absence: {error:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&journal_root);
+        return;
+    }
+    let begin_outcome = medium.begin_reclamation_v2(&mk, 9).unwrap();
+    assert!(
+        matches!(
+            begin_outcome,
+            crate::reclaim::BeginPublicationOutcome::Accepted { .. }
+                | crate::reclaim::BeginPublicationOutcome::DuplicateVerified { .. }
+        ),
+        "the fixture's V2 begin admits: {begin_outcome:?}"
+    );
+    let begin_revision = medium.verify_begin_authority_v2(&mk).unwrap().id();
+    // The genuine marker's shape — every binding from the
+    // fixture's own construction facts (the counters derived from
+    // the known partition: the two records mandatory, private
+    // mandatory, shared deferred).
+    let genuine = crate::batch_completion::BatchCompletionMarkerV2 {
+        mk,
+        plan: plan_revision,
+        batch_index,
+        audit: audit_revision,
+        begin: begin_revision,
+        commitment: hash_object(b"v2c-commitment"),
+        counters: crate::batch_completion::ClassificationCounters {
+            mandatory_records: 2,
+            deferred_records: 0,
+            mandatory_objects: 1,
+            deferred_objects: 1,
+        },
+    };
+    // (a) THE UNEXECUTED STATE — the genuine bindings over the
+    // still-present batch refuse at the receipt (the retirement
+    // never ran; the marker would certify a lie).
+    {
+        let head = medium.head().unwrap().unwrap();
+        let error =
+            crate::reclaim::publish_reclamation_complete_v2(&mut medium, &genuine, head, 10)
+                .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "reclamation-complete/record-still-present"
+                }
+            ),
+            "the unexecuted batch refuses at the receipt: {error:?}"
+        );
+    }
+    // (b) THE FABRICATED MK — no plan is installed for it.
+    {
+        let head = medium.head().unwrap().unwrap();
+        let mut marker = genuine.clone();
+        marker.mk = hash_object(b"v2c-fabricated-mk");
+        let error = crate::reclaim::publish_reclamation_complete_v2(&mut medium, &marker, head, 10)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "reclamation-complete-v2/plan-not-installed"
+                }
+            ),
+            "a marker over a fabricated MK refuses: {error:?}"
+        );
+    }
+    // (c) THE WRONG PLAN BINDING — the installed plan is keyed for
+    // this MK, but the marker names a different revision.
+    {
+        let head = medium.head().unwrap().unwrap();
+        let mut marker = genuine.clone();
+        marker.plan = hash_object(b"v2c-wrong-plan");
+        let error = crate::reclaim::publish_reclamation_complete_v2(&mut medium, &marker, head, 10)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "reclamation-complete-v2/plan-mismatch"
+                }
+            ),
+            "a marker with the wrong plan binding refuses: {error:?}"
+        );
+    }
+    // (d) THE NOT-IN-PLAN BATCH — a batch index the plan never
+    // defined.
+    {
+        let head = medium.head().unwrap().unwrap();
+        let mut marker = genuine.clone();
+        marker.batch_index = batch_index + 7;
+        let error = crate::reclaim::publish_reclamation_complete_v2(&mut medium, &marker, head, 10)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "reclamation-complete-v2/batch-not-in-plan"
+                }
+            ),
+            "a marker for an undefined batch refuses: {error:?}"
+        );
+    }
+    // (e) THE WRONG AUDIT BINDING — the batch's audit is installed,
+    // but the marker names a different revision.
+    {
+        let head = medium.head().unwrap().unwrap();
+        let mut marker = genuine.clone();
+        marker.audit = hash_object(b"v2c-wrong-audit");
+        let error = crate::reclaim::publish_reclamation_complete_v2(&mut medium, &marker, head, 10)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "reclamation-complete-v2/audit-mismatch"
+                }
+            ),
+            "a marker with the wrong audit binding refuses: {error:?}"
+        );
+    }
+    // (f) THE WRONG BEGIN BINDING — the provider's own authority
+    // names a different revision.
+    {
+        let head = medium.head().unwrap().unwrap();
+        let mut marker = genuine.clone();
+        marker.begin = hash_object(b"v2c-wrong-begin");
+        let error = crate::reclaim::publish_reclamation_complete_v2(&mut medium, &marker, head, 10)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "reclamation-complete-v2/begin-mismatch"
+                }
+            ),
+            "a marker with the wrong begin binding refuses: {error:?}"
+        );
+    }
+    // THE EXECUTION — the batch's completed shape (the retirement
+    // discharged: both unit records gone, the private object gone,
+    // the shared survivor retained). The boundary's receipt
+    // verifies the postconditions against whatever state the
+    // medium holds — the same discipline as the V1 admission over
+    // the single-batch protocol's executor; the multi-batch
+    // execution protocol is the separately authorized future
+    // increment, and this fixture constructs its completed state
+    // directly.
+    std::fs::remove_file(medium.object_path_pub(&sk)).unwrap();
+    std::fs::remove_file(medium.object_path_pub(&p2)).unwrap();
+    std::fs::remove_file(medium.object_path_pub(&private.hash())).unwrap();
+    medium.validate().unwrap();
+    // (g) THE COUNTER MISMATCH — the caller's counters disagree
+    // with the verified partition (checked against the executed
+    // state, where the receipt passes and the counters stand
+    // alone as the claim under test).
+    {
+        let head = medium.head().unwrap().unwrap();
+        let mut marker = genuine.clone();
+        marker.counters.mandatory_objects = 2;
+        let error = crate::reclaim::publish_reclamation_complete_v2(&mut medium, &marker, head, 10)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "reclamation-complete-v2/counter-mismatch"
+                }
+            ),
+            "a marker with mismatched counters refuses: {error:?}"
+        );
+    }
+    // (h) THE ADMITTED MARKER over the completed batch —
+    // CAS-bound (a HEAD advancement refuses; the current head
+    // accepts).
+    let now = medium.head().unwrap().unwrap();
+    let (candidate, outcome) =
+        crate::reclaim::publish_reclamation_complete_v2(&mut medium, &genuine, now, 11).unwrap();
+    assert!(
+        matches!(outcome, AppendOutcome::Accepted { .. }),
+        "the genuine marker admits: {outcome:?}"
+    );
+    // A second publication at the ADVANCED head (the marker's own
+    // revision) hits the deterministic one-marker-per-batch key.
+    {
+        let error =
+            crate::reclaim::publish_reclamation_complete_v2(&mut medium, &genuine, candidate, 12)
+                .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                MediumError::Chain {
+                    rule: "duplicate-idempotency-key"
+                }
+            ),
+            "the deterministic key refuses a second marker: {error:?}"
+        );
+    }
+    medium.validate().unwrap();
+    // (i) THE CHAIN-VERIFIED CONSUMPTION — the §4.3 graduation's
+    // exact composition over the boundary's own install: the
+    // deterministic key discovered through the authenticated
+    // HEAD descent (the ancestry membership), then the C2
+    // structural reader against the derived context.
+    {
+        let head = medium.head().unwrap().unwrap();
+        let key =
+            crate::batch_completion::reclamation_complete_v2_idempotency_key(&mk, batch_index);
+        let Some((discovered, _marker_bytes)) = crate::reclaim::find_on_chain_via(
+            &mut crate::reclaim::MediumReads::new(&mut medium),
+            head,
+            Some(&key),
+            None,
+        )
+        .unwrap() else {
+            panic!("the installed marker is discoverable on the canonical chain");
+        };
+        assert_eq!(discovered, candidate, "the discovery finds the install");
+        let expected = crate::batch_completion::BatchCompletionContext {
+            mk,
+            plan: plan_revision,
+            batch_index,
+            audit: audit_revision,
+            begin: begin_revision,
+        };
+        let verified = crate::batch_completion::read_structural_batch_candidate(
+            &mut crate::reclaim::MediumReads::new(&mut medium),
+            &discovered,
+            &expected,
+        )
+        .unwrap();
+        assert_eq!(verified.revision, candidate);
+        assert_eq!(verified.marker, genuine);
+        // The wrong expected context over the SAME install refuses
+        // — the graduation's fail-closed side.
+        let mut wrong = expected;
+        wrong.audit = hash_object(b"v2c-wrong-audit");
+        assert!(
+            crate::batch_completion::read_structural_batch_candidate(
+                &mut crate::reclaim::MediumReads::new(&mut medium),
+                &discovered,
+                &wrong
+            )
+            .is_err(),
+            "the mismatched context never verifies"
+        );
+    }
+    medium.validate().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&journal_root);
+}
+#[test]
 fn the_verifier_crosses_a_reclaimed_gap_to_reach_the_target() {
     // (B2) The GENUINE gap crossing: the target audit and MK sit
     // BELOW a later checkpoint whose retirement range has been
@@ -928,20 +1378,22 @@ fn the_local_r1_degraded_evidence_refuses_at_every_boundary() {
     // fixture (trusted_execution_store — a real campaign, a real
     // published audit) with the original retirement evidence
     // DELETED (the degradation shape) and NO begin ever
-    // published. The provider deletion gate refuses the DEFINITE
-    // begin absence (the distinct typed rule — the begin
-    // record's canonical absence, not the missing originals);
-    // the fresh admission cannot manufacture a retroactive begin
-    // from the missing originals (its first-execution evidence
-    // core fails closed on the absent record); no additional
-    // deletion occurs (the complete object-identity snapshot is
-    // unchanged across every refused attempt, the survivor AND
-    // the mandatory content both still present and hash-valid);
-    // and no terminal completion is published. On Windows the
-    // provider gate refuses the platform tier FIRST (the
-    // independent ProcessCrashOnly proof — never an ineligible
-    // positive destruction) with the same unchanged-store
-    // guarantee.
+    // published. The provider deletion gate refuses the
+    // evidence-less prefix absence FIRST at the manifest-reread
+    // boundary (the 2026-12-04 §4.2 strong reading — the
+    // deletion-prefix shape without PASS-1 point evidence is
+    // indistinguishable from external degradation; the definite
+    // begin absence remains beneath it); the fresh admission
+    // cannot manufacture a retroactive begin from the missing
+    // originals (its first-execution evidence core fails closed
+    // on the absent record); no additional deletion occurs (the
+    // complete object-identity snapshot is unchanged across every
+    // refused attempt, the survivor AND the mandatory content
+    // both still present and hash-valid); and no terminal
+    // completion is published. On Windows the provider gate
+    // refuses the platform tier FIRST (the independent
+    // ProcessCrashOnly proof — never an ineligible positive
+    // destruction) with the same unchanged-store guarantee.
     let (root, mut medium, audit, mk, shared, private) = trusted_execution_store();
     let (ledger, _meta) =
         crate::reclaim::verify_canonical_v1_audit(&mut medium, &audit, &mk).unwrap();
@@ -995,10 +1447,10 @@ fn the_local_r1_degraded_evidence_refuses_at_every_boundary() {
         matches!(
             error,
             MediumError::Chain {
-                rule: "execution/begin-absent"
+                rule: "reclaim/absence-without-progress-evidence"
             }
         ),
-        "the provider gate refuses the definite begin absence: {error:?}"
+        "the provider gate refuses the evidence-less absence: {error:?}"
     );
     // (b) THE FRESH ADMISSION: the first-execution evidence core
     // fails closed on the missing originals — no retroactive
@@ -1020,7 +1472,7 @@ fn the_local_r1_degraded_evidence_refuses_at_every_boundary() {
         matches!(
             error,
             MediumError::Chain {
-                rule: "execution/begin-absent"
+                rule: "reclaim/absence-without-progress-evidence"
             }
         ),
         "the gate still refuses after the failed admission: {error:?}"
@@ -1049,12 +1501,16 @@ fn the_local_r1_degraded_evidence_refuses_at_every_boundary() {
 
 #[test]
 fn an_interrupted_execution_resumes_from_the_persisted_audit() {
-    // The interrupted recovery: the record pass partially
-    // executed (one record physically deleted by hand — the
-    // crash shape); the SAME directive resumes and completes
-    // (the absent record's manifest reread is skipped — the
-    // durable audit accounts for it), the shared object still
-    // survives, and the result converges.
+    // The interrupted recovery (the 2026-12-04 §4.2 shape): the
+    // record pass partially executed — the FIRST unit's point
+    // evidence journaled through the production append-before-delete
+    // path, then the unit's record physically removed (the exact
+    // crash window; its objects remain) — and the SAME directive
+    // resumes and completes: the absent record's manifest reread is
+    // skipped (the durable audit accounts for it) AND its absence is
+    // covered by the chain-installed progress record (the ruled
+    // point evidence — never the November shape-alone tolerance);
+    // the shared object still survives, and the result converges.
     let (root, mut medium, audit, mk, shared, private) = trusted_execution_store();
     let (ledger, _meta) =
         crate::reclaim::verify_canonical_v1_audit(&mut medium, &audit, &mk).unwrap();
@@ -1069,8 +1525,14 @@ fn an_interrupted_execution_resumes_from_the_persisted_audit() {
         return;
     }
     // The crash shape (injected AFTER the admission): the FIRST
-    // unit's record is gone; its objects remain.
+    // unit's durable point evidence is journaled through the
+    // production path and its record file is then removed — the
+    // append-before-delete window a genuine interruption leaves
+    // (its objects remain).
     let interrupted_record = ledger.units[0].record;
+    medium
+        .journal_reclamation_progress_for_test(&audit, &ledger, 0)
+        .unwrap();
     std::fs::remove_file(medium.object_path(&interrupted_record)).unwrap();
     let outcome = medium.reclaim(&directive).unwrap();
     assert_eq!(outcome.deferred, vec![shared]);
@@ -2244,18 +2706,22 @@ fn p2r1_prefix_campaign(
 
 #[test]
 fn the_p2r1_beginless_prefix_refuses_recovery_without_a_begin() {
-    // (P2-R1, OPTION C RATIFIED — the negative case) A
-    // proper-prefix deletion absence is not, by itself,
-    // authorization to continue destructive work: the genuine
-    // audit with the proper-prefix loss {SK, R3} and NO begin
-    // ever admitted refuses at the provider's execution gate
-    // (the definite begin absence); the fresh first admission
-    // cannot manufacture a retroactive begin from the missing
-    // originals (its first-execution evidence core fails
-    // closed); the remaining evidence is unchanged; and no
-    // terminal marker appears. On Windows the platform's typed
-    // insufficient-tier refusal fires first (the independent
-    // ProcessCrashOnly proof).
+    // (P2-R1, OPTION C RATIFIED — the negative case; the
+    // 2026-12-04 §4.2 strong reading's naming) A proper-prefix
+    // deletion absence is not, by itself, authorization to
+    // continue destructive work: the genuine audit with the
+    // proper-prefix loss {SK, R3} and NO begin ever admitted and
+    // NO PASS-1 point evidence journaled refuses at the
+    // provider's manifest-reread boundary — the typed
+    // evidence-class refusal (the prefix shape without journaled
+    // progress records is indistinguishable from external
+    // degradation; the definite begin absence remains beneath
+    // it); the fresh first admission cannot manufacture a
+    // retroactive begin from the missing originals (its
+    // first-execution evidence core fails closed); the remaining
+    // evidence is unchanged; and no terminal marker appears. On
+    // Windows the platform's typed insufficient-tier refusal
+    // fires first (the independent ProcessCrashOnly proof).
     let (root, mut medium, audit, mk, directive, sk, r3, _r2, _r1, _shared, _private) =
         p2r1_prefix_campaign("p2r1-beginless", false);
     // The proper-prefix loss (the genuine newest-first
@@ -2287,7 +2753,7 @@ fn the_p2r1_beginless_prefix_refuses_recovery_without_a_begin() {
         matches!(
             error,
             MediumError::Chain {
-                rule: "execution/begin-absent"
+                rule: "reclaim/absence-without-progress-evidence"
             }
         ),
         "the beginless prefix never authorizes recovery: {error:?}"
@@ -2306,7 +2772,7 @@ fn the_p2r1_beginless_prefix_refuses_recovery_without_a_begin() {
         matches!(
             error,
             MediumError::Chain {
-                rule: "execution/begin-absent"
+                rule: "reclaim/absence-without-progress-evidence"
             }
         ),
         "the gate still refuses after the failed admission: {error:?}"
@@ -2327,23 +2793,30 @@ fn the_p2r1_beginless_prefix_refuses_recovery_without_a_begin() {
 }
 
 #[test]
-fn the_p2r1_authorized_prefix_interruption_recovers_under_the_admitted_begin() {
-    // (P2-R1, OPTION C RATIFIED — the positive case) Recovery
-    // across a proper-prefix deletion interruption is permitted
-    // under a valid, previously admitted, durably installed
-    // ReclamationBegin: the REAL trusted admission runs while
-    // every first-execution evidence member is intact; the
-    // genuine proper newest-first prefix {SK, R3} is then lost;
-    // a fresh provider handle (the restart) resumes the
-    // retirement under the independently rediscovered,
-    // authenticated begin — the correct durability grade, NO
-    // second begin, convergence to the completed state (the
-    // marker through the trusted wrapper, verified by the
-    // OC-C4 reader), the survivor protection, and the hash
-    // integrity. On Windows the admission itself refuses the
+fn the_p2r1_authorized_prefix_refuses_recovery_without_point_evidence() {
+    // (P2-R1, THE 2026-12-04 §4.2 STRONG READING — the ruled
+    // narrowing of the positive case) A proper-prefix deletion
+    // absence under a valid, previously admitted, durably
+    // installed ReclamationBegin is STILL not enough to resume
+    // destructive work: the begin is the AUTHORIZATION evidence
+    // (the MK, the audit identity, the admission-time digest,
+    // the seed) — complementary, never a replacement — and the
+    // interruption point must be proven by the journal's own
+    // per-unit point evidence (the PASS-1 progress records). A
+    // prefix loss {SK, R3} with NO journaled progress records is
+    // indistinguishable from external storage degradation: the
+    // provider's execution gate refuses typed naming the missing
+    // evidence class; the independently rediscovered begin stays
+    // the SAME record at the correct durability grade (no second
+    // begin); the remaining evidence is unchanged; and no
+    // terminal marker appears. The recovery-WITH-evidence proof
+    // is the point-evidenced resume
+    // (`an_interrupted_execution_resumes_from_the_persisted_audit`)
+    // and the genuine crash-seam substance is pp_b3's real-death
+    // twins. On Windows the admission itself refuses the
     // platform tier (the independent proof — the recovery
     // substance is POSIX-covered).
-    let (root, mut medium, audit, mk, directive, sk, r3, _r2, _r1, shared, _private) =
+    let (root, mut medium, audit, mk, directive, sk, r3, r2, r1, _shared, private) =
         p2r1_prefix_campaign("p2r1-authorized", false);
     // THE REAL ADMISSION (every first-execution evidence member
     // intact).
@@ -2363,18 +2836,47 @@ fn the_p2r1_authorized_prefix_interruption_recovers_under_the_admitted_begin() {
     else {
         unreachable!("the accepted pattern is matched above")
     };
-    // THE GENUINE PROPER PREFIX (the newest-first deletion
-    // interruption shape).
+    // THE BEGIN+SHAPE-ONLY LOSS (the proper newest-first prefix
+    // with NO PASS-1 point evidence journaled for any unit —
+    // the shape the November tolerance accepted and the ruling
+    // narrows away).
     std::fs::remove_file(medium.object_path(&sk)).unwrap();
     std::fs::remove_file(medium.object_path(&r3)).unwrap();
-    // THE RECOVERY: a fresh provider handle (the restart), the
-    // resume under the installed begin.
     drop(medium);
+    // THE RESTART: the session open's authenticated walk crosses
+    // the checkpoint's self-skip over the SK gap, so the orphan
+    // sweep QUARANTINES the still-retained range evidence (R2's
+    // and R1's records, the private object) — the W1 preservation,
+    // never a deletion. The post-open inventory (both directories)
+    // is the refusal's true baseline.
     let mut recovered = LocalFileMedium::open(root.clone()).unwrap();
-    let outcome = recovered
-        .reclaim(&directive)
-        .expect("the authorized interruption resumes and completes");
-    assert!(outcome.removed >= 1, "the remaining work executed");
+    let store_inventory = |root: &std::path::Path| {
+        let mut names: Vec<String> = Vec::new();
+        for dir in ["objects", "quarantine"] {
+            for entry in std::fs::read_dir(root.join(dir)).unwrap() {
+                names.push(format!(
+                    "{dir}/{}",
+                    entry.unwrap().file_name().to_string_lossy()
+                ));
+            }
+        }
+        names.sort_unstable();
+        names
+    };
+    let inventory_before: Vec<String> = store_inventory(&root);
+    // THE RULED REFUSAL: a fresh provider handle (the restart)
+    // cannot resume under begin+shape alone — SK and R3 are gone
+    // ENTIRELY (no progress record, no preserved quarantine form).
+    let error = recovered.reclaim(&directive).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            MediumError::Chain {
+                rule: "reclaim/absence-without-progress-evidence"
+            }
+        ),
+        "the begin+shape-only absence refuses without point evidence: {error:?}"
+    );
     // NO SECOND BEGIN: the authority independently rediscovers
     // the SAME record, at the correct durability grade.
     let authority = recovered.verify_begin_authority(&audit, &mk).unwrap();
@@ -2384,23 +2886,38 @@ fn the_p2r1_authorized_prefix_interruption_recovers_under_the_admitted_begin() {
         crate::medium::SyncTier::FullPosixSequence,
         "the durability grade"
     );
-    // THE CONVERGENCE: the completion through the trusted
-    // wrapper (which itself requires the begin), verified by
-    // the OC-C4 completion reader.
-    let (marker_id, _marker) =
-        crate::reclaim::complete_reclamation(&mut recovered, &audit, &mk).unwrap();
-    crate::reclaim::verify_reclamation_complete(&mut recovered, &marker_id, &mk).unwrap();
-    // THE SURVIVOR PROTECTION + the hash integrity + the
-    // idempotent re-run.
-    assert!(
-        recovered.object_path(&shared).is_file(),
-        "the survivor-referenced shared object is preserved"
+    // THE REMAINING EVIDENCE UNCHANGED — the November gate's harm
+    // pinned shut: the sweep-preserved quarantine forms (R2, R1,
+    // the private object, each with its provenance sidecar)
+    // SURVIVE the refusal hash-valid (main's tolerated resume
+    // destroyed exactly this preserved evidence), and no terminal
+    // marker appears.
+    let inventory_after: Vec<String> = store_inventory(&root);
+    assert_eq!(
+        inventory_after, inventory_before,
+        "the refusal deleted nothing — the preserved evidence survives"
     );
-    recovered.validate().unwrap();
-    let rerun = recovered
-        .reclaim(&directive)
-        .expect("the completed retirement re-runs idempotently");
-    assert_eq!(rerun.removed, 0, "nothing left to delete");
+    for preserved in [r2, r1, private] {
+        let mut verified = false;
+        for path in recovered.quarantine_family(&preserved).unwrap() {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name.ends_with(".reason") || !path.is_file() {
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            verified |= crate::hash::hash_object(&bytes) == preserved;
+        }
+        assert!(
+            verified,
+            "the sweep-preserved evidence for {preserved} survives the refusal hash-valid"
+        );
+    }
+    assert!(
+        crate::reclaim::find_installed_completion(&mut recovered, &mk)
+            .unwrap()
+            .is_none(),
+        "no terminal marker was published"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -7087,23 +7604,31 @@ fn a_later_audit_that_never_executed_relaxes_nothing() {
 }
 #[test]
 fn the_concurrent_retirement_schedule_is_safe() {
-    // (P2-R4) The deterministic interleaving (the review's
-    // schedule): reclamation A finished its mandatory deletion;
-    // completion A verifies and observes the deferred object X;
-    // the previously installed audit B authorizes X's deletion;
-    // B's execution runs BETWEEN A's verification and A's CAS
-    // publication (the test-only interleaving medium fires it on
-    // the admitted append) — deleting X WITHOUT advancing HEAD;
-    // A's marker publishes anyway. The schedule's resolution:
-    // A's marker is valid (its live claims are stable; its
-    // deferred list is the authorization record), the immediate
-    // historical verification FAILS CLOSED (X absent, B not yet
-    // completed — no accounting), and once B completes, A's
-    // marker verifies through the per-object accounting (X's
-    // absence is covered by B's completed retirement's own
-    // audited manifest). The same test proves the legitimate
-    // earlier-marker-whose-deferred-is-later-retired case and
-    // the multi-generation reopen verification.
+    // (P2-R4, §4.2-updated) The deterministic interleaving (the
+    // review's schedule): reclamation A finished its mandatory
+    // deletion; completion A verifies and observes the deferred
+    // object X; the previously installed audit B authorizes X's
+    // deletion; B's execution runs BETWEEN A's verification and
+    // A's CAS publication (the test-only interleaving medium
+    // fires it on the admitted append). Under the 2026-12-04
+    // §4.2 ruling B's execution is no longer deletion-only: it
+    // journals B's per-unit point evidence, ADVANCING the HEAD
+    // inside A's completion window, so the schedule's resolution
+    // STRENGTHENS from publication-anyway to refusal: A's CAS
+    // observes the advancement, the retry re-verifies against
+    // B's mid-flight state (X deleted, B not yet completed — no
+    // accounting), and A's completion REFUSES CLOSED with the
+    // typed receipt mismatch, publishing nothing (a mid-flight
+    // receipt is unattributable — X's deletion belongs to B's
+    // not-yet-certified retirement). The original protections
+    // are then proven on the sequential form of the same
+    // schedule (phase 2 below): the immediate historical
+    // verification of the published marker FAILS CLOSED while B
+    // is mid-flight, and once B completes, A's marker verifies
+    // through the per-object accounting (X's absence covered by
+    // B's completed retirement's audited manifest) — the
+    // legitimate earlier-marker-whose-deferred-is-later-retired
+    // case — plus the multi-generation reopen verification.
     let (root, mut medium, audit_a, mk1, _mk2, x, _fobj, directive_a, ledger_b) =
         two_retirement_store("r4-schedule");
     // (OC-C3 CP-2) The begin-bound migration: the real begin on
@@ -7231,20 +7756,117 @@ fn the_concurrent_retirement_schedule_is_safe() {
                 .observe_range_terminal_under_coordination(expected, limits)
         }
     }
+    // The HEAD at the completion window's opening (B's begin —
+    // the CAS parent A's marker publication expects).
+    let head_before = medium.head().unwrap().unwrap();
     let mut interleaved = InterleavingMedium {
         inner: &mut medium,
         interleave: Some(directive_b.clone()),
     };
-    let (marker_a, marker) =
-        crate::reclaim::complete_reclamation(&mut interleaved, &audit_a, &mk1).unwrap();
+    // (§4.2) THE STRENGTHENED RESOLUTION: B's execution fires
+    // inside the window and ADVANCES the HEAD (its per-unit
+    // point evidence), so A's marker CAS goes stale and the
+    // retry's fresh re-verification observes B's mid-flight
+    // state — the typed receipt mismatch, nothing published.
+    let error = crate::reclaim::complete_reclamation(&mut interleaved, &audit_a, &mk1).unwrap_err();
     drop(interleaved);
+    assert!(
+        matches!(
+            error,
+            MediumError::Chain {
+                rule: "reclamation-complete/mandatory-count-mismatch"
+            }
+        ),
+        "the interleaved execution's HEAD advancement closes the window fail-closed (the retry re-verifies against B's mid-flight state): {error:?}"
+    );
     // B's execution ran inside the completion window: X is gone,
-    // HEAD never advanced by B (reclamation deletes only).
+    // B's own records are retired, and B's point evidence — not
+    // A's marker — is the HEAD (the advancement A's CAS
+    // observed).
     assert!(!medium.object_path(&x).is_file(), "B deleted X");
+    for unit in &ledger_b.units {
+        assert!(
+            !medium.object_path(&unit.record).is_file(),
+            "B's execution retired its own unit {}",
+            unit.record
+        );
+    }
+    assert_ne!(
+        medium.head().unwrap().unwrap(),
+        head_before,
+        "B's point evidence advanced the HEAD inside the window"
+    );
+    // A's marker was NOT published: the refusal left no terminal
+    // evidence for A (the fail-closed outcome).
+    assert!(
+        crate::reclaim::find_installed_completion(&mut medium, &mk1)
+            .unwrap()
+            .is_none(),
+        "the refused completion published nothing"
+    );
+    medium.validate().unwrap();
+    // B completes on the refused store (the caller's retry order:
+    // the interleaved execution finishes first), and its marker
+    // verifies — including after the fresh-process reopen.
+    let (marker_b, marker_b_content) =
+        crate::reclaim::complete_reclamation(&mut medium, &audit_b, &_mk2).unwrap();
+    crate::reclaim::verify_reclamation_complete(&mut medium, &marker_b, &_mk2).unwrap();
+    assert!(!marker_b_content.deferred.contains(&x));
+    drop(medium);
+    let mut reopened = LocalFileMedium::open(&root).unwrap();
+    crate::reclaim::verify_reclamation_complete(&mut reopened, &marker_b, &_mk2).unwrap();
+    reopened.validate().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+
+    // (phase 2) THE SEQUENTIAL FORM of the same schedule: A's
+    // marker publishes on the pre-execution receipt (X deferred —
+    // the authorization record), and B executes and completes
+    // AFTER the publication. This is the original P2-R4
+    // protection set, unchanged: the mid-flight historical
+    // verification fails closed, and the completed B's
+    // accounting re-admits A's marker.
+    let (root, mut medium, audit_a, mk1, _mk2, x, _fobj, directive_a, ledger_b) =
+        two_retirement_store("r4-schedule-later-evidence");
+    if !authorize_or_refuse(&mut medium, &audit_a, &mk1, &directive_a, 207, &root) {
+        return;
+    }
+    medium.reclaim(&directive_a).unwrap();
+    assert!(medium.object_path(&x).is_file(), "X survives A (deferred)");
+    // The previously installed audit for B (above A's range,
+    // never yet executed).
+    let (audit_b, outcome) = publish_reclamation_ledger(&mut medium, &ledger_b, 9).unwrap();
+    assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+    // B's begin — the real admission (B's execution requires it
+    // under the begin-bound gate).
+    let begin_b = medium
+        .begin_reclamation(&audit_b, &ledger_b.mk, 48)
+        .unwrap();
+    assert!(
+        matches!(
+            begin_b,
+            crate::reclaim::BeginPublicationOutcome::Accepted { .. }
+                | crate::reclaim::BeginPublicationOutcome::DuplicateVerified { .. }
+        ),
+        "B's begin admits: {begin_b:?}"
+    );
+    let directive_b = crate::reclaim::ReclaimDirective {
+        audit_record: audit_b,
+        units: ledger_b.units.clone(),
+    };
+    // A's completion publishes BEFORE B's execution: the marker
+    // carries X as its deferred authorization record.
+    let (marker_a, marker) =
+        crate::reclaim::complete_reclamation(&mut medium, &audit_a, &mk1).unwrap();
     assert!(
         marker.deferred.contains(&x),
         "A's marker carries X as its deferred authorization record"
     );
+    // B's execution runs AFTER the publication: X is deleted and
+    // B's per-unit point evidence advances the HEAD (the §4.2
+    // append — a legal maintenance mutation standing between the
+    // marker and its later verification).
+    medium.reclaim(&directive_b).unwrap();
+    assert!(!medium.object_path(&x).is_file(), "B deleted X");
     // The immediate historical verification FAILS CLOSED: X is
     // absent and B has not completed (no marker, no accounting).
     let error =
@@ -9211,6 +9833,13 @@ fn the_same_retirement_begin_recovery_after_deletion() {
         // in-memory authorization state.
         drop(medium);
         let mut reopened = LocalFileMedium::open(&root).unwrap();
+        // (§4.2) The HEAD at open, captured BEFORE the authority
+        // verification: the execution's own per-unit point
+        // evidence now stands ABOVE the begin (the HEAD is the
+        // last journaled progress record, no longer the begin
+        // itself), so the invariant to prove is the
+        // verification's non-advancement against this snapshot.
+        let head_at_open = reopened.read_head_file().unwrap().unwrap();
         let authority = reopened.verify_begin_authority(&audit, &mk).unwrap();
         assert_eq!(
             authority.id(),
@@ -9222,13 +9851,25 @@ fn the_same_retirement_begin_recovery_after_deletion() {
             crate::medium::SyncTier::FullPosixSequence,
             "the grade re-established only after the completed reaffirmation"
         );
-        // No replacement begin was published and the HEAD was
-        // not advanced by the authority verification (the begin
-        // remains the HEAD — the reclamation deletes only).
+        // No replacement begin was published, the begin record
+        // itself was never deleted (the retirement deletes only
+        // the audited units — the begin is never a retirement
+        // target), and the HEAD was not advanced by the
+        // authority verification: it is IDENTICAL across the
+        // recovery, and it is the execution's own evidence — a
+        // record ABOVE the begin — never a replacement begin.
+        assert_ne!(
+            head_at_open, installed,
+            "the execution's point evidence stands above the begin"
+        );
+        assert!(
+            reopened.object_path_pub(&installed).is_file(),
+            "the begin record itself is never deleted"
+        );
         assert_eq!(
             reopened.read_head_file().unwrap().unwrap(),
-            installed,
-            "the begin remains the HEAD; the authority advanced nothing"
+            head_at_open,
+            "the authority verification advanced nothing"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -9260,6 +9901,14 @@ fn the_same_retirement_begin_recovery_after_deletion() {
         let authority = reopened.verify_begin_authority(&audit, &mk).unwrap();
         assert_eq!(authority.id(), installed);
         assert_eq!(authority.tier(), crate::medium::SyncTier::FullPosixSequence);
+        // (§4.2) This bare hand deletion appends nothing, so the
+        // begin remains the HEAD here — but note the shape it
+        // constructs is exactly the UNEVIDENCED absence a resumed
+        // reclaim now refuses (a genuine interruption would have
+        // journaled the first unit's point evidence before the
+        // deletion; the refusal coverage lives in the p2r1
+        // campaign tests). This variant isolates only the
+        // authority's discoverability after a partial deletion.
         assert_eq!(
             reopened.read_head_file().unwrap().unwrap(),
             installed,

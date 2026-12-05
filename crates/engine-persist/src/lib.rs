@@ -147,6 +147,11 @@ pub(crate) mod test_roots {
 // record. Runs in BOTH configurations (the local medium only).
 #[cfg(test)]
 mod walk_lock_census;
+// (dec2 F-30) The two head-down descents' termination witnesses:
+// probe_confirmed and CommitVerifier::walk_chain each carry their own
+// visited-set, so a cyclic medium refuses typed instead of looping.
+#[cfg(test)]
+mod descent_cycles;
 // The sqlite-touching test batteries (D-EE-10 item 4): the sqlite
 // parity battery, the migration battery, and the local-vs-sqlite
 // walk differential all require the provider; the crate-root test
@@ -269,10 +274,10 @@ pub use reclaim::{
     RECLAMATION_LEDGER_VERSION, RECLAMATION_PLAN_DOMAIN, RECLAMATION_PLAN_KEY_DOMAIN,
     RECLAMATION_PLAN_VERSION, ReclaimDirective, ReclaimOutcome, ReclaimPlan, ReclaimUnit,
     ReclamationComplete, ReclamationLedger, ReclamationLedgerV2, V2ExecutionReadiness,
-    is_reclamation_ledger_family, publish_reclamation_complete, publish_reclamation_ledger,
-    reclamation_complete_idempotency_key, reclamation_ledger_idempotency_key,
-    reclamation_ledger_v2_idempotency_key, reclamation_plan_idempotency_key,
-    verify_v2_execution_readiness,
+    is_reclamation_ledger_family, publish_reclamation_complete, publish_reclamation_complete_v2,
+    publish_reclamation_ledger, reclamation_complete_idempotency_key,
+    reclamation_ledger_idempotency_key, reclamation_ledger_v2_idempotency_key,
+    reclamation_plan_idempotency_key, verify_v2_execution_readiness,
 };
 pub use record::{AuthorityMode, RECORD_DOMAIN, RECORD_VERSION, RecordKind, RevisionRecord};
 // (CA-17 stage 2, D-EE-11 item 3) The rotation-authored confirmed

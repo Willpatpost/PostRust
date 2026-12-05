@@ -1182,8 +1182,24 @@ jobs:
           # sqlite-gated (it rides the plain build only) — MEASURED
           # plain 821 / local-only 667 / 12 result lines / excluded
           # 154 Linux (non-Linux 153 the same +1); zero FAILED lines.
-          expected_excluded=154
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=153; fi
+          # (dec2 CD-11 §4.2/§4.3, 2026-12-05) +2 excluded: the
+          # §4.2 SQLite C1 pair (the sqlite-gated witnesses ride the
+          # plain build only) — MEASURED plain 832 / local-only 676
+          # / 12 result lines / excluded 156 Linux at the lane tree
+          # (the CI config-battery's own awk at run 47470238740:
+          # 156 != 154 — the pin this entry reconciles);
+          # non-Linux 155 = the same +2 platform-uniform sqlite
+          # boundary.
+          # (dec2 F-30, 2026-12-05, the seen-set hardening) +2
+          # platform-uniform lib witnesses (the probe_confirmed and
+          # walk_chain cyclic-descent refusals) — MEASURED plain 834
+          # / local-only 678 / 12 result lines / excluded 156 Linux
+          # at the lane tree (this step's own awk, exit 0, zero
+          # failures); the exclusion map is UNMOVED — both builds
+          # gain the same two tests (the witness module is
+          # local-medium-only, no sqlite gate).
+          expected_excluded=156
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=155; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -2426,11 +2442,19 @@ jobs:
           # platform-uniform inference (engine-core only — bc10
           # excludes engine-shell there); the shard sum control
           # moves 2044 -> 2048 in step.
-          expected=717
+          # (dec2 R4-1a, 2026-12-05, the Rust-native behavior seam)
+          # +2 platform-uniform engine-core lib tests: deterministic
+          # replay/ticking and typed initial/step divergence — MEASURED
+          # 719/2/25 at this tree with this step's exact command (the
+          # local run, exit 0, zero failures, the workflow's own awk);
+          # the Darwin leg moves 650 -> 652 by the platform-uniform
+          # inference (engine-core only; no cfg gates, no new binaries);
+          # the shard sum control moves 2054 -> 2056 in step.
+          expected=719
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=650
+            expected=652
             expected_ignored=1
             expected_results=18
           fi
@@ -2605,13 +2629,44 @@ jobs:
           # not platform-gated); the shard sum control moves
           # 2048 -> 2049 in step (composed with the CD-03 +4
           # through #166).
-          expected=923
+          # (dec2 CD-11 §4.2/§4.3, 2026-12-05, the reclamation
+          # evidence lane) +5 Linux/Darwin passed: the §4.2 SQLite
+          # C1 pair (the prefix-absence external-degradation refusal
+          # + the completed-retry degradation-shape refusal) + the
+          # §4.3 accounting pair (the chain-verified prior-batch
+          # marker graduation + the absent-marker fail-closed
+          # witnesses, composite a3) + the §4.3 /2 publication-
+          # boundary admission witness (the fabricated MK / wrong
+          # plan / not-in-plan / wrong audit / wrong begin /
+          # unexecuted / counter-mismatch refusals and the
+          # hand-completed positive install) — MEASURED 928/0/14 at
+          # the lane tree with this step's exact command and awk
+          # (exit 0, zero failures); Linux 923 -> 928, Darwin
+          # 920 -> 925. The a3 accounting pair rides the same
+          # cfg(unix) gate as its `a3_store` helper (the file's
+          # established local-fixture discipline), so Windows gains
+          # the other three: Windows 869 -> 872 (the boundary
+          # witness's ProcessCrashOnly leg is the platform branch
+          # INSIDE one uniform test). The shard sum control moves
+          # 2049 -> 2054 in step (Linux pins).
+          # (dec2 F-30, 2026-12-05, the seen-set hardening) +2
+          # platform-uniform lib witnesses: the probe_confirmed and
+          # walk_chain descents each refuse a crafted cyclic medium
+          # `cycle`-typed (the reachable skip-jump form, the
+          # survivor walk's own corpus shape) — MEASURED 930/0/14 at
+          # the lane tree with this step's exact command and awk
+          # (exit 0, zero failures); Linux 928 -> 930, Darwin
+          # 925 -> 927, Windows 872 -> 874 (the witness module is
+          # local-medium-only, no cfg gates, no new binary — the
+          # census stays 81); the shard sum control moves
+          # 2056 -> 2058 in step (Linux pins).
+          expected=930
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=920 ;;
-            *) expected=869 ;;
+            Darwin) expected=927 ;;
+            *) expected=874 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -4684,7 +4739,16 @@ jobs:
           # control moves 1009 -> 1045 in step (the ignored sum
           # 69, the result-line sum 93, the census 81: all
           # unmoved).
-          expected=684
+          # (dec2 R4-1a, 2026-12-05, the Rust-native behavior seam)
+          # +2 platform-uniform engine-slice lib tests: the gatehouse
+          # captured-input replay's double-run identity and the typed
+          # fail-visible divergence teeth (initial + per-tick) —
+          # MEASURED 686/48/59 at this tree with this step's exact
+          # command pair incl. the --doc leg (exit 0, zero failures,
+          # the workflow's own awk); no new binaries, the census stays
+          # 81, ignored/result lines unmoved; the heavy sum control
+          # moves 1045 -> 1047 in step.
+          expected=686
           expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

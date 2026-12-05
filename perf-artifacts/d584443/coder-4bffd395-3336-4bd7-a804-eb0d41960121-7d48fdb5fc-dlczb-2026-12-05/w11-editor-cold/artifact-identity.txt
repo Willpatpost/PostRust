@@ -1,0 +1,4 @@
+arm new: measured-run artifact digests IDENTICAL (b6b512fe858b73ce932bff2a497c1dc34cfd002141fb7dab84feb3fb9260e77c)
+arm open: measured-run artifact digests IDENTICAL (b6b512fe858b73ce932bff2a497c1dc34cfd002141fb7dab84feb3fb9260e77c)
+arm move: measured-run artifact digests IDENTICAL (932f712f24a5e7877c23ada70304c46c0b31f0d17013bf4a0074594b38676d1f)
+arm sample: measured-run artifact digests IDENTICAL (0c67254d80d018e967b40e5ab18525a20859669123a9b430a612f095c0a2788d)

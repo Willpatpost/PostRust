@@ -117,13 +117,23 @@ const VOICE_COUNT: usize = TRIGGER_POOL_BOUND;
 /// full ring means the audio thread stopped draining — refused
 /// fail-visibly in [`AudioStats::triggers_dropped`], never a silent
 /// drop.
-const TRIGGER_QUEUE_CAPACITY: usize = TRIGGER_POOL_BOUND * 4;
+///
+/// `pub` (still crate-external-invisible: `mod device` is private,
+/// re-exported only through the harness surface) so the W10
+/// measurement module can size its overflow batches with the REAL
+/// ring bound instead of restating it.
+pub const TRIGGER_QUEUE_CAPACITY: usize = TRIGGER_POOL_BOUND * 4;
 
 /// The mix chunk: the fixed frame count one callback pass mixes per
 /// iteration. Any SDL request size is served in whole chunks of at
 /// most this many frames — the callback's work is bounded no matter
 /// what the device asks for.
-const MIX_CHUNK_FRAMES: usize = 2048;
+///
+/// `pub` (still crate-external-invisible: `mod device` is private,
+/// re-exported only through the harness surface) so the W10
+/// measurement module can size its request ladder with the REAL
+/// chunk bound instead of restating it.
+pub const MIX_CHUNK_FRAMES: usize = 2048;
 
 /// One resident synthesized source (the class→source table's target —
 /// POLICY data: which sound class plays which PCM).
@@ -328,7 +338,16 @@ struct AudioCounters {
 /// command mutex plus the counter block. The SPSC shape is by
 /// construction — [`AudioDevice`] is the single producer and SDL's
 /// single callback thread is the single consumer.
-struct SharedAudio {
+///
+/// `pub(super)` (dec2 W10, dec2audit §8.2's missing standalone
+/// audio-callback harness): the measurement-only `audio::bench`
+/// submodule constructs this REAL producer/consumer pair directly —
+/// the same construction [`AudioDevice::try_new`] performs — so the
+/// release harness drives the identical callback body without a
+/// device. Compile-time visibility only; `mod device` stays private,
+/// so the crate's public API is unchanged and no production path is
+/// touched.
+pub(super) struct SharedAudio {
     commands: Mutex<SharedCommands>,
     counters: AudioCounters,
     /// CA-21's test-only operation counter: the loop iterations
@@ -343,7 +362,28 @@ struct SharedAudio {
 }
 
 impl SharedAudio {
-    fn new() -> SharedAudio {
+    /// The fail-visible diagnostics read (§4's gates): the seven
+    /// Relaxed loads. Shared by [`AudioDevice::stats`] (the device
+    /// wrapper delegates here) and the W10 harness surface (dec2:
+    /// one source of truth for the counter read).
+    pub(super) fn stats(&self) -> AudioStats {
+        let counters = &self.counters;
+        AudioStats {
+            callbacks: counters.callbacks.load(Ordering::Relaxed),
+            write_rejections: counters.write_rejections.load(Ordering::Relaxed),
+            worst_callback_ns: counters.worst_callback_ns.load(Ordering::Relaxed),
+            voices_active: counters.voices_active.load(Ordering::Relaxed),
+            voices_stolen: counters.voices_stolen.load(Ordering::Relaxed),
+            triggers_dropped: counters.triggers_dropped.load(Ordering::Relaxed),
+            pans_refused: counters.pans_refused.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Constructs the empty cell (the harness surface's entry: the
+    /// same construction [`AudioDevice::try_new`] performs, exposed
+    /// `pub(super)` so the W10 measurement module can pair it with
+    /// [`MixerCore::new`] — see the struct's visibility note).
+    pub(super) fn new() -> SharedAudio {
         // The ring's placeholder slot: an unmapped class (0), so even
         // a never-written slot drained by a bug is silence, not a
         // crash.
@@ -401,7 +441,10 @@ impl SharedAudio {
     /// through any panic (and the callback cannot panic: every path
     /// is a bounds-checked walk over fixed buffers, no unwrap, no
     /// division).
-    fn submit(&self, triggers: &[SoundTrigger], listener: Listener) {
+    /// `pub(super)` for the W10 harness surface (the measurement
+    /// module's producer arm drives this REAL publication path —
+    /// the same call [`AudioDevice::submit_triggers`] forwards to).
+    pub(super) fn submit(&self, triggers: &[SoundTrigger], listener: Listener) {
         let refused = {
             let mut commands = self
                 .commands
@@ -506,7 +549,15 @@ fn to_f32(samples: &[i16]) -> Vec<f32> {
 /// moved into SDL's callback box; every method that runs on the audio
 /// thread (the drain, the voice start, the render, the callback
 /// itself) allocates nothing and waits on nothing.
-struct MixerCore {
+///
+/// `pub(super)` (dec2 W10, dec2audit §8.2's missing standalone
+/// audio-callback harness): the measurement-only `audio::bench`
+/// submodule constructs and drives the REAL mixer through the
+/// documented boolean-sink seam (the identical `run_callback` body
+/// SDL's audio thread runs — the same seam the in-file device tests
+/// drive). Compile-time visibility only; the struct never leaves the
+/// crate (`mod device` is private) and no production path changes.
+pub(super) struct MixerCore {
     voices: [Voice; VOICE_COUNT],
     /// Round-robin search/steal cursor (the fair steal: the next
     /// voice after the last one handed out).
@@ -532,7 +583,11 @@ impl MixerCore {
     /// synth's i16 PCM is converted to f32 HERE, once: the mixer is
     /// f32 end-to-end (`audio_mix`'s law — the i16 boundary is the
     /// single final `to_i16`), so the audio thread never converts.
-    fn new(shared: Arc<SharedAudio>) -> MixerCore {
+    ///
+    /// `pub(super)` for the W10 harness surface (paired with
+    /// [`SharedAudio::new`] — the same construction path the device
+    /// open performs, minus the SDL stream).
+    pub(super) fn new(shared: Arc<SharedAudio>) -> MixerCore {
         let sources = [
             to_f32(&synthesize_footstep(
                 FOOTSTEP_SEED,
@@ -556,7 +611,9 @@ impl MixerCore {
 
     /// The audio state's resident bytes (§4.4's counted, constant
     /// bound: sources + pool + scratch — fixed after construction).
-    fn resident_bytes(&self) -> u64 {
+    /// `pub(super)` for the W10 harness surface (the residency arm
+    /// reads the REAL counted bound).
+    pub(super) fn resident_bytes(&self) -> u64 {
         let sources: usize = self.sources.iter().map(|s| s.len() * 4).sum();
         (sources
             + VOICE_COUNT * size_of::<Voice>()
@@ -782,7 +839,12 @@ impl MixerCore {
     /// stops submitting for THIS invocation, the refusal is counted
     /// in [`AudioStats::write_rejections`], and the next invocation
     /// drains and mixes afresh. Counted, never silent.
-    fn run_callback(&mut self, requested: i32, put: &mut dyn FnMut(&[i16]) -> bool) {
+    ///
+    /// `pub(super)` for the W10 harness surface (dec2, dec2audit
+    /// §8.2's standalone release timing harness): the harness drives
+    /// THIS body — never a copy — through the boolean sink, the same
+    /// seam the device tests drive, device-free and profile-true.
+    pub(super) fn run_callback(&mut self, requested: i32, put: &mut dyn FnMut(&[i16]) -> bool) {
         let started = Instant::now();
         self.drain_commands();
         let mut rejections: u64 = 0;
@@ -847,18 +909,37 @@ impl AudioCallback<i16> for MixerCore {
 /// on SDL's audio thread. LAZY by design: the application constructs
 /// this on first audio use — nothing here runs at startup.
 ///
-/// Drop order is declaration order: the stream drops FIRST — SDL
-/// destroys the stream (closing the logical device it opened) under
-/// its internal device lock, which guarantees the callback is not
-/// running when the destroy returns (SDL 3.4.18's documented destroy
-/// path — the wrapper's ownership model relies on it) — and only then
-/// does the callback box (and its `Arc` to the shared cell) release,
-/// before the wrapper's own `Arc` handles.
+/// TEARDOWN ORDER (the dec2 W10 finding, surfaced by the harness's
+/// dummy-driver arm): the pinned sdl3 0.20.0's
+/// `AudioStreamWithCallback` frees its callback box INSIDE its `Drop`
+/// body and destroys the stream only when the `base_stream` FIELD
+/// drops after that body — Rust runs a `Drop` body before the field
+/// drops — so the box (the `MixerCore` SDL's trampoline
+/// dereferences) is freed BEFORE `SDL_DestroyAudioStream` stops the
+/// driver thread. In that window the device thread can enter the
+/// trampoline and run the mixer over freed memory: heap corruption
+/// at teardown, observed on ~4% of dummy-device runs (`corrupted
+/// double-linked list` at the next free; 3/80 isolated). The
+/// push-model cue streams never hit it (no callback box to free),
+/// and the deviceless pod's Real arm never opens — so nothing before
+/// the W10 harness exercised this path in-repo; `corner_demo` on
+/// real hardware IS exposed to it. This type's `Drop` closes the
+/// window before any field drop can begin: it pauses the logical
+/// device first, and SDL 3.4.18 synchronizes that pause with
+/// callback dispatch through the physical device's lock
+/// (`SetLogicalAudioDevicePauseState` sets `logdev->paused` under
+/// `device->lock`; the driver thread checks that flag inside its one
+/// locked buffer iteration, from which the get-callback is invoked,
+/// additionally under `stream->lock`) — so a returned pause means no
+/// callback is in flight and none will start, and the wrapper's
+/// free-then-destroy order then touches memory no SDL thread is
+/// running on.
 pub struct AudioDevice {
-    /// The callback-carrying stream (dropped first — see the struct
-    /// docs). Ownership-only: holding it keeps the device open and
-    /// the mixer's callback running; its Drop is the read.
-    #[expect(dead_code)]
+    /// The callback-carrying stream (see the struct docs for the
+    /// teardown order). Holding it keeps the device open and the
+    /// mixer's callback running; this type's `Drop` reads it for the
+    /// pre-teardown pause, and its own field drop is the stream
+    /// destroy.
     stream: AudioStreamWithCallback<MixerCore>,
     /// The producer/diagnostics side of the shared cell.
     shared: Arc<SharedAudio>,
@@ -954,18 +1035,11 @@ impl AudioDevice {
     /// write rejections, the worst callback cost, the live voice
     /// count, and the two refusals (steals, drops). Relaxed reads —
     /// diagnostics, never synchronization. See [`AudioStats`] for
-    /// what each counter means precisely.
+    /// what each counter means precisely. Delegates to the cell's
+    /// own read (the W10 harness surface shares it — one source of
+    /// truth).
     pub fn stats(&self) -> AudioStats {
-        let counters = &self.shared.counters;
-        AudioStats {
-            callbacks: counters.callbacks.load(Ordering::Relaxed),
-            write_rejections: counters.write_rejections.load(Ordering::Relaxed),
-            worst_callback_ns: counters.worst_callback_ns.load(Ordering::Relaxed),
-            voices_active: counters.voices_active.load(Ordering::Relaxed),
-            voices_stolen: counters.voices_stolen.load(Ordering::Relaxed),
-            triggers_dropped: counters.triggers_dropped.load(Ordering::Relaxed),
-            pans_refused: counters.pans_refused.load(Ordering::Relaxed),
-        }
+        self.shared.stats()
     }
 
     /// The audio state's counted residency in bytes (sources + voice
@@ -983,6 +1057,24 @@ impl AudioDevice {
     /// The opened device's name (the run summary).
     pub fn device_name(&self) -> &str {
         &self.device_name
+    }
+}
+
+impl Drop for AudioDevice {
+    /// Closes the callback window before the field drops begin (the
+    /// struct docs' teardown order): pause the logical device —
+    /// synchronized with callback dispatch through SDL's physical
+    /// device lock — so the pinned wrapper's free-the-box-then-
+    /// destroy-the-stream order cannot run SDL's trampoline over
+    /// freed memory. Fail-visible even here: a pause refusal on a
+    /// live owned stream is extraordinary (it would leave the window
+    /// open), so it is carried to stderr rather than swallowed.
+    fn drop(&mut self) {
+        if let Err(reason) = self.stream.pause() {
+            eprintln!(
+                "AudioDevice::drop: the pre-teardown pause refused ({reason}) — the SDL teardown window stays open"
+            );
+        }
     }
 }
 

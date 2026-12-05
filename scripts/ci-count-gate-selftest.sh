@@ -107,6 +107,10 @@
 #      resolution re-measure composes the flake corrective's
 #      +1 with this lane's +36 — g1 648 -> 684, heavy
 #      1009 -> 1045) — 684/1045/69/93),
+#      then the 2026-12-05 dec2 R4-1a lane (the Rust-native
+#      behavior seam): g1 +2 (the gatehouse captured-input replay's
+#      double-run identity + the typed fail-visible divergence teeth)
+#      — g1 684 -> 686, heavy 1045 -> 1047 — 686/1047/69/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -302,7 +306,30 @@ n=$(grep -c 'expected_results=' "$wf")
 # (exit 0, zero failures; Linux/Darwin +1 by the
 # platform-uniform inference). The slice twin (+1) rides the
 # HEAVY g1 control (1008 -> 1009), not this sum.
-aggregate_passed=2049
+# (dec2 CD-11 §4.2/§4.3, 2026-12-05, the reclamation evidence
+# lane) +5 persist on Linux/Darwin: the §4.2 SQLite C1 pair + the
+# §4.3 accounting pair (composite a3) + the §4.3 /2 publication-
+# boundary admission witness — the shard sum moves 2049 -> 2054,
+# MEASURED 928/0/14 at the lane tree with the persist shard step's
+# exact command and awk (exit 0, zero failures). The composite a3
+# pair is cfg(unix)-gated with its store helper, so Windows gains
+# the other three (869 -> 872). No engine-slice test count moved
+# (the heavy pins stand).
+# (dec2 R4-1a, 2026-12-05, the Rust-native behavior seam) +2 core:
+# the engine-core behavior seam's replay/ticking and typed-divergence
+# witnesses — the shard sum moves 2054 -> 2056, MEASURED 719/2/25
+# at this tree with the shard core step's exact command (exit 0,
+# zero failures, the workflow's own awk); the core Darwin pin moves
+# 650 -> 652 by the platform-uniform inference (engine-core only,
+# no cfg gates, no new binaries).
+# (dec2 F-30, 2026-12-05, the seen-set hardening) +2 persist: the
+# probe_confirmed and walk_chain cyclic-descent refusal witnesses —
+# the shard sum moves 2056 -> 2058, MEASURED 930/0/14 at the lane
+# tree with the shard persist step's exact command and awk (exit 0,
+# zero failures); the persist Darwin pin moves 925 -> 927 and the
+# Windows pin 872 -> 874 by the platform-uniform inference
+# (local-medium-only witnesses, no cfg gates, no new binaries).
+aggregate_passed=2058
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -371,10 +398,10 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=650' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=652' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 650/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 652/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
@@ -382,15 +409,21 @@ done
 # here fails. (nov29audit na1, 2026-11-30: all three moved +1 — the
 # PERSIST-01 envelope witness is platform-uniform.)
 blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
-persist_darwin_pin=920
+# (dec2 F-30, 2026-12-05, the seen-set hardening) both platform
+# pins move +2 with Linux: the probe_confirmed and walk_chain
+# cyclic-descent refusal witnesses are local-medium-only, no cfg
+# gates, no new binary — Darwin 925 -> 927, Windows 872 -> 874 by
+# the platform-uniform inference (Linux MEASURED 930/0/14 at the
+# lane tree with the shard persist step's exact command and awk).
+persist_darwin_pin=927
 if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
-  note "persist Darwin pin $persist_darwin_pin present (923 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1, platform-uniform)"
+  note "persist Darwin pin $persist_darwin_pin present (930 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5 + the dec2 F-30 cyclic-descent witnesses +2, platform-uniform)"
 else
   failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-persist_windows_pin=869
+persist_windows_pin=874
 if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
-  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1, platform-uniform)"
+  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three + the dec2 F-30 cyclic-descent witnesses +2, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
 else
   failed "persist Windows pin $persist_windows_pin lost from the case statement"
 fi
@@ -554,7 +587,13 @@ done
 # head (main 526f018 merged into ee/dec2-d1) with the CI's
 # exact command pair incl. the --doc leg, exit 0, zero
 # failures (ignored 69 and result lines 93 unmoved).
-[ "$heavy_sum_p" -eq 1045 ] && note "the three heavy-group passed pins sum to the current aggregate (1045)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1045"
+# (dec2 R4-1a, 2026-12-05, the Rust-native behavior seam) +2 g1:
+# the gatehouse captured-input replay's double-run identity and the
+# typed fail-visible divergence teeth — g1 684 -> 686 and the heavy
+# sum 1045 -> 1047, MEASURED at this tree with the CI's exact
+# command pair incl. the --doc leg, exit 0, zero failures (ignored
+# 69 and result lines 93 unmoved).
+[ "$heavy_sum_p" -eq 1047 ] && note "the three heavy-group passed pins sum to the current aggregate (1047)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1047"
 [ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 

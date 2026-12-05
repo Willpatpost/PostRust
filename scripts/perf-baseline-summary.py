@@ -44,7 +44,8 @@ TIMING_ROUTES = {
     "w3-queued-100", "w3-queued-1000", "w3-queued-10000",
     "w3-queued-100000", "w4-collide-1", "w4-collide-8", "w4-collide-64",
     "w4-collide-512", "w4-collide-4096", "w5-persistence",
-    "w5-paired-60hz", "instr-ab", "w12-shell-soak",
+    "w5-paired-60hz", "w10-audio-callback", "w11-editor-cold",
+    "instr-ab", "w12-shell-soak",
 }
 DOUBLE_RUN_ROUTES = {"oracle-fingerprint", "oracle-save", "w1-sim-double", "w5-persist-demo"}
 
@@ -344,6 +345,66 @@ ROUTE_SPEC = {
               "own; the LocalFile provider's separate measurements remain "
               "w5-persistence's own route (provider separation preserved).",
     ),
+    "w10-audio-callback": _spec(
+        w="W10 audio-callback-input — the standalone release timing harness (the dec2 "
+          "w10w11 lane's named wrapper): the REAL trigger projection over a fixed "
+          "64-tick schedule (ordering + fixed-tick outcomes, the overflow tick's typed "
+          "refusal) and the REAL SDL3 device-layer mixer driven through the "
+          "boolean-sink seam — the identical run_callback body SDL's audio thread "
+          "runs — across idle/footstep/burst/pool-saturating/bed/pressure/ring-"
+          "overflow/multi-chunk/rejected-write cells, plus the publication path's "
+          "lock-held submit cost ladder, the drain's try_lock deferral under real "
+          "producer contention, the callback bodies' allocation windows under the "
+          "host-alloc counting seam, and both device arms (Real: this pod's typed "
+          "refusal; Dummy: dispatch-level software cadence)",
+        rows=[
+            (r"^  cell ([\w-]+): request", "cell-{0}"),
+            (r"^  submit batch (\d+):", "submit-batch-{0}"),
+            (r"^  deferral distribution", "deferral"),
+            (r"^  dummy-driver ", "dummy-driver"),
+            (r"^  memory \(harness census\)", "memory"),
+        ],
+        metrics=[
+            (("cb_min_ns", "cb_median_ns", "cb_p95_ns", "cb_p99_ns", "cb_max_ns", "cb_n"),
+             r"^    callback cost: min (\d+) / median (\d+) / p95 (\d+) / p99 (\d+) / max (\d+) ns \(n=(\d+)\)", None),
+            (("alloc_count", "alloc_bytes"),
+             r"^    allocations \(measured window, host-alloc seam\): count (\d+) · bytes (\d+)", None),
+            (("submit_min_ns", "submit_median_ns", "submit_p95_ns", "submit_p99_ns",
+              "submit_max_ns", "submit_admitted", "submit_dropped", "submit_expected_dropped"),
+             r"^  submit batch \d+: min (\d+) / median (\d+) / p95 (\d+) / p99 (\d+) / max (\d+) ns \(n=\d+\) · admitted (\d+)/batch · dropped (\d+) \(expected (\d+)\)", None),
+            (("landings", "trials"),
+             r"^  deferral distribution .*\(n=(\d+) landings of (\d+) trials\)", None),
+            (("worst_deferrals",),
+             r"^  worst observed deferral: (\d+) callbacks", None),
+            (("dummy_callbacks", "dummy_worst_ns", "dummy_rejections", "dummy_voices",
+              "dummy_stolen", "dummy_dropped", "dummy_pans_refused"),
+             r"^  dummy-driver counters: callbacks (\d+) · worst_callback_ns (\d+) · write_rejections (\d+) · voices (\d+) · stolen (\d+) · dropped (\d+) · pans_refused (\d+)", None),
+            (("dummy_window_s", "dummy_ticks", "dummy_stats_samples"),
+             r"^  dummy-driver window: ([\d.]+) s at the 60 Hz producer cadence \((\d+) ticks published\) · stats samples (\d+)", None),
+            (("harness_resident_kib", "harness_vmhwm_kib", "mixer_resident_B"),
+             r"^  memory \(harness census\): resident (\d+) / VmHWM (\d+) KiB · mixer resident bytes (\d+)", None),
+        ],
+        logical=(
+            r"^=== W10|^workload:|^harness:|^estimator:|^timer:|^seed:|^class policy:|"
+            r"^-- section:|^  tick \d{3}:|^  projection chain:|^  projection double-run:|"
+            r"^  pool bound|^  mixer double-run:|^  cell [\w-]+: request|^    counters:|"
+            r"^    output digest:|^    allocations \(measured|^    recovery:|"
+            r"^  bound check|^  Platform\(Real\)|^  Platform\(Dummy\)|^  honesty:|^exit gates:"
+        ),
+        notes="the harness's own exit gates (the projection double-run, the mixer "
+              "double-run over output digests + counters + allocation windows, the "
+              "pool/ring/refusal bound accounting, the recovery witness) are asserted "
+              "IN-PROCESS with a nonzero exit on divergence; this summarizer's "
+              "cross-run logical identity is the OUTER oracle (the same deterministic "
+              "surface across fresh processes). The scheduling-dependent fields (the "
+              "deferral distribution, the dummy-driver window/counters, the harness "
+              "resident/VmHWM census) are METRICS, never identity lines. The "
+              "real-device callback-timing arm is OWNER-RIG: this pod enumerates zero "
+              "playback devices (the Real arm records the typed StreamOpen refusal — "
+              "an identity line, honest about the absence), and the dummy-driver arm "
+              "is dispatch-level software-cadence evidence only, stated in the "
+              "harness's own output.",
+    ),
     "instr-ab": _spec(
         w="cross-cutting instrumentation A/B (consolidated §4: the cost of measurement "
           "itself; the W1–W5 route runs are plain and this dedicated paired route is "
@@ -447,6 +508,14 @@ CORRECTNESS_INFO = {
                      "on the debug cargo-run shape; this lane runs it on the release binary — "
                      "recorded here, honestly, as the release-shape witness.",
     "w12-soak-loop": "W12 — the Stage-1 SDL loop soak (--soak 5 --real) under lavapipe/offscreen (correctness only, never timing evidence).",
+    "w11-editor-cold": "W11 editor-cold-interactive — the dec2 w10w11 lane's fresh-process arm "
+                       "battery (everything measurable OUTSIDE the hub on this deviceless "
+                       "pod): --app new (cold create + first save), --app open (cold open, "
+                       "non-mutating), --app move (the edit/save gesture), and the "
+                       "documented release --ignored sample-project generator (the m5e "
+                       "assembly — the heaviest cold-authoring equivalent), each with the "
+                       "runner's /proc RSS/VmHWM sampling and per-run artifact digests "
+                       "(the project/save-equivalence oracle).",
 }
 
 AVAILABILITY = [
@@ -500,13 +569,33 @@ AVAILABILITY = [
      "w9-history, w9-residency, w9-retention-model, w5-pp (compaction/reclamation), "
      "w2-matrix + w3-sustained-test (sustained-load ledger growth)",
      "—"),
-    ("W10", "audio-callback-input", "NONE",
-     "named-unavailable: requires the new release timing harness (the audit's §8.2 "
-     "missing-harness list). The existing engine-shell audio/host-alloc batteries are "
-     "functional coverage only (they ride W8)."),
-    ("W11", "editor-cold-interactive", "NONE",
-     "named-unavailable: requires the new launcher harness (the audit's §8.2 "
-     "missing-harness list)."),
+    ("W10", "audio-callback-input",
+     "w10-audio-callback (the dec2 w10w11 lane's standalone release timing harness)",
+     "the REAL-DEVICE callback-timing arm (owner-rig: this pod enumerates zero "
+     "playback devices — the harness's Real arm records the typed StreamOpen "
+     "refusal as an identity line; the dummy-driver arm is dispatch-level "
+     "software-cadence evidence only, stated in its own output). The d81f120 "
+     "session's named hole — no release harness measured the callback body's "
+     "cost distribution, the publication path's lock-held work, or the device "
+     "boundary's typed degradations — is CLOSED pod-side by the dec2 w10w11 "
+     "lane's harness: scripts/perf-w10-audio-callback drives the identical "
+     "run_callback body through the boolean-sink seam with the host-alloc "
+     "counting seam installed in the harness process, the projection/fixed-tick "
+     "oracle double-run in-process, the submit-cost ladder, the try_lock "
+     "deferral distribution under real contention, and both device arms."),
+    ("W11", "editor-cold-interactive",
+     "w11-editor-cold (the dec2 w10w11 lane's fresh-process arm battery)",
+     "the INTERACTIVE fields (owner-rig: first usable frame, input-to-present, "
+     "steady-state interactive, VRAM — no GPU, no window, no input surface on "
+     "this pod; recorded as named owner-rig manifest fields, never fabricated). "
+     "The d81f120 session's named hole — no launcher harness measured the "
+     "editor's cold surfaces — is CLOSED pod-side by the dec2 w10w11 lane's "
+     "arms: --app new/open/move over a fixed dir cleared per invocation "
+     "(fresh-process cold startup + the save gesture) and the documented "
+     "release --ignored sample-project generator, each with /proc RSS/VmHWM "
+     "sampling, per-run path-stripped artifact digests (the project/save-"
+     "equivalence oracle: byte-identical saved projects across processes), "
+     "and the executable size + sha256."),
     ("W12", "integrated-soak-determinism",
      "w12-s6, w12-shell-soak, w12-real-soak, w12-soak-loop, w12-e10-parity, "
      "oracle-fingerprint, oracle-save, w1-sim-double",
@@ -638,6 +727,13 @@ def write_manifest(route, spec, runs, extra_lines, out_dir):
         protocol = "double run (two fresh processes, compared)"
     elif route == "w12-real-soak":
         protocol = "soak window + fresh-process recovery relaunch (correctness only)"
+    elif route == "w11-editor-cold":
+        protocol = ("four fresh-process arms (new / open / move over a fixed project "
+                    "dir cleared per invocation — the sqlite store embeds the project "
+                    "path in its bytes, so cross-process byte-identity needs the stable "
+                    "path — then the cargo-spawned release --ignored sample-project "
+                    "generator), one retained cold entry + N measured processes per "
+                    "arm, serial")
     elif kind == "timing":
         protocol = f"one retained cold entry + {len([r for r in runs if r['label'] == 'measured'])} measured processes, serial"
     else:
@@ -714,7 +810,163 @@ def main():
         extra = []
         summary_lines = [f"# {route} — {kind}", ""]
 
-        if kind == "timing" and spec is not None:
+        if route == "w11-editor-cold":
+            # The bespoke multi-arm timing route: four arms share one runs.tsv
+            # (labels arm-cold / arm-measured), so the generic single-command
+            # timing branch cannot key them. Everything the generic branch
+            # derives per route is derived here per arm.
+            arms = ("new", "open", "move", "sample")
+            summary_lines.append(
+                "## per-arm process wall (the runner's outer measurement, launch to "
+                "exit; median / min / max over the measured processes — the cold "
+                "entry is listed separately and never mixed in)")
+            summary_lines.append("")
+            summary_lines.append("arm\tkind\tmedian_ms\tmin_ms\tmax_ms\tn")
+            arm_walls = {}
+            for arm in arms:
+                rows_a = [r for r in runs
+                          if r["label"] in (f"{arm}-cold", f"{arm}-measured")]
+                if not rows_a:
+                    defects.append(f"{route}: the {arm} arm never ran")
+                    continue
+                measured = [r["wall_ms"] for r in rows_a
+                            if r["label"] == f"{arm}-measured"]
+                cold = next((r for r in rows_a if r["label"] == f"{arm}-cold"), None)
+                if measured:
+                    arm_walls[arm] = median(measured)
+                    summary_lines.append(
+                        f"{arm}\tmeasured\t{median(measured)}\t{min(measured)}\t"
+                        f"{max(measured)}\t{len(measured)}")
+                if cold is not None:
+                    summary_lines.append(
+                        f"{arm}\tcold\t(cold entry)\t-\t-\t1 (wall {cold['wall_ms']} ms)")
+                sampled = [int(r["rss"]) for r in rows_a if r["rss"] != "-"]
+                if sampled:
+                    extra.append(
+                        f"{arm} arm: sampled peak RSS median {median(sampled)} / "
+                        f"max {max(sampled)} KiB over {len(sampled)} sampled runs")
+            summary_lines.append("")
+            # Per-arm cross-run logical identity: the CLI's status + object
+            # lines (and the sample route's identity + result lines), with
+            # the per-run DIRECTORY masked — the only run-varying field.
+            logical_arm = re.compile(
+                r"^(created|opened|saved) project |^object \d+ |"
+                r"^the sample project is generated at |^test app::sample::|"
+                r"^test result: |^running 1 test")
+            identity_verdicts = []
+            for arm in arms:
+                per_run_lines = []
+                for r in runs:
+                    if r["label"] not in (f"{arm}-cold", f"{arm}-measured"):
+                        continue
+                    text = read_text(os.path.join(out_dir, r["file"]))
+                    if text is None:
+                        defects.append(f"{route}/{r['file']}: unreadable")
+                        continue
+                    lines_a = []
+                    for line in text.splitlines():
+                        if logical_arm.match(line):
+                            line = re.sub(r"at \S+ \(tick", "at <dir> (tick", line)
+                            line = re.sub(r"generated at \S+ —",
+                                          "generated at <dir> —", line)
+                            # libtest's duration tail on the result line is
+                            # a wall-clock measurement (0.01s vs 0.02s across
+                            # otherwise identical runs — found by the first
+                            # real session, 8-vs-3 splits), never identity:
+                            # masked like the directory, while every count on
+                            # the line (passed/failed/ignored/measured/
+                            # filtered) stays pinned.
+                            line = re.sub(r"finished in \d+\.\d+s",
+                                          "finished in <t>s", line)
+                            lines_a.append(line)
+                    per_run_lines.append(lines_a)
+                reference = next((lines_a for lines_a in per_run_lines if lines_a),
+                                  None)
+                if reference is None:
+                    defects.append(
+                        f"{route}: the {arm} arm printed no logical lines (route "
+                        f"output format changed — the comparison would be vacuous)")
+                    identity_verdicts.append(f"{arm}: NO LOGICAL LINES")
+                elif all(lines_a == reference for lines_a in per_run_lines):
+                    identity_verdicts.append(f"{arm}: IDENTICAL")
+                else:
+                    identity_verdicts.append(f"{arm}: DIVERGED")
+                    defects.append(
+                        f"{route}: the {arm} arm's logical lines diverged across runs")
+            # The project/save-equivalence oracle: every measured run's
+            # saved-artifact digest, per arm, must be byte-identical.
+            artifact_rows = {}
+            for r in runs:
+                m = re.match(r"run-(\d+)-([a-z]+)-(cold|measured)\.stdout\.txt$",
+                             r["file"])
+                if not m:
+                    continue
+                art = read_text(os.path.join(
+                    out_dir, f"run-{m.group(1)}-{m.group(2)}.artifacts.txt"))
+                if art is None:
+                    continue
+                fields = dict(line.split("\t", 1) for line in art.strip().splitlines()
+                              if "\t" in line)
+                artifact_rows.setdefault(m.group(2), []).append((r["label"], fields))
+            for arm in arms:
+                rows_a = artifact_rows.get(arm, [])
+                if not rows_a:
+                    defects.append(f"{route}: the {arm} arm has no artifact records")
+                    continue
+                measured_digests = [fields.get("digest") for label, fields in rows_a
+                                    if label == f"{arm}-measured" and fields.get("digest")]
+                if measured_digests:
+                    if len(set(measured_digests)) == 1:
+                        extra.append(
+                            f"{arm} arm artifact oracle: {len(measured_digests)} "
+                            f"measured runs, saved-project digest {measured_digests[0]} "
+                            f"— BYTE-IDENTICAL")
+                    else:
+                        defects.append(
+                            f"{route}: the {arm} arm's saved artifacts diverged "
+                            f"across measured runs")
+                        extra.append(f"{arm} arm artifact oracle: DIVERGED")
+                first = rows_a[0][1]
+                extra.append(
+                    f"{arm} arm artifacts: {first.get('files', '?')} files · "
+                    f"{first.get('kib', '?')} KiB (per-run digests in "
+                    f"run-XX-{arm}.artifacts.txt)")
+            # The W11 executable-size field (route-local; the environment
+            # capture holds the same hash) and the named owner-rig absences.
+            binary = read_text(os.path.join(out_dir, "binary.txt"))
+            if binary:
+                extra.append("executable: " + " · ".join(binary.strip().splitlines()))
+            extra.append(
+                "owner-rig fields (no GPU, no window, no input surface on this pod "
+                "— never fabricated here): first usable frame · input-to-present · "
+                "steady-state interactive · VRAM")
+            extra.append(
+                "pod-measurable W11 fields: executable size+sha256 (binary.txt) · "
+                "cold fresh-process startup per arm (the walls above) · the save "
+                "gesture (the move arm's wall = open + edit + save) · RSS/VmHWM "
+                "(the /proc sampler) · project/save equivalence (the artifact-digest "
+                "oracle)")
+            runner_verdict = read_text(os.path.join(out_dir, "artifact-identity.txt"))
+            if runner_verdict is not None:
+                extra.append("runner-side artifact verdict:")
+                extra.extend("  " + line
+                             for line in runner_verdict.strip().splitlines())
+                if "DIVERGED" in runner_verdict:
+                    defects.append(
+                        f"{route}: the runner's artifact-identity comparison diverged")
+            extra.append(
+                "cross-run logical-line identity (per arm, the run directory "
+                f"masked): {'; '.join(identity_verdicts) if identity_verdicts else 'none'}")
+            entry = {
+                "route": route, "kind": kind,
+                "workloads": CORRECTNESS_INFO.get(route, ""),
+                "runs": len(runs),
+                "exits": sorted({r["exit"] for r in runs}),
+                "identity": "; ".join(identity_verdicts),
+                "arms": {arm: {"wall_ms_median": arm_walls.get(arm)}
+                         for arm in arms},
+            }
+        elif kind == "timing" and spec is not None:
             per_run = []
             for run in runs:
                 text = read_text(os.path.join(out_dir, run["file"]))
@@ -924,8 +1176,9 @@ def main():
               "them verbatim under its logical-lines block.",
               "",
               "Locally-supported Ws (the dispatch scope): W1, W2, W3, W4, W5, W8, W9, "
-              "W12. W6/W7 are owner-rig legs (never run here); W10/W11 need new "
-              "harnesses (named-unavailable)."]
+              "W10, W11, W12. W6/W7 are owner-rig legs (never run here); W10/W11's "
+              "real-device/interactive arms remain owner-rig (their pod-side "
+              "harnesses record the typed absence as named fields)."]
     with open(os.path.join(out_root, "AVAILABILITY.md"), "w", encoding="utf-8") as handle:
         handle.write("\n".join(avail) + "\n")
 

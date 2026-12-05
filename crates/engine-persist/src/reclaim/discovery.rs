@@ -2259,7 +2259,28 @@ pub fn verify_completion_state(
     medium: &mut dyn CanonicalMedium,
     ledger: &ReclamationLedger,
 ) -> Result<(u64, std::collections::BTreeSet<Hash>), MediumError> {
-    for unit in &ledger.units {
+    let partition = verify_completion_state_for_units(medium, &ledger.units)?;
+    Ok((
+        partition.mandatory.len() as u64,
+        partition.deferred.iter().copied().collect(),
+    ))
+}
+
+/// (P2-F4, the `/2` form) The completion-state receipt core over a
+/// unit manifest — the exact V1 receipt discipline (the record
+/// absences, the survivor partition recomputed from the surviving
+/// chain, every mandatory identity absent, every deferred identity
+/// present and hash-verified), returning the full partition so the
+/// `/2` publication boundary can derive its role-qualified
+/// classification counters from the VERIFIED state (the V1
+/// wrapper's count-and-set projection is the same evidence,
+/// coarser). Shared by both completion-marker generations: one
+/// receipt, never two.
+pub(crate) fn verify_completion_state_for_units(
+    medium: &mut dyn CanonicalMedium,
+    units: &[ReclaimUnit],
+) -> Result<ReclaimOutcome, MediumError> {
+    for unit in units {
         match medium.read_record(&unit.record) {
             Err(MediumError::MissingObject { .. }) => {}
             Ok(_) => {
@@ -2271,9 +2292,9 @@ pub fn verify_completion_state(
         }
     }
     let exclusion: std::collections::BTreeSet<Hash> =
-        ledger.units.iter().map(|unit| unit.record).collect();
+        units.iter().map(|unit| unit.record).collect();
     let survivors = survivor_objects(medium, &exclusion)?;
-    let partition = partition_reclaim(&ledger.units, &survivors)?;
+    let partition = partition_reclaim(units, &survivors)?;
     for identity in &partition.mandatory {
         match medium.read_object_unlocked(identity) {
             Err(MediumError::MissingObject { .. }) => {}
@@ -2291,10 +2312,7 @@ pub fn verify_completion_state(
         // the marker certifies as preserved).
         medium.read_object_unlocked(identity)?;
     }
-    Ok((
-        partition.mandatory.len() as u64,
-        partition.deferred.iter().copied().collect(),
-    ))
+    Ok(partition)
 }
 
 /// The keyed completion-marker discovery: the gap-aware descent

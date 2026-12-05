@@ -167,7 +167,7 @@
 //! objects (directory → segments → previous chain) so reclamation
 //! never deletes the cold membership evidence.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use engine_core::{Decoder, Encoder, SaveError};
@@ -2616,7 +2616,10 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
     /// tracked keys. Non-batch content objects are skipped — the
     /// store is domain-agnostic; only consequence batches carry
     /// keys. O(new revisions) within a session; O(chain) at open —
-    /// never per tick.
+    /// never per tick. **Termination is structural, not emergent**
+    /// (F-30): a visited-set refuses a cyclic medium `cycle`-typed at
+    /// the first repeated revision — the descent can never loop,
+    /// whatever the store's shape.
     fn walk_chain(&mut self) -> Result<(), PipelineError> {
         let Some(head) = self.medium.head()? else {
             return Ok(());
@@ -2643,7 +2646,15 @@ impl<M: CanonicalMedium> CommitVerifier<M> {
         // whose content the walk CONSUMES (consequence batches,
         // checkpoint metadata) always receive the full verified read.
         let mut classified: HashMap<Hash, ObjectClass> = HashMap::new();
+        // (F-30) The descent's own termination guarantee: a revision
+        // already visited refuses `cycle`-typed — the survivor walk's
+        // rule, mirrored — so a crafted cyclic medium can never loop
+        // here, whatever the store's shape.
+        let mut seen: BTreeSet<Hash> = BTreeSet::new();
         loop {
+            if !seen.insert(cursor) {
+                return Err(MediumError::Chain { rule: "cycle" }.into());
+            }
             if self.verified_head == Some(cursor) {
                 break;
             }

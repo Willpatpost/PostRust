@@ -20,6 +20,7 @@ use crate::checkpoint::{CHECKPOINT_METADATA_DOMAIN, CheckpointMetadata};
 use crate::fault::FaultPoint;
 use crate::hash::{Hash, hash_object};
 use crate::medium::{CanonicalMedium, MediumError, StoredObject};
+use crate::reclaim::AuthenticatedAudit;
 use crate::record::RevisionRecord;
 
 use super::{HEAD_FILE, LocalFileMedium, OBJECTS_DIR, QUARANTINE_DIR, io_err};
@@ -56,16 +57,16 @@ impl LocalFileMedium {
     /// per-unit manifest reread is NOT here (the main flow applies
     /// it with the resume tolerance — an absent retiring record is
     /// accounted for by the durable audit).
-    pub(super) fn authenticate_audit_locked(
+    pub(super) fn authenticate_audit_either_locked(
         &self,
         audit_record: &Hash,
-    ) -> Result<(crate::reclaim::ReclamationLedger, CheckpointMetadata, Hash), MediumError> {
+    ) -> Result<(AuthenticatedAudit, CheckpointMetadata, Hash), MediumError> {
         const MAX_DESCENT: u64 = 1 << 20;
         let mut current = self
             .read_head_file()?
             .ok_or(MediumError::Chain { rule: "unfounded" })?;
         let head = current;
-        let mut ledger: Option<crate::reclaim::ReclamationLedger> = None;
+        let mut ledger: Option<AuthenticatedAudit> = None;
         let mut metadata: Option<CheckpointMetadata> = None;
         let mut skip_table: Option<CheckpointMetadata> = None;
         for _ in 0..MAX_DESCENT {
@@ -79,16 +80,16 @@ impl LocalFileMedium {
                     let decoded =
                         CheckpointMetadata::decode(&object_bytes).map_err(MediumError::Format)?;
                     skip_table = Some(decoded.clone());
-                    if let Some(ledger) = ledger.as_ref()
-                        && current == ledger.mk
+                    if let Some(audit) = ledger.as_ref()
+                        && current == audit.mk()
                         && decoded.sk != parent.unwrap_or(Hash::ZERO)
                     {
                         return Err(MediumError::Chain {
                             rule: "reclaim/mk-binding-mismatch",
                         });
                     }
-                    if let Some(ledger) = ledger.as_ref()
-                        && current == ledger.mk
+                    if let Some(audit) = ledger.as_ref()
+                        && current == audit.mk()
                     {
                         metadata = Some(decoded);
                     }
@@ -103,7 +104,29 @@ impl LocalFileMedium {
                             rule: "reclaim/audit-key-mismatch",
                         });
                     }
-                    ledger = Some(decoded);
+                    ledger = Some(AuthenticatedAudit::V1(decoded));
+                } else if domain == crate::reclaim::RECLAMATION_LEDGER_V2_DOMAIN
+                    && current == *audit_record
+                {
+                    // (§4.3) The batch-generation arm: the SAME
+                    // identity and key discipline over the V2
+                    // ledger's deterministic MK-and-batch key — the
+                    // probe path's admission of the multi-batch
+                    // protocol's audit, never a new destructive
+                    // route (the V1-only wrapper below is the
+                    // execution boundary's generation gate).
+                    let decoded = crate::reclaim::ReclamationLedgerV2::decode(&object_bytes)
+                        .map_err(MediumError::Format)?;
+                    let expected = crate::reclaim::reclamation_ledger_v2_idempotency_key(
+                        &decoded.mk,
+                        decoded.batch,
+                    );
+                    if record.idempotency_key != Some(expected) {
+                        return Err(MediumError::Chain {
+                            rule: "reclaim/audit-key-mismatch",
+                        });
+                    }
+                    ledger = Some(AuthenticatedAudit::V2(decoded));
                 }
             }
             if ledger.is_some() && metadata.is_some() {
@@ -133,7 +156,7 @@ impl LocalFileMedium {
                 current = target;
             }
         }
-        let Some(ledger) = ledger else {
+        let Some(audit) = ledger else {
             return Err(MediumError::Chain {
                 rule: "reclaim/audit-not-canonical",
             });
@@ -143,25 +166,44 @@ impl LocalFileMedium {
                 rule: "reclaim/mk-not-a-checkpoint",
             });
         };
-        if ledger.sk != metadata.sk
-            || ledger.range_digest != metadata.range_digest
-            || ledger.seed != metadata.seed
-        {
+        let (sk, range_digest, seed) = audit.bindings();
+        if sk != metadata.sk || range_digest != metadata.range_digest || seed != metadata.seed {
             return Err(MediumError::Chain {
                 rule: "reclaim/binding-mismatch",
             });
         }
         let index: BTreeSet<Hash> = metadata.index.iter().map(|entry| entry.hash).collect();
-        let units: BTreeSet<Hash> = ledger.units.iter().map(|unit| unit.record).collect();
+        let units: BTreeSet<Hash> = audit.units().iter().map(|unit| unit.record).collect();
         if index.len() != metadata.index.len()
-            || units.len() != ledger.units.len()
+            || units.len() != audit.units().len()
             || index != units
         {
             return Err(MediumError::Chain {
                 rule: "reclaim/units-index-mismatch",
             });
         }
-        Ok((ledger, metadata, head))
+        Ok((audit, metadata, head))
+    }
+
+    /// The V1-only audit authentication (the DESTRUCTIVE and
+    /// authorization boundary's form): the dual-generation walk
+    /// with the generation gate — a V2 batch audit refuses the
+    /// SAME typed rule the unrecognized domain always produced
+    /// (`reclaim/audit-not-canonical`), because no v2 executor
+    /// exists and this path is the execution boundary. The probe
+    /// path ([`LocalFileMedium::authenticate_audit_either_locked`])
+    /// is where both generations are admitted.
+    pub(super) fn authenticate_audit_locked(
+        &self,
+        audit_record: &Hash,
+    ) -> Result<(crate::reclaim::ReclamationLedger, CheckpointMetadata, Hash), MediumError> {
+        let (audit, metadata, head) = self.authenticate_audit_either_locked(audit_record)?;
+        match audit {
+            AuthenticatedAudit::V1(ledger) => Ok((ledger, metadata, head)),
+            AuthenticatedAudit::V2(_) => Err(MediumError::Chain {
+                rule: "reclaim/audit-not-canonical",
+            }),
+        }
     }
 
     /// The survivor set under the boundary: the exclusion walk over
@@ -170,9 +212,9 @@ impl LocalFileMedium {
     pub(super) fn survivor_set_locked(
         &self,
         head: Hash,
-        ledger: &crate::reclaim::ReclamationLedger,
+        units: &[crate::reclaim::ReclaimUnit],
     ) -> Result<BTreeSet<Hash>, MediumError> {
-        let exclusion: BTreeSet<Hash> = ledger.units.iter().map(|unit| unit.record).collect();
+        let exclusion: BTreeSet<Hash> = units.iter().map(|unit| unit.record).collect();
         let (_summary, simulated) = self.cold_walk_excluding(head, &exclusion)?;
         Ok(simulated.reachable)
     }
@@ -954,13 +996,27 @@ impl LocalFileMedium {
         // followed by a present one). Any other absence pattern is
         // evidence of missing storage, never proof of a prior
         // authorized deletion — the fabricated-audit-with-missing-
-        // data shape fails closed. The prefix-shaped acceptance is
-        // the UNRESOLVED recovery-policy question (Option A/B/C —
-        // the owner decision is PENDING; no option is ratified): the
-        // documented, narrower trust under which the range digest is
-        // NOT proven for absent members.
+        // data shape fails closed.
+        //
+        // (E1P, the 2026-12-04 §4.2 STRONG READING — the resolved
+        // recovery-policy question, retiring the Option A/B/C
+        // pending note): the prefix-shaped absence is accepted ONLY
+        // up to the last journaled unit. PASS 1 journals one durable
+        // per-unit progress record in the hash-chained journal
+        // immediately BEFORE each deletion, so a genuine
+        // interruption's absent set is exactly the set of units
+        // whose progress records are installed on the chain, and
+        // the resume acceptance below requires exactly that
+        // coverage. The begin remains the AUTHORIZATION evidence;
+        // the progress records are the EXECUTION evidence — an
+        // absence without them is indistinguishable from external
+        // degradation and refuses typed as such (the narrowed
+        // contract: the begin-plus-shape-alone acceptance is
+        // retired). The range digest is NOT proven for absent
+        // members (the documented, narrower trust).
         let mut present_seen = false;
-        for unit in &ledger.units {
+        let mut absent_positions: Vec<u64> = Vec::new();
+        for (position, unit) in ledger.units.iter().enumerate() {
             let record_path = self.object_path(&unit.record);
             if record_path.is_file() {
                 present_seen = true;
@@ -975,8 +1031,22 @@ impl LocalFileMedium {
                 return Err(MediumError::Chain {
                     rule: "reclaim/absence-not-deletion-prefix",
                 });
+            } else {
+                absent_positions.push(position as u64);
             }
         }
+        // The chain-installed progress coverage (E1P's reader): ONE
+        // recovery-safe gap-aware descent from HEAD down to the
+        // source-audit revision — the same reader discipline as the
+        // begin authority, over the internal lock-held reads —
+        // collecting every binding-verified per-unit progress
+        // record for THIS checkpoint. The same map serves PASS 1's
+        // duplicate probe below: a resumed pass never re-journals a
+        // unit its prior pass already accounted (the crash window
+        // between a record's journal and its deletion leaves the
+        // unit present-but-covered; the resumed pass recognizes it
+        // through this map).
+        let mut progress = self.progress_coverage_locked(head, &directive.audit_record, &ledger)?;
         // (OC-C3 CP-2) THE BEGIN-BOUND DESTRUCTIVE AUTHORIZATION —
         // every authorization check precedes the FIRST irreversible
         // mutation (the cursor invalidation, PASS 1, PASS 2). The
@@ -998,6 +1068,31 @@ impl LocalFileMedium {
             return Err(MediumError::Chain {
                 rule: "execution/begin-tier-insufficient",
             });
+        }
+        // (E1P) THE POINT-EVIDENCE COVERAGE REFUSAL — BEFORE the
+        // begin gate (the §4.2 strong reading's ordering: a begin
+        // alone never carried the resume, and the shape alone never
+        // will): every absent unit must carry its execution
+        // evidence — EITHER a chain-verified progress record from
+        // this execution's prior PASS 1 (the ruled point evidence)
+        // OR a hash-valid preserved copy in the provider's
+        // quarantine (the session sweep's own W1 preservation of a
+        // not-yet-retired unit — the retirement has NOT happened;
+        // this execution's PASS 2 deletes that form under the
+        // standing authorization, so no prior-pass evidence is
+        // owed). An absence carrying neither — gone entirely, with
+        // or without a begin — is the typed evidence-class refusal
+        // naming the external-degradation possibility; the definite
+        // begin absence remains beneath it for the all-present
+        // flows.
+        for position in &absent_positions {
+            let unit = &ledger.units[*position as usize];
+            let preserved = self.unit_evidence_preserved_in_quarantine(&unit.record)?;
+            if !progress.contains_key(position) && !preserved {
+                return Err(MediumError::Chain {
+                    rule: "reclaim/absence-without-progress-evidence",
+                });
+            }
         }
         match self.verify_begin_authority_locked(&directive.audit_record, &ledger.mk) {
             Ok(_authority) => {}
@@ -1065,8 +1160,32 @@ impl LocalFileMedium {
         // genuine crash seams (the real-kill evidence): the
         // mid-record-pass window after each record deletion, and the
         // last-record/before-objects window — the two-pass
-        // schedule's interruption boundaries.
+        // schedule's interruption boundaries. (E1P, §4.2) THE POINT
+        // EVIDENCE FIRST: the durable per-unit progress record is
+        // journaled in the hash-chained journal BEFORE the deletion
+        // it accounts — never after, never without it — for EVERY
+        // unit this execution retires (a present record file, or a
+        // preserved quarantine form PASS 2 will delete), in the
+        // ledger's unit order (deterministic across the crash/resume
+        // boundary: the resumed sequence and the clean sequence
+        // append the identical bytes). A unit already covered by
+        // this execution's prior pass is never re-journaled (the
+        // duplicate probe through the coverage map; the
+        // journaled-but-not-yet-deleted crash window stays
+        // convergent across the resume).
         for (index, unit) in ledger.units.iter().enumerate() {
+            // The entry API holds the coverage claim across the
+            // journaled evidence append (the vacant arm is the
+            // not-yet-covered case — the map's own discipline).
+            if let std::collections::btree_map::Entry::Vacant(entry) = progress.entry(index as u64)
+            {
+                self.journal_reclamation_progress_locked(
+                    &directive.audit_record,
+                    &ledger,
+                    *entry.key(),
+                )?;
+                entry.insert(unit.record);
+            }
             let record_path = self.object_path(&unit.record);
             if record_path.is_file() {
                 fs::remove_file(&record_path)
@@ -1141,6 +1260,297 @@ impl LocalFileMedium {
         }
         partition.removed = removed;
         Ok(partition)
+    }
+
+    /// (E1P, §4.2) The lock-held quarantine-preservation probe: is
+    /// the unit's record evidence PRESERVED (hash-valid) in the
+    /// provider's quarantine? The session-open sweep moves every
+    /// HEAD-unreachable object there — including, after an
+    /// interrupted PASS 1 whose checkpoint's self-skip covers the
+    /// remaining range, the not-yet-retired unit records themselves.
+    /// A hash-valid quarantined copy is the W1-preserved evidence of
+    /// a unit whose retirement has NOT happened (this execution's
+    /// PASS 2 deletes it under the standing authorization), so no
+    /// prior-pass point evidence is owed; a mismatched or absent
+    /// form is not preservation (fail-closed at the gate).
+    fn unit_evidence_preserved_in_quarantine(&self, record: &Hash) -> Result<bool, MediumError> {
+        for path in self.quarantine_family(record)? {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if name.ends_with(".reason") || !path.is_file() {
+                continue;
+            }
+            let bytes =
+                fs::read(&path).map_err(|e| io_err("probe quarantined unit evidence", &path, e))?;
+            if hash_object(&bytes) == *record {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// (E1P, the 2026-12-04 §4.2 ruling) The lock-held progress
+    /// coverage reader: ONE recovery-safe gap-aware descent from
+    /// HEAD down to the source-audit revision (every progress
+    /// record of THIS reclamation sits above the begin, which sits
+    /// above the audit — nothing at or below the audit can be this
+    /// execution's point evidence), collecting every chain-installed
+    /// per-unit progress record for THIS checkpoint with its full
+    /// binding verification:
+    ///
+    /// - the deterministic (MK, unit) idempotency-key prefix at the
+    ///   discovered record (key-index occupancy alone is never
+    ///   coverage — the record is found BY the ancestry walk, never
+    ///   the reverse);
+    /// - the regular-revision shape (exactly one content reference,
+    ///   a parent) and the CHECKED parent/epoch linkage (a present
+    ///   parent carries epoch+1; an absent parent only under
+    ///   authenticated skip coverage);
+    /// - the strict 185-byte progress decode of the single content
+    ///   object;
+    /// - THE FOUR-FIELD BINDING against the authenticated directive
+    ///   evidence: the exact MK, the source == the directive's
+    ///   audit revision, the claimed position within the ledger's
+    ///   unit count, and the unit == the ledger's unit AT that
+    ///   position;
+    /// - the same-unit duplicate refusal (two records claiming one
+    ///   (MK, unit) pair is chain corruption, never converging
+    ///   coverage).
+    ///
+    /// Every failure is typed and fail-closed; the walk terminates
+    /// at the source audit (proven on the ancestry by the
+    /// authentication above) or at the documented descent bound.
+    fn progress_coverage_locked(
+        &self,
+        head: Hash,
+        audit: &Hash,
+        ledger: &crate::reclaim::ReclamationLedger,
+    ) -> Result<std::collections::BTreeMap<u64, Hash>, MediumError> {
+        const MAX_DESCENT: u64 = 1 << 20;
+        let key_prefix = format!(
+            "{}:{}",
+            crate::reclaim::RECLAMATION_PROGRESS_KEY_DOMAIN,
+            ledger.mk.hex()
+        )
+        .into_bytes();
+        let mut current = head;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut skip_table: Option<CheckpointMetadata> = None;
+        let mut coverage: std::collections::BTreeMap<u64, Hash> = std::collections::BTreeMap::new();
+        let mut claimed_units: std::collections::BTreeSet<Hash> = std::collections::BTreeSet::new();
+        for _ in 0..MAX_DESCENT {
+            if !seen.insert(current) {
+                return Err(MediumError::Chain { rule: "cycle" });
+            }
+            let bytes = self.load_object(&current)?;
+            let record = RevisionRecord::decode(&bytes).map_err(MediumError::Format)?;
+            // The skip-table discovery (the recovery-safe descent's
+            // gap-crossing authority — the same first-content-object
+            // probe as the begin authority's walk).
+            if let Some(object) = record.content_refs.first().copied() {
+                let object_bytes = self.load_object(&object)?;
+                if StoredObject::new(object_bytes.clone())?.domain() == CHECKPOINT_METADATA_DOMAIN {
+                    skip_table = Some(
+                        CheckpointMetadata::decode(&object_bytes).map_err(MediumError::Format)?,
+                    );
+                }
+            }
+            // The progress collection at the key-prefix match — the
+            // full verification below, never key occupancy alone.
+            if let Some(key) = record.idempotency_key.as_deref()
+                && key.starts_with(&key_prefix)
+            {
+                let Some(parent) = record.parent else {
+                    return Err(MediumError::Chain {
+                        rule: "reclamation-progress/installed-shape-mismatch",
+                    });
+                };
+                if !matches!(record.kind, crate::record::RecordKind::Regular)
+                    || record.content_refs.len() != 1
+                {
+                    return Err(MediumError::Chain {
+                        rule: "reclamation-progress/installed-shape-mismatch",
+                    });
+                }
+                // The checked parent/epoch linkage (the C2-R7
+                // arithmetic): a present parent carries epoch+1; an
+                // absent parent only under authenticated skip
+                // coverage.
+                match self.load_object(&parent) {
+                    Ok(parent_bytes) => {
+                        let parent_record =
+                            RevisionRecord::decode(&parent_bytes).map_err(MediumError::Format)?;
+                        if parent_record.epoch.checked_add(1) != Some(record.epoch) {
+                            return Err(MediumError::Chain {
+                                rule: "reclamation-progress/installed-linkage-mismatch",
+                            });
+                        }
+                    }
+                    Err(MediumError::MissingObject { hash: parent }) => {
+                        let Some(table) = skip_table.as_ref() else {
+                            return Err(MediumError::MissingObject { hash: parent });
+                        };
+                        let covered = if table.sk == parent {
+                            table.self_skip().is_some()
+                        } else {
+                            table.skip_for(&current).is_some()
+                        };
+                        if !covered {
+                            return Err(MediumError::MissingObject { hash: parent });
+                        }
+                    }
+                    Err(other) => return Err(other),
+                }
+                let object = record.content_refs[0];
+                let object_bytes = self.load_object(&object)?;
+                let progress = crate::reclaim::ReclamationProgress::decode(&object_bytes)
+                    .map_err(MediumError::Format)?;
+                if progress.mk != ledger.mk
+                    || progress.source != *audit
+                    || progress.position >= ledger.units.len() as u64
+                    || ledger.units[progress.position as usize].record != progress.unit
+                {
+                    return Err(MediumError::Chain {
+                        rule: "reclamation-progress/binding-mismatch",
+                    });
+                }
+                if !claimed_units.insert(progress.unit) {
+                    return Err(MediumError::Chain {
+                        rule: "reclamation-progress/duplicate-on-chain",
+                    });
+                }
+                coverage.insert(progress.position, progress.unit);
+            }
+            // The terminus: the source audit — nothing at or below
+            // it can be this execution's point evidence.
+            if current == *audit {
+                return Ok(coverage);
+            }
+            let Some(parent) = record.parent else {
+                // The authentication proved the audit on this
+                // ancestry; reaching the founding first is chain
+                // corruption, never a shorter walk.
+                return Err(MediumError::Chain {
+                    rule: "reclamation-progress/audit-not-reached",
+                });
+            };
+            match self.load_object(&parent) {
+                Ok(_) => current = parent,
+                Err(MediumError::MissingObject { hash: parent }) => {
+                    let Some(table) = skip_table.as_ref() else {
+                        return Err(MediumError::MissingObject { hash: parent });
+                    };
+                    let target = if table.sk == parent {
+                        table
+                            .self_skip()
+                            .map(|entry| entry.nearest_retained_ancestor)
+                    } else {
+                        table
+                            .skip_for(&current)
+                            .map(|entry| entry.nearest_retained_ancestor)
+                    };
+                    let Some(target) = target else {
+                        return Err(MediumError::MissingObject { hash: parent });
+                    };
+                    current = target;
+                }
+                Err(other) => return Err(other),
+            }
+        }
+        Err(MediumError::Chain {
+            rule: "reclamation-progress/descent-bound",
+        })
+    }
+
+    /// (E1P, §4.2) The lock-held per-unit PASS-1 point-evidence
+    /// journal: ONE durable progress record appended to the
+    /// hash-chained journal IMMEDIATELY BEFORE the deletion it
+    /// accounts. The append must be durably acknowledged (Accepted)
+    /// before that deletion proceeds — an uncertain publication
+    /// refuses the reclamation typed with NOTHING deleted
+    /// (fail-closed: the retry's coverage walk reconciles the
+    /// outcome — an installed record is recognized and never
+    /// re-journaled; a lost one leaves the unit present and the
+    /// clean retry re-journals it). The record's epoch and tick are
+    /// derived from the parent's (the checked +1 epoch and the
+    /// parent's tick +1 — deterministic across the crash/resume
+    /// boundary: the resumed sequence and the clean sequence append
+    /// the identical bytes, preserving the twin head-equality
+    /// contracts).
+    fn journal_reclamation_progress_locked(
+        &mut self,
+        audit: &Hash,
+        ledger: &crate::reclaim::ReclamationLedger,
+        position: u64,
+    ) -> Result<(), MediumError> {
+        let Some(unit) = ledger.units.get(position as usize) else {
+            return Err(MediumError::Chain {
+                rule: "reclamation-progress/position-out-of-range",
+            });
+        };
+        let head = self
+            .read_head_file()?
+            .ok_or(MediumError::Chain { rule: "unfounded" })?;
+        let (parent_epoch, parent_tick) = {
+            let bytes = self.load_object(&head)?;
+            let record = RevisionRecord::decode(&bytes).map_err(MediumError::Format)?;
+            (record.epoch, record.tick)
+        };
+        parent_epoch.checked_add(1).ok_or(MediumError::Chain {
+            rule: "epoch-regression",
+        })?;
+        let progress = crate::reclaim::ReclamationProgress {
+            mk: ledger.mk,
+            source: *audit,
+            unit: unit.record,
+            position,
+        };
+        let key = crate::reclaim::reclamation_progress_idempotency_key(&ledger.mk, &unit.record);
+        let object = StoredObject::new(progress.canonical_bytes())?;
+        let record = RevisionRecord::regular(head, parent_epoch, parent_tick.saturating_add(1))
+            .with_idempotency_key(key)
+            .with_content_refs(vec![object.hash()]);
+        let admitted =
+            crate::medium::AdmittedAppend::generic(&record, std::slice::from_ref(&object));
+        match self.append_admitted_locked(admitted, Some(head))? {
+            crate::medium::AppendOutcome::Accepted { .. } => Ok(()),
+            crate::medium::AppendOutcome::RejectedStaleParent { .. } => {
+                // Under the held lock a stale parent means an
+                // unexpected external mutation — the conservative
+                // typed refusal, never a deletion without evidence.
+                Err(MediumError::Chain {
+                    rule: "reclamation-progress/stale-parent",
+                })
+            }
+            crate::medium::AppendOutcome::Unknown { .. } => {
+                // The uncertain window: the point evidence's
+                // durability is UNCONFIRMED — the deletion it would
+                // account must not proceed.
+                Err(MediumError::Chain {
+                    rule: "reclamation-progress/append-unconfirmed",
+                })
+            }
+        }
+    }
+
+    /// Test-only (the §4.2 interrupted-resume fixture support): the
+    /// production per-unit point-evidence journal under the
+    /// exclusive HEAD.lock. The resumed-interruption fixtures
+    /// construct a GENUINE covered absence — the record journaled
+    /// through this production path, then the unit's file removed —
+    /// instead of a bare hand deletion, so the resume exercises the
+    /// real coverage acceptance rather than the degradation
+    /// refusal. COMPILE-TIME ISOLATED: never in a production build.
+    #[cfg(test)]
+    pub(super) fn journal_reclamation_progress_for_test(
+        &mut self,
+        audit: &Hash,
+        ledger: &crate::reclaim::ReclamationLedger,
+        position: u64,
+    ) -> Result<(), MediumError> {
+        self.lock()?;
+        let outcome = self.journal_reclamation_progress_locked(audit, ledger, position);
+        let _ = self.unlock();
+        outcome
     }
 }
 
