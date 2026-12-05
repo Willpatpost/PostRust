@@ -144,7 +144,7 @@ impl OpStack {
 
     /// Peeks the undo step [`Self::undo`] would pop — the M4
     /// journal-facing seam: the caller JOURNALS the inverse
-    /// transaction first ([`super::Project::move_object`]) and pops
+    /// transaction first ([`super::ProjectService::move_object`]) and pops
     /// only on success, so a refused append leaves the op retained
     /// (the history unchanged, the typed refusal surfaced).
     pub(super) fn next_undo(&self) -> Option<SceneOp> {

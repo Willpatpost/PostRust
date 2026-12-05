@@ -42,7 +42,7 @@
 //! generator and its battery live in
 //! [`engine_slice::app::sample`](../src/app/sample.rs) — a
 //! test-tier module behind one `app.rs` declaration — because the
-//! authoring seam (`Project::register_asset`/`attach_asset`) is
+//! authoring seam (`ProjectService::register_asset`/`attach_asset`) is
 //! `pub(in crate::app)` and Route A keeps it exactly that way (no
 //! public API change; Route B stays the owner's call). The
 //! generator drives the hub's own durable decision sequence (the

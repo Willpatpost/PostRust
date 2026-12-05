@@ -318,6 +318,18 @@ between the source censuses: the delivered doc's §5.5 numbers are physical **ex
 | `engine-persist/src/ancestry_witness.rs` | 7,533 | 7,340 | S-01 union row: census carried; no structural home assigned and no split implied |
 | `engine-persist/src/local/exclusion_tests.rs` | 9,251 | 9,161 | S-01 union row: census carried; no structural home assigned and no split implied |
 
+**D2 hotspot delta (2026-12-05, the R2-D0 §8 D2 gate, recorded without
+re-basing the event-time census above).** The hub split (#178) had already
+re-shaped the original `app/hub.rs` row into `hub.rs` 1,522 / 1,454 +
+`hub/battery.rs` 2,895 / 2,776 + `hub/run.rs` 508 / 499 (physical / nonblank at
+`origin/main` `ee93a1b`). D2's service rewire measured **1,503 / 1,435**,
+**2,923 / 2,804**, and **508 / 499** respectively at this tree: the composition
+root's journal/campaign surface moved behind `ProjectService` (−19 physical /
+−19 nonblank in `hub.rs`), the consumer battery followed (+28 / +28), and
+`run.rs` stayed byte-identical — **net +9 physical / +9 nonblank across the
+hub surface**. The old 4,880-line hotspot remains an event-time row, not a
+live count.
+
 **S-01 completeness correction (C5 packet, adjudicated C1).** The original 12
 rows above were the AUD §5.5 list plus `vulkan/frame.rs` and `audio.rs` — not
 the union of the three source censuses. The final seven rows are the

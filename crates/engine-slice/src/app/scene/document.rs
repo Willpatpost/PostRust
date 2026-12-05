@@ -60,7 +60,7 @@ use std::mem::size_of;
 
 use engine_core::{Decoder, Encoder, SaveError};
 
-use super::{AssetRef, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN, SceneObject};
+use super::{ASSETS_SECTION_DOMAIN, AssetRef, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN, SceneObject};
 
 /// The v2 document's schema version (§2.1 row 2, OD-9's dual gate:
 /// the domain tag AND this field must both name the form — a
@@ -108,7 +108,6 @@ pub struct DocumentDecodeLimits {
 // through it). The allow fires in non-test builds only (the F-20
 // shape); when D2 wires the boundary the attribute goes and the
 // compiler speaks again.
-#[cfg_attr(not(test), allow(dead_code))]
 impl DocumentDecodeLimits {
     /// The only constructor: the budget is the caller's explicit
     /// decision, never defaulted.
@@ -362,18 +361,10 @@ impl SceneDocument {
     }
 }
 
-// (R2-D0 D1, 2026-12-04) The value surface below — the empty
-// document, the D2 edit-service primitives, and the read-only
-// views — has no production consumer at D1 by design: D2's service
-// boundary is the consumer (the audit's eight operations), and D1's
-// scope is the format + migration contract whose gates the battery
-// below exercises through these seams. The allow fires in non-test
-// builds only (the F-20 shape): an allowed item stays a live root,
-// so when D2 wires the service the attribute goes and the compiler
-// speaks again. The WIRE impl above is NOT suppressed — it is
-// consumed by the scene module's save/load seams, and if those
-// stop calling it the build says so.
-#[cfg_attr(not(test), allow(dead_code))]
+// The value surface: the empty document, the service's edit
+// primitives, and the read-only views. `ProjectService` is the
+// production consumer; the WIRE impl above remains the byte
+// authority both the service and the battery call.
 impl SceneDocument {
     /// The empty document (OD-1, owner-ruled ALLOW): zero objects,
     /// watermark 1 — deletion-to-empty is a product state, and the
@@ -446,6 +437,57 @@ impl SceneDocument {
         self.next_id
     }
 
+    /// Replaces one existing object with a validated value — the
+    /// D2 service's value-producing edit seam (R2-D0 §2.2: the
+    /// runtime never receives mutable access, so an edit returns a
+    /// NEW document). The id must already exist; creation stays
+    /// [`Self::create`]'s watermark-minting operation. Every decode
+    /// admission rule is re-applied (positive id below the
+    /// watermark, non-blank bounded name, finite translation,
+    /// strictly ascending references), and the replacement is
+    /// installed at the canonical position — the input document is
+    /// untouched on every path.
+    pub fn with_object(&self, object: SceneObject) -> Result<Self, SaveError> {
+        if object.id == 0 || object.id >= self.next_id {
+            return Err(SaveError::Integrity("editor-scene/id-above-watermark"));
+        }
+        if object.name.len() > 256 {
+            return Err(SaveError::Limit {
+                section: SCENE_DOMAIN,
+                kind: "byte-length",
+                value: object.name.len() as u64,
+                max: 256,
+            });
+        }
+        if object.name.trim().is_empty()
+            || !object.translation.iter().all(|value| value.is_finite())
+        {
+            return Err(SaveError::Integrity("editor-scene/invalid-object"));
+        }
+        for pair in object.assets.windows(2) {
+            if pair[0].hash == pair[1].hash {
+                return Err(SaveError::Duplicate {
+                    section: ASSETS_SECTION_DOMAIN,
+                    seq: 1,
+                });
+            }
+            if pair[0].hash > pair[1].hash {
+                return Err(SaveError::Order {
+                    section: ASSETS_SECTION_DOMAIN,
+                });
+            }
+        }
+        let at = self
+            .objects
+            .partition_point(|existing| existing.id < object.id);
+        if self.objects.get(at).map(|existing| existing.id) != Some(object.id) {
+            return Err(SaveError::Integrity("editor-scene/unknown-object"));
+        }
+        let mut edited = self.clone();
+        edited.objects[at] = object;
+        Ok(edited)
+    }
+
     /// The objects, ascending by id — the canonical order the wire
     /// carries, shared read-only: the runtime's view of the
     /// authored document.
@@ -494,10 +536,10 @@ mod tests {
         AppendOutcome, CanonicalMedium, RevisionRecord, SqliteMedium, StoredObject,
     };
 
-    use super::super::super::Project;
+    use super::super::super::{ProjectRuntime, ProjectService};
     use super::super::{
         ASSETS_SECTION_DOMAIN, AssetKind, AssetRef, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN,
-        SCENE_FAMILY, SceneObject, load_document, save as save_v1, save_document,
+        SCENE_FAMILY, SceneObject, load as load_v1, load_document, save as save_v1, save_document,
     };
     use super::{
         DOCUMENT_VERSION, DocumentDecodeLimits, MAX_DOCUMENT_ASSETS, MAX_DOCUMENT_OBJECTS,
@@ -596,6 +638,25 @@ mod tests {
         ));
         fs::create_dir(&root).unwrap();
         root
+    }
+
+    /// Creates a REAL pre-D2 project: the runtime snapshot plus v1
+    /// scene revisions written through the untouched v1 `save`
+    /// seam. D2's service mints v2, so the old-project migration
+    /// fixtures build their v1 chain explicitly — the ratified
+    /// old-project behavior stays under witness rather than being
+    /// silently rewritten to the new born format.
+    fn create_v1_project(dir: &Path, moves: &[[f32; 3]]) {
+        let runtime = ProjectRuntime::create(dir).unwrap();
+        let mut medium = SqliteMedium::open_existing(runtime.root.join("store.db")).unwrap();
+        let mut object = SceneObject::default();
+        save_v1(&mut medium, &object, runtime.spine.clock().as_u64()).unwrap();
+        for translation in moves {
+            object.translation = *translation;
+            save_v1(&mut medium, &object, runtime.spine.clock().as_u64()).unwrap();
+        }
+        drop(medium);
+        runtime.close().unwrap();
     }
 
     /// Parses a lowercase hex string into bytes (the pin form).
@@ -1431,9 +1492,7 @@ mod tests {
     fn an_old_project_journal_migrates_through_the_walk() {
         let root = scratch_root();
         let dir = root.join("project");
-        let mut project = Project::create(&dir).unwrap();
-        project.move_object(1, [1.25, 0.0, -1.5]).unwrap();
-        project.close().unwrap();
+        create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
         let mut medium = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
         let document = load_document(&mut medium, &limits()).unwrap();
         assert_eq!(document.next_id(), 2, "the watermark initializes to id + 1");
@@ -1462,9 +1521,7 @@ mod tests {
     fn a_v2_revision_saves_and_walks_never_skipping_the_v1_parent() {
         let root = scratch_root();
         let dir = root.join("project");
-        let mut project = Project::create(&dir).unwrap();
-        project.move_object(1, [1.25, 0.0, -1.5]).unwrap();
-        project.close().unwrap();
+        create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
         let (v1_hash, v1_bytes) = scene_content(&dir);
         let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
         let parent = medium.head().unwrap().unwrap();
@@ -1541,9 +1598,8 @@ mod tests {
     fn a_failed_migration_is_typed_and_leaves_the_journal_untouched() {
         let root = scratch_root();
         let dir = root.join("project");
-        let project = Project::create(&dir).unwrap();
-        project.close().unwrap();
-        // The prior good revision is the born crate the create
+        create_v1_project(&dir, &[]);
+        // The prior good revision is the born crate the v1 create
         // wrote; the unmigratable head is a v1 object at the id
         // ceiling (v1-valid: the watermark rule is the document's).
         let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
@@ -1584,11 +1640,23 @@ mod tests {
             before,
             "the refusing attempt left the journal byte-identical"
         );
-        // The project reopens usable through the untouched v1 leg.
-        let reopened = Project::open(&dir).unwrap();
-        assert_eq!(reopened.object().id, u64::MAX);
-        assert_eq!(reopened.object().name, "Ceiling");
-        reopened.close().unwrap();
+        // The untouched v1 leg still reads the ceiling (old
+        // content remains decodable forever), while the D2 service
+        // refuses the same head typed because its v2 migration
+        // cannot name `id + 1` — fail-closed, never a partial or
+        // skipped migration.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let v1 = load_v1(&mut audit).unwrap();
+        assert_eq!(v1.id, u64::MAX);
+        assert_eq!(v1.name, "Ceiling");
+        drop(audit);
+        let refusal = ProjectService::open(&dir).unwrap_err().to_string();
+        assert!(refusal.contains("checked arithmetic overflow"));
+        assert_eq!(
+            journal_bytes(&dir),
+            before,
+            "the refused service open wrote nothing either"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1601,7 +1669,7 @@ mod tests {
     fn an_unknown_family_domain_refuses_never_skipping_to_an_older_revision() {
         let root = scratch_root();
         let dir = root.join("project");
-        let project = Project::create(&dir).unwrap();
+        let project = ProjectService::create(&dir).unwrap();
         project.close().unwrap();
         let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
         let parent = medium.head().unwrap().unwrap();

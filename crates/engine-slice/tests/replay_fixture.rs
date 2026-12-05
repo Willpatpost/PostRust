@@ -402,20 +402,20 @@ fn a_mid_run_state_mutation_yields_a_differing_fingerprint() {
 /// REOPENED project's crate reproduces the pinned tick
 /// fingerprints exactly (twice: the reopened replay is itself
 /// deterministic). Composed entirely from landed surfaces
-/// (`Project::create`/`close`/`open`, `PlaySession::start` by
+/// (`ProjectService::create`/`close`/`open`, `PlaySession::start` by
 /// value) — no wiring of its own.
 #[cfg(feature = "sqlite")]
 #[test]
 fn replay_after_save_quit_and_reopen_reproduces_the_pinned_fingerprints() {
-    use engine_slice::app::Project;
+    use engine_slice::app::ProjectService;
 
     let scratch = common::temp_root("m4c-replay-restart");
     let project_dir = scratch.join("project");
-    let project = Project::create(&project_dir).expect("create the project");
+    let project = ProjectService::create(&project_dir).expect("create the project");
     let authored = project.object().translation;
     project.close().expect("the graceful close (quit)");
 
-    let reopened = Project::open(&project_dir).expect("reopen the project");
+    let reopened = ProjectService::open(&project_dir).expect("reopen the project");
     assert_eq!(
         reopened.object().translation,
         authored,

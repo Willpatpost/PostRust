@@ -24,7 +24,7 @@ pub(in crate::app) mod assets;
 // D2 hand-off shape, matching `save_document`/`load_document`'s
 // visibility so their signatures stay nameable at the app tier.
 mod document;
-pub(super) use document::{DocumentDecodeLimits, SceneDocument};
+pub use document::{DocumentDecodeLimits, SceneDocument};
 
 /// The asset-reference section's domain tag — the asset-bearing
 /// form's own versioned identity (M5 §1d, subset-scoped). The
@@ -131,6 +131,10 @@ impl Default for SceneObject {
 }
 
 impl SceneObject {
+    /// The standalone v1 object bytes — the test-tier golden-fixture
+    /// surface. Production v2 writes embed `encode_into` output, so
+    /// this convenience stays with the old-form witnesses.
+    #[cfg(test)]
     fn encode(&self) -> Vec<u8> {
         let mut encoder = Encoder::new();
         self.encode_into(&mut encoder);
@@ -286,6 +290,10 @@ impl SceneObject {
     }
 }
 
+/// Frozen v1 single-object walk, retained as the test-tier
+/// old-content witness: production reads and migrates v1 heads
+/// through `decode_family_head` inside the D2 service.
+#[cfg(test)]
 pub(super) fn load(medium: &mut impl CanonicalMedium) -> Result<SceneObject, String> {
     let mut next = medium.head().map_err(|error| error.to_string())?;
     while let Some(id) = next {
@@ -310,11 +318,15 @@ pub(super) fn load(medium: &mut impl CanonicalMedium) -> Result<SceneObject, Str
     Ok(SceneObject::default())
 }
 
+/// Frozen v1 single-object append, retained as the test-tier
+/// old-project fixture/migration witness: every production write
+/// now goes through the service's v2 `save_document` seam.
+#[cfg(test)]
 pub(super) fn save(
     medium: &mut impl CanonicalMedium,
     object: &SceneObject,
     tick: u64,
-) -> Result<(), String> {
+) -> Result<AppendOutcome, String> {
     let parent = medium
         .head()
         .map_err(|error| error.to_string())?
@@ -333,39 +345,44 @@ pub(super) fn save(
         .with_content_refs(vec![content.hash()])
         .with_idempotency_key(key);
 
-    match medium
+    medium
         .append(&record, &[content], Some(parent))
-        .map_err(|error| error.to_string())?
-    {
-        AppendOutcome::Accepted { .. } => Ok(()),
-        AppendOutcome::RejectedStaleParent { .. } => {
-            Err("the project changed during the edit. Reopen it before retrying".to_owned())
-        }
-        AppendOutcome::Unknown { reason } => Err(format!(
-            "the scene save outcome is uncertain ({reason:?}). Reopen the project to recover it"
-        )),
-    }
+        .map_err(|error| error.to_string())
 }
 
-// (R2-D0 D1, 2026-12-04) The v2 document's journal seams are
-// landed WITHOUT a production consumer by design: the D2 service
-// fold is the consumer that drives them through the one project
-// boundary, and D1's scope ends at the format + the migration
-// contract (the wire, its fixtures, and its refusals are complete
-// and tested below). The allow therefore fires in non-test builds
-// only (the F-20 shape): an allowed item stays a live root, so
-// when D2 wires these into the service surface the attribute goes
-// and the compiler speaks again. The bodies deliberately MIRROR
-// `save`/`load` above verbatim rather than refactoring them — the
-// v1 pair is frozen at D1 (byte-identity of its keys and outcomes
-// is the compatibility surface this lane must not move), and the
-// D2 fold owns unifying the three into the one service path.
-#[cfg_attr(not(test), allow(dead_code))]
+// The v2 document's journal seams (R2-D0 D1). Production consumes
+// them through `ProjectService::save_document`/`append_document`;
+// their bodies deliberately MIRROR the frozen v1 pair's transaction
+// shape (the revision stamp, the parent epoch, the content object,
+// the family idempotency key) rather than refactoring it — the v1
+// pair's byte identity is the compatibility surface, while every
+// service write is v2.
 pub(super) fn save_document(
     medium: &mut impl CanonicalMedium,
     document: &SceneDocument,
     tick: u64,
-) -> Result<(), String> {
+) -> Result<AppendOutcome, String> {
+    let prepared = prepare_document_append(medium, document, tick)?;
+    append_prepared_document(medium, prepared)
+}
+
+/// One document append after its advisory parent/epoch read: the
+/// canonical content object and the regular revision derived from
+/// it. The split lets the service's persistence witnesses place a
+/// real foreign write between this read and the CAS append — the
+/// only window in which a sequential service can observe a changed
+/// parent. Production callers use [`save_document`] directly.
+struct PreparedDocumentAppend {
+    parent: Hash,
+    record: RevisionRecord,
+    content: StoredObject,
+}
+
+fn prepare_document_append(
+    medium: &mut impl CanonicalMedium,
+    document: &SceneDocument,
+    tick: u64,
+) -> Result<PreparedDocumentAppend, String> {
     let parent = medium
         .head()
         .map_err(|error| error.to_string())?
@@ -387,25 +404,39 @@ pub(super) fn save_document(
         .ok_or("the project revision counter is exhausted")?
         .with_content_refs(vec![content.hash()])
         .with_idempotency_key(key);
-
-    match medium
-        .append(&record, &[content], Some(parent))
-        .map_err(|error| error.to_string())?
-    {
-        AppendOutcome::Accepted { .. } => Ok(()),
-        AppendOutcome::RejectedStaleParent { .. } => {
-            Err("the project changed during the edit. Reopen it before retrying".to_owned())
-        }
-        AppendOutcome::Unknown { reason } => Err(format!(
-            "the scene save outcome is uncertain ({reason:?}). Reopen the project to recover it"
-        )),
-    }
+    Ok(PreparedDocumentAppend {
+        parent,
+        record,
+        content,
+    })
 }
 
-// Same D1 hand-off shape as `save_document` above: no production
-// consumer until the D2 service fold; the battery below is the
-// exercising caller.
-#[cfg_attr(not(test), allow(dead_code))]
+fn append_prepared_document(
+    medium: &mut impl CanonicalMedium,
+    prepared: PreparedDocumentAppend,
+) -> Result<AppendOutcome, String> {
+    medium
+        .append(&prepared.record, &[prepared.content], Some(prepared.parent))
+        .map_err(|error| error.to_string())
+}
+
+/// The service battery's CAS-window seam: runs `before_append`
+/// after the expected parent has been read and before the real
+/// SQLite append. The production `save_document` path never takes a
+/// hook; only this `cfg(test)` entry does.
+#[cfg(test)]
+pub(super) fn save_document_with_before_append(
+    medium: &mut impl CanonicalMedium,
+    document: &SceneDocument,
+    tick: u64,
+    before_append: impl FnOnce() -> Result<(), String>,
+) -> Result<AppendOutcome, String> {
+    let prepared = prepare_document_append(medium, document, tick)?;
+    before_append()?;
+    append_prepared_document(medium, prepared)
+}
+
+// The production read half of the service's document boundary.
 pub(super) fn load_document(
     medium: &mut impl CanonicalMedium,
     limits: &DocumentDecodeLimits,
@@ -444,7 +475,7 @@ pub(super) fn load_document(
 /// supported form (the `/1` form is dispatched before the refusal
 /// can fire); a family record is never skipped to reach an older
 /// one — the head's refusal IS the walk's refusal (§5.2).
-fn decode_family_head(
+pub(super) fn decode_family_head(
     bytes: &[u8],
     limits: &DocumentDecodeLimits,
 ) -> Result<SceneDocument, SaveError> {

@@ -22,13 +22,15 @@ register branch `docs/dec2audit` at #142, the C0 baseline branch
 `ee/dec2-c0-baseline` at #144) — this tree is the #145 product. The CI pin snapshot
 in the pins bullet below (the 2026-12-03 pp2c refresh, then the 2026-12-04 #166
 CD-03 and #169 flake-corrective shard moves composed with the dec2-d1 heavy-g1
-re-pin) is current at this tree — the shard literals re-verified
-against `engine-ci.yml` (pp2c at `90e5026`; CD-03 core 713 → 717 and the
-corrective persist 922 → 923 / g1 647 → 648 through #169; the dec2-d1 lane's
-+36 composed via the #169 conflict-resolution re-measure — g1 648 → 684, heavy
-sum 1009 → 1045, measured with the workflow's own awk at the resolved head):
+re-pin, then the dec2-d2 service-boundary re-pin) is current at this tree — the
+shard literals re-verified against `engine-ci.yml` (pp2c at `90e5026`; CD-03
+core 713 → 717 and the corrective persist 922 → 923 / g1 647 → 648 through
+#169; the dec2-d1 lane's +36 composed via the #169 conflict-resolution
+re-measure — g1 648 → 684, heavy sum 1009 → 1045; the dec2-d2 lane's +14
+service/recovery witnesses composed over R4-1a's 686 — g1 686 → 700, heavy sum
+1047 → 1061, measured with the workflow's own awk at this tree):
 core 717 /
-persist 923 / renderer 409; heavy g1 684 / g2 104 / g3 257; renderer-release 409;
+persist 923 / renderer 409; heavy g1 700 / g2 104 / g3 257; renderer-release 409;
 persist local-only excluded 154 (153 non-Linux) over 12 result lines. Whole-tree
 census measured at `90e5026` (2026-12-04): **349 tracked `*.rs` files, 413,654
 physical lines** (`git ls-files '*.rs' | wc -l`;
@@ -95,8 +97,8 @@ recursive audits.
   923/920/869 — the a12 flow witness is unix-gated, Windows +7); the heavy
   battery (engine-slice,
   crash-test-seams) is
-  the heavy-shard matrix's THREE groups — g1 684 / g2 104 / g3 257 (sum
-  **1045 / 69 / 93**; g1 +2 + g3 +2 from measured actuals at the lane tree
+  the heavy-shard matrix's THREE groups — g1 700 / g2 104 / g3 257 (sum
+  **1061 / 69 / 93**; g1 +2 + g3 +2 from measured actuals at the lane tree
   5aea367 — the wf1 walkthrough-findings lane: the front-door ruling's parse
   and corpus witnesses [zero args → the hub, --stdin → the prompt, the headless
   typed refusal], red-first at 623f1b7, the deliberate owner-authorized CLI
@@ -109,7 +111,13 @@ recursive audits.
   lines unmoved; the #169 conflict resolution then composes the flake
   corrective's +1 — the crossing lib's concurrent-mint witness — with this
   lane's +36: g1 648 → 684 and the sum 1009 → 1045, re-measured at the
-  resolved head with the workflow's own awk);
+  resolved head with the workflow's own awk; then the dec2 D2 lane
+  [2026-12-05, the R2-D0 §8 D2 one project/application service boundary]
+  moves g1 +14 — the 12-witness service battery, the service's v2
+  asset-byte witness, and the recovery walk's total-record-budget witness,
+  measured at this tree with the workflow's own awk: g1 686 → 700 and the
+  sum 1047 → 1061, no new binaries, the census stays 81, ignored/result
+  lines unmoved);
   the main-matrix job's renderer-release leg carries
   **409 / 0 / 9** (the P2 a1 lane's +11 witness battery, measured at 163e0ee;
   the preceding 398 / 0 / 9 was +5 from measured actuals — the

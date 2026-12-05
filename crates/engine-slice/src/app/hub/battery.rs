@@ -83,7 +83,7 @@ mod tests {
         let Screen::Project(active) = &hub.screen else {
             panic!("new did not open a project");
         };
-        assert_eq!(active.project.name, "Café Project");
+        assert_eq!(active.service.name(), "Café Project");
         let mut competing = test_hub(&root);
         competing.apply(Action::Choose(ProjectChoice::Open));
         competing.text(project.to_str().unwrap());
@@ -108,8 +108,8 @@ mod tests {
         let Screen::Project(active) = &relaunched.screen else {
             panic!("open did not recover a project");
         };
-        assert_eq!(active.project.object().id, 1);
-        assert_eq!(active.project.object().translation, [0.0; 3]);
+        assert_eq!(active.service.object().id, 1);
+        assert_eq!(active.service.object().translation, [0.0; 3]);
         relaunched.apply(Action::Close);
         assert!(matches!(relaunched.screen, Screen::Home) && relaunched.error.is_none());
         fs::remove_dir_all(root).unwrap();
@@ -137,7 +137,7 @@ mod tests {
         hub.apply(Action::Confirm);
         let canonical_project = project.canonicalize().unwrap();
         assert!(
-            matches!(&hub.screen, Screen::Project(active) if active.project.root == canonical_project)
+            matches!(&hub.screen, Screen::Project(active) if active.service.root() == canonical_project)
         );
         hub.apply(Action::Close);
         assert!(hub.error.is_none());
@@ -150,7 +150,7 @@ mod tests {
         );
         launched.apply(Action::OpenRecent(0));
         assert!(
-            matches!(&launched.screen, Screen::Project(active) if active.project.root == canonical_project)
+            matches!(&launched.screen, Screen::Project(active) if active.service.root() == canonical_project)
         );
         launched.apply(Action::Close);
 
@@ -298,12 +298,12 @@ mod tests {
 
     /// WITNESS 6 (save + reopen, the M2 exit demonstration's CPU
     /// half): the interactive drag moves the crate, the hub's Save
-    /// action writes through [`Project::move_object`] — and for the
+    /// action writes through [`ProjectService::move_object`] — and for the
     /// same final translation the bytes THE SAVE WRITES (the
     /// authored-scene revision: content object, content hash,
     /// revision tick) are BYTE-IDENTICAL to the `--app move`
-    /// terminal scaffold's (main.rs's `Command::AppProject::Move`
-    /// arm: `Project::open` → `move_object` → `close`, the exact
+    /// terminal scaffold's (main.rs's `Command::AppProject` `Move` arm:
+    /// `ProjectService::open` → `move_object` → `close`, the exact
     /// sequence this witness twins; the store file beyond the scene
     /// chain carries the instance-specific initial snapshot, so the
     /// save path's own bytes are the honest bar — see the
@@ -352,7 +352,7 @@ mod tests {
             };
             assert!(!state.edit.dirty(), "the save cleared the dirty flag");
             assert_eq!(
-                state.project.object().translation,
+                state.service.object().translation,
                 translation,
                 "the hub save wrote the working translation through move_object"
             );
@@ -363,7 +363,7 @@ mod tests {
         // The scaffold twin: main.rs's `--app move` call sequence,
         // verbatim — create, open is implicit in create's session,
         // move_object at the SAME final translation, close.
-        let mut scaffold = Project::create(&scaffold_dir).unwrap();
+        let mut scaffold = ProjectService::create(&scaffold_dir).unwrap();
         let id = scaffold.object().id;
         scaffold.move_object(id, translation).unwrap();
         scaffold.close().unwrap();
@@ -403,9 +403,9 @@ mod tests {
             let Screen::Project(state) = &relaunched.screen else {
                 panic!("open did not recover a project");
             };
-            assert_eq!(state.project.object().id, 1);
+            assert_eq!(state.service.object().id, 1);
             assert_eq!(
-                state.project.object().translation,
+                state.service.object().translation,
                 translation,
                 "the ID and translation recover exactly"
             );
@@ -477,7 +477,7 @@ mod tests {
             };
             let dragged = drag_the_crate_stepwise(state);
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 1,
                 "one undo entry per completed drag (the owner's ruling)"
             );
@@ -516,7 +516,7 @@ mod tests {
             };
             assert!(!state.inspector.is_active(), "the commit ended the entry");
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 2,
                 "the numeric edit committed the SAME op type"
             );
@@ -571,12 +571,12 @@ mod tests {
             };
             assert!(!state.edit.dirty());
             assert_eq!(
-                state.project.object().translation,
+                state.service.object().translation,
                 numeric,
                 "the hub save wrote the working translation through move_object"
             );
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 2,
                 "the save keeps the in-session history"
             );
@@ -587,7 +587,7 @@ mod tests {
         // The scaffold twin at the SAME final translation — the
         // determinism bar: the undo/redo-mediated session's save
         // bytes are byte-identical to the direct scaffold's.
-        let mut scaffold = Project::create(&scaffold_dir).unwrap();
+        let mut scaffold = ProjectService::create(&scaffold_dir).unwrap();
         scaffold.move_object(1, numeric).unwrap();
         scaffold.close().unwrap();
         let edited = scene_revision(&edited_dir);
@@ -616,9 +616,9 @@ mod tests {
             let Screen::Project(state) = &relaunched.screen else {
                 panic!("open did not recover a project");
             };
-            assert_eq!(state.project.object().id, 1);
+            assert_eq!(state.service.object().id, 1);
             assert_eq!(
-                state.project.object().translation,
+                state.service.object().translation,
                 numeric,
                 "the ID and translation recover exactly"
             );
@@ -627,11 +627,11 @@ mod tests {
             assert_eq!(state.outliner.selected(), None, "reopen selects nothing");
             assert!(!state.inspector.is_active());
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 0,
                 "undo history does not survive restart at M3 (the owner's ruling)"
             );
-            assert!(!state.ops.can_undo() && !state.ops.can_redo());
+            assert!(!state.service.in_session_can_undo() && !state.service.in_session_can_redo());
         }
         relaunched.apply(Action::Close);
         fs::remove_dir_all(root).unwrap();
@@ -690,7 +690,11 @@ mod tests {
                 held,
                 "the last valid value holds — never state a store could not hold"
             );
-            assert_eq!(state.ops.depth(), 1, "the refused commit minted no op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the refused commit minted no op"
+            );
         }
         // The keyboard suspension while the entry is live: an S
         // routes into the entry, not Save (the never-fight key
@@ -716,7 +720,11 @@ mod tests {
             assert!(hub.error.is_none(), "{:?}", hub.error);
             assert!(!state.inspector.is_active());
             assert_eq!(state.edit.translation(), [3.5, held[1], held[2]]);
-            assert_eq!(state.ops.depth(), 2, "the corrected draft committed one op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the corrected draft committed one op"
+            );
         }
         // The cancel path: begin the Y field, type garbage, cancel —
         // the draft discards and the value holds.
@@ -753,7 +761,7 @@ mod tests {
                 "the fresh drag moved the crate"
             );
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 3,
                 "the drag committed through the same op type"
             );
@@ -874,7 +882,7 @@ mod tests {
             let translation = state.edit.translation();
             assert!(state.edit.dirty());
             assert_ne!(
-                state.project.object().translation,
+                state.service.object().translation,
                 translation,
                 "the working translation is ahead of the durable one"
             );
@@ -903,7 +911,7 @@ mod tests {
                 panic!("save left the project screen");
             };
             assert!(!state.edit.dirty());
-            assert_eq!(state.project.object().translation, state.edit.translation());
+            assert_eq!(state.service.object().translation, state.edit.translation());
         }
         hub.apply(Action::Close);
         fs::remove_dir_all(root).unwrap();
@@ -951,7 +959,7 @@ mod tests {
             (
                 working,
                 state.edit.dirty(),
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 state.outliner.selected(),
             )
         };
@@ -1006,7 +1014,7 @@ mod tests {
             };
             assert_eq!(state.edit.translation(), working);
             assert_eq!(state.edit.dirty(), dirty);
-            assert_eq!(state.ops.depth(), ops);
+            assert_eq!(state.service.in_session_undo_depth(), ops);
             assert_eq!(state.outliner.selected(), selected);
         }
 
@@ -1089,7 +1097,11 @@ mod tests {
                 "the working translation returns"
             );
             assert_eq!(state.edit.dirty(), dirty, "the dirty flag returns");
-            assert_eq!(state.ops.depth(), ops, "the op history returns");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                ops,
+                "the op history returns"
+            );
             assert_eq!(state.outliner.selected(), selected, "the selection returns");
             assert!(!state.inspector.is_active());
         }
@@ -1469,7 +1481,7 @@ mod tests {
     /// OWNER-RATIFIED): the m3e authoring session, ONE undo, save,
     /// quit, and reopen. The undo is the JOURNALED INVERSE — the
     /// op's before-value commits as a new authored-scene revision
-    /// through the same append path [`Project::move_object`]
+    /// through the same append path [`ProjectService::move_object`]
     /// drives — so the journal holds the transition the restart
     /// recovers the history from: the in-memory op-stack still
     /// dies at the close (the m3e contract, asserted by the m3e
@@ -1505,7 +1517,11 @@ mod tests {
                 panic!("new did not open a project");
             };
             let dragged = drag_the_crate_stepwise(state);
-            assert_eq!(state.ops.depth(), 1, "the drag minted its one op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the drag minted its one op"
+            );
             dragged
         };
         {
@@ -1527,7 +1543,11 @@ mod tests {
             let Screen::Project(state) = &hub.screen else {
                 panic!("the commit left the project screen");
             };
-            assert_eq!(state.ops.depth(), 2, "the numeric edit committed an op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the numeric edit committed an op"
+            );
         }
 
         // UNDO — the journaled inverse: the op's before-value (the
@@ -1544,7 +1564,7 @@ mod tests {
                 "undo restores the numeric edit's before"
             );
             assert_eq!(
-                state.project.object().translation,
+                state.service.object().translation,
                 dragged,
                 "the inverse transaction committed the before-value durably"
             );
@@ -1565,9 +1585,9 @@ mod tests {
                 panic!("save left the project screen");
             };
             assert!(!state.edit.dirty());
-            assert_eq!(state.project.object().translation, dragged);
+            assert_eq!(state.service.object().translation, dragged);
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 1,
                 "the in-session stack keeps the surviving edit (the undo \
                  popped the numeric one onto its redo branch)"
@@ -1580,7 +1600,7 @@ mod tests {
         // byte-identity bar: the undo-mediated session's head scene
         // revision (the inverse's append) is byte-identical to the
         // direct scaffold's save.
-        let mut scaffold = Project::create(&scaffold_dir).unwrap();
+        let mut scaffold = ProjectService::create(&scaffold_dir).unwrap();
         scaffold.move_object(1, dragged).unwrap();
         scaffold.close().unwrap();
         let edited = scene_revision(&edited_dir);
@@ -1606,11 +1626,11 @@ mod tests {
             let Screen::Project(state) = &mut relaunched.screen else {
                 panic!("open did not recover a project");
             };
-            assert_eq!(state.project.object().translation, dragged);
+            assert_eq!(state.service.object().translation, dragged);
             assert_eq!(state.edit.translation(), dragged);
             assert!(!state.edit.dirty(), "reopen starts clean");
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 0,
                 "the in-memory op-stack dies at the close (the m3e contract)"
             );
@@ -1627,7 +1647,7 @@ mod tests {
                 [0.0; 3],
                 "the further undo restores the pre-edit value"
             );
-            assert_eq!(state.project.object().translation, [0.0; 3]);
+            assert_eq!(state.service.object().translation, [0.0; 3]);
             assert!(
                 state.edit.dirty(),
                 "the second inverse made the born pose durable; the save \
@@ -1642,7 +1662,7 @@ mod tests {
             // REDO re-applies it — the forward transaction.
             assert!(state.redo());
             assert_eq!(state.edit.translation(), dragged);
-            assert_eq!(state.project.object().translation, dragged);
+            assert_eq!(state.service.object().translation, dragged);
         }
         relaunched.apply(Action::Close);
         assert!(relaunched.error.is_none(), "{:?}", relaunched.error);
@@ -1741,9 +1761,9 @@ mod tests {
             let Screen::Project(state) = &mut relaunched.screen else {
                 panic!("open did not recover a project");
             };
-            assert_eq!(state.project.object().translation, numeric);
+            assert_eq!(state.service.object().translation, numeric);
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 0,
                 "the in-memory stack died at the close"
             );
@@ -1814,7 +1834,7 @@ mod tests {
 
         // The chain never grew: the edited project's head scene
         // revision is byte-identical to a fresh scaffold's born one.
-        let scaffold = Project::create(&scaffold_dir).unwrap();
+        let scaffold = ProjectService::create(&scaffold_dir).unwrap();
         scaffold.close().unwrap();
         assert_eq!(
             scene_revision(&edited_dir),
@@ -1834,8 +1854,8 @@ mod tests {
             let Screen::Project(state) = &mut relaunched.screen else {
                 panic!("open did not recover a project");
             };
-            assert_eq!(state.project.object().translation, [0.0; 3]);
-            assert_eq!(state.ops.depth(), 0);
+            assert_eq!(state.service.object().translation, [0.0; 3]);
+            assert_eq!(state.service.in_session_undo_depth(), 0);
             assert!(
                 !state.undo(),
                 "an edit whose inverse never journaled leaves no history \
@@ -2050,7 +2070,7 @@ mod tests {
                 panic!("the import left the project screen");
             };
             assert!(state.import.is_none(), "the form ended on success");
-            let references = state.project.asset_references();
+            let references = state.service.asset_references();
             assert_eq!(references.len(), 1, "one reference recorded");
             let reference = references[0];
             assert_eq!(reference.kind, AssetKind::StaticMesh);
@@ -2085,7 +2105,7 @@ mod tests {
                 panic!("the readback left the project screen");
             };
             assert_eq!(
-                state.project.read_asset(&reference).unwrap(),
+                state.service.read_asset(&reference).unwrap(),
                 admitted_mesh_envelope(&triangle_glb()),
                 "the stored bytes are the admitted-mesh envelope over the source"
             );
@@ -2134,7 +2154,7 @@ mod tests {
                 panic!("the reimport left the project screen");
             };
             assert_eq!(
-                state.project.asset_references(),
+                state.service.asset_references(),
                 &[reference],
                 "the same file reimports as the same reference"
             );
@@ -2165,7 +2185,7 @@ mod tests {
             let Screen::Project(state) = &mut twin.screen else {
                 panic!("the twin's import left the project screen");
             };
-            let twin_reference = state.project.asset_references()[0];
+            let twin_reference = state.service.asset_references()[0];
             assert_eq!(
                 twin_reference, reference,
                 "the identity is stable across projects"
@@ -2215,7 +2235,7 @@ mod tests {
             let Screen::Project(state) = &hub.screen else {
                 panic!("the import left the project screen");
             };
-            state.project.asset_references()[0]
+            state.service.asset_references()[0]
         };
 
         // SELECT + MOVE — the drag: the press aims at the crate
@@ -2234,7 +2254,11 @@ mod tests {
                 "reopen/import select nothing"
             );
             let dragged = drag_the_crate_stepwise(state);
-            assert_eq!(state.ops.depth(), 1, "the completed drag minted its one op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the completed drag minted its one op"
+            );
             assert_eq!(
                 state.outliner.selected(),
                 Some(1),
@@ -2277,7 +2301,11 @@ mod tests {
             };
             let numeric = [10.5, dragged[1], dragged[2]];
             assert_eq!(state.edit.translation(), numeric);
-            assert_eq!(state.ops.depth(), 2, "the numeric edit committed an op");
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                2,
+                "the numeric edit committed an op"
+            );
             let program = state
                 .composed_program()
                 .expect("the numeric commit recomposes the placed scene");
@@ -2336,7 +2364,7 @@ mod tests {
                 panic!("save left the project screen");
             };
             assert!(!state.edit.dirty());
-            assert_eq!(state.project.object().translation, numeric);
+            assert_eq!(state.service.object().translation, numeric);
         }
         hub.apply(Action::Close);
         assert!(hub.error.is_none(), "{:?}", hub.error);
@@ -2357,13 +2385,13 @@ mod tests {
                 panic!("open did not recover a project");
             };
             assert_eq!(
-                state.project.asset_references(),
+                state.service.asset_references(),
                 &[reference],
                 "the reference survived the restart"
             );
-            assert_eq!(state.project.object().translation, numeric);
+            assert_eq!(state.service.object().translation, numeric);
             assert_eq!(
-                state.ops.depth(),
+                state.service.in_session_undo_depth(),
                 0,
                 "the m3e contract: the stack died at close"
             );
@@ -2461,7 +2489,7 @@ mod tests {
             let Screen::Project(state) = &mut hub.screen else {
                 panic!("the import left the project screen");
             };
-            let reference = state.project.asset_references()[0];
+            let reference = state.service.asset_references()[0];
             let _ = state
                 .composed_program()
                 .expect("the working import composed the placed scene");
@@ -2501,12 +2529,12 @@ mod tests {
             );
             assert!(!state.crate_gizmo(), "the placed mesh still renders");
             assert_eq!(
-                state.project.asset_references(),
+                state.service.asset_references(),
                 &[reference],
                 "the scene keeps the working reference"
             );
             assert_eq!(
-                state.project.read_asset(&reference).unwrap(),
+                state.service.read_asset(&reference).unwrap(),
                 admitted_mesh_envelope(&triangle_glb()),
                 "the working asset's bytes are unchanged"
             );
@@ -2545,9 +2573,9 @@ mod tests {
             let Screen::Project(state) = &mut relaunched.screen else {
                 panic!("open did not recover a project");
             };
-            assert_eq!(state.project.asset_references(), &[reference]);
+            assert_eq!(state.service.asset_references(), &[reference]);
             assert!(
-                state.project.read_asset(&reference).is_ok(),
+                state.service.read_asset(&reference).is_ok(),
                 "the working asset round-trips"
             );
         }
@@ -2581,7 +2609,7 @@ mod tests {
             let Screen::Project(state) = &hub.screen else {
                 panic!("the import left the project screen");
             };
-            state.project.asset_references()[0]
+            state.service.asset_references()[0]
         };
         hub.apply(Action::Close);
         assert!(hub.error.is_none(), "{:?}", hub.error);
@@ -2603,7 +2631,7 @@ mod tests {
                 panic!("open did not recover a project");
             };
             assert_eq!(
-                state.project.asset_references(),
+                state.service.asset_references(),
                 &[reference],
                 "the scene keeps the reference"
             );

@@ -774,7 +774,7 @@ impl HubView {
         // renders): the placed mesh's identity whenever the scene
         // references static meshes (the fixed-width identity keeps
         // the line translation-independent, a constant surface).
-        let references = state.project.asset_references();
+        let references = state.service.asset_references();
         if !references.is_empty() {
             let line = if references.len() == 1 {
                 format!("Imported mesh  {}", &references[0].hash.hex()[..16])
@@ -783,9 +783,9 @@ impl HubView {
             };
             self.text(layout, [316.0, 84.0], 1.0, &line, ACCENT);
         }
-        let name = display_text(&state.project.name);
+        let name = display_text(state.service.name());
         self.text(layout, [38.0, 127.0], 1.5, &clipped(&name, 51), PAPER);
-        let path = display_text(&state.project.root.to_string_lossy());
+        let path = display_text(&state.service.root().to_string_lossy());
         self.text(layout, [38.0, 167.0], 1.0, &clipped(&path, 77), MUTED);
         // The summary carries the WORKING translation (the
         // current authored state — live through a drag,
@@ -793,7 +793,7 @@ impl HubView {
         // dirty flag's own color; the dirty line names
         // itself inside the band (M3 tightened the band's
         // content to make room for the panels below).
-        let object = state.project.object();
+        let object = state.service.object();
         let summary = format!(
             "Object {}  {}  {:?}",
             object.id,

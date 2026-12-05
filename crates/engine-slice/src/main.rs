@@ -1609,13 +1609,13 @@ fn main() {
         }
         #[cfg(feature = "sqlite")]
         Command::AppProject { action, root } => {
-            use engine_slice::app::Project;
+            use engine_slice::app::ProjectService;
             let result = (|| -> Result<(), String> {
                 let (project, status) = match action {
-                    ProjectAction::New => (Project::create(&root)?, "created"),
-                    ProjectAction::Open => (Project::open(&root)?, "opened"),
+                    ProjectAction::New => (ProjectService::create(&root)?, "created"),
+                    ProjectAction::Open => (ProjectService::open(&root)?, "opened"),
                     ProjectAction::Move { id, translation } => {
-                        let mut project = Project::open(&root)?;
+                        let mut project = ProjectService::open(&root)?;
                         project.move_object(id, translation)?;
                         (project, "saved")
                     }
@@ -1623,9 +1623,9 @@ fn main() {
                 let object = project.object();
                 let message = format!(
                     "{status} project {:?} at {} (tick {})\nobject {} {:?} at {:?}",
-                    project.name,
-                    project.root.display(),
-                    project.spine.clock().0,
+                    project.name(),
+                    project.root().display(),
+                    project.clock_tick(),
                     object.id,
                     object.name,
                     object.translation,

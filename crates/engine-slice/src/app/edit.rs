@@ -23,7 +23,7 @@
 //! same pointer path yields bit-identical translations and
 //! cancellation restores the EXACT pre-drag bits. The mapping is
 //! NOT bounded to the room footprint — the save path
-//! ([`super::Project::move_object`]) validates finiteness and
+//! ([`super::ProjectService::move_object`]) validates finiteness and
 //! nothing else, and this stage adds no silent validation; the one
 //! guard the machine keeps is that the authored translation stays
 //! FINITE (an unclamped pointer can overflow the pinhole
@@ -161,7 +161,7 @@ impl EditMachine {
 
     /// The WORKING authored translation — what the crate renders at
     /// on the world layer and what the hub's save writes through
-    /// `Project::move_object`.
+    /// `ProjectService::move_object`.
     pub(super) fn translation(&self) -> [f32; 3] {
         self.translation
     }

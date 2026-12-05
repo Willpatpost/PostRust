@@ -515,7 +515,15 @@ CORRECTNESS_INFO = {
                        "documented release --ignored sample-project generator (the m5e "
                        "assembly — the heaviest cold-authoring equivalent), each with the "
                        "runner's /proc RSS/VmHWM sampling and per-run artifact digests "
-                       "(the project/save-equivalence oracle).",
+                       "(the project/save-equivalence oracle). Since R2-D2 (2026-12-05) "
+                       "the new/open/move arms create/open/edit/save through the one "
+                       "ProjectService boundary the hub consumes, and the sample arm "
+                       "composes its asset/document operations on that same service — "
+                       "W11 is therefore the stable process-level workload over the "
+                       "service boundary. The service battery carries operation/"
+                       "durability semantics; this route carries cold-process/RSS/"
+                       "artifact identity. No timing-delta or interactive-latency claim "
+                       "is made by the boundary itself.",
 }
 
 AVAILABILITY = [

@@ -1,4 +1,14 @@
 //! Project lifecycle shared by the desktop hub and terminal commands.
+//!
+//! The R2-D2 boundary (audit §7.3): [`ProjectService`] is the one
+//! project/application service. It owns the project runtime (the
+//! campaign/session machinery), the authored [`SceneDocument`], and
+//! — under `presentation` — the undo history; every editor-facing
+//! operation (create/open/close, document load/save, assets,
+//! validated edits, undo/redo, play derivation, recovery, durability
+//! reporting) crosses it. `app.rs` stays the composition point: the
+//! private [`ProjectRuntime`] below is the campaign half the service
+//! holds, never a second public editor surface.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,7 +30,8 @@ mod preferences;
 // headlessly.
 pub mod play;
 mod scene;
-pub use scene::SceneObject;
+pub use scene::assets::AssetError;
+pub use scene::{AssetKind, AssetRef, DocumentDecodeLimits, SceneDocument, SceneObject};
 #[cfg(feature = "presentation")]
 mod edit;
 // The M5 glTF subset importer (the M4M5 chain §1c): pure CPU over
@@ -60,19 +71,31 @@ mod viewport;
 #[cfg(feature = "presentation")]
 pub use hub::run_hub;
 
-/// One open project. The crossing holds the campaign's journal lock.
-pub struct Project {
-    pub root: PathBuf,
-    pub name: String,
-    pub spine: Spine<NpcWorld>,
-    pub director: RegionDirector,
-    object: SceneObject,
+mod service;
+pub use service::{
+    EditOp, EditOperation, EditOutcome, HistoryOutcome, ProjectEdit, ProjectService, ServiceError,
+    ServiceResult,
+};
+
+/// The campaign/session half of one open project — the runtime
+/// (R2-D0 §3.4). Private to the composition: the public boundary is
+/// [`ProjectService`], which holds one of these together with the
+/// authored document and the history. The crossing holds the
+/// campaign's journal lock while the service is open.
+pub(crate) struct ProjectRuntime {
+    pub(crate) root: PathBuf,
+    pub(crate) name: String,
+    pub(crate) spine: Spine<NpcWorld>,
+    pub(crate) director: RegionDirector,
     crossing: SessionCrossing,
 }
 
-impl Project {
-    /// Creates an initial snapshot in a new project directory.
-    pub fn create(root: &Path) -> Result<Self, String> {
+impl ProjectRuntime {
+    /// Creates the project directory and its initial runtime
+    /// snapshot. The authored document is the service's concern:
+    /// [`ProjectService::create`] mints and saves the v2 born
+    /// document after this returns.
+    pub(crate) fn create(root: &Path) -> Result<Self, String> {
         let root = std::path::absolute(root).map_err(|error| error.to_string())?;
         let name = root
             .file_name()
@@ -99,25 +122,25 @@ impl Project {
         crossing
             .publish_snapshot(&spine, &director)
             .map_err(|error| format!("save the initial project: {error:?}"))?;
-        let project = Self {
+        Ok(Self {
             root,
             name,
             spine,
             director,
-            object: SceneObject::default(),
             crossing,
-        };
-        project.save_object(&project.object)?;
-        Ok(project)
+        })
     }
 
-    /// Recovers a project at its original root and holds it open for editing.
-    pub fn open(root: &Path) -> Result<Self, String> {
+    /// Recovers a project at its original root and holds it open for
+    /// editing. This is the recovery half of the service's
+    /// create/open/close boundary: an interrupted save reconciles
+    /// here through the session's normal recovery walk.
+    pub(crate) fn open(root: &Path) -> Result<Self, String> {
         let root = root
             .canonicalize()
             .map_err(|error| format!("open project directory {}: {error}", root.display()))?;
         let database = root.join("store.db");
-        let mut audit = SqliteMedium::open_read_only(&database)
+        let audit = SqliteMedium::open_read_only(&database)
             .map_err(|error| format!("read project {}: {error}", root.display()))?;
         let (_, _, name) = audit
             .campaign()
@@ -138,54 +161,32 @@ impl Project {
             }
             error => format!("recover project: {error:?}"),
         })?;
-        let object = scene::load(&mut audit)?;
         Ok(Self {
             root,
             name,
             spine,
             director,
-            object,
             crossing,
         })
     }
 
-    pub fn object(&self) -> &SceneObject {
-        &self.object
-    }
-
-    /// Saves the new authored translation while the project holds the journal lock.
-    pub fn move_object(&mut self, id: u64, translation: [f32; 3]) -> Result<(), String> {
-        if id != self.object.id {
-            return Err(format!("the scene has no object with ID {id}"));
-        }
-        if !translation.iter().all(|coordinate| coordinate.is_finite()) {
-            return Err("translation coordinates must be finite".to_owned());
-        }
-        if translation == self.object.translation {
-            return Ok(());
-        }
-        let edited = SceneObject {
-            translation,
-            ..self.object.clone()
-        };
-        self.save_object(&edited)?;
-        self.object = edited;
-        Ok(())
-    }
-
-    fn save_object(&self, object: &SceneObject) -> Result<(), String> {
+    pub(crate) fn assert_authoritative(&self) -> Result<(), String> {
         self.crossing
             .assert_authoritative()
-            .map_err(|error| format!("save authored scene: {error:?}"))?;
-        let mut medium = SqliteMedium::open_existing(self.root.join("store.db"))
-            .map_err(|error| format!("open project database: {error}"))?;
-        scene::save(&mut medium, object, self.spine.clock().as_u64())
+            .map_err(|error| format!("save authored scene: {error:?}"))
     }
 
-    /// Runs the campaign's graceful close checkpoint before releasing its lock.
-    pub fn close(mut self) -> Result<(), String> {
+    /// Runs the campaign's graceful close checkpoint before
+    /// releasing its lock.
+    pub(crate) fn close(mut self) -> Result<(), String> {
         self.crossing
             .checkpoint()
             .map_err(|error| error.to_string())
     }
 }
+
+/// Back-compat alias: the old public name now denotes the one
+/// service boundary, not a separately composable runtime. Existing
+/// embedders keep compiling; new consumers should name
+/// [`ProjectService`] so the boundary is explicit.
+pub type Project = ProjectService;

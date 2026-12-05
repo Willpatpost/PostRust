@@ -7,11 +7,13 @@
 //! never routes through the journal."
 //!
 //! WHAT THIS MODULE OWNS: the store's files-under-the-project-root
-//! management and the [`Project`] surface the import flow (the m5c
-//! lane) drives — declared from inside the scene module so
-//! `app.rs` keeps its single writer. Pure CPU + the project
-//! directory: no window, no renderer, no wall clock, no network —
-//! the module compiles in the E10 headless composition.
+//! management and the asset operations on the one
+//! [`ProjectService`] boundary (the import flow, the D2 service,
+//! and the tests all drive the same seam) — declared from inside
+//! the scene module so `app.rs` keeps its single writer. Pure CPU +
+//! the project directory: no window, no renderer, no wall clock,
+//! no network — the module compiles in the E10 headless
+//! composition.
 //!
 //! THE ADMITTED-ASSET TYPE (the minimal typed shape the scene
 //! reference names): a reference is
@@ -79,7 +81,7 @@ use std::path::{Path, PathBuf};
 use engine_persist::hash::{Hash, hash_object};
 use engine_persist::{MediumError, StoredObject};
 
-use super::super::Project;
+use super::super::service::{ProjectService, ServiceError, ServiceResult};
 use super::{AssetKind, AssetRef};
 
 /// The store's directory name under the project root (the editor
@@ -150,23 +152,15 @@ fn asset_path(root: &Path, hash: &Hash) -> PathBuf {
     root.join(ASSET_DIR).join(hash.hex())
 }
 
-// (dec2 F-20, 2026-12-04, compiler-verified at 90e5026 by the
-// force-warn dead_code census across all three feature shapes)
-// The production consumer is the LANDED hub import flow — the
-// mesh form's register/attach and the composed scene's read, plus
-// the project screen's references readout — all under the
-// `presentation` feature: the surface is LIVE in the default
-// composition and dead ONLY in the E10 headless composition
-// (`--no-default-features --features sqlite`), where this module
-// still compiles (the store is pure CPU + the project dir, M5
-// §1d) but its presentation-gated consumer does not. The allow
-// therefore fires in the headless shape only (an allowed item
-// stays a live root, so the store's own helpers above and the
-// refusal type stay covered with it); in the presentation shape
-// there is NO suppression — if the import flow ever stops
-// consuming the surface, the compiler speaks.
-#[cfg_attr(not(feature = "presentation"), allow(dead_code))]
-impl Project {
+// F-15 (R2-D0 §8 D2, corrected on this lane): the production
+// consumer is the D2 PROJECT SERVICE itself, not a future caller.
+// `ProjectService` exposes register/read/verify/attach on the one
+// boundary and is consumed by the hub import flow (presentation),
+// the CLI, the sample generator, and the batteries — so the store
+// has a live production consumer in EVERY feature shape, including
+// the E10 headless composition, and no dead-code suppression is
+// needed. The store stays pure CPU + the project directory.
+impl ProjectService {
     /// Registers admitted asset bytes into the project's asset
     /// store and returns their reference (the identity + the kind
     /// naming the pipeline the bytes feed). ADMISSION BEFORE ANY
@@ -177,15 +171,11 @@ impl Project {
     /// never re-derived), so a re-registration finds the file
     /// present and hash-verified and returns the same reference
     /// (dedup and reimport detection by hash comparison, §1d).
-    pub(in crate::app) fn register_asset(
-        &self,
-        kind: AssetKind,
-        bytes: Vec<u8>,
-    ) -> Result<AssetRef, AssetError> {
+    pub fn register_asset(&self, kind: AssetKind, bytes: Vec<u8>) -> Result<AssetRef, AssetError> {
         let object =
             StoredObject::new(bytes).map_err(|refusal| AssetError::Inadmissible { refusal })?;
         let hash = object.hash();
-        let path = asset_path(&self.root, &hash);
+        let path = asset_path(self.root(), &hash);
         if path.exists() {
             // The identity is already stored: verify it (a file
             // that does not hash to its name is corruption —
@@ -205,7 +195,7 @@ impl Project {
         // pre-asset form's) and writes the bytes under their
         // identity. The write touches ONLY this file: the journal
         // and the store database are unchanged (priority 3).
-        let dir = self.root.join(ASSET_DIR);
+        let dir = self.root().join(ASSET_DIR);
         fs::create_dir_all(&dir).map_err(|source| AssetError::Io {
             op: "create the assets directory",
             path: dir.display().to_string(),
@@ -227,9 +217,10 @@ impl Project {
     /// (the pipeline's own no-op rule), and the same identity
     /// under a different kind refuses — the reference's kind is
     /// the recorded naming, never silently reinterpreted.
-    pub(in crate::app) fn attach_asset(&mut self, reference: AssetRef) -> Result<(), String> {
-        if let Some(existing) = self
-            .object
+    pub fn attach_asset(&mut self, reference: AssetRef) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        let mut object = self.object().clone();
+        if let Some(existing) = object
             .assets
             .iter()
             .find(|recorded| recorded.hash == reference.hash)
@@ -237,24 +228,30 @@ impl Project {
             if *existing == reference {
                 return Ok(());
             }
-            return Err(format!(
+            return Err(ServiceError::Refusal(format!(
                 "the asset {} is already referenced as a different kind",
                 reference.hash
-            ));
+            )));
         }
-        let mut edited = self.object.clone();
-        let at = edited
+        let at = object
             .assets
             .partition_point(|recorded| recorded.hash < reference.hash);
-        edited.assets.insert(at, reference);
-        self.save_object(&edited)?;
-        self.object = edited;
-        Ok(())
+        object.assets.insert(at, reference);
+        // The value-producing edit: the runtime never mutates the
+        // document in place; the service adopts the new value only
+        // after the append is accepted.
+        let edited = self.document().with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        match self.save_document(&edited)? {
+            engine_persist::AppendOutcome::Accepted { .. } => Ok(()),
+            outcome => Err(ServiceError::Durability(outcome)),
+        }
     }
 
     /// The scene's recorded asset references (canonical order).
-    pub(in crate::app) fn asset_references(&self) -> &[AssetRef] {
-        &self.object.assets
+    pub fn asset_references(&self) -> &[AssetRef] {
+        &self.object().assets
     }
 
     /// Reads an asset's bytes back from the store, verifying them
@@ -263,8 +260,8 @@ impl Project {
     /// ([`AssetError::Missing`]) with the project unaffected; a
     /// file that does not hash to its name refuses typed
     /// ([`AssetError::Corrupt`]) — never repaired.
-    pub(in crate::app) fn read_asset(&self, reference: &AssetRef) -> Result<Vec<u8>, AssetError> {
-        let path = asset_path(&self.root, &reference.hash);
+    pub fn read_asset(&self, reference: &AssetRef) -> Result<Vec<u8>, AssetError> {
+        let path = asset_path(self.root(), &reference.hash);
         let bytes = fs::read(&path).map_err(|source| match source.kind() {
             io::ErrorKind::NotFound => AssetError::Missing {
                 hash: reference.hash,
@@ -282,6 +279,15 @@ impl Project {
         }
         Ok(bytes)
     }
+
+    /// Verifies a reference's stored bytes against its identity —
+    /// the explicit D2 verify operation. It is exactly
+    /// [`Self::read_asset`]'s integrity check without returning the
+    /// bytes; `Missing` and `Corrupt` stay typed and the project
+    /// remains usable.
+    pub fn verify_asset(&self, reference: &AssetRef) -> Result<(), AssetError> {
+        self.read_asset(reference).map(|_| ())
+    }
 }
 
 #[cfg(test)]
@@ -295,8 +301,10 @@ mod tests {
     use engine_persist::hash::Hash;
     use engine_persist::{CanonicalMedium, SqliteMedium};
 
-    use super::super::super::Project;
-    use super::super::{AssetKind, AssetRef, SCENE_FAMILY, SceneObject};
+    use super::super::super::{ProjectRuntime, ProjectService};
+    use super::super::{
+        AssetKind, AssetRef, SCENE_FAMILY, SceneObject, load as load_v1, save as save_v1,
+    };
     use super::*;
 
     /// The base form's born-scene content bytes — the default
@@ -352,6 +360,23 @@ mod tests {
         ));
         fs::create_dir(&root).unwrap();
         root
+    }
+
+    /// A real pre-D2 v1 project (runtime snapshot + v1 scene
+    /// revisions through the untouched v1 `save` seam), so the
+    /// old-byte witnesses remain about the OLD project behavior —
+    /// the D2 service deliberately mints v2.
+    fn create_v1_project(dir: &Path, moves: &[[f32; 3]]) {
+        let runtime = ProjectRuntime::create(dir).unwrap();
+        let mut medium = SqliteMedium::open_existing(runtime.root.join("store.db")).unwrap();
+        let mut object = SceneObject::default();
+        save_v1(&mut medium, &object, runtime.spine.clock().as_u64()).unwrap();
+        for translation in moves {
+            object.translation = *translation;
+            save_v1(&mut medium, &object, runtime.spine.clock().as_u64()).unwrap();
+        }
+        drop(medium);
+        runtime.close().unwrap();
     }
 
     /// Parses a lowercase hex string into bytes (the pin form).
@@ -469,28 +494,26 @@ mod tests {
         fs::metadata(path).map(|meta| meta.len()).unwrap_or(0)
     }
 
-    /// WITNESS (assetless byte-identity, the first hard bar): a
+    /// WITNESS (the old-form byte identity, forever): a pre-D2 v1
     /// project with NO assets saves byte-identical to the base form
     /// — both the BORN scene's content and a MOVED scene's content
-    /// equal the bytes MEASURED at the base tree 1e9e721, the born
-    /// revision's content identity equals the pinned hash, the pure
-    /// `encode` of the default object is the same pinned form, and
-    /// the assetless project's directory carries no `assets` store
-    /// (the directory is created lazily by the first registration,
-    /// never eagerly at create — the on-disk form of an assetless
-    /// project is untouched).
+    /// equal the bytes MEASURED at the base tree 1e9e721, and the
+    /// born revision's content identity equals the pinned hash. The
+    /// D2 service deliberately mints v2 (the next witness), so this
+    /// fixture writes through the untouched v1 seam: the v1 pins
+    /// stay object/migration witnesses, never a claim about the
+    /// service's new born format.
     #[test]
-    fn the_assetless_scene_saves_byte_identical_to_the_base_form() {
+    fn the_v1_assetless_scene_saves_byte_identical_to_the_base_form() {
         let root = scratch_root();
         let dir = root.join("project");
-        let project = Project::create(&dir).unwrap();
-        project.close().unwrap();
+        create_v1_project(&dir, &[]);
 
         let (hash, born) = scene_content(&dir);
         assert_eq!(
             born,
             bytes_from_hex(PINNED_BASE_BORN_FORM),
-            "the born scene's content is byte-identical to the base form"
+            "the born v1 content is byte-identical to the base form"
         );
         assert_eq!(
             hash,
@@ -507,19 +530,63 @@ mod tests {
             "an assetless project carries no assets directory"
         );
 
-        // The save path's own bytes after the walkthrough edit: the
-        // moved scene's content is the base form's moved bytes.
-        let mut project = Project::open(&dir).unwrap();
+        let moved_dir = root.join("moved");
+        create_v1_project(&moved_dir, &[[1.25, 0.0, -1.5]]);
+        let (_, moved) = scene_content(&moved_dir);
+        assert_eq!(
+            moved,
+            bytes_from_hex(PINNED_BASE_MOVED_FORM),
+            "the moved v1 content is byte-identical to the base form"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the D2 born/moved formats): the service mints the
+    /// v2 document — the exact `/2` envelope (the D1 golden form:
+    /// 115 bytes for the born one-object assetless document, the
+    /// pinned 64-byte v1 object embedded verbatim) — and the moved
+    /// service revision is the same envelope over the v1 moved
+    /// bytes. `ProjectService::open` reads both back through the
+    /// v2 decoder.
+    #[test]
+    fn the_service_mints_v2_born_and_moved_documents() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let (_, born) = scene_content(&dir);
+        let born_document =
+            super::super::SceneDocument::from_v1_object(&SceneObject::default()).unwrap();
+        assert_eq!(born, born_document.encode(), "the born document is v2");
+        assert_eq!(born.len(), 115, "51-byte header + the 64-byte v1 object");
+        assert_eq!(
+            &born[51..],
+            bytes_from_hex(PINNED_BASE_BORN_FORM),
+            "the v1 born form is embedded verbatim"
+        );
         project
             .move_object(project.object().id, [1.25, 0.0, -1.5])
             .unwrap();
         project.close().unwrap();
         let (_, moved) = scene_content(&dir);
+        let moved_object = SceneObject {
+            translation: [1.25, 0.0, -1.5],
+            ..SceneObject::default()
+        };
+        let moved_document = super::super::SceneDocument::from_v1_object(&moved_object).unwrap();
+        assert_eq!(moved, moved_document.encode(), "the moved document is v2");
         assert_eq!(
-            moved,
+            &moved[51..],
             bytes_from_hex(PINNED_BASE_MOVED_FORM),
-            "the moved scene's content is byte-identical to the base form"
+            "the v1 moved form is embedded verbatim"
         );
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.object().translation, [1.25, 0.0, -1.5]);
+        assert_eq!(
+            reopened.load_document().unwrap(),
+            moved_document,
+            "the service loads the v2 head"
+        );
+        reopened.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -541,10 +608,11 @@ mod tests {
 
         let root = scratch_root();
         let dir = root.join("project");
-        let project = Project::create(&dir).unwrap();
-        let born = project.object().translation;
-        project.close().unwrap();
-        let reopened = Project::open(&dir).unwrap();
+        create_v1_project(&dir, &[]);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let born = load_v1(&mut audit).unwrap().translation;
+        drop(audit);
+        let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(
             reopened.object().translation,
             born,
@@ -691,7 +759,7 @@ mod tests {
     fn the_same_admitted_bytes_register_one_asset_with_one_identity() {
         let root = scratch_root();
         let dir = root.join("project");
-        let project = Project::create(&dir).unwrap();
+        let project = ProjectService::create(&dir).unwrap();
         let bytes = admitted_bytes(b"m5b-dedup-payload", 512);
         let first = project
             .register_asset(AssetKind::StaticMesh, bytes.clone())
@@ -731,7 +799,7 @@ mod tests {
         // same bytes derives the same identity and the same file
         // bytes (deterministic, platform-uniform).
         let twin_dir = root.join("twin");
-        let twin = Project::create(&twin_dir).unwrap();
+        let twin = ProjectService::create(&twin_dir).unwrap();
         let again = twin
             .register_asset(AssetKind::StaticMesh, bytes.clone())
             .unwrap();
@@ -756,7 +824,7 @@ mod tests {
     fn different_admitted_bytes_are_a_new_identity() {
         let root = scratch_root();
         let dir = root.join("project");
-        let mut project = Project::create(&dir).unwrap();
+        let mut project = ProjectService::create(&dir).unwrap();
         let first = project
             .register_asset(AssetKind::StaticMesh, admitted_bytes(b"m5b-asset-a", 256))
             .unwrap();
@@ -777,7 +845,7 @@ mod tests {
         project.attach_asset(second).unwrap();
         project.close().unwrap();
 
-        let reopened = Project::open(&dir).unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
         let mut expected = vec![first, second];
         expected.sort_by_key(|reference| reference.hash);
         assert_eq!(
@@ -807,7 +875,7 @@ mod tests {
     fn a_failed_reimport_preserves_the_last_working_asset() {
         let root = scratch_root();
         let dir = root.join("project");
-        let mut project = Project::create(&dir).unwrap();
+        let mut project = ProjectService::create(&dir).unwrap();
         let bytes = admitted_bytes(b"m5b-working-asset", 512);
         let reference = project
             .register_asset(AssetKind::StaticMesh, bytes.clone())
@@ -815,7 +883,7 @@ mod tests {
         project.attach_asset(reference).unwrap();
         project.close().unwrap();
 
-        let mut project = Project::open(&dir).unwrap();
+        let mut project = ProjectService::open(&dir).unwrap();
         let refused = project.register_asset(
             AssetKind::StaticMesh,
             b"not an admitted asset form".to_vec(),
@@ -844,7 +912,7 @@ mod tests {
             .move_object(project.object().id, [2.0, 0.0, -1.0])
             .unwrap();
         project.close().unwrap();
-        let reopened = Project::open(&dir).unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(
             reopened.asset_references(),
             &[reference],
@@ -872,7 +940,7 @@ mod tests {
     fn a_missing_or_corrupt_asset_refuses_cleanly_with_the_project_usable() {
         let root = scratch_root();
         let dir = root.join("project");
-        let mut project = Project::create(&dir).unwrap();
+        let mut project = ProjectService::create(&dir).unwrap();
         let bytes = admitted_bytes(b"m5b-missing-asset", 256);
         let reference = project
             .register_asset(AssetKind::StaticMesh, bytes.clone())
@@ -883,7 +951,7 @@ mod tests {
         // The missing asset: the file is gone, the project reopens
         // clean and stays usable, the read refuses typed.
         fs::remove_file(dir.join(ASSET_DIR).join(reference.hash.hex())).unwrap();
-        let mut project = Project::open(&dir).unwrap();
+        let mut project = ProjectService::open(&dir).unwrap();
         assert!(
             matches!(
                 project.read_asset(&reference),
@@ -903,7 +971,7 @@ mod tests {
 
         // Restoring the file heals the reference.
         fs::write(dir.join(ASSET_DIR).join(reference.hash.hex()), &bytes).unwrap();
-        let mut reopened = Project::open(&dir).unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(
             reopened.read_asset(&reference).unwrap(),
             bytes,
@@ -941,9 +1009,9 @@ mod tests {
     fn journal_growth_is_flat_in_asset_volume() {
         let root = scratch_root();
         let dir = root.join("project");
-        Project::create(&dir).unwrap().close().unwrap();
+        ProjectService::create(&dir).unwrap().close().unwrap();
         let twin_dir = root.join("twin");
-        Project::create(&twin_dir).unwrap().close().unwrap();
+        ProjectService::create(&twin_dir).unwrap().close().unwrap();
         // The twin control: identical histories start identical.
         assert_eq!(
             (size(&dir.join("journal.t1")), size(&dir.join("store.db"))),
@@ -957,7 +1025,7 @@ mod tests {
         // The large asset (a MiB, a unique marker inside).
         let large_marker = b"m5b-large-asset";
         let large = admitted_bytes(large_marker, 1024 * 1024);
-        let mut project = Project::open(&dir).unwrap();
+        let mut project = ProjectService::open(&dir).unwrap();
         let before = (size(&dir.join("journal.t1")), size(&dir.join("store.db")));
         let reference = project
             .register_asset(AssetKind::StaticMesh, large.clone())
@@ -975,7 +1043,7 @@ mod tests {
         // history.
         let small_marker = b"m5b-small-asset";
         let small = admitted_bytes(small_marker, 1024);
-        let mut twin = Project::open(&twin_dir).unwrap();
+        let mut twin = ProjectService::open(&twin_dir).unwrap();
         let twin_before = (
             size(&twin_dir.join("journal.t1")),
             size(&twin_dir.join("store.db")),

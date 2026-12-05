@@ -30,12 +30,10 @@ use engine_renderer::{
 };
 use engine_shell::{Keycode, ShellApp};
 
-use super::Project;
+use super::ProjectService;
 use super::edit::{self, EditMachine, EditOutcome};
 use super::gltf;
 use super::inspector::{self, AXIS_NAMES, Inspector};
-use super::journal::JournalUndo;
-use super::ops::{OpStack, SceneField, SceneOp};
 use super::outliner::Outliner;
 use super::play::PlaySession;
 use super::preferences::{Preferences, PreferencesStore};
@@ -218,13 +216,11 @@ struct Composition {
 /// while live, and the placed-mesh composition (see
 /// [`Composition`]).
 struct ProjectScreen {
-    project: Project,
+    /// The one project/application boundary (R2-D2): the runtime,
+    /// authored document, and undo history are the service's — the
+    /// screen no longer composes journal/campaign details.
+    service: ProjectService,
     edit: EditMachine,
-    ops: OpStack,
-    /// The M4 journal-as-undo adapter's recovered tail — the
-    /// restart-surviving history (see [`super::journal`]'s module
-    /// doc): the undo walk consults the op-stack first, then this.
-    history: JournalUndo,
     /// The journaled undo/redo's or the placed-scene compose's
     /// typed refusal, if the last gesture's transaction or
     /// composition refused (the append path's error, or the
@@ -271,12 +267,13 @@ impl ProjectScreen {
     ) -> EditOutcome {
         let outcome = self.edit.frame(snapshot, extent, logical);
         if let Some(before) = outcome.committed {
-            self.ops.commit(SceneOp {
-                object: self.project.object().id,
-                field: SceneField::Translation,
-                before,
-                after: self.edit.translation(),
-            });
+            let id = self.service.object().id;
+            if let Err(error) =
+                self.service
+                    .record_completed_edit(id, before, self.edit.translation())
+            {
+                self.refusal = Some(error.to_string());
+            }
             // M5: a committed edit moves the working translation
             // past the placed composition — the next hub frame
             // re-attaches the mesh at the commit (the crate-box
@@ -284,7 +281,7 @@ impl ProjectScreen {
             // `crate_gizmo`).
             self.composition.stale = true;
         }
-        let picked = self.edit.selected().then_some(self.project.object().id);
+        let picked = self.edit.selected().then_some(self.service.object().id);
         self.outliner.sync_from_viewport(picked);
         outcome
     }
@@ -314,12 +311,12 @@ impl ProjectScreen {
             return None;
         }
         self.composition.stale = false;
-        let references = &self.project.object().assets;
+        let references = &self.service.object().assets;
         if references.is_empty() {
             return Some(viewport::room_description().into_program());
         }
         let translation = self.edit.translation();
-        match composed_scene(&self.project, references, translation) {
+        match composed_scene(&self.service, references, translation) {
             Ok(program) => {
                 self.composition.produced = Some(program.clone());
                 self.composition.at = translation;
@@ -355,12 +352,12 @@ impl ProjectScreen {
     /// hint reads this; both surfaces are depth-capped, so the
     /// offer stays bounded).
     fn undo_depth(&self) -> usize {
-        self.ops.depth() + self.history.depth()
+        self.service.undo_depth()
     }
 
     /// One undo step — the JOURNALED INVERSE (M4, the M4M5 chain
     /// directive §1b): the op's before-value commits as a new
-    /// authored-scene revision through [`Project::move_object`],
+    /// authored-scene revision through [`ProjectService::apply_edit`],
     /// the same append path every save drives; the working
     /// translation restores through the machine's seam. The walk
     /// consults the in-session stack first (the newest history),
@@ -374,33 +371,22 @@ impl ProjectScreen {
     /// makes the inverse of a never-journaled edit append nothing
     /// — the honest boundary, no second journal).
     fn undo(&mut self) -> bool {
-        if self.edit.drag_in_flight() || (!self.ops.can_undo() && !self.history.has_tail()) {
+        if self.edit.drag_in_flight() || !self.service.can_undo() {
             return false;
         }
-        let op = if let Some(op) = self.ops.next_undo() {
-            op
-        } else {
-            self.history.next_tail().expect("the tail offered a pair")
-        };
-        match self.project.move_object(op.object, op.before) {
-            Ok(()) => {
-                if self.ops.can_undo() {
-                    // The pop is the peek's promise: the same op
-                    // moves onto the redo branch.
-                    let _ = self.ops.undo();
-                } else {
-                    let pair = self.history.take_tail();
-                    self.ops.offer_redo(pair);
-                }
-                self.edit.restore(op.before);
+        match self.service.undo() {
+            Ok(outcome) if outcome.applied => {
+                self.edit
+                    .restore(outcome.translation.expect("an applied undo names the pose"));
                 // M5: the journaled inverse moved the working (and
                 // durable) translation — the placed mesh re-attaches
                 // at the restored pose.
                 self.composition.stale = true;
                 true
             }
+            Ok(_) => false,
             Err(error) => {
-                self.refusal = Some(error);
+                self.refusal = Some(error.to_string());
                 false
             }
         }
@@ -415,24 +401,22 @@ impl ProjectScreen {
     /// branch is empty (a new edit cleared it), or when the journal
     /// refuses (the typed error waits in [`Self::take_refusal`]).
     fn redo(&mut self) -> bool {
-        if self.edit.drag_in_flight() || !self.ops.can_redo() {
+        if self.edit.drag_in_flight() || !self.service.can_redo() {
             return false;
         }
-        let Some(op) = self.ops.next_redo() else {
-            return false;
-        };
-        match self.project.move_object(op.object, op.after) {
-            Ok(()) => {
-                let _ = self.ops.redo();
-                self.edit.restore(op.after);
+        match self.service.redo() {
+            Ok(outcome) if outcome.applied => {
+                self.edit
+                    .restore(outcome.translation.expect("an applied redo names the pose"));
                 // M5: the journaled forward transaction moved the
                 // working (and durable) translation — the placed
                 // mesh re-attaches at the re-applied pose.
                 self.composition.stale = true;
                 true
             }
+            Ok(_) => false,
             Err(error) => {
-                self.refusal = Some(error);
+                self.refusal = Some(error.to_string());
                 false
             }
         }
@@ -459,12 +443,10 @@ impl ProjectScreen {
             return;
         }
         self.edit.restore(after);
-        self.ops.commit(SceneOp {
-            object: self.project.object().id,
-            field: SceneField::Translation,
-            before,
-            after,
-        });
+        let id = self.service.object().id;
+        if let Err(error) = self.service.record_completed_edit(id, before, after) {
+            self.refusal = Some(error.to_string());
+        }
         // M5: the committed numeric edit moves the working
         // translation past the placed composition (the same
         // staleness a committed drag sets).
@@ -504,7 +486,7 @@ impl ProjectScreen {
 /// deterministic: the same inputs produce the same program on
 /// every platform (the battery's double-run identity).
 fn composed_scene(
-    project: &Project,
+    project: &ProjectService,
     references: &[AssetRef],
     translation: [f32; 3],
 ) -> Result<SceneProgram, String> {
@@ -650,7 +632,7 @@ impl Hub {
             (Screen::Path { .. }, Action::Confirm) => self.confirm_path(),
             (Screen::Recent { .. }, Action::OpenRecent(slot)) => {
                 if let Some(path) = self.visible_recents().get(slot) {
-                    let result = Project::open(path);
+                    let result = ProjectService::open(path);
                     self.opened_project(result);
                 }
             }
@@ -693,19 +675,21 @@ impl Hub {
         let path = Path::new(&field.value);
         let result = match choice {
             ProjectChoice::New => match self.preferences.project_directory() {
-                Some(directory) if !path.is_absolute() => Project::create(&directory.join(path)),
-                _ => Project::create(path),
+                Some(directory) if !path.is_absolute() => {
+                    ProjectService::create(&directory.join(path))
+                }
+                _ => ProjectService::create(path),
             },
-            ProjectChoice::Open => Project::open(path),
+            ProjectChoice::Open => ProjectService::open(path),
         };
         self.opened_project(result);
     }
 
-    fn opened_project(&mut self, result: Result<Project, String>) {
+    fn opened_project(&mut self, result: crate::app::ServiceResult<ProjectService>) {
         match result {
             Ok(project) => {
                 self.error = None;
-                self.update_preferences(|store| store.record_opened_project(&project.root));
+                self.update_preferences(|store| store.record_opened_project(project.root()));
                 // The edit machine is born from the durable
                 // translation: clean, nothing selected (a reopened
                 // project starts clean — the M2 contract). The M3
@@ -724,12 +708,9 @@ impl Hub {
                 // the room form the loop deduplicates against its
                 // live attach).
                 let edit = EditMachine::new(project.object().translation);
-                let history = JournalUndo::recover(&project);
                 self.screen = Screen::Project(Box::new(ProjectScreen {
-                    project,
+                    service: project,
                     edit,
-                    ops: OpStack::new(),
-                    history,
                     refusal: None,
                     outliner: Outliner::new(),
                     inspector: Inspector::new(),
@@ -742,12 +723,12 @@ impl Hub {
                     },
                 }));
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.error = Some(error.to_string()),
         }
     }
 
     /// The hub-internal save path: the working translation writes
-    /// through `Project::move_object` — the same path the
+    /// through `ProjectService::apply_edit` — the same path the
     /// `--app move` terminal scaffold drives — and a successful
     /// write clears the dirty flag. Errors surface in the hub's
     /// error line (a stale parent asks for a reopen; a non-finite
@@ -757,14 +738,14 @@ impl Hub {
         let Screen::Project(state) = &mut self.screen else {
             return;
         };
-        let id = state.project.object().id;
+        let id = state.service.object().id;
         let translation = state.edit.translation();
-        match state.project.move_object(id, translation) {
-            Ok(()) => {
+        match state.service.save_working_translation(id, translation) {
+            Ok(_) => {
                 state.edit.mark_saved();
                 self.error = None;
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.error = Some(error.to_string()),
         }
     }
 
@@ -795,7 +776,7 @@ impl Hub {
             return;
         }
         self.error = None;
-        state.play = Some(PlaySession::start(state.edit.translation()));
+        state.play = Some(state.service.derive_play_instance(state.edit.translation()));
     }
 
     /// M4: toggles the play pause (the movement clock's freeze —
@@ -920,7 +901,7 @@ impl Hub {
         }
         let envelope = admitted_mesh_envelope(&source);
         let reference = match state
-            .project
+            .service
             .register_asset(AssetKind::StaticMesh, envelope)
         {
             Ok(reference) => reference,
@@ -929,7 +910,7 @@ impl Hub {
                 return;
             }
         };
-        if let Err(error) = state.project.attach_asset(reference) {
+        if let Err(error) = state.service.attach_asset(reference) {
             self.error = Some(format!("Attach the mesh reference. {error}"));
             return;
         }
@@ -1033,7 +1014,7 @@ impl Hub {
     fn close_project(&mut self) -> Result<(), String> {
         if let Screen::Project(state) = std::mem::replace(&mut self.screen, Screen::Home) {
             state
-                .project
+                .service
                 .close()
                 .map_err(|error| format!("Close project failed. {error}"))?;
         }
@@ -1144,7 +1125,7 @@ impl Hub {
         // cleared branch is a silent no-op, like every other
         // keyless gesture. M4: each gesture is a JOURNALED
         // transaction (the inverse/forward re-commit through
-        // `Project::move_object` — see `ProjectScreen::undo`), and
+        // `ProjectService::apply_edit` — see `ProjectScreen::undo`), and
         // the history is FROZEN while a play session is live (the
         // play surface owns the keyboard — undo through a frozen
         // edit machine would be a never-fight violation), so the
@@ -1327,7 +1308,7 @@ impl Hub {
         // A row press selects the object in BOTH places (the sync
         // ruling's panel half).
         if row.is_some() {
-            state.outliner.select(state.project.object().id);
+            state.outliner.select(state.service.object().id);
             state.edit.select(true);
             self.error = None;
             return ProjectPress::Hud;
