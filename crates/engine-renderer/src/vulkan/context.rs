@@ -439,9 +439,9 @@ impl VulkanContext {
 
         let api_version = vk::make_api_version(0, 1, 1, 0);
         let app_info = vk::ApplicationInfo::default()
-            .application_name(c"Sektor7")
+            .application_name(c"PostRust")
             .application_version(vk::make_api_version(0, 0, 2, 0))
-            .engine_name(c"Sektor7 engine")
+            .engine_name(c"PostRust engine")
             .engine_version(vk::make_api_version(0, 0, 2, 0))
             .api_version(api_version);
 

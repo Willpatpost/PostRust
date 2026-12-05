@@ -1,4 +1,4 @@
-//! Stage 0 reusable engine core for the Sektor7 original engine.
+//! Stage 0 reusable engine core for the PostRust engine.
 //!
 //! Scope (`docs/TECH-ARCHITECTURE.md` §6, Stage 0 — lead authorization
 //! 2026-10-19; swept 2026-11-28, recoverable at `ba46501`): the canonical
