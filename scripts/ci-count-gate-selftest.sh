@@ -510,7 +510,16 @@ fi
 # command and its log name must be GONE everywhere; the shell-lib
 # and E4 discovery steps must REMAIN (engine-shell's macOS coverage
 # never leaves this job).
-if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams 2>&1 | tee macos-heavy.log' "$wf"; then
+# (dec2-f31, 2026-12-05, the CD-03 `test-support` feature — the
+# F-31 row) The macos-arm64 heavy command gains
+# engine-slice/test-support alongside crash-test-seams: the
+# worker's fault-control machinery is compile-time isolated behind
+# the default-off feature and the arming tests carry the matching
+# cfg, so the SAME tests run (the command literal below tracks the
+# workflow's step verbatim; NO pin moves — the heavy sum stays
+# 1061/69/93, measured at the lane tree with the whole-battery
+# command on Linux).
+if grep -qF 'cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log' "$wf"; then
   note "macos-arm64 heavy step tees macos-heavy.log (the heavy-tests command shape)"
 else
   failed "macos-arm64 engine-slice heavy step / tee target missing"

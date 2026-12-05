@@ -15,12 +15,23 @@ use std::path::PathBuf;
 use engine_persist::{
     AppendOutcome, AuthorityMode, AwardCheckpoint, CanonicalMedium, ClassifiedSpan, CommitOutcome,
     CommitPipeline, ConsequenceEnvelope, ConsequenceId, CounterValues, Coverage, DurabilityClass,
-    FrontierEntry, Hash, MediumError, OccurrenceSpan, PipelineError, ReconcileOutcome,
-    Reconciliation, RevisionRecord, SignalLane, SourceBaseline, SourcePosition, StoredObject,
-    T1Journal, UnknownReason,
+    FrontierEntry, Hash, OccurrenceSpan, ReconcileOutcome, Reconciliation, RevisionRecord,
+    SignalLane, SourceBaseline, SourcePosition, StoredObject, T1Journal,
 };
+// (dec2 F-31) The refusal/uncertain vocabulary reaches only the
+// fault-arming tests below; test-support only.
+#[cfg(feature = "test-support")]
+use engine_persist::{MediumError, PipelineError, UnknownReason};
 use engine_slice::store::{MediumSource, SessionStore, StoreLocation};
-use engine_slice::worker::{IoWorker, MediumOp, WorkerFault, WorkerReply};
+use engine_slice::worker::{IoWorker, MediumOp, WorkerReply};
+// (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
+// precedent applied to the worker's fault-control machinery) The
+// fault vocabulary is compile-time isolated under test-support; the
+// arming tests below carry the matching cfg, so the feature-enabled
+// shards run them exactly as before (the default build compiles
+// them out).
+#[cfg(feature = "test-support")]
+use engine_slice::worker::WorkerFault;
 
 mod common;
 
@@ -223,6 +234,7 @@ fn foreign_advance(worker: &IoWorker, parent: Hash, parent_epoch: u64, salt: u64
 /// A — a definite pre-commit failure is an ordinary error WITHOUT a
 /// retained candidate: the DIRECT retry of `commit_canonical`
 /// proceeds (no `AttemptUnresolved`) and installs EXACTLY one batch.
+#[cfg(feature = "test-support")]
 #[test]
 fn definite_pre_commit_failure_then_direct_retry_installs_exactly_once() {
     let dir = TestDir::new("a");
@@ -259,6 +271,7 @@ fn definite_pre_commit_failure_then_direct_retry_installs_exactly_once() {
 /// append) retains the candidate; reconciliation establishes the
 /// ACTUAL installed outcome through the full read-back walk and the
 /// per-key validation.
+#[cfg(feature = "test-support")]
 #[test]
 fn unknown_append_retains_the_candidate_and_reconciles_installs() {
     let dir = TestDir::new("b");
@@ -292,6 +305,7 @@ fn unknown_append_retains_the_candidate_and_reconciles_installs() {
 /// C — the append was ACCEPTED and the worker died during the initial
 /// verified readback: no false confirmation, the attempt retained,
 /// and the fresh recovery confirms the key exactly-once.
+#[cfg(feature = "test-support")]
 #[test]
 fn worker_death_during_initial_readback_retains_the_attempt() {
     let dir = TestDir::new("c");
@@ -345,6 +359,7 @@ fn worker_death_during_initial_readback_retains_the_attempt() {
 /// D — the worker dies during `reconcile_pending`'s verified readback
 /// (after `Installed` was established): the pending candidate
 /// survives the failure; the fresh recovery confirms exactly-once.
+#[cfg(feature = "test-support")]
 #[test]
 fn worker_death_during_reconcile_readback_retains_the_candidate() {
     let dir = TestDir::new("d");
@@ -397,6 +412,7 @@ fn worker_death_during_reconcile_readback_retains_the_candidate() {
 /// E — the worker dies during `retry_pending`'s preliminary chain
 /// walk: the ORIGINAL candidate survives (the slot never emptied),
 /// and the fresh recovery completes the confirmation exactly-once.
+#[cfg(feature = "test-support")]
 #[test]
 fn worker_death_during_retry_preliminary_walk_preserves_the_original() {
     let dir = TestDir::new("e");
@@ -448,6 +464,7 @@ fn worker_death_during_retry_preliminary_walk_preserves_the_original() {
 /// during B's readback — B remains the reconciliation identity, NEVER
 /// restored to A; the fresh recovery confirms B's installation
 /// exactly-once.
+#[cfg(feature = "test-support")]
 #[test]
 fn retry_candidate_b_replaces_a_never_restored() {
     let dir = TestDir::new("f");
@@ -518,6 +535,7 @@ fn retry_candidate_b_replaces_a_never_restored() {
 /// G — an already-verified confirmation (the walk discovered the
 /// candidate's own batch installed) clears the pending state ONLY
 /// after the exact-provenance receipt verifies.
+#[cfg(feature = "test-support")]
 #[test]
 fn walk_discovered_confirmation_clears_pending_only_after_verified_receipt() {
     let dir = TestDir::new("g");

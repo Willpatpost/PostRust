@@ -50,6 +50,13 @@ use crate::persist_demo::{DemoOptions, run_persist_demo_headless};
 use crate::region::{RegionConfig, RegionDirector};
 use crate::soak_evidence::{EvidenceCollector, EvidenceConfig, EvidenceRecord, TickSample};
 use crate::store::{SessionStore, StoreLocation};
+// (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
+// precedent applied to the worker's fault-control machinery) The
+// fault vocabulary is compile-time isolated under test-support; the
+// 9b parked-tick measurement below (the measurement that arms it)
+// carries the matching cfg, and the production benchmark prints the
+// boundary instead of silently omitting the section.
+#[cfg(feature = "test-support")]
 use crate::worker::WorkerFault;
 
 /// One measured operation's distribution, printed as one line.
@@ -852,27 +859,42 @@ pub fn run() {
         // authority thread continues — the tick's T1 durability is
         // journal-side, never through the worker (the responsiveness
         // proof, deterministically parked through the entry barrier).
-        session
-            .fault_control()
-            .set(WorkerFault::ParkExecutingAppend);
-        let parked_handle = session
-            .submit_publication(session.capture_snapshot().unwrap())
-            .unwrap();
-        while !session.fault_control().park_entered() {
-            std::hint::spin_loop();
-        }
-        let mut parked_tick_samples = Vec::new();
-        for _ in 0..100 {
-            let start = Instant::now();
-            session.tick(&near_presence).unwrap();
-            parked_tick_samples.push(start.elapsed());
-        }
-        session.fault_control().release_park();
-        let _ = session.wait_publication(parked_handle).unwrap();
-        report(
-            "the tick during an executing publication (parked worker)",
-            &mut parked_tick_samples,
+        // (dec2 F-31) The deterministic park is the worker's
+        // test-support fault seam: the measurement exists only in a
+        // test-support build, and the production benchmark prints the
+        // boundary instead of silently omitting the section (the
+        // seam is compiled out of production binaries — that is the
+        // point of the feature).
+        #[cfg(not(feature = "test-support"))]
+        println!(
+            "  9b: skipped — the parked-publication tick measurement requires a \
+             test-support build (the worker's deterministic park seam is compiled \
+             out of production binaries; dec2 F-31)"
         );
+        #[cfg(feature = "test-support")]
+        {
+            session
+                .fault_control()
+                .set(WorkerFault::ParkExecutingAppend);
+            let parked_handle = session
+                .submit_publication(session.capture_snapshot().unwrap())
+                .unwrap();
+            while !session.fault_control().park_entered() {
+                std::hint::spin_loop();
+            }
+            let mut parked_tick_samples = Vec::new();
+            for _ in 0..100 {
+                let start = Instant::now();
+                session.tick(&near_presence).unwrap();
+                parked_tick_samples.push(start.elapsed());
+            }
+            session.fault_control().release_park();
+            let _ = session.wait_publication(parked_handle).unwrap();
+            report(
+                "the tick during an executing publication (parked worker)",
+                &mut parked_tick_samples,
+            );
+        }
 
         // 9c — THE SNAPSHOT CAPTURE (the serialization + the observed
         // head + the frontier scan — read-only, on the authority

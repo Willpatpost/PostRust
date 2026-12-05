@@ -47,20 +47,35 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+// (dec2 F-31) Duration reaches only the fault-arming test below
+// (the bounded park wait); test-support only.
+#[cfg(feature = "test-support")]
+use std::time::Duration;
+use std::time::Instant;
 
 use engine_core::{
     EventClass, EventId, EventSpec, Field, HistoryKind, LodLevel, ObligationLocation,
     PresenceSample, Schedule, Tick,
 };
 use engine_persist::{AuthorityMode, CanonicalMedium, CommitOutcome, RevisionRecord, T1Journal};
-use engine_slice::orchestration::{OrchestratedSession, SubmitRefusal};
+use engine_slice::orchestration::OrchestratedSession;
+// (dec2 F-31) SubmitRefusal reaches only the fault-arming test
+// below (the saturation-busy accounting); test-support only.
+#[cfg(feature = "test-support")]
+use engine_slice::orchestration::SubmitRefusal;
 use engine_slice::persist_demo::{DEMO_PRESENCE, demo_scenario};
 use engine_slice::sim::SimConfig;
 use engine_slice::soak_evidence::{
     EvidenceCollector, EvidenceConfig, EvidenceRecord, TickSample, verify_package,
 };
 use engine_slice::store::{SessionStore, StoreLocation};
+// (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
+// precedent applied to the worker's fault-control machinery) The
+// fault vocabulary is compile-time isolated under test-support; the
+// arming test below carries the matching cfg, so the feature-enabled
+// shards run it exactly as before (the default build compiles it
+// out).
+#[cfg(feature = "test-support")]
 use engine_slice::worker::WorkerFault;
 
 mod common;
@@ -1184,6 +1199,7 @@ fn b7_late_arrivals_report_lateness_without_watermark_overclaim() {
 /// an exact recovery with per-identity exactly-once verification. The
 /// authoritative session stays the single source of state; required
 /// commits are never falsely reported confirmed.
+#[cfg(feature = "test-support")]
 #[test]
 fn b8_persistence_under_burst_load_closes_and_recovers_exactly() {
     let timing = SimConfig {

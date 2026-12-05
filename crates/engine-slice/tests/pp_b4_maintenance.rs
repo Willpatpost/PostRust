@@ -41,6 +41,12 @@ use engine_slice::orchestration::{
 };
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::{SessionStore, StoreLocation};
+// (dec2 F-31, the CD-03 test-support feature — the same compile-time
+// isolation as the crash-seam statics above) The worker fault
+// vocabulary (with its JobKind keys) is test-support only; the
+// arming tests below carry the matching cfg, so the feature-enabled
+// shards run them exactly as before.
+#[cfg(feature = "test-support")]
 use engine_slice::worker::{JobKind, WorkerFault};
 
 mod common;
@@ -353,6 +359,7 @@ fn maintenance_settles_admitted_work_and_harvests_every_completion() {
 /// a lost-reply append that executed against a STALE captured parent
 /// (the CAS rejected it — nothing installed) reconciles to the
 /// VERIFIED absence.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_drain_reconciles_unknown_dispositions_without_guessed_confirmation() {
     let dir = TestDir::new("drain-reconcile");
@@ -1081,6 +1088,7 @@ fn the_close_after_a_stale_optional_publishes_the_fresh_capture() {
 /// reconciles the uncertain disposition through the verified
 /// canonical evidence (the append executed and landed — Installed),
 /// and the close completes with the verified final revision.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_close_reconciles_an_unknown_publication() {
     let dir = TestDir::new("close-unknown");
@@ -1125,6 +1133,7 @@ fn the_close_reconciles_an_unknown_publication() {
 /// claimed save: the poisoned worker (the gate fails, the thread
 /// still drains and joins cleanly) and the panicked worker (the
 /// barrier dies, the join carries the panic).
+#[cfg(feature = "test-support")]
 #[test]
 fn the_close_fails_explicitly_on_an_unavailable_or_panicked_worker() {
     // (a) THE POISONED WORKER.
@@ -1258,6 +1267,7 @@ fn the_closing_phase_refuses_gameplay_and_admission() {
 /// compound's post-SK work dies with the worker, the maintenance
 /// returns the typed compound failure, the lease RELEASES (the phase
 /// returns Active), and nothing is falsely reported successful.
+#[cfg(feature = "test-support")]
 #[test]
 fn a_worker_panic_during_a_compound_fails_explicitly() {
     let dir = TestDir::new("compound-panic");
@@ -1308,6 +1318,7 @@ fn a_worker_panic_during_a_compound_fails_explicitly() {
 /// final publication's append EXECUTES and the process dies before
 /// the reply; the parent recovers coherently (the chain valid either
 /// way) and a fresh close completes with a verified final revision.
+#[cfg(feature = "test-support")]
 #[test]
 fn a_real_child_close_death_at_the_final_append() {
     if let Ok(root) = std::env::var("S7_PP_B4_CLOSE_CHILD") {
@@ -1496,6 +1507,7 @@ fn a_superseded_snapshot_fails_the_close_closed() {
 // remains healthy — the reconciliation proves the installation, the
 // full final-content readback succeeds, and the close returns the
 // verified revision (never a false unavailability).
+#[cfg(feature = "test-support")]
 #[test]
 fn the_close_reconciles_a_lost_reply_on_the_final_append() {
     let dir = TestDir::new("close-lost-reply");
@@ -1528,6 +1540,7 @@ fn the_close_reconciles_a_lost_reply_on_the_final_append() {
 // healthy): the reconciliation proves the VERIFIED absence, the
 // fresh recapture/retry lands, and the close succeeds WITHOUT
 // duplicate installation.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_close_recaptures_after_a_lost_reply_without_installation() {
     let dir = TestDir::new("close-lost-reply-absent");
@@ -1568,6 +1581,7 @@ fn the_close_recaptures_after_a_lost_reply_without_installation() {
 // consequential identity), the confirmation completes canonically
 // BEFORE the successful close, and the fresh recovery retains
 // exactly-once consequence semantics.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_close_settles_the_unconfirmed_required_attempt() {
     let dir = TestDir::new("close-unconfirmed-attempt");
@@ -1631,6 +1645,7 @@ fn the_close_settles_the_unconfirmed_required_attempt() {
 // lifecycle-checkpoint job — the C4-R2 walk's content-object reads
 // invalidated the earlier ReadObject-timing construction (the first
 // ReadObject after the probe is now the WALK's).
+#[cfg(feature = "test-support")]
 #[test]
 fn the_checkpoint_failure_close_report_contract() {
     let dir = TestDir::new("close-checkpoint-failure");
@@ -1686,6 +1701,7 @@ fn the_checkpoint_failure_close_report_contract() {
 /// separately; the fresh recovery is coherent and exactly-once (the
 /// recovered commit CONFIRMS the unsettled obligation, then
 /// NothingPending).
+#[cfg(feature = "test-support")]
 #[test]
 fn an_unsettle_required_attempt_close_reports_not_full_success() {
     let dir = TestDir::new("close-unsettled-required");
@@ -1887,6 +1903,7 @@ fn the_sqlite_close_settles_never_submitted_actionable_consequences() {
 /// submits the newer obligations through the canonical pipeline —
 /// full success only with BOTH confirmed — and the fresh recovery is
 /// exactly-once over both.
+#[cfg(feature = "test-support")]
 #[test]
 fn settling_a_retained_candidate_does_not_overlook_newer_actionable_keys() {
     let dir = TestDir::new("close-newer-actionable");
@@ -1948,6 +1965,7 @@ fn settling_a_retained_candidate_does_not_overlook_newer_actionable_keys() {
 /// proves the installation and the close confirms canonically (never
 /// a false unavailability, never a duplicate submission), full
 /// success with the exactly-once recovery.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_first_required_submission_reconciles_a_lost_reply() {
     let dir = TestDir::new("close-first-required-lost");
@@ -1986,6 +2004,7 @@ fn the_first_required_submission_reconciles_a_lost_reply() {
 /// NEVER full success — while the final-snapshot evidence stands
 /// separately (the fault disarms before the final publication); the
 /// fresh recovery re-drives the obligation exactly once.
+#[cfg(feature = "test-support")]
 #[test]
 fn an_unfinishable_settlement_reports_the_honest_unsettled_close() {
     let dir = TestDir::new("close-unfinishable-settlement");
@@ -2307,6 +2326,7 @@ fn an_unchanged_snapshot_behind_checkpoint_metadata_and_an_audit_still_satisfies
 /// to the VERIFIED installation (the append had executed), exactly
 /// once, with the disposition proving the earlier refusal classified
 /// nothing.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_maintenance_gate_refuses_an_unverifiable_reconciliation() {
     let dir = TestDir::new("unverifiable-maintenance");
@@ -2377,6 +2397,7 @@ fn the_maintenance_gate_refuses_an_unverifiable_reconciliation() {
 /// disposition still the honest Unknown (never classified), the
 /// worker joining cleanly, and a fresh recovery coherent (the
 /// uncertain append HAD executed — the chain carries it).
+#[cfg(feature = "test-support")]
 #[test]
 fn the_close_refuses_an_unverifiable_publication_reconciliation() {
     let dir = TestDir::new("unverifiable-close-publication");
@@ -2433,6 +2454,7 @@ fn the_close_refuses_an_unverifiable_publication_reconciliation() {
 /// obligation RETAINED — a fresh recovery re-drives it exactly once
 /// (Confirmed, then NothingPending) — never a false classification,
 /// never a claimed save.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_close_refuses_an_unverifiable_attempt_reconciliation() {
     let dir = TestDir::new("unverifiable-close-attempt");

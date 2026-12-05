@@ -44,11 +44,17 @@
 //! measurement surface the B13 deferred-confirmation question is
 //! answered from.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvError, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Condvar, Mutex};
+// (dec2 F-31) The fault-control machinery's synchronization imports
+// exist only under the test-support feature (see the types below).
+#[cfg(feature = "test-support")]
+use std::sync::{Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+#[cfg(feature = "test-support")]
+use std::time::Duration;
+use std::time::Instant;
 
 use engine_persist::{
     AppendOutcome, CanonicalMedium, ChainSummary, Hash, MediumError, ObjectClass, Reconciliation,
@@ -292,7 +298,18 @@ fn completion_slot() -> ReplySlot {
 
 // -------------------------------------------------------- the fault control
 
+// (dec2 F-31, the CD-03 `test-support` feature — the crash-test-seams
+// precedent applied here) Everything in this section exists ONLY
+// under engine-slice's test-support feature: the production build
+// compiles neither the fault vocabulary, nor the control, nor the
+// park latch, and the worker loop below never consults a fault cell
+// (the deterministic path is untouched — the fingerprint/save pins
+// hold byte-identical with the feature off). The arming tests carry
+// the matching cfg; the heavy-shard commands and the macOS
+// whole-battery leg enable the feature alongside crash-test-seams.
+
 /// The job kinds the after-faults key on.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobKind {
@@ -303,7 +320,9 @@ pub enum JobKind {
 
 /// Test-only deterministic fault control — PER WORKER INSTANCE (the
 /// established per-instance seam pattern of `JournalFaultControl`; no
-/// process-global statics, so parallel tests never collide).
+/// process-global statics, so parallel tests never collide). Exists
+/// only under the test-support feature.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum WorkerFault {
@@ -380,7 +399,9 @@ pub enum WorkerFault {
 }
 
 /// The shared per-instance fault setter/getter, plus the one-shot park
-/// latch the park faults wait on.
+/// latch the park faults wait on — test-support only, like every item
+/// in this section.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[derive(Clone, Default)]
 pub struct WorkerFaultControl {
@@ -395,6 +416,7 @@ pub struct WorkerFaultControl {
 /// timing-based "the worker holds the job" assumptions (the
 /// final-validation checkpoint's determinism audit: the tests wait on
 /// the actual event, never a guessed duration).
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[derive(Default)]
 struct ParkLatch {
@@ -403,6 +425,7 @@ struct ParkLatch {
     notified: Condvar,
 }
 
+#[cfg(feature = "test-support")]
 impl WorkerFaultControl {
     pub fn new() -> Self {
         Self::default()
@@ -499,7 +522,7 @@ fn worker_loop(
     rx: Receiver<Job>,
     mut store: SessionStore,
     health: Health,
-    fault: WorkerFaultControl,
+    #[cfg(feature = "test-support")] fault: WorkerFaultControl,
 ) {
     let _guard = DeathGuard(health.clone());
     for job in rx {
@@ -513,6 +536,11 @@ fn worker_loop(
         // sample (the observational-honesty rule in
         // `engine_persist::worker_stats`).
         let dequeued_at = Instant::now();
+        // (dec2 F-31) The fault-dispatch arms — test-support only; the
+        // production loop never consults the fault cell (with no fault
+        // armed every arm below is a pass-through, so gating them out
+        // is behavior-preserving — the fingerprint/save pins hold).
+        #[cfg(feature = "test-support")]
         match fault.current() {
             WorkerFault::None
             | WorkerFault::PanicAfter(_)
@@ -564,6 +592,10 @@ fn worker_loop(
             let _ = job.reply.send(Ok(WorkerReply::Canceled));
             continue;
         }
+        // (dec2 F-31) The begin-admission fault seam — test-support
+        // only (the arm below; the production loop reaches the append
+        // faults' absence and the execution boundary directly).
+        #[cfg(feature = "test-support")]
         if let MediumOp::BeginReclamation { .. } = job.op
             && fault.current() == WorkerFault::LoseBeginReply
         {
@@ -577,6 +609,10 @@ fn worker_loop(
             drop(job.reply);
             continue;
         }
+        // (dec2 F-31) The append fault seams — test-support only (the
+        // whole armed-append match; the production loop executes every
+        // admitted append directly).
+        #[cfg(feature = "test-support")]
         if let MediumOp::Append { .. } | MediumOp::AdmittedAppend { .. } = job.op {
             match fault.current() {
                 WorkerFault::FailAppendPreCommit => {
@@ -640,7 +676,9 @@ fn worker_loop(
         // refuse on it, never converting the uncertainty into a
         // confirmation (Installed) or a verified absence
         // (NotInstalled) — the isolated per-worker test-only
-        // passthrough, no production API widened.
+        // passthrough, no production API widened. (dec2 F-31) The seam
+        // is test-support only.
+        #[cfg(feature = "test-support")]
         if let MediumOp::ReconcileUnknown { .. } = job.op
             && matches!(fault.current(), WorkerFault::UnverifiableNextReconcile)
         {
@@ -653,12 +691,17 @@ fn worker_loop(
                 })));
             continue;
         }
+        // (dec2 F-31) The after-fault key computation — test-support
+        // only (job_kind feeds the PanicAfter arming below; with the
+        // feature off the loop executes and replies directly).
+        #[cfg(feature = "test-support")]
         let executed_kind = job_kind(&job.op);
         let reply = execute(&mut store, job.op);
         job.stats.record(job.class, job.admitted_at, dequeued_at);
         // An abandoned receiver fails this send; the worker ignores it and
         // never blocks (one reply per one-slot channel).
         let _ = job.reply.send(reply);
+        #[cfg(feature = "test-support")]
         if let Some(kind) = executed_kind
             && matches!(fault.current(), WorkerFault::PanicAfter(armed) if armed == kind)
         {
@@ -722,6 +765,9 @@ fn execute(store: &mut SessionStore, op: MediumOp) -> Result<WorkerReply, Medium
     }
 }
 
+/// (dec2 F-31) The after-faults' op classifier — test-support only,
+/// like the vocabulary it feeds.
+#[cfg(feature = "test-support")]
 fn job_kind(op: &MediumOp) -> Option<JobKind> {
     match op {
         MediumOp::Append { .. } | MediumOp::AdmittedAppend { .. } => Some(JobKind::Append),
@@ -1191,12 +1237,14 @@ impl MediumSource for WorkerSource {
 
 /// The campaign's single canonical I/O worker: the handle owns the
 /// thread's join, its queue admission, its health cell, and the test
-/// fault control. Spawn opens the ONE provider connection (moved into
-/// the thread) and reads the truthful [`SyncTier`] from it.
+/// fault control (the latter only under the test-support feature).
+/// Spawn opens the ONE provider connection (moved into the thread)
+/// and reads the truthful [`SyncTier`] from it.
 pub struct IoWorker {
     tx: Option<SyncSender<Job>>,
     health: Health,
     tier: SyncTier,
+    #[cfg(feature = "test-support")]
     fault: WorkerFaultControl,
     handle: Option<JoinHandle<()>>,
     stats: WorkerStatsCell,
@@ -1204,17 +1252,42 @@ pub struct IoWorker {
 
 impl IoWorker {
     /// Spawns the worker over the campaign location with the
-    /// provisional default queue capacity.
+    /// provisional default queue capacity (the production entrance —
+    /// no fault control exists in this shape).
+    #[cfg(not(feature = "test-support"))]
     pub fn spawn(location: &StoreLocation) -> Result<Self, MediumError> {
-        Self::spawn_with_faults(location, DEFAULT_QUEUE_CAPACITY, WorkerFaultControl::new())
+        Self::spawn_inner(location, DEFAULT_QUEUE_CAPACITY)
     }
 
-    /// The fault-controlled spawn (test-only surface).
+    /// Spawns the worker over the campaign location with the
+    /// provisional default queue capacity, arming a fresh fault
+    /// control (the test-support shape's default entrance —
+    /// behaviorally identical to the production spawn with no fault
+    /// set).
+    #[cfg(feature = "test-support")]
+    pub fn spawn(location: &StoreLocation) -> Result<Self, MediumError> {
+        Self::spawn_inner(location, DEFAULT_QUEUE_CAPACITY, WorkerFaultControl::new())
+    }
+
+    /// The fault-controlled spawn (test-only surface — the
+    /// test-support feature; the production build carries neither the
+    /// machinery nor this entrance).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn spawn_with_faults(
         location: &StoreLocation,
         capacity: usize,
         fault: WorkerFaultControl,
+    ) -> Result<Self, MediumError> {
+        Self::spawn_inner(location, capacity, fault)
+    }
+
+    /// The one spawn body (both entrances delegate here; the fault
+    /// cell threads through only under test-support).
+    fn spawn_inner(
+        location: &StoreLocation,
+        capacity: usize,
+        #[cfg(feature = "test-support")] fault: WorkerFaultControl,
     ) -> Result<Self, MediumError> {
         // The ONE provider connection — opened here, moved into the thread;
         // the proxies never open another.
@@ -1229,9 +1302,19 @@ impl IoWorker {
         let handle = thread::Builder::new()
             .name("canonical-io-worker".to_owned())
             .spawn({
-                let fault = fault.clone();
                 let health = Health(cell.clone());
-                move || worker_loop(rx, store, health, fault)
+                #[cfg(feature = "test-support")]
+                let fault = fault.clone();
+                move || {
+                    #[cfg(feature = "test-support")]
+                    {
+                        worker_loop(rx, store, health, fault)
+                    }
+                    #[cfg(not(feature = "test-support"))]
+                    {
+                        worker_loop(rx, store, health)
+                    }
+                }
             })
             .map_err(|error| MediumError::Io {
                 op: "io-worker spawn",
@@ -1242,6 +1325,7 @@ impl IoWorker {
             tx: Some(tx),
             health: Health(cell),
             tier,
+            #[cfg(feature = "test-support")]
             fault,
             handle: Some(handle),
             stats,
@@ -1401,7 +1485,10 @@ impl IoWorker {
         }
     }
 
-    /// Test-only: the per-instance fault control.
+    /// Test-only: the per-instance fault control (the test-support
+    /// feature; the production build carries neither the machinery
+    /// nor this accessor).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn fault_control(&self) -> WorkerFaultControl {
         self.fault.clone()

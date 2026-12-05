@@ -970,6 +970,7 @@ fn deterministic_early_window_hard_exit_recovers_through_the_covering() {
 /// scripted publication) — the recovery path that already worked
 /// (the episode filter skips the pre-snapshot plans) must be
 /// unchanged by the corrective.
+#[cfg(feature = "test-support")]
 #[test]
 fn deterministic_late_window_hard_exit_control_recovers() {
     let root = common::temp_root("s7-s6c4-late-window");
@@ -2276,6 +2277,7 @@ fn the_published_summary_identifies_the_verified_evidence_package() {
 /// move on. The stall is induced deterministically through the
 /// accepted `WorkerFault::StallEach` seam, inflating the action's
 /// capture-bearing confirmation inside the measured boundary.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_full_run_boundary_max_survives_the_rolling_window() {
     let cleaner = TestDir::new("boundary-run-max");

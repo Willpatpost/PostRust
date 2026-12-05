@@ -238,7 +238,9 @@ pub struct DemoOptions {
     /// disproved it: run 45104773498 recovered at 3300 where the
     /// test pins 3054). Never set by the binary's documented
     /// surface; exposed through the hidden flag for the interrupted-
-    /// run regression only.
+    /// run regression only. (dec2 F-31) The arming is test-support
+    /// only — a default build refuses the flag before the campaign
+    /// opens rather than silently running an un-parked experiment.
     #[doc(hidden)]
     pub park_publication_at_tick: Option<u64>,
     /// S6-C1 observational evidence collection (opt-in; `None` is the
@@ -987,6 +989,10 @@ pub struct PersistDemo {
     /// Test-only (the s6_soak late-window determinism seam — see
     /// [`DemoOptions::park_publication_at_tick`]): the scenario tick
     /// whose scripted publication parks the worker inside its append.
+    /// (dec2 F-31) The field, the setter, and the arming below exist
+    /// only under the test-support feature — the worker's fault
+    /// machinery is compiled out of production binaries.
+    #[cfg(feature = "test-support")]
     park_publication_at_tick: Option<u64>,
 }
 
@@ -1014,6 +1020,7 @@ impl PersistDemo {
             confirmed_revision: None,
             evidence: None,
             scenario: None,
+            #[cfg(feature = "test-support")]
             park_publication_at_tick: None,
         }
     }
@@ -1030,6 +1037,8 @@ impl PersistDemo {
     /// Test-only (the s6_soak late-window determinism seam — see
     /// [`DemoOptions::park_publication_at_tick`]): the scenario tick
     /// whose scripted publication parks the worker inside its append.
+    /// (dec2 F-31) Test-support only, like the field it sets.
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn park_publication_at(&mut self, tick: u64) {
         self.park_publication_at_tick = Some(tick);
@@ -1405,6 +1414,12 @@ impl PersistDemo {
                     // always outlasted the pure-sim ticks), so the
                     // parked case cannot deadlock: the exit kills
                     // the parked worker with the process.
+                    // (dec2 F-31) The arming is test-support only;
+                    // the machinery it arms is compiled out of
+                    // production binaries (a default build REFUSES
+                    // the flag before the campaign opens — see
+                    // run_persist_demo_headless).
+                    #[cfg(feature = "test-support")]
                     if self.park_publication_at_tick == Some(step.scenario_tick) {
                         self.session
                             .fault_control()
@@ -3900,6 +3915,22 @@ pub fn run_persist_demo(options: DemoOptions) -> Result<(), String> {
 /// and the report carries the preserved application failure
 /// alongside the independent close outcome.
 pub fn run_persist_demo_headless(options: DemoOptions) -> Result<HeadlessReport, String> {
+    // (dec2 F-31) The park seam's ARMING is test-support only — the
+    // worker's fault machinery is compiled out of production builds.
+    // A default build REFUSES the hidden flag VISIBLY, before
+    // anything opens (the same fail-closed rule as the integrated-
+    // soak check in the graphical twin): the flag exists to hold the
+    // scripted publication provably in flight, and silently running
+    // an un-parked experiment would corrupt exactly the recovery
+    // window the interrupted-run regression pins.
+    #[cfg(not(feature = "test-support"))]
+    if options.park_publication_at_tick.is_some() {
+        return Err(
+            "--park-publication-at-tick requires a test-support build: the worker's \
+             deterministic park seam is compiled out of production binaries (dec2 F-31)"
+                .into(),
+        );
+    }
     let timing = SimConfig::default();
     // S6-C1: the collector starts BEFORE the campaign opens — the
     // open/recovery boundary is the first latency family. A start
@@ -3979,6 +4010,10 @@ pub fn run_persist_demo_headless(options: DemoOptions) -> Result<HeadlessReport,
         ));
     }
     // The s6_soak late-window determinism seam (see DemoOptions).
+    // (dec2 F-31) The seam's consumption is test-support only; a
+    // default build refused the flag before the campaign opened, so
+    // this branch is unreachable there.
+    #[cfg(feature = "test-support")]
     if let Some(tick) = options.park_publication_at_tick {
         demo.park_publication_at(tick);
     }
