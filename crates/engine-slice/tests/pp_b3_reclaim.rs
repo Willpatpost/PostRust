@@ -303,12 +303,17 @@ fn the_two_phase_reclamation_retires_the_oldest_range_under_the_window() {
         // The records: the completion marker, the audit revision,
         // MK2, SK2, S3, MK1, C1, and the founding (S1, the
         // boundary's covering, and SK1 gone) — one more reclaimed,
-        // two more appended (the audit, then the terminal marker).
+        // five more appended (the audit, the begin, the three
+        // per-unit progress records, then the terminal marker).
         // (OC-C3 CP-2) The count accounts explicitly for the
         // executed retirement's durable begin revision (the
         // crossing's fresh admission — one additional canonical
         // revision between the audit and the marker).
-        assert_eq!(summary.records, 9);
+        // (E1P, §4.2) The count accounts explicitly for the
+        // executed retirement's per-unit point evidence — one
+        // additional canonical revision per deleted unit (three
+        // units here), journaled before each deletion.
+        assert_eq!(summary.records, 12);
         // S1's revision is genuinely absent.
         assert!(medium.read_record(&s1).is_err());
     }
@@ -487,19 +492,24 @@ fn r1_beginless_audited_campaign(dir: &TestDir, campaign: &str) -> (Hash, Hash, 
 
 #[test]
 fn the_r1_degraded_evidence_fails_closed_through_the_real_crossing() {
-    // (CP2-R2-B) The R1 entry-point matrix at the production
-    // crossing's NORMAL EXECUTION path: the genuine audit installed,
-    // the range's TOP unit record deleted (the mid-unit crash shape
-    // — the E1-legal deletion prefix, the manifest still pending on
-    // the remaining bytes), NO begin. The crossing's provider gate
-    // refuses the DEFINITE begin absence — the only rule that
-    // triggers the fresh admission — and the admission's
-    // first-execution evidence core fails closed on the missing
-    // original (the propagated typed outcome names the deleted
-    // identity): no retroactive begin, no new deletion, no terminal
-    // completion. On Windows the provider gate refuses the platform
-    // tier first (the independent ProcessCrashOnly proof) with the
-    // same no-forbidden-effect guarantees.
+    // (CP2-R2-B, §4.2-updated) The R1 entry-point matrix at the
+    // production crossing's NORMAL EXECUTION path: the genuine
+    // audit installed, the range's TOP unit record deleted with NO
+    // per-unit point evidence (the unevidenced absence — the
+    // mid-unit crash SHAPE, but lacking the durable progress record
+    // a genuine interruption journals before the deletion), NO
+    // begin. Under the 2026-12-04 §4.2 ruling the provider's
+    // execution gate refuses this absence BEFORE the begin-bound
+    // routing — the typed evidence-class refusal naming the
+    // corruption possibility — so the fresh admission is never
+    // even attempted (the November flow routed the same state into
+    // the admission, whose first-execution evidence core then
+    // failed closed on the missing original; the narrowed gate
+    // refuses earlier and by name): no retroactive begin, no new
+    // deletion, no terminal completion. On Windows the provider
+    // gate refuses the platform tier first (the independent
+    // ProcessCrashOnly proof) with the same no-forbidden-effect
+    // guarantees.
     let dir = TestDir::new("r1-crossing-degraded");
     let (audit, mk, ledger) = r1_beginless_audited_campaign(&dir, "r1-crossing-degraded");
     // THE DEGRADATION: the range's TOP unit record deleted (the
@@ -533,18 +543,21 @@ fn the_r1_degraded_evidence_fails_closed_through_the_real_crossing() {
             "the Windows provider gate refuses the platform tier: {error:?}"
         );
     } else {
-        // POSIX: the provider gate's definite begin absence triggers
-        // the crossing's fresh admission, whose first-execution
-        // evidence core fails closed on the missing original — the
-        // propagated typed outcome names the deleted identity.
+        // POSIX (§4.2): the provider gate's evidence-class refusal
+        // fires BEFORE the begin-bound routing — the top unit's
+        // absence carries no progress record and no preserved
+        // quarantine form (the sweep cannot preserve a file the
+        // degradation already removed), so the narrowed resume
+        // refuses typed; the definite begin absence beneath it is
+        // never reached (no fresh admission is attempted).
         assert!(
             matches!(
                 &error,
-                TransitionError::JournalFailed(PipelineError::Medium(
-                    MediumError::MissingObject { hash }
-                )) if *hash == top
+                TransitionError::JournalFailed(PipelineError::Medium(MediumError::Chain {
+                    rule: "reclaim/absence-without-progress-evidence"
+                }))
             ),
-            "the fresh admission fails closed on the missing original: {error:?}"
+            "the provider gate refuses the unevidenced absence: {error:?}"
         );
     }
     drop(crossing);
@@ -872,9 +885,13 @@ fn the_multi_checkpoint_example_the_mandatory_retirement_chain() {
         // executed retirement's durable begin revision — the
         // crossing's fresh admission published one additional
         // canonical revision between the audit and the marker.
+        // (E1P, §4.2) The count accounts explicitly for the
+        // executed retirement's per-unit point evidence — one
+        // additional canonical revision per deleted unit (six
+        // units here), journaled before each deletion.
         assert_eq!(
-            summary.records, 15,
-            "F, C1, C2, MK1, S3, COV3, C3, S4, COV4, C4, SK2, MK2, the audit, and the completion marker"
+            summary.records, 21,
+            "F, C1, C2, MK1, S3, COV3, C3, S4, COV4, C4, SK2, MK2, the audit, the begin, the six per-unit progress records, and the completion marker"
         );
     }
     // THE RANGE-1 KEY REUSE REJECTED — S2's key, preserved by MK1's
@@ -1340,9 +1357,15 @@ fn four_checkpoints_reclaim_sequentially_across_generations() {
             r1.eligible_records + r2.eligible_records + r3.eligible_records
         );
         // The walk: the three audits and their three completion
+        // The walk: the three audits and their three completion
         // markers, MK4, SK4, C5, COV5, S5, MK3, C4, MK2, C3, MK1,
         // C2, C1, and the founding.
-        assert_eq!(summary.records, 22);
+        // (OC-C3 CP-2 + E1P §4.2) The count accounts explicitly
+        // for each executed retirement's durable begin revision and
+        // per-unit point evidence — one begin plus one progress
+        // record per deleted unit (5 + 3 + 3 = 11 units across the
+        // three generations), journaled before each deletion.
+        assert_eq!(summary.records, 33);
     }
     // THE HISTORICAL UNIVERSE across generations: a key from MK1's
     // range (reclaimed at generation 1) still rejected after
@@ -1488,13 +1511,15 @@ fn a_real_death_after_the_audit_resumes_and_completes_to_convergence() {
         let mut medium = LocalFileMedium::open(dir.store()).unwrap();
         let summary = medium.validate().unwrap();
         assert_eq!(summary.reclaimed_records, 3);
-        // (OC-C3 CP-2) The count accounts explicitly for the
-        // executed retirement's durable begin revision — the
+        // (OC-C3 CP-2 + E1P §4.2) The count accounts explicitly for
+        // the executed retirement's durable begin revision — the
         // crossing's fresh admission published one additional
-        // canonical revision between the audit and the marker.
+        // canonical revision between the audit and the marker — and
+        // its per-unit point evidence (one additional canonical
+        // revision per deleted unit; three units here).
         assert_eq!(
-            summary.records, 9,
-            "F, C1, MK1, S3, SK2, MK2, the audit, and the completion marker — no second audit"
+            summary.records, 12,
+            "F, C1, MK1, S3, SK2, MK2, the audit, the begin, the three per-unit progress records, and the completion marker — no second audit"
         );
     }
 
@@ -1602,13 +1627,17 @@ fn a_real_death_mid_unit_converges_from_the_audited_manifest() {
             summary.reclaimed_records, 1,
             "SK1 alone is reclaimed so far"
         );
-        // (OC-C3 CP-2) The count accounts explicitly for the
-        // executed retirement's durable begin revision (the
+        // (OC-C3 CP-2 + E1P §4.2) The count accounts explicitly for
+        // the executed retirement's durable begin revision (the
         // crossing's fresh admission — one additional canonical
-        // revision between the audit and the marker).
+        // revision between the audit and the marker) AND the first
+        // unit's journaled point evidence — the durable progress
+        // record the interrupted PASS 1 appended BEFORE deleting
+        // SK1 (the §4.2 append-before-delete window the real death
+        // leaves behind).
         assert_eq!(
-            summary.records, 10,
-            "the walk: F, S1, the covering, C1, MK1, S3, SK2, MK2, and the audit"
+            summary.records, 11,
+            "the walk: F, S1, the covering, C1, MK1, S3, SK2, MK2, the audit, and SK1's journaled point evidence"
         );
     }
 
@@ -1651,11 +1680,15 @@ fn a_real_death_mid_unit_converges_from_the_audited_manifest() {
         );
         let summary = medium.validate().unwrap();
         assert_eq!(summary.reclaimed_records, 3);
-        // (OC-C3 CP-2) The count accounts explicitly for the
-        // executed retirement's durable begin revision (the
+        // (OC-C3 CP-2 + E1P §4.2) The count accounts explicitly for
+        // the executed retirement's durable begin revision (the
         // crossing's fresh admission — one additional canonical
-        // revision between the audit and the marker).
-        assert_eq!(summary.records, 9);
+        // revision between the audit and the marker) and its
+        // per-unit point evidence (one additional canonical revision
+        // per deleted unit; three units here — the resumed run and
+        // the clean twin journal the identical deterministic bytes,
+        // which is why the head equality above holds).
+        assert_eq!(summary.records, 12);
     }
     let remaining = std::fs::read_dir(dir.store().join("quarantine"))
         .map(|entries| entries.count())
@@ -1954,7 +1987,11 @@ fn a_real_death_at_the_last_unit_resumes_and_converges() {
             summary.reclaimed_records, 3,
             "every index member is a gap — record presence alone says complete"
         );
-        assert_eq!(summary.records, 8);
+        // (E1P §4.2) The count accounts explicitly for the three
+        // per-unit point-evidence records the interrupted PASS 1
+        // journaled BEFORE each deletion — the durable progress
+        // coverage that admits the resume.
+        assert_eq!(summary.records, 11);
     }
 
     // THE RESUME: the recovery plus the same retry — the whole-
@@ -1988,11 +2025,15 @@ fn a_real_death_at_the_last_unit_resumes_and_converges() {
         );
         let summary = medium.validate().unwrap();
         assert_eq!(summary.reclaimed_records, 3);
-        // (OC-C3 CP-2) The count accounts explicitly for the
-        // executed retirement's durable begin revision (the
+        // (OC-C3 CP-2 + E1P §4.2) The count accounts explicitly for
+        // the executed retirement's durable begin revision (the
         // crossing's fresh admission — one additional canonical
-        // revision between the audit and the marker).
-        assert_eq!(summary.records, 9);
+        // revision between the audit and the marker) and its
+        // per-unit point evidence (one additional canonical revision
+        // per deleted unit; three units here, all journaled by the
+        // child before its death — the resume re-journals nothing,
+        // so its only append is the marker).
+        assert_eq!(summary.records, 12);
     }
 
     // THE CONVERGENCE onto the twin: identical object sets, the
@@ -2155,16 +2196,18 @@ fn a_real_death_before_the_journal_retirement_resumes_and_completes() {
         let mut medium = LocalFileMedium::open(dir.store()).unwrap();
         let summary = medium.validate().unwrap();
         assert_eq!(summary.reclaimed_records, 3);
-        // (OC-C3 CP-2; P5) The count accounts explicitly for the
-        // executed retirement's durable begin revision (the
+        // (OC-C3 CP-2; P5; E1P §4.2) The count accounts explicitly
+        // for the executed retirement's durable begin revision (the
         // crossing's fresh admission — one additional canonical
-        // revision between the audit and the marker) AND the
-        // rotation's confirmed-ledger publication (the P5 head
-        // advance: the rotated campaign's ledger revision — one
-        // more canonical record between the campaign records and
-        // the audit; the CA-17 stage-2 design's "hash-chained into
-        // the chain itself").
-        assert_eq!(summary.records, 10);
+        // revision between the audit and the marker), the rotation's
+        // confirmed-ledger publication (the P5 head advance: the
+        // rotated campaign's ledger revision — one more canonical
+        // record between the campaign records and the audit; the
+        // CA-17 stage-2 design's "hash-chained into the chain
+        // itself"), AND the retirement's per-unit point evidence
+        // (one additional canonical revision per deleted unit;
+        // three units here).
+        assert_eq!(summary.records, 13);
     }
     let root_lock = {
         let name = dir
@@ -2622,7 +2665,11 @@ fn checkpoints_continue_across_reclamations_and_recover() {
         // completion marker — the audit retained in the ancestry,
         // MK1's reclaimed range skipped under its tables (MK2's
         // range still stands at this point).
-        assert_eq!(summary.records, 14);
+        // (OC-C3 CP-2 + E1P §4.2) The count accounts explicitly for
+        // the executed retirement's durable begin revision and its
+        // per-unit point evidence — one begin plus three progress
+        // records (the range's covering, S1, and SK1's own entry).
+        assert_eq!(summary.records, 17);
         let audit = medium.read_record(&audit1).unwrap();
         medium
             .read_object(audit.content_refs.first().unwrap())
@@ -2684,7 +2731,12 @@ fn checkpoints_continue_across_reclamations_and_recover() {
         // cycle's covering, S4, A1, MK2, MK1, C1, the founding, and
         // the two completion markers — both audits retained in the
         // ancestry, both reclaimed ranges skipped under the tables.
-        assert_eq!(summary.records, 20);
+        // (OC-C3 CP-2 + E1P §4.2) The count accounts explicitly for
+        // each executed retirement's durable begin revision and
+        // per-unit point evidence — two begins plus three progress
+        // records for MK1's range and two for MK2's (S3 and SK2's
+        // own entry).
+        assert_eq!(summary.records, 25);
         for report in [&report1, &report2, &report3, &report4] {
             let mk = medium.read_record(&report.mk).unwrap();
             medium

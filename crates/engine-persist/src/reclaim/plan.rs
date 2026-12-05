@@ -1056,10 +1056,14 @@ pub fn publish_reclamation_complete(
             rule: "reclamation-complete/range-unauthorized",
         });
     }
-    // P2-F4C: the v1-only execution boundary — the admitted source
+    // P2-F4C: the V1-only execution boundary — the admitted source
     // is a v1 audit, the batch index is zero (the v1 single-batch
-    // interpretation), and the v2 form is refused until the
-    // separately authorized v2 protocol exists.
+    // interpretation). The V2 `/2` batch form has its OWN admission
+    // (the §4.3-ruled `publish_reclamation_complete_v2` — the same
+    // discipline over the multi-batch protocol's marker); the V1
+    // WIRE cannot carry the `/2` payload, so the nonzero batch
+    // index remains a typed refusal HERE, never a silent
+    // reinterpretation of the V1 marker.
     if marker.batch != 0 {
         return Err(MediumError::Chain {
             rule: "reclamation-complete/batch-nonzero",
@@ -1137,6 +1141,200 @@ pub fn publish_reclamation_complete(
         rule: "epoch-regression",
     })?;
     let key = reclamation_complete_idempotency_key(&marker.mk, Some(marker.batch));
+    let record = RevisionRecord::regular(expected_parent, parent_epoch, tick)
+        .with_idempotency_key(key)
+        .with_content_refs(vec![object.hash()]);
+    let candidate = record.id();
+    let admitted = crate::medium::AdmittedAppend::generic(&record, &[object]);
+    let outcome = medium.append_admitted(admitted, Some(expected_parent))?;
+    Ok((candidate, outcome))
+}
+
+/// (§4.3, the 2026-12-04 ruling) Publishes the V2 `/2` Batch
+/// completion marker revision — the prior-batch completion
+/// evidence the ancestry accounting's trust graduation consumes.
+/// The `/2` admission-controlled completion-publication boundary:
+/// the SAME discipline as the V1 [`publish_reclamation_complete`]
+/// (P2-F4), extended to the batch-form marker the multi-batch
+/// protocol carries. The generic append REFUSES every
+/// completion-marker family domain (the accepted publication
+/// fence), so THIS boundary is the only install path for a `/2`
+/// marker — exactly the ruled installation discipline
+/// ("installable only through the admission-controlled
+/// `publish_reclamation_complete` boundary").
+///
+/// THE ADMISSION — every context binding is derived from the
+/// medium's own authenticated discoveries, never the caller's
+/// claims; a marker whose bindings disagree with the installed
+/// plan, the installed batch audit, or the provider-durable begin
+/// authority refuses typed with nothing mutated:
+///
+/// 1. The marker's MK carries a genuine installed plan, and the
+///    marker's `plan` binding is EXACTLY that plan's revision
+///    identity (the V2X identity-binding discipline).
+/// 2. The marker's batch index is a plan-defined batch, and its
+///    `audit` binding is EXACTLY the installed V2 audit revision
+///    for that batch — an audit whose own bindings (the MK, the
+///    SK, the batch, the range digest, the seed) agree with the
+///    plan and whose ordered unit records equal the plan's batch
+///    membership.
+/// 3. The marker's `begin` binding is EXACTLY the provider's own
+///    `verify_begin_authority_v2` revision for the MK (the OC-C3
+///    CP-2 discipline: no route publishes a beginless marker).
+/// 4. THE RECEIPT (P2-F4): the marker's certified obligations are
+///    checked against the ACTUAL post-execution state — every
+///    retiring record absent, the partition recomputed from the
+///    surviving chain, every mandatory identity absent, every
+///    deferred identity present and hash-verified — and the
+///    marker's four classification counters must equal the
+///    role-qualified counts derived from THAT verified partition
+///    (the C1 codec's consumer contract: counters are checkable
+///    precisely because a consumer re-derives them; the
+///    classification commitment digest itself rides as the
+///    executor's HISTORICAL claim — the C3-ratified commitment
+///    boundary, never rederived here).
+/// 5. The provider-internal residue (the quarantine forms): the
+///    mandatory-empty postcondition across every authenticated
+///    storage form.
+///
+/// The publication itself is the V1 shape: the marker object
+/// constructed IN-CRATE (this admission IS the authority — the
+/// generic gate's family refusal is what makes it the only entry),
+/// keyed deterministically by the MK and batch index through the
+/// `/2` key namespace, CAS-bound to the EXACT expected parent. A
+/// duplicate-key result is never alone proof of completion: the
+/// caller must discover and verify the existing marker's contents
+/// and underlying obligations (the accounting's chain-verified
+/// reader is exactly that verification).
+pub fn publish_reclamation_complete_v2(
+    medium: &mut dyn CanonicalMedium,
+    marker: &crate::batch_completion::BatchCompletionMarkerV2,
+    expected_parent: Hash,
+    tick: u64,
+) -> Result<(Hash, AppendOutcome), MediumError> {
+    // (1) THE PLAN — the MK's installed plan and the exact plan
+    // revision binding.
+    let Some((plan_revision, plan)) = find_installed_plan(medium, &marker.mk)? else {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/plan-not-installed",
+        });
+    };
+    if plan.mk != marker.mk {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/plan-key-mismatch",
+        });
+    }
+    if marker.plan != plan_revision {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/plan-mismatch",
+        });
+    }
+    // (2) THE BATCH AUDIT — the plan-defined batch and the exact
+    // installed V2 audit revision binding.
+    let Some(plan_batch) = plan.batches.iter().find(|b| b.index == marker.batch_index) else {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/batch-not-in-plan",
+        });
+    };
+    let Some((audit_revision, ledger)) =
+        find_installed_v2_audit(medium, &marker.mk, marker.batch_index)?
+    else {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/audit-not-installed",
+        });
+    };
+    if ledger.mk != marker.mk
+        || ledger.batch != marker.batch_index
+        || ledger.sk != plan.sk
+        || ledger.range_digest != plan.range_digest
+        || ledger.seed != plan.seed
+    {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/audit-binding",
+        });
+    }
+    let audit_unit_records: Vec<Hash> = ledger.units.iter().map(|unit| unit.record).collect();
+    if audit_unit_records != plan_batch.records {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/audit-order",
+        });
+    }
+    if marker.audit != audit_revision {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/audit-mismatch",
+        });
+    }
+    // (3) THE BEGIN AUTHORITY — the provider's own CP-1 capability,
+    // never a caller-supplied revision.
+    let begin = medium.verify_begin_authority_v2(&marker.mk)?;
+    if marker.begin != begin.id() {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/begin-mismatch",
+        });
+    }
+    // (4) THE RECEIPT — the actual post-execution state, and the
+    // role-qualified counters derived from it.
+    let partition = super::discovery::verify_completion_state_for_units(medium, &ledger.units)?;
+    // The role-qualified derivation: every distinct unit record is
+    // a mandatory Record entry (the partition's overlap refusal
+    // guarantees a retiring record is never deferred); the object
+    // entries are the partition's object identities, split by the
+    // verified survivor need. An identity carrying both roles (the
+    // record/object namespace collision) counts once per role —
+    // the (identity, role) classification semantics.
+    let unit_objects: std::collections::BTreeSet<Hash> = ledger
+        .units
+        .iter()
+        .flat_map(|unit| unit.objects.iter().copied())
+        .collect();
+    let mandatory_records = ledger.units.len() as u64;
+    let mandatory_objects = partition
+        .mandatory
+        .iter()
+        .filter(|identity| unit_objects.contains(identity))
+        .count() as u64;
+    let deferred_objects = partition
+        .deferred
+        .iter()
+        .filter(|identity| unit_objects.contains(identity))
+        .count() as u64;
+    if marker.counters.mandatory_records != mandatory_records
+        || marker.counters.deferred_records != 0
+        || marker.counters.mandatory_objects != mandatory_objects
+        || marker.counters.deferred_objects != deferred_objects
+    {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete-v2/counter-mismatch",
+        });
+    }
+    // (5) THE PROVIDER-INTERNAL RESIDUE — the quarantine forms.
+    let directive = ReclaimDirective {
+        audit_record: audit_revision,
+        units: ledger.units.clone(),
+    };
+    if medium.reclaim_pending(&directive)? {
+        return Err(MediumError::Chain {
+            rule: "reclamation-complete/mandatory-residue",
+        });
+    }
+    // The CAS-bound publication: the receipt is constructed
+    // IN-CRATE (the generic family gate makes this admission the
+    // only install path), the append's expected parent binding to
+    // the exact verified HEAD.
+    let bytes = marker.canonical_bytes();
+    let object = StoredObject::new(bytes)?;
+    let parent_epoch = medium.read_record(&expected_parent)?.epoch;
+    // (F-14) The construction-boundary guard: a provider-obtained
+    // epoch at u64::MAX has no representable successor — the typed
+    // refusal precedes the constructor (the medium's append-side
+    // checked linkage is the second layer).
+    parent_epoch.checked_add(1).ok_or(MediumError::Chain {
+        rule: "epoch-regression",
+    })?;
+    let key = crate::batch_completion::reclamation_complete_v2_idempotency_key(
+        &marker.mk,
+        marker.batch_index,
+    );
     let record = RevisionRecord::regular(expected_parent, parent_epoch, tick)
         .with_idempotency_key(key)
         .with_content_refs(vec![object.hash()]);

@@ -436,8 +436,30 @@ pub enum DeeperHistoryScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PriorBatchCompletionTrust {
     /// UNRATIFIED — the prior-batch premise is represented, never
-    /// certified.
+    /// certified: at least one prior batch of the accounted batch
+    /// has NO chain-verified `reclamation-complete/2` marker (the
+    /// marker absent, not installed on the canonical chain, or
+    /// failing the structural/context verification). The ruled
+    /// fail-closed default (C4: trust is proven or absent, never
+    /// assumed).
     Unratified,
+    /// CHAIN-VERIFIED (the 2026-12-04 §4.3 ruling) — EVERY prior
+    /// batch of the accounted batch carries an installed
+    /// `reclamation-complete/2` marker verified on the hash-chained
+    /// journal: the deterministic MK-and-batch key discovered on
+    /// the canonical chain, the record's regular shape and single
+    /// content object, the strictly decoded `/2` payload, and the
+    /// five context bindings (the MK, the plan revision, the batch
+    /// index, the batch's own audit revision, the begin revision).
+    /// The marker's classification commitment stays a HISTORICAL
+    /// claim (the C3-ratified commitment boundary — never
+    /// rederived); the trust is the chain's proof of the marker's
+    /// installation, never a certification of the classification
+    /// itself. The per-identity `conditional_on_prior_batches`
+    /// flag remains the DEPENDENCE fact it always was — the
+    /// graduation changes the trust status, never the dependence
+    /// representation.
+    ChainVerified { batches: u64 },
 }
 
 /// The explicit assumptions and limitations of the accounting.
@@ -2289,6 +2311,25 @@ pub fn account_batch_retirement(
         shared_references: shared.len() as u64,
         namespace_collisions: collisions.len() as u64,
     };
+    // (13b, §4.3 THE 2026-12-04 RULING — the graduation) THE
+    // PRIOR-BATCH COMPLETION-RECEIPT TRUST: every prior batch of
+    // the accounted batch carries an installed
+    // `reclamation-complete/2` marker, chain-verified, before the
+    // trust graduates. The dependence representation above is
+    // NEVER touched by this step — the premise and the per-identity
+    // conditional flags stay exactly as derived.
+    let prior_batch_completion_trust = prior_batch_completion_trust(
+        medium,
+        &PriorBatchTrustFacts {
+            head,
+            mk: *mk,
+            plan_revision,
+            begin_revision,
+            batch_index,
+        },
+        &plan,
+        &audit_locators,
+    )?;
     Ok(RetirementAccounting {
         source_mk: *mk,
         selected_batch: batch_index,
@@ -2325,7 +2366,7 @@ pub fn account_batch_retirement(
             } else {
                 DeeperHistoryScope::FoundingBoundary
             },
-            prior_batch_completion_trust: PriorBatchCompletionTrust::Unratified,
+            prior_batch_completion_trust,
         },
         scratch: ScratchReport {
             runs_written: facts.runs_written,
@@ -2333,6 +2374,149 @@ pub fn account_batch_retirement(
             entries_written: facts.entries_written,
             cleanup_residual: !cleanup_ok,
         },
+    })
+}
+
+/// (§4.3) The graduation's derived inputs — the accounting's own
+/// established facts the trust computation consumes, bundled for
+/// the computation boundary's arity (a value aggregate, never a
+/// new dependency edge: every field is a fact the accounting
+/// itself derived before this step).
+struct PriorBatchTrustFacts {
+    /// The canonical HEAD the marker-key descent starts from.
+    head: Hash,
+    /// The authenticated checkpoint's key-record identity (the
+    /// marker and audit keys' binding).
+    mk: Hash,
+    /// The installed plan's revision identity (the expected
+    /// context binding).
+    plan_revision: Hash,
+    /// The campaign's begin revision (the expected context
+    /// binding).
+    begin_revision: Hash,
+    /// The accounted batch's plan-defined index.
+    batch_index: u64,
+}
+
+/// (§4.3, the 2026-12-04 ruling) The prior-batch
+/// completion-receipt trust computation — the graduation gate. A
+/// prior batch of the accounted batch graduates the
+/// [`PriorBatchCompletionTrust`] only where its
+/// `reclamation-complete/2` marker is CHAIN-VERIFIED, a strictly
+/// stronger claim than the C2 structural reader's alone: the
+/// composition of (a) the marker's deterministic MK-and-batch key
+/// DISCOVERED through the authenticated gap-aware descent from the
+/// canonical HEAD (HEAD-ancestry membership — the claim the
+/// structural reader deliberately never makes, established here by
+/// the accepted [`discover_keyed_set_via`] walk under the same
+/// skip-table, cycle-guard, and bounded-descent discipline as the
+/// audit locators), and (b) the C2 structural verification over
+/// the discovered revision — the hash-verified record bytes, the
+/// regular single-content-object shape, the exact key, the strictly
+/// decoded `/2` payload, and ALL FIVE context bindings (the MK,
+/// the plan revision, the batch index, the batch's own audit
+/// revision, the campaign's begin revision) compared against
+/// expectations derived from the ACCOUNTING'S OWN discoveries —
+/// never caller-supplied and never the marker's own claims.
+///
+/// **The fail-closed discipline (C4):** trust is proven or absent,
+/// never assumed. A prior batch whose marker key is absent from
+/// the canonical chain, or whose discovered marker fails the
+/// structural or context verification (the corrupted, mismatched,
+/// or foreign-context shapes), keeps the whole trust UNRATIFIED —
+/// a present-but-unverifiable marker is exactly the not-proven
+/// case, never a corruption signal to be silently promoted. The
+/// marker's classification commitment is NEVER rederived here (the
+/// C3-ratified commitment boundary): it rides as the historical
+/// claim the publication boundary installed, and the trust is the
+/// chain's proof of the marker's installation under the exact
+/// batch context — never a certification of the classification
+/// itself. Discovery-level failures (a broken chain walk, a
+/// shape-corrupt keyed record) refuse the accounting typed, the
+/// same discipline as the audit-locator discovery — those are
+/// chain-integrity facts, not trust facts. The FIRST batch (no
+/// prior batches) has nothing to prove and stays UNRATIFIED (the
+/// fail-closed default the single-batch regressions pin).
+///
+/// **The cost:** ONE additional bounded descent over the marker
+/// keys, run only when prior batches exist — the same O(chain)
+/// walk class as the audit-locator discovery, never per batch.
+fn prior_batch_completion_trust(
+    medium: &mut dyn CanonicalMedium,
+    facts: &PriorBatchTrustFacts,
+    plan: &crate::reclaim::ReclaimPlan,
+    audit_locators: &std::collections::BTreeMap<Vec<u8>, (Hash, Hash)>,
+) -> Result<PriorBatchCompletionTrust, MediumError> {
+    // The accounted batch's prior batches (the premise's own
+    // membership — the same filter as the premise construction).
+    let prior_batches: Vec<&crate::reclaim::PlanBatch> = plan
+        .batches
+        .iter()
+        .filter(|batch| batch.index < facts.batch_index)
+        .collect();
+    if prior_batches.is_empty() {
+        // The first batch: no prior-batch completion receipts
+        // exist to prove — the fail-closed default, never a
+        // vacuous graduation.
+        return Ok(PriorBatchCompletionTrust::Unratified);
+    }
+    // (a) THE CHAIN DISCOVERY — one single-descent multi-key walk
+    // over every prior batch's deterministic /2 marker key. A key
+    // missing from the map is the marker's ABSENCE from the
+    // canonical chain (the legal never-published state), never a
+    // walk failure.
+    let marker_keys: std::collections::BTreeSet<Vec<u8>> = prior_batches
+        .iter()
+        .map(|batch| {
+            crate::batch_completion::reclamation_complete_v2_idempotency_key(&facts.mk, batch.index)
+        })
+        .collect();
+    let discovered =
+        discover_keyed_set_via(&mut MediumReads::new(medium), facts.head, &marker_keys)?;
+    // (b) THE STRUCTURAL AND CONTEXT VERIFICATION — every prior
+    // batch's discovered marker, against the accounting's own
+    // derived expectations.
+    for batch in &prior_batches {
+        let marker_key = crate::batch_completion::reclamation_complete_v2_idempotency_key(
+            &facts.mk,
+            batch.index,
+        );
+        let Some(&(marker_revision, _marker_object)) = discovered.get(&marker_key) else {
+            // The marker's absence: the fail-closed unratified
+            // default (C4).
+            return Ok(PriorBatchCompletionTrust::Unratified);
+        };
+        // The batch's own audit revision — located by the SAME
+        // authenticated descent the accounting's audit loading
+        // uses (the completeness refusal already guaranteed every
+        // plan-listed audit's presence; the defensive miss is the
+        // not-proven case, never a trust promotion).
+        let audit_key = reclamation_ledger_v2_idempotency_key(&facts.mk, batch.index);
+        let Some(&(audit_revision, _audit_object)) = audit_locators.get(&audit_key) else {
+            return Ok(PriorBatchCompletionTrust::Unratified);
+        };
+        let expected = crate::batch_completion::BatchCompletionContext {
+            mk: facts.mk,
+            plan: facts.plan_revision,
+            batch_index: batch.index,
+            audit: audit_revision,
+            begin: facts.begin_revision,
+        };
+        // The C2 structural reader over the chain-discovered
+        // revision: any refusal — the corrupt bytes, the wrong
+        // shape, the foreign context — is the not-proven case.
+        if crate::batch_completion::read_structural_batch_candidate(
+            &mut MediumReads::new(medium),
+            &marker_revision,
+            &expected,
+        )
+        .is_err()
+        {
+            return Ok(PriorBatchCompletionTrust::Unratified);
+        }
+    }
+    Ok(PriorBatchCompletionTrust::ChainVerified {
+        batches: prior_batches.len() as u64,
     })
 }
 
@@ -4393,6 +4577,207 @@ mod a3_tests {
                 namespace_collision: false,
             })
         );
+        drop(medium);
+        cleanup(&[root, journal, scratch]);
+    }
+
+    /// (§4.3, THE 2026-12-04 RULING — the graduation) The
+    /// prior-batch completion trust: every prior batch of the
+    /// accounted batch carries an installed
+    /// `reclamation-complete/2` marker ON the canonical chain —
+    /// the deterministic MK-and-batch idempotency key, the
+    /// regular single-content-object revision, the strictly
+    /// decoded `/2` payload with the five context bindings (the
+    /// MK, the plan revision, the batch index, the batch's own
+    /// audit revision, the campaign's begin revision) — and the
+    /// accounting's completion-receipt trust GRADUATES to
+    /// chain-verified. The dependence representation is UNTOUCHED
+    /// by the graduation (the ruled sentence: the flag stays the
+    /// dependence fact): the premise still names the prior
+    /// batches, the cross-batch shared object still carries the
+    /// per-identity conditional flag, and the exact partitions
+    /// are unchanged (the marker revisions and their payload
+    /// objects are live-chain survivors outside the candidate
+    /// universe). The marker's classification commitment is a
+    /// HISTORICAL claim (the C3-ratified commitment boundary —
+    /// never rederived), so the fixture's commitment digest is
+    /// arbitrary non-placeholder bytes.
+    #[test]
+    fn the_chain_verified_prior_batch_markers_graduate_the_completion_trust() {
+        let x = plain_object(b"a3-t5g-cross-batch-shared");
+        let (root, mut medium) = a3_store("t5g");
+        let journal = a3_journal("t5g");
+        let scratch = a3_scratch("t5g");
+        let steps: Vec<A3Step> = (0..6usize)
+            .map(|index| {
+                let objects = if index == 0 || index == 5 {
+                    vec![x.clone()]
+                } else {
+                    vec![plain_object(format!("a3-t5g-own-{index}").as_bytes())]
+                };
+                member_step(a3_member_key("t5g", index), objects)
+            })
+            .collect();
+        let facts = a3_campaign(&mut medium, "t5g", &journal, &steps, 500, false, None);
+        a3_complete(&mut medium, &facts.mk);
+        let (plan_record, plan) = crate::reclaim::find_installed_plan(&mut medium, &facts.mk)
+            .unwrap()
+            .unwrap();
+        assert!(plan.batches.len() >= 2, "the multi-batch fixture");
+        let oldest_batch = plan.batches.last().unwrap().index;
+        // The campaign's own V2 begin revision and each prior
+        // batch's own audit revision — the exact bindings the
+        // accounting derives from its own discoveries.
+        let begin_revision = medium.verify_begin_authority_v2(&facts.mk).unwrap().id();
+        // THE /2 MARKERS: one per prior batch, installed on the
+        // canonical chain at HEAD with the same structural shape
+        // the admission-controlled publication produces. The
+        // in-crate append (not `publish_reclamation_complete_v2`)
+        // is deliberate HERE: this fixture's batches are never
+        // executed (the a3 witness observes begin + audit only),
+        // so the real boundary's receipt would correctly refuse
+        // them — this is the READER-side graduation test (the
+        // chain-verified marker consumption), and the boundary's
+        // own admission discipline is proven separately by
+        // `the_v2_completion_publication_admits_only_the_verified_state`
+        // over a hand-completed batch.
+        for batch in plan
+            .batches
+            .iter()
+            .filter(|batch| batch.index < oldest_batch)
+        {
+            let (audit_revision, prior_ledger) =
+                crate::reclaim::find_installed_v2_audit(&mut medium, &facts.mk, batch.index)
+                    .unwrap()
+                    .unwrap_or_else(|| {
+                        panic!("the prior batch {} audit is installed", batch.index)
+                    });
+            let mandatory_objects: std::collections::BTreeSet<Hash> = prior_ledger
+                .units
+                .iter()
+                .flat_map(|unit| unit.objects.iter().copied())
+                .collect();
+            let marker = crate::batch_completion::BatchCompletionMarkerV2 {
+                mk: facts.mk,
+                plan: plan_record,
+                batch_index: batch.index,
+                audit: audit_revision,
+                begin: begin_revision,
+                commitment: crate::hash::hash_object(
+                    format!("a3-t5g-prior-commitment-{}", batch.index).as_bytes(),
+                ),
+                counters: crate::batch_completion::ClassificationCounters {
+                    mandatory_records: batch.records.len() as u64,
+                    deferred_records: 0,
+                    mandatory_objects: mandatory_objects.len() as u64,
+                    deferred_objects: 0,
+                },
+            };
+            let marker_object = StoredObject::new(marker.canonical_bytes()).unwrap();
+            let head = medium.head().unwrap().unwrap();
+            let epoch = medium.read_record(&head).unwrap().epoch;
+            let key = crate::batch_completion::reclamation_complete_v2_idempotency_key(
+                &facts.mk,
+                batch.index,
+            );
+            let record = crate::record::RevisionRecord::regular(head, epoch, 20 + batch.index)
+                .with_idempotency_key(key)
+                .with_content_refs(vec![marker_object.hash()]);
+            // The in-crate admitted append — the SAME install shape
+            // the V1 test-only installer uses (the
+            // corrupted-in-crate-path threat fixture's pattern: the
+            // PUBLIC generic append refuses the completion family
+            // by gate; this fixture stands in for the
+            // admission-controlled publication boundary main does
+            // not yet extend to batch markers, and the accounting's
+            // own verification is what must catch a bad one).
+            let admitted = crate::medium::AdmittedAppend::generic(
+                &record,
+                std::slice::from_ref(&marker_object),
+            );
+            medium.append_admitted(admitted, Some(head)).unwrap();
+        }
+        // THE GRADUATION: the accounting's completion-receipt
+        // trust names every prior batch chain-verified.
+        let result = account(
+            &mut medium,
+            &facts.mk,
+            oldest_batch,
+            &AccountingLimits::default(),
+            &scratch,
+        );
+        assert_eq!(
+            result.limitations.prior_batch_completion_trust,
+            PriorBatchCompletionTrust::ChainVerified {
+                batches: oldest_batch
+            },
+            "every prior batch's chain-verified /2 marker graduates the trust"
+        );
+        // THE DEPENDENCE UNTOUCHED: the premise still names the
+        // prior batches; the per-identity flag stays the
+        // dependence fact; the partitions are exactly the
+        // fixture's expectations.
+        assert!(matches!(
+            result.prior_batch_premise,
+            PriorBatchPremise::ConditionalOnPriorBatches { .. }
+        ));
+        assert_eq!(
+            result.classification_of(&x.hash(), StorageRole::Object),
+            Some(Classification::Mandatory {
+                conditional_on_prior_batches: true
+            })
+        );
+        let (expected_mandatory, expected_deferred, expected_shared) =
+            derive_expected(&facts, &plan, oldest_batch);
+        assert_eq!(result.mandatory, expected_mandatory);
+        assert_eq!(result.deferred, expected_deferred);
+        assert_eq!(result.shared_references, expected_shared);
+        drop(medium);
+        cleanup(&[root, journal, scratch]);
+    }
+
+    /// (§4.3, THE 2026-12-04 RULING — C4, the fail-closed pin) A
+    /// prior batch with NO installed `/2` completion marker keeps
+    /// the completion-receipt trust UNRATIFIED — the trust is
+    /// proven or absent, never assumed. The premise and the
+    /// per-identity conditional flag are unchanged (the
+    /// dependence representation never moves on trust status).
+    #[test]
+    fn the_absent_prior_batch_markers_keep_the_completion_trust_unratified() {
+        let (root, mut medium) = a3_store("t5h");
+        let journal = a3_journal("t5h");
+        let scratch = a3_scratch("t5h");
+        let steps: Vec<A3Step> = (0..6usize)
+            .map(|index| {
+                member_step(
+                    a3_member_key("t5h", index),
+                    vec![plain_object(format!("a3-t5h-own-{index}").as_bytes())],
+                )
+            })
+            .collect();
+        let facts = a3_campaign(&mut medium, "t5h", &journal, &steps, 500, false, None);
+        a3_complete(&mut medium, &facts.mk);
+        let (_plan_record, plan) = crate::reclaim::find_installed_plan(&mut medium, &facts.mk)
+            .unwrap()
+            .unwrap();
+        assert!(plan.batches.len() >= 2, "the multi-batch fixture");
+        let oldest_batch = plan.batches.last().unwrap().index;
+        let result = account(
+            &mut medium,
+            &facts.mk,
+            oldest_batch,
+            &AccountingLimits::default(),
+            &scratch,
+        );
+        assert_eq!(
+            result.limitations.prior_batch_completion_trust,
+            PriorBatchCompletionTrust::Unratified,
+            "marker absence keeps the trust unratified (fail-closed)"
+        );
+        assert!(matches!(
+            result.prior_batch_premise,
+            PriorBatchPremise::ConditionalOnPriorBatches { .. }
+        ));
         drop(medium);
         cleanup(&[root, journal, scratch]);
     }

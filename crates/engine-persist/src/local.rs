@@ -441,14 +441,24 @@ impl CanonicalMedium for LocalFileMedium {
         // helpers would wrong their other caller (the authorized
         // path, which DOES hold the lock); the doc is the audit's
         // prescribed arm.
-        let (ledger, _metadata, head) = self.authenticate_audit_locked(&directive.audit_record)?;
-        if ledger.units != directive.units {
+        //
+        // (§4.3) The DUAL-GENERATION admission: the probe
+        // authenticates EITHER ledger generation — a V1 campaign's
+        // single-batch audit or a V2 batch audit — because the
+        // completion-residue observation serves BOTH completion
+        // publications (the V1 boundary's and the `/2` boundary's
+        // residue checks hand the probe their own audit). The
+        // destructive `reclaim` keeps its V1-only generation gate;
+        // this probe never executes anything.
+        let (audit, _metadata, head) =
+            self.authenticate_audit_either_locked(&directive.audit_record)?;
+        if audit.units() != directive.units.as_slice() {
             return Err(MediumError::Chain {
                 rule: "reclaim/directive-units-mismatch",
             });
         }
-        let survivors = self.survivor_set_locked(head, &ledger)?;
-        let partition = crate::reclaim::partition_reclaim(&ledger.units, &survivors)?;
+        let survivors = self.survivor_set_locked(head, audit.units())?;
+        let partition = crate::reclaim::partition_reclaim(audit.units(), &survivors)?;
         for identity in &partition.mandatory {
             // (E5) The normal-path probe matches the deletion
             // discipline: hash-verify the bytes — a mismatched file

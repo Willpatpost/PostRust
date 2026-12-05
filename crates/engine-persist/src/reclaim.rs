@@ -43,6 +43,52 @@ mod execution;
 mod ledger;
 mod plan;
 
+/// (§4.3) The dual-generation audit authentication result — either
+/// ledger generation the canonical chain can carry, normalized to
+/// the facts every audit consumer needs. The PROBE paths (the
+/// providers' completion-residue observations) accept BOTH
+/// generations: a `/2` completion publication's residue check hands
+/// the probe the batch's V2 audit, and the probe must authenticate
+/// it with the SAME walk discipline as a V1 campaign audit. The
+/// DESTRUCTIVE execution boundaries accept only the V1 form (each
+/// provider's `authenticate_audit_locked`/`authenticate_audit_on`
+/// keeps the generation gate) — no v2 executor exists, and the
+/// generation split there is what keeps it that way (a V2 directive
+/// handed to `reclaim` refuses typed, the audit-not-canonical
+/// rule).
+pub(crate) enum AuthenticatedAudit {
+    V1(ReclamationLedger),
+    V2(ReclamationLedgerV2),
+}
+
+impl AuthenticatedAudit {
+    /// The retired checkpoint's key-record identity (the walk's
+    /// metadata-binding arm).
+    pub(crate) fn mk(&self) -> Hash {
+        match self {
+            AuthenticatedAudit::V1(ledger) => ledger.mk,
+            AuthenticatedAudit::V2(ledger) => ledger.mk,
+        }
+    }
+
+    /// The audit's complete deletion manifest (this batch's units).
+    pub(crate) fn units(&self) -> &[ReclaimUnit] {
+        match self {
+            AuthenticatedAudit::V1(ledger) => &ledger.units,
+            AuthenticatedAudit::V2(ledger) => &ledger.units,
+        }
+    }
+
+    /// The checkpoint bindings (the SK, the range digest, the
+    /// seed) — the post-walk agreement check.
+    pub(crate) fn bindings(&self) -> (Hash, [u8; 32], [u8; 32]) {
+        match self {
+            AuthenticatedAudit::V1(ledger) => (ledger.sk, ledger.range_digest, ledger.seed),
+            AuthenticatedAudit::V2(ledger) => (ledger.sk, ledger.range_digest, ledger.seed),
+        }
+    }
+}
+
 pub use discovery::{
     BeginReads, MediumReads, collect_bound_reclaimable_journal_files,
     collect_reclaimable_journal_files, find_installed_completion,
@@ -75,20 +121,23 @@ pub use ledger::{
     RECLAMATION_LEDGER_FAMILY, RECLAMATION_LEDGER_KEY_DOMAIN, RECLAMATION_LEDGER_V2_DOMAIN,
     RECLAMATION_LEDGER_V2_KEY_DOMAIN, RECLAMATION_LEDGER_V2_VERSION, RECLAMATION_LEDGER_VERSION,
     RECLAMATION_PLAN_DOMAIN, RECLAMATION_PLAN_DOMAIN_PREFIX, RECLAMATION_PLAN_KEY_DOMAIN,
-    RECLAMATION_PLAN_VERSION, ReclaimDirective, ReclaimOutcome, ReclaimPlan, ReclaimUnit,
-    ReclamationBegin, ReclamationComplete, ReclamationLedger, ReclamationLedgerV2,
-    V2BeginAuthorityEvidence, V2ExecutionReadiness, V2InstalledBegin,
-    enforce_completion_marker_gate, enforce_journal_root_binding_gate,
-    enforce_reclamation_begin_gate, enforce_reclamation_ledger_family_gate,
-    enforce_reclamation_plan_gate, is_reclamation_begin_family, is_reclamation_ledger_family,
-    journal_root_binding_idempotency_key, reclamation_begin_idempotency_key,
-    reclamation_complete_idempotency_key, reclamation_ledger_idempotency_key,
-    reclamation_ledger_v2_idempotency_key, reclamation_plan_idempotency_key,
+    RECLAMATION_PLAN_VERSION, RECLAMATION_PROGRESS_DOMAIN, RECLAMATION_PROGRESS_FAMILY,
+    RECLAMATION_PROGRESS_KEY_DOMAIN, RECLAMATION_PROGRESS_VERSION, ReclaimDirective,
+    ReclaimOutcome, ReclaimPlan, ReclaimUnit, ReclamationBegin, ReclamationComplete,
+    ReclamationLedger, ReclamationLedgerV2, ReclamationProgress, V2BeginAuthorityEvidence,
+    V2ExecutionReadiness, V2InstalledBegin, enforce_completion_marker_gate,
+    enforce_journal_root_binding_gate, enforce_reclamation_begin_gate,
+    enforce_reclamation_ledger_family_gate, enforce_reclamation_plan_gate,
+    enforce_reclamation_progress_gate, is_reclamation_begin_family, is_reclamation_ledger_family,
+    is_reclamation_progress_family, journal_root_binding_idempotency_key,
+    reclamation_begin_idempotency_key, reclamation_complete_idempotency_key,
+    reclamation_ledger_idempotency_key, reclamation_ledger_v2_idempotency_key,
+    reclamation_plan_idempotency_key, reclamation_progress_idempotency_key,
 };
 pub use plan::{
     create_campaign_bound_journal, publish_journal_root_binding, publish_reclamation_complete,
-    publish_reclamation_ledger, publish_reclamation_ledger_v2, publish_reclamation_plan,
-    publish_reclamation_plan_authorized,
+    publish_reclamation_complete_v2, publish_reclamation_ledger, publish_reclamation_ledger_v2,
+    publish_reclamation_plan, publish_reclamation_plan_authorized,
 };
 #[cfg(feature = "composite-test-fixture")]
 pub use plan::{test_only_install_begin_record, test_only_install_completion_marker};

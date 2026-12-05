@@ -2543,13 +2543,31 @@ jobs:
           # not platform-gated); the shard sum control moves
           # 2048 -> 2049 in step (composed with the CD-03 +4
           # through #166).
-          expected=923
+          # (dec2 CD-11 §4.2/§4.3, 2026-12-05, the reclamation
+          # evidence lane) +5 platform-uniform passed: the §4.2
+          # SQLite C1 pair (the prefix-absence external-degradation
+          # refusal + the completed-retry degradation-shape refusal)
+          # + the §4.3 accounting pair (the chain-verified
+          # prior-batch marker graduation + the absent-marker
+          # fail-closed witnesses, composite a3) + the §4.3 /2
+          # publication-boundary admission witness (the fabricated
+          # MK / wrong plan / not-in-plan / wrong audit / wrong
+          # begin / unexecuted / counter-mismatch refusals and the
+          # hand-completed positive install) — MEASURED 928/0/14 at
+          # the lane tree with this step's exact command and awk
+          # (exit 0, zero failures); Linux 923 -> 928, Darwin
+          # 920 -> 925 and Windows 869 -> 874 by the
+          # platform-uniform inference (none of the five is
+          # cfg-gated; the boundary witness's ProcessCrashOnly leg
+          # is the platform branch INSIDE one uniform test); the
+          # shard sum control moves 2049 -> 2054 in step.
+          expected=928
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=920 ;;
-            *) expected=869 ;;
+            Darwin) expected=925 ;;
+            *) expected=874 ;;
           esac
           expected_ignored=0
           expected_results=14

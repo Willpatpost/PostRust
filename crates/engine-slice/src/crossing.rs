@@ -2803,6 +2803,11 @@ impl<S: MediumSource> SessionCrossing<S> {
         // AUDITED range whose manifest IS fully satisfied (completed
         // — skipped, never repeated).
         let mut target: Option<ReclaimTarget> = None;
+        // (C1 routing, the 2026-12-04 §4.2 ruling) Whether the
+        // SELECTED target's medium side is already fully satisfied
+        // (no unit records, no pending objects) — the Phase B
+        // around-the-destructive-gate routing flag below.
+        let mut medium_complete = false;
         // (R4-L1) A marker whose historical attribution is mid-flight:
         // re-verified at the pass's end (a later retirement's
         // completion within this pass may resolve it).
@@ -2872,14 +2877,44 @@ impl<S: MediumSource> SessionCrossing<S> {
                         journal_dir.join(name).is_file()
                             || journal_dir.join(format!("{name}.lock")).is_file()
                     });
-                    if medium
+                    let objects_pending = medium
                         .reclaim_pending(&engine_persist::ReclaimDirective {
                             audit_record: record_id,
                             units: ledger.units.clone(),
                         })
-                        .map_err(PipelineError::Medium)?
-                        || journals_pending
-                    {
+                        .map_err(PipelineError::Medium)?;
+                    // (C1 routing, the 2026-12-04 §4.2 ruling) THE
+                    // UNIT-RECORD HALF of the whole-manifest
+                    // completion check: the medium side is satisfied
+                    // only when NO unit record remains either (the
+                    // record files/rows — a deferred-heavy execution
+                    // has few or no pending mandatory objects, yet
+                    // its present records ARE the remaining work).
+                    // This half decides whether Phase B may route
+                    // AROUND the destructive execution gate: a
+                    // fully satisfied medium manifest needs no
+                    // deletion pass, and the SQLite provider's C1 —
+                    // the unconditional external-degradation refusal
+                    // over ANY absent unit row — must never be
+                    // re-entered for the completed state it
+                    // correctly names (the completed state is the
+                    // MARKER's claim, established through the
+                    // admission-controlled completion boundary
+                    // below, whose begin authority is verified at
+                    // publication).
+                    let mut records_pending = false;
+                    for unit in &ledger.units {
+                        match medium.read_record(&unit.record) {
+                            Ok(_) => {
+                                records_pending = true;
+                                break;
+                            }
+                            Err(MediumError::MissingObject { .. }) => {}
+                            Err(other) => return Err(PipelineError::Medium(other).into()),
+                        }
+                    }
+                    if objects_pending || journals_pending {
+                        medium_complete = !objects_pending && !records_pending;
                         target = Some((*candidate, sk, metadata, Some((record_id, ledger))));
                         break;
                     }
@@ -3171,50 +3206,68 @@ impl<S: MediumSource> SessionCrossing<S> {
             audit_record: ledger_id,
             units: ledger.units.clone(),
         };
-        let removed_objects = match medium.reclaim(&directive) {
-            Ok(outcome) => outcome.removed,
-            Err(engine_persist::MediumError::Chain {
-                rule: "execution/begin-absent",
-            }) => {
-                // The one fresh-admission trigger.
-                let tick = medium
-                    .read_record(&ledger_id)
-                    .map_err(PipelineError::Medium)?
-                    .tick
-                    .saturating_add(1);
-                match medium
-                    .begin_reclamation(&ledger_id, &oldest_mk, tick)
-                    .map_err(PipelineError::Medium)?
-                {
-                    engine_persist::reclaim::BeginPublicationOutcome::Accepted { tier, .. }
-                        if tier == engine_persist::SyncTier::TransactionalWalFull
-                            || tier == engine_persist::SyncTier::FullPosixSequence =>
+        // (C1 routing, §4.2) THE COMPLETED-MEDIUM SKIP: when the
+        // selection's whole-manifest check found the medium side
+        // fully satisfied (no unit records, no pending objects or
+        // quarantine residue — only the journal side remaining),
+        // Phase B routes AROUND the destructive execution gate:
+        // there is nothing for it to delete, and re-entering it
+        // would demand a deletion pass over an all-absent unit
+        // manifest — on the SQLite provider exactly the C1
+        // unconditional refusal (correctly so: the atomic boundary
+        // never produces that state itself). The authorization is
+        // not bypassed: the completion marker's admission below
+        // verifies the begin authority against the live medium,
+        // fail-closed.
+        let removed_objects = if medium_complete {
+            0
+        } else {
+            match medium.reclaim(&directive) {
+                Ok(outcome) => outcome.removed,
+                Err(engine_persist::MediumError::Chain {
+                    rule: "execution/begin-absent",
+                }) => {
+                    // The one fresh-admission trigger.
+                    let tick = medium
+                        .read_record(&ledger_id)
+                        .map_err(PipelineError::Medium)?
+                        .tick
+                        .saturating_add(1);
+                    match medium
+                        .begin_reclamation(&ledger_id, &oldest_mk, tick)
+                        .map_err(PipelineError::Medium)?
                     {
-                        // The ONE bounded retry — the provider's
-                        // execution gate re-verifies the begin under
-                        // its own coordination.
-                        medium
-                            .reclaim(&directive)
-                            .map_err(PipelineError::Medium)?
-                            .removed
-                    }
-                    _other => {
-                        // A membership-only, duplicate, absent, or
-                        // otherwise unacknowledged publication is
-                        // never treated as a newly acknowledged
-                        // durable one: fail closed for this pass (a
-                        // subsequent authorized pass rediscovers the
-                        // installed begin through the provider's own
-                        // execution gate — never a second
-                        // publication).
-                        return Err(TransitionError::InstallIncompatible {
-                            region: 0,
-                            detail: "reclaim/begin-publication-unacknowledged",
-                        });
+                        engine_persist::reclaim::BeginPublicationOutcome::Accepted {
+                            tier, ..
+                        } if tier == engine_persist::SyncTier::TransactionalWalFull
+                            || tier == engine_persist::SyncTier::FullPosixSequence =>
+                        {
+                            // The ONE bounded retry — the provider's
+                            // execution gate re-verifies the begin under
+                            // its own coordination.
+                            medium
+                                .reclaim(&directive)
+                                .map_err(PipelineError::Medium)?
+                                .removed
+                        }
+                        _other => {
+                            // A membership-only, duplicate, absent, or
+                            // otherwise unacknowledged publication is
+                            // never treated as a newly acknowledged
+                            // durable one: fail closed for this pass (a
+                            // subsequent authorized pass rediscovers the
+                            // installed begin through the provider's own
+                            // execution gate — never a second
+                            // publication).
+                            return Err(TransitionError::InstallIncompatible {
+                                region: 0,
+                                detail: "reclaim/begin-publication-unacknowledged",
+                            });
+                        }
                     }
                 }
+                Err(other) => return Err(PipelineError::Medium(other).into()),
             }
-            Err(other) => return Err(PipelineError::Medium(other).into()),
         };
         // THE MEDIUM-COMMITTED/JOURNAL-RETIREMENT-UNCOMMITTED crash
         // seam (test-only — see [`ARM_RECLAIM_AFTER_MEDIUM`], the
@@ -4894,6 +4947,34 @@ fn walk_checkpoint_range(
                 });
             }
             engine_persist::reclaim::ReclamationBegin::decode(&bytes)
+                .map_err(PipelineError::Format)?;
+            walked.push(WalkedRecord {
+                record,
+                kind: RangeKind::Anchor,
+            });
+        } else if engine_persist::reclaim::is_reclamation_progress_family(&domain) {
+            // (E1P, the 2026-12-04 §4.2 ruling) The per-unit
+            // reclamation progress record — the durable point
+            // evidence a PASS 1 execution journals before each
+            // unit's deletion: RETAINED EVIDENCE (the execution's
+            // own accounting record, exactly like the begin arm —
+            // it is never a reclaimable snapshot publication),
+            // strict-decoded (an invalid progress object refuses
+            // the checkpoint, never merely skipped). A
+            // progress-FAMILY domain other than the ratified /1 is
+            // UNSUPPORTED, not ignorable content. Reader
+            // recognition is NOT execution evidence: encountering
+            // a progress record never licenses a resume, a
+            // completion certification, or attribution (the
+            // coverage verification belongs to the provider's
+            // execution gate).
+            if domain != engine_persist::reclaim::RECLAMATION_PROGRESS_DOMAIN {
+                return Err(TransitionError::InstallIncompatible {
+                    region: 0,
+                    detail: "checkpoint-walk/progress-unsupported-version",
+                });
+            }
+            engine_persist::reclaim::ReclamationProgress::decode(&bytes)
                 .map_err(PipelineError::Format)?;
             walked.push(WalkedRecord {
                 record,
