@@ -107,6 +107,10 @@
 #      resolution re-measure composes the flake corrective's
 #      +1 with this lane's +36 — g1 648 -> 684, heavy
 #      1009 -> 1045) — 684/1045/69/93),
+#      then the 2026-12-05 dec2 R4-1a lane (the Rust-native
+#      behavior seam): g1 +2 (the gatehouse captured-input replay's
+#      double-run identity + the typed fail-visible divergence teeth)
+#      — g1 684 -> 686, heavy 1045 -> 1047 — 686/1047/69/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -311,7 +315,14 @@ n=$(grep -c 'expected_results=' "$wf")
 # pair is cfg(unix)-gated with its store helper, so Windows gains
 # the other three (869 -> 872). No engine-slice test count moved
 # (the heavy pins stand).
-aggregate_passed=2054
+# (dec2 R4-1a, 2026-12-05, the Rust-native behavior seam) +2 core:
+# the engine-core behavior seam's replay/ticking and typed-divergence
+# witnesses — the shard sum moves 2054 -> 2056, MEASURED 719/2/25
+# at this tree with the shard core step's exact command (exit 0,
+# zero failures, the workflow's own awk); the core Darwin pin moves
+# 650 -> 652 by the platform-uniform inference (engine-core only,
+# no cfg gates, no new binaries).
+aggregate_passed=2056
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -380,10 +391,10 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=650' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=652' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 650/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 652/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
@@ -563,7 +574,13 @@ done
 # head (main 526f018 merged into ee/dec2-d1) with the CI's
 # exact command pair incl. the --doc leg, exit 0, zero
 # failures (ignored 69 and result lines 93 unmoved).
-[ "$heavy_sum_p" -eq 1045 ] && note "the three heavy-group passed pins sum to the current aggregate (1045)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1045"
+# (dec2 R4-1a, 2026-12-05, the Rust-native behavior seam) +2 g1:
+# the gatehouse captured-input replay's double-run identity and the
+# typed fail-visible divergence teeth — g1 684 -> 686 and the heavy
+# sum 1045 -> 1047, MEASURED at this tree with the CI's exact
+# command pair incl. the --doc leg, exit 0, zero failures (ignored
+# 69 and result lines 93 unmoved).
+[ "$heavy_sum_p" -eq 1047 ] && note "the three heavy-group passed pins sum to the current aggregate (1047)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1047"
 [ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 

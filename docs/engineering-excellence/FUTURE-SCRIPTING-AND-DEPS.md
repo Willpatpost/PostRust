@@ -1,7 +1,11 @@
 # FUTURE-WORK: scripting, dependencies, physics
 
 **Status:** owner-ratified directions from the 2026-11-29 discussion (D-EE-13 in
-`DECISIONS.md`). Nothing built yet. Companion: `FUTURE-APP.md`.
+`DECISIONS.md`). Ladder step 1 (the Rust-native behavior seam) is implemented:
+`engine_core::behavior` defines the deterministic step/replay contract and
+`engine_slice::behavior_replay` is its first consumer, the gatehouse replay
+fixture. Rhai, wasmi, the later rungs, the dependency-elimination items, and the
+dynamics layer remain future work. Companion: `FUTURE-APP.md`.
 
 ## Scripting: support all major languages — via ONE seam, MANY hosts
 

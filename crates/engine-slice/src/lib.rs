@@ -23,6 +23,7 @@ pub mod app;
 #[cfg(feature = "sqlite")]
 pub mod backup;
 pub mod behavior_measurement;
+pub mod behavior_replay;
 pub mod benchmark;
 // E10 (the project-review headless-consumer finding): the
 // whole-module presentation surface — every SDL shell mode, the
