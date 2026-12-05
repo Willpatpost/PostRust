@@ -1,0 +1,43 @@
+{
+ "runner": "scripts/perf-baseline.sh",
+ "summarizer": "scripts/perf-baseline-summary.py",
+ "routes": [
+  {
+   "route": "w10-audio-callback",
+   "kind": "timing",
+   "workloads": "W10 audio-callback-input \u2014 the standalone release timing harness (the dec2 w10w11 lane's named wrapper): the REAL trigger projection over a fixed 64-tick schedule (ordering + fixed-tick outcomes, the overflow tick's typed refusal) and the REAL SDL3 device-layer mixer driven through the boolean-sink seam \u2014 the identical run_callback body SDL's audio thread runs \u2014 across idle/footstep/burst/pool-saturating/bed/pressure/ring-overflow/multi-chunk/rejected-write cells, plus the publication path's lock-held submit cost ladder, the drain's try_lock deferral under real producer contention, the callback bodies' allocation windows under the host-alloc counting seam, and both device arms (Real: this pod's typed refusal; Dummy: dispatch-level software cadence)",
+   "runs": 11,
+   "exits": [
+    0
+   ],
+   "identity": "IDENTICAL",
+   "metrics": 136,
+   "wall_ms_median": 2233
+  },
+  {
+   "route": "w11-editor-cold",
+   "kind": "timing",
+   "workloads": "W11 editor-cold-interactive \u2014 the dec2 w10w11 lane's fresh-process arm battery (everything measurable OUTSIDE the hub on this deviceless pod): --app new (cold create + first save), --app open (cold open, non-mutating), --app move (the edit/save gesture), and the documented release --ignored sample-project generator (the m5e assembly \u2014 the heaviest cold-authoring equivalent), each with the runner's /proc RSS/VmHWM sampling and per-run artifact digests (the project/save-equivalence oracle).",
+   "runs": 44,
+   "exits": [
+    0
+   ],
+   "identity": "new: IDENTICAL; open: IDENTICAL; move: IDENTICAL; sample: IDENTICAL",
+   "arms": {
+    "new": {
+     "wall_ms_median": 107
+    },
+    "open": {
+     "wall_ms_median": 106
+    },
+    "move": {
+     "wall_ms_median": 107
+    },
+    "sample": {
+     "wall_ms_median": 213
+    }
+   }
+  }
+ ],
+ "defects": []
+}

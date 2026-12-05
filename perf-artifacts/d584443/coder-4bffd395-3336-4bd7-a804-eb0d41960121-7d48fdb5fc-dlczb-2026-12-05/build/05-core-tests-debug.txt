@@ -1,0 +1,6 @@
+   Compiling engine-core v0.1.0 (/home/coder/PostRust-worktrees/dec2-w10w11/crates/engine-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.37s
+  Executable unittests src/lib.rs (/tmp/opencode/dec2-w10w11-session-build/debug/deps/engine_core-733922509224a7a7)
+  Executable tests/spatial_query_allocations.rs (/tmp/opencode/dec2-w10w11-session-build/debug/deps/spatial_query_allocations-fc28bfb9bd2924f3)
+  Executable tests/spine_allocations.rs (/tmp/opencode/dec2-w10w11-session-build/debug/deps/spine_allocations-ee189fc03381207d)
+  Executable tests/spine_queued_transition_allocations.rs (/tmp/opencode/dec2-w10w11-session-build/debug/deps/spine_queued_transition_allocations-0ddb0694a71524c0)
