@@ -24,11 +24,20 @@ use engine_persist::{
     active_journal_path,
 };
 use engine_slice::npc::{NpcConfig, NpcWorld, install_initial_schedules};
-use engine_slice::orchestration::{
-    CompletionAck, CompletionDisposition, OrchestratedSession, PublicationOutcome,
-};
+use engine_slice::orchestration::{OrchestratedSession, PublicationOutcome};
+// (dec2 F-31) The completion-vocabulary names reach only the
+// fault-arming tests below; test-support only.
+#[cfg(feature = "test-support")]
+use engine_slice::orchestration::{CompletionAck, CompletionDisposition};
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::{SessionStore, StoreLocation};
+// (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
+// precedent applied to the worker's fault-control machinery) The
+// fault vocabulary is compile-time isolated under test-support; the
+// arming tests below carry the matching cfg, so the feature-enabled
+// shards run them exactly as before (the default build compiles
+// them out).
+#[cfg(feature = "test-support")]
 use engine_slice::worker::WorkerFault;
 
 mod common;
@@ -392,6 +401,7 @@ fn scan_oracle(path: &std::path::Path) -> BTreeSet<TransactionId> {
 /// canceled before the job starts is a definite non-event (the
 /// journal untouched by it), and the captured membership equals the
 /// scan's exactly.
+#[cfg(feature = "test-support")]
 #[test]
 fn oracle_membership_with_a_canceled_publication() {
     let dir = TestDir::new("oracle-cancel");
@@ -571,6 +581,7 @@ fn oracle_membership_on_a_stale_submission() {
 /// ORACLE — the lost worker reply: the Unknown disposition's retained
 /// record carries the capture-time membership (the possibly executed
 /// append was medium-side; the journal stood).
+#[cfg(feature = "test-support")]
 #[test]
 fn oracle_membership_on_a_lost_worker_reply() {
     let dir = TestDir::new("oracle-lost-reply");
@@ -637,6 +648,7 @@ fn oracle_membership_at_close() {
 /// through the maintenance reconciliation that resolves it (then
 /// acknowledgeable as Reconciled), the bulk form removes exactly the
 /// settled set, and the paging slice reads the surviving ledger.
+#[cfg(feature = "test-support")]
 #[test]
 fn acknowledgement_bounds_settled_completions_and_retains_unknowns() {
     let dir = TestDir::new("acknowledgement");

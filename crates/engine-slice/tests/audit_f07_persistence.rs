@@ -51,14 +51,28 @@
 mod common;
 
 use std::path::PathBuf;
+// (dec2 F-31) The head-of-line test's empty-slot vocabulary and its
+// bounded park wait reach only the fault-arming test below;
+// test-support only.
+#[cfg(feature = "test-support")]
 use std::sync::mpsc::TryRecvError;
-use std::time::{Duration, Instant};
+#[cfg(feature = "test-support")]
+use std::time::Duration;
+use std::time::Instant;
 
 use engine_persist::{
     AppendOutcome, CanonicalMedium, Hash, RevisionRecord, StoredObject, SyncTier,
 };
 use engine_slice::store::{MediumSource, StoreLocation};
-use engine_slice::worker::{DEFAULT_QUEUE_CAPACITY, IoWorker, WorkerFault, WorkerFaultControl};
+use engine_slice::worker::IoWorker;
+// (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
+// precedent applied to the worker's fault-control machinery) The
+// fault vocabulary, the control, and the spawn capacity are
+// compile-time isolated under test-support; the arming tests below
+// carry the matching cfg, so the feature-enabled shards run them
+// exactly as before (the default build compiles them out).
+#[cfg(feature = "test-support")]
+use engine_slice::worker::{DEFAULT_QUEUE_CAPACITY, WorkerFault, WorkerFaultControl};
 
 // ------------------------------------------------------------ the fixtures
 
@@ -539,6 +553,7 @@ fn f07_cold_reopen_recovery_latency() {
 /// 5. The authoritative revision state remains correct: the head
 ///    is `r2`, the height accounts for the founding load plus both
 ///    appends, and the full-chain validation passes.
+#[cfg(feature = "test-support")]
 #[test]
 fn f07_head_of_line_queue_ordering_is_deterministic() {
     let db = temp_db("hol-order");

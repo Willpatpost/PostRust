@@ -1175,7 +1175,10 @@ impl OrchestratedSession {
         self.crossing.key_phase(id)
     }
 
-    /// Test-only: the worker's per-instance fault control.
+    /// Test-only: the worker's per-instance fault control (the
+    /// test-support feature — the production build carries neither
+    /// the machinery nor this passthrough).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn fault_control(&self) -> crate::worker::WorkerFaultControl {
         self.worker.fault_control()

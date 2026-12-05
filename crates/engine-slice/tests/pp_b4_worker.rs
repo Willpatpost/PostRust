@@ -13,7 +13,11 @@
 //! authoritative crossing operation closed.
 
 use std::path::{Path, PathBuf};
+// (dec2 F-31) The child-process runner and its arc-based fault
+// plumbing reach only the test-support-gated tests below.
+#[cfg(feature = "test-support")]
 use std::process::Command;
+#[cfg(feature = "test-support")]
 use std::sync::Arc;
 
 use engine_core::{LodLevel, PresenceSample, Spine};
@@ -21,14 +25,28 @@ use engine_persist::{
     AppendOutcome, AuthorityMode, AwardCheckpoint, CanonicalMedium, ChainSummary, CommitOutcome,
     CommitPipeline, ConfirmationReceipt, ConsequenceEnvelope, ConsequenceId, CounterValues,
     Coverage, DurabilityClass, MediumError, OccurrenceSpan, RevisionRecord, SignalLane,
-    SourceBaseline, SourcePosition, StoredObject, T1Journal, UnknownReason,
-    WORKER_STATS_SAMPLE_RING, WorkerOpClass,
+    SourceBaseline, SourcePosition, StoredObject, T1Journal, WORKER_STATS_SAMPLE_RING,
+    WorkerOpClass,
 };
+// (dec2 F-31) UnknownReason reaches only the fault-arming tests
+// below (the uncertain-class assertions); test-support only.
+#[cfg(feature = "test-support")]
+use engine_persist::UnknownReason;
 use engine_slice::crossing::{SessionCrossing, TransitionError};
 use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT, install_initial_schedules};
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::{MediumSource, SessionStore, StoreLocation};
-use engine_slice::worker::{DEFAULT_QUEUE_CAPACITY, IoWorker, MediumOp, WorkerFault};
+use engine_slice::worker::{IoWorker, MediumOp};
+// (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
+// precedent applied to the worker's fault-control machinery) The
+// fault vocabulary and the fault-spawn capacity are compile-time
+// isolated under test-support; the arming tests below (including
+// the real-child exit family and its runner) carry the matching
+// cfg, so the feature-enabled shards run them exactly as before
+// (the default build compiles them out; the plain probe surface
+// stays ungated).
+#[cfg(feature = "test-support")]
+use engine_slice::worker::{DEFAULT_QUEUE_CAPACITY, WorkerFault};
 
 mod common;
 
@@ -204,6 +222,7 @@ fn worker_parity_with_the_legacy_provider_sqlite() {
 /// The cached durability tier is TRUTHFUL (read from the actual
 /// provider at spawn) and needs NO worker round trip: it returns
 /// while the worker is stalled mid-job.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_cached_durability_tier_is_truthful_without_a_round_trip() {
     let file_dir = TestDir::new("tier-file");
@@ -267,6 +286,7 @@ fn the_sqlite_truncate_checkpoint_forwards() {
 /// a queue sender to the ONE serialization point: with the worker
 /// stalled, operations from independent handles all wait on the same
 /// single-threaded execution, then complete.
+#[cfg(feature = "test-support")]
 #[test]
 fn worker_proxies_share_the_one_serialization_point() {
     let dir = TestDir::new("serialized");
@@ -290,6 +310,7 @@ fn worker_proxies_share_the_one_serialization_point() {
 /// The bounded queue saturates and the REQUIRED operations complete
 /// after the earlier queued work drains: 96 jobs (capacity 64) from 8
 /// threads, all green.
+#[cfg(feature = "test-support")]
 #[test]
 fn bounded_queue_saturation_completes_required_work() {
     let dir = TestDir::new("saturation");
@@ -318,6 +339,7 @@ fn bounded_queue_saturation_completes_required_work() {
 /// A worker PANIC is detected through the health cell — without
 /// polling any completion — and every subsequent operation fails the
 /// typed worker-unavailable error.
+#[cfg(feature = "test-support")]
 #[test]
 fn panic_detection_without_completion_polling() {
     let dir = TestDir::new("panic");
@@ -385,6 +407,7 @@ fn graceful_stop_and_join_after_accepted_work() {
 /// acknowledgment and never a definite failure: the proxy surfaces
 /// `Unknown { WorkerReplyLost }` while the store actually holds the
 /// revision (the oracle proves it — reconciliation's job).
+#[cfg(feature = "test-support")]
 #[test]
 fn no_false_acknowledgment_after_a_lost_append_reply() {
     let dir = TestDir::new("lost-reply");
@@ -428,6 +451,7 @@ fn no_false_acknowledgment_after_a_lost_append_reply() {
 /// reply; exit 14: before the append executes). No env → no-op (the
 /// established `--exact` child pattern — this fn IS the test the
 /// child selects).
+#[cfg(feature = "test-support")]
 #[test]
 fn pp_b4_child_exit() {
     let Ok(store_path) = std::env::var("S7_PP_B4_CHILD_STORE") else {
@@ -504,6 +528,7 @@ fn pp_b4_child_exit() {
     let _ = pipeline.commit_canonical();
 }
 
+#[cfg(feature = "test-support")]
 fn run_child(dir: &TestDir, mode: u8) {
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "pp_b4_child_exit", "--nocapture"])
@@ -518,6 +543,7 @@ fn run_child(dir: &TestDir, mode: u8) {
 /// Real child death AFTER the append committed, BEFORE its reply
 /// (exit 13): the revision IS durably installed, and the fresh
 /// recovery confirms the key exactly-once (nothing left to commit).
+#[cfg(feature = "test-support")]
 #[test]
 fn real_child_exit_13_after_commit_before_reply() {
     let dir = TestDir::new("child-13");
@@ -540,6 +566,7 @@ fn real_child_exit_13_after_commit_before_reply() {
 /// Real child death BEFORE the append executes (exit 14): the
 /// revision is NOT installed, and the fresh recovery completes the
 /// confirmation from the journal evidence — exactly one installation.
+#[cfg(feature = "test-support")]
 #[test]
 fn real_child_exit_14_before_execution() {
     let dir = TestDir::new("child-14");
@@ -710,6 +737,7 @@ fn explicit_poison_prevents_new_canonical_submissions() {
 /// DEFINITE typed error (the refusal is deterministic — the append
 /// never ran; never falsely classified as the uncertain Unknown class),
 /// and the worker continues to drain and join.
+#[cfg(feature = "test-support")]
 #[test]
 fn work_admitted_before_poison_gets_an_honest_refusal() {
     let dir = TestDir::new("poison-boundary");
@@ -771,6 +799,7 @@ fn work_admitted_before_poison_gets_an_honest_refusal() {
 /// the hold started and dequeued after the release, so each wait
 /// is at least the measured hold; the recording lands BEFORE each
 /// reply, so the assertions read a complete census — no polling).
+#[cfg(feature = "test-support")]
 #[test]
 fn queue_wait_and_service_time_are_separated_by_the_stats() {
     let dir = TestDir::new("stats-separation");

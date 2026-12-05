@@ -19,7 +19,17 @@ use engine_persist::{
     AppendOutcome, AuthorityMode, CanonicalMedium, Hash, RevisionRecord, StoredObject, SyncTier,
     publish_reclamation_ledger,
 };
-use engine_slice::store::{MediumSource, SessionStore, StoreLocation};
+use engine_slice::store::{SessionStore, StoreLocation};
+// (dec2 F-31) MediumSource reaches only the fault-arming tests
+// below; test-support only.
+#[cfg(feature = "test-support")]
+use engine_slice::store::MediumSource;
+// (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
+// precedent applied to the worker's fault-control machinery) Both
+// tests in this file arm worker faults, so the whole import (and
+// both tests) is compile-time isolated under test-support; the
+// feature-enabled shards run them exactly as before.
+#[cfg(feature = "test-support")]
 use engine_slice::worker::{IoWorker, WorkerFault};
 
 mod common;
@@ -135,6 +145,7 @@ fn the_direct_session_store_begin_routing() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn the_worker_begin_routing_and_uncertainty() {
     // The queued source: both trusted begin methods through the
@@ -216,6 +227,7 @@ fn the_worker_begin_routing_and_uncertainty() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn the_first_publication_lost_reply_window() {
     // (OC-C3 CP-1 corrective R2) The FIRST-publication lost-reply

@@ -2971,11 +2971,21 @@ jobs:
       # macos-15 to the heavy-shard os matrix and pin per group
       # from a first green run's awk actuals — the t01
       # discipline).
+      # (dec2-f31, 2026-12-05, the CD-03 `test-support` feature —
+      # the F-31 row) The worker's fault-control machinery is now
+      # compile-time isolated behind engine-slice's default-off
+      # test-support feature (the crash-test-seams precedent); the
+      # arming tests carry the matching cfg, so this whole-battery
+      # command adds the feature alongside crash-test-seams and the
+      # SAME tests run (the E4 relative accounting below is
+      # unaffected — zero tests dropped; re-MEASURED at the lane
+      # tree on Linux where this command shape is the seams battery:
+      # 1061/69/93).
       - name: Tests (engine-slice heavy — crash-test-seams)
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams 2>&1 | tee macos-heavy.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support 2>&1 | tee macos-heavy.log
       - name: Tests (engine-shell library — SDL-free, default harness)
         shell: bash
         run: |
@@ -4379,13 +4389,26 @@ jobs:
       # Windows pin is the same 510 (the astra merge adds the +1 platform-independent pp_b1_backup backup-source refusal test to this group). To be confirmed by this
       # candidate's own CI run; a mismatch is corrected from
       # actuals, never by weakening a test.
+      # (dec2-f31, 2026-12-05, the CD-03 `test-support` feature —
+      # the F-31 row) The worker's fault-control machinery
+      # (WorkerFaultControl/ParkLatch/WorkerFault, the loop's fault
+      # arms, spawn_with_faults/fault_control) is now compile-time
+      # isolated behind engine-slice's default-off test-support
+      # feature — the crash-test-seams precedent applied to the
+      # worker seams (the production binary carries none of it; the
+      # default build excludes the symbols). The arming tests carry
+      # the matching cfg, so this command adds the feature alongside
+      # crash-test-seams and the SAME tests run: pins UNMOVED
+      # (700/48/59 re-MEASURED at the lane tree with this step's own
+      # awk, exit 0, zero failures) — zero tests dropped from any
+      # leg.
       - name: Tests (heavy shard g1 — lib/bins/doc-tests + 49 integration binaries)
         if: matrix.group == 'g1'
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_sky --test replay_fixture --test sample_alpha --test session --test sim_determinism --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
-          cargo test -p engine-slice --features engine-slice/crash-test-seams --doc 2>&1 | tee -a tests-heavy-g1.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_sky --test replay_fixture --test sample_alpha --test session --test sim_determinism --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --doc 2>&1 | tee -a tests-heavy-g1.log
           # (the astra integration merge, 2026-11-29) +1 passed: the
           # pp_b1_backup backup-source refusal test (189c755,
           # platform-independent) rides this group - 509 -> 510; the
@@ -4797,12 +4820,21 @@ jobs:
       # same 104. To be confirmed by this candidate's own CI run;
       # a mismatch is corrected from actuals, never by weakening
       # a test.
+      # (dec2-f31, 2026-12-05, the CD-03 `test-support` feature —
+      # the F-31 row) The worker's fault-control machinery is now
+      # compile-time isolated behind engine-slice's default-off
+      # test-support feature (the crash-test-seams precedent); the
+      # arming tests carry the matching cfg, so this command adds
+      # the feature alongside crash-test-seams and the SAME tests
+      # run: pins UNMOVED (104/14/14 re-MEASURED at the lane tree
+      # with this step's own awk, exit 0, zero failures) — zero
+      # tests dropped from any leg.
       - name: Tests (heavy shard g2 — 14 integration binaries)
         if: matrix.group == 'g2'
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test audit_f07_persistence --test census_repack --test composite_safety --test history_retention --test npc_save --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b4_orchestrated --test regions --test render_weather --test s6_evidence --test sim_time_debt --test skeletal_assets --test world_config_boundary 2>&1 | tee tests-heavy-g2.log
           expected=104
           expected_ignored=14
           expected_results=14
@@ -4828,12 +4860,21 @@ jobs:
       # not count gates), so the Windows pin is the same 246 (the astra merge adds the +1 platform-independent cli_corpus CLI project lifecycle test to this group). To
       # be confirmed by this candidate's own CI run; a mismatch
       # is corrected from actuals, never by weakening a test.
+      # (dec2-f31, 2026-12-05, the CD-03 `test-support` feature —
+      # the F-31 row) The worker's fault-control machinery is now
+      # compile-time isolated behind engine-slice's default-off
+      # test-support feature (the crash-test-seams precedent); the
+      # arming tests carry the matching cfg, so this command adds
+      # the feature alongside crash-test-seams and the SAME tests
+      # run: pins UNMOVED (257/7/20 re-MEASURED at the lane tree
+      # with this step's own awk, exit 0, zero failures) — zero
+      # tests dropped from any leg.
       - name: Tests (heavy shard g3 — 18 integration binaries)
         if: matrix.group == 'g3'
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams --test b4_process --test cli_corpus --test composite_corrective --test crossing_locality --test encounter_static_range --test encounter_world --test integration_demo --test k1_chunks --test k2b_reader --test playable_world --test pp_b1_sqlite_lifecycle --test pp_b3_reclaim --test pp_b4_pending --test region_render --test region_save --test render_shadows --test s6_burst --test s6_soak 2>&1 | tee tests-heavy-g3.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test b4_process --test cli_corpus --test composite_corrective --test crossing_locality --test encounter_static_range --test encounter_world --test integration_demo --test k1_chunks --test k2b_reader --test playable_world --test pp_b1_sqlite_lifecycle --test pp_b3_reclaim --test pp_b4_pending --test region_render --test region_save --test render_shadows --test s6_burst --test s6_soak 2>&1 | tee tests-heavy-g3.log
           # (the astra integration merge, 2026-11-29) +1 passed: the
           # cli_corpus CLI project lifecycle test (189c755,
           # platform-independent) rides this group - 245 -> 246; the

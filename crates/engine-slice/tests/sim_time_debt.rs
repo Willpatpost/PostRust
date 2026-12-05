@@ -5,6 +5,9 @@
 //! the persisted driver's commit-boundary debt charging when a batch
 //! fails mid-flight.
 
+// (dec2 F-31) PathBuf reaches only the test-support-gated TestDir
+// fixture below.
+#[cfg(feature = "test-support")]
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -200,11 +203,15 @@ fn partitioned_advances_hold_the_no_discard_invariant() {
 
 /// A unique, self-cleaning campaign directory under the system temp
 /// root (the house TestDir pattern — test saves never touch the
-/// tracked repository).
+/// tracked repository). (dec2 F-31) The one test that uses it arms
+/// the worker's FailAppendPreCommit seam, so the whole fixture is
+/// test-support only with it.
+#[cfg(feature = "test-support")]
 struct TestDir {
     root: PathBuf,
 }
 
+#[cfg(feature = "test-support")]
 impl TestDir {
     fn new(name: &str) -> Self {
         let root = common::temp_root(&format!("s1-sim01-red-{name}"));
@@ -212,6 +219,7 @@ impl TestDir {
     }
 }
 
+#[cfg(feature = "test-support")]
 impl Drop for TestDir {
     fn drop(&mut self) {
         // Best-effort — a failed remove never fails a test.
@@ -237,6 +245,7 @@ impl Drop for TestDir {
 /// `FailAppendPreCommit` fault makes exactly that second batch tick
 /// fail (the worker stays healthy, the refusal definite and
 /// retryable), after the first tick committed.
+#[cfg(feature = "test-support")]
 #[test]
 fn a_second_tick_failure_then_drain_charges_each_tick_once() {
     use engine_slice::persist_demo::PersistDemo;

@@ -48,6 +48,20 @@ presentation = ["dep:engine-renderer", "dep:engine-shell"]
 # feature (the local medium's two reclamation seams — the same
 # compile-time isolation, the same sole-arming test corpus).
 crash-test-seams = ["engine-persist/crash-test-seams"]
+# Test-only (dec2 F-31, the CD-03 `test-support` feature — the
+# crash-test-seams precedent applied to the worker's fault-control
+# machinery): `WorkerFaultControl`, `ParkLatch`, the `WorkerFault`
+# vocabulary (with its `JobKind` keys), the fault-dispatch arms in
+# the worker loop, and the spawn/fault-control entrances —
+# compile-time EXCLUDED from every default build (the production
+# artifact carries none of it; the loop's deterministic path never
+# consults a fault cell). Enabled only by the test invocations that
+# drive the deterministic fault seams (the heavy-shard commands and
+# the macOS whole-battery leg, alongside crash-test-seams); the
+# arming tests carry the matching cfg so every other shape compiles
+# them out exactly as the crash-seam tests do. NO dependencies, no
+# forwarded features — a pure cfg gate.
+test-support = []
 
 [dependencies]
 # A06 E-S2 (DECISION-A06 §4, owner-approved per D-EE-10 §2): the

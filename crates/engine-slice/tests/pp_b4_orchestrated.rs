@@ -17,17 +17,30 @@ use engine_core::{
 };
 use engine_persist::{
     AuthorityMode, CanonicalMedium, CommitOutcome, FaultAction, JournalFaultControl,
-    JournalFaultPoint, RevisionRecord, SyncTier, T1Journal, TransactionId, UnknownReason,
-    active_journal_path,
+    JournalFaultPoint, RevisionRecord, SyncTier, T1Journal, TransactionId, active_journal_path,
 };
+// (dec2 F-31) UnknownReason reaches only the fault-arming tests
+// below (the uncertain-class assertions); test-support only.
+#[cfg(feature = "test-support")]
+use engine_persist::UnknownReason;
 use engine_slice::crossing::{SessionCrossing, TransitionError};
 use engine_slice::npc::{NpcConfig, NpcWorld, REGION_COUNT, install_initial_schedules};
-use engine_slice::orchestration::{
-    CompletionDisposition, OrchestratedSession, PublicationOutcome, SubmitRefusal,
-};
+use engine_slice::orchestration::{CompletionDisposition, OrchestratedSession, PublicationOutcome};
+// (dec2 F-31) SubmitRefusal reaches only the fault-arming tests
+// below; test-support only.
+#[cfg(feature = "test-support")]
+use engine_slice::orchestration::SubmitRefusal;
 use engine_slice::region::{RegionConfig, RegionDirector};
 use engine_slice::store::{SessionStore, StoreLocation};
-use engine_slice::worker::{IoWorker, WorkerFault};
+// (dec2 F-31, the CD-03 test-support feature — the crash-test-seams
+// precedent applied to the worker's fault-control machinery) The
+// fault vocabulary is compile-time isolated under test-support; the
+// arming tests below carry the matching cfg, so the feature-enabled
+// shards run them exactly as before (the plain worker spawn in
+// the_journal_flip_count_generation stays ungated).
+use engine_slice::worker::IoWorker;
+#[cfg(feature = "test-support")]
+use engine_slice::worker::WorkerFault;
 
 mod common;
 
@@ -148,6 +161,9 @@ fn oracle_records_at(location: &StoreLocation) -> u64 {
         .records
 }
 
+// (dec2 F-31) The worker-refusal classifier reaches only the
+// fault-arming tests below; test-support only.
+#[cfg(feature = "test-support")]
 fn is_worker_refusal(error: &TransitionError) -> bool {
     matches!(
         error,
@@ -377,6 +393,7 @@ fn schedule_event_preserves_the_scheduling_semantics() {
 /// matrix proves the ordering separately); every other tick —
 /// including this near-presence one — never touches the worker, and
 /// the parked release completes the publication.
+#[cfg(feature = "test-support")]
 #[test]
 fn a_pending_optional_snapshot_does_not_stall_ticks() {
     let dir = TestDir::new("pending-no-stall");
@@ -537,6 +554,7 @@ fn t1_advances_the_head_by_the_covering_and_the_earlier_capture_stays_honest() {
 /// append, and the fairness gate (a waiting required operation)
 /// refuses optional admissions the same way; the release drains every
 /// admitted job through the single worker.
+#[cfg(feature = "test-support")]
 #[test]
 fn queue_saturation_produces_busy_without_append() {
     let dir = TestDir::new("saturation");
@@ -599,6 +617,7 @@ fn queue_saturation_produces_busy_without_append() {
 /// publication (a definite non-event, the head unchanged); after the
 /// job has started it cannot erase a possibly committed outcome (the
 /// append executes and reports Accepted).
+#[cfg(feature = "test-support")]
 #[test]
 fn cancellation_before_start_prevents_publication() {
     let dir = TestDir::new("cancel-before");
@@ -617,6 +636,7 @@ fn cancellation_before_start_prevents_publication() {
     assert_eq!(oracle_head_at(&location), head_before, "no append");
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn cancellation_after_start_cannot_erase_the_outcome() {
     let dir = TestDir::new("cancel-after");
@@ -650,6 +670,7 @@ fn cancellation_after_start_cannot_erase_the_outcome() {
 /// 12 — worker death without polling any completion: the next
 /// authoritative tick AND the scheduling operation refuse through the
 /// composed gate (the health cell — never a completion poll).
+#[cfg(feature = "test-support")]
 #[test]
 fn worker_death_without_polling_refuses_progression() {
     let dir = TestDir::new("death-unpolled");
@@ -742,6 +763,7 @@ fn both_providers_chain_integrity_and_tier_labeling() {
 /// accepted, the stale, the canceled, the unknown) and retains the
 /// candidate identity and the captured frontier on every completion
 /// record.
+#[cfg(feature = "test-support")]
 #[test]
 fn completion_accounting_distinguishes_the_outcomes() {
     let dir = TestDir::new("accounting");
@@ -864,6 +886,7 @@ fn the_journal_flip_count_generation() {
 /// the poison but NOT YET STARTED is refused at the worker's
 /// execution boundary with the DEFINITE typed error — the
 /// deterministic synchronization barrier, no timing.
+#[cfg(feature = "test-support")]
 #[test]
 fn the_barrier_queued_poison_refuses_admitted_work() {
     let dir = TestDir::new("barrier-queued-poison");
@@ -896,6 +919,7 @@ fn the_barrier_queued_poison_refuses_admitted_work() {
 /// poison boundary and parks inside the append; the poison lands; the
 /// release lets the append COMPLETE — the honest in-flight outcome
 /// (Accepted, the head advanced), never a false refusal.
+#[cfg(feature = "test-support")]
 #[test]
 fn poisoning_during_an_executing_append_completes_honestly() {
     let dir = TestDir::new("poison-in-flight");
@@ -1265,6 +1289,7 @@ fn the_captured_frontier_follows_the_active_journal_generation() {
 /// completion ledger, and an unpolled completed slot stays pending
 /// with its live reply — recoverable by the future drain, never
 /// silently discarded.
+#[cfg(feature = "test-support")]
 #[test]
 fn completion_dispositions_survive_the_callers_consumption() {
     let dir = TestDir::new("dispositions");
