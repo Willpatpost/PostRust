@@ -4602,6 +4602,7 @@ mod a3_tests {
     /// HISTORICAL claim (the C3-ratified commitment boundary —
     /// never rederived), so the fixture's commitment digest is
     /// arbitrary non-placeholder bytes.
+    #[cfg(unix)]
     #[test]
     fn the_chain_verified_prior_batch_markers_graduate_the_completion_trust() {
         let x = plain_object(b"a3-t5g-cross-batch-shared");
@@ -4742,6 +4743,7 @@ mod a3_tests {
     /// proven or absent, never assumed. The premise and the
     /// per-identity conditional flag are unchanged (the
     /// dependence representation never moves on trust status).
+    #[cfg(unix)]
     #[test]
     fn the_absent_prior_batch_markers_keep_the_completion_trust_unratified() {
         let (root, mut medium) = a3_store("t5h");

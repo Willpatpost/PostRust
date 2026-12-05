@@ -1182,8 +1182,16 @@ jobs:
           # sqlite-gated (it rides the plain build only) — MEASURED
           # plain 821 / local-only 667 / 12 result lines / excluded
           # 154 Linux (non-Linux 153 the same +1); zero FAILED lines.
-          expected_excluded=154
-          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=153; fi
+          # (dec2 CD-11 §4.2/§4.3, 2026-12-05) +2 excluded: the
+          # §4.2 SQLite C1 pair (the sqlite-gated witnesses ride the
+          # plain build only) — MEASURED plain 832 / local-only 676
+          # / 12 result lines / excluded 156 Linux at the lane tree
+          # (the CI config-battery's own awk at run 47470238740:
+          # 156 != 154 — the pin this entry reconciles);
+          # non-Linux 155 = the same +2 platform-uniform sqlite
+          # boundary.
+          expected_excluded=156
+          if [ "$(uname -s)" != "Linux" ]; then expected_excluded=155; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
           [ "$excluded" -eq "$expected_excluded" ] || { echo "LOCAL-ONLY EXCLUSION MAP MISMATCH: $excluded != $expected_excluded — the sqlite feature gate moved a test boundary"; exit 1; }
           [ "$results" -eq 12 ] || { echo "LOCAL-ONLY RESULT-LINE MISMATCH: $results != 12 (the lib + the eleven sqlite-free integration binaries + the doctest — p2_migration_residency is sqlite-gated-empty in the local-only build)"; exit 1; }
@@ -2544,30 +2552,32 @@ jobs:
           # 2048 -> 2049 in step (composed with the CD-03 +4
           # through #166).
           # (dec2 CD-11 §4.2/§4.3, 2026-12-05, the reclamation
-          # evidence lane) +5 platform-uniform passed: the §4.2
-          # SQLite C1 pair (the prefix-absence external-degradation
-          # refusal + the completed-retry degradation-shape refusal)
-          # + the §4.3 accounting pair (the chain-verified
-          # prior-batch marker graduation + the absent-marker
-          # fail-closed witnesses, composite a3) + the §4.3 /2
-          # publication-boundary admission witness (the fabricated
-          # MK / wrong plan / not-in-plan / wrong audit / wrong
-          # begin / unexecuted / counter-mismatch refusals and the
+          # evidence lane) +5 Linux/Darwin passed: the §4.2 SQLite
+          # C1 pair (the prefix-absence external-degradation refusal
+          # + the completed-retry degradation-shape refusal) + the
+          # §4.3 accounting pair (the chain-verified prior-batch
+          # marker graduation + the absent-marker fail-closed
+          # witnesses, composite a3) + the §4.3 /2 publication-
+          # boundary admission witness (the fabricated MK / wrong
+          # plan / not-in-plan / wrong audit / wrong begin /
+          # unexecuted / counter-mismatch refusals and the
           # hand-completed positive install) — MEASURED 928/0/14 at
           # the lane tree with this step's exact command and awk
           # (exit 0, zero failures); Linux 923 -> 928, Darwin
-          # 920 -> 925 and Windows 869 -> 874 by the
-          # platform-uniform inference (none of the five is
-          # cfg-gated; the boundary witness's ProcessCrashOnly leg
-          # is the platform branch INSIDE one uniform test); the
-          # shard sum control moves 2049 -> 2054 in step.
+          # 920 -> 925. The a3 accounting pair rides the same
+          # cfg(unix) gate as its `a3_store` helper (the file's
+          # established local-fixture discipline), so Windows gains
+          # the other three: Windows 869 -> 872 (the boundary
+          # witness's ProcessCrashOnly leg is the platform branch
+          # INSIDE one uniform test). The shard sum control moves
+          # 2049 -> 2054 in step (Linux pins).
           expected=928
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
             Darwin) expected=925 ;;
-            *) expected=874 ;;
+            *) expected=872 ;;
           esac
           expected_ignored=0
           expected_results=14

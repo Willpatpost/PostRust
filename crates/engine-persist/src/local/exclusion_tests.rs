@@ -523,11 +523,27 @@ fn the_v2_completion_publication_admits_only_the_verified_state() {
     );
     // The plan-bound V2 begin — the authorization evidence the /2
     // marker binds. On the ineligible platform tier the boundary is
-    // unreachable: the begin authority refuses the destructive
-    // grade typed, with nothing mutated (the independent
-    // ProcessCrashOnly proof; the POSIX path below carries the
-    // admission battery).
+    // unreachable, and the refusal arrives in two fail-closed
+    // legs: begin ADMISSION refuses the destructive grade typed
+    // (v2-begin-admission/tier-insufficient — the independent
+    // ProcessCrashOnly proof), so no begin authority exists, and
+    // the completion boundary's verification of that authority
+    // then refuses the genuine absence (v2-begin-authority/absent
+    // — the boundary never substitutes a caller-supplied begin
+    // revision, nor a tier refusal for missing evidence). Nothing
+    // mutates on either leg; the POSIX path below carries the
+    // admission battery.
     if medium.durability_tier() != crate::medium::SyncTier::FullPosixSequence {
+        let begin_error = medium.begin_reclamation_v2(&mk, 9).unwrap_err();
+        assert!(
+            matches!(
+                begin_error,
+                MediumError::Chain {
+                    rule: "v2-begin-admission/tier-insufficient"
+                }
+            ),
+            "the platform tier refuses begin admission first: {begin_error:?}"
+        );
         let head = medium.head().unwrap().unwrap();
         let marker = crate::batch_completion::BatchCompletionMarkerV2 {
             mk,
@@ -549,10 +565,10 @@ fn the_v2_completion_publication_admits_only_the_verified_state() {
             matches!(
                 error,
                 MediumError::Chain {
-                    rule: "v2-begin-authority/tier-insufficient"
+                    rule: "v2-begin-authority/absent"
                 }
             ),
-            "the platform tier refuses the begin authority first: {error:?}"
+            "with no admissible begin installed, the boundary refuses the absence: {error:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&journal_root);
