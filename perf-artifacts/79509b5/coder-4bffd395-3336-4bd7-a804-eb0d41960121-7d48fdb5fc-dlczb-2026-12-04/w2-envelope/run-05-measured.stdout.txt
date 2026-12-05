@@ -1,0 +1,76 @@
+=== C2-P2 PHASE 1: CAPACITY ENVELOPE (budget sweep, reserve = 30% of budget, real chains, no overlay) ===
+-- P1.1 spine isolation (pure synthetic, demand == budget → steady execution at the exact rate) --
+  spine @ 200 events/tick: 0.151 us/event · executed 30000 · overdue near 0 / far 0 · conservation true
+  spine @ 1000 events/tick: 0.179 us/event · executed 150000 · overdue near 0 / far 0 · conservation true
+  spine @ 3000 events/tick: 0.199 us/event · executed 450000 · overdue near 0 / far 0 · conservation true
+-- population 1000 scenario full (D_base 154.1/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 152/tick · work 3182 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 1.0 · verdict saturated/sustainable · conservation true
+  budget  400 (reserve 120): executed 152/tick · work 3226 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget  800 (reserve 240): executed 152/tick · work 3254 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 1600 (reserve 480): executed 152/tick · work 3250 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 3200 (reserve 960): executed 152/tick · work 3242 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  ENVELOPE: population 1000 scenario full — the real chains are sustained (zero overdue, zero lateness) from budget 400 upward
+  COMPARISON (C1): budget 200 → 400: executed 152 → 152/tick · final overdue 0 → 0 · late p95 1.0 → 0 · work 3182 → 3226 events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+-- population 1000 scenario mixed (D_base 84.1/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 82/tick · work 3231 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget  400 (reserve 120): executed 82/tick · work 3200 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget  800 (reserve 240): executed 82/tick · work 3238 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 1600 (reserve 480): executed 82/tick · work 3231 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 3200 (reserve 960): executed 82/tick · work 3233 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  ENVELOPE: population 1000 scenario mixed — the real chains are sustained (zero overdue, zero lateness) from budget 200 upward
+  COMPARISON (C1): budget 200 → 200: executed 82 → 82/tick · final overdue 0 → 0 · late p95 0.0 → 0 · work 3231 → 3231 events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+-- population 1000 scenario event-driven (D_base 13.7/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 12/tick · work 3545 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget  400 (reserve 120): executed 12/tick · work 3539 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget  800 (reserve 240): executed 12/tick · work 3468 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 1600 (reserve 480): executed 12/tick · work 3556 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 3200 (reserve 960): executed 12/tick · work 3482 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  ENVELOPE: population 1000 scenario event-driven — the real chains are sustained (zero overdue, zero lateness) from budget 200 upward
+  COMPARISON (C1): budget 200 → 200: executed 12 → 12/tick · final overdue 0 → 0 · late p95 0.0 → 0 · work 3545 → 3545 events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+-- population 5000 scenario full (D_base 200.0/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 200/tick · work 2643 events/ms · near slope +0.02/tick · far slope +0.00/tick · final overdue near 3507 / far 0 · late p95 19.0 · verdict saturated/sustainable · conservation true
+  budget  400 (reserve 120): executed 400/tick · work 2670 events/ms · near slope +0.04/tick · far slope +0.00/tick · final overdue near 2000 / far 0 · late p95 6.0 · verdict saturated/sustainable · conservation true
+  budget  800 (reserve 240): executed 760/tick · work 2655 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 1.0 · verdict saturated/sustainable · conservation true
+  budget 1600 (reserve 480): executed 762/tick · work 2678 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 3200 (reserve 960): executed 762/tick · work 2502 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  ENVELOPE: population 5000 scenario full — the real chains are sustained (zero overdue, zero lateness) from budget 1600 upward
+  COMPARISON (C1): budget 200 → 1600: executed 200 → 762/tick · final overdue 3507 → 0 · late p95 19.0 → 0 · work 2643 → 2678 events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+-- population 5000 scenario mixed (D_base 200.0/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 200/tick · work 2612 events/ms · near slope +0.39/tick · far slope +0.00/tick · final overdue near 1276 / far 0 · late p95 9.0 · verdict overloaded/sustainable · conservation true
+  budget  400 (reserve 120): executed 395/tick · work 2650 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 1.0 · verdict saturated/sustainable · conservation true
+  budget  800 (reserve 240): executed 411/tick · work 2671 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 1600 (reserve 480): executed 411/tick · work 2671 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 3200 (reserve 960): executed 411/tick · work 2673 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  ENVELOPE: population 5000 scenario mixed — the real chains are sustained (zero overdue, zero lateness) from budget 800 upward
+  COMPARISON (C1): budget 200 → 800: executed 200 → 411/tick · final overdue 1276 → 0 · late p95 9.0 → 0 · work 2612 → 2671 events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+-- population 5000 scenario event-driven (D_base 69.2/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 60/tick · work 2522 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget  400 (reserve 120): executed 60/tick · work 2513 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget  800 (reserve 240): executed 60/tick · work 2521 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 1600 (reserve 480): executed 60/tick · work 2529 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 3200 (reserve 960): executed 60/tick · work 2531 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  ENVELOPE: population 5000 scenario event-driven — the real chains are sustained (zero overdue, zero lateness) from budget 200 upward
+  COMPARISON (C1): budget 200 → 200: executed 60 → 60/tick · final overdue 0 → 0 · late p95 0.0 → 0 · work 2522 → 2522 events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+-- population 20000 scenario full (D_base 200.0/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 200/tick · work 2317 events/ms · near slope +0.13/tick · far slope +0.00/tick · final overdue near 18507 / far 0 · late p95 94.0 · verdict overloaded/sustainable · conservation true
+  budget  400 (reserve 120): executed 400/tick · work 2238 events/ms · near slope +0.60/tick · far slope +0.00/tick · final overdue near 17003 / far 0 · late p95 44.0 · verdict overloaded/sustainable · conservation true
+  budget  800 (reserve 240): executed 800/tick · work 2166 events/ms · near slope -0.03/tick · far slope +0.00/tick · final overdue near 13992 / far 0 · late p95 19.0 · verdict saturated/sustainable · conservation true
+  budget 1600 (reserve 480): executed 1600/tick · work 2099 events/ms · near slope +0.11/tick · far slope +0.00/tick · final overdue near 8001 / far 0 · late p95 6.0 · verdict overloaded/sustainable · conservation true
+  budget 3200 (reserve 960): executed 3044/tick · work 1983 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 1.0 · verdict saturated/sustainable · conservation true
+  ENVELOPE: population 20000 scenario full — NOT sustained within the sweep (max budget 3200); the measured slopes above are the honest limit
+-- population 20000 scenario mixed (D_base 200.0/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 200/tick · work 2118 events/ms · near slope +1.19/tick · far slope +0.00/tick · final overdue near 9508 / far 0 · late p95 155.0 · verdict overloaded/saturated · conservation true
+  budget  400 (reserve 120): executed 400/tick · work 2150 events/ms · near slope +1.44/tick · far slope +0.00/tick · final overdue near 8010 / far 0 · late p95 32.0 · verdict overloaded/sustainable · conservation true
+  budget  800 (reserve 240): executed 800/tick · work 2163 events/ms · near slope +1.50/tick · far slope +0.00/tick · final overdue near 5028 / far 0 · late p95 9.0 · verdict overloaded/sustainable · conservation true
+  budget 1600 (reserve 480): executed 1583/tick · work 2084 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 1.0 · verdict saturated/sustainable · conservation true
+  budget 3200 (reserve 960): executed 1645/tick · work 2090 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  ENVELOPE: population 20000 scenario mixed — the real chains are sustained (zero overdue, zero lateness) from budget 3200 upward
+  COMPARISON (C1): budget 200 → 3200: executed 200 → 1645/tick · final overdue 9508 → 0 · late p95 155.0 → 0 · work 2118 → 2090 events/ms — the budget binds, not the CPU (both rows measured in this sweep)
+-- population 20000 scenario event-driven (D_base 200.0/tick realized at budget 200) --
+  budget  200 (reserve 60): executed 185/tick · work 2059 events/ms · near slope +0.00/tick · far slope +20.88/tick · final overdue near 0 / far 5309 · late p95 28.0 · verdict sustainable/overloaded · conservation true
+  budget  400 (reserve 120): executed 242/tick · work 2091 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 1.0 · verdict sustainable/saturated · conservation true
+  budget  800 (reserve 240): executed 242/tick · work 2103 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 1600 (reserve 480): executed 242/tick · work 2098 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  budget 3200 (reserve 960): executed 242/tick · work 2099 events/ms · near slope +0.00/tick · far slope +0.00/tick · final overdue near 0 / far 0 · late p95 0.0 · verdict sustainable/sustainable · conservation true
+  ENVELOPE: population 20000 scenario event-driven — the real chains are sustained (zero overdue, zero lateness) from budget 800 upward
+  COMPARISON (C1): budget 200 → 800: executed 185 → 242/tick · final overdue 5309 → 0 · late p95 28.0 → 0 · work 2059 → 2103 events/ms — the budget binds, not the CPU (both rows measured in this sweep)

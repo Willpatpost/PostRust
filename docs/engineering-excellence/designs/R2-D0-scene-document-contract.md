@@ -53,7 +53,7 @@ and does not claim the rulings file already carries it.
   the pinned golden witnesses.
 - `crates/engine-slice/src/app.rs` — the `Project` surface and today's
   entanglement.
-- `crates/engine-slice/src/app/hub.rs:2268` — the M4 journal-as-undo adapter's
+- `crates/engine-slice/src/app/hub/battery.rs:283` — the M4 journal-as-undo adapter's
   family-prefix filter (test side).
 - `crates/engine-slice/src/app/gltf.rs` — the typed import-refusal pattern.
 - `crates/engine-persist/src/reclaim/ledger.rs` — the journal-root binding
@@ -131,7 +131,7 @@ object per journal revision:
   (`SCENE_FAMILY`, `:11`), requires exactly one content reference per scene
   revision (`:218`–`:220`), decodes through the one decoder (`:137`–`:140`:
   "one decoder for one format — never re-derived in two places"). The same
-  family filter drives the M4 journal-as-undo recovery walk (`hub.rs:2268`).
+  family filter drives the M4 journal-as-undo recovery walk (`battery.rs:283`).
 - The asset store (`assets.rs`): references are the persistence store's own
   content `Hash` (SHA-256 over the admitted bytes, **reused, never
   re-derived**, `scene.rs:71`–`:86`); files live at
@@ -252,7 +252,7 @@ Consequences this contract adopts:
    domain bytes + `0x00` + parent + content hash (`scene.rs:247`–`:250`) —
    v2 mints the same shape with the `/2` domain string. The family prefix
    `postrust/editor-scene/` is UNCHANGED, so `load`'s filter
-   (`scene.rs:216`) and the M4 undo adapter's filter (`hub.rs:2268`) keep
+   (`scene.rs:216`) and the M4 undo adapter's filter (`battery.rs:283`) keep
    matching both versions.
 
 ### 3.3 Asset references — ownership and retention [PROPOSED]
@@ -403,7 +403,7 @@ window, no rewrite pass (the alternative is OD-8).
   guessed, never silently retried.
 - **Recovery**: reopen-and-walk — `load` from the head; the M4
   journal-as-undo recovery walk decodes the whole family chain through the
-  same seam (`:137`–`:140`; `hub.rs:2268`).
+  same seam (`:137`–`:140`; `battery.rs:283`).
 - **Undo/redo**: the journal IS the undo log — undo granularity at D2 is
   **the revision** (a saved document state); redo walks the DAG forward.
   Object-level/command-level undo is D3 presentation, not a persistence

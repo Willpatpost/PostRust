@@ -1,0 +1,64 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running tests/s6_burst.rs (/tmp/opencode/dec2-w2w5-build/debug/deps/s6_burst-25b5e8ed62ad5452)
+
+running 15 tests
+test authority_gate_refusals_are_rejections_and_the_close_stays_honest ... ok
+test active_region_targets_schedule_into_the_live_queue ... ok
+test b8_companion_empty_capture_reports_nothing_pending_truthfully ... ok
+test invalid_dependencies_are_explicitly_rejected ... ok
+test b3_near_reservation_guarantees_the_allocation_under_far_flood ... ok
+test b4_causal_dag_preserves_prerequisites_and_rejects_unknown_ids ... ok
+test b7_late_arrivals_report_lateness_without_watermark_overclaim ... ok
+test b2_budget_exhaustion_keeps_work_explicitly_outstanding ... ok
+test b5_dormant_holds_preserve_identity_until_reactivation ... ok
+test foreign_payloads_never_advance_npc_routine_state ... ok
+test repeated_identity_observations_are_stable ... ok
+test b1_baseline_burst_conserves_every_identity ... ok
+test observation_boundaries_account_undrained_cohorts_exactly ... ok
+b6: injected/tick 100 · cumulative executed at window end 1273 · peak outstanding 1727 · max queue 2227 · drain ticks 31 · max lateness 31 ticks · late 2988 of 3000
+test b6_sustained_overload_grows_then_drains_with_evidence ... ok
+test b8_persistence_under_burst_load_closes_and_recovers_exactly ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.61s
+
+     Running tests/s6_soak.rs (/tmp/opencode/dec2-w2w5-build/debug/deps/s6_soak-9c41614ab1aacc91)
+
+running 34 tests
+test a_completed_drain_with_false_time_conservation_fails_the_gate ... ok
+test a_graphical_soak_without_its_required_configuration_fails_before_the_window ... ok
+test an_incoherent_reconstruction_fails_the_final_validation ... ok
+test evidence_verification_fails_closed_on_every_outcome ... ok
+test a_canceled_beyond_frontier_plan_is_not_an_actionable_recovery_obligation ... ok
+test an_unable_to_drain_debt_is_reported_not_discarded ... ok
+test recovery_rejects_a_beyond_frontier_dependency_reference ... ok
+test a_within_frontier_plan_continues_through_the_normal_checks_and_recovers_repeatedly ... ok
+test an_interrupted_scenario_fails_the_workload_verdict ... ok
+test recovery_rejects_a_beyond_frontier_plan_with_the_typed_refusal ... ok
+test recovery_rejects_an_episode_skipping_plan_before_any_inferred_transition ... ok
+test recovery_rejects_a_deactivation_claimed_from_dormant ... ok
+test recovery_rejects_an_undecodable_plan ... ok
+test a_compacted_history_downgrades_the_identity_verdict ... ok
+test the_scenario_cli_rejects_invalid_values_and_combinations ... ok
+test checkpoints_verify_conservation_the_held_path_and_the_overload_backlog ... ok
+test checkpoints_observe_the_state_after_precisely_n_logical_ticks ... ok
+test a_failed_evidence_package_fails_the_run_visibly ... ok
+test the_soak_summary_publication_is_atomic_and_fails_closed ... ok
+test the_validation_availability_gate_fails_a_requested_but_inactive_layer ... ok
+test the_watermark_retreats_on_late_arrivals ... ok
+test the_worker_backed_sqlite_classification_verifies_and_stays_small ... ok
+test the_cutoff_attributed_feasibility_holds_at_an_exact_horizon_window ... ok
+test the_published_summary_identifies_the_verified_evidence_package ... ok
+test the_full_run_boundary_max_survives_the_rolling_window ... ok
+test the_scenario_run_collects_and_verifies_an_evidence_package ... ok
+test top_level_soak_flags_reject_other_modes ... ok
+test the_scenario_verdict_requires_the_full_workload ... ok
+test fresh_process_recovery_after_the_scenario_close ... ok
+test the_seed_parameterizes_the_schedule ... ok
+test scripted_inputs_apply_per_logical_tick_across_catch_up_patterns ... ok
+test deterministic_early_window_hard_exit_recovers_through_the_covering ... ok
+test an_interrupted_run_recovers_from_the_durable_state ... ok
+test deterministic_late_window_hard_exit_control_recovers has been running for over 60 seconds
+test deterministic_late_window_hard_exit_control_recovers ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 74.71s
+

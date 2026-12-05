@@ -1249,6 +1249,68 @@ jobs:
         run: |
           set -o pipefail
           cargo clippy -p engine-slice --no-default-features --features sqlite --all-targets -- -D warnings
+      # (dec2 owner-night-relay SHELL-15 seat, 2026-12-04) The
+      # composition matrix's LAST missing clippy leg: the
+      # not(sqlite)+presentation arm (the default-on presentation
+      # feature with the sqlite backend OFF) — the fourth feature
+      # combination of engine-slice's two-gate surface, never
+      # compiled by any CI leg or lane before this seat (E10
+      # covers not(presentation)+sqlite; the matrix legs run
+      # default features; the SHELL-15 leg above covers sqlite
+      # only). Same shape as that leg with ONE scoped-target
+      # deviation it does not need: the sqlite-gated integration
+      # tests (pp_b1_backup and sample_alpha import
+      # engine_slice::backup / ::app — cfg(feature = "sqlite")
+      # modules by design) do not compile under not(sqlite), so
+      # this leg takes --lib --bins — the product surface the
+      # fourth arm actually ships (the E10 test step's own
+      # scoped-target precedent). MEASURED green at the payload
+      # head 52be374 (this step adds no Rust source; exit 0,
+      # 6.25 s, zero warnings; the composition's witness
+      # presentation_without_sqlite_... passes under the same
+      # feature set) and RED-first: a violation cfg-gated to
+      # all(presentation, not(sqlite)) flips this leg RED while
+      # the sqlite legs stay green. No count-gate surface: clippy
+      # emits no test-result lines and this step pins none.
+      - name: Clippy on the presentation-without-sqlite composition (SHELL-15 seat — presentation on, sqlite off)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy -p engine-slice --no-default-features --features presentation --lib --bins -- -D warnings
+      # (dec2 #163 seats, 2026-12-04 — the owner night relay's
+      # residuals wave, first item) The composition matrix's
+      # missing TEST leg: the clippy seat above proves the
+      # not(sqlite)+presentation arm compiles clean, but the
+      # composition's witness —
+      # presentation_without_sqlite_zero_arguments_refuse_typed_
+      # naming_the_missing_backend, the F-06 fourth-branch
+      # front-door refusal pinned in main.rs's tests module (a
+      # BIN-target test) — was compiled and run by NO CI leg
+      # (the E10 headless step covers the OPPOSITE arm; the
+      # matrix legs run default features; the clippy seat lints
+      # but never executes). The :1194 E10 precedent shape: a
+      # single witness run by full name as the filter argument,
+      # fail-visible both ways (a zero-run filter reports 0
+      # passed; a broken refusal fails its assertion), scoped to
+      # --bins — the target the witness lives in (the
+      # sqlite-gated integration tests do not compile under
+      # not(sqlite) by design, the sqlite legs own them — the
+      # clippy seat's own scoping note). MEASURED green at the
+      # base head d9ce2be (exit 0, the witness named with
+      # "1 passed; 17 filtered out"; RED-first: a doctored
+      # expected-refusal string in the witness flips this seat
+      # RED at exit 101 while the default-features legs stay
+      # green). No count-gate surface: this step pins no counts
+      # (the E10 single-test precedent shape, not a tee'd
+      # count-gated battery) and the selftest censuses anchor to
+      # named count-bearing step blocks — no pin moves (the
+      # selftest verified green before and after this step,
+      # identical case set).
+      - name: Witness test on the presentation-without-sqlite composition (#163 seat — presentation on, sqlite off)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p engine-slice --no-default-features --features presentation --bins presentation_without_sqlite_zero_arguments_refuse_typed_naming_the_missing_backend
 
   # (bc9, 2026-11-29 — the owner-directed CI test sharding, the
   # "windows a/b" ask implemented as the per-crate cut) The
@@ -4625,7 +4687,32 @@ jobs:
           # zero failures); the heavy sum control moves
           # 1008 -> 1009 in step (ignored 48 and the
           # result-line sum 59 unmoved).
-          expected=648
+          # (2026-12-04, the dec2 D1 lane — the R2-D0 §8 D1
+          # deterministic authored scene document, OWNER-RATIFIED
+          # under CD-04) +36 platform-uniform passed: the
+          # engine-slice lib 307 -> 343 at the pre-merge lane
+          # tree (the 36-witness document battery — the
+          # born/moved 115-byte form pins + the
+          # embedded-v1-bytes witness, the round-trip byte
+          # identity, the 18-class refusal corpus, the
+          # id-allocation/watermark laws, the compile-boundary
+          # check, the journal migration + failed-migration
+          # non-destructive fixtures), no new binaries, RED first
+          # at the permissive draft (the corpus's 11 staged
+          # classes) and teeth x3 on the final tree (the version
+          # gate, the union ceiling, the watermark rule — each
+          # neutralized -> its witness RED, restored
+          # byte-identical). The #169 conflict resolution (main
+          # 526f018, the flake corrective's g1 +1 composed with
+          # this lane's +36): RE-MEASURED 684/48/59 at the
+          # resolved head on the merged tree with this step's
+          # own awk incl. the --doc leg (exit 0, zero failures;
+          # the lib 308 -> 344 = the corrective's crossing
+          # witness + the 36 document witnesses); the heavy sum
+          # control moves 1009 -> 1045 in step (the ignored sum
+          # 69, the result-line sum 93, the census 81: all
+          # unmoved).
+          expected=684
           expected_ignored=48
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

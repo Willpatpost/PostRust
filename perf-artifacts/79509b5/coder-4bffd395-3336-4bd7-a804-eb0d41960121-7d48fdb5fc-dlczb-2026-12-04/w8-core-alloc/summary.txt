@@ -1,0 +1,5 @@
+# w8-core-alloc — correctness
+
+battery totals: 3 passed / 0 failed / 0 ignored across 3 result lines
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

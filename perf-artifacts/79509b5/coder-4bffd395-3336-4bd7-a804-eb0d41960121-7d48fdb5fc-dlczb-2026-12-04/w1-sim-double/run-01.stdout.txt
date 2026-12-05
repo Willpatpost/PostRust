@@ -1,0 +1,9 @@
+sim: ticks=600 cadence=60 Hz presence=none
+Sektor7 Stage 3 — headless simulation
+  config: 10 Hz tick rate · budget 200 · near reserve 60 (default) · seed 1337 · cadence 60 Hz
+  campaign: tick 600 · executed 91856 · late arrivals 0 · late executions 169
+  backlog: pending 1000 (near 250 / far 750) · blocked 0 · budget-exhausted ticks 6
+  lanes: near executed 22963 (backlogged ticks 3) · far executed 68893 (backlogged ticks 6)
+  watermark: max_executed_due 600 · processed_through 600
+  npc: total activity steps 91856
+  fingerprints: engine-lanes=0338609af4391b20 state-lanes=1b67f39442bdca59

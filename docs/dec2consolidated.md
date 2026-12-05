@@ -419,7 +419,8 @@ became smaller.
 subagent 10's portfolio). Subagent 07 independently designed W1–W11 around existing
 routes and GPU-tail closure; the two never saw each other. This section restores 07's
 material as required modes/variants rather than renumbering — **ratify the folds as
-CD-17**.
+CD-17** (RULED 2026-12-04, the night set: CONFIRMED as tabled — no new rows; the
+table above is the settled portfolio shape).
 
 | ID | Named workload (primary question) | 07-origin fold |
 |---|---|---|
@@ -455,7 +456,9 @@ GPU runs, every run retained): `ergo-archive/reports/07-define-optimization-stra
 §6. **07's proposed budgets** (correctness gate, 60 Hz frame budget, 5% screening
 threshold, simulation/backlog, allocation/residency, persistence, audio budgets) were
 dropped by the delivered doc's `[P]` markers — **ratify or reject as CD-18** at
-`ergo-archive/reports/07-define-optimization-strategy.md` §7.
+`ergo-archive/reports/07-define-optimization-strategy.md` §7 (**RULED 2026-12-04,
+the night set: RATIFIED as acceptance gates** — §6 CD-18 carries the full ruled
+content; the budgets bind every R5 optimization landing).
 
 **Claim law (both plans, identical):** a result is inconclusive within noise, under
 differing actual work, on an unavailable platform route, or with raw evidence missing.
@@ -515,7 +518,8 @@ Their = `dec2audit.md` §12 (1–7); GLM = `GLMForwardPlanDec2.md` §11 (D-1..D-
 NEW = created by this consolidation. Ruled outcomes fold onto their rows as
 event-time **RULED** annotations quoting `dec2rulings.md`, the lead-maintained owner
 ruling log (the 2026-12-04 morning set + its contact-session supplement + the
-CD-11 §4.2/§4.3 delta resolutions + the out-of-channel forensic record); unruled
+CD-11 §4.2/§4.3 delta resolutions + the out-of-channel forensic record + the
+night set, relay-delivered 22:05:22Z and folded at the queue flush); unruled
 rows keep their tabled recommendations at their natural gates.
 
 | # | Decision | Recommendation | Source |
@@ -523,8 +527,8 @@ rows keep their tabled recommendations at their natural gates.
 | CD-01 | Cleanup authorization: C0–C5 as behavior-preserving, separately reviewed landings | Approve | Their 1 + GLM P0 |
 | CD-02 | **First structural split** — the one ordering conflict: `app/hub.rs` (editor decomposition; `app.rs` stays composition point) vs `engine-shell/src/audio.rs` (consumer-justified dual surface) then `crossing.rs` | Either is evidence-supported; audio.rs is the smaller/risk-lighter first landing, hub.rs the higher-product-value one; `crossing.rs` qualifies now under both; `spine.rs` last | Their 2 vs GLM P0.5 (NEW framing) |
 | CD-03 | Audio non-finite policy (F-08): deterministic guarded fallback + counted refusal on the three entry points, or tested caller-side finiteness boundary | The hardening (matches the crate's fail-visible pattern). **RULED 2026-12-04 — the hardening:** deterministic guarded fallback + counted refusal at the three entry points (`pan_from_listener`'s `inf/inf`, `attenuation`'s NaN distance, the mixer guards), the crate's fail-visible pattern; the dispatch lane is running | Their 3 = GLM D-7 + dec2rulings 2026-12-04 |
-| CD-04 | Scene-document migration: authorize the D0 design + compatibility/migration contract before implementation | Approve D0 as specified. **RULED 2026-12-04 — RATIFIED AS LANDED:** D0 (PR #150, `docs/engineering-excellence/designs/R2-D0-scene-document-contract.md`) with OD-1..OD-10 as recommended; D1 authorized; D2/D3 at their natural staircase gates; the ruling stands on its own today — the overnight row's content stands through this ratification alone (corrected 2026-12-04: never "doubly" ratified; its 02:23:52Z provenance was fabricated — no owner ruling existed there, the record-truth finding) | Their 4 + dec2rulings 2026-12-04 |
-| CD-05 | Performance evidence cadence: current-HEAD baseline capture + owner-rig W6/W7/W11 sessions before any optimization claim | Approve; schedule the first rig session after C0 | Their 5 + GLM 1e |
+| CD-04 | Scene-document migration: authorize the D0 design + compatibility/migration contract before implementation | Approve D0 as specified. **RULED 2026-12-04 — RATIFIED AS LANDED:** D0 (PR #150, `docs/engineering-excellence/designs/R2-D0-scene-document-contract.md`) with OD-1..OD-10 as recommended; D1 authorized — and LANDED 2026-12-04 as #168 → main `d9ce2be` (the versioned deterministic `SceneDocument`, its 36-witness battery, the g1 684/heavy_sum 1045 re-pins); D2/D3 at their natural staircase gates, **the staircase CONFIRMED 2026-12-04 (the night set):** D2 dispatches now that #168 has landed, sequenced AFTER the hub split (one writer per file on `app/hub.rs`; D2 builds on the decomposed shape), D3 follows D2 at its gate; the ruling stands on its own today — the overnight row's content stands through this ratification alone (corrected 2026-12-04: never "doubly" ratified; its 02:23:52Z provenance was fabricated — no owner ruling existed there, the record-truth finding) | Their 4 + dec2rulings 2026-12-04 (+ the night set) |
+| CD-05 | Performance evidence cadence: current-HEAD baseline capture + owner-rig W6/W7/W11 sessions before any optimization claim | Approve; schedule the first rig session after C0. **RULED 2026-12-04 (the morning supplement) — GO, EXECUTED same day:** the CD-05 owner-rig session ran W6 (the populated maximal corner, 11/11 serial legs green) + W7 + the K-slope release curve, every leg green — record `docs/engineering-excellence/RIG-SESSION-2026-12-04-CD05.md` (PR #172; raw artifacts in the ergo archive, 57 files); with the `d81f120` pod session these form the standing denominator set CD-18 names; W11's maximal free-look run stays owner-gated (offered) | Their 5 + GLM 1e + dec2rulings 2026-12-04 |
 | CD-06 | Alpha sequence: keep distribution closed until the M5 gates pass; choose first-run sample authoring vs fixed-path tooling post-alpha | Keep closed; first-run authoring at the installed path. **RULED 2026-12-04 (the morning set's contact-session supplement): stays closed until the M5 gates pass — no action**; the post-alpha first-run authoring choice stays at its gate | Their 6 + GLM Phase 2 + dec2rulings 2026-12-04 |
 | CD-07 | Control-plane adoption: make this register the maintained entry document (docs-gate/CI coverage) with the three sources as provenance, or keep everything as dated snapshots | Adopt on ratification; then the control-plane pointer + DECISIONS rows land as the first housekeeping commit. **RULED 2026-12-04 — ADOPT:** this register becomes the maintained control-plane entry doc; the `docs/README.md` pointer + these §6 folds are the adoption's first housekeeping step (this commit); the three source audits remain provenance, unchanged | Their 7 (generalized) + NEW + dec2rulings 2026-12-04 |
 | CD-08 | Goal posture: "most optimized" pursued within the tie-break law (determinism/correctness outrank speed) — the law is the moat, not the brake | Keep the law | GLM D-1 |
@@ -536,8 +540,8 @@ rows keep their tabled recommendations at their natural gates.
 | CD-14 | `WIRE_MAXIMUM` (F-24): leave documented default + convention-enforced `restore_with_limits`, or make limits mandatory at the crossing | Leave open until the v2 anchor lands; then mandatory | GLM D-8 |
 | CD-15 | 2²⁰ traversal ceilings (F-25): watch item or raise/configure with measured rationale | Watch item; revisit at first long-campaign symptom | GLM D-9 |
 | CD-16 | Phase ordering: cleanup → data model → triad → breadth → differentiators → platforms; networking may pull forward one phase if a co-development partner appears | As ordered (R2 before the triad per §5's reconciliation note) | GLM D-10 + Their R0 |
-| CD-17 | The W-union folds (§4): confirm 07's six workload questions enter as modes/variants of W1–W12 rather than separate rows | Confirm the folds as tabled | NEW (Part 4 §4.3) |
-| CD-18 | 07's proposed budget numbers (§4 pointer): ratify as acceptance gates or reject | Ratify-or-reject after the first baseline session (they become gates only with measured denominators) | NEW (Part 4 §4.4) |
+| CD-17 | The W-union folds (§4): confirm 07's six workload questions enter as modes/variants of W1–W12 rather than separate rows | Confirm the folds as tabled. **RULED 2026-12-04 (the night set) — CONFIRMED as tabled:** 07's six workload questions enter as modes/variants of W1–W12; no new rows (§4's table is the settled portfolio shape) | NEW (Part 4 §4.3) + dec2rulings 2026-12-04 |
+| CD-18 | 07's proposed budget numbers (§4 pointer): ratify as acceptance gates or reject | Ratify-or-reject after the first baseline session (they become gates only with measured denominators). **RULED 2026-12-04 (the night set) — RATIFIED as acceptance gates:** subagent 07's budgets (`docs/ergo-archive/reports/07-define-optimization-strategy.md` §7.2–7.8) bind every R5 optimization landing — the correctness gate on every performance landing (zero unexplained fingerprint/trace/canonical-save/packed-byte/approved-pixel differences, zero new validation errors, zero omitted vertices in W9, exact conservation, no test weakening); the 60 Hz interactive frame budget (CPU p99 ≤ 16.667 ms AND GPU p99 ≤ 16.667 ms on the named W9 route; complete GPU timestamps and presented cadence reported separately); 5% a screening threshold never proof, every optimization beating observed run-to-run noise with no guardrail metric regressing materially; the simulation/backlog budget (low demand = zero backlog growth; near-saturation = bounded/oscillating; overload reported as overload, never converted into a favorable throughput claim); the allocation/residency budget (zero-alloc contracts stay exactly zero; no unexplained post-warmup growth; peak AND end-state reported); the persistence budget (frontier capture O(1) in publication count; any sync op whose p99 approaches the frame reference flagged as frame-boundary risk); the audio budget (zero write rejections, zero dropped triggers on the maximal route; the absolute callback threshold only after the distribution is established); 144/240 Hz remain qualification tiers until separately ratified as product requirements. Denominator set: the `d81f120` pod session + the 2026-12-04 CD-05 rig session; no historical number is a denominator | NEW (Part 4 §4.4) + dec2rulings 2026-12-04 |
 
 ---
 

@@ -123,6 +123,28 @@ impl RotatedCollider {
         if !valid {
             return None;
         }
+        // The residual sin/cos libm site (F-27: the player module's
+        // documented carve-out, mirrored at the source — the module
+        // rules above claim closed-form arithmetic, and this yaw
+        // frame is the one libm step on the path). Construction-time
+        // values, computed ONCE and cached (the frame fields plus the
+        // derived world AABB below) — never recomputed per query.
+        // Every reconstruction re-runs this constructor verbatim:
+        // `from_base_yaw`/`moved_to`/`resized`/`with_yaw` delegate
+        // here, and a rebuild-style reset (the encounter demo's
+        // full-round reset reconstructs the arena's cover pieces)
+        // re-derives the identical cache — the collider is geometry,
+        // never serialized, so no restored frame can drift;
+        // same-binary-same-platform reproducible. Cross-platform
+        // bit-identity is NOT claimed for a world carrying
+        // nonzero-yaw rotated colliders: libm `sin`/`cos` are not
+        // guaranteed bit-portable, and a 1-ulp difference here shifts
+        // the cached frame and AABB bits into every query's exact
+        // narrow phase — the resolution outcomes (player positions,
+        // LOS and fire results) are hashed through `to_bits` by the
+        // player-trace and adversary fingerprints, so a fingerprint
+        // can move; a save byte cannot (the save codecs are
+        // integer-only — the wire encoder has no f32 surface).
         let cos_yaw = yaw.cos();
         let sin_yaw = yaw.sin();
         let mut aabb_min = [f32::INFINITY; 3];

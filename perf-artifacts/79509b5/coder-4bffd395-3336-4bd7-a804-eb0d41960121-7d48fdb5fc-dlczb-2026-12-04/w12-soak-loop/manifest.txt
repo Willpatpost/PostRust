@@ -1,0 +1,12 @@
+route: w12-soak-loop
+workloads: W12 — the Stage-1 SDL loop soak (--soak 5 --real) under lavapipe/offscreen (correctness only, never timing evidence).
+kind: correctness
+protocol: single execution (deterministic count/pin battery)
+command: env SDL_VIDEODRIVER=offscreen LD_LIBRARY_PATH=/tmp/opencode/vulkan-local/usr/lib/x86_64-linux-gnu VK_ICD_FILENAMES=/tmp/opencode/vulkan-local/usr/share/vulkan/icd.d/lvp_icd.json VK_LAYER_PATH=/tmp/opencode/vulkan-local/usr/share/vulkan/explicit_layer.d timeout 90 /tmp/opencode/dec2-w2w5-build/release/engine-slice --soak 5 --real
+context-cwd	/home/coder/PostRust-worktrees/dec2-w2w5
+context-env	env SDL_VIDEODRIVER=offscreen LD_LIBRARY_PATH=/tmp/opencode/vulkan-local/usr/lib/x86_64-linux-gnu VK_ICD_FILENAMES=/tmp/opencode/vulkan-local/usr/share/vulkan/icd.d/lvp_icd.json VK_LAYER_PATH=/tmp/opencode/vulkan-local/usr/share/vulkan/explicit_layer.d — lavapipe software ICD, CORRECTNESS ONLY, never timing evidence (the Stage-1 SDL loop soak's frame pacing on a software rasterizer is not GPU evidence)
+runs (label / file / exit / wall_ms / peak_rss_kib / vmhwm_kib):
+  single / run-01.stdout.txt / 0 / 5078 / 1152 / 1152
+exit-status-check: ALL ZERO
+allocation-census cross-references: w8-core-alloc, w8-animation-alloc, w8-shell-audio, w8-census-repack
+estimator: the routes print their own min/median/p95/p99/max (sorted samples, ceil(q·n)-1 indexing, the benchmark::report shape); across-run aggregation in summary.txt uses sort + upper median (index n//2) over the measured processes only — the cold entry is never mixed in, and component medians are never added into an end-to-end median

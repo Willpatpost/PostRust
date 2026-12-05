@@ -1,0 +1,2 @@
+opened project "project" at /tmp/opencode/perf-baseline-w11/project (tick 0)
+object 1 "Crate" at [0.0, 0.0, 0.0]

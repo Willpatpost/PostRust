@@ -98,6 +98,15 @@
 #      owner-authorized contract change re-pinned from actuals;
 #      RED first at 623f1b7; NO new binaries, the census stays 81,
 #      ignored/result lines unmoved) — 647/1008/69/93),
+#      then the 2026-12-04 dec2 D1 lane (the R2-D0 §8 D1
+#      deterministic authored scene document, OWNER-RATIFIED
+#      under CD-04): g1 +36 (the engine-slice lib
+#      authored-document battery; RED first at the permissive
+#      draft, teeth x3; NO new binaries, the census stays 81,
+#      ignored/result lines unmoved; the #169 conflict
+#      resolution re-measure composes the flake corrective's
+#      +1 with this lane's +36 — g1 648 -> 684, heavy
+#      1009 -> 1045) — 684/1045/69/93),
 #      and the three
 #      --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
@@ -548,7 +557,13 @@ done
 # MEASURED 648/48/59 at the lane tree dc52dfa with the CI's
 # exact command pair incl. the --doc leg, exit 0, zero
 # failures; ignored 48 and result lines 59 unmoved).
-[ "$heavy_sum_p" -eq 1009 ] && note "the three heavy-group passed pins sum to the current aggregate (1009)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1009"
+# (2026-12-04, the dec2 D1 #169 conflict resolution) this
+# lane's +36 composed with the corrective's +1: g1 648 -> 684
+# and the heavy sum 1009 -> 1045, RE-MEASURED at the resolved
+# head (main 526f018 merged into ee/dec2-d1) with the CI's
+# exact command pair incl. the --doc leg, exit 0, zero
+# failures (ignored 69 and result lines 93 unmoved).
+[ "$heavy_sum_p" -eq 1045 ] && note "the three heavy-group passed pins sum to the current aggregate (1045)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1045"
 [ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 

@@ -1,0 +1,5 @@
+# w1-sim-double — correctness
+
+comparison verdict: sim double-run logical digest lines IDENTICAL across the two runs
+
+raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

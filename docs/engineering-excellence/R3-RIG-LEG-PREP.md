@@ -59,7 +59,7 @@ the hub's button set New/Open/Recent/Settings/Guides/Quit
 (`app/hub/view.rs:225`–`:262`); the play surface P pause / T "Step One Tick" /
 Esc Stop / Q Quit (`app/hub/view.rs:282`–`:346`); movement WASD + Space jump +
 Shift sprint + C camera toggle (`player_controls.rs:26`–`:33`,
-`app/hub.rs:1782`–`:1783`); Ctrl+Z/Ctrl+Y undo/redo (`app/hub.rs:1145`–`:1146`);
+`app/hub/run.rs:340`–`:341`); Ctrl+Z/Ctrl+Y undo/redo (`app/hub.rs:1154`–`:1155`);
 the project files `store.db` / `journal.t1` (`app.rs:86`–`:87`); the per-user
 preferences roots `%LOCALAPPDATA%\PostRust`, `~/.config/postrust`,
 `~/Library/Application Support/PostRust` (`app/preferences.rs:145`–`:152`);

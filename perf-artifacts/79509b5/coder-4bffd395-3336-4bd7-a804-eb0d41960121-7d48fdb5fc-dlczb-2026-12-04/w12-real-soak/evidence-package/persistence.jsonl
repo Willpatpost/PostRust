@@ -1,0 +1,23 @@
+{"type":"persistence","kind":"recovery","wall_offset_ms":19.889226,"tick":0,"latency_ms":19.889033,"outcome":"founded+anchor","revision":"03dd4928bc1e9150ccecd55473e1ed2d25cdda6c096cb1e8ec9240d6745000c3"}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":11662.559806,"tick":116,"latency_ms":10.740920,"outcome":"confirmed 125 keys @ e382143023b1f518e99add14176496ad240b4204fd7af517cd2bdf7b7011dbfa","revision":"e382143023b1f518e99add14176496ad240b4204fd7af517cd2bdf7b7011dbfa"}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":11938.348519,"tick":119,"latency_ms":0.760584,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"capture","wall_offset_ms":11945.692784,"tick":119,"latency_ms":7.333571,"outcome":"captured","revision":null}
+{"type":"persistence","kind":"admission","wall_offset_ms":11945.718079,"tick":119,"latency_ms":0.019091,"outcome":"admitted","revision":null}
+{"type":"persistence","kind":"completion","wall_offset_ms":11969.354966,"tick":119,"latency_ms":23.621197,"outcome":"ACCEPTED 5cdefc74332b0158b98f2f0b61367025d43091b12f6b665942a6765cbbd388b3 (TransactionalWalFull)","revision":"5cdefc74332b0158b98f2f0b61367025d43091b12f6b665942a6765cbbd388b3"}
+{"type":"persistence","kind":"capture","wall_offset_ms":13143.253939,"tick":130,"latency_ms":7.317854,"outcome":"captured","revision":null}
+{"type":"persistence","kind":"admission","wall_offset_ms":13143.279123,"tick":130,"latency_ms":0.018708,"outcome":"admitted","revision":null}
+{"type":"persistence","kind":"completion","wall_offset_ms":13169.478083,"tick":131,"latency_ms":26.184897,"outcome":"ACCEPTED 7db3b3f0a4e2f3f3f1c1b6fbc8031d4170d83efa8bcc02648e40d163beadeb09 (TransactionalWalFull)","revision":"7db3b3f0a4e2f3f3f1c1b6fbc8031d4170d83efa8bcc02648e40d163beadeb09"}
+{"type":"persistence","kind":"capture","wall_offset_ms":14143.522008,"tick":140,"latency_ms":7.462719,"outcome":"captured","revision":null}
+{"type":"persistence","kind":"admission","wall_offset_ms":14143.546552,"tick":140,"latency_ms":0.018364,"outcome":"admitted","revision":null}
+{"type":"persistence","kind":"completion","wall_offset_ms":14169.603445,"tick":141,"latency_ms":26.042157,"outcome":"ACCEPTED db898b31ba34dcfa14aabdfa8819a1d64a6afbc742cca488afb63257e312fc6c (TransactionalWalFull)","revision":"db898b31ba34dcfa14aabdfa8819a1d64a6afbc742cca488afb63257e312fc6c"}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":23121.135383,"tick":231,"latency_ms":0.055113,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":23521.631184,"tick":235,"latency_ms":0.040732,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":24005.721452,"tick":239,"latency_ms":28.004245,"outcome":"confirmed 108 keys @ fa59864799cbc121bd9df63be96cf118636182f7e1ab78c57a4c41ba1623182c","revision":"fa59864799cbc121bd9df63be96cf118636182f7e1ab78c57a4c41ba1623182c"}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":24329.392619,"tick":243,"latency_ms":0.698670,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":24729.024650,"tick":247,"latency_ms":0.064063,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":25128.563148,"tick":251,"latency_ms":0.063941,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":25528.799323,"tick":255,"latency_ms":0.072141,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":25928.507012,"tick":259,"latency_ms":0.061460,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":26328.593297,"tick":263,"latency_ms":0.058783,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"confirmation","wall_offset_ms":26728.372306,"tick":267,"latency_ms":0.062903,"outcome":"nothing pending","revision":null}
+{"type":"persistence","kind":"close","wall_offset_ms":40189.485445,"tick":399,"latency_ms":140.396899,"outcome":"complete","revision":"536ce392938b6ef520470a3607c15cdbcb4ecf8705c42363558e1c20ab43430a"}

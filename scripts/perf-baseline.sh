@@ -33,11 +33,26 @@
 # engine-ci.yml), not an optimization, and not a budget claim (CD-18
 # unratified): every number here is a measured denominator, pod-
 # observational. W6/W7 are owner-rig legs and are NEVER run here;
-# W10/W11 need new harnesses and are recorded as named-unavailable.
-# The W2 exactly-10k-active cell and the W5 paired-60 Hz runner are
-# likewise recorded as named-unavailable (both need wrapper code;
-# separate lanes per the audit's own "add only missing ... wrappers"
-# boundary). See AVAILABILITY.md (written by the summarizer).
+# W10/W11's real-device/interactive arms remain owner-rig (recorded
+# as named absences in the manifests). The W2 exactly-10k-active
+# cell and the W5 paired-60 Hz runner ARE in this runner (the dec2
+# w2w5 lane): the two measurement wrappers the audit named —
+# standalone packages under scripts/ (deliberately NOT workspace
+# members; the root member list and the CI census stay untouched),
+# built by phase 1 into the lane-local target dir and executed as
+# the w2-10k-active / w5-paired-60hz routes through the same public
+# engine entry points the existing routes use. The W10 audio-
+# callback harness (the dec2 w10w11 lane, the same standalone-
+# package shape: scripts/perf-w10-audio-callback — the REAL mixer's
+# callback body through the engine-shell measurement surface, plus
+# the projection oracle, the submit/deferral arms, the host-alloc
+# allocation windows, and both device arms) and the W11 editor-cold
+# arm battery (the dec2 w10w11 lane: four fresh-process arms over
+# FIXED cleared dirs — --app new/open/move and the release --ignored
+# sample-project generator — with per-run path-stripped artifact
+# digests as the project/save-equivalence oracle) are in this runner
+# the same way.
+# See AVAILABILITY.md (written by the summarizer).
 #
 # TRIAL PROTOCOL (07 §6.3, referenced by consolidated §4): timing
 # routes run ONE retained cold/warm-up entry (run-00 — the first
@@ -139,10 +154,27 @@ if [ -z "${CARGO_TARGET_DIR:-}" ]; then
   export CARGO_TARGET_DIR
 fi
 BIN="$CARGO_TARGET_DIR/release/engine-slice"
+# The two measurement wrappers (dec2 w2w5 lane): standalone packages
+# under scripts/, built by phase 1 into the same lane-local target
+# dir. NOT workspace members — see each package's Cargo.toml.
+W2_BIN="$CARGO_TARGET_DIR/release/perf-w2-10k-cell"
+W5_BIN="$CARGO_TARGET_DIR/release/perf-w5-paired-60hz"
+W10_BIN="$CARGO_TARGET_DIR/release/perf-w10-audio-callback"
 
 command -v python3 >/dev/null 2>&1 || die "python3 is required (stdlib only)"
 command -v git       >/dev/null 2>&1 || die "git is required"
 [ -x "$BIN" ] || [ "$SKIP_BUILD" -eq 0 ] || die "--skip-build but $BIN is missing"
+# A selected wrapper route with --skip-build needs its built binary
+# (the same honest refusal as the product binary above).
+if printf '%s\n' "$ROUTE_SEL" | grep -qw w2-10k-active; then
+  [ -x "$W2_BIN" ] || [ "$SKIP_BUILD" -eq 0 ] || die "--skip-build but $W2_BIN is missing (the w2-10k-active route needs it)"
+fi
+if printf '%s\n' "$ROUTE_SEL" | grep -qw w5-paired-60hz; then
+  [ -x "$W5_BIN" ] || [ "$SKIP_BUILD" -eq 0 ] || die "--skip-build but $W5_BIN is missing (the w5-paired-60hz route needs it)"
+fi
+if printf '%s\n' "$ROUTE_SEL" | grep -qw w10-audio-callback; then
+  [ -x "$W10_BIN" ] || [ "$SKIP_BUILD" -eq 0 ] || die "--skip-build but $W10_BIN is missing (the w10-audio-callback route needs it)"
+fi
 
 # The lavapipe environment for the two device-needing correctness
 # routes (the pod has no physical GPU; a software rasterizer is
@@ -163,7 +195,7 @@ LAVAPIPE_PREFIX="env SDL_VIDEODRIVER=offscreen LD_LIBRARY_PATH=$VULKAN_LOCAL/usr
 # Every command is the EXISTING route; the W tags map to dec2audit
 # §8.5 (10-report numbering; the CD-17 fold is unratified).
 # --------------------------------------------------------------------------
-TIMING_ROUTES="w1-entity-scale w2-locomotion w2-sustained-demo w2-matrix w2-envelope w3-behavior w3-queued-0 w3-queued-100 w3-queued-1000 w3-queued-10000 w3-queued-100000 w4-collide-1 w4-collide-8 w4-collide-64 w4-collide-512 w4-collide-4096 w5-persistence instr-ab w12-shell-soak"
+TIMING_ROUTES="w1-entity-scale w2-locomotion w2-sustained-demo w2-matrix w2-envelope w2-10k-active w3-behavior w3-queued-0 w3-queued-100 w3-queued-1000 w3-queued-10000 w3-queued-100000 w4-collide-1 w4-collide-8 w4-collide-64 w4-collide-512 w4-collide-4096 w5-persistence w5-paired-60hz w10-audio-callback w11-editor-cold instr-ab w12-shell-soak"
 CORRECTNESS_ROUTES="oracle-fingerprint oracle-save w1-sim-double w1-sim-determinism w3-sustained-test w4-core-spatial w5-pp w5-persist-demo w8-core-alloc w8-animation-alloc w8-shell-audio w8-census-repack w9-history w9-residency w9-retention-model w12-s6 w12-e10-parity w12-real-soak w12-soak-loop"
 ALL_ROUTES="$TIMING_ROUTES $CORRECTNESS_ROUTES"
 [ -z "$ROUTE_SEL" ] && ROUTE_SEL=$ALL_ROUTES
@@ -175,7 +207,7 @@ done
 
 route_kind() {
   case "$1" in
-    w1-entity-scale|w2-*|w3-behavior|w3-queued-*|w4-collide-*|w5-persistence|instr-ab|w12-shell-soak) echo timing ;;
+    w1-entity-scale|w2-*|w3-behavior|w3-queued-*|w4-collide-*|w5-persistence|w5-paired-60hz|w10-audio-callback|w11-editor-cold|instr-ab|w12-shell-soak) echo timing ;;
     *) echo correctness ;;
   esac
 }
@@ -188,7 +220,10 @@ route_kind() {
 # heavy shards' exact shape); the other crates' batteries plain debug
 # (the core/persist shards' shape); the product binary and the two
 # ignored measurement legs (census_repack, the 60 s shell soak) in
-# RELEASE — the standing measurement rule. The debug shape for the
+# RELEASE — the standing measurement rule; the two wrapper routes
+# (w2-10k-active via $W2_BIN, w5-paired-60hz via the bespoke block
+# below — it needs fresh campaign/evidence dirs per run) in RELEASE —
+# the same standing rule. The debug shape for the
 # correctness batteries is a measured decision, not convenience: the
 # engine-core K-slope battery (witness_query_cost_is_flat_in_ledger_
 # size) asserts scan-growth ratios calibrated for the unoptimized
@@ -215,6 +250,8 @@ route_cmd() {
     w4-collide-512)    printf '%s\n' "$BIN --benchmark-perf-sweep collide-512" ;;
     w4-collide-4096)   printf '%s\n' "$BIN --benchmark-perf-sweep collide-4096" ;;
     w5-persistence)    printf '%s\n' "$BIN --benchmark-persistence" ;;
+    w2-10k-active)     printf '%s\n' "$W2_BIN" ;;
+    w10-audio-callback) printf '%s\n' "$W10_BIN" ;;
     instr-ab)          printf '%s\n' "$BIN --benchmark-instrumentation" ;;
     w12-shell-soak)    printf '%s\n' "cargo test --release -p engine-shell --test soak -- --ignored --nocapture" ;;
     w1-sim-determinism) printf '%s\n' "cargo test -p engine-slice --features engine-slice/crash-test-seams --test sim_determinism -- --nocapture" ;;
@@ -238,6 +275,10 @@ route_cmd() {
 # ambient env is captured once, curated, in environment/).
 route_env_note() {
   case "$1" in
+    w2-10k-active) echo "ambient pod environment; headless CPU route (the perf-w2-10k-cell wrapper binary — the sustained-load cell machinery via its public entry points); the /proc sampler observes the wrapper process itself" ;;
+    w5-paired-60hz) echo "ambient pod environment; headless CPU route (the perf-w5-paired-60hz wrapper binary — the campaign machinery via its public entry points, SQLite provider; the frame side is the harness's own deadline-paced loop, no device); the /proc sampler observes the wrapper process itself" ;;
+    w10-audio-callback) echo "ambient pod environment; headless CPU route (the perf-w10-audio-callback harness binary — the REAL mixer's callback body through the boolean-sink seam, no device needed for the cells; the device arms at the end run Platform::init Real-then-Dummy in one process, the platform module's documented sequential-switch lifecycle); the /proc sampler observes the harness process itself" ;;
+    w11-editor-cold) echo "ambient pod environment; headless fresh-process arms (the --app CLI routes over a FIXED project dir cleared per invocation — the sqlite store embeds the project path in its bytes, so cross-process byte-identity needs the stable path — + the cargo-spawned release --ignored sample-project generator — for that arm the /proc sampler observes the cargo parent, and the wall includes cargo's own spawn: disclosed, a coarse record, never a candidate number); the interactive fields (first usable frame, input-to-present, steady-state interactive, VRAM) are owner-rig — no GPU, no window, no input surface on this pod" ;;
     w12-real-soak) echo "$LAVAPIPE_PREFIX — lavapipe software ICD, CORRECTNESS ONLY, never timing evidence; the external watchdog wraps the engine process so the /proc sampler observes the watchdog, not the engine" ;;
     w12-soak-loop) echo "$LAVAPIPE_PREFIX — lavapipe software ICD, CORRECTNESS ONLY, never timing evidence (the Stage-1 SDL loop soak's frame pacing on a software rasterizer is not GPU evidence)" ;;
     w12-shell-soak) echo "ambient pod environment; SDL dummy driver forced in-test; the /proc sampler observes the cargo parent — the battery's own printed rss lines are the memory evidence" ;;
@@ -354,6 +395,41 @@ if [ "$SKIP_BUILD" -ne 1 ]; then
   else
     cat "$OUT/build/08-persist-tests-debug.txt" >&2
     die "cargo test --no-run (engine-persist debug) failed"
+  fi
+  # 9. The W2 exact-10k-cell wrapper (dec2 w2w5 lane): the standalone
+  #    measurement package under scripts/perf-w2-10k-cell — its own
+  #    workspace root (never a workspace member), path-dep on the
+  #    tree's crates, RELEASE per the standing measurement rule. The
+  #    committed Cargo.lock pins the resolution.
+  if cargo build --release --manifest-path scripts/perf-w2-10k-cell/Cargo.toml \
+      > "$OUT/build/09-w2-10k-cell-wrapper.txt" 2>&1; then
+    note "perf-w2-10k-cell wrapper built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/09-w2-10k-cell-wrapper.txt"))"
+  else
+    cat "$OUT/build/09-w2-10k-cell-wrapper.txt" >&2
+    die "cargo build (perf-w2-10k-cell wrapper) failed"
+  fi
+  # 10. The W5 paired-60 Hz runner wrapper (dec2 w2w5 lane): the
+  #     standalone package under scripts/perf-w5-paired-60hz — the
+  #     DOCUMENTED headless composition (sqlite, no presentation).
+  if cargo build --release --manifest-path scripts/perf-w5-paired-60hz/Cargo.toml \
+      > "$OUT/build/10-w5-paired-60hz-wrapper.txt" 2>&1; then
+    note "perf-w5-paired-60hz wrapper built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/10-w5-paired-60hz-wrapper.txt"))"
+  else
+    cat "$OUT/build/10-w5-paired-60hz-wrapper.txt" >&2
+    die "cargo build (perf-w5-paired-60hz wrapper) failed"
+  fi
+  # 11. The W10 audio-callback harness (dec2 w10w11 lane): the
+  #     standalone package under scripts/perf-w10-audio-callback —
+  #     the REAL device-layer mixer's callback body through the
+  #     engine-shell measurement surface, RELEASE per the standing
+  #     measurement rule. The committed Cargo.lock pins the
+  #     resolution.
+  if cargo build --release --manifest-path scripts/perf-w10-audio-callback/Cargo.toml \
+      > "$OUT/build/11-w10-audio-callback-harness.txt" 2>&1; then
+    note "perf-w10-audio-callback harness built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/11-w10-audio-callback-harness.txt"))"
+  else
+    cat "$OUT/build/11-w10-audio-callback-harness.txt" >&2
+    die "cargo build (perf-w10-audio-callback harness) failed"
   fi
 fi
 [ -x "$BIN" ] || die "$BIN is missing (build first, or fix CARGO_TARGET_DIR)"
@@ -500,6 +576,17 @@ echo "phase 3: timing routes ($TRIALS measured processes each, serial)"
 cat /proc/loadavg > "$ENVDIR/loadavg-before-timing.txt" 2>&1
 for route in $ROUTE_SEL; do
   [ "$(route_kind "$route")" = "timing" ] || continue
+  # w5-paired-60hz is timing-kind but bespoke: it needs fresh
+  # campaign/evidence dirs per run (the w5-persist-demo convention) —
+  # the dedicated block after this loop runs it with the same
+  # cold + measured protocol.
+  [ "$route" = "w5-paired-60hz" ] && continue
+  # w11-editor-cold is timing-kind but bespoke: its four arms run
+  # over a fixed cleared project dir (the cold-start shape at the
+  # stable path byte-identity needs) and the sample arm is
+  # cargo-spawned — the dedicated block after this loop runs the
+  # arms with the same cold + measured protocol.
+  [ "$route" = "w11-editor-cold" ] && continue
   echo "  route $route"
   cmd=$(route_cmd "$route")
   init_route_dir "$route" "$cmd"
@@ -514,6 +601,171 @@ for route in $ROUTE_SEL; do
   done
   note "$route: $((TRIALS + 1)) runs captured (1 cold + $TRIALS measured)"
 done
+
+# w5-paired-60hz — the W5 paired 60 Hz integrated runner (dec2 w2w5
+# lane): the wrapper binary over a FRESH campaign + evidence dir pair
+# per run (the w5-persist-demo convention — the collector refuses a
+# pre-existing package and the campaign must never be reused across
+# processes), the timing protocol (cold + measured, serial), each
+# run's campaign and evidence digests + sizes retained beside its raw
+# output, and ONE measured run's evidence packages retained as a
+# size-bounded raw witness (the w12-real-soak convention — the S6-C1
+# streams are this route's primary measurement artifact, kept
+# auditable against the harness's family parse). The wrapper's own
+# output carries the equivalence gates
+# (recovery/roundtrip/close/conservation) and the S6-C1 latency
+# families; a nonzero exit is the failure signal.
+if printf '%s\n' "$ROUTE_SEL" | grep -qw w5-paired-60hz; then
+  route=w5-paired-60hz
+  echo "  route $route (the paired 60 Hz integrated runner — fresh dirs per run)"
+  W5_RUNS_ROOT=/tmp/opencode/perf-baseline-w5-paired
+  init_route_dir "$route" "$W5_BIN <campaign-dir> <evidence-dir>  (cold + $TRIALS measured, fresh dirs per run)"
+  i=0
+  while [ "$i" -le "$TRIALS" ]; do
+    if [ "$i" -eq 0 ]; then label=cold; else label=measured; fi
+    idx=$(printf '%02d' "$i")
+    camp="$W5_RUNS_ROOT/run-$idx/campaign"
+    evid="$W5_RUNS_ROOT/run-$idx/evidence"
+    rm -rf "$camp" "$evid"
+    if run_sampled "$W5_BIN $camp $evid" \
+        "$OUT/$route/run-$idx-$label.stdout.txt" "$OUT/$route/runs.tsv" "$label"; then :; else
+      failed "$route run-$idx-$label exited nonzero (see $route/run-$idx-$label.stdout.txt)"
+    fi
+    find "$camp" -type f | LC_ALL=C sort | xargs sha256sum > "$OUT/$route/run-$idx-campaign.sha256" 2>/dev/null
+    du -sk "$camp" > "$OUT/$route/run-$idx-campaign.size" 2>/dev/null
+    find "$evid" -type f | LC_ALL=C sort | xargs sha256sum > "$OUT/$route/run-$idx-evidence.sha256" 2>/dev/null
+    du -sk "$evid" > "$OUT/$route/run-$idx-evidence.size" 2>/dev/null
+    i=$((i + 1))
+  done
+  # The S6-C1 packages are this route's primary measurement artifact
+  # (the latency families' raw per-sample streams): retain ONE
+  # measured run's evidence root as a size-bounded raw witness (the
+  # w12-real-soak convention — the first measured run, never the cold
+  # entry), so the harness's jsonl family parse stays auditable
+  # against raw bytes in-tree. Above the bound, digests only (named).
+  evi_witness="$W5_RUNS_ROOT/run-01/evidence"
+  if [ -d "$evi_witness" ]; then
+    size_kb=$(awk '{print $1}' "$OUT/$route/run-01-evidence.size")
+    if [ "$size_kb" -le 5120 ] 2>/dev/null; then
+      cp -r "$evi_witness" "$OUT/$route/run-01-evidence"
+      note "$route: run-01 evidence packages retained as the raw witness ($size_kb KiB)"
+    else
+      note "$route: run-01 evidence too large to copy ($size_kb KiB) — digests recorded only"
+    fi
+  fi
+  note "$route: $((TRIALS + 1)) runs captured (1 cold + $TRIALS measured; per-run campaign/evidence digests + sizes retained)"
+fi
+
+# w11-editor-cold — the W11 editor-cold-interactive harness (dec2
+# w10w11 lane): everything measurable OUTSIDE the hub on this
+# deviceless pod. Four arms, each invocation a FRESH PROCESS (the
+# cold-start shape itself) over ONE FIXED directory per arm, CLEARED
+# per invocation (run-00 the retained first-touch cold entry,
+# run-01..N the measured set, serial, one arm at a time):
+#   new    — $BIN --app new <dir>                   (cold create + the first save)
+#   open   — $BIN --app open <the same dir>         (cold open; verified non-mutating —
+#                                                    the open arm's digest must equal the new arm's)
+#   move   — $BIN --app move <dir> 1 1.5 0.0 0.25   (the edit/save gesture: open + move + save)
+#   sample — the documented release --ignored sample-project generator (the m5e
+#            assembly: glTF import, mesh admission, register/attach, the Save
+#            gesture, graceful close — the heaviest cold-authoring equivalent),
+#            cargo-spawned: the /proc sampler observes the cargo parent and the
+#            wall includes cargo's own spawn — disclosed in the context note, a
+#            coarse record, never a candidate number.
+# The FIXED path is load-bearing, not style: the sqlite store embeds
+# the project path in its bytes, so saved-project byte-identity
+# across processes holds ONLY at a stable path (the lane's probe
+# verified same-path double-runs byte-identical and different-path
+# runs diverging through the embedded path string alone — no
+# timestamps, no per-create identifiers). Clearing per invocation
+# keeps the cold-start truth: the collector still refuses a
+# pre-existing package, the process still performs the full create.
+# Each arm's saved artifacts are digested per run (files / KiB /
+# digest of PATH-STRIPPED per-file hashes — the sha256sum output's
+# path column is dropped before the final digest, so the oracle
+# compares FILE BYTES, never path spelling) — the W11 project/save-
+# equivalence oracle: the saved project must be BYTE-IDENTICAL across
+# processes (the sqlite store included). The release binary's size +
+# sha256 are retained route-locally (the W11 executable-size field;
+# the full hash also lives in
+# environment/binary.sha256). The interactive fields this pod CANNOT
+# measure — first usable frame, input-to-present, steady-state
+# interactive, VRAM (no GPU, no window, no input surface) — are
+# OWNER-RIG manifest fields, recorded as named absences, never
+# fabricated.
+if printf '%s\n' "$ROUTE_SEL" | grep -qw w11-editor-cold; then
+  route=w11-editor-cold
+  echo "  route $route (the editor-cold arms — fresh process per arm, fixed cleared dir)"
+  W11_ROOT=/tmp/opencode/perf-baseline-w11
+  init_route_dir "$route" "4 arms × (1 cold + $TRIALS measured): \$BIN --app new|open|move <fixed-dir> [id x y z] · POSTRUST_SAMPLE_PROJECT=<fixed-dir> cargo test --release -p engine-slice --lib -- --ignored --nocapture generate_the_sample_project"
+  { printf 'engine-slice release binary: '; stat -c '%s bytes' "$BIN"
+    sha256sum "$BIN" | awk '{print "sha256 " $1}'
+  } > "$OUT/$route/binary.txt" 2>&1
+  # One directory's saved-artifact facts: file count, KiB, and the
+  # digest of the per-file sha256 list with the PATH COLUMN STRIPPED
+  # (digest-of-hashes in path-sorted order — the byte-identity
+  # oracle's key, path-spelling-independent). xargs -r: a failed
+  # arm's empty dir must produce a record, not a stdin-reading hang.
+  artifact_digest() { # $1=dir
+    printf 'files\t%s\n' "$(find "$1" -type f 2>/dev/null | wc -l)"
+    du -sk "$1" 2>/dev/null | awk '{printf "kib\t%s\n", $1}'
+    find "$1" -type f 2>/dev/null | LC_ALL=C sort | xargs -r sha256sum 2>/dev/null \
+      | awk '{print $1}' | sha256sum | awk '{printf "digest\t%s\n", $1}'
+  }
+  i=0
+  while [ "$i" -le "$TRIALS" ]; do
+    if [ "$i" -eq 0 ]; then label=cold; else label=measured; fi
+    idx=$(printf '%02d' "$i")
+    # The FIXED per-arm directories, cleared per invocation: `--app
+    # new` creates the project directory itself but NOT its parent,
+    # and the cleared-then-recreated shape is the fresh-dir cold
+    # start at the STABLE path byte-identity requires (see the block
+    # comment above).
+    proj="$W11_ROOT/project"
+    samp="$W11_ROOT/sample"
+    rm -rf "$proj" "$samp"
+    mkdir -p "$W11_ROOT"
+    if run_sampled "$BIN --app new $proj" \
+        "$OUT/$route/run-$idx-new-$label.stdout.txt" "$OUT/$route/runs.tsv" "new-$label"; then :; else
+      failed "$route run-$idx new-$label exited nonzero (see $route/run-$idx-new-$label.stdout.txt)"
+    fi
+    artifact_digest "$proj" > "$OUT/$route/run-$idx-new.artifacts.txt"
+    if run_sampled "$BIN --app open $proj" \
+        "$OUT/$route/run-$idx-open-$label.stdout.txt" "$OUT/$route/runs.tsv" "open-$label"; then :; else
+      failed "$route run-$idx open-$label exited nonzero (see $route/run-$idx-open-$label.stdout.txt)"
+    fi
+    artifact_digest "$proj" > "$OUT/$route/run-$idx-open.artifacts.txt"
+    if run_sampled "$BIN --app move $proj 1 1.5 0.0 0.25" \
+        "$OUT/$route/run-$idx-move-$label.stdout.txt" "$OUT/$route/runs.tsv" "move-$label"; then :; else
+      failed "$route run-$idx move-$label exited nonzero (see $route/run-$idx-move-$label.stdout.txt)"
+    fi
+    artifact_digest "$proj" > "$OUT/$route/run-$idx-move.artifacts.txt"
+    if run_sampled "env POSTRUST_SAMPLE_PROJECT=$samp cargo test --release -p engine-slice --lib -- --ignored --nocapture generate_the_sample_project" \
+        "$OUT/$route/run-$idx-sample-$label.stdout.txt" "$OUT/$route/runs.tsv" "sample-$label"; then :; else
+      failed "$route run-$idx sample-$label exited nonzero (see $route/run-$idx-sample-$label.stdout.txt)"
+    fi
+    artifact_digest "$samp" > "$OUT/$route/run-$idx-sample.artifacts.txt"
+    i=$((i + 1))
+  done
+  # The project/save-equivalence oracle, runner-side: the measured
+  # runs' artifact digests must be byte-identical per arm (the
+  # summarizer re-checks across every measured run; this block
+  # records the verdict the manifest carries).
+  if [ "$TRIALS" -ge 2 ]; then
+    : > "$OUT/$route/artifact-identity.txt"
+    for arm in new open move sample; do
+      a=$(awk -F'\t' '$1=="digest"{print $2}' "$OUT/$route/run-01-$arm.artifacts.txt" 2>/dev/null)
+      b=$(awk -F'\t' '$1=="digest"{print $2}' "$OUT/$route/run-02-$arm.artifacts.txt" 2>/dev/null)
+      if [ -n "$a" ] && [ "$a" = "$b" ]; then
+        printf 'arm %s: measured-run artifact digests IDENTICAL (%s)\n' "$arm" "$a" >> "$OUT/$route/artifact-identity.txt"
+      else
+        printf 'arm %s: measured-run artifact digests DIVERGED (%s vs %s)\n' "$arm" "$a" "$b" >> "$OUT/$route/artifact-identity.txt"
+        failed "$route: the $arm arm's saved artifacts diverged across measured runs (the project/save-equivalence oracle)"
+      fi
+    done
+  fi
+  note "$route: 4 arms × $((TRIALS + 1)) runs captured (per-run artifact digests retained; the equivalence oracle compared)"
+fi
 cat /proc/loadavg > "$ENVDIR/loadavg-after-timing.txt" 2>&1
 
 # --------------------------------------------------------------------------

@@ -1,0 +1,5 @@
+{"type":"persistence","kind":"recovery","wall_offset_ms":342.764517,"tick":900,"latency_ms":342.676904,"outcome":"recovered","revision":null}
+{"type":"persistence","kind":"capture","wall_offset_ms":2895.292435,"tick":1051,"latency_ms":35.825989,"outcome":"captured","revision":null}
+{"type":"persistence","kind":"admission","wall_offset_ms":2895.326455,"tick":1051,"latency_ms":0.028911,"outcome":"admitted","revision":null}
+{"type":"persistence","kind":"completion","wall_offset_ms":2926.279119,"tick":1055,"latency_ms":30.937526,"outcome":"ACCEPTED d34988005c27b9ed866a546c62a9dbce1abb313a99b95316558ce9cffbdfb075 (TransactionalWalFull)","revision":"d34988005c27b9ed866a546c62a9dbce1abb313a99b95316558ce9cffbdfb075"}
+{"type":"persistence","kind":"close","wall_offset_ms":5576.132609,"tick":1200,"latency_ms":217.016475,"outcome":"complete","revision":"33ab8ef0edda6d87db4ebad0c4582c8a2bdd9fc6d7eda5ebe5edd9b6cb491903"}

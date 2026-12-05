@@ -1,0 +1,1 @@
+cargo test -p engine-core --test spine_allocations --test spatial_query_allocations --test spine_queued_transition_allocations -- --nocapture
