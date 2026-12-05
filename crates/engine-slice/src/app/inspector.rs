@@ -28,7 +28,7 @@
 //! usable: the commit refuses (the error line names the field), the
 //! entry stays live with the draft, and the last valid value holds
 //! — never authoring state a store could not hold (the edit
-//! machine's finiteness-guard style: `Project::move_object` refuses
+//! machine's finiteness-guard style: `ProjectService::move_object` refuses
 //! non-finite translations, so the field refuses them first). Esc
 //! and a click away cancel the entry (the draft discards — never a
 //! surprise commit).

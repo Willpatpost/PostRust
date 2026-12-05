@@ -87,7 +87,7 @@ use engine_core::{Decoder, Encoder};
 use engine_persist::hash::{Hash, hash_object};
 use engine_persist::{CanonicalMedium, SqliteMedium};
 
-use super::Project;
+use super::ProjectService;
 use super::gltf;
 use super::journal::JournalUndo;
 use super::scene::assets::AssetError;
@@ -113,15 +113,17 @@ const MAX_MESH_BYTES: u64 = 64 * 1024 * 1024;
 const PINNED_IDENTITY: &str = "0f1fdfa6a73cd7cc073b8c9acc9b4e343a39166cb5e7155a684faba6bd5d8051";
 
 /// The generated project's authored-scene CONTENT identity — the
-/// hash of [`expected_scene_content`] (the born object plus the
-/// asset-reference section carrying the pinned identity), MEASURED
-/// from a live generation (the m5b pin-from-actuals discipline).
-/// This is the sample project's frozen scene form: the two-run
-/// identity's deterministic surface, pinned so any change to the
-/// scene wire form — or to what the generator authors — moves it
-/// loudly. A pin move here is a migration, never silent.
+/// hash of [`expected_scene_content`] (the D2 v2 document: the
+/// `/2` envelope around the born object plus its asset-reference
+/// section carrying the pinned identity), REMEASURED from a live
+/// generation at the D2 service migration (the m5b
+/// pin-from-actuals discipline). This is the sample project's frozen
+/// scene form: the two-run identity's deterministic surface, pinned
+/// so any change to the scene wire form — or to what the generator
+/// authors — moves it loudly. A pin move here is a migration, never
+/// silent.
 const PINNED_SCENE_CONTENT: &str =
-    "0d37828e1d838fdc0497823ecb13bc4129ddf2e51a38b20a97c28a5ed617ff3c";
+    "cb7a0fc1043db3f591f40c232330f91d43d27a1946862df1bd80eb985beee8c6";
 
 /// The sample crate mesh's committed location (compile-time
 /// absolute — the m5d battery's own `CARGO_MANIFEST_DIR` pattern;
@@ -168,8 +170,8 @@ fn admitted_mesh_source(envelope: &[u8]) -> Vec<u8> {
 /// freeze the m5b scene format at commit time (the m5d recorded
 /// choice). Best-effort for the owning tree: the compile-time
 /// manifest path names this checkout, and a parent that does not
-/// exist (or cannot be canonicalized) is `Project::create`'s own
-/// typed refusal, not this guard's.
+/// exist (or cannot be canonicalized) is `ProjectService::create`'s
+/// own typed refusal, not this guard's.
 fn refuse_repo_target(target: &Path) -> Result<(), String> {
     let absolute = std::path::absolute(target).map_err(|error| error.to_string())?;
     if let Some(parent) = absolute.parent()
@@ -201,7 +203,7 @@ fn refuse_repo_target(target: &Path) -> Result<(), String> {
 /// beside the flow: the IDENTITY gate (the mesh must be the
 /// committed sample, so the scene records exactly the pinned
 /// identity) and the repo-target guard above. The target directory
-/// must not exist (`Project::create` refuses it — the re-assembly
+/// must not exist (`ProjectService::create` refuses it — the re-assembly
 /// discipline is to remove the old `sample-project/` first).
 fn generate_sample_project(target: &Path, mesh: &Path) -> Result<AssetRef, String> {
     refuse_repo_target(target)?;
@@ -221,7 +223,7 @@ fn generate_sample_project(target: &Path, mesh: &Path) -> Result<AssetRef, Strin
             PINNED_IDENTITY
         ));
     }
-    let mut project = Project::create(target)?;
+    let mut project = ProjectService::create(target)?;
     let reference = project
         .register_asset(AssetKind::StaticMesh, envelope)
         .map_err(|error| format!("Register the mesh. {error}"))?;
@@ -361,12 +363,12 @@ fn scene_revision(dir: &Path) -> (Hash, Vec<u8>, u64) {
     panic!("no authored scene revision in {}", dir.display());
 }
 
-/// The expected scene content for the generated project — the m5b
-/// battery's hand-built control form (independent of
-/// `SceneObject::encode`): the born object (id 1, the name "Crate",
-/// the born translation) plus the asset-reference section carrying
-/// exactly the pinned identity.
-fn expected_scene_content() -> Vec<u8> {
+/// The expected v1 scene OBJECT bytes for the generated project —
+/// the m5b battery's hand-built control form (independent of
+/// `SceneObject::encode`): the born object (id 1, the name
+/// "Crate", the born translation) plus the asset-reference section
+/// carrying exactly the pinned identity.
+fn expected_v1_scene_content() -> Vec<u8> {
     let pinned = Hash::from_hex(PINNED_IDENTITY).expect("the pinned identity is well-formed");
     let mut encoder = Encoder::new();
     encoder.write_str("postrust/editor-scene/1");
@@ -380,6 +382,24 @@ fn expected_scene_content() -> Vec<u8> {
     encoder.write_u64(0);
     encoder.write_bytes(pinned.as_bytes());
     encoder.into_bytes()
+}
+
+/// The expected scene content for the generated project at the D2
+/// service boundary — a hand-built v2 envelope around the existing
+/// hand-built v1 object bytes: `/2` domain, schema version 2, the
+/// one-object watermark `next_id = 2`, count 1, then the v1 object
+/// VERBATIM (the embed property). The envelope is assembled here
+/// independently of `SceneDocument::encode`, so the pin is a wire
+/// witness, not a re-encoding of the production path.
+fn expected_scene_content() -> Vec<u8> {
+    let mut envelope = Encoder::new();
+    envelope.write_str("postrust/editor-scene/2");
+    envelope.write_u32(2);
+    envelope.write_u64(2);
+    envelope.write_count(1);
+    let mut bytes = envelope.into_bytes();
+    bytes.extend_from_slice(&expected_v1_scene_content());
+    bytes
 }
 
 /// WITNESS (the identity gate): a mesh that imports cleanly but is
@@ -585,7 +605,7 @@ fn the_generated_project_reopens_with_the_reference_translation_and_composition_
     let source = fs::read(&mesh).unwrap();
 
     // THE REOPEN at the born pose.
-    let mut project = Project::open(&root.join("sample-project")).expect("the reopen is clean");
+    let mut project = ProjectService::open(&root.join("sample-project")).expect("the reopen is clean");
     assert_eq!(project.object().id, 1);
     assert_eq!(project.object().translation, [0.0; 3]);
     assert_eq!(project.object().assets, vec![reference]);
@@ -615,7 +635,7 @@ fn the_generated_project_reopens_with_the_reference_translation_and_composition_
         .move_object(1, [1.25, 0.0, -1.5])
         .expect("the edit saves");
     project.close().expect("the close");
-    let reopened = Project::open(&root.join("sample-project")).expect("the second reopen is clean");
+    let reopened = ProjectService::open(&root.join("sample-project")).expect("the second reopen is clean");
     assert_eq!(reopened.object().translation, [1.25, 0.0, -1.5]);
     assert_eq!(
         reopened.object().assets,
@@ -657,7 +677,7 @@ fn a_missing_asset_refuses_at_use_with_the_project_usable() {
 
     // THE MISSING asset: clean reopen, typed refusal at use.
     fs::remove_file(&asset).unwrap();
-    let mut project = Project::open(&root.join("sample-project"))
+    let mut project = ProjectService::open(&root.join("sample-project"))
         .expect("the reopen is clean — the missing asset refuses at use, not at open");
     assert_eq!(
         project.object().assets,
@@ -676,7 +696,7 @@ fn a_missing_asset_refuses_at_use_with_the_project_usable() {
     // THE CORRUPT asset: garbage at the identity path refuses typed
     // — never repaired.
     fs::write(&asset, b"tampered").unwrap();
-    let again = Project::open(&root.join("sample-project")).expect("the corrupt reopen is clean");
+    let again = ProjectService::open(&root.join("sample-project")).expect("the corrupt reopen is clean");
     match again.read_asset(&reference) {
         Err(AssetError::Corrupt { hash }) => assert_eq!(hash, reference.hash),
         other => panic!("the corrupt asset refuses typed at use, not {other:?}"),
@@ -685,7 +705,7 @@ fn a_missing_asset_refuses_at_use_with_the_project_usable() {
 
     // THE HEAL: the right bytes back at the identity path.
     fs::write(&asset, &envelope).unwrap();
-    let healed = Project::open(&root.join("sample-project")).expect("the healed reopen");
+    let healed = ProjectService::open(&root.join("sample-project")).expect("the healed reopen");
     assert_eq!(
         healed.read_asset(&reference).unwrap(),
         envelope,
@@ -698,7 +718,7 @@ fn a_missing_asset_refuses_at_use_with_the_project_usable() {
 /// WITNESS (the location binding — the recipe's constraint with
 /// teeth): a project directory is BOUND to the absolute path it was
 /// created at (the campaign's write-once journal-root binding, a
-/// landed PERSIST contract — `Project::create` publishes it naming
+/// landed PERSIST contract — `ProjectService::create` publishes it naming
 /// the journal's location, and the ordinary recovery refuses a
 /// foreign or relocated root). A relocated copy of the generated
 /// project therefore refuses at the open with the typed
@@ -723,12 +743,12 @@ fn a_relocated_copy_of_the_generated_project_refuses_typed() {
     let relocated = root.join("relocated");
     fs::create_dir(&relocated).unwrap();
     copy_dir_recursive(&original, &relocated);
-    let refusal = match Project::open(&relocated) {
+    let refusal = match ProjectService::open(&relocated) {
         Ok(project) => panic!(
             "a relocated project must refuse at the ordinary open, but {} recovered",
-            project.root.display()
+            project.root().display()
         ),
-        Err(refusal) => refusal,
+        Err(refusal) => refusal.to_string(),
     };
     assert!(
         refusal.contains("journal-root/location-mismatch"),
@@ -737,7 +757,7 @@ fn a_relocated_copy_of_the_generated_project_refuses_typed() {
 
     // THE ORIGINAL is untouched by the copy's refusal: it still
     // opens clean at its own path, reference and translation intact.
-    let project = Project::open(&original).expect("the original still opens clean");
+    let project = ProjectService::open(&original).expect("the original still opens clean");
     assert_eq!(project.object().assets, vec![reference]);
     assert_eq!(project.object().translation, [0.0; 3]);
     project.close().expect("the close");

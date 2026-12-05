@@ -587,7 +587,7 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
     let duplicate = run_binary(&["--app", "new", path]);
     assert_refusal(&duplicate, "create project directory");
 
-    let active = engine_slice::app::Project::open(&project).unwrap();
+    let active = engine_slice::app::ProjectService::open(&project).unwrap();
     let competing = run_binary(&["--app", "open", path]);
     assert_refusal(&competing, "recover project");
 
@@ -645,7 +645,7 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
         &project.join("journal.t1"),
     )
     .unwrap();
-    let restored = engine_slice::app::Project::open(&project).unwrap();
+    let restored = engine_slice::app::ProjectService::open(&project).unwrap();
     assert_eq!(restored.object().id, 1);
     assert_eq!(restored.object().translation, [3.5, 4.0, -5.0]);
     restored.close().unwrap();

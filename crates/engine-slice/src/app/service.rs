@@ -1,0 +1,1532 @@
+//! The project/application service boundary (R2-D2, audit §7.3).
+//!
+//! ONE boundary for every project operation the editor, the CLI,
+//! and their tests drive: create/open/close, load/save the authored
+//! document, register/read/verify assets, apply a validated edit,
+//! undo/redo, derive the play instance, recover from interruption,
+//! and report the persistence layer's durability outcome honestly.
+//! Callers no longer compose journal + campaign details themselves.
+//!
+//! The split this module owns (R2-D0 §3.4): [`ProjectRuntime`] is
+//! the campaign/session machinery, [`SceneDocument`] is the authored
+//! value, and this service holds both plus the undo history. The
+//! runtime never receives mutable access to the authored document:
+//! edits are value-producing ([`SceneDocument::with_object`]) and
+//! are adopted only after the journal's append is accepted.
+//!
+//! DURABILITY IS NEVER BLURRED. [`ProjectService::save_document`]
+//! returns the persistence layer's [`AppendOutcome`] verbatim:
+//! `Accepted` means exactly the tier it carries,
+//! `RejectedStaleParent` means the candidate was not installed, and
+//! `Unknown` means the outcome cannot be established — the service
+//! never converts uncertainty into a confirmation or a silent retry.
+//! The editing conveniences preserve the historical hub/CLI refusal
+//! strings while carrying the typed outcome in [`ServiceError`].
+
+use std::fmt;
+use std::path::Path;
+
+use engine_persist::{AppendOutcome, SqliteMedium};
+
+use super::ProjectRuntime;
+use super::scene::{self, DocumentDecodeLimits, SceneDocument, SceneObject};
+
+#[cfg(feature = "presentation")]
+use super::journal::JournalUndo;
+#[cfg(feature = "presentation")]
+use super::ops::{OpStack, SceneField, SceneOp};
+use super::play::PlaySession;
+
+/// The production document-decode reserve budget (R2-D0 §7 row 5).
+///
+/// D1 made the reserve a mandatory caller decision; the service owns
+/// the production number. 64 MiB admits the full object-count ceiling
+/// (`2^16` objects at the current value size) together with the full
+/// derived asset-union ceiling (`2^20` references), while a document
+/// whose transient reservations exceed the budget refuses typed as
+/// [`engine_core::SaveError::Limit`] before allocation. This is a
+/// decode budget, not a claim that a 64 MiB document is an honest
+/// authored scene.
+pub const DOCUMENT_DECODE_RESERVE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The service's production decode budget, constructed through the
+/// mandatory D1 seam (no `Default`, no unbounded escape hatch).
+pub const DOCUMENT_DECODE_LIMITS: DocumentDecodeLimits =
+    DocumentDecodeLimits::new(DOCUMENT_DECODE_RESERVE_BYTES);
+
+/// A typed service refusal: either an ordinary operation refusal
+/// (the historical message, preserved for the UI/CLI surfaces) or a
+/// durability outcome the caller must reconcile rather than guess.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceError {
+    /// A validation, lifecycle, I/O, or decode refusal.
+    Refusal(String),
+    /// The append completed with a non-accepted outcome. The outcome
+    /// is carried as-is (R2-D0 §6): a stale parent is a definite
+    /// refusal; an unknown outcome is uncertainty, never a failure
+    /// claim and never a success claim.
+    Durability(AppendOutcome),
+}
+
+impl ServiceError {
+    /// The stale-parent/unknown message the pre-D2 scene seam
+    /// surfaced; kept verbatim for the hub error line and CLI.
+    fn durability_message(outcome: &AppendOutcome) -> String {
+        match outcome {
+            AppendOutcome::Accepted { .. } => "the authored scene save was accepted".to_owned(),
+            AppendOutcome::RejectedStaleParent { .. } => {
+                "the project changed during the edit. Reopen it before retrying".to_owned()
+            }
+            AppendOutcome::Unknown { reason } => format!(
+                "the scene save outcome is uncertain ({reason:?}). Reopen the project to recover it"
+            ),
+        }
+    }
+}
+
+impl fmt::Display for ServiceError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refusal(message) => formatter.write_str(message),
+            Self::Durability(outcome) => formatter.write_str(&Self::durability_message(outcome)),
+        }
+    }
+}
+
+impl std::error::Error for ServiceError {}
+
+impl From<String> for ServiceError {
+    fn from(message: String) -> Self {
+        Self::Refusal(message)
+    }
+}
+
+impl From<&str> for ServiceError {
+    fn from(message: &str) -> Self {
+        Self::Refusal(message.to_owned())
+    }
+}
+
+impl From<ServiceError> for String {
+    fn from(error: ServiceError) -> Self {
+        error.to_string()
+    }
+}
+
+/// The service result alias — ordinary operation errors and typed
+/// durability outcomes share one error channel.
+pub type ServiceResult<T> = Result<T, ServiceError>;
+
+/// One validated edit request for the D2 single-object authoring
+/// surface. D3 extends this enum as the document grows; callers
+/// never reach into the runtime to mutate it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EditOp {
+    /// Set one object's whole translation (the gizmo/inspector
+    /// operation; revision-level undo at D2, OD-10).
+    MoveObject { id: u64, translation: [f32; 3] },
+    /// The explicit-name twin of [`Self::MoveObject`], so a caller
+    /// can express intent without knowing the historical name.
+    SetTranslation { id: u64, translation: [f32; 3] },
+}
+
+impl EditOp {
+    fn id(self) -> u64 {
+        match self {
+            Self::MoveObject { id, .. } | Self::SetTranslation { id, .. } => id,
+        }
+    }
+
+    fn translation(self) -> [f32; 3] {
+        match self {
+            Self::MoveObject { translation, .. } | Self::SetTranslation { translation, .. } => {
+                translation
+            }
+        }
+    }
+}
+
+/// The receipt for one applied edit: what changed and the accepted
+/// durability outcome. `durability` is `None` only for an honest
+/// no-op (the requested value already equalled the document), which
+/// appends nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EditOutcome {
+    pub object: u64,
+    pub translation: [f32; 3],
+    pub changed: bool,
+    pub durability: Option<AppendOutcome>,
+}
+
+/// The receipt for one undo/redo step. `applied` is false when the
+/// requested direction had no history; `durability` is the accepted
+/// append when the step journaled (a step that restores an already
+/// durable value honestly appends nothing).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryOutcome {
+    pub applied: bool,
+    pub translation: Option<[f32; 3]>,
+    pub durability: Option<AppendOutcome>,
+}
+
+/// Back-compat names: the edit operation reads naturally under any
+/// of these aliases; all three are the one [`EditOp`] type.
+pub type EditOperation = EditOp;
+pub type ProjectEdit = EditOp;
+
+/// The one project/application boundary.
+///
+/// `ProjectService` owns the runtime (campaign machinery + journal
+/// lock), the authored [`SceneDocument`], and — in the presentation
+/// composition — the in-session op stack and the journal-recovered
+/// undo tail. The runtime never receives `&mut SceneDocument`.
+pub struct ProjectService {
+    runtime: ProjectRuntime,
+    document: SceneDocument,
+    #[cfg(feature = "presentation")]
+    ops: OpStack,
+    #[cfg(feature = "presentation")]
+    history: JournalUndo,
+    /// The recovery default for the D2 single-object compatibility
+    /// view when the authored document is empty (the same born
+    /// object the v1 walk returns for an unfounded scene chain).
+    empty_object: SceneObject,
+    /// Set when an append's outcome is `Unknown`: the honest state
+    /// is "reopen to reconcile", never a guessed success/failure.
+    recovery_required: bool,
+    /// The non-accepted outcome that closed the write channel until
+    /// reopen. `Unknown` may mean the candidate installed; a stale
+    /// parent definitely did not, but its successor is unknown to
+    /// this service's authored value. Neither may be followed by a
+    /// write derived from the now-untrusted in-memory value.
+    write_refusal: Option<AppendOutcome>,
+}
+
+impl ProjectService {
+    /// Creates a project directory, publishes its runtime snapshot,
+    /// and mints the v2 born authored document (D1's ratified
+    /// upgrade: the born document embeds the pinned v1 born form).
+    pub fn create(root: &Path) -> ServiceResult<Self> {
+        let runtime = ProjectRuntime::create(root).map_err(ServiceError::Refusal)?;
+        let born = SceneDocument::from_v1_object(&SceneObject::default())
+            .map_err(|error| ServiceError::Refusal(format!("initialize the authored scene: {error}")))?;
+        let mut service = Self {
+            runtime,
+            document: born.clone(),
+            #[cfg(feature = "presentation")]
+            ops: OpStack::new(),
+            #[cfg(feature = "presentation")]
+            history: JournalUndo::default(),
+            empty_object: SceneObject::default(),
+            recovery_required: false,
+            write_refusal: None,
+        };
+        // The born document is the create operation's own initial
+        // value: this is its FIRST durable event, so it deliberately
+        // uses the append path rather than the no-op-aware public
+        // save surface.
+        match service.append_document(&born)? {
+            AppendOutcome::Accepted { .. } => Ok(service),
+            other => Err(ServiceError::Durability(other)),
+        }
+    }
+
+    /// Opens a project through recovery: the campaign snapshot and
+    /// the authored-document head are both recovered from the
+    /// journal, and the undo tail is rebuilt from the scene-family
+    /// chain (v1 and v2 records each decoded by their own domain).
+    /// This is also the service's recovery-from-interruption entry.
+    pub fn open(root: &Path) -> ServiceResult<Self> {
+        let runtime = ProjectRuntime::open(root).map_err(ServiceError::Refusal)?;
+        let document = Self::load_document_at(&runtime.root)?;
+        #[cfg(feature = "presentation")]
+        let history = JournalUndo::recover_root(&runtime.root);
+        Ok(Self {
+            runtime,
+            document,
+            #[cfg(feature = "presentation")]
+            ops: OpStack::new(),
+            #[cfg(feature = "presentation")]
+            history,
+            empty_object: SceneObject::default(),
+            recovery_required: false,
+            write_refusal: None,
+        })
+    }
+
+    /// The explicit name for the recovery-from-interruption
+    /// operation (R2-D0 §6: reopen-and-walk). It is exactly
+    /// [`Self::open`]; an interrupted or uncertain save reconciles
+    /// under the journal lock, never by a guessed retry.
+    pub fn recover_from_interruption(root: &Path) -> ServiceResult<Self> {
+        Self::open(root)
+    }
+
+    /// Runs the campaign's graceful close checkpoint before
+    /// releasing its lock.
+    pub fn close(self) -> ServiceResult<()> {
+        self.runtime.close().map_err(ServiceError::Refusal)
+    }
+
+    /// The project directory.
+    pub fn root(&self) -> &Path {
+        &self.runtime.root
+    }
+
+    /// The project name (the directory's non-empty Unicode name).
+    pub fn name(&self) -> &str {
+        &self.runtime.name
+    }
+
+    /// The runtime clock's current tick (informational for the CLI
+    /// and the save tick).
+    pub fn clock_tick(&self) -> u64 {
+        self.runtime.spine.clock().0
+    }
+
+    /// The authored document, read-only. The runtime receives no
+    /// mutable view (R2-D0 §2.2).
+    pub fn document(&self) -> &SceneDocument {
+        &self.document
+    }
+
+    /// The recovered region director — the runtime's read-only
+    /// projection/session state, exposed for the same read surfaces
+    /// that inspect an open project's clock.
+    pub fn director(&self) -> &crate::region::RegionDirector {
+        &self.runtime.director
+    }
+
+    /// The D2 single-object compatibility view. D3 replaces this
+    /// with stable selection over [`Self::document`]'s collection;
+    /// the service never hands out a mutable object.
+    pub fn object(&self) -> &SceneObject {
+        self.document
+            .objects()
+            .first()
+            .unwrap_or(&self.empty_object)
+    }
+
+    /// The authored objects, canonical ascending-id order — the
+    /// D3-facing collection view (D2 edits still address one
+    /// validated object at a time).
+    pub fn objects(&self) -> &[SceneObject] {
+        self.document.objects()
+    }
+
+    /// Whether an uncertain append requires reopen-and-reconcile
+    /// before its durability can be claimed.
+    pub fn recovery_required(&self) -> bool {
+        self.recovery_required
+    }
+
+    /// Loads the authored document at the journal head — v2 by its
+    /// `/2` decoder, a v1 head through the explicit migration. This
+    /// read does not replace the service's current value; `open` is
+    /// the boundary operation that loads into a live session.
+    pub fn load_document(&self) -> ServiceResult<SceneDocument> {
+        Self::load_document_at(self.root())
+    }
+
+    fn load_document_at(root: &Path) -> ServiceResult<SceneDocument> {
+        let mut audit = SqliteMedium::open_read_only(root.join("store.db")).map_err(|error| {
+            ServiceError::Refusal(format!("read project {}: {error}", root.display()))
+        })?;
+        scene::load_document(&mut audit, &DOCUMENT_DECODE_LIMITS).map_err(ServiceError::Refusal)
+    }
+
+    /// Saves the authored document as one journal revision and
+    /// returns the append outcome AS-IS (R2-D0 §6). The service's
+    /// current document advances only on `Accepted`; `Unknown` also
+    /// sets [`Self::recovery_required`]. The typed channel preserves
+    /// all three outcomes for the caller; presentation converts them
+    /// to the historical refusal strings only at its edge.
+    pub fn save_document(
+        &mut self,
+        document: &SceneDocument,
+    ) -> ServiceResult<AppendOutcome> {
+        self.ensure_writable()?;
+        let before = self.document.clone();
+        let outcome = self.append_document(document)?;
+        if matches!(outcome, AppendOutcome::Accepted { .. }) {
+            self.record_saved_transition(&before, document);
+        }
+        Ok(outcome)
+    }
+
+    /// The service write gate: after a non-accepted outcome, NO
+    /// operation that could claim progress from the now-untrusted
+    /// in-memory value is allowed — not even a no-op save/undo/redo.
+    /// Reopen is the only exit.
+    pub(super) fn ensure_writable(&self) -> ServiceResult<()> {
+        match &self.write_refusal {
+            Some(refusal) => Err(ServiceError::Durability(refusal.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// D2's accepted successor law. The operation surface edits the
+    /// existing object collection in place; structural changes and
+    /// watermark movement belong to D3's create/remove operations.
+    /// A raw document save may change the existing objects' values
+    /// but may not smuggle in a different collection or lower the
+    /// persisted identity watermark.
+    fn validate_successor(&self, candidate: &SceneDocument) -> ServiceResult<()> {
+        if candidate.next_id() < self.document.next_id() {
+            return Err(ServiceError::Refusal(
+                "the authored scene save would move the id watermark backwards".to_owned(),
+            ));
+        }
+        let same_structure = candidate.next_id() == self.document.next_id()
+            && candidate.objects().len() == self.document.objects().len()
+            && candidate
+                .objects()
+                .iter()
+                .zip(self.document.objects())
+                .all(|(candidate, current)| candidate.id == current.id);
+        if !same_structure {
+            return Err(ServiceError::Refusal(
+                "the authored scene save changes the document structure outside the service's edit operations"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The typed append channel. A non-accepted outcome closes the
+    /// write side until reopen, because the next candidate would be
+    /// derived from an authored value that is no longer known to
+    /// match the journal's head. `Unknown` additionally marks the
+    /// recovery obligation; a stale parent is a definite refusal
+    /// with a different required message, never conflated with it.
+    fn append_document(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
+        self.ensure_writable()?;
+        self.validate_successor(document)?;
+        self.runtime
+            .assert_authoritative()
+            .map_err(ServiceError::Refusal)?;
+        let mut medium = SqliteMedium::open_existing(self.root().join("store.db"))
+            .map_err(|error| ServiceError::Refusal(format!("open project database: {error}")))?;
+        let outcome =
+            scene::save_document(&mut medium, document, self.runtime.spine.clock().as_u64())
+                .map_err(ServiceError::Refusal)?;
+        self.absorb_outcome(document, &outcome);
+        Ok(outcome)
+    }
+
+    /// A directly saved translation is the same revision-level undo
+    /// fact as an edit-driven one: the journal is the history, so the
+    /// in-session stack must see the transition immediately rather
+    /// than only after a reopen. Asset-only transitions are not
+    /// undoable moves (the M5 pair-diff law), so they record nothing.
+    #[cfg(feature = "presentation")]
+    fn record_saved_transition(&mut self, before: &SceneDocument, after: &SceneDocument) {
+        if let ([before], [after]) = (before.objects(), after.objects())
+            && before.id == after.id
+            && before.translation != after.translation
+        {
+            self.ops.commit(SceneOp {
+                object: after.id,
+                field: SceneField::Translation,
+                before: before.translation,
+                after: after.translation,
+            });
+        }
+    }
+
+    #[cfg(not(feature = "presentation"))]
+    fn record_saved_transition(&mut self, _before: &SceneDocument, _after: &SceneDocument) {}
+
+    /// The one outcome-adoption rule (R2-D0 §6): only `Accepted`
+    /// advances the service's authored value. `Unknown` marks the
+    /// recovery obligation; a stale parent leaves the known-good
+    /// value untouched without claiming uncertainty. Both close
+    /// the write channel until reopen — neither is a retry hint.
+    /// The first caller still receives the raw outcome; this
+    /// function never converts it into a different result.
+    fn absorb_outcome(&mut self, document: &SceneDocument, outcome: &AppendOutcome) {
+        match outcome {
+            AppendOutcome::Accepted { .. } => {
+                self.document = document.clone();
+                self.recovery_required = false;
+                self.write_refusal = None;
+            }
+            AppendOutcome::Unknown { .. } => {
+                self.recovery_required = true;
+                self.write_refusal = Some(outcome.clone());
+            }
+            AppendOutcome::RejectedStaleParent { .. } => {
+                self.write_refusal = Some(outcome.clone());
+            }
+        }
+    }
+
+    /// The typed edit-channel view of one raw append outcome:
+    /// accepted passes through; every other outcome is a
+    /// [`ServiceError::Durability`] carrying it as-is, never a
+    /// success and never a guessed failure.
+    fn require_accepted(outcome: AppendOutcome) -> ServiceResult<AppendOutcome> {
+        match outcome {
+            AppendOutcome::Accepted { .. } => Ok(outcome),
+            other => Err(ServiceError::Durability(other)),
+        }
+    }
+
+    /// Applies one validated edit to the authored document and
+    /// journals it as one revision, recording the undo step only
+    /// after the append is accepted. `Unknown` leaves the in-memory
+    /// document at its last known-good value and marks recovery
+    /// required; it is never guessed.
+    pub fn apply_edit(&mut self, edit: EditOp) -> ServiceResult<EditOutcome> {
+        self.apply_edit_inner(edit, true)
+    }
+
+    /// The explicit-name twin of [`Self::apply_edit`].
+    pub fn apply_validated_edit(&mut self, edit: EditOp) -> ServiceResult<EditOutcome> {
+        self.apply_edit(edit)
+    }
+
+    fn apply_edit_inner(
+        &mut self,
+        edit: EditOp,
+        record_history: bool,
+    ) -> ServiceResult<EditOutcome> {
+        // The write gate precedes even the no-op return: after a
+        // non-accepted outcome, a no-op must not report success (a
+        // caller could otherwise clear a dirty/recovery state on a
+        // project that still owes a reopen).
+        self.ensure_writable()?;
+        // The history stack is a presentation concern; the headless
+        // edit path still takes the same internal shape.
+        #[cfg(not(feature = "presentation"))]
+        let _ = record_history;
+        let id = edit.id();
+        let translation = edit.translation();
+        if !translation.iter().all(|coordinate| coordinate.is_finite()) {
+            return Err("translation coordinates must be finite".into());
+        }
+        let Some(current) = self
+            .document
+            .objects()
+            .iter()
+            .find(|object| object.id == id)
+            .cloned()
+        else {
+            return Err(format!("the scene has no object with ID {id}").into());
+        };
+        if current.translation == translation {
+            return Ok(EditOutcome {
+                object: id,
+                translation,
+                changed: false,
+                durability: None,
+            });
+        }
+        let edited_object = SceneObject {
+            translation,
+            ..current
+        };
+        let edited = self
+            .document
+            .with_object(edited_object)
+            .map_err(|error| format!("the scene edit is invalid: {error}"))?;
+        let outcome = self.append_document(&edited)?;
+        let outcome = Self::require_accepted(outcome)?;
+        #[cfg(feature = "presentation")]
+        if record_history {
+            self.ops.commit(SceneOp {
+                object: id,
+                field: SceneField::Translation,
+                before: current.translation,
+                after: translation,
+            });
+        }
+        Ok(EditOutcome {
+            object: id,
+            translation,
+            changed: true,
+            durability: Some(outcome),
+        })
+    }
+
+    /// The historical move convenience: one validated edit through
+    /// the service. The typed outcome is preserved here too; CLI
+    /// and hub convert it to their historical strings at the
+    /// presentation edge.
+    pub fn move_object(&mut self, id: u64, translation: [f32; 3]) -> ServiceResult<()> {
+        self.apply_edit(EditOp::MoveObject { id, translation })
+            .map(|_| ())
+    }
+
+    /// Records a completed working edit in the undo history without
+    /// touching the durable document (the hub's drag/inspector
+    /// gesture). The save gesture later persists it; undo journals
+    /// the inverse immediately, exactly as the pre-D2 hub did.
+    #[cfg(feature = "presentation")]
+    pub(crate) fn record_completed_edit(
+        &mut self,
+        object: u64,
+        before: [f32; 3],
+        after: [f32; 3],
+    ) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        if before != after {
+            self.ops.commit(SceneOp {
+                object,
+                field: SceneField::Translation,
+                before,
+                after,
+            });
+        }
+        Ok(())
+    }
+
+    /// Saves a working translation without minting a second history
+    /// entry — the hub's Save gesture. The history entry was minted
+    /// by [`Self::record_completed_edit`] when the gesture completed.
+    #[cfg(feature = "presentation")]
+    pub(crate) fn save_working_translation(
+        &mut self,
+        id: u64,
+        translation: [f32; 3],
+    ) -> ServiceResult<Option<AppendOutcome>> {
+        self.apply_edit_inner(
+            EditOp::MoveObject { id, translation },
+            false,
+        )
+        .map(|outcome| outcome.durability)
+    }
+
+    /// The offerable undo depth (in-session stack + recovered tail).
+    #[cfg(feature = "presentation")]
+    pub fn undo_depth(&self) -> usize {
+        self.ops.depth() + self.history.depth()
+    }
+
+    /// Whether an undo step is available (stack first, then tail).
+    #[cfg(feature = "presentation")]
+    pub fn can_undo(&self) -> bool {
+        self.ops.can_undo() || self.history.has_tail()
+    }
+
+    /// Whether a redo step is available.
+    #[cfg(feature = "presentation")]
+    pub fn can_redo(&self) -> bool {
+        self.ops.can_redo()
+    }
+
+    /// The IN-SESSION op-stack depth only (the pre-D2 `OpStack`
+    /// census). The recovered journal tail is deliberately separate:
+    /// the stack dies at close; the journal tail reopens.
+    #[cfg(feature = "presentation")]
+    pub fn in_session_undo_depth(&self) -> usize {
+        self.ops.depth()
+    }
+
+    /// Whether the in-session stack (not the recovered tail) can undo.
+    #[cfg(feature = "presentation")]
+    pub fn in_session_can_undo(&self) -> bool {
+        self.ops.can_undo()
+    }
+
+    /// Whether the in-session stack can redo.
+    #[cfg(feature = "presentation")]
+    pub fn in_session_can_redo(&self) -> bool {
+        self.ops.can_redo()
+    }
+
+    /// One journaled undo step — revision-level at D2 (OD-10): the
+    /// op's before-value becomes a new authored revision, then the
+    /// in-memory stack/tail advances. A refused append retains the
+    /// history exactly as it was.
+    #[cfg(feature = "presentation")]
+    pub fn undo(&mut self) -> ServiceResult<HistoryOutcome> {
+        self.ensure_writable()?;
+        let Some(op) = self
+            .ops
+            .next_undo()
+            .or_else(|| self.history.next_tail())
+        else {
+            return Ok(HistoryOutcome {
+                applied: false,
+                translation: None,
+                durability: None,
+            });
+        };
+        let durability = self.apply_history_translation(op.object, op.before)?;
+        if self.ops.can_undo() {
+            let popped = self.ops.undo().expect("the peeked undo op is present");
+            debug_assert_eq!(popped, op);
+        } else {
+            let pair = self.history.take_tail();
+            debug_assert_eq!(pair, op);
+            self.ops.offer_redo(pair);
+        }
+        Ok(HistoryOutcome {
+            applied: true,
+            translation: Some(op.before),
+            durability,
+        })
+    }
+
+    /// One journaled redo step — the forward transaction over the
+    /// op-stack's one redo branch (a recovered tail served onto it
+    /// by undo included).
+    #[cfg(feature = "presentation")]
+    pub fn redo(&mut self) -> ServiceResult<HistoryOutcome> {
+        self.ensure_writable()?;
+        let Some(op) = self.ops.next_redo() else {
+            return Ok(HistoryOutcome {
+                applied: false,
+                translation: None,
+                durability: None,
+            });
+        };
+        let durability = self.apply_history_translation(op.object, op.after)?;
+        let popped = self.ops.redo().expect("the peeked redo op is present");
+        debug_assert_eq!(popped, op);
+        Ok(HistoryOutcome {
+            applied: true,
+            translation: Some(op.after),
+            durability,
+        })
+    }
+
+    #[cfg(feature = "presentation")]
+    fn apply_history_translation(
+        &mut self,
+        id: u64,
+        translation: [f32; 3],
+    ) -> ServiceResult<Option<AppendOutcome>> {
+        self.apply_edit_inner(
+            EditOp::MoveObject { id, translation },
+            false,
+        )
+        .map(|outcome| outcome.durability)
+    }
+
+    /// Derives the runtime play instance from a WORKING translation
+    /// (the hub passes the edit machine's value — the room the
+    /// author sees is the room that plays). The session owns its
+    /// derived world and holds no reference to this service or its
+    /// document: runtime changes cannot reach authored data.
+    pub fn derive_play_instance(&self, working_translation: [f32; 3]) -> PlaySession {
+        PlaySession::start(working_translation)
+    }
+
+    /// The same derivation from the durable document value — for
+    /// callers (CLI/tests) that play the saved scene.
+    pub fn derive_saved_play_instance(&self) -> PlaySession {
+        PlaySession::start(self.object().translation)
+    }
+}
+
+impl fmt::Debug for ProjectService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProjectService")
+            .field("root", &self.runtime.root)
+            .field("name", &self.runtime.name)
+            .field("document", &self.document)
+            .field("recovery_required", &self.recovery_required)
+            .field("write_refusal", &self.write_refusal)
+            .finish_non_exhaustive()
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use engine_core::Encoder;
+    use engine_persist::hash::hash_object;
+    use engine_persist::{
+        CanonicalMedium, SqliteFaultAction, SqliteFaultControl, SqliteFaultPoint, SqliteMedium,
+        SqliteMediumConfig, SyncTier, UnknownReason,
+    };
+
+    use super::super::{AssetError, AssetKind, AssetRef};
+    use super::*;
+
+    static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch_root() -> PathBuf {
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!(
+                "postrust-service-{}-{seq}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+        fs::create_dir(&root).unwrap();
+        root
+    }
+
+    /// A real pre-D2 project: runtime snapshot plus v1 scene
+    /// revisions through the frozen test-tier v1 seam.
+    fn create_v1_project(dir: &Path, moves: &[[f32; 3]]) {
+        let runtime = ProjectRuntime::create(dir).unwrap();
+        let mut medium = SqliteMedium::open_existing(runtime.root.join("store.db")).unwrap();
+        let mut object = SceneObject::default();
+        scene::save(&mut medium, &object, runtime.spine.clock().as_u64()).unwrap();
+        for translation in moves {
+            object.translation = *translation;
+            scene::save(&mut medium, &object, runtime.spine.clock().as_u64()).unwrap();
+        }
+        drop(medium);
+        runtime.close().unwrap();
+    }
+
+    /// The service battery's real-persistence seam. Production opens
+    /// `SqliteMedium::open_existing`; this test-tier twin opens the
+    /// same store with the existing SQLite fault seam and/or places
+    /// one foreign write after the service's advisory parent read.
+    /// Every other step is the production outcome-adoption path:
+    /// the raw `AppendOutcome` is absorbed exactly as `append_document`
+    /// absorbs it, so the witnesses below are about real persistence
+    /// outcomes, not fabricated enum values.
+    impl ProjectService {
+        fn append_document_for_test(
+            &mut self,
+            document: &SceneDocument,
+            fault: Option<SqliteFaultControl>,
+            before_append: impl FnOnce() -> Result<(), String>,
+        ) -> ServiceResult<AppendOutcome> {
+            if let Some(refusal) = &self.write_refusal {
+                return Err(ServiceError::Durability(refusal.clone()));
+            }
+            self.runtime
+                .assert_authoritative()
+                .map_err(ServiceError::Refusal)?;
+            let mut medium = SqliteMedium::open_with(
+                self.root().join("store.db"),
+                &SqliteMediumConfig::default(),
+                fault,
+            )
+            .map_err(|error| ServiceError::Refusal(format!("open project database: {error}")))?;
+            let outcome = scene::save_document_with_before_append(
+                &mut medium,
+                document,
+                self.runtime.spine.clock().as_u64(),
+                before_append,
+            )
+            .map_err(ServiceError::Refusal)?;
+            self.absorb_outcome(document, &outcome);
+            Ok(outcome)
+        }
+    }
+
+    fn admitted_asset(domain: &str, payload: &[u8]) -> Vec<u8> {
+        let mut encoder = Encoder::new();
+        encoder.write_str(domain);
+        encoder.write_bytes(payload);
+        encoder.into_bytes()
+    }
+
+    /// D2 (a): create/open/close are one boundary, and the born
+    /// document is the v2 one-object value. The load/save half is
+    /// asserted against the same service value, never by composing
+    /// journal and campaign internals in the caller.
+    #[test]
+    fn the_service_owns_create_open_load_save_and_close() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        assert_eq!(service.root(), dir.canonicalize().unwrap());
+        assert_eq!(service.name(), "project");
+        assert_eq!(service.objects().len(), 1);
+        assert_eq!(service.object().id, 1);
+        assert_eq!(service.document().next_id(), 2);
+        assert_eq!(service.load_document().unwrap(), *service.document());
+        assert!(!service.recovery_required());
+
+        let mut edited = service.document().clone();
+        let mut object = service.object().clone();
+        object.translation = [1.25, 0.0, -1.5];
+        edited = edited.with_object(object).unwrap();
+        let outcome = service.save_document(&edited).unwrap();
+        assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+        assert_eq!(service.document(), &edited);
+        assert_eq!(service.load_document().unwrap(), edited);
+        service.close().unwrap();
+
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &edited);
+        assert_eq!(reopened.object().translation, [1.25, 0.0, -1.5]);
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (b): register/read/verify are service operations; the
+    /// typed asset refusals survive the boundary unchanged, and
+    /// verification notices corruption rather than repairing it.
+    #[test]
+    fn the_service_registers_reads_and_verifies_assets_with_typed_refusals() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let service = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_asset("postrust/test-asset/1", b"mesh-bytes");
+        let reference = service
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        assert_eq!(
+            service
+                .register_asset(AssetKind::StaticMesh, bytes.clone())
+                .unwrap(),
+            reference,
+            "the same admitted bytes dedup to one identity"
+        );
+        assert_eq!(service.read_asset(&reference).unwrap(), bytes);
+        service.verify_asset(&reference).unwrap();
+
+        let missing = AssetRef {
+            kind: AssetKind::StaticMesh,
+            hash: hash_object(b"a different asset"),
+        };
+        assert!(matches!(
+            service.read_asset(&missing),
+            Err(AssetError::Missing { hash }) if hash == missing.hash
+        ));
+        assert!(matches!(
+            service.verify_asset(&missing),
+            Err(AssetError::Missing { hash }) if hash == missing.hash
+        ));
+
+        let inadmissible = service
+            .register_asset(AssetKind::StaticMesh, b"not canonical".to_vec())
+            .unwrap_err();
+        assert!(matches!(inadmissible, AssetError::Inadmissible { .. }));
+
+        let path = dir.join("assets").join(reference.hash.hex());
+        fs::write(&path, b"corrupted evidence").unwrap();
+        assert!(matches!(
+            service.read_asset(&reference),
+            Err(AssetError::Corrupt { hash }) if hash == reference.hash
+        ));
+        assert!(matches!(
+            service.verify_asset(&reference),
+            Err(AssetError::Corrupt { hash }) if hash == reference.hash
+        ));
+        assert!(
+            path.exists(),
+            "corruption is evidence: verify/read never repair or delete it"
+        );
+        service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (c): the validated edit operation is value-producing,
+    /// its ordinary refusals stay typed, and a no-op appends
+    /// nothing (no durability claim without a durable event).
+    #[test]
+    fn the_service_validates_edits_and_keeps_no_ops_honest() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let born = service.object().translation;
+
+        let non_finite = service
+            .apply_edit(EditOp::SetTranslation {
+                id,
+                translation: [f32::NAN, 0.0, 0.0],
+            })
+            .unwrap_err();
+        assert_eq!(
+            non_finite,
+            ServiceError::Refusal("translation coordinates must be finite".to_owned())
+        );
+        let unknown = service
+            .apply_validated_edit(EditOp::MoveObject {
+                id: id + 100,
+                translation: [1.0, 2.0, 3.0],
+            })
+            .unwrap_err();
+        assert_eq!(
+            unknown,
+            ServiceError::Refusal(format!("the scene has no object with ID {}", id + 100))
+        );
+
+        let no_op = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: born,
+            })
+            .unwrap();
+        assert!(!no_op.changed);
+        assert_eq!(no_op.durability, None);
+        assert_eq!(service.object().translation, born);
+
+        let moved = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [1.0, 2.0, 3.0],
+            })
+            .unwrap();
+        assert!(moved.changed);
+        assert!(matches!(
+            moved.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        assert_eq!(service.object().translation, [1.0, 2.0, 3.0]);
+        service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (c), the lineage half: a raw document save may change the
+    /// existing objects' values, but it may not lower the persisted
+    /// watermark or smuggle in D3 structural changes. A refused
+    /// candidate leaves the journal and the known-good value
+    /// untouched, and it is not a durability outcome.
+    #[test]
+    fn raw_saves_refuse_watermark_regression_and_d2_structure_changes() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let known = service.document().clone();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+
+        let empty = SceneDocument::empty();
+        let refusal = service.save_document(&empty).unwrap_err();
+        assert!(
+            matches!(refusal, ServiceError::Refusal(ref message) if message.contains("watermark")),
+            "{refusal:?}"
+        );
+        assert_eq!(service.document(), &known);
+        assert!(!service.recovery_required());
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the refused save appended nothing");
+        drop(audit);
+
+        let mut multi = SceneDocument::from_v1_object(service.object()).unwrap();
+        multi.create("Second".to_owned(), [1.0, 0.0, 0.0]).unwrap();
+        let refusal = service.save_document(&multi).unwrap_err();
+        assert!(
+            matches!(refusal, ServiceError::Refusal(ref message) if message.contains("structure")),
+            "{refusal:?}"
+        );
+        assert_eq!(service.document(), &known);
+        assert!(!service.recovery_required());
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            head,
+            "a D3 structural change cannot enter through raw D2 save"
+        );
+        drop(audit);
+        service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (e): undo/redo are service operations, and the journal is
+    /// the durable history: a restart rebuilds the tail while the
+    /// in-session op stack starts empty.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn the_service_undoes_redoes_and_recovers_history_after_restart() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [1.0, 0.0, 0.0],
+            })
+            .unwrap();
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [2.0, 0.0, 0.0],
+            })
+            .unwrap();
+        assert_eq!(service.in_session_undo_depth(), 2);
+        assert_eq!(service.undo_depth(), 2);
+
+        let undone = service.undo().unwrap();
+        assert!(undone.applied);
+        assert_eq!(undone.translation, Some([1.0, 0.0, 0.0]));
+        assert!(matches!(
+            undone.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        assert_eq!(service.object().translation, [1.0, 0.0, 0.0]);
+        assert!(service.can_redo());
+        let redone = service.redo().unwrap();
+        assert_eq!(redone.translation, Some([2.0, 0.0, 0.0]));
+        assert_eq!(service.object().translation, [2.0, 0.0, 0.0]);
+        service.close().unwrap();
+
+        // A separate clean session: two saved moves, then restart.
+        // The recovered tail is journal-derived, not the dead
+        // session's op stack.
+        let restart = root.join("restart");
+        let mut service = ProjectService::create(&restart).unwrap();
+        for translation in [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]] {
+            service
+                .apply_edit(EditOp::MoveObject {
+                    id,
+                    translation,
+                })
+                .unwrap();
+        }
+        service.close().unwrap();
+
+        let mut reopened = ProjectService::open(&restart).unwrap();
+        assert_eq!(reopened.in_session_undo_depth(), 0);
+        assert_eq!(reopened.undo_depth(), 2, "the journal tail recovered");
+        assert_eq!(
+            reopened.undo().unwrap().translation,
+            Some([1.0, 0.0, 0.0])
+        );
+        assert_eq!(
+            reopened.undo().unwrap().translation,
+            Some([0.0, 0.0, 0.0])
+        );
+        assert_eq!(
+            reopened.redo().unwrap().translation,
+            Some([1.0, 0.0, 0.0])
+        );
+        assert_eq!(
+            reopened.redo().unwrap().translation,
+            Some([2.0, 0.0, 0.0])
+        );
+        assert!(!reopened.can_redo());
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (e), the direct-save half: an accepted raw document save
+    /// is immediately undoable in the same session. The journal is
+    /// the one history; the in-session stack must not disagree with
+    /// what a reopen would recover.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn an_accepted_direct_save_is_undoable_in_the_same_session() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let born = service.document().clone();
+        let mut edited_object = service.object().clone();
+        edited_object.translation = [4.0, 0.5, -2.0];
+        let edited = born.with_object(edited_object).unwrap();
+
+        let outcome = service.save_document(&edited).unwrap();
+        assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+        assert_eq!(service.in_session_undo_depth(), 1);
+        let undone = service.undo().unwrap();
+        assert!(undone.applied);
+        assert_eq!(undone.translation, Some(born.objects()[0].translation));
+        assert_eq!(service.document(), &born);
+        let redone = service.redo().unwrap();
+        assert!(redone.applied);
+        assert_eq!(redone.translation, Some([4.0, 0.5, -2.0]));
+        assert_eq!(service.document(), &edited);
+        service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (f): play derives from the authored value by value; the
+    /// runtime session can advance without reaching back into the
+    /// service's document.
+    #[test]
+    fn the_service_derives_an_isolated_play_instance() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        service
+            .apply_edit(EditOp::MoveObject {
+                id: service.object().id,
+                translation: [1.5, 0.0, -2.0],
+            })
+            .unwrap();
+        let authored = service.document().clone();
+        let mut play = service.derive_saved_play_instance();
+        play.pause();
+        assert!(play.step(engine_core::MoveIntent::default()));
+        play.toggle_camera();
+        assert_eq!(
+            service.document(),
+            &authored,
+            "runtime changes never reach the authored document"
+        );
+        assert_eq!(service.object().translation, [1.5, 0.0, -2.0]);
+        drop(play);
+        assert_eq!(service.document(), &authored, "stopping is dropping");
+        service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (g): reopen-and-walk is the interruption recovery. An
+    /// ungraceful drop leaves the accepted journal head authoritative;
+    /// the service's recovery entry rebuilds value and history.
+    #[test]
+    fn the_service_recovers_from_an_interrupted_session() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        service
+            .apply_edit(EditOp::MoveObject {
+                id: service.object().id,
+                translation: [3.0, 1.0, -2.0],
+            })
+            .unwrap();
+        // No close checkpoint: this is the interrupted-session shape.
+        drop(service);
+
+        let recovered = ProjectService::recover_from_interruption(&dir).unwrap();
+        assert_eq!(recovered.object().translation, [3.0, 1.0, -2.0]);
+        assert!(!recovered.recovery_required());
+        assert_eq!(
+            recovered.load_document().unwrap(),
+            *recovered.document(),
+            "the recovered value is the journal head"
+        );
+        recovered.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (g), the old-project leg: the service opens a v1 head by
+    /// explicit migration, in memory, with the `id + 1` watermark;
+    /// an unmigratable head fails closed without writing the
+    /// journal, and the old v1 content remains decodable.
+    #[test]
+    fn the_service_opens_v1_heads_by_migration_and_fails_closed_without_writes() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
+        let service = ProjectService::open(&dir).unwrap();
+        assert_eq!(service.document().next_id(), 2);
+        assert_eq!(service.object().translation, [1.25, 0.0, -1.5]);
+        assert_eq!(
+            service.document(),
+            &SceneDocument::from_v1_object(&SceneObject {
+                translation: [1.25, 0.0, -1.5],
+                ..SceneObject::default()
+            })
+            .unwrap()
+        );
+        service.close().unwrap();
+
+        // The id-ceiling v1 head is v1-valid but has no v2 watermark.
+        let runtime = ProjectRuntime::open(&dir).unwrap();
+        let mut medium = SqliteMedium::open_existing(runtime.root.join("store.db")).unwrap();
+        let ceiling = SceneObject {
+            id: u64::MAX,
+            name: "Ceiling".to_owned(),
+            ..SceneObject::default()
+        };
+        scene::save(&mut medium, &ceiling, runtime.spine.clock().as_u64()).unwrap();
+        drop(medium);
+        runtime.close().unwrap();
+        let journal = dir.join("journal.t1");
+        let before = fs::read(&journal).unwrap();
+        let refusal = ProjectService::open(&dir).unwrap_err().to_string();
+        assert!(
+            refusal.contains("checked arithmetic overflow"),
+            "{refusal}"
+        );
+        assert_eq!(
+            fs::read(&journal).unwrap(),
+            before,
+            "the failed service migration wrote nothing"
+        );
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let old = scene::load(&mut audit).unwrap();
+        assert_eq!(old.id, u64::MAX);
+        assert_eq!(old.name, "Ceiling");
+        drop(audit);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (h): `Accepted`, `RejectedStaleParent`, and `Unknown` stay
+    /// three different facts. The first advances the value; the
+    /// second is a definite rejected write with a reopen refusal;
+    /// the third is uncertainty and the recovery obligation. Neither
+    /// non-accepted outcome permits a follow-on write from the stale
+    /// in-memory value, and neither turns into a success.
+    #[test]
+    fn durability_outcomes_are_never_blurred_or_silently_retried() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let born = service.document().clone();
+        let mut moved = born.clone();
+        let mut object = service.object().clone();
+        object.translation = [9.0, 0.0, 0.0];
+        moved = moved.with_object(object).unwrap();
+
+        let accepted = AppendOutcome::Accepted {
+            id: hash_object(b"accepted"),
+            tier: SyncTier::FullPosixSequence,
+        };
+        service.absorb_outcome(&moved, &accepted);
+        assert_eq!(service.document(), &moved);
+        assert!(!service.recovery_required());
+        assert_eq!(
+            ProjectService::require_accepted(accepted.clone()),
+            Ok(accepted)
+        );
+
+        // A different candidate must never replace known-good state
+        // on a stale rejection.
+        let observed = Some(hash_object(b"foreign winner"));
+        let stale = AppendOutcome::RejectedStaleParent { observed };
+        let known = service.document().clone();
+        service.absorb_outcome(&born, &stale);
+        assert_eq!(service.document(), &known);
+        assert!(
+            !service.recovery_required(),
+            "a definite stale rejection is not uncertainty"
+        );
+        assert_eq!(
+            ProjectService::require_accepted(stale.clone()),
+            Err(ServiceError::Durability(stale.clone()))
+        );
+        assert_eq!(
+            ServiceError::Durability(stale.clone()).to_string(),
+            "the project changed during the edit. Reopen it before retrying"
+        );
+        assert_eq!(
+            service.append_document(&born),
+            Err(ServiceError::Durability(stale.clone())),
+            "no write is derived from the stale value"
+        );
+
+        // Unknown is the distinct uncertain fact: it names its
+        // reason, requires recovery, and blocks every further write.
+        let unknown = AppendOutcome::Unknown {
+            reason: UnknownReason::CommitUncertain,
+        };
+        service.absorb_outcome(&born, &unknown);
+        assert_eq!(service.document(), &known);
+        assert!(service.recovery_required());
+        assert_eq!(
+            ProjectService::require_accepted(unknown.clone()),
+            Err(ServiceError::Durability(unknown.clone()))
+        );
+        assert_eq!(
+            ServiceError::Durability(unknown.clone()).to_string(),
+            "the scene save outcome is uncertain (CommitUncertain). Reopen the project to \
+             recover it"
+        );
+        assert_eq!(
+            service.apply_edit(EditOp::MoveObject {
+                id: service.object().id,
+                translation: [10.0, 0.0, 0.0],
+            }),
+            Err(ServiceError::Durability(unknown.clone())),
+            "uncertainty never becomes a silent retry"
+        );
+        assert_eq!(
+            service.save_document(&born).unwrap_err(),
+            ServiceError::Durability(unknown.clone())
+        );
+        drop(service);
+
+        // The only way past either non-accepted state is the
+        // recovery boundary, which derives value from the journal.
+        let recovered = ProjectService::recover_from_interruption(&dir).unwrap();
+        assert!(!recovered.recovery_required());
+        assert_eq!(
+            recovered.document(),
+            &born,
+            "recovery re-derives from the real journal, never the simulated in-memory candidate"
+        );
+        recovered.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (h), the real stale-parent leg: a foreign writer commits
+    /// between the service's advisory parent read and its SQLite
+    /// CAS append. The outcome is the medium's genuine
+    /// `RejectedStaleParent` (with the foreign head observed), the
+    /// candidate is not installed, and the service's known-good
+    /// value and write channel stay closed until reopen.
+    #[test]
+    fn stale_parent_is_a_real_sqlite_cas_outcome() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let born = service.document().clone();
+        let mut candidate_object = service.object().clone();
+        candidate_object.translation = [9.0, 0.0, 0.0];
+        let candidate = born.with_object(candidate_object).unwrap();
+        let mut foreign_object = service.object().clone();
+        foreign_object.translation = [7.0, 0.0, 0.0];
+        let foreign_document = born.with_object(foreign_object).unwrap();
+
+        let foreign_dir = dir.clone();
+        let foreign_write = foreign_document.clone();
+        let outcome = service
+            .append_document_for_test(&candidate, None, || {
+                let mut foreign =
+                    SqliteMedium::open_existing(foreign_dir.join("store.db"))
+                        .map_err(|error| error.to_string())?;
+                match scene::save_document(&mut foreign, &foreign_write, 0)? {
+                    AppendOutcome::Accepted { .. } => Ok(()),
+                    other => Err(format!("the foreign write was not accepted: {other:?}")),
+                }
+            })
+            .unwrap();
+        let stale = match outcome {
+            AppendOutcome::RejectedStaleParent { observed } => {
+                AppendOutcome::RejectedStaleParent { observed }
+            }
+            other => panic!("expected a genuine stale-parent rejection, got {other:?}"),
+        };
+        let AppendOutcome::RejectedStaleParent { observed } = stale else {
+            unreachable!()
+        };
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(observed, audit.head().unwrap());
+        assert_eq!(
+            service.load_document().unwrap(),
+            foreign_document,
+            "the foreign revision is authoritative; the stale candidate did not install"
+        );
+        assert_eq!(service.document(), &born);
+        assert!(
+            !service.recovery_required(),
+            "a definite stale rejection is not uncertainty"
+        );
+        assert_eq!(
+            service.apply_edit(EditOp::MoveObject {
+                id: service.object().id,
+                translation: [10.0, 0.0, 0.0],
+            }),
+            Err(ServiceError::Durability(stale.clone())),
+            "no write is derived from the stale in-memory value"
+        );
+        assert_eq!(
+            service.apply_edit(EditOp::MoveObject {
+                id: service.object().id,
+                translation: born.objects()[0].translation,
+            }),
+            Err(ServiceError::Durability(stale.clone())),
+            "a no-op after a stale rejection cannot claim success"
+        );
+        assert_eq!(
+            service.save_document(&born),
+            Err(ServiceError::Durability(stale.clone())),
+            "a no-op save after a stale rejection cannot claim success"
+        );
+        assert_eq!(
+            ServiceError::Durability(stale).to_string(),
+            "the project changed during the edit. Reopen it before retrying"
+        );
+        service.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// D2 (h), the real uncertainty legs: the existing SQLite fault
+    /// seam produces `Unknown{CommitUncertain}` at the two distinct
+    /// commit windows. The service exposes the raw outcome and
+    /// recovery obligation without guessing; reopen establishes the
+    /// different durable truths (rolled back vs. installed).
+    #[test]
+    fn unknown_outcomes_are_real_sqlite_commit_windows() {
+        let root = scratch_root();
+        for (name, point, installed) in [
+            ("commit-failure", SqliteFaultPoint::CommitFailure, false),
+            ("after-commit", SqliteFaultPoint::AfterCommit, true),
+        ] {
+            let dir = root.join(name);
+            let mut service = ProjectService::create(&dir).unwrap();
+            let born = service.document().clone();
+            let mut candidate_object = service.object().clone();
+            candidate_object.translation = [9.0, 0.0, 0.0];
+            let candidate = born.with_object(candidate_object).unwrap();
+            let fault = SqliteFaultControl::new().arm(point, SqliteFaultAction::InjectError);
+
+            let outcome = service
+                .append_document_for_test(&candidate, Some(fault), || Ok(()))
+                .unwrap();
+            assert_eq!(
+                outcome,
+                AppendOutcome::Unknown {
+                    reason: UnknownReason::CommitUncertain
+                }
+            );
+            assert!(service.recovery_required());
+            assert_eq!(
+                service.document(),
+                &born,
+                "Unknown never adopts the candidate into the known-good value"
+            );
+            let durable = service.load_document().unwrap();
+            assert_eq!(
+                durable,
+                if installed { candidate.clone() } else { born.clone() },
+                "the fault window's durable truth is established by a fresh read"
+            );
+            assert_eq!(
+                service.apply_edit(EditOp::MoveObject {
+                    id: service.object().id,
+                    translation: [10.0, 0.0, 0.0],
+                }),
+                Err(ServiceError::Durability(outcome.clone())),
+                "uncertainty never becomes a silent retry"
+            );
+            // The no-op paths are write claims too: a save/undo/redo
+            // that would have returned Ok (or a no-op receipt) must
+            // not report success while recovery is owed.
+            assert_eq!(
+                service.apply_edit(EditOp::MoveObject {
+                    id: service.object().id,
+                    translation: born.objects()[0].translation,
+                }),
+                Err(ServiceError::Durability(outcome.clone())),
+                "a no-op edit cannot clear the recovery obligation"
+            );
+            assert_eq!(
+                service.save_document(&born),
+                Err(ServiceError::Durability(outcome.clone())),
+                "a no-op save cannot claim success while recovery is owed"
+            );
+            #[cfg(feature = "presentation")]
+            {
+                assert_eq!(
+                    service.save_working_translation(
+                        service.object().id,
+                        born.objects()[0].translation,
+                    ),
+                    Err(ServiceError::Durability(outcome.clone())),
+                    "the hub's save gesture cannot clear dirty after Unknown"
+                );
+                assert_eq!(
+                    service.undo(),
+                    Err(ServiceError::Durability(outcome.clone())),
+                    "undo cannot report success while recovery is owed"
+                );
+                assert_eq!(
+                    service.redo(),
+                    Err(ServiceError::Durability(outcome.clone())),
+                    "redo cannot report success while recovery is owed"
+                );
+            }
+            drop(service);
+
+            let recovered = ProjectService::recover_from_interruption(&dir).unwrap();
+            assert!(!recovered.recovery_required());
+            assert_eq!(
+                recovered.document(),
+                if installed { &candidate } else { &born },
+                "reopen reconciles the actual durable chain, never the service's guess"
+            );
+            recovered.close().unwrap();
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}

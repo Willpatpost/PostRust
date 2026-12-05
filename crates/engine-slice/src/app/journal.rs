@@ -15,7 +15,7 @@
 //! - *Ops → journal* (the journaled transaction): an undo commits
 //!   the op's BEFORE-value as a new authored-scene revision, a
 //!   redo re-commits the AFTER-value — both through
-//!   [`Project::move_object`], the one append path every save
+//!   [`ProjectService::move_object`], the one append path every save
 //!   already drives (the hub's `ProjectScreen::undo`/`redo` apply
 //!   them; this module adds no write path of its own). The
 //!   pipeline's own no-op rule carries the honest boundary: an
@@ -36,9 +36,10 @@
 //!   [`OP_HISTORY_DEPTH`]: at most the cap's worth of pairs, the
 //!   NEWEST retained (the oldest falls off, the stack's own
 //!   eviction semantics carried over — priority 3, costs bounded
-//!   in history: the walk reads at most cap+1 scene revisions and
-//!   the non-scene records interleaved among them). NO
-//!   rebuild-by-replay: the state comes from the head through the
+//!   in history: the walk reads at most cap+1 scene revisions, and
+//!   its TOTAL reads are bounded separately so the non-scene records
+//!   interleaved among them cannot make open walk to the chain's
+//!   end). NO rebuild-by-replay: the state comes from the head through the
 //!   normal load path; the walk recovers HISTORY, never
 //!   re-executes it. No new format or public-API commitment: the
 //!   walk consumes only stored shapes that exist at this tree.
@@ -72,35 +73,67 @@
 //! bounded-recovery default [`super::scene::load`] itself set with
 //! the scaffold-era projects.
 
+use std::path::Path;
+
 use engine_persist::{CanonicalMedium, SqliteMedium};
 
-use super::Project;
 use super::ops::{OP_HISTORY_DEPTH, SceneField, SceneOp};
-use super::scene::{SCENE_FAMILY, SceneObject};
+use super::scene::{SCENE_FAMILY, decode_family_head};
+#[cfg(test)]
+use super::service::ProjectService;
+use super::service::DOCUMENT_DECODE_LIMITS;
 
 /// The journal-recovered undo history: the scene-family chain's
 /// consecutive before/after pairs, OLDEST-first (a served pair
 /// pops from the end — the newest — exactly like the op-stack's
 /// own undo walk), held beside the op-stack from project open to
 /// close.
+#[derive(Default)]
 pub(super) struct JournalUndo {
     tail: Vec<SceneOp>,
 }
 
+/// The open-time history walk's TOTAL record budget. The depth cap
+/// alone bounds scene revisions, not the non-scene records between
+/// them (snapshots, checkpoints, future families): a long unrelated
+/// tail would otherwise make project open walk to the chain's end.
+/// Four records per retained scene revision covers the ordinary
+/// snapshot/checkpoint interleaving while keeping the walk bounded
+/// by a constant, never by campaign age. Exhausting the budget keeps
+/// the readable scene prefix found so far and stops — the same
+/// honest-partial-history posture as an unreadable record.
+const MAX_HISTORY_WALK_RECORDS: usize = (OP_HISTORY_DEPTH + 1) * 4;
+
 impl JournalUndo {
+    /// Recovers the undo history for a live service (the battery
+    /// seam): the same walk [`Self::recover_root`] performs. The
+    /// production open path calls `recover_root` directly, so this
+    /// convenience is deliberately test-tier.
+    #[cfg(test)]
+    pub(super) fn recover(project: &ProjectService) -> Self {
+        Self::recover_root(project.root())
+    }
+
     /// Recovers the undo history an open project's journal holds:
     /// the scene-family revision chain read head→parent (the same
-    /// family filter [`super::scene::load`] walks), decoded and
-    /// diffed into consecutive before/after pairs, newest retained
-    /// up to the depth cap. The empty history for a chain the walk
-    /// cannot start (a store `load` did not just validate) is the
-    /// honest default — see the module doc's bound.
-    pub(super) fn recover(project: &Project) -> Self {
+    /// family filter [`super::scene::load_document`] walks), each
+    /// record decoded by ITS OWN domain tag (v1 object / v2
+    /// document — R2-D0 §5.6), diffed into consecutive before/after
+    /// pairs, newest retained up to the depth cap. The empty history
+    /// for a chain the walk cannot start (a store `load` did not
+    /// just validate) is the honest default — see the module doc's
+    /// bound.
+    pub(super) fn recover_root(root: &Path) -> Self {
         let mut contents = Vec::new();
-        if let Ok(mut medium) = SqliteMedium::open_read_only(project.root.join("store.db"))
+        if let Ok(mut medium) = SqliteMedium::open_read_only(root.join("store.db"))
             && let Ok(mut next) = medium.head()
         {
+            let mut walked_records = 0usize;
             while let Some(id) = next {
+                if walked_records >= MAX_HISTORY_WALK_RECORDS {
+                    break;
+                }
+                walked_records += 1;
                 // The honest bound: a record that fails to read,
                 // decode, or match the scene shape ends the walk —
                 // the readable prefix is the recoverable history.
@@ -118,8 +151,20 @@ impl JournalUndo {
                     let Ok(bytes) = medium.read_object(hash) else {
                         break;
                     };
-                    let Ok(object) = SceneObject::decode(&bytes) else {
+                    // One walk, each revision decoded by its own
+                    // domain tag: v1 object, or the v2 document
+                    // (which includes the explicit v1→v2
+                    // migration). A malformed/future family record
+                    // ends the recoverable prefix exactly as before.
+                    let Ok(document) = decode_family_head(&bytes, &DOCUMENT_DECODE_LIMITS) else {
                         break;
+                    };
+                    let Some(object) = document.objects().first() else {
+                        // A valid empty document has no translation
+                        // to diff; it is a revision boundary, not a
+                        // move (D3 owns multi-object/command undo).
+                        next = record.parent;
+                        continue;
                     };
                     contents.push((object.id, object.translation));
                     if contents.len() == OP_HISTORY_DEPTH + 1 {
@@ -138,7 +183,7 @@ impl JournalUndo {
         // undoable move. Through the landed append paths such a
         // pair is exactly the ASSET-ONLY transition (an
         // `attach_asset` revision: the same translation, a new
-        // reference — `Project::move_object` refuses translation
+        // reference — `ProjectService::move_object` refuses translation
         // no-ops and `attach_asset` saves only on a reference
         // change, so a revision unchanged in both fields cannot
         // exist): the pre-fix walk diffed translations only and
@@ -211,8 +256,10 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use super::super::ProjectService;
     use super::super::scene::AssetKind;
     use engine_core::Encoder;
+    use engine_persist::{AppendOutcome, RevisionRecord};
 
     /// The monotonic per-process scratch counter — the hub
     /// battery's own nonce discipline (parallel threads can draw
@@ -237,7 +284,7 @@ mod tests {
     /// One authored move through the pipeline — the journal's only
     /// write path, the same one the hub's save and the `--app move`
     /// scaffold drive.
-    fn moved(project: &mut Project, translation: [f32; 3]) {
+    fn moved(project: &mut ProjectService, translation: [f32; 3]) {
         project
             .move_object(project.object().id, translation)
             .unwrap();
@@ -246,8 +293,31 @@ mod tests {
     /// A closed-and-reopened project at `dir` — the restart the
     /// recovery walk runs against (the real open path, the state
     /// from the head through the normal load).
-    fn reopened(dir: &Path) -> Project {
-        Project::open(dir).unwrap()
+    fn reopened(dir: &Path) -> ProjectService {
+        ProjectService::open(dir).unwrap()
+    }
+
+    /// Appends records from an unrelated family directly to a closed
+    /// project's chain. The recovery walk must not treat these as
+    /// scene history, and the total budget must not let an unbounded
+    /// run of them stretch project open across the campaign's age.
+    fn append_unrelated_records(dir: &Path, count: usize) {
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let mut head = medium
+            .head()
+            .unwrap()
+            .expect("a created project has a head");
+        for step in 0..count {
+            let epoch = medium.read_record(&head).unwrap().epoch;
+            let record = RevisionRecord::regular(head, epoch, 10_000 + step as u64)
+                .with_idempotency_key(
+                    format!("postrust/test-history-noise/{step}").into_bytes(),
+                );
+            head = match medium.append(&record, &[], Some(head)).unwrap() {
+                AppendOutcome::Accepted { id, .. } => id,
+                other => panic!("the unrelated append must be accepted: {other:?}"),
+            };
+        }
     }
 
     /// WITNESS (the recovery walk): a project's journaled
@@ -264,7 +334,7 @@ mod tests {
     fn the_walk_diffs_consecutive_revisions_into_pairs() {
         let root = scratch_root();
         let dir = root.join("project");
-        let mut project = Project::create(&dir).unwrap();
+        let mut project = ProjectService::create(&dir).unwrap();
         let born = project.object().translation;
         let first = [1.25, 0.0, -1.5];
         let second = [2.5, 0.0, -1.5];
@@ -318,7 +388,7 @@ mod tests {
         // A fresh project (only the born revision in the chain)
         // offers no history: no transition was ever journaled.
         let fresh_dir = root.join("fresh");
-        Project::create(&fresh_dir).unwrap().close().unwrap();
+        ProjectService::create(&fresh_dir).unwrap().close().unwrap();
         let fresh = reopened(&fresh_dir);
         let empty = JournalUndo::recover(&fresh);
         assert!(!empty.has_tail(), "the born revision pairs with nothing");
@@ -346,7 +416,7 @@ mod tests {
     fn the_recovery_is_bounded_by_the_op_history_cap() {
         let root = scratch_root();
         let dir = root.join("project");
-        let mut project = Project::create(&dir).unwrap();
+        let mut project = ProjectService::create(&dir).unwrap();
         // Each edit moves +X, so every append is a real transition
         // and the pairs stay distinguishable.
         for step in 0..OP_HISTORY_DEPTH + 2 {
@@ -385,9 +455,46 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// WITNESS (the total recovery-work bound): a long run of
+    /// unrelated records at the head cannot make project open walk
+    /// to the chain's beginning in search of scene history. Without
+    /// the total budget this chain would spend the whole walk on
+    /// non-scene records and then still reach the move; with it, the
+    /// readable scene prefix is empty and the open's recovered depth
+    /// is honestly zero. The scene revision and its object remain
+    /// intact — only the unbounded history search is refused.
+    #[test]
+    fn the_recovery_walk_stops_at_its_total_record_budget() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        moved(&mut project, [1.25, 0.0, -1.5]);
+        project.close().unwrap();
+        append_unrelated_records(&dir, MAX_HISTORY_WALK_RECORDS);
+
+        // The real open path, not only the adapter called in
+        // isolation: its recovered history observes the same bound.
+        let project = reopened(&dir);
+        assert_eq!(
+            project.undo_depth(),
+            0,
+            "the bounded open-time walk never reaches the older move"
+        );
+        let history = JournalUndo::recover(&project);
+        assert_eq!(history.depth(), 0);
+        assert!(!history.has_tail());
+        assert_eq!(
+            project.object().translation,
+            [1.25, 0.0, -1.5],
+            "the authored value still loads normally from the head"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
     /// WITNESS (the pair-diff's asset-only leg, M5 — both M5 lanes
     /// flagged the defect, the m5c brief owns the fix): an
-    /// asset-only scene append — [`Project::attach_asset`], the
+    /// asset-only scene append — [`ProjectService::attach_asset`], the
     /// SAME translation, a NEW reference — is NOT an undoable
     /// move, so the recovery walk's pair-diff must offer NO step
     /// for it. The pre-fix walk diffed consecutive revisions by
@@ -408,7 +515,7 @@ mod tests {
         // shape — attach, quit, reopen: the tail offers a no-op
         // step at base).
         let single = root.join("single");
-        let mut project = Project::create(&single).unwrap();
+        let mut project = ProjectService::create(&single).unwrap();
         let mut encoder = Encoder::new();
         encoder.write_str("postrust/admitted-mesh/1");
         encoder.write_bytes(b"m5c-pair-diff-single");
@@ -437,7 +544,7 @@ mod tests {
         // the chain really held before it — the born translation,
         // unchanged by the append between them).
         let moved_dir = root.join("moved");
-        let mut project = Project::create(&moved_dir).unwrap();
+        let mut project = ProjectService::create(&moved_dir).unwrap();
         let born = project.object().translation;
         let mut encoder = Encoder::new();
         encoder.write_str("postrust/admitted-mesh/1");
