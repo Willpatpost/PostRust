@@ -869,6 +869,24 @@ impl World for AdversaryWorld {
 /// The seeded waypoint `index`'s circuit position: two waypoints per
 /// adversary on a circle of `waypoint_radius` around the spawn center
 /// (the phase offset seeded per adversary).
+///
+/// The residual sin/cos libm site (F-27: the player module's
+/// documented carve-out, mirrored at the source — the module's other
+/// float paths are exactly-rounded arithmetic and `sqrt` only).
+/// Construction-time values: the spawn position (through
+/// `fresh_adversary`, shared verbatim by [`AdversaryWorld::new`] and
+/// [`AdversaryWorld::reset`], so a reset RECONSTRUCTS every position
+/// through these same `cos`/`sin` calls — no serialized position
+/// exists to drift, same-binary-same-platform reproducible) and the
+/// `waypoints` cache (computed once at construction; reset never
+/// touches it — the config is immutable, the values are pure
+/// functions of it). Cross-platform bit-identity is NOT claimed: the
+/// fingerprint domain hashes `position` through `to_bits`, and the
+/// spawn position IS this function's output (an active patrol then
+/// moves toward the cached targets), so a 1-ulp cross-platform libm
+/// difference would move the fingerprint; encounter state is
+/// transient, never persisted, and the save codecs are integer-only,
+/// so no save byte moves.
 fn circuit_waypoint(config: &AdversaryConfig, index: usize, waypoint: usize) -> [f32; 3] {
     let phase = mix64(config.seed ^ ((index as u64) << 32)) % 360;
     let angle = (phase + (waypoint as u64) * 180) as f32 * std::f32::consts::PI / 180.0;
