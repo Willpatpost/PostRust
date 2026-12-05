@@ -2450,11 +2450,25 @@ jobs:
           # the Darwin leg moves 650 -> 652 by the platform-uniform
           # inference (engine-core only; no cfg gates, no new binaries);
           # the shard sum control moves 2054 -> 2056 in step.
-          expected=719
+          # (dec2 v1w, 2026-12-05, the v1 near-mask witness lane)
+          # +1 platform-uniform engine-core lib test: the v1
+          # near-mask gate-ordering witness — PR #176's bound at the
+          # READ pinned ahead of the seven 1,000-element column
+          # walks (the typed refusal's exact vocabulary + the
+          # truncated-tail differential + the well-framed corrupt-
+          # column shape + the widest-legal-mask round-trip; teeth
+          # RED-first: the bound neutralized → the witness red at
+          # its own assertion) — MEASURED 720/2/25 at this tree with
+          # this step's exact command (the local run, exit 0, zero
+          # failures, the workflow's own awk); the Darwin leg moves
+          # 652 -> 653 by the platform-uniform inference
+          # (engine-core only; no cfg gates, no new binaries); the
+          # shard sum control moves 2058 -> 2059 in step.
+          expected=720
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=652
+            expected=653
             expected_ignored=1
             expected_results=18
           fi
