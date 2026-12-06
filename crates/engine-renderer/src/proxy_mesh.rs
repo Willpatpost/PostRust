@@ -16,17 +16,38 @@
 //! (proxies may be placed at any height; the underside is not
 //! assumed buried, unlike the static corner geometry).
 
-use bytemuck::{Pod, Zeroable};
+use engine_animation::pod::{Pod, Zeroable};
+use std::mem::{align_of, offset_of, size_of};
 
 /// The proxy vertex: world-position-relative local position, outward
 /// unit face normal, planar UV — the lit pipeline's 32-byte format.
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy)]
 pub struct ProxyVertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
 }
+
+// (depelim E-2) The former `bytemuck::{Pod, Zeroable}` derives are
+// hand-written impls against engine-animation's in-tree pod module
+// (ruling DE-1) — the per-type SAFETY comments carry the contract.
+// SAFETY: ProxyVertex is inhabited; all-zero bits are three 0.0
+// vectors and two 0.0 UVs — a valid vertex (every field f32).
+#[allow(unsafe_code)]
+unsafe impl Zeroable for ProxyVertex {}
+const _: () = assert!(size_of::<ProxyVertex>() == 32 && align_of::<ProxyVertex>() == 4);
+const _: () = assert!(offset_of!(ProxyVertex, pos) == 0);
+const _: () = assert!(offset_of!(ProxyVertex, normal) == 12);
+const _: () = assert!(offset_of!(ProxyVertex, uv) == 24);
+// SAFETY: ProxyVertex is #[repr(C)] (no invalid repr); all three
+// fields are f32 arrays — Pod primitives in dense arrays
+// (all-fields-Pod); the asserts above pin the layout dense (32
+// bytes, every field at a 4-lane offset), so there is no padding in
+// the middle or on the end, and every bit pattern is a valid
+// instance (all-f32 lanes; NaN payloads included).
+#[allow(unsafe_code)]
+unsafe impl Pod for ProxyVertex {}
 
 /// Emits one axis-aligned box face as six vertices (two CCW
 /// triangles, the `lit_mesh` corner conventions), with the planar

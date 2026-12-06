@@ -32,20 +32,35 @@ use crate::resource_growth::{
 };
 use crate::scene_description::{GroundPlan, GroundRole, PrimitiveGroup, SceneProgram};
 use ash::vk;
-use bytemuck::{Pod, Zeroable};
+use engine_animation::pod::{Pod, Zeroable};
 use std::mem::offset_of;
 use std::ops::Range;
 
 /// WGSL FrameParams: mat4 followed by three 16-byte lanes. Their spare W
 /// components carry eye.xyz without changing the scaffold ABI.
 #[repr(C)]
-#[derive(Clone, Copy, PartialEq, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct FrameParams {
     view_proj: [[f32; 4]; 4],
     light_dir: [f32; 4],
     light_color: [f32; 4],
     ambient: [f32; 4],
 }
+
+// (depelim E-2) The former `bytemuck::{Pod, Zeroable}` derives are
+// hand-written impls against engine-animation's in-tree pod module
+// (ruling DE-1) — the per-type SAFETY comments carry the contract.
+// SAFETY: FrameParams is inhabited; all-zero bits are a 0.0 matrix
+// and three 0.0 lanes — a valid parameter block (every field f32).
+unsafe impl Zeroable for FrameParams {}
+// SAFETY: FrameParams is #[repr(C)] (no invalid repr); all four
+// fields are f32-array lanes whose Pod impls live in
+// engine-animation's pod module (all-fields-Pod); and the layout is
+// ALREADY pinned dense by the shader_layout_pins const asserts
+// directly below (112 bytes total, every field at a 16-lane offset),
+// so there is no padding in the middle or on the end, and every bit
+// pattern is a valid instance (all-f32 lanes; NaN payloads included).
+unsafe impl Pod for FrameParams {}
 
 // The P4 S5 layout pins (design §6.4): this Rust mirror is checked
 // against the WGSL-derived layout constants the build emits from the
@@ -283,7 +298,7 @@ impl CornerResources {
             .iter()
             .map(|asset| plan_texture_upload(asset.role, (asset.extent.width, asset.extent.height)))
             .collect();
-        let mesh_bytes = bytemuck::cast_slice(&program.mesh.vertices);
+        let mesh_bytes = engine_animation::pod::cast_slice(&program.mesh.vertices);
         // R11: the index stream's bytes (None on the flat default —
         // zero demand, the additive byte-identity).
         let index_bytes: &[u8] = admitted

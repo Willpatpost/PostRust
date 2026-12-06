@@ -389,7 +389,26 @@ n=$(grep -c 'expected_results=' "$wf")
 # folded tree is 2062 (2059 + e-1's +2 renderer + this lane's +1
 # persist — the three workflow pins 720 core + 411 renderer +
 # 931 persist, summed by this control below).
-aggregate_passed=2062
+# (depelim E-2, 2026-12-06, the bytemuck elimination lane) +2
+# animation: the new pod module's two byte-identity witnesses in
+# engine-animation (bytes_of = the hand-built #[repr(C)] little-
+# endian SkinnedVertex image; cast_slice's byte + length
+# preservation — bytemuck left the tree for the in-tree module,
+# ruling DE-1) — MEASURED 722/2/25 at the FOLDED tree (origin/main
+# 384af46, e-1 + e-3 landed, + this lane) with the shard core
+# step's exact command and awk (exit 0, zero failures; teeth
+# RED-first x2 — bytes_of one byte short: BOTH pod witnesses RED
+# AND the existing lit_mesh battery RED at the 32-byte key panic,
+# exit 101; cast_slice one element short: the pod witness RED at
+# the absolute byte length, exit 101 — measured finding: the
+# existing cast oracles are differential by construction, the new
+# witness is the absolute oracle); the core Darwin pin moves
+# 653 -> 655 by the platform-uniform inference (pure-CPU animation
+# witnesses, no cfg gates, no new binaries); the shard sum at the
+# folded tree is 2064 (2062 + this lane's +2 animation — the three
+# workflow pins 722 core + 411 renderer + 931 persist, summed by
+# this control below).
+aggregate_passed=2064
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -458,10 +477,10 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=653' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=655' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 653/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2 + the dec2 v1w near-mask witness +1, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 655/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2 + the dec2 v1w near-mask witness +1 + the depelim E-2 pod byte-identity witnesses +2, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta
@@ -850,7 +869,7 @@ fi
 # silent sed no-op is itself detected, the AUD-CI-01 lesson); a
 # doctored gate comparing a literal where the variable belongs (the
 # 74/64/72 class) breaks the variable-enforcement census.
-echo "dependency census (depelim E-3):"
+echo "dependency census (depelim E-2):"
 depscript=scripts/dep-census.sh
 if [ -f "$depscript" ]; then
   note "the census script is present"
@@ -860,7 +879,7 @@ fi
 # Workflow agreement: exactly one invocation, verbatim, Linux-only.
 n=$(grep -cF 'bash scripts/dep-census.sh' "$wf" || true)
 [ "$n" -eq 1 ] && note "engine-ci.yml runs the census script exactly once (verbatim)" || failed "expected exactly 1 'bash scripts/dep-census.sh' in engine-ci.yml, found $n"
-cblk=$(sed -n '/- name: Dependency census (depelim E-3/,/run: bash scripts\/dep-census.sh/p' "$wf")
+cblk=$(sed -n '/- name: Dependency census (depelim E-2/,/run: bash scripts\/dep-census.sh/p' "$wf")
 if [ -n "$cblk" ]; then
   note "the dependency-census step found"
 else
@@ -945,6 +964,19 @@ fi
 # libloading, sdl3, sdl3-sys (font8x8 out via e-1, cfg-if in via
 # e-3); the sqlite delta (8) and the build delta (32) are unmoved
 # at every tree.
+# (depelim E-2, 2026-12-06, the bytemuck elimination lane) bytemuck
+# leaves every NORMAL-tree shape with its whole six-entry chain
+# (bytemuck, bytemuck_derive, proc-macro2, quote, syn,
+# unicode-ident), all six present in BOTH the presentation and the
+# local-only trees — so the presentation delta stays 7 with its
+# e-1 + e-3 composed membership UNCHANGED (7 − 0 MEASURED at the
+# folded tree; the sqlite delta stays 8 the same way). The BUILD
+# delta moves 32 -> 36: the four proc-macro crates survive the
+# elimination through naga's build tree (the §A.5 law), so they
+# leave the default shape (both-sides members) while remaining in
+# the build-inclusive shape — they cross from outside the delta to
+# inside it (36 = 32 + the four; 51 − 15 MEASURED at the folded
+# tree, origin/main 384af46 + this lane).
 census_default=$(sed -n 's/^expected_default=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
 census_presentation=$(sed -n 's/^expected_presentation=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
 census_local=$(sed -n 's/^expected_local=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
@@ -957,7 +989,7 @@ if [ -n "$census_default" ] && [ -n "$census_presentation" ] && [ -n "$census_lo
   census_delta_build=$((census_builddeps - census_default))
   [ "$census_delta_pres" -eq 7 ] && note "presentation − local = $census_delta_pres (the presentation tree: ash, libc, libloading, sdl3, sdl3-sys, bitflags, cfg-if — the e-1 + e-3 composed membership, see the reconciliation note above)" || failed "presentation − local = $census_delta_pres (want 7 — the presentation-tree decomposition moved without reconciliation)"
   [ "$census_delta_sqlite" -eq 8 ] && note "default − presentation = $census_delta_sqlite (the sqlite tree)" || failed "default − presentation = $census_delta_sqlite (want 8 — the sqlite-tree decomposition moved without reconciliation)"
-  [ "$census_delta_build" -eq 32 ] && note "builddeps − default = $census_delta_build (the build tree)" || failed "builddeps − default = $census_delta_build (want 32 — the build-tree decomposition moved without reconciliation)"
+  [ "$census_delta_build" -eq 36 ] && note "builddeps − default = $census_delta_build (the build tree incl. the four naga-reached proc-macro crates — the depelim E-2 composed delta, see the reconciliation note above)" || failed "builddeps − default = $census_delta_build (want 36 — the build-tree decomposition moved without reconciliation)"
   [ "$census_lock" -ge "$census_builddeps" ] && note "lock ($census_lock) carries every target's resolution (≥ builddeps $census_builddeps)" || failed "lock ($census_lock) < builddeps ($census_builddeps) — the lock is a superset of any host graph by construction"
 else
   failed "census pin literals incomplete (default='$census_default' presentation='$census_presentation' local='$census_local' builddeps='$census_builddeps' lock='$census_lock')"
@@ -1009,8 +1041,19 @@ fi
 dep_project "$tmp/dep-empty.txt" > "$tmp/dep-empty-proj.txt"
 empty_count=$(dep_count_externals "$tmp/dep-empty-proj.txt" "$tmp/dep-members.txt")
 if [ "$empty_count" -eq 0 ]; then
-  note "an empty tree parses to 0 externals (and 0 fails every nonzero pin)"
-  [ "$empty_count" -eq "$census_local" ] && failed "an empty parse passed a nonzero pin" || note "the zero parse fails a nonzero pin ($census_local)"
+  # (depelim E-2) local-only is now the measured NAMED ZERO (the
+  # headless shape carries no registry crates), so the zero-parse
+  # control proves itself against a pin that MUST be nonzero
+  # (default), and the named zero gets its own guard: every OTHER
+  # pin at zero is a vacuous lie, and the census script's run_tree
+  # root-line check is what keeps the zero a measurement (an
+  # empty-output artifact exits before any compare).
+  [ "$empty_count" -eq "$census_default" ] && failed "an empty parse passed a nonzero pin" || note "the zero parse fails a nonzero pin ($census_default)"
+  [ "$census_local" -eq 0 ] && note "local-only is the depelim E-2 named ZERO (measured: the headless shape carries no registry crates)" || note "local-only carries $census_local registry crates"
+  for v in "$census_default" "$census_presentation" "$census_builddeps" "$census_lock"; do
+    [ "$v" -eq 0 ] && failed "a populated shape pinned at zero (a vacuous zero pin — parse drift, never a measurement)"
+  done
+  note "every populated shape's pin is nonzero (the named zero is local-only alone)"
 else
   failed "an empty tree parsed to $empty_count (want 0)"
 fi

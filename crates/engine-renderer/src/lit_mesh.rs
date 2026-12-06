@@ -2,7 +2,8 @@
 //! world position, outward unit face normal and planar UVs (one tile per 4 m).
 use crate::lit_scene::SceneBox;
 use crate::scene_description::IndexStream;
-use bytemuck::{Pod, Zeroable};
+use engine_animation::pod::{Pod, Zeroable, bytes_of};
+use std::mem::{align_of, offset_of, size_of};
 use std::ops::Range;
 
 /// One lit-mesh vertex — the lit pipelines' 32-byte input (the
@@ -10,12 +11,32 @@ use std::ops::Range;
 /// outward unit face normal, planar UVs). The public type behind
 /// [`crate::scene_description::SceneMesh`]'s vertex buffer.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LitVertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
 }
+
+// (depelim E-2) The former `bytemuck::{Pod, Zeroable}` derives are
+// hand-written impls against engine-animation's in-tree pod module
+// (ruling DE-1) — the per-type SAFETY comments carry the contract.
+// SAFETY: LitVertex is inhabited; all-zero bits are three 0.0
+// vectors and two 0.0 UVs — a valid vertex (every field f32).
+#[allow(unsafe_code)]
+unsafe impl Zeroable for LitVertex {}
+const _: () = assert!(size_of::<LitVertex>() == 32 && align_of::<LitVertex>() == 4);
+const _: () = assert!(offset_of!(LitVertex, pos) == 0);
+const _: () = assert!(offset_of!(LitVertex, normal) == 12);
+const _: () = assert!(offset_of!(LitVertex, uv) == 24);
+// SAFETY: LitVertex is #[repr(C)] (no invalid repr); all three
+// fields are f32 arrays — Pod primitives in dense arrays
+// (all-fields-Pod); the asserts above pin the layout dense (32
+// bytes, every field at a 4-lane offset), so there is no padding in
+// the middle or on the end, and every bit pattern is a valid
+// instance (all-f32 lanes; NaN payloads included).
+#[allow(unsafe_code)]
+unsafe impl Pod for LitVertex {}
 
 fn quad(vertices: &mut Vec<LitVertex>, corners: [[f32; 3]; 4], normal: [f32; 3], axes: [usize; 2]) {
     for i in [0, 1, 2, 0, 2, 3] {
@@ -143,9 +164,7 @@ pub fn indexed_from_flat(vertices: &[LitVertex]) -> (Vec<LitVertex>, IndexStream
     let mut lookup: std::collections::HashMap<[u8; size_of::<LitVertex>()], u32> =
         std::collections::HashMap::with_capacity(vertices.len());
     let mut push_index = |stream: &mut Vec<u32>, vertex: &LitVertex| {
-        let key = bytemuck::bytes_of(vertex)
-            .try_into()
-            .expect("32-byte vertex");
+        let key = bytes_of(vertex).try_into().expect("32-byte vertex");
         let next = unique.len() as u32;
         let index = *lookup.entry(key).or_insert_with(|| {
             unique.push(*vertex);

@@ -513,7 +513,7 @@ impl ProxyResources {
         // census: 3 per-object submits → 1. The pool-unavailable arm
         // keeps the per-object helper.
         let mut staging_batch = ctx.begin_staging_batch()?;
-        let npc_bytes = bytemuck::cast_slice(npc);
+        let npc_bytes = engine_animation::pod::cast_slice(npc);
         (self.npc_vbo, self.npc_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,
@@ -526,7 +526,7 @@ impl ProxyResources {
                 npc_bytes,
             ),
         }?;
-        let vehicle_bytes = bytemuck::cast_slice(vehicle);
+        let vehicle_bytes = engine_animation::pod::cast_slice(vehicle);
         (self.vehicle_vbo, self.vehicle_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,
@@ -539,7 +539,7 @@ impl ProxyResources {
                 vehicle_bytes,
             ),
         }?;
-        let rain_bytes = bytemuck::cast_slice(rain);
+        let rain_bytes = engine_animation::pod::cast_slice(rain);
         (self.rain_vbo, self.rain_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,

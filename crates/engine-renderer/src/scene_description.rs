@@ -1181,8 +1181,8 @@ impl IndexStream {
     /// source — row-agnostic, a plain buffer copy).
     pub fn bytes(&self) -> &[u8] {
         match self {
-            Self::U16(indices) => bytemuck::cast_slice(indices),
-            Self::U32(indices) => bytemuck::cast_slice(indices),
+            Self::U16(indices) => engine_animation::pod::cast_slice(indices),
+            Self::U32(indices) => engine_animation::pod::cast_slice(indices),
         }
     }
 

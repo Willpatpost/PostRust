@@ -516,7 +516,7 @@ impl PipelineState {
             // inline wait is the honest first-milestone shape here.
             // The pool-unavailable arm keeps the per-object helper.
             let mut staging_batch = ctx.begin_staging_batch()?;
-            let vertex_bytes = bytemuck::cast_slice(&vertices);
+            let vertex_bytes = engine_animation::pod::cast_slice(&vertices);
             let (scene_vbo, scene_vbo_memory) = match &mut staging_batch {
                 Some(batch) => create_device_local_buffer_staged(
                     batch,
@@ -531,7 +531,7 @@ impl PipelineState {
             }?;
             self.scene_vbo = scene_vbo;
             self.scene_vbo_memory = scene_vbo_memory;
-            let index_bytes = bytemuck::cast_slice(&indices);
+            let index_bytes = engine_animation::pod::cast_slice(&indices);
             let (scene_ibo, scene_ibo_memory) = match &mut staging_batch {
                 Some(batch) => create_device_local_buffer_staged(
                     batch,

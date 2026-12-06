@@ -50,9 +50,17 @@ engine-animation = { path = "../engine-animation" }
 # former `font8x8 = "0.3.1"` entry is deleted; font8x8 is a dependency
 # of no workspace member (owner brief §5, the campaign's first
 # elimination).
-# Zero-copy vertex/matrix byte casts (Pod casts of #[repr(C)] scene and
-# overlay vertices and the push-constant matrix).
-bytemuck = { version = "1", features = ["derive"] }
+# (depelim E-2, 2026-12-06) The zero-copy vertex/matrix byte casts NO
+# LONGER resolve through the registry either: the Pod casts of the
+# #[repr(C)] scene/overlay/proxy/lit vertices and the push-constant
+# matrix now use engine-animation's in-tree `pod` module (the
+# `engine-animation` path dependency above already carries it) — the
+# Pod/Zeroable traits and cast_slice/bytes_of helpers with bytemuck's
+# transcribed byte semantics, and hand-written per-type unsafe impls
+# at each type's defining file (ruling DE-1, owner brief §6). The
+# former `bytemuck = { version = "1", features = ["derive"] }` entry
+# is deleted; bytemuck is a dependency of no workspace member (owner
+# brief §5, the campaign's second elimination).
 
 [build-dependencies]
 # Minimal GLSL-to-SPIR-V path (T-05): pure-Rust compilation at build time —

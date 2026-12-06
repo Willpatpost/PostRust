@@ -60,7 +60,7 @@ Six workspace crates:
 | Path | Contents |
 |---|---|
 | `crates/engine-core` | The deterministic simulation spine (events, clock, fingerprints, player/combat/collision/adversary modules) |
-| `crates/engine-animation` | The deterministic skeletal pose-evaluation core (pure pose math; `bytemuck` only) |
+| `crates/engine-animation` | The deterministic skeletal pose-evaluation core (pure pose math; no dependencies — the byte-boundary pod module is in-tree) |
 | `crates/engine-persist` | The persistence stack (revision store, journal, commit pipeline, recovery) |
 | `crates/engine-renderer` | The Vulkan backend (ash) |
 | `crates/engine-shell` | The SDL3 application shell (windowing, input intents, audio device) |
@@ -74,9 +74,9 @@ dependencies:
 
 ```text
 engine-core            no dependencies (the zero-registry-dep spine)
-├─ engine-animation    bytemuck only (the SkinnedVertex byte boundary)
+├─ engine-animation    no dependencies (the SkinnedVertex byte boundary's pod module is in-tree)
 ├─ engine-persist      core + rusqlite
-├─ engine-renderer     core + animation + ash, bytemuck, font8x8, sdl3, naga (shader build)
+├─ engine-renderer     core + animation + ash, sdl3, naga (shader build)
 ├─ engine-shell        core + sdl3, sdl3-sys
 └─ engine-slice        all five engine crates (the integration driver)
 ```

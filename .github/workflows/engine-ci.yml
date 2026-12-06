@@ -245,7 +245,7 @@ jobs:
       # step's command, the script's commands of record, its
       # expectation variables, and its mismatch vocabulary are all
       # pinned there).
-      - name: Dependency census (depelim E-3 — the five-shape registry-dependency pins)
+      - name: Dependency census (depelim E-2 — the five-shape registry-dependency pins)
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/dep-census.sh
@@ -1607,11 +1607,26 @@ jobs:
           # 652 -> 653 by the platform-uniform inference
           # (engine-core only; no cfg gates, no new binaries); the
           # shard sum control moves 2058 -> 2059 in step.
-          expected=720
+          # (depelim E-2, 2026-12-06, the bytemuck elimination lane)
+          # +2 platform-uniform engine-animation lib tests: the new
+          # pod module's two byte-identity witnesses (bytes_of =
+          # the hand-built #[repr(C)] little-endian 64-byte
+          # SkinnedVertex image incl. a NaN payload, -0.0, a
+          # subnormal and u32::MAX joint ids; cast_slice's byte +
+          # length preservation over the vertex/u16/u32 shapes —
+          # bytemuck left the tree for the in-tree module, ruling
+          # DE-1) — MEASURED 722/2/25 at the FOLDED tree (origin/
+          # main 384af46, e-1 + e-3 landed, + this lane) with this
+          # step's exact command (the local run, exit 0, zero
+          # failures, the workflow's own awk); the Darwin leg moves
+          # 653 -> 655 by the platform-uniform inference (pure-CPU
+          # animation witnesses; no cfg gates, no new binaries);
+          # the shard sum control moves 2062 -> 2064 in step.
+          expected=722
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=653
+            expected=655
             expected_ignored=1
             expected_results=18
           fi

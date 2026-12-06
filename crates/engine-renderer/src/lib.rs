@@ -39,6 +39,16 @@
 // manifest. (Cargo's `[lints.rust]` deny is passed on the rustc command
 // line, which in-source allows cannot override — hence the attribute
 // here instead.) `engine-core`'s Cargo-level deny is untouched.
+// (depelim E-2, 2026-12-06) The byte-boundary Pod impls add the SECOND
+// exception shape: hand-written `unsafe impl` `Pod`/`Zeroable` blocks —
+// engine-animation's in-tree pod module owns the traits (the former
+// bytemuck derives, ruling DE-1), and this crate's five local types
+// (LitVertex, OverlayVertex, ProxyVertex, SceneVertex, FrameParams)
+// impl them AT their defining files, each block under its own item-level
+// `#[allow(unsafe_code)]` with a per-type SAFETY comment and const
+// layout pins — the four non-vulkan files carry the item-level allow
+// (nothing else in them is uncovered); FrameParams sits inside the
+// `vulkan` module tree, already covered by its allow.
 #![deny(unsafe_code)]
 
 pub mod animation;

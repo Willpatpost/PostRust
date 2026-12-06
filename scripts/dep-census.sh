@@ -113,7 +113,11 @@ fi
 # count_externals <projection-file>: unique external crate names.
 # grep -c . returns 1 (with output "0") on an empty projection — the
 # count is still taken, and a zero against a nonzero pin fails below
-# (an empty tree can never pass a populated expectation).
+# (an empty tree can never pass a populated expectation). The ONE
+# legitimate zero is the local-only pin (depelim E-2's named ZERO —
+# the headless shape measured with NO registry crates); the run_tree
+# root-line guard above is what makes that zero a MEASUREMENT (an
+# empty-output artifact exits the script before any compare).
 count_externals() { # $1 = file, one crate name per line
   grep -vxF -f "$tmp/members.txt" "$1" | sort -u | grep -c .
 }
@@ -125,6 +129,15 @@ run_tree() { # $1 = tag, $2... = cargo tree arguments (the verbatim commands of 
   if ! cargo tree "$@" > "$tmp/tree-$tag.txt" 2> "$tmp/tree-$tag.err"; then
     echo "dep-census: cargo tree failed for the $tag shape:"
     cat "$tmp/tree-$tag.err"
+    exit 1
+  fi
+  # (depelim E-2) The named-zero guard: a SUCCESSFUL cargo tree still
+  # prints the root package line, so an empty output here is a parse
+  # artifact, never a real resolution — and with local-only pinned at
+  # the measured ZERO registry crates, an empty-output artifact would
+  # otherwise vacuously PASS that pin. The root line must exist.
+  if [ ! -s "$tmp/tree-$tag.txt" ]; then
+    echo "dep-census: cargo tree produced no output for the $tag shape (a vacuous zero cannot pass a pin)"
     exit 1
   fi
   awk '{print $1}' "$tmp/tree-$tag.txt" > "$tmp/proj-$tag.txt"
@@ -172,13 +185,32 @@ lock_count=$(count_externals "$tmp/lock-names.txt")
 # runs are green). The bb80fe0 aarch64-apple-darwin local-only 16
 # variance (sha2's cpufeatures pulling libc there) is RETIRED with
 # cpufeatures.
-expected_default=21
-expected_presentation=13
-expected_local=6
-expected_builddeps=53
-expected_lock=72
+# (depelim E-2, 2026-12-06, the bytemuck elimination lane) the
+# byte-boundary Pod module in engine-animation replaces the
+# `bytemuck` registry dependency (the traits + cast_slice/bytes_of
+# with bytemuck 1.25.2's transcribed byte semantics, hand-written
+# per-type impls — ruling DE-1): every NORMAL-tree shape loses the
+# whole six-entry bytemuck chain (bytemuck, bytemuck_derive,
+# proc-macro2, quote, syn, unicode-ident — bytemuck_derive is a
+# normal dependency that happens to be a proc-macro, so its
+# toolchain rides the normal tree) while the build-inclusive shape
+# and the lock lose only bytemuck + bytemuck_derive (the four
+# proc-macro crates remain through naga's build tree — the §A.5
+# law) — MEASURED at the folded tree (origin/main 384af46, e-1 +
+# e-3 landed, + this lane) as 21 -> 15 / 13 -> 7 / 6 -> 0 /
+# 53 -> 51 / 72 -> 70. local-only reaches the campaign's NAMED
+# ZERO: the headless local-only product shape carries NO registry
+# crates (bytemuck's chain was its entire registry surface). The
+# pre-fold lane run at the e-1 base measured 23/15/9/59/78 — all
+# five mismatches, exit 1, the gate bites; the post-fold runs are
+# green.
+expected_default=15
+expected_presentation=7
+expected_local=0
+expected_builddeps=51
+expected_lock=70
 
-echo "dependency census (depelim E-3):"
+echo "dependency census (depelim E-2):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"
 note "presentation, no sqlite: $presentation_count external crates (expected $expected_presentation)"
 note "local-only: $local_count external crates (expected $expected_local)"

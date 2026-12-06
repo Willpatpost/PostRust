@@ -1,15 +1,38 @@
 //! Screen-space rectangles and bitmap text, batched in painter's order.
 
 use crate::glyph_atlas::{GlyphAtlas, GlyphQuad, push_glyph_quads};
+use engine_animation::pod::{Pod, Zeroable};
+use std::mem::{align_of, offset_of, size_of};
 
 /// Overlay pipeline ABI. Solid triangles sample the sampler's white border.
-#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct OverlayVertex {
     pub pos: [f32; 2],
     pub col: [f32; 4],
     pub uv: [f32; 2],
 }
+
+// (depelim E-2) The former `bytemuck::{Pod, Zeroable}` derives are
+// hand-written impls against engine-animation's in-tree pod module
+// (ruling DE-1) — the per-type SAFETY comments carry the contract.
+// SAFETY: OverlayVertex is inhabited; all-zero bits are a 0.0
+// position, an RGBA 0.0 color, and 0.0 UVs — a valid vertex (every
+// field f32).
+#[allow(unsafe_code)]
+unsafe impl Zeroable for OverlayVertex {}
+const _: () = assert!(size_of::<OverlayVertex>() == 32 && align_of::<OverlayVertex>() == 4);
+const _: () = assert!(offset_of!(OverlayVertex, pos) == 0);
+const _: () = assert!(offset_of!(OverlayVertex, col) == 8);
+const _: () = assert!(offset_of!(OverlayVertex, uv) == 24);
+// SAFETY: OverlayVertex is #[repr(C)] (no invalid repr); all three
+// fields are f32 arrays — Pod primitives in dense arrays
+// (all-fields-Pod); the asserts above pin the layout dense (32
+// bytes, every field at a 4-lane offset), so there is no padding in
+// the middle or on the end, and every bit pattern is a valid
+// instance (all-f32 lanes; NaN payloads included).
+#[allow(unsafe_code)]
+unsafe impl Pod for OverlayVertex {}
 
 /// Original 24-byte vertex used by the CPU rasterization benchmark.
 #[repr(C)]

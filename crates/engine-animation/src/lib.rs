@@ -14,10 +14,14 @@
 //! `engine_renderer::` root re-exports (the pure-core items point
 //! here, the packing items stay in `animation`). [`sin_cos_turn`]
 //! moved here from engine-renderer's proxy_instances (which
-//! re-exports it for its existing consumers), and bytemuck is this
-//! crate's one dependency, carried by [`SkinnedVertex`]'s Pod
-//! derives — the byte-boundary type whose pure CPU skinning
-//! reference [`skin_vertex`] evaluates.
+//! re-exports it for its existing consumers), and this crate
+//! carries NO external dependency (depelim E-2, 2026-12-06: the
+//! former `bytemuck` — carried by [`SkinnedVertex`]'s Pod derives,
+//! the byte-boundary type whose pure CPU skinning reference
+//! [`skin_vertex`] evaluates — is replaced by the in-tree [`pod`]
+//! module: the Pod/Zeroable traits and the `cast_slice`/`bytes_of`
+//! helpers with bytemuck's transcribed byte semantics, plus
+//! hand-written per-type impls; ruling DE-1, owner brief §6).
 //!
 //! # DETERMINISM CONTRACT
 //! Every byte produced by this module is byte-identical on every
@@ -71,6 +75,16 @@
 //! for the rest pose — NO special handling needed — the vertex shader
 //! will compute the same position as the unskinned path.
 
+// Unsafe containment (depelim E-2's one scoped exception, the
+// SHELL-15 precedent shape — the same module-scoped allow the
+// test-support allocator seam in asset.rs carries): this crate
+// denies `unsafe_code` everywhere (the workspace lints table this
+// crate inherits AND this source-level deny); the ONE exception is
+// the `pod` module below — the in-tree Pod/Zeroable replacement
+// the E-2 landing ruled (DE-1), whose unsafe trait declarations,
+// per-type `unsafe impl`s, and two pointer reinterpretations are
+// the entire unsafe surface. Nothing else in this crate is
+// uncovered; every unsafe block there carries its SAFETY comment.
 #![deny(unsafe_code)]
 
 use std::sync::OnceLock;
@@ -112,6 +126,13 @@ pub fn skin_matrix_evaluation_count() -> u64 {
 /// imported), the transient asset arena, and the process-retained
 /// admitted humanoid rig the live corner path borrows.
 pub mod asset;
+
+/// The byte-boundary Pod module (depelim E-2): the in-tree
+/// `Pod`/`Zeroable` traits and `cast_slice`/`bytes_of` helpers
+/// that replace the former bytemuck dependency — the crate's one
+/// scoped `unsafe_code` exception (see the containment comment at
+/// the crate-level deny above).
+pub mod pod;
 
 /// The fixed half-turn constant (the nearest f32 to π/2 — a fixed
 /// bit pattern, identical on every platform).
@@ -620,8 +641,11 @@ pub fn skin_matrices(
 }
 
 /// A skinned vertex: the same structure as ProxyVertex plus skinning info.
+/// `Pod`/`Zeroable` are hand-implemented in [`crate::pod`] (depelim
+/// E-2: the former bytemuck derives replaced in-tree, with the
+/// layout pinned by const assertions there).
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy)]
 pub struct SkinnedVertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
@@ -719,7 +743,8 @@ fn skin_vertex_core(vertex: &SkinnedVertex, mats: &[[[f32; 4]; 4]]) -> ([f32; 3]
 /// [`HUMANOID_JOINTS`] palette refuses informatively — the same
 /// check the admitted wrapper `crate::asset::skin_vertex_on_palette`
 /// carries at its own palette bound (CORE-06, nov29audit: a
-/// byte-boundary [`SkinnedVertex`] is `#[repr(C)]` + `bytemuck::Pod`
+/// byte-boundary [`SkinnedVertex`] is `#[repr(C)]` +
+/// [`crate::pod::Pod`]
 /// and carries arbitrary u32s, so a raw out-of-bounds index must
 /// never reach the bare slice panic). Zero-weight indices are not
 /// consulted, matching the core's IEEE-exact skip; valid assets
@@ -2142,7 +2167,7 @@ mod tests {
     /// CORE-06 WITNESS (nov29audit, committed red at base): the
     /// fixed-11 compat form indexed the palette with raw Pod-cast
     /// joint ids — a byte-boundary [`SkinnedVertex`] (`#[repr(C)]`,
-    /// `bytemuck::Pod`) carries arbitrary u32s, and `joints[i] =
+    /// [`crate::pod::Pod`]) carries arbitrary u32s, and `joints[i] =
     /// u32::MAX` with weight > 0 panicked as a bare slice index.
     /// The wrapper now refuses weighted out-of-bounds ids
     /// informatively — the same check the admitted wrapper
