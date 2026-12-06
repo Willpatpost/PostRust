@@ -1473,15 +1473,16 @@ fn hud_health_bar_renders_the_ascii_cells() {
         "[----------]",
         "a born-defeated maximum renders empty"
     );
-    // The bar is ASCII-only (the overlay's font8x8 constraint — the
-    // non-ASCII glyphs render as '?' on screen).
+    // The bar is ASCII-only (the overlay font's ASCII-only glyph
+    // constraint — the non-ASCII glyphs render as '?' on screen).
     assert!(health_bar(74.0, 100.0).is_ascii());
 }
 
 /// The MINOR-1 fix (SEAT I's review): the overlay-boundary ASCII
 /// sanitizer — the embedded event text's non-ASCII punctuation (the
 /// em-dash, the middle dot) maps to ASCII equivalents at the boundary
-/// (font8x8 renders every non-ASCII code point as '?' on screen).
+/// (the embedded font renders every non-ASCII code point as '?' on
+/// screen).
 #[test]
 fn overlay_boundary_sanitizes_the_embedded_event_text() {
     assert_eq!(

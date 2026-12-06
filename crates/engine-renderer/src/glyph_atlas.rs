@@ -1,4 +1,5 @@
-//! The glyph atlas: font8x8 bitmap data packed into one R8 texture and
+//! The glyph atlas: the embedded 8x8 font bitmap (the font8x8 0.3.1
+//! capture, `font_basic_legacy`) packed into one R8 texture and
 //! the UV table + quad emitter that replace the per-pixel overlay text
 //! rasterization (the Cycle 6-A foundation — see
 //! `docs/CYCLE6-6A-BRIEF.md`, swept 2026-11-28, recoverable at
@@ -13,7 +14,8 @@
 //!
 //! DIVISION OF THIS MODULE:
 //! - DETERMINISTIC PURE (implemented here, fully tested): the atlas
-//!   bitmap construction from `font8x8::legacy::BASIC_LEGACY`, the
+//!   bitmap construction from the embedded
+//!   `font_basic_legacy::BASIC_LEGACY` table, the
 //!   packed glyph-atlas layout, the UV lookup table, and the
 //!   glyph-quad emitter. No Vulkan, no allocation beyond the returned
 //!   arrays, bit-stable and cross-platform identical.
@@ -26,7 +28,8 @@
 //!   the atlas path must stay geometry/byte-equivalent to it.
 //!
 //! DETERMINISM CONTRACT: the atlas layout and UV table are pure
-//! functions of the font8x8 data (version-pinned in Cargo.lock) —
+//! functions of the embedded font data (the font8x8 0.3.1 capture,
+//! digest-pinned in `font_basic_legacy`) —
 //! identical on every platform and every build. The quad emitter
 //! reproduces the legacy metrics EXACTLY (9.0-px advance, 10.0-px
 //! line height, the same MAX_GLYPHS cap, the same non-finite-input
@@ -73,12 +76,13 @@ pub struct GlyphAtlas {
 }
 
 impl GlyphAtlas {
-    /// Builds the atlas from the pinned font8x8 legacy font. Pure and
-    /// deterministic: the same bytes on every platform.
+    /// Builds the atlas from the embedded legacy font (the font8x8
+    /// 0.3.1 capture). Pure and deterministic: the same bytes on
+    /// every platform.
     pub fn new() -> GlyphAtlas {
         let mut atlas_bitmap = vec![0u8; (ATLAS_WIDTH * ATLAS_HEIGHT) as usize];
         for code in 0..128u8 {
-            let glyph = font8x8::legacy::BASIC_LEGACY[code as usize];
+            let glyph = crate::font_basic_legacy::BASIC_LEGACY[code as usize];
             let (cell_x, cell_y) = ((code % 16) as u32, (code / 16) as u32);
             for (row, row_bits) in glyph.iter().enumerate() {
                 for bit in 0..8 {
@@ -187,7 +191,7 @@ mod tests {
             (ATLAS_WIDTH * ATLAS_HEIGHT) as usize
         );
         for code in 0..128u8 {
-            let glyph = font8x8::legacy::BASIC_LEGACY[code as usize];
+            let glyph = crate::font_basic_legacy::BASIC_LEGACY[code as usize];
             let (cell_x, cell_y) = ((code % 16) as u32, (code / 16) as u32);
             for row in 0..8u32 {
                 for bit in 0..8u32 {

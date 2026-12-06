@@ -1583,8 +1583,8 @@ impl Default for CombatOptions {
 }
 
 /// The HUD health bar — the Cycle-4 feedback design §2's ASCII form
-/// (the overlay's glyph source is font8x8's ASCII-only legacy font:
-/// every non-ASCII code point renders as `?`, so the bar is
+/// (the overlay's glyph source is the embedded ASCII-only legacy
+/// font: every non-ASCII code point renders as `?`, so the bar is
 /// `[####------]`-style `#`/`-` cells). A presentation-only rounding
 /// to the nearest of 10 cells; the numeric value beside the bar
 /// carries the precision. The degenerate `maximum == 0` (a
@@ -1602,7 +1602,7 @@ pub fn health_bar(current: f32, maximum: f32) -> String {
 
 /// The overlay-boundary ASCII sanitizer (the MINOR-1 fix, SEAT I's
 /// review): the embedded event-log text carries non-ASCII punctuation
-/// (the em-dash `—`, the middle dot `·`), and font8x8's ASCII-only
+/// (the em-dash `—`, the middle dot `·`), and the embedded ASCII-only
 /// legacy font renders every non-ASCII code point as `?` on screen —
 /// so the OVERLAY BOUNDARY maps the known vocabulary to ASCII
 /// equivalents. The console evidence records are NOT affected (they
@@ -1954,10 +1954,11 @@ pub fn run_combat_demo(options: CombatOptions) -> Result<(), String> {
             // scan of the ever-growing event log reconstructed), read
             // in O(1) and sanitized only when it changes. The MINOR-1
             // rule (SEAT I's review) stays: the embedded event text
-            // carries non-ASCII punctuation (the em-dash — font8x8
-            // renders every non-ASCII code point as '?'), so the
-            // OVERLAY BOUNDARY maps the vocabulary to ASCII (the
-            // console evidence records keep the original text).
+            // carries non-ASCII punctuation (the em-dash — the
+            // embedded font renders every non-ASCII code point as
+            // '?'), so the OVERLAY BOUNDARY maps the vocabulary to
+            // ASCII (the console evidence records keep the original
+            // text).
             let last_fire: &str = demo
                 .encounter
                 .last_fire_line
