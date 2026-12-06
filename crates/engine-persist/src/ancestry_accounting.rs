@@ -190,7 +190,7 @@ use crate::reclaim::{
     BeginReads, MAX_RECLAMATION_LEDGER_BYTES, MediumReads, ReclamationLedgerV2,
     discover_keyed_set_via, find_installed_plan_via, reclamation_ledger_v2_idempotency_key,
 };
-use sha2::{Digest, Sha256};
+use engine_core::sha256::Sha256;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{Read, Write};
 
@@ -862,10 +862,10 @@ const SPOOL_STREAM: u64 = u64::MAX;
 /// spool, it is the dedicated discriminator.
 fn transport_mac(key: &ScratchKey, stream: u64, content: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
-    hasher.update(key.0);
-    hasher.update(stream.to_be_bytes());
+    hasher.update(&key.0);
+    hasher.update(&stream.to_be_bytes());
     hasher.update(content);
-    hasher.finalize().into()
+    hasher.finish()
 }
 
 // ================================== the external identity sorter
@@ -1175,9 +1175,9 @@ impl RunReader {
             rule: "accounting/scratch-framing",
         })?);
         let mut mac = Sha256::new();
-        mac.update(key.0);
-        mac.update(stream.to_be_bytes());
-        mac.update(header);
+        mac.update(&key.0);
+        mac.update(&stream.to_be_bytes());
+        mac.update(&header);
         let mut run = RunReader {
             reader: std::io::BufReader::new(file),
             mac,
@@ -1203,7 +1203,7 @@ impl RunReader {
             })?;
         // The raw wire bytes feed the transport MAC — ANY byte
         // change, however syntactically valid, breaks the trailer.
-        self.mac.update(bytes);
+        self.mac.update(&bytes);
         let entry = decode_entry(&bytes)?;
         // The sorted-order validation: the merge requires each
         // run's entries in strictly nondecreasing total order.
@@ -1232,7 +1232,7 @@ impl RunReader {
             .map_err(|_| MediumError::Chain {
                 rule: "accounting/scratch-framing",
             })?;
-        let recomputed: [u8; 32] = self.mac.clone().finalize().into();
+        let recomputed: [u8; 32] = self.mac.clone().finish();
         if trailer != recomputed {
             return Err(MediumError::Chain {
                 rule: "accounting/scratch-integrity",
@@ -1363,8 +1363,8 @@ impl SurvivorRefSpool {
                 rule: "accounting/scratch-io",
             })?;
         let mut mac = Sha256::new();
-        mac.update(sorter.key.0);
-        mac.update(SPOOL_STREAM.to_be_bytes());
+        mac.update(&sorter.key.0);
+        mac.update(&SPOOL_STREAM.to_be_bytes());
         Ok(SurvivorRefSpool {
             path,
             key: sorter.key,
@@ -1409,7 +1409,7 @@ impl SurvivorRefSpool {
         mut self,
         sorter: &mut IdentitySorter,
     ) -> Result<SurvivorRefReader, MediumError> {
-        let trailer: [u8; 32] = self.mac.clone().finalize().into();
+        let trailer: [u8; 32] = self.mac.clone().finish();
         sorter.charge_bytes(ACCOUNTING_RUN_MAC_BYTES as u64)?;
         self.writer
             .write_all(&trailer)
@@ -1442,8 +1442,8 @@ impl SurvivorRefReader {
             rule: "accounting/scratch-io",
         })?;
         let mut mac = Sha256::new();
-        mac.update(key.0);
-        mac.update(SPOOL_STREAM.to_be_bytes());
+        mac.update(&key.0);
+        mac.update(&SPOOL_STREAM.to_be_bytes());
         Ok(SurvivorRefReader {
             reader: std::io::BufReader::new(file),
             mac,
@@ -1478,7 +1478,7 @@ impl SurvivorRefReader {
                     filled += read;
                 }
                 if filled == SPOOL_RECORD_HEADER_BYTES {
-                    self.mac.update(header);
+                    self.mac.update(&header);
                     let mut root_bytes = [0u8; 32];
                     root_bytes.copy_from_slice(&header[..32]);
                     let root = Hash::from_bytes(&root_bytes).ok_or(MediumError::Chain {
@@ -1519,7 +1519,7 @@ impl SurvivorRefReader {
                         [..ACCOUNTING_RUN_MAC_BYTES]
                         .try_into()
                         .expect("the trailer width is the accumulated length");
-                    let recomputed: [u8; 32] = self.mac.clone().finalize().into();
+                    let recomputed: [u8; 32] = self.mac.clone().finish();
                     if trailer != recomputed {
                         return Err(MediumError::Chain {
                             rule: "accounting/scratch-integrity",
@@ -1556,7 +1556,7 @@ impl SurvivorRefReader {
                 .map_err(|_| MediumError::Chain {
                     rule: "accounting/scratch-framing",
                 })?;
-            self.mac.update(reference_bytes);
+            self.mac.update(&reference_bytes);
             let reference = Hash::from_bytes(&reference_bytes).ok_or(MediumError::Chain {
                 rule: "accounting/scratch-framing",
             })?;
@@ -2794,7 +2794,7 @@ mod a3_scratch_tests {
             )
             .unwrap();
         let spool_path = sorter.dir.join(SURVIVOR_SPOOL_FILE);
-        let trailer: [u8; 32] = spool.mac.clone().finalize().into();
+        let trailer: [u8; 32] = spool.mac.clone().finish();
         spool
             .writer
             .write_all(&trailer)
@@ -3267,7 +3267,7 @@ mod a3_scratch_tests {
                 .append(&mut sorter, fabricated(11), ProtectorKind::RangeAnchor, &[])
                 .unwrap();
             let spool_path = sorter.dir.join(SURVIVOR_SPOOL_FILE);
-            let trailer: [u8; 32] = spool.mac.clone().finalize().into();
+            let trailer: [u8; 32] = spool.mac.clone().finish();
             spool
                 .writer
                 .write_all(&trailer)

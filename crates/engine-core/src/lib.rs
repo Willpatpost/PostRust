@@ -78,7 +78,7 @@ pub mod weather;
 pub mod wire;
 pub mod world_config;
 
-mod sha256;
+pub mod sha256;
 
 pub use clock::Tick;
 pub use collision::{RotatedCollider, segment_rotated_hit};

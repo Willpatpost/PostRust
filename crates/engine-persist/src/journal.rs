@@ -143,8 +143,7 @@ use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use engine_core::{Decoder, Encoder, SaveError};
-use sha2::{Digest, Sha256};
+use engine_core::{Decoder, Encoder, SaveError, sha256::Sha256};
 
 use crate::consequence::ConsequenceId;
 use crate::envelope::{ClassifiedSpan, ConsequenceEnvelope, DurabilityClass, SourcePosition};
@@ -332,7 +331,7 @@ pub fn hash_journal_file(path: &Path) -> Result<(Hash, u64), JournalError> {
         }
         digest.update(&buffer[..read]);
     }
-    let hash = Hash::from_bytes(digest.finalize().as_slice())
+    let hash = Hash::from_bytes(digest.finish().as_slice())
         .expect("the sha-256 digest is exactly the hash width");
     Ok((hash, hashed))
 }
@@ -2130,7 +2129,12 @@ fn classify_from(
                 if record_count != pending.len() as u64 {
                     return fail_closed("count-mismatch");
                 }
-                if digest.as_bytes()[..] != pending_digest.finalize_reset()[..] {
+                // The consuming form of the registry crate's
+                // finalize_reset: the digest is taken and the hasher
+                // is re-initialized for the next pending group.
+                let group_digest = pending_digest.finish();
+                pending_digest = Sha256::new();
+                if digest.as_bytes()[..] != group_digest[..] {
                     return fail_closed("digest-mismatch");
                 }
                 if identities != pending_ids {
@@ -2423,7 +2427,12 @@ fn classify_streaming(
                 if record_count != pending.len() as u64 {
                     return fail_closed("count-mismatch");
                 }
-                if digest.as_bytes()[..] != pending_digest.finalize_reset()[..] {
+                // The consuming form of the registry crate's
+                // finalize_reset: the digest is taken and the hasher
+                // is re-initialized for the next pending group.
+                let group_digest = pending_digest.finish();
+                pending_digest = Sha256::new();
+                if digest.as_bytes()[..] != group_digest[..] {
                     return fail_closed("digest-mismatch");
                 }
                 if identities != pending_ids {
@@ -3296,7 +3305,7 @@ impl T1Journal {
             end = check_journal_length(end + 8 + record.len() as u64)?;
             captures.push(frame(&record));
         }
-        let digest = Hash::from_bytes(&capture_digest.finalize()).expect("SHA-256 is 32 bytes");
+        let digest = Hash::from_bytes(&capture_digest.finish()).expect("SHA-256 is 32 bytes");
         let sequence = self.state.next_sequence;
         let fields = CommitFields {
             id,
@@ -4191,6 +4200,76 @@ mod tests {
         // Byte-identical re-scan (repeated recovery is stable).
         let again = T1Journal::scan_file(&path).unwrap();
         assert_eq!(again, scan);
+    }
+
+    /// (depelim E-3, the SHA-256 implementation swap) The
+    /// journal-chain digest witness: the chain's three digest
+    /// surfaces — the transaction identity (the one-shot content
+    /// hash over the stable identity material), the per-group
+    /// capture digest sealed in each commit record, and the
+    /// whole-file journal hash — pinned to the hex vectors
+    /// measured from the sha2-crate path at the lane base 1dfadd8
+    /// (capture run twice, byte-identical). The engine-core
+    /// sha256 reuse must reproduce every vector byte for byte; the
+    /// rescan below additionally re-derives each group digest
+    /// through the recovery walk, so a divergence in either the
+    /// write path or the verify path fails closed here before any
+    /// count pin moves.
+    #[test]
+    fn the_journal_chain_digests_match_the_sha2_base_vectors() {
+        // The pinned sha2 vectors (base 1dfadd8, 2026-12-06): one
+        // (identity, group digest) pair per committed transaction,
+        // then the whole-file hash and length.
+        const PINNED_IDS: [&str; 3] = [
+            "3baffaabb170f8fa547a569bffda33c6d2ea1a8e1b79e77dffe3627e0a3f1cb5",
+            "892980673d3aafcf1c42e3ac337522735e2bcb8bfbd755596d12dd498fcb81f4",
+            "b3b71709f955d851b59060b1e4c5c1b61757acb9aee45002f7f9d822e2b667ff",
+        ];
+        const PINNED_GROUP_DIGESTS: [&str; 3] = [
+            "14867af3ec3e2c052a8de2a7ce2acab7105b392722bcda7286d66aad48713ec2",
+            "bc6d04af92d661fdcf42912511068eefcb5a7443d18bfe77a31ede85905ca335",
+            "0c877280e02c9d3edcd44629b7f74ccf3912beea38f18b51ffd556d5f833f166",
+        ];
+        const PINNED_FILE_HASH: &str =
+            "5af3acd3ac22f1fb46dd170f71f9407c07a834e337f06b0f1828727a87442444";
+        const PINNED_FILE_LEN: u64 = 1799;
+
+        let dir = TestDir::new("sha-swap-witness");
+        let path = dir.journal();
+        let mut journal = T1Journal::open(&path).unwrap();
+        for index in 1..=3u64 {
+            journal.append_transaction(&mut tx_input(index)).unwrap();
+        }
+        // The rescan re-derives every group digest through the
+        // recovery walk and fails closed on any mismatch with what
+        // the append path sealed, before the vector assertions.
+        let scan = T1Journal::scan_file(&path).unwrap();
+        assert_eq!(scan.committed.len(), PINNED_IDS.len());
+        for (slot, transaction) in scan.committed.iter().enumerate() {
+            assert_eq!(transaction.sequence, slot as u64 + 1);
+            assert_eq!(
+                transaction.id.0.hex(),
+                PINNED_IDS[slot],
+                "transaction {} identity diverged from the sha2 base vector",
+                slot + 1
+            );
+            assert_eq!(
+                transaction.digest.hex(),
+                PINNED_GROUP_DIGESTS[slot],
+                "transaction {} group digest diverged from the sha2 base vector",
+                slot + 1
+            );
+        }
+        let (file_hash, file_len) = hash_journal_file(&path).unwrap();
+        assert_eq!(
+            file_hash.hex(),
+            PINNED_FILE_HASH,
+            "the journal file's whole-file SHA-256 diverged from the sha2 base vector"
+        );
+        assert_eq!(
+            file_len, PINNED_FILE_LEN,
+            "the journal file's length diverged from the sha2 base vector"
+        );
     }
 
     /// (nov29audit PERSIST-07) The batched re-anchor mode's seam

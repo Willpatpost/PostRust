@@ -141,11 +141,23 @@ lock_count=$(count_externals "$tmp/lock-names.txt")
 # 74/64/72 happened). Moves only from measured actuals, with the
 # landing cited; the current values were measured at bb80fe0 by this
 # lane (see the header's divergence note).
-expected_default=30
-expected_presentation=22
-expected_local=15
-expected_builddeps=62
-expected_lock=81
+# (depelim E-3, 2026-12-06, the sha2 elimination lane) engine-persist
+# retired its `sha2` registry dependency (reusing engine-core's own
+# sha256): the local-only tree loses all nine family members (sha2,
+# digest, block-buffer, crypto-common, const-oid, hybrid-array,
+# typenum, cpufeatures, cfg-if) 15 -> 6; the default / presentation /
+# builddeps shapes and the lock lose eight of the nine (cfg-if
+# remains — the renderer's ash -> libloading chain keeps it):
+# 30 -> 22 / 22 -> 14 / 62 -> 54 / 81 -> 73 — MEASURED at the lane
+# tree with this script's own commands (the pre-move run raised all
+# five mismatches, exit 1; the post-move runs are green). The
+# bb80fe0 aarch64-apple-darwin local-only 16 variance (sha2's
+# cpufeatures pulling libc there) is RETIRED with cpufeatures.
+expected_default=22
+expected_presentation=14
+expected_local=6
+expected_builddeps=54
+expected_lock=73
 
 echo "dependency census (depelim E-0):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"

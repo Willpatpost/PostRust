@@ -1243,6 +1243,13 @@ jobs:
           # failures); the exclusion map is UNMOVED — both builds
           # gain the same two tests (the witness module is
           # local-medium-only, no sqlite gate).
+          # (depelim E-3, 2026-12-06, the sha2 elimination lane) +1
+          # platform-uniform lib witness on BOTH sides (the
+          # journal-chain SHA-256 implementation-swap differential —
+          # the journal module carries no sqlite gate) — MEASURED
+          # plain 835 / local-only 679 / 12 result lines / excluded
+          # 156 Linux at the lane tree (this step's own awk, exit 0,
+          # zero failures); the exclusion map is UNMOVED.
           expected_excluded=156
           if [ "$(uname -s)" != "Linux" ]; then expected_excluded=155; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
@@ -1790,13 +1797,27 @@ jobs:
           # local-medium-only, no cfg gates, no new binary — the
           # census stays 81); the shard sum control moves
           # 2056 -> 2058 in step (Linux pins).
-          expected=930
+          # (depelim E-3, 2026-12-06, the sha2 elimination lane) +1
+          # platform-uniform passed: the journal-chain SHA-256
+          # implementation-swap differential witness
+          # (the_journal_chain_digests_match_the_sha2_base_vectors —
+          # the sha2-crate vectors captured at the lane base
+          # 1dfadd8, pinned against the engine-core sha256 reuse)
+          # — MEASURED 931/0/14 at the lane tree with this step's
+          # exact command and awk (exit 0, zero failures; the
+          # witness RED-doctored at an engine-core initial-state
+          # word, exit 101, restored green); Linux 930 -> 931,
+          # Darwin 927 -> 928, Windows 874 -> 875 (journal-only
+          # witness, no cfg gates, no new binary); the shard sum
+          # control moves 2059 -> 2060 in step (Linux pins); the
+          # census moves 81 -> 73 (the dep-census lane companion).
+          expected=931
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=927 ;;
-            *) expected=874 ;;
+            Darwin) expected=928 ;;
+            *) expected=875 ;;
           esac
           expected_ignored=0
           expected_results=14

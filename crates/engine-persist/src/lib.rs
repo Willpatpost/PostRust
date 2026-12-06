@@ -7,8 +7,10 @@
 //!
 //! **Dependency direction (ratified):** `engine-core → engine-persist
 //! → application` — this crate uses the Batch 1 wire primitives and
-//! adds the single approved `sha2` dependency; engine-core stays
-//! zero-dependency and is never reversed into persistence.
+//! engine-core's own zero-dependency SHA-256 (the depelim E-3
+//! elimination of the `sha2` registry dependency, 2026-12-06: the
+//! one engine implementation, reused — never a second); engine-core
+//! stays zero-dependency and is never reversed into persistence.
 //!
 //! **What lives here:** SHA-256 content addressing with structural
 //! domain separation; the versioned hash-chained revision record;
