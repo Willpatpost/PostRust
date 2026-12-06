@@ -198,6 +198,51 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/ci-docs-gate.sh
+      # (depelim E-0, 2026-12-06 — the dependency-elimination campaign's
+      # census gate; owner brief OWNER-BRIEF-2026-12-05-DEPELIM.md §4, the
+      # campaign's first lane and the DECLARED FIRST PEN HOLDER on this
+      # workflow — docs/depelim-campaign.md carries the pen order; after
+      # this landing, only the lanes' pin companions touch this file, in
+      # landing order.) The campaign eliminates the five registry
+      # dependencies (ash, rusqlite, sha2, bytemuck, font8x8 — D-EE-13,
+      # SDL3 the one owner-carved exception); this gate pins the
+      # dependency census those landings move: the four cargo tree
+      # shapes of record over the engine-slice composition (default;
+      # presentation-no-sqlite; local-only --no-default-features; default
+      # incl. build-deps -e normal,build) plus the Cargo.lock
+      # unique-externals census, each counted with the script's
+      # documented deterministic extraction rule (name-only projection,
+      # cargo-metadata member exclusion, sort -u) and enforced against
+      # expectation variables in the script — the same
+      # forced-touchpoint discipline as the test-count gates above: a
+      # dependency entering or leaving any shape fails the gate until a
+      # lane re-pins it from a MEASURED actual with its rationale
+      # (never silently; the divergence law). The pins were measured by
+      # this lane at the base of record bb80fe0 — the brief's §2 table
+      # (31/23/15/63/81) RECONCILED as the WINDOWS-host resolution
+      # (windows-link, the one target-gated external the Windows graphs
+      # add; re-measured exact on x86_64-pc-windows-msvc and -gnu — the
+      # owner's rig is Windows) while these pins are the LINUX
+      # resolution this leg runs (30/22/15/62); local-only and the lock
+      # census are platform-independent and match on both hosts (the
+      # reconciliation record lives in docs/depelim-baseline.md §A). Runs BEFORE Build (cargo tree
+      # resolves from the manifests + the committed Cargo.lock, no
+      # compilation); Linux-only by the same OS-independence logic as
+      # the two gates above PLUS a real platform fact: cargo tree
+      # resolves for the HOST target and target-gated dependencies
+      # (unix/windows) differ per host, so the pins describe exactly
+      # the x86_64-unknown-linux-gnu resolution this leg runs — a
+      # Windows leg would compare a different graph against them. The
+      # lock census is platform-independent (the lock carries every
+      # target). The count-gate self-test above carries this gate's
+      # structural cases (the workflow↔selftest tracking law: the
+      # step's command, the script's commands of record, its
+      # expectation variables, and its mismatch vocabulary are all
+      # pinned there).
+      - name: Dependency census (depelim E-0 — the five-shape registry-dependency pins)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/dep-census.sh
       - name: Build
         run: cargo build --workspace
       # R16 (the K2-C1 final-review activation-isolation check): the
