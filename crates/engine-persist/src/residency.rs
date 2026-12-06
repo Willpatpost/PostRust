@@ -445,12 +445,12 @@ const MAX_LEDGER_DIRECTORY_HOPS: u64 = 1 << 20;
 /// same-cut retry (the same head, the same content), which the
 /// keyed descent finds and verifies byte for byte.
 pub(crate) fn confirmed_ledger_idempotency_key(directory_hash: &Hash, parent: &Hash) -> Vec<u8> {
-    use sha2::{Digest, Sha256};
+    use engine_core::sha256::Sha256;
     let mut hasher = Sha256::new();
     hasher.update(CONFIRMED_LEDGER_KEY_DOMAIN.as_bytes());
     hasher.update(directory_hash.as_bytes());
     hasher.update(parent.as_bytes());
-    let digest: [u8; 32] = hasher.finalize().into();
+    let digest: [u8; 32] = hasher.finish();
     digest.to_vec()
 }
 
@@ -600,13 +600,13 @@ impl ConfirmedBloom {
     }
 
     fn index_pair(id: &ConsequenceId) -> (u64, u64) {
-        use sha2::{Digest, Sha256};
+        use engine_core::sha256::Sha256;
         let mut hasher = Sha256::new();
         hasher.update(b"engine-persist/confirmed-ledger-bloom");
-        hasher.update(id.region.to_le_bytes());
-        hasher.update(id.episode.to_le_bytes());
-        hasher.update(id.npc.to_le_bytes());
-        let digest: [u8; 32] = hasher.finalize().into();
+        hasher.update(&id.region.to_le_bytes());
+        hasher.update(&id.episode.to_le_bytes());
+        hasher.update(&id.npc.to_le_bytes());
+        let digest: [u8; 32] = hasher.finish();
         (
             u64::from_le_bytes(digest[0..8].try_into().unwrap()),
             u64::from_le_bytes(digest[8..16].try_into().unwrap()),

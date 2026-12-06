@@ -13,7 +13,7 @@
 
 use std::fmt;
 
-use sha2::{Digest, Sha256};
+use engine_core::sha256::digest;
 
 /// A 32-byte SHA-256 content hash — an object's identity. Ordered by
 /// raw bytes (the canonical collection order for hash lists).
@@ -69,10 +69,7 @@ impl Hash {
 /// object's length-prefixed domain tag — domain separation is carried
 /// by the hashed content itself, not by an out-of-band label.
 pub fn hash_object(bytes: &[u8]) -> Hash {
-    let mut digest = Sha256::new();
-    digest.update(bytes);
-    let finalized = digest.finalize();
-    Hash(finalized.into())
+    Hash(digest(bytes))
 }
 
 impl fmt::Debug for Hash {

@@ -373,7 +373,23 @@ n=$(grep -c 'expected_results=' "$wf")
 # (exit 0, zero failures; the release battery measured the same
 # 411); platform-uniform (pure CPU witnesses, no cfg gates, no
 # new binaries — result lines unmoved).
-aggregate_passed=2061
+# (depelim E-3, 2026-12-06, the sha2 elimination lane) +1 persist:
+# the journal-chain SHA-256 implementation-swap differential witness
+# (the sha2-crate vectors captured at the lane base 1dfadd8 —
+# transaction identities, per-group capture digests, the whole-file
+# journal hash — pinned against the engine-core sha256 reuse after
+# the sha2 registry dependency's retirement) — MEASURED 931/0/14
+# at the folded tree (e-1 landed + this lane; e-1 touches no
+# engine-persist surface) with the shard persist step's exact
+# command and awk (exit 0, zero failures; the witness RED-doctored
+# at an engine-core initial-state word, exit 101, restored green);
+# the persist Darwin pin moves 927 -> 928 and the Windows pin
+# 874 -> 875 by the platform-uniform inference (journal-only
+# witness, no cfg gates, no new binaries); the shard sum at the
+# folded tree is 2062 (2059 + e-1's +2 renderer + this lane's +1
+# persist — the three workflow pins 720 core + 411 renderer +
+# 931 persist, summed by this control below).
+aggregate_passed=2062
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -459,15 +475,15 @@ blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
 # gates, no new binary — Darwin 925 -> 927, Windows 872 -> 874 by
 # the platform-uniform inference (Linux MEASURED 930/0/14 at the
 # lane tree with the shard persist step's exact command and awk).
-persist_darwin_pin=927
+persist_darwin_pin=928
 if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
-  note "persist Darwin pin $persist_darwin_pin present (930 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5 + the dec2 F-30 cyclic-descent witnesses +2, platform-uniform)"
+  note "persist Darwin pin $persist_darwin_pin present (931 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5 + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform)"
 else
   failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-persist_windows_pin=874
+persist_windows_pin=875
 if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
-  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three + the dec2 F-30 cyclic-descent witnesses +2, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
+  note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
 else
   failed "persist Windows pin $persist_windows_pin lost from the case statement"
 fi
@@ -834,7 +850,7 @@ fi
 # silent sed no-op is itself detected, the AUD-CI-01 lesson); a
 # doctored gate comparing a literal where the variable belongs (the
 # 74/64/72 class) breaks the variable-enforcement census.
-echo "dependency census (depelim E-1):"
+echo "dependency census (depelim E-3):"
 depscript=scripts/dep-census.sh
 if [ -f "$depscript" ]; then
   note "the census script is present"
@@ -844,7 +860,7 @@ fi
 # Workflow agreement: exactly one invocation, verbatim, Linux-only.
 n=$(grep -cF 'bash scripts/dep-census.sh' "$wf" || true)
 [ "$n" -eq 1 ] && note "engine-ci.yml runs the census script exactly once (verbatim)" || failed "expected exactly 1 'bash scripts/dep-census.sh' in engine-ci.yml, found $n"
-cblk=$(sed -n '/- name: Dependency census (depelim E-1/,/run: bash scripts\/dep-census.sh/p' "$wf")
+cblk=$(sed -n '/- name: Dependency census (depelim E-3/,/run: bash scripts\/dep-census.sh/p' "$wf")
 if [ -n "$cblk" ]; then
   note "the dependency-census step found"
 else
@@ -913,6 +929,22 @@ fi
 # in engine-renderer): the delta moved 7 -> 6, MEASURED 21 − 15 at
 # the E-1 lane tree (font8x8 was never in the headless graph, so
 # local-only and the sqlite/build deltas are unmoved).
+# (depelim E-3, 2026-12-06, the sha2 elimination lane) cfg-if
+# leaves the local-only tree with sha2's cpufeatures (the only
+# local-only path to it) while the presentation tree retains it
+# through the renderer's ash -> libloading chain, so cfg-if
+# becomes presentation-only — MEASURED at the lane tree with the
+# census script's own extraction (the presentation-only set there:
+# ash, bitflags, cfg-if, font8x8, libc, libloading, sdl3,
+# sdl3-sys); the sqlite delta (8) and the build delta (32) are
+# UNMOVED (the departing family members sat inside both sides of
+# each).
+# Composed at the folded tree (e-1 + e-3) the two moves cancel in
+# COUNT and differ in MEMBERSHIP: the delta is 7 again — 13 − 6
+# MEASURED — but the set is ash, bitflags, cfg-if, libc,
+# libloading, sdl3, sdl3-sys (font8x8 out via e-1, cfg-if in via
+# e-3); the sqlite delta (8) and the build delta (32) are unmoved
+# at every tree.
 census_default=$(sed -n 's/^expected_default=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
 census_presentation=$(sed -n 's/^expected_presentation=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
 census_local=$(sed -n 's/^expected_local=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
@@ -923,7 +955,7 @@ if [ -n "$census_default" ] && [ -n "$census_presentation" ] && [ -n "$census_lo
   census_delta_pres=$((census_presentation - census_local))
   census_delta_sqlite=$((census_default - census_presentation))
   census_delta_build=$((census_builddeps - census_default))
-  [ "$census_delta_pres" -eq 6 ] && note "presentation − local = $census_delta_pres (the presentation tree: ash, libc, libloading, sdl3, sdl3-sys, bitflags)" || failed "presentation − local = $census_delta_pres (want 6 — the presentation-tree decomposition moved without reconciliation)"
+  [ "$census_delta_pres" -eq 7 ] && note "presentation − local = $census_delta_pres (the presentation tree: ash, libc, libloading, sdl3, sdl3-sys, bitflags, cfg-if — the e-1 + e-3 composed membership, see the reconciliation note above)" || failed "presentation − local = $census_delta_pres (want 7 — the presentation-tree decomposition moved without reconciliation)"
   [ "$census_delta_sqlite" -eq 8 ] && note "default − presentation = $census_delta_sqlite (the sqlite tree)" || failed "default − presentation = $census_delta_sqlite (want 8 — the sqlite-tree decomposition moved without reconciliation)"
   [ "$census_delta_build" -eq 32 ] && note "builddeps − default = $census_delta_build (the build tree)" || failed "builddeps − default = $census_delta_build (want 32 — the build-tree decomposition moved without reconciliation)"
   [ "$census_lock" -ge "$census_builddeps" ] && note "lock ($census_lock) carries every target's resolution (≥ builddeps $census_builddeps)" || failed "lock ($census_lock) < builddeps ($census_builddeps) — the lock is a superset of any host graph by construction"

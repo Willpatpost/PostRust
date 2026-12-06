@@ -158,8 +158,7 @@
 //! intentionally. A structurally valid OFF-CHAIN candidate is a
 //! legitimate success case.
 
-use engine_core::{Decoder, Encoder, SaveError};
-use sha2::{Digest, Sha256};
+use engine_core::{Decoder, Encoder, SaveError, sha256::Sha256};
 
 use crate::ancestry_accounting::MAX_ACCOUNTING_CLASSIFIED_LIST;
 use crate::batch_completion::ClassificationCounters;
@@ -480,11 +479,11 @@ impl RangeCoverageCommitmentBuilder {
         }
         let mut hasher = Sha256::new();
         hasher.update(RANGE_COVERAGE_COMMITMENT_MAGIC);
-        hasher.update(RANGE_COVERAGE_COMMITMENT_VERSION.to_le_bytes());
+        hasher.update(&RANGE_COVERAGE_COMMITMENT_VERSION.to_le_bytes());
         hasher.update(context.mk.as_bytes());
         hasher.update(context.plan.as_bytes());
         hasher.update(context.begin.as_bytes());
-        hasher.update(batch_count.to_le_bytes());
+        hasher.update(&batch_count.to_le_bytes());
         Ok(RangeCoverageCommitmentBuilder {
             hasher,
             pushed: 0,
@@ -507,7 +506,7 @@ impl RangeCoverageCommitmentBuilder {
         if batch_index != self.pushed {
             return Err(SaveError::Integrity("range-completion/batch-index-order"));
         }
-        self.hasher.update(batch_index.to_le_bytes());
+        self.hasher.update(&batch_index.to_le_bytes());
         self.hasher.update(marker_record.as_bytes());
         self.pushed += 1;
         Ok(())
@@ -520,7 +519,7 @@ impl RangeCoverageCommitmentBuilder {
         if self.pushed != self.declared {
             return Err(SaveError::Integrity("range-completion/count-mismatch"));
         }
-        Ok(Hash::from_bytes(&self.hasher.finalize()).expect("the SHA-256 output width"))
+        Ok(Hash::from_bytes(&self.hasher.finish()).expect("the SHA-256 output width"))
     }
 }
 
@@ -619,11 +618,11 @@ pub fn commit_journal_obligations(
     }
     let mut hasher = Sha256::new();
     hasher.update(RANGE_JOURNAL_OBLIGATION_COMMITMENT_MAGIC);
-    hasher.update(RANGE_JOURNAL_OBLIGATION_COMMITMENT_VERSION.to_le_bytes());
+    hasher.update(&RANGE_JOURNAL_OBLIGATION_COMMITMENT_VERSION.to_le_bytes());
     hasher.update(context.mk.as_bytes());
     hasher.update(context.plan.as_bytes());
     hasher.update(context.begin.as_bytes());
-    hasher.update(count.to_le_bytes());
+    hasher.update(&count.to_le_bytes());
     let mut previous: Option<&str> = None;
     for (position, name) in journal_names.iter().enumerate() {
         let bytes = name.as_bytes();
@@ -652,11 +651,11 @@ pub fn commit_journal_obligations(
                 return Err(SaveError::Order { section: SECTION });
             }
         }
-        hasher.update(name_len.to_le_bytes());
+        hasher.update(&name_len.to_le_bytes());
         hasher.update(bytes);
         previous = Some(name.as_str());
     }
-    Ok(Hash::from_bytes(&hasher.finalize()).expect("the SHA-256 output width"))
+    Ok(Hash::from_bytes(&hasher.finish()).expect("the SHA-256 output width"))
 }
 
 // ------------------------------------------------------------- the marker

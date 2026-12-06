@@ -18,7 +18,12 @@ engine-core = { path = "../engine-core" }
 # provider fails visibly with the typed MediumError::SqliteNotBuilt
 # refusal — NEVER a silent local downgrade.
 rusqlite = { version = "0.40.2", features = ["bundled", "limits", "backup"], optional = true }
-sha2 = "0.11"
+# (depelim E-3, 2026-12-06) The `sha2` registry dependency is
+# RETIRED: every SHA-256 surface in this crate (content addressing,
+# journal-chain digests, commitment hashes, the keyed transport
+# MACs) reuses engine-core's own zero-dependency implementation
+# (`engine_core::sha256`) — the hand-roll precedent of P0-3, one
+# implementation for the whole engine, never a second.
 
 [features]
 default = ["sqlite"]

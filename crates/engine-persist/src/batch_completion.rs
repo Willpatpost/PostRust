@@ -95,8 +95,7 @@
 //! time), so the commitment computation's memory is O(1) in the
 //! classification size.
 
-use engine_core::{Decoder, Encoder, SaveError};
-use sha2::{Digest, Sha256};
+use engine_core::{Decoder, Encoder, SaveError, sha256::Sha256};
 
 use crate::ancestry_accounting::{MAX_ACCOUNTING_CLASSIFIED_LIST, StorageRole};
 use crate::hash::{Hash, hash_object};
@@ -596,13 +595,13 @@ impl ClassificationCommitmentBuilder {
         }
         let mut hasher = Sha256::new();
         hasher.update(BATCH_CLASSIFICATION_COMMITMENT_MAGIC);
-        hasher.update(BATCH_CLASSIFICATION_COMMITMENT_VERSION.to_le_bytes());
+        hasher.update(&BATCH_CLASSIFICATION_COMMITMENT_VERSION.to_le_bytes());
         hasher.update(context.mk.as_bytes());
         hasher.update(context.plan.as_bytes());
-        hasher.update(context.batch_index.to_le_bytes());
+        hasher.update(&context.batch_index.to_le_bytes());
         hasher.update(context.audit.as_bytes());
         hasher.update(context.begin.as_bytes());
-        hasher.update(entry_count.to_le_bytes());
+        hasher.update(&entry_count.to_le_bytes());
         Ok(ClassificationCommitmentBuilder {
             hasher,
             prev: None,
@@ -670,7 +669,7 @@ impl ClassificationCommitmentBuilder {
         self.counters
             .validate_with(self.mandatory_ceiling, self.deferred_ceiling)?;
         let bytes = entry.canonical_bytes();
-        self.hasher.update(bytes);
+        self.hasher.update(&bytes);
         self.prev = Some(key);
         self.pushed += 1;
         Ok(())
@@ -684,7 +683,7 @@ impl ClassificationCommitmentBuilder {
         if self.pushed != self.declared {
             return Err(SaveError::Integrity("batch-completion/count-mismatch"));
         }
-        let digest = Hash::from_bytes(&self.hasher.finalize()).expect("the SHA-256 output width");
+        let digest = Hash::from_bytes(&self.hasher.finish()).expect("the SHA-256 output width");
         Ok(BatchClassificationCommitment {
             digest,
             counters: self.counters,
