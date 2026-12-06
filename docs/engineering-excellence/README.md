@@ -37,6 +37,30 @@ physical lines** (`git ls-files '*.rs' | wc -l`;
 `git ls-files -z '*.rs' | xargs -0 wc -l | tail -1`) — the per-hotspot census of
 record is the dec2 register's §2.4 re-measure (physical/nonblank, convention-named).
 
+**GOVERNING ENGAGEMENT SINCE 2026-12-06 (depelim, at main `bb80fe0`):** the
+**dependency-elimination campaign** — the owner-ratified D-EE-13 ladder
+([FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md)) executed to its
+end state: all five registry targets (`ash`, `rusqlite`, `sha2`, `bytemuck`,
+`font8x8`) gone from the five engine crates, SDL3 the one owner-carved
+exception, and the local-only product build (`--no-default-features`) at ZERO
+external registry crates. Owner brief of record:
+`OWNER-BRIEF-2026-12-05-DEPELIM.md` (filed above the repo at the workspace
+root). The campaign's register is [depelim-campaign.md](../depelim-campaign.md)
+(the lane table E-0..E-5, the declared `engine-ci.yml` pen order, the settle
+records), its owner-ruling log [depelim-rulings.md](../depelim-rulings.md)
+(the seeded gate set: E-2's pre-ruled bytemuck shape, E-4's owner-shape-gated
+rusqlite decision, E-5.1's ratification requirement, the final ash landing's
+owner-rig gate, `naga` tabled unruled), and its measured baseline
+[depelim-baseline.md](../depelim-baseline.md) (the five-shape dependency
+census re-measured at the base of record — default 30 / presentation-no-sqlite
+22 / local-only 15 / default+build-deps 62 / Cargo.lock unique externals 81 —
+plus the per-target elimination inventories and the pin world). The campaign's
+CI teeth include the dependency census gate (`scripts/dep-census.sh`, wired
+into `engine-ci.yml` by E-0 — the campaign's first and current pen holder).
+The dec2 campaign's owner-gated remainders (R4-1b/1c, D3, CD-06/alpha) stand
+unchanged at their gates; the dec2 records above remain the provenance and the
+register of that campaign's landed state.
+
 **AUTHORITATIVE STATUS (2026-11-30, the nov29audit DOCS-08 reconciliation —
 EVENT-TIME historical block, superseded where it dates itself by the 2026-12-04
 snapshot above):** the
