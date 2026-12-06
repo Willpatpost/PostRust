@@ -444,6 +444,7 @@ mod tests {
     use super::*;
     use crate::lit_mesh::{indexed_from_flat, mesh_from_boxes};
     use crate::scene_description::{IndexStream, LitVertex};
+    use engine_animation::pod::cast_slice;
 
     /// The corner-shaped fixture shared by the battery: two boxes
     /// over the ground plate (the audit's own demo shape — 11
@@ -793,8 +794,8 @@ mod tests {
         assert_eq!(expanded.len(), flat.len());
         // BYTE for byte, not merely value-equal.
         assert_eq!(
-            bytemuck::cast_slice::<LitVertex, u8>(&expanded),
-            bytemuck::cast_slice::<LitVertex, u8>(&flat),
+            cast_slice::<LitVertex, u8>(&expanded),
+            cast_slice::<LitVertex, u8>(&flat),
             "the expansion reproduces the flat list byte for byte"
         );
     }
@@ -913,8 +914,8 @@ mod tests {
         assert_eq!(stream.len(), 7);
         let expanded = stream.expand_against(&unique, 0..stream.len());
         assert_eq!(
-            bytemuck::cast_slice::<LitVertex, u8>(&expanded),
-            bytemuck::cast_slice::<LitVertex, u8>(&seam),
+            cast_slice::<LitVertex, u8>(&expanded),
+            cast_slice::<LitVertex, u8>(&seam),
             "no welding: the expansion returns the authored splits exactly"
         );
     }

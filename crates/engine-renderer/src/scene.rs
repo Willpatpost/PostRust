@@ -7,17 +7,38 @@
 //! never by default, never on a game's scene.
 
 use crate::config::FRAMES_IN_FLIGHT;
+use engine_animation::pod::{Pod, Zeroable};
+use std::mem::{align_of, offset_of, size_of};
 
 /// Scene vertex: position + color (24 bytes, matches `scene.vert`).
 /// `PartialEq` supports the render-path geometry-equivalence proofs
 /// (the F-02 A/B adoption discipline — the derived geometry must be
 /// byte-identical between the allocating and scratch forms).
-#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct SceneVertex {
     pub pos: [f32; 3],
     pub col: [f32; 3],
 }
+
+// (depelim E-2) The former `bytemuck::{Pod, Zeroable}` derives are
+// hand-written impls against engine-animation's in-tree pod module
+// (ruling DE-1) — the per-type SAFETY comments carry the contract.
+// SAFETY: SceneVertex is inhabited; all-zero bits are a 0.0 position
+// and a 0.0 color — a valid vertex (every field f32).
+#[allow(unsafe_code)]
+unsafe impl Zeroable for SceneVertex {}
+const _: () = assert!(size_of::<SceneVertex>() == 24 && align_of::<SceneVertex>() == 4);
+const _: () = assert!(offset_of!(SceneVertex, pos) == 0);
+const _: () = assert!(offset_of!(SceneVertex, col) == 12);
+// SAFETY: SceneVertex is #[repr(C)] (no invalid repr); both fields
+// are f32 arrays — Pod primitives in dense arrays (all-fields-Pod);
+// the asserts above pin the layout dense (24 bytes, every field at a
+// 4-lane offset), so there is no padding in the middle or on the
+// end, and every bit pattern is a valid instance (all-f32 lanes; NaN
+// payloads included).
+#[allow(unsafe_code)]
+unsafe impl Pod for SceneVertex {}
 
 /// Builds the scene. Depth correctness is exercised by: (a) a 40×40
 /// ground quad at y=0; (b) a 5×5 grid of height-varying cubes (the camera

@@ -145,7 +145,7 @@ pub(super) fn admit_layers(
 /// `mapped` must be the live host-coherent mapping for the buffer of `T`
 /// vertices, with at least `slot + 1` slots each holding `capacity` vertices.
 /// The caller must own this slot (its preceding GPU submission has completed).
-pub(super) unsafe fn upload_layers<T: bytemuck::Pod>(
+pub(super) unsafe fn upload_layers<T: engine_animation::pod::Pod>(
     mapped: *mut core::ffi::c_void,
     slot: usize,
     capacity: u32,

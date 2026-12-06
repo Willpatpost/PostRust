@@ -921,7 +921,7 @@ impl VulkanContext {
         &mut self,
         admitted: &crate::scene_description::AdmittedRegionStatics,
     ) -> Result<(), RendererError> {
-        let bytes = bytemuck::cast_slice(admitted.vertices());
+        let bytes = engine_animation::pod::cast_slice(admitted.vertices());
         let (buffer, memory) = match self.begin_staging_batch()? {
             Some(mut batch) => {
                 let pair = super::resources::create_device_local_buffer_staged(

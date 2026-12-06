@@ -2335,7 +2335,7 @@ fn record_region_dynamic_layers(
                 pipes.scene_layout,
                 vk::ShaderStageFlags::VERTEX,
                 0,
-                bytemuck::bytes_of(layer.view_proj),
+                engine_animation::pod::bytes_of(layer.view_proj),
             );
             ctx.device
                 .cmd_draw(command, outcome.foreground_drawn, 1, world_drawn, 0);
@@ -2747,7 +2747,7 @@ fn record_command_buffer(
                             pipes.scene_layout,
                             vk::ShaderStageFlags::VERTEX,
                             0,
-                            bytemuck::bytes_of(view_proj),
+                            engine_animation::pod::bytes_of(view_proj),
                         );
                         record_region_dynamic_layers(
                             ctx,
@@ -2774,7 +2774,7 @@ fn record_command_buffer(
                         pipes.scene_layout,
                         vk::ShaderStageFlags::VERTEX,
                         0,
-                        bytemuck::bytes_of(view_proj),
+                        engine_animation::pod::bytes_of(view_proj),
                     );
                     // §3.1 (IDEA-BOARD): the RESIDENT unlit static
                     // range — the context-held device-local buffer an
