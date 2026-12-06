@@ -148,17 +148,37 @@ lock_count=$(count_externals "$tmp/lock-names.txt")
 # echo and the gate below (the T01 duplicate-literal drift class: a
 # literal in the message that is not the enforced variable is how
 # 74/64/72 happened). Moves only from measured actuals, with the
-# landing cited; the current values were measured at the E-1 lane
-# tree by this lane's own commands (the E-0 base of record and the
-# platform reconciliation live in the header's divergence note and
-# docs/depelim-baseline.md §A).
-expected_default=29
-expected_presentation=21
-expected_local=15
-expected_builddeps=61
-expected_lock=80
+# landing cited; the current values were measured at the FOLDED tree
+# (origin/main 5b24da4 with e-1 landed + this lane) by this script's
+# own commands — the E-0 base of record and the platform
+# reconciliation live in the header's divergence note and
+# docs/depelim-baseline.md §A.
+# (depelim E-1, 2026-12-06, the font8x8 elimination lane) the
+# renderer's BASIC_LEGACY table embedded as a generated const:
+# font8x8 was presentation-tree-only, so the four
+# presentation-carrying shapes each dropped exactly one —
+# 30 -> 29 / 22 -> 21 / 62 -> 61 / 81 -> 80, local-only unmoved
+# at 15 — MEASURED at the e-1 lane tree.
+# (depelim E-3, 2026-12-06, the sha2 elimination lane) engine-persist
+# retired its `sha2` registry dependency (reusing engine-core's own
+# sha256): the local-only tree loses all nine family members (sha2,
+# digest, block-buffer, crypto-common, const-oid, hybrid-array,
+# typenum, cpufeatures, cfg-if — cfg-if's only local-only path was
+# sha2's cpufeatures) and the other shapes and the lock lose eight
+# of the nine (cfg-if remains — the renderer's ash -> libloading
+# chain keeps it) — MEASURED at the folded tree as 29 -> 21 /
+# 21 -> 13 / 15 -> 6 / 61 -> 53 / 80 -> 72 (the pre-fold lane run
+# raised all five mismatches, exit 1, the gate bites; the post-fold
+# runs are green). The bb80fe0 aarch64-apple-darwin local-only 16
+# variance (sha2's cpufeatures pulling libc there) is RETIRED with
+# cpufeatures.
+expected_default=21
+expected_presentation=13
+expected_local=6
+expected_builddeps=53
+expected_lock=72
 
-echo "dependency census (depelim E-1):"
+echo "dependency census (depelim E-3):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"
 note "presentation, no sqlite: $presentation_count external crates (expected $expected_presentation)"
 note "local-only: $local_count external crates (expected $expected_local)"

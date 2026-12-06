@@ -35,10 +35,8 @@
 
 use std::collections::HashSet;
 
-use sha2::{Digest, Sha256};
-
 use engine_core::wire::MAX_TAG_LEN;
-use engine_core::{Decoder, Encoder, SaveError};
+use engine_core::{Decoder, Encoder, SaveError, sha256::Sha256};
 
 use crate::hash::Hash;
 use crate::medium::{AppendOutcome, CanonicalMedium, MediumError, StoredObject};
@@ -379,7 +377,7 @@ pub fn compute_digest_seed(founding: &Hash) -> [u8; 32] {
     let mut seed_hasher = Sha256::new();
     seed_hasher.update(CHECKPOINT_METADATA_DOMAIN.as_bytes());
     seed_hasher.update(founding.as_bytes());
-    seed_hasher.finalize().into()
+    seed_hasher.finish()
 }
 
 /// One range-digest chain step: `chain' = SHA-256(chain ‖ bytes)`.
@@ -393,7 +391,7 @@ pub fn chain_range_digest_step(chain: &[u8; 32], bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(chain);
     hasher.update(bytes);
-    hasher.finalize().into()
+    hasher.finish()
 }
 
 /// Chains the range digest from a seed: the running SHA-256 over the

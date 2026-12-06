@@ -77,8 +77,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sha2::{Digest, Sha256};
-
 use crate::checkpoint::{
     CHECKPOINT_METADATA_DOMAIN, CheckpointMetadata, ReclaimedIndexEntry, peek_object_domain,
 };
@@ -86,7 +84,7 @@ use crate::composite_manifest::{self, ManifestEntry};
 use crate::hash::Hash;
 use crate::medium::{ChainSummary, MediumError};
 use crate::record::{AuthorityMode, RecordKind, RevisionRecord};
-use engine_core::wire::MAX_TAG_LEN;
+use engine_core::{sha256::Sha256, wire::MAX_TAG_LEN};
 
 // ----------------------------------------------------------- the reader seam
 
@@ -282,7 +280,7 @@ pub(crate) fn verify_streamed_object(
             resolve_capture(&mut captured, &mut capture_open);
         }
     }
-    let finalized: [u8; 32] = hasher.finalize().into();
+    let finalized: [u8; 32] = hasher.finish();
     let observed = Hash::from_bytes(&finalized).ok_or(MediumError::Chain {
         rule: "streaming-hash-width",
     })?;

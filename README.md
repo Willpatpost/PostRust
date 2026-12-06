@@ -75,7 +75,7 @@ dependencies:
 ```text
 engine-core            no dependencies (the zero-registry-dep spine)
 ├─ engine-animation    bytemuck only (the SkinnedVertex byte boundary)
-├─ engine-persist      core + rusqlite + sha2
+├─ engine-persist      core + rusqlite
 ├─ engine-renderer     core + animation + ash, bytemuck, font8x8, sdl3, naga (shader build)
 ├─ engine-shell        core + sdl3, sdl3-sys
 └─ engine-slice        all five engine crates (the integration driver)

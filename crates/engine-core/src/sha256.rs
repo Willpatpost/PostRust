@@ -5,12 +5,18 @@
 //!
 //! engine-core is zero-dependency by the ratified P0-3 discipline, so
 //! the primitive lives here as a small, vector-pinned implementation
-//! rather than a crate dependency. It is an internal mechanism: the
-//! public fingerprint surface (FNV-1a, `fingerprint.rs`) is unchanged,
-//! and nothing outside this crate reads these functions.
+//! rather than a crate dependency. Since the depelim E-3 lane
+//! (2026-12-06) it is the engine's ONE SHA-256: engine-persist's
+//! content addressing, journal-chain digests, and keyed transport
+//! MACs reuse it through this module's public surface instead of the
+//! retired `sha2` registry dependency (a second implementation never
+//! existed — the registry crate left, this one stayed). It remains
+//! an internal mechanism of the engine: the public fingerprint
+//! surface (FNV-1a, `fingerprint.rs`) is unchanged, and the
+//! engine-core stays zero-dependency.
 
 /// One-shot SHA-256 over `bytes`.
-pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
+pub fn digest(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     hasher.finish()
@@ -18,7 +24,8 @@ pub(crate) fn digest(bytes: &[u8]) -> [u8; 32] {
 
 /// Streaming SHA-256. One instance hashes one message; `finish`
 /// consumes the final block padding and returns the 32-byte digest.
-pub(crate) struct Sha256 {
+#[derive(Clone)]
+pub struct Sha256 {
     state: [u32; 8],
     buffer: [u8; 64],
     buffered: usize,
@@ -43,7 +50,7 @@ const K: [u32; 64] = [
 impl Sha256 {
     /// The initial state — the square roots of the first 8 primes
     /// (FIPS 180-4 §5.3.1).
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Sha256 {
             state: [
                 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -57,7 +64,7 @@ impl Sha256 {
 
     /// Absorbs message bytes. Buffers below one block; the length is
     /// tracked for the final padding.
-    pub(crate) fn update(&mut self, bytes: &[u8]) {
+    pub fn update(&mut self, bytes: &[u8]) {
         self.length = self.length.wrapping_add(bytes.len() as u64);
         let mut rest = bytes;
         if self.buffered > 0 {
@@ -89,7 +96,7 @@ impl Sha256 {
     /// already reaches past byte 56, the padding spills into a second
     /// block (0x80 + zeros completing the first, then the length
     /// block).
-    pub(crate) fn finish(mut self) -> [u8; 32] {
+    pub fn finish(mut self) -> [u8; 32] {
         let bit_length = self.length.wrapping_mul(8);
         self.buffer[self.buffered] = 0x80;
         for byte in &mut self.buffer[self.buffered + 1..] {
@@ -156,6 +163,12 @@ impl Sha256 {
         self.state[5] = self.state[5].wrapping_add(f);
         self.state[6] = self.state[6].wrapping_add(g);
         self.state[7] = self.state[7].wrapping_add(h);
+    }
+}
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
