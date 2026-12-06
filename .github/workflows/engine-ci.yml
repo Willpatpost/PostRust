@@ -78,6 +78,16 @@ on:
       - "docs/dec2*.md"
       - "docs/GLM*Dec2*.md"
       - "docs/ergo-archive/**"
+      # (depelim, 2026-12-06) The dependency-elimination campaign's
+      # docs artifacts (rulings, register, baseline, the lane design
+      # notes) join the list, same reason as the entries above — a
+      # docs-only depelim PR otherwise fires no required check (the
+      # dec2 precedent's exact problem, solved there 2026-12-03).
+      # Recorded as the pen-adjacent item on the campaign register
+      # (docs/depelim-campaign.md, the pen-order section); landed
+      # with the E-4 design note, this entry's own PR the first
+      # beneficiary.
+      - "docs/depelim*.md"
   workflow_dispatch:
 
 # (nov29audit DOCS-18, 2026-11-30) Least-privilege token: every job in
