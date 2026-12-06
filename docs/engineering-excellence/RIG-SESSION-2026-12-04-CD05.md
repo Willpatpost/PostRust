@@ -7,9 +7,11 @@ every measurement leg — the freeze held). Lead-seat-executed under the owner's
 standing GO ("ready whenever"). The `d81f120` pod session is the denominator set:
 **counts, digests, and pins are comparable across pod and rig; timings are not**
 (the pod has no physical GPU) — this session is the FIRST PHYSICAL CAPTURE for
-W6/W7. Raw artifacts retained at the ergo archive `cd05-rig-2026-12-04/` (57
-files: the §8.4 environment manifest, every trial and battery log, the soak
-campaign + evidence packages, the K-slope output).
+W6/W7. Raw artifacts retained in the owner's local evidence store
+`~/postrust-local-evidence/cd05-rig-2026-12-04/` (moved 2026-12-06 from the
+ergo archive folder at machine cleanup — identical bytes; 57 files: the §8.4
+environment manifest, every trial and battery log, the soak campaign +
+evidence packages, the K-slope output).
 
 **Environment facts (§8.4):** `SDL_VIDEODRIVER=windows` — the rig driver lacks
 `VK_EXT_headless_surface`, so the offscreen route stays lavapipe/CI-only (the
