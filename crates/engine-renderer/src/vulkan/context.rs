@@ -13,6 +13,7 @@ use std::ffi::{CStr, CString};
 use ash::ext;
 use ash::khr;
 use ash::vk;
+use ash::vk::Handle;
 use ash::{Device, Entry, Instance};
 
 use sdl3::video::Window as SdlWindow;
@@ -571,9 +572,13 @@ impl VulkanContext {
         // and the instance handle is the live one just created; the
         // surface is an instance child destroyed before
         // `destroy_instance` on every path (the manifest's Lifetime
-        // invariant).
-        let surface = match unsafe { window.vulkan_create_surface(instance.handle()) } {
-            Ok(surface) => surface,
+        // invariant). sdl3's `ash` feature is off (ruling DE-3), so
+        // the raw instance handle crosses the seam explicitly and
+        // the returned raw surface handle re-enters ash's type.
+        let surface = match unsafe {
+            window.vulkan_create_surface(instance.handle().as_raw() as sdl3::video::VkInstance)
+        } {
+            Ok(surface) => vk::SurfaceKHR::from_raw(surface as u64),
             Err(error) => {
                 // SAFETY: the partial-init ladder (finding G) — the
                 // instance is this scope's own, nothing was created

@@ -23,13 +23,15 @@ undocumented_unsafe_blocks = "warn"
 
 [dependencies]
 # Vulkan binding (T-03 investigation concluded: ash 0.38, the de-facto
-# standard raw Vulkan binding, actively maintained, pairs with sdl3-sys's
-# ash integration). Direct Vulkan remains the single backend (T-02).
+# standard raw Vulkan binding, actively maintained, paired with the raw
+# SDL boundary below). Direct Vulkan remains the single backend (T-02).
 ash = "0.38.0"
 # Surface creation and instance-extension discovery stay on the SDL
-# boundary the wrapper already provides; the wrapper's `ash` feature makes
-# its VkInstance/VkSurfaceKHR types alias ash's handles directly.
-sdl3 = { version = "=0.20.0", default-features = false, features = ["build-from-source-static", "ash"] }
+# boundary the wrapper already provides. The wrapper's `ash` feature is
+# deliberately OFF: sdl3's VkInstance/VkSurfaceKHR stay raw handle types,
+# and the one surface-creation seam converts them explicitly at
+# vulkan/context.rs (ruling DE-3, the E-5.2 re-point).
+sdl3 = { version = "=0.20.0", default-features = false, features = ["build-from-source-static"] }
 # Validation-layer messages, swapchain events, and renderer diagnostics
 # flow through the shared engine-core logger (L0, TECH-ARCHITECTURE §2.12,
 # swept 2026-11-28, recoverable at `ba46501`).
