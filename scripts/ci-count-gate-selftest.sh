@@ -361,7 +361,19 @@ n=$(grep -c 'expected_results=' "$wf")
 # failures, the workflow's own awk); the core Darwin pin moves
 # 652 -> 653 by the platform-uniform inference (engine-core only,
 # no cfg gates, no new binaries).
-aggregate_passed=2059
+# (depelim E-1, 2026-12-06 — the campaign's first registry
+# elimination) +2 renderer: the embedded BASIC_LEGACY font table's
+# two capture witnesses in engine-renderer's new font module (the
+# FNV-1a digest witness over the 1024 captured bytes + the
+# 1999-set-bit census; font8x8 left the tree — the table embedded
+# as generated data, provenance + regeneration in
+# src/font_basic_legacy.rs and scripts/gen-font-basic-legacy.sh)
+# — the shard sum moves 2059 -> 2061, MEASURED 411/0/9 at the E-1
+# lane tree with the shard renderer step's exact command and awk
+# (exit 0, zero failures; the release battery measured the same
+# 411); platform-uniform (pure CPU witnesses, no cfg gates, no
+# new binaries — result lines unmoved).
+aggregate_passed=2061
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -822,7 +834,7 @@ fi
 # silent sed no-op is itself detected, the AUD-CI-01 lesson); a
 # doctored gate comparing a literal where the variable belongs (the
 # 74/64/72 class) breaks the variable-enforcement census.
-echo "dependency census (depelim E-0):"
+echo "dependency census (depelim E-1):"
 depscript=scripts/dep-census.sh
 if [ -f "$depscript" ]; then
   note "the census script is present"
@@ -832,7 +844,7 @@ fi
 # Workflow agreement: exactly one invocation, verbatim, Linux-only.
 n=$(grep -cF 'bash scripts/dep-census.sh' "$wf" || true)
 [ "$n" -eq 1 ] && note "engine-ci.yml runs the census script exactly once (verbatim)" || failed "expected exactly 1 'bash scripts/dep-census.sh' in engine-ci.yml, found $n"
-cblk=$(sed -n '/- name: Dependency census (depelim E-0/,/run: bash scripts\/dep-census.sh/p' "$wf")
+cblk=$(sed -n '/- name: Dependency census (depelim E-1/,/run: bash scripts\/dep-census.sh/p' "$wf")
 if [ -n "$cblk" ]; then
   note "the dependency-census step found"
 else
@@ -891,11 +903,16 @@ fi
 # The shape-chain arithmetic (the sum-control analog): the live pins
 # extracted from the script, the deltas checked against the campaign's
 # measured decomposition — presentation − local = the presentation
-# tree (ash, font8x8, libc, libloading, sdl3, sdl3-sys, bitflags),
+# tree (ash, libc, libloading, sdl3, sdl3-sys, bitflags),
 # default − presentation = the sqlite tree, builddeps − default = the
 # build tree (naga + tooling), lock ≥ builddeps (the lock carries
 # every target's resolution). A landing moves its pins AND these
 # deltas together, from measured actuals, or this control fails.
+# (depelim E-1, 2026-12-06 — the campaign's first elimination)
+# font8x8 left the presentation tree (embedded as a generated const
+# in engine-renderer): the delta moved 7 -> 6, MEASURED 21 − 15 at
+# the E-1 lane tree (font8x8 was never in the headless graph, so
+# local-only and the sqlite/build deltas are unmoved).
 census_default=$(sed -n 's/^expected_default=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
 census_presentation=$(sed -n 's/^expected_presentation=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
 census_local=$(sed -n 's/^expected_local=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
@@ -906,7 +923,7 @@ if [ -n "$census_default" ] && [ -n "$census_presentation" ] && [ -n "$census_lo
   census_delta_pres=$((census_presentation - census_local))
   census_delta_sqlite=$((census_default - census_presentation))
   census_delta_build=$((census_builddeps - census_default))
-  [ "$census_delta_pres" -eq 7 ] && note "presentation − local = $census_delta_pres (the presentation tree: ash, font8x8, libc, libloading, sdl3, sdl3-sys, bitflags)" || failed "presentation − local = $census_delta_pres (want 7 — the presentation-tree decomposition moved without reconciliation)"
+  [ "$census_delta_pres" -eq 6 ] && note "presentation − local = $census_delta_pres (the presentation tree: ash, libc, libloading, sdl3, sdl3-sys, bitflags)" || failed "presentation − local = $census_delta_pres (want 6 — the presentation-tree decomposition moved without reconciliation)"
   [ "$census_delta_sqlite" -eq 8 ] && note "default − presentation = $census_delta_sqlite (the sqlite tree)" || failed "default − presentation = $census_delta_sqlite (want 8 — the sqlite-tree decomposition moved without reconciliation)"
   [ "$census_delta_build" -eq 32 ] && note "builddeps − default = $census_delta_build (the build tree)" || failed "builddeps − default = $census_delta_build (want 32 — the build-tree decomposition moved without reconciliation)"
   [ "$census_lock" -ge "$census_builddeps" ] && note "lock ($census_lock) carries every target's resolution (≥ builddeps $census_builddeps)" || failed "lock ($census_lock) < builddeps ($census_builddeps) — the lock is a superset of any host graph by construction"

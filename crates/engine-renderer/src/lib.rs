@@ -44,6 +44,10 @@
 pub mod animation;
 pub mod config;
 pub use vulkan::{descriptors, textures};
+// The embedded 8x8 font table (depelim E-1): the generated const that
+// replaced the font8x8 registry dependency — pub(crate), consumed by
+// glyph_atlas and overlay, provenance + capture witness inside.
+pub(crate) mod font_basic_legacy;
 pub mod glyph_atlas;
 pub mod lit_mesh;
 pub mod lit_scene;

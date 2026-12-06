@@ -42,9 +42,14 @@ engine-core = { path = "../engine-core" }
 # aliases of this crate; the stable public paths are the
 # `engine_renderer::` root re-exports (dec2 F-13, 2026-12-04).
 engine-animation = { path = "../engine-animation" }
-# Debug-overlay font: public-domain 8x8 bitmap data, no code (Stage 2
-# authorization item 4 — minimal overlay, no UI framework).
-font8x8 = "0.3.1"
+# (depelim E-1, 2026-12-06) The debug-overlay font NO LONGER resolves
+# through the registry: the 8x8 BASIC_LEGACY table is embedded as a
+# generated const (src/font_basic_legacy.rs, captured from font8x8
+# 0.3.1 — public-domain data — by scripts/gen-font-basic-legacy.sh;
+# the capture digest is pinned by the font module's own witness). The
+# former `font8x8 = "0.3.1"` entry is deleted; font8x8 is a dependency
+# of no workspace member (owner brief §5, the campaign's first
+# elimination).
 # Zero-copy vertex/matrix byte casts (Pod casts of #[repr(C)] scene and
 # overlay vertices and the push-constant matrix).
 bytemuck = { version = "1", features = ["derive"] }

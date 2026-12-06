@@ -87,7 +87,7 @@ impl AtlasText {
     }
 }
 
-/// Pixels per glyph axis (font8x8 is 8×8), scaled 2×.
+/// Pixels per glyph axis (the embedded font is 8×8), scaled 2×.
 const SCALE: f32 = 2.0;
 /// Maximum glyphs buffered (guard for the persistently mapped vertex
 /// buffer; ~6 KB of text). pub(crate): the atlas quad emitter in
@@ -110,8 +110,8 @@ fn full_line_placement() -> ([f32; 2], f32) {
 }
 
 /// Builds overlay vertices for `text` (newlines advance rows) in NDC for
-/// the given swapchain extent. Glyph pixels come from font8x8's
-/// `BASIC_LEGACY` (bit 0 of each row byte is the leftmost pixel).
+/// the given swapchain extent. Glyph pixels come from the embedded
+/// `BASIC_LEGACY` table (bit 0 of each row byte is the leftmost pixel).
 pub fn build_overlay_vertices(
     text: &str,
     extent: (u32, u32),
@@ -224,7 +224,7 @@ fn push_legacy_text<V: From<SolidVertex>>(
             continue;
         }
         let ascii = if ch.is_ascii() { ch as u8 } else { b'?' };
-        let glyph = font8x8::legacy::BASIC_LEGACY[ascii as usize];
+        let glyph = crate::font_basic_legacy::BASIC_LEGACY[ascii as usize];
         for (row, row_bits) in glyph.iter().enumerate() {
             for bit in 0..8 {
                 if row_bits & (1 << bit) != 0 {
@@ -282,9 +282,15 @@ mod tests {
 
     #[test]
     fn known_glyph_produces_expected_quads() {
-        // 'A' in the vendored font8x8 0.3.1 basic legacy set: rows
+        // 'A' in the embedded BASIC_LEGACY table (captured from
+        // font8x8 0.3.1): rows
         // 0x0C, 0x1E, 0x33, 0x33, 0x3F, 0x33, 0x33, 0x00 → bit counts
         // 2+4+4+4+6+4+4 = 28 set pixels.
+        assert_eq!(
+            crate::font_basic_legacy::BASIC_LEGACY[b'A' as usize],
+            [0x0C, 0x1E, 0x33, 0x33, 0x3F, 0x33, 0x33, 0x00],
+            "the 'A' glyph rows must match the font8x8 0.3.1 capture bytes"
+        );
         let verts = build_overlay_vertices("A", (800, 600), [1.0; 4]);
         assert_eq!(verts.len(), 28 * 6, "six vertices per set pixel");
         // All positions inside NDC.
@@ -309,10 +315,10 @@ mod tests {
     /// vertices: the first line's top edge, the newline row advance
     /// (the shared scale), and each form's own origin-column pin
     /// (the atlas emits glyph boxes from the origin; the legacy
-    /// emits the font's set pixels — 'A' in the vendored font8x8
-    /// 0.3.1 has its leftmost set pixel at bit 0 of row 2). The
-    /// geometry itself differs by design (one quad per glyph vs one
-    /// quad per set pixel); the PLACEMENT must not.
+    /// emits the font's set pixels — 'A' in the embedded table (the
+    /// font8x8 0.3.1 capture) has its leftmost set pixel at bit 0
+    /// of row 2). The geometry itself differs by design (one quad
+    /// per glyph vs one quad per set pixel); the PLACEMENT must not.
     #[test]
     fn the_full_line_builders_share_one_placement() {
         let extent = (1280, 720);
@@ -364,8 +370,8 @@ mod tests {
         // Each form's origin column: the atlas's first glyph box
         // starts AT the origin; the legacy's leftmost set pixel of
         // 'A' sits at bit 0 of row 2 (the font's own fact, measured
-        // against the vendored font8x8 0.3.1 — see the known-glyph
-        // test below) — both min-x values pin the ORIGIN column, so
+        // against the font8x8 0.3.1 capture — see the known-glyph
+        // test above) — both min-x values pin the ORIGIN column, so
         // a placement drift in either form moves its own pin.
         assert!((min_x(&atlas_vertices) - 0.0).abs() < 1e-3);
         assert!(

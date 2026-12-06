@@ -43,21 +43,30 @@
 #     `[[package]]` header (Cargo.lock v4 always writes name first),
 #     the same member exclusion and `sort -u`.
 #
-# The expectation pins below are the MEASURED actuals at the base of
-# record `bb80fe0` (2026-12-06, this lane's own measurement with the
-# commands above — never inherited from the brief's table). The
-# brief's §2 numbers 31/23/15/63/81 are the WINDOWS-host resolution,
-# RECONCILED exact by this lane: x86_64-pc-windows-msvc and -gnu both
-# resolve 31/23/15/63 (windows-link is the one target-gated external
-# the Windows graphs add; the owner's rig is Windows), while these
-# pins are the LINUX resolution this gate's CI leg runs (30/22/15/62).
-# local-only (15) and the lock census (81) are platform-independent
-# and match on both hosts. The full reconciliation record — the
-# alternative extraction rules probed and ruled out, plus the one
-# further platform variance (aarch64-apple-darwin local-only 16, via
-# sha2's cpufeatures pulling libc there) — lives in
-# docs/depelim-baseline.md §A. Every future pin move cites its
-# measured actual + the landing that caused it.
+# The expectation pins below moved ONLY from measured actuals, each
+# move citing its landing. The E-0 base of record `bb80fe0` measured
+# 30/22/15/62/81 (2026-12-06, this script's own commands — the brief's
+# §2 numbers 31/23/15/63/81 are the WINDOWS-host resolution,
+# RECONCILED exact by the E-0 lane: x86_64-pc-windows-msvc and -gnu
+# both resolve 31/23/15/63 — windows-link is the one target-gated
+# external the Windows graphs add; the owner's rig is Windows — while
+# these pins are the LINUX resolution this gate's CI leg runs;
+# local-only (15) and the lock census are platform-independent and
+# match on both hosts, with the one further platform variance
+# (aarch64-apple-darwin local-only 16, via sha2's cpufeatures
+# pulling libc there) recorded alongside the full reconciliation in
+# docs/depelim-baseline.md §A).
+#
+# (depelim E-1, 2026-12-06 — the campaign's first elimination) The
+# font8x8 registry dependency left engine-renderer (the BASIC_LEGACY
+# table embedded as a generated const, captured from font8x8 0.3.1 by
+# scripts/gen-font-basic-legacy.sh): font8x8 was a member of the
+# presentation tree ONLY, so the four presentation-carrying shapes
+# each drop exactly one — default 30 -> 29, presentation 22 -> 21,
+# build-deps 62 -> 61, lock 81 -> 80 — and local-only stays 15
+# (font8x8 never resolved in the headless graph). MEASURED at the
+# E-1 lane tree with this script's own commands (every shape
+# re-measured, never extrapolated).
 #
 # Platform scope: `cargo tree` resolves for the HOST target, and
 # target-specific dependencies (unix/windows/arm gates) resolve
@@ -139,15 +148,17 @@ lock_count=$(count_externals "$tmp/lock-names.txt")
 # echo and the gate below (the T01 duplicate-literal drift class: a
 # literal in the message that is not the enforced variable is how
 # 74/64/72 happened). Moves only from measured actuals, with the
-# landing cited; the current values were measured at bb80fe0 by this
-# lane (see the header's divergence note).
-expected_default=30
-expected_presentation=22
+# landing cited; the current values were measured at the E-1 lane
+# tree by this lane's own commands (the E-0 base of record and the
+# platform reconciliation live in the header's divergence note and
+# docs/depelim-baseline.md §A).
+expected_default=29
+expected_presentation=21
 expected_local=15
-expected_builddeps=62
-expected_lock=81
+expected_builddeps=61
+expected_lock=80
 
-echo "dependency census (depelim E-0):"
+echo "dependency census (depelim E-1):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"
 note "presentation, no sqlite: $presentation_count external crates (expected $expected_presentation)"
 note "local-only: $local_count external crates (expected $expected_local)"
