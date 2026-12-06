@@ -118,10 +118,24 @@
 #      the service's v2 asset-byte witness and the recovery walk's
 #      total-record-budget witness) — g1 686 -> 700, heavy 1047 ->
 #      1061 — 700/1061/69/93),
-#      and the three
-#      --test lists must partition the
+#      and the three --test lists must partition the
 #      battery (every metadata-enumerated target in exactly one
 #      group; the lib/bins/doc-tests invocation in g1 alone).
+#   5. (depelim E-0, 2026-12-06) The dependency-census control: the
+#      dependency-elimination campaign's gate (scripts/dep-census.sh,
+#      run by engine-ci.yml's Linux leg) pins the five dependency
+#      counts its landings move (four cargo tree shapes + the
+#      Cargo.lock unique-externals census). The fixture pins the
+#      gate's structure (the verbatim commands of record, the
+#      one-definition-per-expectation-variable rule, the
+#      variable-derived echo/gate/message set, the cargo-metadata
+#      member exclusion), the shape-chain arithmetic (the
+#      presentation/sqlite/build-tree deltas — a census pin cannot
+#      move without its siblings reconciling), and the extraction
+#      rule's semantics on synthetic fixtures; negative controls
+#      doctor one pin (the delta arithmetic bites, no-op seds are
+#      detected) and substitute a literal for the enforced variable
+#      (the 74/64/72 class).
 #
 # Runs locally and as a CI step (bash + awk + grep only; no bash-4
 # constructs — the macOS bash 3.2 discipline).
@@ -771,6 +785,252 @@ if [ -n "$dabsent" ]; then
   note "a phantom --test target is absent from the tree (the phantom control bites: $dabsent)"
 else
   failed "a phantom --test target was not caught by the tree-side enumeration"
+fi
+
+# (depelim E-0, 2026-12-06 — the dependency-elimination campaign's
+# census gate; owner brief OWNER-BRIEF-2026-12-05-DEPELIM.md §4) The
+# DEPENDENCY-CENSUS census: the campaign eliminates the five registry
+# dependencies (ash, rusqlite, sha2, bytemuck, font8x8), and every
+# landing moves a dependency count the new gate pins — the same
+# forced-touchpoint discipline as the test-count gates above. Three
+# case classes, cargo-free (the gate script itself runs cargo tree in
+# its own CI step; this fixture pins its STRUCTURE and its extraction
+# rule so neither can drift silently):
+#   - workflow agreement: the engine-ci.yml step exists, runs the
+#     script verbatim, and is Linux-only (cargo tree resolves for the
+#     HOST target — target-gated deps differ per host, so the pins
+#     describe exactly the x86_64-linux resolution the Linux leg
+#     runs);
+#   - script structure: the four commands of record appear verbatim
+#     in scripts/dep-census.sh, each expectation variable is defined
+#     exactly once and enforced by its gate (the T01 duplicate-
+#     literal class), the member exclusion derives from cargo
+#     metadata (never hardcoded), and the tree-shape pins carry the
+#     shape-chain arithmetic (presentation − local = the presentation
+#     tree, default − presentation = the sqlite tree, default+
+#     build-deps − default = the build tree — a pin that moves
+#     without its siblings reconciling fails here, exactly as a
+#     shard pin moving without the sum control);
+#   - extraction-rule semantics on synthetic input: the name-only
+#     projection, the member exclusion, the (*)-marker dedup, and the
+#     Cargo.lock [[package]] name parse replicated VERBATIM from
+#     dep-census.sh against synthetic fixtures, with a zero-parse
+#     failing a nonzero expectation (an empty tree can never pass a
+#     populated gate).
+# Negative controls: a doctored script with ONE pin moved by one
+# breaks the delta arithmetic (derived from the live values — a
+# silent sed no-op is itself detected, the AUD-CI-01 lesson); a
+# doctored gate comparing a literal where the variable belongs (the
+# 74/64/72 class) breaks the variable-enforcement census.
+echo "dependency census (depelim E-0):"
+depscript=scripts/dep-census.sh
+if [ -f "$depscript" ]; then
+  note "the census script is present"
+else
+  failed "scripts/dep-census.sh is missing (the census gate cannot run)"
+fi
+# Workflow agreement: exactly one invocation, verbatim, Linux-only.
+n=$(grep -cF 'bash scripts/dep-census.sh' "$wf" || true)
+[ "$n" -eq 1 ] && note "engine-ci.yml runs the census script exactly once (verbatim)" || failed "expected exactly 1 'bash scripts/dep-census.sh' in engine-ci.yml, found $n"
+cblk=$(sed -n '/- name: Dependency census (depelim E-0/,/run: bash scripts\/dep-census.sh/p' "$wf")
+if [ -n "$cblk" ]; then
+  note "the dependency-census step found"
+else
+  failed "the dependency-census step not found"
+  cblk=""
+fi
+if [ -n "$cblk" ] && printf '%s\n' "$cblk" | grep -qF "if: runner.os == 'Linux'"; then
+  note "the census step is Linux-only (host-target resolution: the pins describe the x86_64-linux graph)"
+else
+  failed "the census step lost its Linux-only gating (a Windows leg would compare a different host graph)"
+fi
+if [ -n "$cblk" ] && printf '%s\n' "$cblk" | grep -qF 'run: bash scripts/dep-census.sh'; then
+  note "the census step's command derives from the script (one-liner, no inline literals)"
+else
+  failed "the census step's run command shape changed"
+fi
+# Script structure: the four commands of record, verbatim.
+for cmd in \
+  'run_tree default -p engine-slice -e normal --prefix none' \
+  'run_tree presentation -p engine-slice -e normal --prefix none --no-default-features --features presentation' \
+  'run_tree local -p engine-slice -e normal --prefix none --no-default-features' \
+  'run_tree builddeps -p engine-slice -e normal,build --prefix none'; do
+  if grep -qF "$cmd" "$depscript"; then
+    note "command of record present verbatim: $cmd"
+  else
+    failed "command of record drifted: $cmd"
+  fi
+done
+# Each expectation variable: defined exactly ONCE, echoed from the
+# variable, and enforced by its gate (the one-authoritative-set rule
+# + the T01 duplicate-literal class).
+for v in default presentation local builddeps lock; do
+  n=$(grep -c "expected_$v=" "$depscript" || true)
+  [ "$n" -eq 1 ] && note "expected_$v defined exactly once" || failed "expected $v pin defined exactly once, found $n"
+done
+if grep -qF 'note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"' "$depscript"; then
+  note "the default echo derives from the centralized variables"
+else
+  failed "the default echo no longer derives from the centralized variables"
+fi
+if grep -qF '[ "$default_count" -eq "$expected_default" ]' "$depscript"; then
+  note "the default gate enforces the centralized variable"
+else
+  failed "the default gate no longer enforces \$expected_default"
+fi
+if grep -qF 'failed "default $default_count != $expected_default"' "$depscript"; then
+  note "the default mismatch message derives from the same variables (no second literal set)"
+else
+  failed "the default mismatch message carries literals apart from the enforced variables"
+fi
+if grep -qF 'cargo metadata --no-deps --format-version 1' "$depscript"; then
+  note "the member exclusion derives from cargo metadata (never hardcoded)"
+else
+  failed "the member exclusion no longer derives from cargo metadata"
+fi
+# The shape-chain arithmetic (the sum-control analog): the live pins
+# extracted from the script, the deltas checked against the campaign's
+# measured decomposition — presentation − local = the presentation
+# tree (ash, font8x8, libc, libloading, sdl3, sdl3-sys, bitflags),
+# default − presentation = the sqlite tree, builddeps − default = the
+# build tree (naga + tooling), lock ≥ builddeps (the lock carries
+# every target's resolution). A landing moves its pins AND these
+# deltas together, from measured actuals, or this control fails.
+census_default=$(sed -n 's/^expected_default=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
+census_presentation=$(sed -n 's/^expected_presentation=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
+census_local=$(sed -n 's/^expected_local=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
+census_builddeps=$(sed -n 's/^expected_builddeps=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
+census_lock=$(sed -n 's/^expected_lock=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
+if [ -n "$census_default" ] && [ -n "$census_presentation" ] && [ -n "$census_local" ] && [ -n "$census_builddeps" ] && [ -n "$census_lock" ]; then
+  note "census pins: default $census_default / presentation $census_presentation / local $census_local / builddeps $census_builddeps / lock $census_lock"
+  census_delta_pres=$((census_presentation - census_local))
+  census_delta_sqlite=$((census_default - census_presentation))
+  census_delta_build=$((census_builddeps - census_default))
+  [ "$census_delta_pres" -eq 7 ] && note "presentation − local = $census_delta_pres (the presentation tree: ash, font8x8, libc, libloading, sdl3, sdl3-sys, bitflags)" || failed "presentation − local = $census_delta_pres (want 7 — the presentation-tree decomposition moved without reconciliation)"
+  [ "$census_delta_sqlite" -eq 8 ] && note "default − presentation = $census_delta_sqlite (the sqlite tree)" || failed "default − presentation = $census_delta_sqlite (want 8 — the sqlite-tree decomposition moved without reconciliation)"
+  [ "$census_delta_build" -eq 32 ] && note "builddeps − default = $census_delta_build (the build tree)" || failed "builddeps − default = $census_delta_build (want 32 — the build-tree decomposition moved without reconciliation)"
+  [ "$census_lock" -ge "$census_builddeps" ] && note "lock ($census_lock) carries every target's resolution (≥ builddeps $census_builddeps)" || failed "lock ($census_lock) < builddeps ($census_builddeps) — the lock is a superset of any host graph by construction"
+else
+  failed "census pin literals incomplete (default='$census_default' presentation='$census_presentation' local='$census_local' builddeps='$census_builddeps' lock='$census_lock')"
+fi
+# Extraction-rule semantics, VERBATIM from dep-census.sh (the parse
+# expressions the gate runs, exercised cargo-free on synthetic
+# fixtures — the same law parse_counts follows for the workflow's
+# awk).
+dep_project() { # $1 = tree output -> name-only projection (verbatim: awk '{print $1}')
+  awk '{print $1}' "$1"
+}
+dep_count_externals() { # $1 = projection, $2 = members file (verbatim: grep -vxF -f | sort -u | grep -c .)
+  grep -vxF -f "$2" "$1" | sort -u | grep -c .
+}
+dep_lock_names() { # $1 = Cargo.lock-shaped input (verbatim: the [[package]] name parse)
+  awk '
+    /^\[\[package\]\]$/ { want = 1; next }
+    want == 1 && /^name = / { print; want = 0; next }
+    want == 1 { want = 0 }
+  ' "$1" | sed 's/^name = "//; s/"$//'
+}
+cat > "$tmp/dep-members.txt" <<'EOF'
+engine-slice
+engine-core
+EOF
+cat > "$tmp/dep-tree.txt" <<'EOF'
+engine-slice v0.1.0 (/repo/crates/engine-slice)
+engine-core v0.1.0 (/repo/crates/engine-core)
+bytemuck v1.25.2
+bytemuck_derive v1.12.1 (proc-macro)
+proc-macro2 v1.0.107
+proc-macro2 v1.0.107 (*)
+sha2 v0.10.9
+libc v0.2.175
+EOF
+dep_project "$tmp/dep-tree.txt" > "$tmp/dep-proj.txt"
+dep_count=$(dep_count_externals "$tmp/dep-proj.txt" "$tmp/dep-members.txt")
+if [ "$dep_count" -eq 5 ]; then
+  note "a synthetic tree parses to 5 externals (members excluded, (*) and repeats deduped)"
+else
+  failed "synthetic tree parsed to $dep_count externals (want 5 — members/dedup rule drifted)"
+fi
+if [ "$dep_count" -eq 6 ]; then
+  failed "a wrong expectation passed the census count compare"
+else
+  note "a wrong expectation fails the census count compare ($dep_count != 6)"
+fi
+: > "$tmp/dep-empty.txt"
+dep_project "$tmp/dep-empty.txt" > "$tmp/dep-empty-proj.txt"
+empty_count=$(dep_count_externals "$tmp/dep-empty-proj.txt" "$tmp/dep-members.txt")
+if [ "$empty_count" -eq 0 ]; then
+  note "an empty tree parses to 0 externals (and 0 fails every nonzero pin)"
+  [ "$empty_count" -eq "$census_local" ] && failed "an empty parse passed a nonzero pin" || note "the zero parse fails a nonzero pin ($census_local)"
+else
+  failed "an empty tree parsed to $empty_count (want 0)"
+fi
+cat > "$tmp/dep-lock.txt" <<'EOF'
+# This file is automatically @generated by Cargo.
+version = 4
+
+[[package]]
+name = "arrayvec"
+version = "0.7.8"
+
+[[package]]
+name = "engine-core"
+version = "0.1.0"
+
+[[package]]
+name = "sha2"
+version = "0.10.9"
+
+[metadata]
+name = "not-a-package-field"
+EOF
+dep_lock_count=$(dep_count_externals <(dep_lock_names "$tmp/dep-lock.txt") "$tmp/dep-members.txt")
+if [ "$dep_lock_count" -eq 2 ]; then
+  note "a synthetic lock parses to 2 externals (members excluded, non-package name fields ignored)"
+else
+  failed "synthetic lock parsed to $dep_lock_count externals (want 2 — the [[package]] name rule drifted)"
+fi
+# Negative controls (the censuses above must actually bite). The
+# delta control DERIVES its values from the doctored script's live
+# pins (the AUD-CI-01 rule: a frozen literal two re-pins stale could
+# pass both a real and a no-op doctoring while reporting a bite).
+census_deltas_bite() { # $1 = doctored script; 0 iff exactly the default pin moved by one
+  ddef=$(sed -n 's/^expected_default=\([0-9][0-9]*\)$/\1/p' "$1" | head -1)
+  dpres=$(sed -n 's/^expected_presentation=\([0-9][0-9]*\)$/\1/p' "$1" | head -1)
+  if [ -z "$ddef" ] || [ -z "$dpres" ]; then
+    printf '  (census delta control: broken fixture - a pin literal is missing)\n' >&2
+    return 1
+  fi
+  dd=$((ddef - dpres))
+  if [ "$dd" -eq "$census_delta_sqlite" ]; then
+    printf '  (census delta control: the doctoring was a no-op - default - presentation is still %s)\n' "$dd" >&2
+    return 1
+  fi
+  if [ "$dd" -ne $((census_delta_sqlite + 1)) ]; then
+    printf '  (census delta control: broken fixture - the delta moved %s -> %s, want exactly +1)\n' "$census_delta_sqlite" "$dd" >&2
+    return 1
+  fi
+  return 0
+}
+doctor="$tmp/dep-census-doctored.sh"
+sed "s/^expected_default=$census_default\$/expected_default=$((census_default + 1))/" "$depscript" > "$doctor"
+if census_deltas_bite "$doctor"; then
+  note "a moved census pin breaks the delta arithmetic (default - presentation $census_delta_sqlite -> $((census_delta_sqlite + 1)), off the decomposition the positive control verified)"
+else
+  failed "the census delta negative control did not bite on a real pin move"
+fi
+sed "s/^        expected_default=$census_default\$/        expected_default=$((census_default + 1))/" "$depscript" > "$doctor"
+if census_deltas_bite "$doctor"; then
+  failed "a NO-OP census doctoring passed the delta negative control (the cannot-bite detection is itself vacuous)"
+else
+  note "a no-op census doctoring is caught (a silent sed match failure cannot masquerade as a biting control)"
+fi
+sed "s/\[ \"\$default_count\" -eq \"\$expected_default\" \]/[ \"\$default_count\" -eq $census_default ]/" "$depscript" > "$doctor"
+n=$(grep -cF '[ "$default_count" -eq "$expected_default" ]' "$doctor" || true)
+if [ "$n" -eq 0 ]; then
+  note "a literal substituted for the enforced variable breaks the variable-enforcement census (the 74/64/72 class)"
+else
+  failed "a literal-for-variable doctoring was not caught (the gate still enforces the variable)"
 fi
 
 # (nov29audit DOCS-09 + the DOCS-16 remainder, 2026-11-30 — the
