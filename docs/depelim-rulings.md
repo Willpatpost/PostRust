@@ -67,3 +67,93 @@ ash "~32 test refs" estimate vs 59 measured occurrences over 3 renderer
 test files) — each recorded in the manifest with its measured value as the
 scope of record. The owner may strike or correct any row here; nothing below
 depends on the brief's unmeasured numbers.
+
+## 2026-12-06 — the Phase 1 rulings (DE-2, DE-3, DE-6; the owner's, after the Phase 1 verification)
+
+The Phase 1 report was verified first-hand before these rulings were taken:
+merges #189–#195 confirmed against remote and API, the three eliminations
+confirmed in the manifests and sources, the census gate green at
+15/7/0/51/70 on the CI Linux leg, the named local-only ZERO re-measured on
+the owner's Windows host, all four determinism pins exact, and the platform
+reconciliation closed by direct measurement (the Windows and Linux-target
+graphs differ by exactly `windows-link` ↔ `cfg-if` on the presentation-
+carrying shapes, a clean +1/−1 cancel). The E-4/E-5/§10 register rows fold
+in this same landing.
+
+### DE-2 — RULED: Shape B, the vendored amalgamation + hand-rolled FFI, pinned at SQLite 3.54.1
+
+Shape B (the brief §8 recommendation, now the ruling): the existing facade
+and `sqlite/` modules keep their contracts; the rusqlite calls re-point at
+an in-tree FFI over a pinned, statically linked, reviewed-once SQLite
+amalgamation — the SDL precedent, a second pinned-C asterisk, NOT a
+registry dependency.
+
+- **The pinned release of record: SQLite 3.54.1** (released 2026-10-16,
+  public domain, the current upstream release at ruling time). The lane's
+  OPENING GATE, before the amalgamation lands: verify the applicability of
+  the 2026 SQLite information-disclosure advisory (CVE-2026-50813 as
+  recorded in the vulnerability databases) to 3.54.1 against the upstream
+  record. If 3.54.1 is in the affected range, STOP-AND-RECORD with the
+  affected-range evidence and table the pin choice back to the owner — the
+  pin moves only by owner re-ruling, never by lane substitution. A newer
+  upstream release alone does not move the pin.
+- The C subset of record is the design note's list (open_v2, prepare_v2,
+  bind_*, step, column_*, finalize, exec, errmsg, extended_result_codes,
+  busy_timeout, limit, backup_init/step/finish, close_v2), transcribed
+  against the pinned amalgamation.
+- The load-bearing invariant, unchanged in force: the transaction
+  contract — `BEGIN IMMEDIATE`, the typed ROLLBACK path, the WAL snapshot
+  read — with the 5,236-line oracle as the teeth, byte-identical and
+  unweakened.
+- Gates at the lane: every persist SQLite battery green unregressed; the
+  W5 paired-60Hz persistence harness re-run with the CD-18 budget
+  unchanged or explained; the front-door contract tests unregressed; the
+  census re-measured with the script's own commands of record (expected
+  default 15→7, the measured sqlite tree of 8; presentation 7 and
+  local-only 0 unmoved; build-deps and lock per the baseline §A.5
+  survivor law — the lane's own measurements, never extrapolated).
+- E-4 is dispatchable on this ruling; persist stays single-writer (no
+  other persist lane may run concurrently).
+
+### DE-3 — RULED: the E-5.1 design RATIFIED as tabled, with two pinned expectations
+
+The design doc ([docs/depelim-e5-design.md](depelim-e5-design.md)) is
+ratified as tabled — §1–§10 in full: the FFI core and bootstrap chain
+(§2), the table derivation rule with fail-closed loading (§3), the
+registry-as-source `repr(C)` transcription at the 1.3.281 pin (§4), the
+loader/wrapper shapes (§5–§6), the sdl3 re-point as the first landing
+(§7), the migration order and raw-handle coexistence (§8–§9), and the
+per-landing teeth with the DE-4 rig gate (§10). Two expectations are
+PINNED INTO the ruling (additions to the design, not amendments of it):
+
+1. The wrapper Drop/destroy-semantics verification (design §6) is a
+   NAMED GATE ARTIFACT of the first FFI landing (the design's L2): a
+   written expectation in the lane's teeth list with its evidence,
+   never an intent — the wrapper's destroy behavior is verified against
+   ash's at that landing and the record shows it.
+2. The §7 sdl3 re-point call form is DELEGATED to the lane: pick the
+   smaller measured surface of the two candidate forms — (a) sdl3's
+   non-`ash` raw-handle API, (b) the direct
+   `sdl3::sys::vulkan::SDL_Vulkan_CreateSurface` extern (the
+   `loader_stack.rs:473` precedent) — and record the choice with its
+   rationale in the lane record. Either form satisfies this ruling.
+
+The scope law rides unchanged: no Vulkan version bumps (the 1.1 request
+stays), no feature additions, no incidental improvements; SPIR-V pins
+untouched (naga unchanged). E-5.2 — the design's L1, the sdl3 re-point —
+is dispatchable on this ruling; every later landing follows the design's
+migration order (§8); the final ash-removal landing carries DE-4
+unchanged (no merge before the owner's rig session; CI/lavapipe is
+correctness-only, the paired protocol).
+
+### DE-6 — RULED (disposition): DEFERRED, explicitly
+
+No naga lane, no preparation, no partial steps. The ladder's literal
+"free of registry dependencies" end-state sentence is not pursued at this
+time: the campaign's delivered end state is the local-only product-shape
+ZERO (achieved at E-2, census-pinned), with naga a build/dev-only
+asterisk outside the product surface. The precompiled-blob mechanism
+recorded in the seed row (commit the byte-pinned SPIR-V blobs with a
+checksum gate, keep naga as a dev-only regeneration tool) remains the
+feasible shape if a future owner ruling reopens it; reopening is the
+owner's alone.
