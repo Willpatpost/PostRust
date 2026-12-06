@@ -217,13 +217,19 @@ jobs:
       # forced-touchpoint discipline as the test-count gates above: a
       # dependency entering or leaving any shape fails the gate until a
       # lane re-pins it from a MEASURED actual with its rationale
-      # (never silently; the divergence law). The pins were measured by
-      # this lane at the base of record bb80fe0 — the brief's §2 table
+      # (never silently; the divergence law). The pins were last
+      # re-pinned by the depelim E-1 lane (2026-12-06, the campaign's
+      # first elimination: font8x8 left engine-renderer — the
+      # BASIC_LEGACY table embedded as a generated const — dropping
+      # exactly one crate from each presentation-carrying shape,
+      # MEASURED 29/21/15/61/80, local-only unmoved); the original
+      # measurement at the E-0 base of record bb80fe0 stood at
+      # 30/22/15/62/81 — the brief's §2 table
       # (31/23/15/63/81) RECONCILED as the WINDOWS-host resolution
       # (windows-link, the one target-gated external the Windows graphs
       # add; re-measured exact on x86_64-pc-windows-msvc and -gnu — the
       # owner's rig is Windows) while these pins are the LINUX
-      # resolution this leg runs (30/22/15/62); local-only and the lock
+      # resolution this leg runs (29/21/15/61); local-only and the lock
       # census are platform-independent and match on both hosts (the
       # reconciliation record lives in docs/depelim-baseline.md §A). Runs BEFORE Build (cargo tree
       # resolves from the manifests + the committed Cargo.lock, no
@@ -239,7 +245,7 @@ jobs:
       # step's command, the script's commands of record, its
       # expectation variables, and its mismatch vocabulary are all
       # pinned there).
-      - name: Dependency census (depelim E-0 — the five-shape registry-dependency pins)
+      - name: Dependency census (depelim E-3 — the five-shape registry-dependency pins)
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/dep-census.sh
@@ -616,7 +622,20 @@ jobs:
           # step's awk, debug and release, zero failures — the
           # predicted +11); the shard sum control moves 2033 -> 2044
           # in step.
-          expected=409
+          # (depelim E-1, 2026-12-06 — the campaign's first registry
+          # elimination) +2 passed: the embedded BASIC_LEGACY font
+          # table's two capture witnesses in the new font module
+          # (the FNV-1a digest witness over the 1024 captured bytes
+          # + the 1999-set-bit census; RED-first teeth at a doctored
+          # table byte) — font8x8 left the tree (the table embedded
+          # as generated data, provenance + regeneration in
+          # src/font_basic_legacy.rs and
+          # scripts/gen-font-basic-legacy.sh); MEASURED 411/0/9 at
+          # the E-1 lane tree (this step's awk, debug and release,
+          # exit 0, zero failures); result lines unmoved (no new
+          # test binary); the shard sum control moves 2059 -> 2061
+          # in step.
+          expected=411
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -1248,8 +1267,9 @@ jobs:
           # journal-chain SHA-256 implementation-swap differential —
           # the journal module carries no sqlite gate) — MEASURED
           # plain 835 / local-only 679 / 12 result lines / excluded
-          # 156 Linux at the lane tree (this step's own awk, exit 0,
-          # zero failures); the exclusion map is UNMOVED.
+          # 156 Linux at the folded tree (e-1 landed + this lane;
+          # this step's own awk, exit 0, zero failures); the
+          # exclusion map is UNMOVED.
           expected_excluded=156
           if [ "$(uname -s)" != "Linux" ]; then expected_excluded=155; fi
           echo "persist battery: plain $plain passed, local-only $nodefault passed, $results result lines, excluded $excluded (expected $expected_excluded)"
@@ -1803,14 +1823,18 @@ jobs:
           # (the_journal_chain_digests_match_the_sha2_base_vectors —
           # the sha2-crate vectors captured at the lane base
           # 1dfadd8, pinned against the engine-core sha256 reuse)
-          # — MEASURED 931/0/14 at the lane tree with this step's
-          # exact command and awk (exit 0, zero failures; the
-          # witness RED-doctored at an engine-core initial-state
-          # word, exit 101, restored green); Linux 930 -> 931,
-          # Darwin 927 -> 928, Windows 874 -> 875 (journal-only
-          # witness, no cfg gates, no new binary); the shard sum
-          # control moves 2059 -> 2060 in step (Linux pins); the
-          # census moves 81 -> 73 (the dep-census lane companion).
+          # — MEASURED 931/0/14 at the folded tree (e-1 landed +
+          # this lane; e-1 touches no engine-persist surface) with
+          # this step's exact command and awk (exit 0, zero
+          # failures; the witness RED-doctored at an engine-core
+          # initial-state word, exit 101, restored green); Linux
+          # 930 -> 931, Darwin 927 -> 928, Windows 874 -> 875
+          # (journal-only witness, no cfg gates, no new binary);
+          # the shard sum control reads 2062 at the folded tree
+          # (2059 + e-1's +2 renderer + this +1, Linux pins); the
+          # census lock reads 72 at the folded tree (e-1's 80 head
+          # minus this lane's eight sha2-family departures — the
+          # dep-census lane companion, pins 21/13/6/53/72).
           expected=931
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
@@ -1947,7 +1971,19 @@ jobs:
           # stubs, GREEN 11/11 at the lane tree; MEASURED 409/0/9 at
           # 163e0ee (this step's awk, zero failures — the predicted
           # +11); the shard sum control moves 2033 -> 2044 in step.
-          expected=409
+          # (depelim E-1, 2026-12-06 — the campaign's first registry
+          # elimination) +2 passed: the embedded BASIC_LEGACY font
+          # table's two capture witnesses in the new font module
+          # (the FNV-1a digest witness over the 1024 captured bytes
+          # + the 1999-set-bit census; RED-first teeth at a doctored
+          # table byte) — font8x8 left the tree (the table embedded
+          # as generated data, provenance + regeneration in
+          # src/font_basic_legacy.rs and
+          # scripts/gen-font-basic-legacy.sh); MEASURED 411/0/9 at
+          # the E-1 lane tree (this step's awk, exit 0, zero
+          # failures); the shard sum control moves 2059 -> 2061 in
+          # step.
+          expected=411
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
