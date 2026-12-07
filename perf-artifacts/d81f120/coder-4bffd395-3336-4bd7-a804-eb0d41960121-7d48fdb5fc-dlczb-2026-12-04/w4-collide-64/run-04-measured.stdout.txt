@@ -1,5 +1,0 @@
-=== cell collide-64 ===
-spec: obstacles=64 queries=100000 seed=49169 path=segment_hit+sweep_axis
-segment_hit (ns): min=393 p50=681 p90=937 p99=1085 max=45610 mean=693.8
-sweep_axis (ns): min=323 p50=326 p90=391 p99=449 max=38191 mean=344.3
-

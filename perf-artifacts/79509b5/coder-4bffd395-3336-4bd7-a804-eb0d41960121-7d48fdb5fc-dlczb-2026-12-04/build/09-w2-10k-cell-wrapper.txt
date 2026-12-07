@@ -1,9 +1,0 @@
-   Compiling engine-core v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/crates/engine-core)
-   Compiling engine-slice v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/crates/engine-slice)
-   Compiling syn v3.0.10
-   Compiling bytemuck_derive v1.12.1
-   Compiling engine-persist v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/crates/engine-persist)
-   Compiling bytemuck v1.25.2
-   Compiling engine-animation v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/crates/engine-animation)
-   Compiling perf-w2-10k-cell v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/scripts/perf-w2-10k-cell)
-    Finished `release` profile [optimized] target(s) in 18.67s

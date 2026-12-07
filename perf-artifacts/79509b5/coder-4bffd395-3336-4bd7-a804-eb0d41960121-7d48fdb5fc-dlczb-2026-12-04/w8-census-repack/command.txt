@@ -1,1 +1,0 @@
-cargo test --release -p engine-slice --features engine-slice/crash-test-seams --test census_repack -- --ignored --nocapture --test-threads=1

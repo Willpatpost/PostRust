@@ -1,3 +1,0 @@
-   Compiling engine-animation v0.1.0 (/home/coder/PostRust-worktrees/dec2-w2w5/crates/engine-animation)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.97s
-  Executable unittests src/lib.rs (/tmp/opencode/dec2-w2w5-build/debug/deps/engine_animation-b502463d506ab995)

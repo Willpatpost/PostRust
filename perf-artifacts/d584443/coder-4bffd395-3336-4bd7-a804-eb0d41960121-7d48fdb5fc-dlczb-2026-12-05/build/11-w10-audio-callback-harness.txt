@@ -1,3 +1,0 @@
-   Compiling engine-shell v0.1.0 (/home/coder/PostRust-worktrees/dec2-w10w11/crates/engine-shell)
-   Compiling perf-w10-audio-callback v0.1.0 (/home/coder/PostRust-worktrees/dec2-w10w11/scripts/perf-w10-audio-callback)
-    Finished `release` profile [optimized] target(s) in 1.23s

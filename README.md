@@ -67,8 +67,7 @@ Six workspace crates:
 | `crates/engine-renderer` | The Vulkan backend (ash) |
 | `crates/engine-shell` | The SDL3 application shell (windowing, input intents, audio device) |
 | `crates/engine-slice` | The integration/demo driver and test batteries |
-| `docs/` | The engineering-excellence control plane (status, findings, decisions, designs, audits) |
-| `experiments/` | The pre-engine research harnesses that informed the architecture |
+| `docs/` | The engineering-excellence control plane (status, the program register, rulings, decisions, designs) |
 | `scripts/` | The CI gate scripts (count-gate self-test, docs gate) |
 
 The measured crate graph — workspace members and their direct

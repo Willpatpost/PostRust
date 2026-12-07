@@ -1,4 +1,0 @@
-   Compiling engine-slice v0.1.0 (/home/coder/PostRust-worktrees/dec2-w10w11/crates/engine-slice)
-   Compiling engine-persist v0.1.0 (/home/coder/PostRust-worktrees/dec2-w10w11/crates/engine-persist)
-   Compiling perf-w5-paired-60hz v0.1.0 (/home/coder/PostRust-worktrees/dec2-w10w11/scripts/perf-w5-paired-60hz)
-    Finished `release` profile [optimized] target(s) in 14.17s

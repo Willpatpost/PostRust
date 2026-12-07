@@ -1,2 +1,0 @@
-{"type":"persistence","kind":"recovery","wall_offset_ms":360.872812,"tick":900,"latency_ms":360.785028,"outcome":"recovered","revision":null}
-{"type":"persistence","kind":"close","wall_offset_ms":425.822914,"tick":900,"latency_ms":64.942969,"outcome":"complete","revision":"536f6a8a95f169ae157deb002d102c85b876336a198f727213729ebf71a42df6"}

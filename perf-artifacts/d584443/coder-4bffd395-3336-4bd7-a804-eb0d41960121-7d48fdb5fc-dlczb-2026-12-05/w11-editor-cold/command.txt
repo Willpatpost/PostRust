@@ -1,1 +1,0 @@
-4 arms × (1 cold + 10 measured): $BIN --app new|open|move <fixed-dir> [id x y z] · POSTRUST_SAMPLE_PROJECT=<fixed-dir> cargo test --release -p engine-slice --lib -- --ignored --nocapture generate_the_sample_project

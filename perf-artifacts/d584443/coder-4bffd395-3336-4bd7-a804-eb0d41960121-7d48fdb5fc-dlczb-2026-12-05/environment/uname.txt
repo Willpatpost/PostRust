@@ -1,1 +1,0 @@
-Linux coder-4bffd395-3336-4bd7-a804-eb0d41960121-7d48fdb5fc-2ssk6 6.8.0-94-generic #96-Ubuntu SMP PREEMPT_DYNAMIC Fri Jan  9 20:36:55 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux

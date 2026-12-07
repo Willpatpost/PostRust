@@ -1,7 +1,0 @@
-Locomotion-batch scale benchmark — the §4.3 near-lane batch step
-  pod results, observational (never CI thresholds, never physical-rig claims)
-  corner-blocked (24 walkers, one pinned lane): 24 NPCs, 2048 samples — p50 0.0011 ms, p99 0.0013 ms, max 0.0115 ms, p99 per-NPC 0.0526 us
-  all-present-1000 (queries miss): 1000 NPCs, 2048 samples — p50 0.0328 ms, p99 0.0461 ms, max 0.0513 ms, p99 per-NPC 0.0461 us
-  all-present-1000-blocked (every walker pinned): 1000 NPCs, 2048 samples — p50 0.0440 ms, p99 0.0778 ms, max 0.1152 ms, p99 per-NPC 0.0778 us
-  all-present-1000 (no collision query): 1000 NPCs, 2048 samples — p50 0.0145 ms, p99 0.0189 ms, max 0.0222 ms, p99 per-NPC 0.0189 us
-  determinism: DOUBLE-RUN IDENTICAL (every configuration)

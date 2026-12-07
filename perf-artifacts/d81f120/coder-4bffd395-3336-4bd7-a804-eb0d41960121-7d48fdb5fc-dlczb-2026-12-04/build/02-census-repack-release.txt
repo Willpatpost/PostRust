@@ -1,4 +1,0 @@
-   Compiling engine-slice v0.1.0 (/home/coder/PostRust-worktrees/dec2-wbase/crates/engine-slice)
-   Compiling engine-persist v0.1.0 (/home/coder/PostRust-worktrees/dec2-wbase/crates/engine-persist)
-    Finished `release` profile [optimized] target(s) in 19.47s
-  Executable tests/census_repack.rs (/tmp/opencode/dec2-wbase-build3/release/deps/census_repack-210485d11dc10be3)

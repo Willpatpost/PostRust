@@ -1,5 +1,0 @@
-# w1-sim-determinism — correctness
-
-battery totals: 8 passed / 0 failed / 0 ignored across 1 result lines
-
-raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

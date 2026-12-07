@@ -1,2 +1,0 @@
-cwd	/home/coder/PostRust-worktrees/dec2-w10w11
-env	ambient pod environment; headless CPU route (the perf-w10-audio-callback harness binary — the REAL mixer's callback body through the boolean-sink seam, no device needed for the cells; the device arms at the end run Platform::init Real-then-Dummy in one process, the platform module's documented sequential-switch lifecycle); the /proc sampler observes the harness process itself
