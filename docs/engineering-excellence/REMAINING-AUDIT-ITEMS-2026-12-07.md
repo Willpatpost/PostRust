@@ -17,7 +17,10 @@ rows cite (FINDINGS, dec2audit, dec2baseline, the GLM reports, the `audits/`
 tree, NEXT-STEPS, and the rest of the removed set) are no longer in the
 working tree; every byte is readable at `a4ed3fb`, the pre-consolidation
 main. This register is the single home for every open item; the citations
-are historical pointers into that tree.
+are historical pointers into that tree. Pass 2 (the same day) merged the
+campaign registers: the live rows now live in `PROGRAM-REGISTER.md` and the
+rulings in `RULINGS.md` (the campaign logs carried verbatim); the four
+source registers are readable at `79d5b04`, the pre-pass-2 main.
 
 **Resolution rule:** an item counts as resolved only with (a) a landed,
 CI-green PR, (b) an explicit owner ruling, or (c) a recorded

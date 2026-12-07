@@ -2,7 +2,7 @@
 
 - [Desktop editor development roadmap](EDITOR-ROADMAP.md) sequences project safety, the first durable scene edit, play mode, and an installable alpha.
 - [December 2026 consolidated audit register](dec2consolidated.md) is the maintained control-plane entry doc (owner ruling 2026-12-04, CD-07: ADOPT): the merged findings register, cleanup program, workload portfolio, roadmap, and owner decision register for the December 2026 audit. (Its three source audits - GLMDec2Audit, GLMForwardPlanDec2, the ergo-archive material - were removed at the 2026-12-07 consolidation; readable at `a4ed3fb`.)
-- [Dependency-elimination campaign register](depelim-campaign.md) (2026-12-06, owner brief `OWNER-BRIEF-2026-12-05-DEPELIM.md`): the lane register for eliminating the five registry dependencies (`ash`, `rusqlite`, `sha2`, `bytemuck`, `font8x8` - D-EE-13, SDL3 excepted), with its owner-ruling log ([depelim-rulings.md](depelim-rulings.md)), the measured baseline manifest ([depelim-baseline.md](depelim-baseline.md)), the E-5.0 measured ash inventory ([depelim-e5-inventory.md](depelim-e5-inventory.md)) with the E-5.1 design doc over it ([depelim-e5-design.md](depelim-e5-design.md), ratified DE-3), and the pinned vendored SQLite 3.54.1 amalgamation ([vendored/sqlite/](https://github.com/Willpatpost/PostRust/tree/main/vendored/sqlite), provenance + the CVE-2026-50813 opening gate; E-4 landed at PR #202 - the Shape-B design note was removed at the 2026-12-07 consolidation, readable at `a4ed3fb`).
+- [The program register](engineering-excellence/PROGRAM-REGISTER.md) (2026-12-07, the one-register law): the single lane table for everything live — the depelim campaign's E-5/E-6 arcs, the dec2 owner-gated remainders, and the 2026-12-07 program waves (the data-safety lanes, the interpreter, the trig arc, import/M5-prep). Its owner-ruling log is [engineering-excellence/RULINGS.md](engineering-excellence/RULINGS.md) (the one-rulings law; the two campaign logs carried verbatim inside). The depelim baseline manifest ([depelim-baseline.md](depelim-baseline.md)) and the E-5 design/inventory ([depelim-e5-design.md](depelim-e5-design.md) / [depelim-e5-inventory.md](depelim-e5-inventory.md)) stay live for the in-flight arc, with the pinned vendored SQLite 3.54.1 amalgamation ([vendored/sqlite/](https://github.com/Willpatpost/PostRust/tree/main/vendored/sqlite), provenance + the CVE-2026-50813 opening gate; E-4 landed at PR #202).
 
 The engineering program's control plane lives in **`engineering-excellence/`** -
 start at its `README.md`. Everything else from the earlier development eras
@@ -16,9 +16,13 @@ campaign plan, the session registry, INDEPENDENT-AUDIT, the audits/ tree),
 the early-dec2 audit set (dec2audit, dec2baseline, GLMDec2Audit,
 GLMForwardPlanDec2), the superseded NEXT-STEPS, WORKLOG-SOL and
 ENGINE-REVIEW-2026-11-29, depelim-e4-design, the ENGINE-CI-NARRATIVE
-archive, and the ergo-archive tree were removed - every byte readable at
-`a4ed3fb`, the pre-consolidation main (the recoverable-by-SHA rule, the
-`9012f4a` sweep's precedent). Open audit items live on in
+archive, and the ergo-archive tree were removed (pass 1; every byte readable
+at `a4ed3fb, the pre-consolidation main). Pass 2 merged the campaign
+registers: the live rows now live in
+[engineering-excellence/PROGRAM-REGISTER.md](engineering-excellence/PROGRAM-REGISTER.md)
+and the rulings in [engineering-excellence/RULINGS.md](engineering-excellence/RULINGS.md)
+(carried verbatim); the four source registers are readable at `79d5b04`, the
+pre-pass-2 main. Open audit items live on in
 [engineering-excellence/REMAINING-AUDIT-ITEMS-2026-12-07.md](engineering-excellence/REMAINING-AUDIT-ITEMS-2026-12-07.md),
 the single findings tracker.
 
