@@ -107,12 +107,6 @@ pub struct Connection {
     transaction_behavior: TransactionBehavior,
 }
 
-// SAFETY: rusqlite deliberately exposes `Send` (not `Sync`) for a connection
-// opened with `SQLITE_OPEN_NO_MUTEX`; moving ownership across a thread is safe,
-// while shared concurrent access remains impossible through `&Connection`
-// without external synchronization.
-unsafe impl Send for Connection {}
-
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
@@ -151,8 +145,7 @@ impl Connection {
             let error = if db.is_null() {
                 error_from_sqlite_code(rc, Some(c_path.to_string_lossy().into_owned()))
             } else {
-                // SAFETY: `db` is the just-opened handle returned by SQLite.
-                let mut error = unsafe { error_from_handle(db, rc) };
+                let mut error = error_from_handle(db, rc);
                 if let Error::SqliteFailure(
                     ffi::Error {
                         code: ffi::ErrorCode::CannotOpen,
@@ -175,11 +168,9 @@ impl Connection {
         // The pinned rusqlite only re-issues sqlite3_extended_result_codes
         // when EXRESCODE was not accepted at open; the vendored SQLite is
         // 3.54.1, so the open flag always applies.
-        // SAFETY: `db` is live.
         let rc = ffi::busy_timeout(db, 5000);
         if rc != ffi::SQLITE_OK {
-            // SAFETY: `db` remains valid until this failure path closes it.
-            let error = unsafe { error_from_handle(db, rc) };
+            let error = error_from_handle(db, rc);
             ffi::close(db);
             return Err(error);
         }
@@ -199,13 +190,7 @@ impl Connection {
     #[must_use]
     pub fn path(&self) -> Option<&str> {
         let name = c"main";
-        let filename = ffi::db_filename(self.db, name);
-        if filename.is_null() {
-            None
-        } else {
-            // SAFETY: SQLite's filename string lives for the connection.
-            unsafe { CStr::from_ptr(filename) }.to_str().ok()
-        }
+        ffi::db_filename_text(self.db, name, self)
     }
 
     /// Execute a batch of SQL statements, ignoring any returned rows.
@@ -276,11 +261,15 @@ impl Connection {
     }
 
     fn prepare_one(&self, sql: &str) -> Result<(Statement<'_>, usize)> {
+        // rusqlite rejects oversized SQL before calling SQLite; clamping the
+        // C length would silently prepare a different (truncated) statement.
+        if c_int::try_from(sql.len()).is_err() {
+            return Err(error_from_sqlite_code(ffi::SQLITE_TOOBIG, None));
+        }
         let (rc, raw, tail) = ffi::prepare(self.db, sql.as_bytes());
         if rc != ffi::SQLITE_OK {
             ffi::finalize(raw);
-            // SAFETY: `self.db` is the live connection that prepared `sql`.
-            return Err(unsafe { error_with_offset(self.db, rc, sql) });
+            return Err(error_with_offset(self.db, rc, sql));
         }
         Ok((
             Statement {
@@ -400,8 +389,7 @@ impl Connection {
         if code == ffi::SQLITE_OK {
             Ok(())
         } else {
-            // SAFETY: `self.db` is the live connection this result came from.
-            Err(unsafe { error_from_handle(self.db, code) })
+            Err(error_from_handle(self.db, code))
         }
     }
 
@@ -425,8 +413,10 @@ impl Connection {
         }
         match state {
             Done => Ok(()),
-            Busy => Err(error_from_sqlite_code(ffi::SQLITE_BUSY, None)),
-            Locked => Err(error_from_sqlite_code(ffi::SQLITE_LOCKED, None)),
+            // rusqlite uses the null-handle error probe here, preserving
+            // SQLite's busy/locked message ("database is locked", ...).
+            Busy => Err(error_from_handle(std::ptr::null_mut(), ffi::SQLITE_BUSY)),
+            Locked => Err(error_from_handle(std::ptr::null_mut(), ffi::SQLITE_LOCKED)),
             More => unreachable!(),
         }
     }

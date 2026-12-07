@@ -241,46 +241,26 @@ pub(super) fn error_from_sqlite_code(code: c_int, message: Option<String>) -> Er
     Error::SqliteFailure(ffi::Error::new(code), message)
 }
 
-pub(super) unsafe fn error_from_handle(db: *mut ffi::sqlite3, code: c_int) -> Error {
-    // SAFETY: the caller owns `db`, which may be null; the message routine
-    // performs the same null check before reading the handle.
-    unsafe { error_from_sqlite_code(code, error_msg(db, code)) }
+pub(super) fn error_from_handle(db: *mut ffi::sqlite3, code: c_int) -> Error {
+    error_from_sqlite_code(code, error_msg(db, code))
 }
 
-unsafe fn error_msg(db: *mut ffi::sqlite3, code: c_int) -> Option<String> {
+fn error_msg(db: *mut ffi::sqlite3, code: c_int) -> Option<String> {
     if db.is_null() || ffi::errcode(db) != code {
-        let message = ffi::errstr(code);
-        if message.is_null() {
-            None
-        } else {
-            // SAFETY: SQLite returns a static NUL-terminated ASCII string.
-            Some(
-                unsafe { std::ffi::CStr::from_ptr(message) }
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        }
+        ffi::errstr_text(code)
     } else {
-        // SAFETY: SQLite returns a NUL-terminated message owned by the handle.
-        Some(
-            unsafe { std::ffi::CStr::from_ptr(ffi::errmsg(db)) }
-                .to_string_lossy()
-                .into_owned(),
-        )
+        ffi::errmsg_text(db)
     }
 }
 
-pub(super) unsafe fn error_with_offset(db: *mut ffi::sqlite3, code: c_int, sql: &str) -> Error {
+pub(super) fn error_with_offset(db: *mut ffi::sqlite3, code: c_int, sql: &str) -> Error {
     if db.is_null() {
         return error_from_sqlite_code(code, None);
     }
     let error = ffi::Error::new(code);
-    // SAFETY: the handle is live; `sqlite3_error_offset` follows SQLite's
-    // sentinel contract (negative means no offset is available).
     let offset = ffi::error_offset(db);
     if error.code == ffi::ErrorCode::Unknown && offset >= 0 {
-        // SAFETY: the message follows the same handle discipline as above.
-        let msg = unsafe { error_msg(db, code) }.unwrap_or_else(|| "error".to_owned());
+        let msg = error_msg(db, code).unwrap_or_else(|| "error".to_owned());
         return Error::SqlInputError {
             error,
             msg,
@@ -288,8 +268,7 @@ pub(super) unsafe fn error_with_offset(db: *mut ffi::sqlite3, code: c_int, sql: 
             offset,
         };
     }
-    // SAFETY: the handle is live.
-    unsafe { error_from_handle(db, code) }
+    error_from_handle(db, code)
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

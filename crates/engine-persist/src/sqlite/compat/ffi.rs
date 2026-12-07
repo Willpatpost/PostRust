@@ -7,6 +7,11 @@
 // would break the fidelity of the transcription (rusqlite's raw `ffi` module
 // is likewise exempt from the camel-case lint).
 #![allow(non_camel_case_types)]
+// THE CRATE'S SCOPED FFI EXCEPTION: this module owns every raw C call and
+// every `unsafe` block in the SQLite provider. The safe wrappers below are
+// the boundary: the connection/statement/backup/error modules above it stay
+// safe code. Each block carries its own SAFETY contract.
+#![allow(unsafe_code)]
 
 use std::ffi::{c_char, c_int, c_void};
 use std::fmt;
@@ -333,14 +338,35 @@ pub(super) fn errcode(db: *mut sqlite3) -> c_int {
     unsafe { sqlite3_errcode(db) }
 }
 
-pub(super) fn errmsg(db: *mut sqlite3) -> *const c_char {
-    // SAFETY: `db` is the owning connection's live handle.
-    unsafe { sqlite3_errmsg(db) }
+pub(super) fn errmsg_text(db: *mut sqlite3) -> Option<String> {
+    // SAFETY: `db` is the owning connection's live handle; SQLite returns a
+    // NUL-terminated message owned by that handle (or a static fallback).
+    let message = unsafe { sqlite3_errmsg(db) };
+    if message.is_null() {
+        None
+    } else {
+        // SAFETY: the non-null message is NUL-terminated and owned by SQLite.
+        Some(
+            unsafe { CStr::from_ptr(message) }
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
 }
 
-pub(super) fn errstr(rc: c_int) -> *const c_char {
+pub(super) fn errstr_text(rc: c_int) -> Option<String> {
     // SAFETY: SQLite returns a process-lifetime static string or null.
-    unsafe { sqlite3_errstr(rc) }
+    let message = unsafe { sqlite3_errstr(rc) };
+    if message.is_null() {
+        None
+    } else {
+        // SAFETY: the non-null string is NUL-terminated and process-lifetime.
+        Some(
+            unsafe { CStr::from_ptr(message) }
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
 }
 
 pub(super) fn error_offset(db: *mut sqlite3) -> c_int {
@@ -365,18 +391,45 @@ pub(super) fn last_insert_rowid(db: *mut sqlite3) -> i64 {
 
 pub(super) fn thread_safe() -> bool {
     // SAFETY: SQLite exports this process-global query.
-    unsafe { sqlite3_threadsafe() != 0 }
+    if unsafe { sqlite3_threadsafe() == 0 } {
+        return false;
+    }
+    // Compile-time thread safety does not prove runtime multi-thread mode.
+    // rusqlite probes SQLite's single-thread mutex magic value (8) for the
+    // same reason; mirror it before promising `Connection: Send`.
+    const SQLITE_SINGLETHREADED_MUTEX_MAGIC: usize = 8;
+    // SAFETY: SQLite returns its single-thread sentinel or a real mutex; both
+    // are valid to pass to `sqlite3_mutex_free`, matching rusqlite's probe.
+    let mutex = unsafe { sqlite3_mutex_alloc(0) };
+    let is_singlethreaded = mutex as usize == SQLITE_SINGLETHREADED_MUTEX_MAGIC;
+    // SAFETY: the pointer came from `sqlite3_mutex_alloc(0)` above.
+    unsafe { sqlite3_mutex_free(mutex) };
+    !is_singlethreaded
 }
 
-pub(super) fn db_filename(db: *mut sqlite3, name: &CStr) -> *const c_char {
+pub(super) fn db_filename_text<'a>(
+    db: *mut sqlite3,
+    name: &CStr,
+    _owner: &'a impl Sized,
+) -> Option<&'a str> {
     // SAFETY: `db` is live and `name` is NUL-terminated.
-    unsafe { sqlite3_db_filename(db, name.as_ptr()) }
+    let filename = unsafe { sqlite3_db_filename(db, name.as_ptr()) };
+    if filename.is_null() {
+        return None;
+    }
+    // SAFETY: SQLite's filename is NUL-terminated and lives for the borrow of
+    // the owning connection, which `_owner` pins for the returned lifetime.
+    unsafe { CStr::from_ptr(filename) }.to_str().ok()
 }
 
 pub(super) fn prepare(db: *mut sqlite3, sql: &[u8]) -> (c_int, *mut sqlite3_stmt, usize) {
     let mut stmt = std::ptr::null_mut();
     let mut tail = std::ptr::null();
-    let len = c_int::try_from(sql.len()).unwrap_or(c_int::MAX);
+    let Ok(len) = c_int::try_from(sql.len()) else {
+        // Match rusqlite's `InnerConnection::prepare`: reject oversized SQL
+        // rather than silently truncating it to a different statement.
+        return (SQLITE_TOOBIG, stmt, 0);
+    };
     // SAFETY: the input buffer is valid for `len` bytes; both out-pointers are
     // valid. SQLite's tail points into the same input buffer.
     let rc =
@@ -442,12 +495,26 @@ pub(super) fn bind_parameter_index(stmt: *mut sqlite3_stmt, name: &CStr) -> c_in
     unsafe { sqlite3_bind_parameter_index(stmt, name.as_ptr()) }
 }
 
-pub(super) fn bind_parameter_name(stmt: *mut sqlite3_stmt, index: c_int) -> *const c_char {
+pub(super) fn parameter_name_text(
+    stmt: *mut sqlite3_stmt,
+    index: c_int,
+    _owner: &impl Sized,
+) -> Option<&str> {
     if stmt.is_null() {
-        return std::ptr::null();
+        return None;
     }
     // SAFETY: the statement is live.
-    unsafe { sqlite3_bind_parameter_name(stmt, index) }
+    let name = unsafe { sqlite3_bind_parameter_name(stmt, index) };
+    if name.is_null() {
+        return None;
+    }
+    // SAFETY: SQLite owns the NUL-terminated name; `_owner` pins the borrow of
+    // the statement for the returned lifetime.
+    Some(
+        unsafe { CStr::from_ptr(name) }
+            .to_str()
+            .expect("Invalid UTF-8 sequence in parameter name"),
+    )
 }
 
 pub(super) fn bind_null(stmt: *mut sqlite3_stmt, index: c_int) -> c_int {
@@ -547,9 +614,23 @@ pub(super) fn column_blob_bytes<'a>(stmt: *mut sqlite3_stmt, index: c_int) -> &'
     }
 }
 
-pub(super) fn column_name(stmt: *mut sqlite3_stmt, index: c_int) -> *const c_char {
+pub(super) fn column_name_text(
+    stmt: *mut sqlite3_stmt,
+    index: c_int,
+    _owner: &impl Sized,
+) -> Option<&str> {
     // SAFETY: `stmt` is a live prepared statement.
-    unsafe { sqlite3_column_name(stmt, index) }
+    let name = unsafe { sqlite3_column_name(stmt, index) };
+    if name.is_null() {
+        return None;
+    }
+    // SAFETY: SQLite owns the NUL-terminated name; `_owner` pins the borrow of
+    // the statement for the returned lifetime.
+    Some(
+        unsafe { CStr::from_ptr(name) }
+            .to_str()
+            .expect("Invalid UTF-8 sequence in column name"),
+    )
 }
 
 pub(super) fn stmt_readonly(stmt: *mut sqlite3_stmt) -> bool {
@@ -596,3 +677,9 @@ pub(super) fn backup_pagecount(backup: *mut sqlite3_backup) -> c_int {
     // SAFETY: `backup` is a live handle owned by the caller.
     unsafe { sqlite3_backup_pagecount(backup) }
 }
+
+// SAFETY: `Connection` owns one SQLite handle and never exposes it by shared
+// reference. SQLite is opened `SQLITE_OPEN_NO_MUTEX` (multi-thread mode) and
+// `thread_safe()` rejects both compile-time and runtime single-thread mode,
+// so moving ownership across threads is sound; `Connection` remains `!Sync`.
+unsafe impl Send for super::Connection {}

@@ -239,14 +239,8 @@ impl Statement<'_> {
 
     /// The name of result column `index`.
     pub fn column_name(&self, index: usize) -> Result<&str> {
-        let name = ffi::column_name(self.stmt, index as std::ffi::c_int);
-        if name.is_null() {
-            return Err(Error::InvalidColumnIndex(index));
-        }
-        // SAFETY: SQLite owns the name; this borrow is bounded by `&self`.
-        Ok(unsafe { std::ffi::CStr::from_ptr(name) }
-            .to_str()
-            .expect("Invalid UTF-8 sequence in column name"))
+        ffi::column_name_text(self.stmt, index as std::ffi::c_int, self)
+            .ok_or(Error::InvalidColumnIndex(index))
     }
 
     #[inline]
@@ -287,17 +281,7 @@ impl Statement<'_> {
 
     /// Return the SQL name of parameter `index`, if it has one.
     pub fn parameter_name(&self, index: usize) -> Option<&str> {
-        let name = ffi::bind_parameter_name(self.stmt, index as std::ffi::c_int);
-        if name.is_null() {
-            None
-        } else {
-            // SAFETY: SQLite owns the parameter-name string.
-            Some(
-                unsafe { std::ffi::CStr::from_ptr(name) }
-                    .to_str()
-                    .expect("Invalid UTF-8 sequence in parameter name"),
-            )
-        }
+        ffi::parameter_name_text(self.stmt, index as std::ffi::c_int, self)
     }
 
     /// Clear all bindings on this statement.

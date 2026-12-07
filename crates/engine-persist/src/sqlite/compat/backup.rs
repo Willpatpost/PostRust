@@ -71,8 +71,7 @@ impl<'from, 'to> Backup<'from, 'to> {
         // the Backup and finished exactly once in Drop.
         let raw = ffi::backup_init(to.handle(), &to_name, from.handle(), &from_name);
         if raw.is_null() {
-            // SAFETY: the destination handle carries SQLite's error detail.
-            return Err(unsafe { error_from_handle(to.handle(), ffi::errcode(to.handle())) });
+            return Err(error_from_handle(to.handle(), ffi::errcode(to.handle())));
         }
         Ok(Self {
             phantom_from: PhantomData,
@@ -110,15 +109,15 @@ impl<'from, 'to> Backup<'from, 'to> {
     ) -> Result<()> {
         assert!(pages_per_step > 0, "pages_per_step must be positive");
         loop {
-            match self.step(pages_per_step)? {
-                StepResult::Done => return Ok(()),
-                StepResult::More => {}
-                StepResult::Busy | StepResult::Locked => {
-                    thread::sleep(pause_between_pages);
-                }
-            }
+            let result = self.step(pages_per_step)?;
             if let Some(progress) = progress {
                 progress(self.progress());
+            }
+            match result {
+                StepResult::More | StepResult::Busy | StepResult::Locked => {
+                    thread::sleep(pause_between_pages);
+                }
+                StepResult::Done => return Ok(()),
             }
         }
     }
@@ -159,14 +158,8 @@ impl Connection {
         }
         match state {
             Done => Ok(()),
-            Busy => {
-                // SAFETY: null is the rusqlite backup error-probe convention.
-                Err(unsafe { error_from_handle(std::ptr::null_mut(), ffi::SQLITE_BUSY) })
-            }
-            Locked => {
-                // SAFETY: null is the rusqlite backup error-probe convention.
-                Err(unsafe { error_from_handle(std::ptr::null_mut(), ffi::SQLITE_LOCKED) })
-            }
+            Busy => Err(error_from_handle(std::ptr::null_mut(), ffi::SQLITE_BUSY)),
+            Locked => Err(error_from_handle(std::ptr::null_mut(), ffi::SQLITE_LOCKED)),
             More => unreachable!(),
         }
     }
