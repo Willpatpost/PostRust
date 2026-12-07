@@ -1,6 +1,6 @@
 # Desktop editor development roadmap
 
-Proposed on 2026-11-29 from the merged engine at `d2e8fdc`. The owner-ratified product is a desktop game editor. The sequence below turns the existing product direction and the [post-merge review](ENGINE-REVIEW-2026-11-29.md) into deliverables. Milestones and acceptance tests are proposals. [Product plan](engineering-excellence/FUTURE-APP.md) · [Decision D-EE-13](engineering-excellence/DECISIONS.md)
+Proposed on 2026-11-29 from the merged engine at `d2e8fdc`. The owner-ratified product is a desktop game editor. The sequence below turns the existing product direction and the post-merge review (2026-11-29; removed at the 2026-12-07 consolidation, readable at `a4ed3fb`) into deliverables. Milestones and acceptance tests are proposals. [Product plan](engineering-excellence/FUTURE-APP.md) · [Decision D-EE-13](engineering-excellence/DECISIONS.md)
 
 **First internal release target.** Launch PostRust, create a project, select and move an object, save, quit the process, and reopen the project. The object has the same identity and transform. An interruption during a later save leaves the last acknowledged edit recoverable.
 
@@ -22,7 +22,7 @@ Proposed on 2026-11-29 from the merged engine at `d2e8fdc`. The owner-ratified p
 source validation, bare-name recovery, and Unix parent-directory sync. The terminal
 scaffold exercises a durable project round trip. PR #82 added direct restore payload
 and alias refusal evidence. PR 3 adds the desktop New/Open path for disposable projects.
-See the [acceptance checklist and work plan](engineering-excellence/WORKLOG-SOL.md#acceptance-checklist)
+See the acceptance checklist and work plan (WORKLOG-SOL, removed at the 2026-12-07 consolidation — readable at `a4ed3fb`)
 for the remaining safety witnesses and M1 work.
 
 A solo developer can land the first two fixes, then alternate editor features with the fixes needed at each milestone. Multiple contributors can work the three streams concurrently. Integrate around demonstrations on one revision. Measure any test-count changes before updating the existing CI pins.
@@ -88,7 +88,7 @@ Document a small glTF subset, beginning with a static mesh and material. Give as
 
 | Decision point | Evidence needed |
 |---|---|
-| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. The [reproduced backup source-path alias](engineering-excellence/WORKLOG-SOL.md#pr-2-stop-record--a-missing-source-aliases-the-journal-lock) is **source/test-closed**: the read-only source/chain validation runs before the journal lock (`backup.rs:857-874`) and `pp_b1_backup.rs:423-480` carries the regression (C0 baseline executed it in `pp_b1_backup` at 17/0/1). Exact-HEAD execution and the owner's valuable-data decision are still required; power-loss durability remains a separate evidence class. |
+| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. The reproduced backup source-path alias (WORKLOG-SOL's PR-2 stop-and-record, removed at the 2026-12-07 consolidation — readable at `a4ed3fb`) is **source/test-closed**: the read-only source/chain validation runs before the journal lock (`backup.rs:857-874`) and `pp_b1_backup.rs:423-480` carries the regression (C0 baseline executed it in `pp_b1_backup` at 17/0/1). Exact-HEAD execution and the owner's valuable-data decision are still required; power-loss durability remains a separate evidence class. |
 | Expose restore in the product | Bare filenames, existing destinations, and a second-destination failure all produce the expected filesystem state. |
 | Claim Unix power-loss durability | The publication protocol covers the new backup directory’s parent, including failure at the final sync. |
 | Offer project exchange or “import as copy” | Specify how the imported project gets its identity and prove the original and copy can evolve independently. The current bound restore accepts only the original logical root. [Restore contract — `restore_backup`](../crates/engine-slice/src/backup.rs#L1407) (bound-root authorization at [`#L1420-L1434`](../crates/engine-slice/src/backup.rs#L1420-L1434)) |

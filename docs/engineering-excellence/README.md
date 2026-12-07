@@ -15,7 +15,7 @@ records folded through it — the register `fe1e4f4` records P3 COMPLETE 33/33).
 and E-S4 (the minimal-consumer re-measure, "THE A06 MIGRATION COMPLETE" per its
 landing record) at `915e09c`. The governing engagement since the close is the
 **dec2 consolidation-and-cleanup campaign** (the C0 baseline
-[dec2baseline.md](../dec2baseline.md), the findings register
+(removed at the 2026-12-07 consolidation; readable at `a4ed3fb`), the findings register
 [dec2consolidated.md](../dec2consolidated.md), the rulings
 [dec2rulings.md](../dec2rulings.md)), its waves landed through PRs #141–#145 (the
 register branch `docs/dec2audit` at #142, the C0 baseline branch
@@ -106,7 +106,10 @@ recursive audits.
   unconfirmed) — BOTH SINCE LANDED (PR #112 `3f76940`; PR #121 `0bb0780`; the
   closure record in the 2026-12-04 snapshot above). The frozen prior
   records (`FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md`, `REVIEW-REGISTER.md`,
-  `AGENTS.md`, the pre-handover `audits/*`) are load-bearing per the charter.
+  `AGENTS.md`, the pre-handover `audits/*`) were removed at the 2026-12-07
+  consolidation (owner-ruled) — every byte readable at `a4ed3fb`, the
+  pre-consolidation main; the charter's durability law is satisfied by git
+  history, and the open items live on in `REMAINING-AUDIT-ITEMS-2026-12-07.md`.
 - **CI pins (centralized per-shard expectation variables, moved only from measured
   actuals at each integration — the literals live in `engine-ci.yml` and are the
   verifiable truth at each tree):** at the 2026-12-03 P2-macOS a1 landing (the
@@ -160,7 +163,7 @@ recursive audits.
   census (nov29audit DOCS-10) pins the exclusion-map gate's echo/variable
   agreement. Landing lanes move a pin only with its measured companion commit
   (the seat lands those; a lane's report carries the prediction).
-- **Owner items open:** the device/rig bars (see `NEXT-STEPS.md` §2 — the
+- **Owner items open:** the device/rig bars (the
   IDEA-BOARD §1 rows; G1's exposed-vs-occluded comparison, G5's display delta,
   the E8 fixed-camera compare among them) and the ratification items the landing
   lanes filed on the register (the DOCS-05 entry-document inventory edit and the
@@ -181,9 +184,11 @@ the campaign's own closure review against the rubrics follows the final finding.
 ## Package DAG (charter §7 — the current campaign's shape)
 
 The project-review plan's 27 packages (P1–P5 persistence, S1–S7 simulation,
-G1–G9 rendering, X1–X6 cross-cutting) replaced the prior P0–P7 codes; see
-`PROJECT-REVIEW-IMPLEMENTATION-PLAN.md` for the dispatch table and
-`REVIEW-REGISTER.md` for per-finding status. The measured crate graph (workspace
+G1–G9 rendering, X1–X6 cross-cutting) replaced the prior P0–P7 codes; the
+campaign's plan and per-finding register were removed at the 2026-12-07
+consolidation (readable at `a4ed3fb`); its closed 38/38 state is recorded in
+the status blocks above and its open remainders in
+`REMAINING-AUDIT-ITEMS-2026-12-07.md`. The measured crate graph (workspace
 members per manifests; unique external normal deps):
 
 ```
@@ -210,19 +215,12 @@ snapshot above.
 | File | Purpose |
 |---|---|
 | `DIRECTIVE.md` | the charter, verbatim (still governing) |
-| `audits/project-review*.md` | **the governing audit** (index + persistence/rendering/simulation reports) |
-| `PROJECT-REVIEW-IMPLEMENTATION-PLAN.md` | the campaign plan (27 packages, worker-brief template) |
-| `REVIEW-REGISTER.md` | the live per-finding register (38 findings) |
-| `AGENTS.md` | session/lane registry (orchestrator relay holders, lanes, audits) |
+| *(removed 2026-12-07)* | the closed project-review campaign records (the governing audits, the plan, the per-finding register, the session registry, FINDINGS/EVIDENCE/OVERNIGHT-LOG, INDEPENDENT-AUDIT), the early-dec2 audit set (dec2audit, dec2baseline, the two GLM reports), NEXT-STEPS, WORKLOG-SOL, ENGINE-REVIEW-2026-11-29, depelim-e4-design, the ENGINE-CI-NARRATIVE archive, and the ergo-archive tree — removed at the owner-ruled docs consolidation; every byte readable at `a4ed3fb` (the pre-consolidation main); the open items live on in `REMAINING-AUDIT-ITEMS-2026-12-07.md`, the single findings tracker |
 | `DECISIONS.md` | program decisions D-EE-01..D-EE-13 |
 | `DECISION-<PKG>-*.md` | current-campaign decision docs (owner-ratification vehicles) |
 | [`DECISION-R9-cascade-for-retirement.md`](DECISION-R9-cascade-for-retirement.md) | the legacy `cascade_for` retirement + its forced write set (owner-ratified 2026-12-01 on the rig session's row-5 device proof) — indexed per the dec2 baseline S-02 |
 | [`DECISION-M4-journal-as-undo.md`](DECISION-M4-journal-as-undo.md) | the journal-as-undo adapter's recovery semantics (lane m4b's recorded choice, M4M5 chain directive §1b) — indexed per the dec2 baseline S-02 |
-| `NEXT-STEPS.md` | the owner's morning decision list (open items the campaigns leave at their owner-gated ceilings) |
 | `IDEA-BOARD.md` | the §-numbered future-work board (cited by README owner items; the F-1/F-2 optimization outcomes live in §3.12) |
-| `FINDINGS.md`, `EVIDENCE.md`, `OVERNIGHT-LOG.md` | **frozen** pre-handover records (the overnight log stays readable: the live audit cites its T13/T14 revert record) |
-| `audits/*` (pre-handover set) | **frozen** audit evidence: strict-audit-IV, core/persist/renderer/shell/slice, full-95408c9 |
-| `INDEPENDENT-AUDIT-be910bf.md` | **frozen** independent audit (at this directory's ROOT, not under `audits/` — the placement the row below formerly misstated) |
 | `designs/T10-oversized-lane.md` | kept: cited by the live audit's SIM-08 finding (removable when the audit becomes historical) |
 | `designs/R2-D0-scene-document-contract.md` | kept: the dec2 R2 D0 scene-document contract (CD-04's approved D0, PROPOSED for owner ratification; the D1–D3 stages cite it — removable when R2 D3 closes) |
 | `designs/CA-14-scene-contract.md` | kept: the scene-contract design record relocated byte-identically from the engine-renderer crate by dec2 C2, cited by the renderer's scene-binding-family docs (removable when the G8 family generalization lands) |

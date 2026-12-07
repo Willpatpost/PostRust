@@ -11,6 +11,14 @@ after the E-4 landing** — main is now `26498ea` (PR #202, the rusqlite
 elimination). The FA-states were verified against the pre-E-4 tree; the
 E-4-driven updates are marked inline.
 
+**Provenance note (2026-12-07 consolidation):** the owner ruled the docs
+consolidation the same day — the closed-campaign source files this register's
+rows cite (FINDINGS, dec2audit, dec2baseline, the GLM reports, the `audits/`
+tree, NEXT-STEPS, and the rest of the removed set) are no longer in the
+working tree; every byte is readable at `a4ed3fb`, the pre-consolidation
+main. This register is the single home for every open item; the citations
+are historical pointers into that tree.
+
 **Resolution rule:** an item counts as resolved only with (a) a landed,
 CI-green PR, (b) an explicit owner ruling, or (c) a recorded
 accepted/informational disposition. Everything else — open, owner-gated,

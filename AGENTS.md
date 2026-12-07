@@ -5,10 +5,7 @@ understand this file COMPLETELY before writing any code.** This is the owner-rat
 development law (2026-11-30). Every brief you receive inherits it; every review of
 your work checks against it; a violation is a finding. If a task seems to require
 violating one of these priorities, STOP and record the trade as a decision doc with an
-OWNER-RATIFICATION marker — never proceed silently.
-
-(Not to be confused with `docs/engineering-excellence/AGENTS.md`, the program's
-session/lane registry — this file is the one agents read first.)
+OWNER-RATIFICATION marker - never proceed silently.
 
 ## The ten engineering priorities
 
@@ -76,8 +73,9 @@ session/lane registry — this file is the one agents read first.)
 - **Program control plane** (status, pins, file map): `docs/engineering-excellence/README.md`
 - **Current work + roadmap**: `docs/EDITOR-ROADMAP.md` and the priorities it inherits
   from this file
-- **Campaign records** (frozen evidence): `docs/engineering-excellence/` (the audit
-  set, the registers, the decision docs)
+- **Campaign records** (frozen evidence): `docs/engineering-excellence/` (the
+  decision docs, the designs, the live registers; the closed-campaign record
+  set removed at the 2026-12-07 consolidation is readable at `a4ed3fb`)
 - **Relay-orchestrator sessions**: the campaign state at
   `~/postrust-logs/review-campaign/STATE.md` (lease, queue, resume protocol — all
   orchestrator-spawned agents arrive through it and are directed here first)

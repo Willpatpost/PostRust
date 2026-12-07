@@ -50,8 +50,12 @@ tab=$(printf '\t')
 # link-heavy maintained documents (20+ deep #L anchors into the
 # crates), previously covered by neither this gate nor the
 # workflow's PR path filter. The inventory edit is owner-ratified
-# material — the register row carries the ratification item.
-ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/engineering-excellence/README.md docs/EDITOR-ROADMAP.md docs/ENGINE-REVIEW-2026-11-29.md"
+# material - the register row carries the ratification item.
+# (2026-12-07 consolidation) ENGINE-REVIEW-2026-11-29.md leaves the
+# inventory: the superseded review was removed at the owner-ruled
+# docs consolidation (readable at a4ed3fb, the pre-consolidation
+# main).
+ENTRY_DOCS="README.md docs/README.md docs/PLAYER-INPUT.md docs/engineering-excellence/README.md docs/EDITOR-ROADMAP.md"
 
 echo "entry-document link check:"
 for doc in $ENTRY_DOCS; do
