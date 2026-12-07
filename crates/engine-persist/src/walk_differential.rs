@@ -102,7 +102,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use rusqlite::{Connection, params};
+use crate::sqlite::compat::{Connection, params};
 
 use crate::chain_walk::{self, ChainReads};
 use crate::checkpoint::{CheckpointMetadata, ReclaimedIndexEntry, SkipEntry, compute_range_digest};
@@ -2217,7 +2217,7 @@ impl SqliteStoreReader<'_> {
             .query_row(sql, params![hash.as_bytes()], |row| row.get(0))
             .map(Some)
             .or_else(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                crate::sqlite::compat::Error::QueryReturnedNoRows => Ok(None),
                 other => Err(MediumError::Sqlite {
                     op,
                     detail: other.to_string(),
@@ -2262,7 +2262,7 @@ impl ChainReads for SqliteStoreReader<'_> {
             |_| Ok(()),
         ) {
             Ok(()) => Ok(true),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+            Err(crate::sqlite::compat::Error::QueryReturnedNoRows) => Ok(false),
             Err(error) => Err(MediumError::Sqlite {
                 op: "record exists",
                 detail: error.to_string(),
@@ -2273,8 +2273,8 @@ impl ChainReads for SqliteStoreReader<'_> {
     // (T29, commit 2) The mirror of the sqlite adapter's streaming
     // pair: the substr prefix read and the length-bounded window
     // continuation through the core driver (the adapter's own shape —
-    // the pinned rusqlite's incremental blob I/O is feature-gated
-    // off; the substr substrate is the design's sanctioned fallback).
+    // the compat surface exposes no incremental blob I/O; the substr
+    // substrate is the design's sanctioned fallback).
     fn read_object_prefix(&mut self, hash: &Hash, len: usize) -> Result<Vec<u8>, MediumError> {
         self.instrumentation.prefix_read_calls += 1;
         let bytes: Option<Vec<u8>> = self
@@ -2286,7 +2286,7 @@ impl ChainReads for SqliteStoreReader<'_> {
             )
             .map(Some)
             .or_else(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                crate::sqlite::compat::Error::QueryReturnedNoRows => Ok(None),
                 other => Err(MediumError::Sqlite {
                     op: "read object",
                     detail: other.to_string(),
@@ -2312,7 +2312,9 @@ impl ChainReads for SqliteStoreReader<'_> {
                 },
             )
             .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => MediumError::MissingObject { hash: *hash },
+                crate::sqlite::compat::Error::QueryReturnedNoRows => {
+                    MediumError::MissingObject { hash: *hash }
+                }
                 other => MediumError::Sqlite {
                     op: "read object",
                     detail: other.to_string(),
@@ -3902,9 +3904,9 @@ fn provider_read_failures_refuse_typed_fail_closed() {
 // declared payload length disagrees with its stored size, and
 // truncations at the stream-window boundaries. Plus the sqlite
 // substrate's own preflight: the substr windows concatenate to
-// exactly the whole row (the pinned rusqlite's incremental blob I/O
-// is feature-gated off — the design's sanctioned fallback, verified
-// here at landing).
+// exactly the whole row (the compat surface exposes no incremental
+// blob I/O — the design's sanctioned fallback, verified here at
+// landing).
 
 /// One cold equivalence case: the store steps and the head to walk.
 struct EquivalenceCase {
@@ -4035,8 +4037,8 @@ fn streaming_paths_equal_the_whole_read_reference_over_the_corpus() {
     let case = Case::new("t29-equivalence");
     // The sqlite substrate preflight: the substr windows concatenate
     // to exactly the whole row (the design's sanctioned fallback,
-    // verified at landing — the pinned rusqlite's incremental blob
-    // I/O is feature-gated off).
+    // verified at landing — the compat surface exposes no
+    // incremental blob I/O).
     {
         let (chain, _object) = plain_chain();
         let (local, sqlite) = opened_pair(&case, &chain.steps);

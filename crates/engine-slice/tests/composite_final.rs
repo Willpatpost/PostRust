@@ -129,22 +129,31 @@ fn composite_record(root: &Hash, parent: Option<(Hash, u64)>) -> RevisionRecord 
 
 /// Writes one object row (the provider's own schema: the raw 32-byte
 /// hash blob, the domain, the bytes).
-fn write_sqlite_object(conn: &rusqlite::Connection, hash: &Hash, domain: &str, bytes: &[u8]) {
+fn write_sqlite_object(
+    conn: &engine_persist::sqlite::compat::Connection,
+    hash: &Hash,
+    domain: &str,
+    bytes: &[u8],
+) {
     conn.execute(
         "INSERT OR IGNORE INTO objects (hash, domain, bytes) VALUES (?1, ?2, ?3)",
-        rusqlite::params![hash.as_bytes(), domain, bytes],
+        engine_persist::sqlite::compat::params![hash.as_bytes(), domain, bytes],
     )
     .unwrap();
 }
 
 /// Writes the suffix revision's record row (the full schema), its
 /// CAS object, and moves HEAD — the provider's own layout.
-fn write_sqlite_suffix_rows(conn: &rusqlite::Connection, record: &RevisionRecord, parent: Hash) {
+fn write_sqlite_suffix_rows(
+    conn: &engine_persist::sqlite::compat::Connection,
+    record: &RevisionRecord,
+    parent: Hash,
+) {
     let record_id = record.id();
     conn.execute(
         "INSERT OR IGNORE INTO records (hash, bytes, epoch, parent, idem, kind, tick) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        rusqlite::params![
+        engine_persist::sqlite::compat::params![
             record_id.as_bytes(),
             record.canonical_bytes(),
             record.epoch as i64,
@@ -163,7 +172,7 @@ fn write_sqlite_suffix_rows(conn: &rusqlite::Connection, record: &RevisionRecord
     );
     conn.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('head', ?1)",
-        rusqlite::params![record_id.as_bytes()],
+        engine_persist::sqlite::compat::params![record_id.as_bytes()],
     )
     .unwrap();
 }
@@ -190,7 +199,7 @@ fn external_sqlite_composite(
     let record =
         RevisionRecord::regular(parent, parent_epoch, 99).with_content_refs(vec![case.root.hash()]);
 
-    let conn = rusqlite::Connection::open(db_path).unwrap();
+    let conn = engine_persist::sqlite::compat::Connection::open(db_path).unwrap();
     // Write the objects (the provider's own schema: the raw 32-byte
     // hash blob, the domain, the bytes).
     let mut objects: Vec<StoredObject> = vec![case.root.clone()];
@@ -224,7 +233,7 @@ fn external_sqlite_malformed_root(db_path: &std::path::Path, parent: Hash, paren
     let garbage_hash = engine_persist::hash::hash_object(&garbage);
     let record =
         RevisionRecord::regular(parent, parent_epoch, 99).with_content_refs(vec![garbage_hash]);
-    let conn = rusqlite::Connection::open(db_path).unwrap();
+    let conn = engine_persist::sqlite::compat::Connection::open(db_path).unwrap();
     write_sqlite_object(&conn, &garbage_hash, "unreadable/garbage", &garbage);
     write_sqlite_suffix_rows(&conn, &record, parent);
 }

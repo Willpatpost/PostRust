@@ -8,16 +8,16 @@ license.workspace = true
 
 [dependencies]
 engine-core = { path = "../engine-core" }
-# D-EE-10 item 4 (the owner APPROVED 2026-11-27): the SQLite
-# provider is an OPTIONAL dependency behind the `sqlite` Cargo
+# D-EE-10 item 4 (the owner APPROVED 2026-11-27; depelim E-4, ruling
+# DE-2): the SQLite provider is OPTIONAL behind the `sqlite` Cargo
 # feature — ENABLED BY DEFAULT (ordinary consumers retain the full
 # functionality: the SqliteMedium provider, the §6.1 migration, the
-# backup capture). A --no-default-features build is LOCAL-ONLY:
-# rusqlite (and the bundled SQLite C compile, the F-02 measured
-# cost) never resolves, and every operation that REQUIRES the
-# provider fails visibly with the typed MediumError::SqliteNotBuilt
-# refusal — NEVER a silent local downgrade.
-rusqlite = { version = "0.40.2", features = ["bundled", "limits", "backup"], optional = true }
+# backup capture). A --no-default-features build is LOCAL-ONLY: the
+# std-only build script returns before probing for a C compiler and
+# neither the vendored SQLite amalgamation nor the compat module
+# compiles, and every operation that REQUIRES the provider fails
+# visibly with the typed MediumError::SqliteNotBuilt refusal — NEVER
+# a silent local downgrade.
 # (depelim E-3, 2026-12-06) The `sha2` registry dependency is
 # RETIRED: every SHA-256 surface in this crate (content addressing,
 # journal-chain digests, commitment hashes, the keyed transport
@@ -34,7 +34,7 @@ default = ["sqlite"]
 # and every sqlite-touching test battery. DEFAULT ON; a
 # --no-default-features build is local-only (the absent-type
 # surface is documented in the lib header).
-sqlite = ["dep:rusqlite"]
+sqlite = []
 # The K2-C1 compile-time activation barrier (the R8 corrective):
 # composite publication's test-only facility exists ONLY when this
 # feature is explicitly enabled — a normal production build (no

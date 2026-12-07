@@ -13,13 +13,13 @@ build = "build.rs"
 # — ENABLED BY DEFAULT, so the ordinary build retains the full
 # functionality (the Database store location, the backup capture,
 # the SQLite benchmark routes). A --no-default-features build is
-# LOCAL-ONLY: the engine-persist dependency resolves without
-# rusqlite, the `backup` module and the store union's SQLite arm
-# are compile-time absent, and every operation that REQUIRES the
-# provider (a StoreLocation::Database selection — the persist demo,
-# the recovery, the worker spawn) fails visibly with the typed
-# MediumError::SqliteNotBuilt refusal naming the missing feature —
-# NEVER a silent local downgrade.
+# LOCAL-ONLY: the engine-persist dependency builds without its
+# vendored SQLite provider, the `backup` module and the store
+# union's SQLite arm are compile-time absent, and every operation
+# that REQUIRES the provider (a StoreLocation::Database selection —
+# the persist demo, the recovery, the worker spawn) fails visibly
+# with the typed MediumError::SqliteNotBuilt refusal naming the
+# missing feature — NEVER a silent local downgrade.
 default = ["sqlite", "presentation"]
 sqlite = ["engine-persist/sqlite"]
 # E10 (the project-review headless-consumer finding, layered on the
@@ -76,9 +76,9 @@ engine-core = { path = "../engine-core" }
 # (D-EE-10 item 4): the default build resolves exactly today's
 # feature set (engine-persist's `sqlite`), while a
 # --no-default-features engine-slice build is genuinely local-only
-# (engine-persist compiles without rusqlite — the F-02 footprint
-# saving is real at the integration tier, not just the library
-# tier).
+# (engine-persist's std-only build script returns before compiling
+# the vendored SQLite amalgamation — the F-02 footprint saving is
+# real at the integration tier, not just the library tier).
 engine-persist = { path = "../engine-persist", default-features = false }
 # E10: the two graphics dependencies are OPTIONAL — they resolve
 # only through the default-on `presentation` feature above, so the
@@ -90,10 +90,6 @@ engine-renderer = { path = "../engine-renderer", optional = true }
 engine-shell = { path = "../engine-shell", optional = true }
 
 [dev-dependencies]
-# Test-only: direct row access for the S6-C4 worker-backed SQLite
-# classification regressions (the same SQLite library the workspace
-# already builds — never linked into the binary).
-rusqlite = { version = "0.40.2", features = ["bundled"] }
 # The K2-C1 composite-publication test facility (the R8 corrective):
 # the feature exists ONLY in engine-slice's test builds — the
 # production binary never sees it (dev-dependencies do not apply to

@@ -88,8 +88,13 @@ CARGO_TARGET_DIR=/tmp/opencode/m5d-dev cargo build --release -p engine-slice
   Windows that is `vulkan-1.dll`, installed by the GPU driver — a
   clean Windows 10/11 machine with a Vulkan-capable driver has it;
   the alpha must not and does not carry it.
-- **SQLite is bundled** (`rusqlite` `bundled` feature — the C library
-  compiles into the exe; no external SQLite).
+- **SQLite is bundled** (in the measured artifact above: `rusqlite`'s
+  `bundled` feature — the C library compiles into the exe; no external
+  SQLite). **Current tree, depelim E-4 (2026-12-07):** the provider is
+  the pinned public-domain SQLite 3.54.1 amalgamation, compiled by
+  `engine-persist`'s std-only build script — still no external SQLite
+  and no registry dependency; the byte measurement above predates the
+  provider swap.
 - **Shaders are embedded**: every SPIR-V is `include_bytes!` from the
   build's `OUT_DIR` (naga compiles at build time); no shader files
   ship.

@@ -3893,7 +3893,7 @@ fn the_v2_sqlite_publication_and_capacity_matrix() {
     // publication keeps working.
     medium
         .conn
-        .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, 1024)
+        .set_limit(super::compat::limits::Limit::SQLITE_LIMIT_LENGTH, 1024)
         .unwrap();
     let error = crate::reclaim::publish_reclamation_plan(&mut medium, &mk, 1024, &journal_root, 92)
         .unwrap_err();
@@ -3915,7 +3915,7 @@ fn the_v2_sqlite_publication_and_capacity_matrix() {
     // installed plan).
     medium
         .conn
-        .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH, i32::MAX)
+        .set_limit(super::compat::limits::Limit::SQLITE_LIMIT_LENGTH, i32::MAX)
         .unwrap();
     let (dup_id, dup_outcome) =
         crate::reclaim::publish_reclamation_plan(&mut medium, &mk, 1024, &journal_root, 93)

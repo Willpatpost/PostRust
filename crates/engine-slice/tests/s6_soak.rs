@@ -2387,7 +2387,8 @@ fn the_worker_backed_sqlite_classification_verifies_and_stays_small() {
     // mid-body bytes are modified in the stored row; the worker's
     // full-object hash check must reject it.
     {
-        let conn = rusqlite::Connection::open(&db_path).expect("the direct connection");
+        let conn = engine_persist::sqlite::compat::Connection::open(&db_path)
+            .expect("the direct connection");
         let stored: Vec<u8> = conn
             .query_row(
                 "SELECT bytes FROM objects WHERE hash = ?1",
@@ -2400,7 +2401,7 @@ fn the_worker_backed_sqlite_classification_verifies_and_stays_small() {
         corrupted[mid] = corrupted[mid].wrapping_add(1);
         conn.execute(
             "UPDATE objects SET bytes = ?1 WHERE hash = ?2",
-            rusqlite::params![corrupted, hash.as_bytes()],
+            engine_persist::sqlite::compat::params![corrupted, hash.as_bytes()],
         )
         .expect("the corruption");
     }
@@ -2413,7 +2414,8 @@ fn the_worker_backed_sqlite_classification_verifies_and_stays_small() {
     );
     // A missing object fails closed.
     {
-        let conn = rusqlite::Connection::open(&db_path).expect("the direct connection");
+        let conn = engine_persist::sqlite::compat::Connection::open(&db_path)
+            .expect("the direct connection");
         conn.execute("DELETE FROM objects WHERE hash = ?1", [hash.as_bytes()])
             .expect("the deletion");
     }

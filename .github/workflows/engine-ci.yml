@@ -1191,7 +1191,8 @@ jobs:
       # (D-EE-10 item 4, the owner APPROVED 2026-11-27/28) The
       # LOCAL-ONLY configuration gate: engine-persist built
       # --no-default-features excludes the SQLite provider entirely —
-      # rusqlite and its bundled C toolchain never resolve; the
+      # the vendored SQLite C compile never runs (the std-only
+      # build script returns before probing for a compiler); the
       # sqlite module, the §6.1 migration, and their public types
       # are ABSENT from the crate (the documented no-default type
       # surface). This step proves the authorization's clauses on

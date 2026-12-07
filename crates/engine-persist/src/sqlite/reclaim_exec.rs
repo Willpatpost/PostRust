@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use rusqlite::{Connection, params};
+use super::compat::{Connection, params};
 
 use crate::checkpoint::CheckpointMetadata;
 use crate::hash::{Hash, hash_object};
@@ -35,7 +35,7 @@ use super::{
 /// distinction between canonical membership and a previous
 /// publication's acknowledged outcome).
 pub(super) fn verify_begin_authority_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     audit: &Hash,
     mk: &Hash,
     tier: SyncTier,
@@ -58,7 +58,7 @@ pub(super) fn verify_begin_authority_tx(
     // The shared canonical begin verifier over ONE
     // transaction-scoped reader.
     struct SqliteBeginReads<'a, 'b> {
-        tx: &'b rusqlite::Transaction<'a>,
+        tx: &'b super::compat::Transaction<'a>,
     }
     impl crate::reclaim::BeginReads for SqliteBeginReads<'_, '_> {
         fn read_record_bytes(&mut self, id: &Hash) -> Result<Vec<u8>, MediumError> {
@@ -98,7 +98,7 @@ pub(super) fn verify_begin_authority_tx(
 /// strict decode. An unreferenced same-key row is never found (and
 /// never authoritative).
 pub(super) fn find_installed_begin_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     mk: &Hash,
     expected: &crate::reclaim::ReclamationBegin,
 ) -> Result<Option<(Hash, crate::reclaim::ReclamationBegin)>, MediumError> {
@@ -205,7 +205,7 @@ pub(super) fn find_installed_begin_tx(
 /// when an installation was attempted) — the (C2-R5) identity the
 /// uncertain-commit reconciliation must be bound to.
 fn begin_reclamation_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     audit: &Hash,
     mk: &Hash,
     tick: u64,
@@ -317,7 +317,7 @@ fn begin_reclamation_tx(
 /// transaction backing both [`crate::reclaim::BeginReads`] kinds
 /// through the established hash-verifying loads.
 struct SqliteTxReads<'a, 'b> {
-    tx: &'b rusqlite::Transaction<'a>,
+    tx: &'b super::compat::Transaction<'a>,
 }
 impl crate::reclaim::BeginReads for SqliteTxReads<'_, '_> {
     fn read_record_bytes(&mut self, id: &Hash) -> Result<Vec<u8>, MediumError> {
@@ -341,7 +341,7 @@ impl crate::reclaim::BeginReads for SqliteTxReads<'_, '_> {
 /// TransactionalWalFull, surfaced only after the wrapper's
 /// successful COMMIT.
 fn begin_reclamation_v2_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     mk: &Hash,
     tick: u64,
 ) -> Result<(crate::reclaim::BeginPublicationOutcome, Option<Hash>), MediumError> {
@@ -450,7 +450,7 @@ fn begin_reclamation_v2_tx(
 /// reads — the head read and the whole walk inside ONE snapshot.
 /// READ-ONLY. An unfounded campaign refuses typed.
 pub(super) fn observe_range_terminal_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     expected: &crate::range_completion::RangeCompletionContext,
     limits: &crate::range_installation::RangeInstallationLimits,
 ) -> Result<crate::range_installation::CoordinatedObservation, MediumError> {
@@ -465,7 +465,7 @@ pub(super) fn observe_range_terminal_tx(
 /// SQLite durability grade — the read-snapshot visibility proof
 /// under the verified WAL/FULL configuration.
 pub(super) fn verify_begin_authority_v2_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     mk: &Hash,
     tier: SyncTier,
 ) -> Result<crate::reclaim::BeginAuthority, MediumError> {
@@ -479,7 +479,7 @@ pub(super) fn verify_begin_authority_v2_tx(
 }
 
 pub(super) fn reclaim_authorized_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     directive: &crate::reclaim::ReclaimDirective,
 ) -> Result<crate::reclaim::ReclaimOutcome, MediumError> {
     let (ledger, metadata, head) = authenticate_audit_tx(tx, &directive.audit_record)?;
@@ -646,7 +646,7 @@ pub(super) fn reclaim_authorized_tx(
 /// membership — the recovery-safe form without the per-unit
 /// reread).
 fn authenticate_audit_tx(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     audit_record: &Hash,
 ) -> Result<
     (
@@ -869,7 +869,7 @@ impl SqliteMedium {
     ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
         let tx = self
             .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(super::compat::TransactionBehavior::Immediate)
             .map_err(|e| sqlite_err("begin admission transaction", e))?;
         // (C2-R6) The authoritative-chain validation — the SAME
         // transaction-scoped trusted-cursor discipline the normal
@@ -929,7 +929,7 @@ impl SqliteMedium {
     ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
         let tx = self
             .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .transaction_with_behavior(super::compat::TransactionBehavior::Immediate)
             .map_err(|e| sqlite_err("v2 begin admission transaction", e))?;
         let observed = read_meta_head(&tx)?;
         if let Err(error) = validate_observed(&tx, &mut self.cursor, &mut self.walks, observed) {
@@ -980,7 +980,7 @@ pub(super) fn reconcile_begin_publication_v2(
 ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
     let tx = medium
         .conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .transaction_with_behavior(super::compat::TransactionBehavior::Immediate)
         .map_err(|_| MediumError::Chain {
             rule: "v2-begin-admission/reconcile-unverifiable",
         })?;
@@ -1091,7 +1091,7 @@ pub(super) fn reconcile_begin_publication(
 ) -> Result<crate::reclaim::BeginPublicationOutcome, MediumError> {
     let tx = medium
         .conn
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .transaction_with_behavior(super::compat::TransactionBehavior::Immediate)
         .map_err(|_| MediumError::Chain {
             rule: "begin-admission/reconcile-unverifiable",
         })?;

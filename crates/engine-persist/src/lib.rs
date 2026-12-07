@@ -47,13 +47,15 @@
 //! comparison is delivered at the Batch 2 review; the lead selects).
 //!
 //! **The `sqlite` Cargo feature (D-EE-10 item 4, owner APPROVED
-//! 2026-11-27):** the SQLite provider is an OPTIONAL dependency
-//! behind the `sqlite` feature — **ENABLED BY DEFAULT**, so ordinary
-//! consumers retain the full functionality unchanged (the
-//! `SqliteMedium` provider, the §6.1 migration, the backup capture).
-//! A `--no-default-features` build is **LOCAL-ONLY**: `rusqlite`
-//! and the bundled SQLite C compile (the F-02 measured cost) never
-//! resolve, and the type surface contracts to the local provider —
+//! 2026-11-27; depelim E-4, ruling DE-2):** the SQLite provider is
+//! OPTIONAL behind the `sqlite` feature — **ENABLED BY DEFAULT**, so
+//! ordinary consumers retain the full functionality unchanged (the
+//! `SqliteMedium` provider, the §6.1 migration, the backup capture),
+//! backed by the pinned public-domain vendored SQLite amalgamation
+//! and this crate's `sqlite::compat` FFI. A `--no-default-features`
+//! build is **LOCAL-ONLY**: the std-only build script returns before
+//! probing for a C compiler, the vendored SQLite compile never runs,
+//! and the type surface contracts to the local provider —
 //! the [`sqlite`] module (with [`SqliteMedium`],
 //! [`SqliteMediumConfig`], and the fault seam), the [`migrate`]
 //! module (with `migrate_local_to_sqlite` and its report types),

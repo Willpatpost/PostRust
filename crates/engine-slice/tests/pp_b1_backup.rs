@@ -346,7 +346,7 @@ fn backup_refuses_unrelated_and_missing_databases_without_initializing_them() {
     // campaign (the PR-2 checklist's explicit checks): its bytes,
     // schema, populated table, and journal mode all stand untouched,
     // and no backup output appears.
-    let db = rusqlite::Connection::open(dir.db()).unwrap();
+    let db = engine_persist::sqlite::compat::Connection::open(dir.db()).unwrap();
     db.execute_batch(
         "PRAGMA journal_mode=WAL;\
          CREATE TABLE inventory (id INTEGER PRIMARY KEY, item TEXT);\
@@ -358,7 +358,7 @@ fn backup_refuses_unrelated_and_missing_databases_without_initializing_them() {
     // The database's own semantic state, read back through SQLite:
     // the journal mode, the schema text, and the populated table.
     let read_state = || {
-        let db = rusqlite::Connection::open(dir.db()).unwrap();
+        let db = engine_persist::sqlite::compat::Connection::open(dir.db()).unwrap();
         let mode: String = db
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
             .unwrap();

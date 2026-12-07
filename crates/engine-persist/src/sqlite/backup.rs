@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use super::compat::Connection;
 
 use crate::medium::MediumError;
 
