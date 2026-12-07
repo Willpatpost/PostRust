@@ -4,7 +4,7 @@
 //! This is not a general SQLite wrapper: it implements exactly the
 //! observable contracts the provider and its oracle rely on, over the
 //! public-domain vendored SQLite amalgamation. The raw FFI boundary —
-//! and the crate's sole scoped `unsafe_code` exception — is `ffi`;
+//! and the provider's sole scoped `unsafe_code` exception — is `ffi`;
 //! every module above it stays safe code.
 
 pub mod backup;

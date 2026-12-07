@@ -7,8 +7,8 @@
 // would break the fidelity of the transcription (rusqlite's raw `ffi` module
 // is likewise exempt from the camel-case lint).
 #![allow(non_camel_case_types)]
-// THE CRATE'S SCOPED FFI EXCEPTION: this module owns every raw C call and
-// every `unsafe` block in the SQLite provider. The safe wrappers below are
+// THE SQLITE PROVIDER'S SCOPED FFI EXCEPTION: this module owns every raw C
+// call and every `unsafe` block in the provider. The safe wrappers below are
 // the boundary: the connection/statement/backup/error modules above it stay
 // safe code. Each block carries its own SAFETY contract.
 #![allow(unsafe_code)]
