@@ -6,6 +6,11 @@
 `engine_slice::behavior_replay` is its first consumer, the gatehouse replay
 fixture. Rhai, wasmi, the later rungs, the dependency-elimination items, and the
 dynamics layer remain future work. Companion: `FUTURE-APP.md`.
+**Amended 2026-12-07** (the owner's dependency end-state rulings): rung 2 (Rhai)
+REMOVED, rung 3's mechanism is a hand-rolled interpreter, rung 4 folded into
+rung 3, and the build/dev graph joins the end state (naga eliminated by the
+hand-rolled WGSL shader compiler). The ruling of record:
+[FUTURE-DEPS-AT-SCALE.md](FUTURE-DEPS-AT-SCALE.md).
 
 ## Scripting: support all major languages — via ONE seam, MANY hosts
 
@@ -18,21 +23,31 @@ The ladder (owner-ratified: support all major languages):
 1. **Rust-native, day 1** — gameplay code is Rust (the worlds already are); the editor
    and extension API are Rust. The Bevy-model audience. No language boundary, no GC,
    the whole codebase is the API. Iteration via watch-rebuild, not true hot reload.
-2. **Rhai as the blessed gentle path** — pure-Rust embedded scripting language: no
-   unsafe, no C, tiny, sandboxed, deterministic under a pinned version, embeds in
-   about a week. The Godot-GDScript-class experience without breaking the zero-dep
-   culture. Add when the editor's non-Rust audience materializes.
-3. **WASM as the universal adapter** — every serious AOT language compiles to it;
-   guest code is sandboxed and hot-swappable. **Use `wasmi` (the pure-Rust
-   interpreter), not `wasmtime`** (the JIT is the heaviest dependency in existence;
-   the interpreter is culture-compatible and deterministic by construction).
-   Determinism argument: WASM float semantics are specified by the standard (unlike
-   native), and the one edge — NaN payload propagation — is avoided by the engine's
-   own standing finite-validation rules at every admission boundary. Honest
-   asterisks: Rust/C/C++/Zig/TinyGo compile cleanly; C#/JS need the GC extensions or
-   runtime-in-WASM (heavier); Python means an interpreter inside WASM (very heavy).
-4. **Long-game option (years, not v1): a hand-built deterministic scripting VM** —
-   owning the "scripts replay bit-identically" wedge outright.
+2. **REMOVED 2026-12-07 (the owner's ruling - `rhai` is not adopted).** The
+   gentle-language rung is a deferred product decision whose every form is
+   zero-dep: a house dialect (GDScript-class, own spec - easier than
+   implementing another's), a visual/block language in the editor, or nothing.
+   No registry dependency in any world. Ruling of record:
+   `FUTURE-DEPS-AT-SCALE.md` (rulings 1-3).
+3. **WASM as the universal adapter** - every serious AOT language compiles to it;
+   guest code is sandboxed and hot-swappable. **Mechanism (ruled 2026-12-07): a
+   hand-rolled house interpreter** - pure safe Rust under the workspace
+   `unsafe_code = "deny"` law, WASM MVP dialect (the validator refuses everything
+   outside it), verified by the official spec test suite in CI plus differential
+   fuzzing against `wasmi` as a **temporary dev-only oracle** (sanctioned for the
+   arc, deleted before landing; `wasmi` is never a permanent dependency).
+   `wasmtime` (the JIT) was ruled out at ratification - the advisory record's
+   catastrophic escapes are JIT-class. Determinism argument unchanged: WASM float
+   semantics are specified by the standard (unlike native), and the one edge -
+   NaN payload propagation - is avoided by the engine's own standing
+   finite-validation rules at every admission boundary - now under house
+   arithmetic rather than a registry version. Honest asterisks: Rust/C/C++/Zig/
+   TinyGo compile cleanly; C#/JS need the GC extensions or runtime-in-WASM
+   (heavier); Python means an interpreter inside WASM (very heavy).
+4. **FOLDED INTO RUNG 3 (2026-12-07)** - the hand-built deterministic scripting
+   VM is no longer a long-game option; it is rung 3's chosen mechanism, sequenced
+   as a Wave-2 arc (the behavior-seam integration remains the post-alpha
+   scripting milestone).
 
 The invariant across all rungs: **scripted gameplay replays bit-identically inside the
 deterministic spine**, so time-travel debugging and rollback cover user scripts — the
@@ -63,7 +78,12 @@ static pin is not a registry dependency at runtime (pinned C snapshot, reviewed 
 **End state:** engine-core, engine-persist, engine-animation, engine-renderer,
 engine-slice literally free of registry dependencies; the platform layer the one
 asterisk until its hand-rolled backlands land. "PostRust has no dependencies" becomes
-a true front-page sentence.
+a true front-page sentence. **Extended 2026-12-07:** the build/dev graph joins the
+end state - `naga` eliminated by the hand-rolled WGSL shader compiler (DE-6
+reopened; strictly after E-5 + the DE-4 rig gate; WGSL-only with the four legacy
+GLSL shaders migrated first), `rhai` and `wasmi` never enter. The SDL3 carve is
+the sole remaining registry surface. Ruling of record:
+`FUTURE-DEPS-AT-SCALE.md`.
 
 ## Physics: BUILD OUR OWN (owner-ratified) — deterministic by construction
 

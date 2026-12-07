@@ -157,3 +157,41 @@ recorded in the seed row (commit the byte-pinned SPIR-V blobs with a
 checksum gate, keep naga as a dev-only regeneration tool) remains the
 feasible shape if a future owner ruling reopens it; reopening is the
 owner's alone.
+
+## 2026-12-07 — DE-6 REOPENED AND RULED: the full hand-rolled WGSL shader compiler
+
+The owner reopened DE-6 (the reopen right reserved above) and ruled the
+destination: **full replacement — naga leaves the build graph, the dev
+graph, and the lock entirely.** The precompiled-blob interim is NOT taken
+(throwaway against the ruled destination). The ruled shape:
+
+- **WGSL-only.** The arc's first step migrates the four legacy GLSL shaders
+  (the scene/overlay variant pairs) to WGSL; the compiler implements ONE
+  frontend. (39 of 43 authored shader files are WGSL today; every SPIR-V
+  pin moves in this arc regardless, so the migration adds no pin churn
+  beyond the arc's own.)
+- **Sequencing (hard):** the arc begins only after E-5 completes and the
+  DE-4 rig gate closes — E-5's verification law is "SPIR-V pins untouched
+  (naga unchanged)"; this arc moves every SPIR-V pin of record. One writer
+  on the pin field.
+- **The landing gate:** an owner-rig pixel-identity session across the
+  corner routes on the physical GPU (the DE-4 shape) — "valid SPIR-V" is
+  not "renders identically"; the driver is the only oracle for that. No
+  merge before the rig session.
+- **Pins and census:** every SPIR-V digest pin and spv-in round-trip test
+  moves with measured rationale; the census drops the naga tree (build
+  graph and lock, including the gated petgraph/crunchy resolutions);
+  local-only stays ZERO; the pinned-compiler law ("naga unchanged")
+  becomes unnecessary — there is no compiler left to pin.
+- **Charter:** `docs/engineering-excellence/FUTURE-DEPS-AT-SCALE.md`
+  section 4 (the full lane brief is written at dispatch time, not now —
+  the lightweight-source law; register row E-6).
+
+The same 2026-12-07 session ruled the scripting stack (the hand-rolled
+WASM interpreter; rhai and wasmi never enter — wasmi sanctioned only as the
+interpreter arc's temporary dev-only differential-fuzz oracle, deleted
+before landing). That ruling's record of record is
+`docs/engineering-excellence/FUTURE-DEPS-AT-SCALE.md` (it amends
+`FUTURE-SCRIPTING-AND-DEPS.md`, the D-EE-13 ladder); it is noted here
+because the two rulings together fix the dependency end state the campaign
+is building toward: the SDL3 carve as the sole remaining registry surface.
