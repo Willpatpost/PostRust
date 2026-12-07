@@ -6,8 +6,8 @@ replacement pricing and the WASM-interpreter security analysis). Base tree
 `d91d06a` (main, PR #200). This doc is the ruling of record for the dependency
 end-state. It **amends** [FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md)
 (the D-EE-13 ladder) and **reopens DE-6** (the dated 2026-12-07 section in
-[../depelim-rulings.md](../depelim-rulings.md); register: the E-6 row in
-[../depelim-campaign.md](../depelim-campaign.md)).
+[RULINGS.md](RULINGS.md); register: the E-6 row in
+[PROGRAM-REGISTER.md](PROGRAM-REGISTER.md)).
 
 **The end state in one sentence:** every crate in the workspace is hand-rolled or
 path-internal **except the SDL3 carve** - `sdl3`, `sdl3-sys`, `sdl3-src`, and their

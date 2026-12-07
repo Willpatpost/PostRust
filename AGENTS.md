@@ -74,8 +74,10 @@ OWNER-RATIFICATION marker - never proceed silently.
 - **Current work + roadmap**: `docs/EDITOR-ROADMAP.md` and the priorities it inherits
   from this file
 - **Campaign records** (frozen evidence): `docs/engineering-excellence/` (the
-  decision docs, the designs, the live registers; the closed-campaign record
-  set removed at the 2026-12-07 consolidation is readable at `a4ed3fb`)
+  decision docs, the designs, the live registers — `PROGRAM-REGISTER.md` the
+  lane table, `RULINGS.md` the rulings log; the closed-campaign record set
+  removed at the 2026-12-07 consolidation is readable at `a4ed3fb`, the
+  pre-pass-2 registers at `79d5b04`)
 - **Relay-orchestrator sessions**: the campaign state at
   `~/postrust-logs/review-campaign/STATE.md` (lease, queue, resume protocol — all
   orchestrator-spawned agents arrive through it and are directed here first)

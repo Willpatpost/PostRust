@@ -4,7 +4,23 @@
 before any package work. This file is the concise index; details live in the linked
 files. One status page, no monolithic log.
 
-**CURRENT STATUS (2026-12-04, at main `90e5026` = PR #145 from `ee/pp1m-mac-docs`):**
+**CURRENT STATUS (2026-12-07, at main `79d5b04` = PR #205):** the depelim
+campaign stands **4 of 5 targets landed** (E-4 the rusqlite elimination at
+PR #202, lead-verified first-hand 2026-12-07 with zero discrepancies; census
+pinned **7/7/0/45/55**; local-only ZERO since E-2), with **E-5 (the ash arc)
+in flight pod-side** and **E-6 (the hand-rolled WGSL shader compiler) queued
+behind E-5 + the DE-4 rig gate** per the 2026-12-07 rulings
+([FUTURE-DEPS-AT-SCALE.md](FUTURE-DEPS-AT-SCALE.md)). The same day's
+**docs consolidation** (owner-ruled) removed the closed record set (pass 1,
+62 files readable at `a4ed3fb`; pass 2 = the register/rulings merges —
+[PROGRAM-REGISTER.md](PROGRAM-REGISTER.md) is the one lane table,
+[RULINGS.md](RULINGS.md) the one rulings log; the source registers readable
+at `79d5b04`). Open audit items:
+[REMAINING-AUDIT-ITEMS-2026-12-07.md](REMAINING-AUDIT-ITEMS-2026-12-07.md),
+the single findings tracker. The next-actions queue: the program waves in
+PROGRAM-REGISTER.md (Wave-1 data-safety dispatch-ready).
+
+**PRIOR STATUS (2026-12-04, at main `90e5026` = PR #145 from `ee/pp1m-mac-docs`):**
 the **nov29audit engagement is CLOSED — 109/109 at the owner ceiling** (P2 12/12 /
 P3 33/33 / P4 64/64; the register closure `600641b`, final content SHA `ae6c6bf`,
 the closure run 46553139772 all 20 checks green). The two P3 items the na15 record
@@ -17,7 +33,7 @@ landing record) at `915e09c`. The governing engagement since the close is the
 **dec2 consolidation-and-cleanup campaign** (the C0 baseline
 (removed at the 2026-12-07 consolidation; readable at `a4ed3fb`), the findings register
 [dec2consolidated.md](../dec2consolidated.md), the rulings
-[dec2rulings.md](../dec2rulings.md)), its waves landed through PRs #141–#145 (the
+[RULINGS.md](RULINGS.md) (the dec2 rulings carried verbatim)), its waves landed through PRs #141–#145 (the
 register branch `docs/dec2audit` at #142, the C0 baseline branch
 `ee/dec2-c0-baseline` at #144) — this tree is the #145 product. The CI pin snapshot
 in the pins bullet below (the 2026-12-03 pp2c refresh, then the 2026-12-04 #166
@@ -45,9 +61,10 @@ end state: all five registry targets (`ash`, `rusqlite`, `sha2`, `bytemuck`,
 exception, and the local-only product build (`--no-default-features`) at ZERO
 external registry crates. Owner brief of record:
 `OWNER-BRIEF-2026-12-05-DEPELIM.md` (filed above the repo at the workspace
-root). The campaign's register is [depelim-campaign.md](../depelim-campaign.md)
-(the lane table E-0..E-5, the declared `engine-ci.yml` pen order, the settle
-records), its owner-ruling log [depelim-rulings.md](../depelim-rulings.md)
+root). The campaign's live lanes now ride in [PROGRAM-REGISTER.md](PROGRAM-REGISTER.md)
+(the one-register law, 2026-12-07: E-5/E-6 and the program waves; the
+pre-consolidation register readable at `79d5b04`), its owner-ruling log
+[RULINGS.md](RULINGS.md)
 (the seeded gate set: E-2's pre-ruled bytemuck shape, E-4's owner-shape-gated
 rusqlite decision, E-5.1's ratification requirement, the final ash landing's
 owner-rig gate, `naga` tabled unruled), and its measured baseline
@@ -231,6 +248,8 @@ snapshot above.
 | `FUTURE-APP.md` | the engine-app product plan (owner-ratified direction, D-EE-13) |
 | `FUTURE-SCRIPTING-AND-DEPS.md` | the scripting ladder, dependency elimination, build-own physics (D-EE-13; amended 2026-12-07 per the rulings below) |
 | [`FUTURE-DEPS-AT-SCALE.md`](FUTURE-DEPS-AT-SCALE.md) | the dependency end-state rulings of 2026-12-07 (owner-ratified): the hand-rolled WASM interpreter (Wave-2, wasmi a temporary dev-only fuzz oracle), the hand-rolled WGSL shader compiler (DE-6 reopened, after E-5 + DE-4), rhai removed, the SDL3-carve-only ledger, the evidence base and the difficulty taxonomy |
+| [`PROGRAM-REGISTER.md`](PROGRAM-REGISTER.md) | the one lane table (the one-register law, 2026-12-07): every live lane — depelim E-5/E-6, the dec2 remainders, the program waves — one row set, plus the standing rules; the pre-consolidation registers readable at `79d5b04` |
+| [`RULINGS.md`](RULINGS.md) | the one rulings log (the one-rulings law, 2026-12-07): the dec2 + depelim logs carried verbatim, append-only from here; rulings arrive as commits on main |
 | [`REMAINING-AUDIT-ITEMS-2026-12-07.md`](REMAINING-AUDIT-ITEMS-2026-12-07.md) | the consolidated remaining-audit-items register (2026-12-07): every remaining item across the six audits - foundation F01-F27, the nov29audit qualified remainders, the dec2 gated/parked/queued rows, the inherited owner-side queues, the dependency end-state - with the resolved-and-dropped accounting and the cross-audit dedupe map |
 
 ## Standing constraints (every lane brief inherits)
