@@ -233,6 +233,7 @@ snapshot above.
 | `FUTURE-APP.md` | the engine-app product plan (owner-ratified direction, D-EE-13) |
 | `FUTURE-SCRIPTING-AND-DEPS.md` | the scripting ladder, dependency elimination, build-own physics (D-EE-13; amended 2026-12-07 per the rulings below) |
 | [`FUTURE-DEPS-AT-SCALE.md`](FUTURE-DEPS-AT-SCALE.md) | the dependency end-state rulings of 2026-12-07 (owner-ratified): the hand-rolled WASM interpreter (Wave-2, wasmi a temporary dev-only fuzz oracle), the hand-rolled WGSL shader compiler (DE-6 reopened, after E-5 + DE-4), rhai removed, the SDL3-carve-only ledger, the evidence base and the difficulty taxonomy |
+| [`REMAINING-AUDIT-ITEMS-2026-12-07.md`](REMAINING-AUDIT-ITEMS-2026-12-07.md) | the consolidated remaining-audit-items register (2026-12-07): every remaining item across the six audits - foundation F01-F27, the nov29audit qualified remainders, the dec2 gated/parked/queued rows, the inherited owner-side queues, the dependency end-state - with the resolved-and-dropped accounting and the cross-audit dedupe map |
 
 ## Standing constraints (every lane brief inherits)
 
