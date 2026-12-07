@@ -226,7 +226,9 @@ they are not unrelated code defects.
   register §2.4.
 - **Night settle record (lead rows pass, 2026-12-04 night, post-#167):** the
   owner's night rulings arrived relay-delivered (armed relay, fired verbatim
-  22:05:22Z; archived rig-side in the ergo archive — the ruling of record until
+  22:05:22Z; archived rig-side in the owner's local evidence store -
+  `~/postrust-local-evidence/RELAY-2026-12-04-night.md`, moved 2026-12-06 from
+  the ergo archive at machine cleanup - the ruling of record until
   the dec2rulings fold): **CD-18 RATIFIED** (07's budgets §7.2–7.8 are
   acceptance gates; 144/240 stay qualification tiers), **CD-17 CONFIRMED** (the
   W-union folds, no new rows), **the R2 staircase CONFIRMED** (D2 after the hub
