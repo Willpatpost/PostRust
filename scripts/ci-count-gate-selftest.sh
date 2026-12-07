@@ -869,7 +869,7 @@ fi
 # silent sed no-op is itself detected, the AUD-CI-01 lesson); a
 # doctored gate comparing a literal where the variable belongs (the
 # 74/64/72 class) breaks the variable-enforcement census.
-echo "dependency census (depelim E-2):"
+echo "dependency census (depelim E-4):"
 depscript=scripts/dep-census.sh
 if [ -f "$depscript" ]; then
   note "the census script is present"
@@ -977,6 +977,17 @@ fi
 # the build-inclusive shape — they cross from outside the delta to
 # inside it (36 = 32 + the four; 51 − 15 MEASURED at the folded
 # tree, origin/main 384af46 + this lane).
+# (depelim E-4, 2026-12-07, the rusqlite elimination lane, ruling
+# DE-2 Shape B) the vendored SQLite 3.54.1 amalgamation + the
+# zero-dependency compat FFI replace the rusqlite registry tree:
+# the default tree loses all eight SQLite-family externals, so
+# default − presentation moves 8 -> 0 (the SQLite provider adds NO
+# registry crates; 7 − 7 MEASURED). The build-inclusive shape
+# loses six of the eight — hashbrown and foldhash remain through
+# the renderer's build tree — so builddeps − default moves
+# 36 -> 38 (45 − 7 MEASURED), the two survivors widening the delta.
+# The lock moves 70 -> 55 (the eight plus the wasm-side family).
+# Local-only and the presentation-only tree are untouched.
 census_default=$(sed -n 's/^expected_default=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
 census_presentation=$(sed -n 's/^expected_presentation=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
 census_local=$(sed -n 's/^expected_local=\([0-9][0-9]*\)$/\1/p' "$depscript" | head -1)
@@ -988,8 +999,8 @@ if [ -n "$census_default" ] && [ -n "$census_presentation" ] && [ -n "$census_lo
   census_delta_sqlite=$((census_default - census_presentation))
   census_delta_build=$((census_builddeps - census_default))
   [ "$census_delta_pres" -eq 7 ] && note "presentation − local = $census_delta_pres (the presentation tree: ash, libc, libloading, sdl3, sdl3-sys, bitflags, cfg-if — the e-1 + e-3 composed membership, see the reconciliation note above)" || failed "presentation − local = $census_delta_pres (want 7 — the presentation-tree decomposition moved without reconciliation)"
-  [ "$census_delta_sqlite" -eq 8 ] && note "default − presentation = $census_delta_sqlite (the sqlite tree)" || failed "default − presentation = $census_delta_sqlite (want 8 — the sqlite-tree decomposition moved without reconciliation)"
-  [ "$census_delta_build" -eq 36 ] && note "builddeps − default = $census_delta_build (the build tree incl. the four naga-reached proc-macro crates — the depelim E-2 composed delta, see the reconciliation note above)" || failed "builddeps − default = $census_delta_build (want 36 — the build-tree decomposition moved without reconciliation)"
+  [ "$census_delta_sqlite" -eq 0 ] && note "default − presentation = $census_delta_sqlite (the vendored SQLite provider adds no registry crates — the depelim E-4 named zero)" || failed "default − presentation = $census_delta_sqlite (want 0 — the sqlite-tree decomposition moved without reconciliation)"
+  [ "$census_delta_build" -eq 38 ] && note "builddeps − default = $census_delta_build (the build tree incl. the four naga-reached proc-macro crates — the depelim E-4 composed delta, see the reconciliation note above)" || failed "builddeps − default = $census_delta_build (want 38 — the build-tree decomposition moved without reconciliation)"
   [ "$census_lock" -ge "$census_builddeps" ] && note "lock ($census_lock) carries every target's resolution (≥ builddeps $census_builddeps)" || failed "lock ($census_lock) < builddeps ($census_builddeps) — the lock is a superset of any host graph by construction"
 else
   failed "census pin literals incomplete (default='$census_default' presentation='$census_presentation' local='$census_local' builddeps='$census_builddeps' lock='$census_lock')"

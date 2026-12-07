@@ -204,13 +204,32 @@ lock_count=$(count_externals "$tmp/lock-names.txt")
 # pre-fold lane run at the e-1 base measured 23/15/9/59/78 — all
 # five mismatches, exit 1, the gate bites; the post-fold runs are
 # green.
-expected_default=15
+# (depelim E-4, 2026-12-07, the rusqlite elimination lane, ruling
+# DE-2 Shape B) engine-persist retired the `rusqlite` registry
+# dependency and now compiles the public-domain vendored SQLite
+# 3.54.1 amalgamation through its own zero-dependency `sqlite::compat`
+# FFI. The default tree loses all eight SQLite-family externals
+# (rusqlite, libsqlite3-sys, fallible-iterator,
+# fallible-streaming-iterator, hashlink, hashbrown, foldhash,
+# smallvec) — and the SQLite provider now adds ZERO registry
+# crates, so default equals the presentation tree. The
+# build-inclusive shape loses six of the eight (hashbrown and
+# foldhash remain through the renderer's build tree, widening the
+# build delta 36 -> 38), and the lock loses fifteen (the eight
+# above plus the wasm-side rusqlite/sqlite-wasm-rs family:
+# bumpalo, js-sys, rsqlite-vfs, rustversion, sqlite-wasm-rs, and
+# the four wasm-bindgen crates). The presentation-only tree and
+# local-only are untouched — MEASURED at this lane tree with this
+# script's own commands as 15 -> 7 / 7 -> 7 / 0 -> 0 / 51 -> 45 /
+# 70 -> 55; the pre-re-pin run raised all three mismatches, exit 1,
+# the gate bites; the post-re-pin run is green.
+expected_default=7
 expected_presentation=7
 expected_local=0
-expected_builddeps=51
-expected_lock=70
+expected_builddeps=45
+expected_lock=55
 
-echo "dependency census (depelim E-2):"
+echo "dependency census (depelim E-4):"
 note "default (sqlite + presentation): $default_count external crates (expected $expected_default)"
 note "presentation, no sqlite: $presentation_count external crates (expected $expected_presentation)"
 note "local-only: $local_count external crates (expected $expected_local)"
