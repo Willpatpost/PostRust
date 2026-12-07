@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, params};
+use crate::sqlite::compat::{Connection, params};
 
 use crate::checkpoint::{
     CheckpointMetadata, ReclaimedIndexEntry, SkipEntry, chain_range_digest, compute_digest_seed,

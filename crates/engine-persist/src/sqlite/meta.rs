@@ -5,7 +5,7 @@
 //! configuration, and the transactional migration activation.
 //! These change when the database's own metadata shape changes.
 
-use rusqlite::{Connection, TransactionBehavior, params};
+use super::compat::{Connection, TransactionBehavior, params};
 
 use std::time::{Duration, Instant};
 

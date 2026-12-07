@@ -4,7 +4,7 @@
 //! classification, and the hash-verified row loads. These change
 //! when the table-level storage discipline changes.
 
-use rusqlite::{Connection, params};
+use super::compat::{Connection, params};
 
 use crate::hash::{Hash, hash_object};
 use crate::medium::{AppendOutcome, MediumError, StoredObject, UnknownReason};
@@ -19,7 +19,7 @@ use super::{
 /// The transaction's insert phases: every object insert-once with
 /// verify-on-retry, the fault windows, and the record row.
 pub(super) fn append_inserts(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     cursor: &Option<SqliteCursor>,
     record: &RevisionRecord,
     objects: &[StoredObject],
@@ -80,7 +80,7 @@ pub(super) fn append_inserts(
 /// rewritten (it is the evidence; SQLite is never modified in place
 /// outside transactions).
 pub(super) fn insert_object_once(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     cursor: &Option<SqliteCursor>,
     object: &StoredObject,
 ) -> Result<(), MediumError> {
@@ -128,7 +128,7 @@ pub(super) fn insert_object_once(
 /// `duplicate-idempotency-key` chain rule (nothing installed; retry
 /// only with corrected input).
 pub(super) fn insert_record_once(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &super::compat::Transaction<'_>,
     record: &RevisionRecord,
     record_bytes: &[u8],
     record_id: &Hash,
@@ -193,7 +193,7 @@ pub(super) fn insert_record_once(
 /// injected one) is `Unknown{RollbackUncertain}` — the disposition is
 /// genuinely unknown.
 pub(super) fn rollback_or_unknown(
-    tx: rusqlite::Transaction<'_>,
+    tx: super::compat::Transaction<'_>,
     fault: &Option<SqliteFaultControl>,
     error: MediumError,
 ) -> Result<AppendOutcome, MediumError> {
@@ -252,8 +252,8 @@ pub(super) fn object_length(conn: &Connection, hash: &Hash) -> Result<u64, Mediu
 }
 
 /// (T29) Reads the streaming continuation window at `offset`
-/// (0-based) into `buf` — the substr window (the pinned rusqlite's
-/// incremental blob I/O is feature-gated off; this is the design's
+/// (0-based) into `buf` — the substr window (the compat surface
+/// deliberately exposes no incremental blob I/O; this is the design's
 /// sanctioned `substr` substrate — pure SQL, no new dependency, every
 /// window inside the caller's coordination scope exactly as the
 /// whole-row read always was).
@@ -374,7 +374,7 @@ pub(super) fn record_exists(conn: &Connection, id: &Hash) -> Result<bool, Medium
         |_| Ok(()),
     ) {
         Ok(()) => Ok(true),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        Err(super::compat::Error::QueryReturnedNoRows) => Ok(false),
         Err(error) => Err(sqlite_err("record exists", error)),
     }
 }

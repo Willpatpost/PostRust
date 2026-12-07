@@ -438,10 +438,10 @@ fn the_sqlite_fence_refuses_the_deleted_row_between_admission_and_publication() 
     // The committed delete through a second connection (the
     // production provider's own table).
     let vanished = reused[3];
-    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let conn = engine_persist::sqlite::compat::Connection::open(&db_path).unwrap();
     conn.execute(
         "DELETE FROM objects WHERE hash = ?1",
-        rusqlite::params![vanished.as_bytes()],
+        engine_persist::sqlite::compat::params![vanished.as_bytes()],
     )
     .unwrap();
     drop(conn);
@@ -456,12 +456,12 @@ fn the_sqlite_fence_refuses_the_deleted_row_between_admission_and_publication() 
     assert_eq!(medium.head().unwrap().unwrap(), head);
     // The successor's rows were never inserted (the transaction
     // rolled back before the inserts).
-    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let conn = engine_persist::sqlite::compat::Connection::open(&db_path).unwrap();
     for chunk in &successor.chunks {
         let present: i64 = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM objects WHERE hash = ?1)",
-                rusqlite::params![chunk.hash().as_bytes()],
+                engine_persist::sqlite::compat::params![chunk.hash().as_bytes()],
                 |row| row.get(0),
             )
             .unwrap();
@@ -503,10 +503,10 @@ fn the_worker_transport_relays_the_fence_refusal() {
 
     // The committed delete through a second connection.
     let vanished = reused[5];
-    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let conn = engine_persist::sqlite::compat::Connection::open(&db_path).unwrap();
     conn.execute(
         "DELETE FROM objects WHERE hash = ?1",
-        rusqlite::params![vanished.as_bytes()],
+        engine_persist::sqlite::compat::params![vanished.as_bytes()],
     )
     .unwrap();
     drop(conn);

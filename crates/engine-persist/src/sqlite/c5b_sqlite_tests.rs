@@ -35,14 +35,18 @@ use crate::reclaim::{
 /// inserted through the store's own one-shot helpers inside a
 /// short transaction, the meta head updated at the end.
 struct SqliteDirectBuilder<'a> {
-    conn: &'a mut rusqlite::Connection,
+    conn: &'a mut super::compat::Connection,
     head: Hash,
     head_epoch: u64,
     tick: u64,
 }
 
 impl SqliteDirectBuilder<'_> {
-    fn new(conn: &mut rusqlite::Connection, seed: Hash, epoch: u64) -> SqliteDirectBuilder<'_> {
+    fn new(
+        conn: &mut super::compat::Connection,
+        seed: Hash,
+        epoch: u64,
+    ) -> SqliteDirectBuilder<'_> {
         SqliteDirectBuilder {
             conn,
             head: seed,
@@ -407,7 +411,7 @@ fn the_sqlite_snapshot_binds_before_a_later_commit() {
     // head moves on disk) — raw, because SqliteMedium::open's
     // cold walk would traverse into the campaign's virtual seed
     // below the MK and refuse.
-    let mut second = rusqlite::Connection::open(&path).unwrap();
+    let mut second = super::compat::Connection::open(&path).unwrap();
     let later_payload = {
         let mut enc = engine_core::Encoder::new();
         enc.write_str("sektor7/save/1");

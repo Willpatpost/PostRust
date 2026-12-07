@@ -25,7 +25,7 @@
 
 use std::collections::BTreeSet;
 
-use rusqlite::Connection;
+use super::compat::Connection;
 
 use crate::chain_walk::{
     ChainReads, STREAM_CHUNK_BYTES, ValidationOutcome, VerifiedPrefix, WalkCursor, WalkedChain,
@@ -81,9 +81,10 @@ impl ChainReads for SqliteChainReads<'_> {
     // (T29) The streaming verified read over the sqlite medium: the
     // leading window through the prefix op, the positioned
     // continuation through `substr` windows bounded by the row's
-    // known length (the pinned rusqlite's incremental blob I/O is
-    // feature-gated off — the design's sanctioned substrate fallback)
-    // — the SHA-256 folds every window, the identity mismatch
+    // known length (the compat surface deliberately exposes no
+    // incremental blob I/O — the design's sanctioned pure-SQL
+    // substrate fallback) — the SHA-256 folds every window, the
+    // identity mismatch
     // refusing as the referenced corruption the whole-row load always
     // refused. Every statement runs inside the caller's coordination
     // scope (the walk's transaction), the whole-row read's own
