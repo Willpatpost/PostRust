@@ -32,10 +32,12 @@ work, with Vulkan presentation on top.
 The maintained, always-current index is the engineering-excellence
 control plane:
 [`docs/engineering-excellence/README.md`](docs/engineering-excellence/README.md)
-— integrated capabilities with landing SHAs, what is in flight, measured
+- integrated capabilities with landing SHAs, what is in flight, measured
 coverage, and the next-actions queue. The detail records live alongside
-it: [`FINDINGS.md`](docs/engineering-excellence/FINDINGS.md) (the finding
-register), [`DECISIONS.md`](docs/engineering-excellence/DECISIONS.md)
+it: [`REMAINING-AUDIT-ITEMS-2026-12-07.md`](docs/engineering-excellence/REMAINING-AUDIT-ITEMS-2026-12-07.md)
+(the consolidated findings tracker - the single home for every open
+audit item),
+[`DECISIONS.md`](docs/engineering-excellence/DECISIONS.md)
 (the program decision ledger) and
 [`designs/`](docs/engineering-excellence/designs/) (the architecture
 decision records for the simulation, persistence, renderer and
