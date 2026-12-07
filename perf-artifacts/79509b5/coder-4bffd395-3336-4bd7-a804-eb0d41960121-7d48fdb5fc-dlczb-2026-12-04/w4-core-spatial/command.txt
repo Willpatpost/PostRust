@@ -1,1 +1,0 @@
-cargo test -p engine-core --lib -- --nocapture

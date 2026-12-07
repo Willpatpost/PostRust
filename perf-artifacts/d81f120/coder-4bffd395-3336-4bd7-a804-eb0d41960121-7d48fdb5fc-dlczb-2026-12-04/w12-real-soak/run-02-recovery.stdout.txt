@@ -1,8 +1,0 @@
-demo-persist: dir=/tmp/opencode/perf-baseline-real-soak headless=true ticks=30 action-at=none fps=60 frames=none present=fifo validation=Auto overlay=true scenario=none soak-wall-seconds=none
-Slice 0 integration demonstration — headless report
-  campaign: recovered · db /tmp/opencode/perf-baseline-real-soak/campaign.db · journal /tmp/opencode/perf-baseline-real-soak/journal.t1
-  recovered at tick 399 · restored fingerprint e13e05f4e4dedddf · restored cfg a39c2af8634b6ada
-  complete boundary time (tick + confirmation + action lifecycle): p50 0.015 ms · p95 0.024 ms · max 0.155 ms (30 samples)
-  full-run boundary max 0.155 ms at campaign tick 400 (survives the rolling window)
-  closed at tick 429 · ticks due 429 · outstanding 0 · conservation true · stage4 fingerprint 2ec7facdaa0d793b
-  close: final 5712b904d498e4fb80fab459e4164c4623dd273241d1a33611a8ec40d9b1940b · checkpoint true · required settled true · failure None

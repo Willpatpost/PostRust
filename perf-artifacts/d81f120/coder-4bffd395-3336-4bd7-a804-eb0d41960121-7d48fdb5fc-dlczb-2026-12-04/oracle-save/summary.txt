@@ -1,6 +1,0 @@
-# oracle-save — correctness
-
-comparison verdict: double-run outputs BYTE-IDENTICAL (the pins are stable across processes)
-save pins unmoved: save-len=1209 save-fnv=c6c1b46c7d21843b
-
-raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).

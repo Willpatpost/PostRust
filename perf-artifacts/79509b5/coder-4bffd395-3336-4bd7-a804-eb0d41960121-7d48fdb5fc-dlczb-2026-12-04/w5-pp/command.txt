@@ -1,1 +1,0 @@
-cargo test -p engine-slice --features engine-slice/crash-test-seams --test pp_b1_backup --test pp_b1_migration --test pp_b1_sqlite_lifecycle --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b3_reclaim --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_orchestrated --test pp_b4_pending --test pp_b4_seam --test pp_b4_worker -- --nocapture

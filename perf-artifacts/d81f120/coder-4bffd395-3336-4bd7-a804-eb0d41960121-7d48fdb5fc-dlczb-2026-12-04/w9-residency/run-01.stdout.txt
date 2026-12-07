@@ -1,9 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s
-     Running tests/p2_migration_residency.rs (/tmp/opencode/dec2-wbase-build3/debug/deps/p2_migration_residency-84dc3e51a3fbd653)
-
-running 2 tests
-test child_entry ... ok
-test migration_peak_residency_is_one_revision_not_the_suffix ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.11s
-

@@ -1,1 +1,0 @@
-/tmp/opencode/dec2-w2w5-build/release/engine-slice --sim  (twice; logical digest lines compared)

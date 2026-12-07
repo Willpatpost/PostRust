@@ -1,6 +1,0 @@
-soak: application loop for 5s (real driver), 60 fps target ...
-loop summary: 301 frames over 5.0s — frame interval avg 16.61 ms · p50 16.67 · p95 16.67 · p99 16.67 · max 16.67 ms (quit: Callback)
-intervals: exact whole-run retention — 301 samples
-resident memory: 3456 KiB -> 4608 KiB (+1152 KiB)
-resident memory trend: 4608 KiB -> 4608 KiB over 5 samples (1 per 60 frames)
-note (Stage 1 authorization): a soak with no observed memory growth is not proof that all memory leaks are impossible.

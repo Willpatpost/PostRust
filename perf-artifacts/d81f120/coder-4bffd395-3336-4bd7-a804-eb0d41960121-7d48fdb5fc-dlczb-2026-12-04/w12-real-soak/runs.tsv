@@ -1,3 +1,0 @@
-label	file	exit	wall_ms	peak_rss_kib	vmhwm_kib
-soak-window	run-01-soak-window.stdout.txt	0	40523	1152	1152
-recovery	run-02-recovery.stdout.txt	0	420	14976	14976

@@ -1,1 +1,0 @@
-/tmp/opencode/dec2-w2w5-build/release/engine-slice --benchmark-perf-sweep queued-10000

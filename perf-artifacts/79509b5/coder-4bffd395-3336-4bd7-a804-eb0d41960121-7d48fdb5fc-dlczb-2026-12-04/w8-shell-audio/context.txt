@@ -1,2 +1,0 @@
-cwd	/home/coder/PostRust-worktrees/dec2-w2w5
-env	ambient pod environment; SDL dummy driver forced in-test; the /proc sampler observes the cargo parent — the battery's own printed rss lines are the memory evidence

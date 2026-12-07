@@ -1,5 +1,0 @@
-# w4-core-spatial — correctness
-
-battery totals: 467 passed / 0 failed / 1 ignored across 1 result lines
-
-raw samples: every run's full stdout+stderr is retained in this directory (never summarized away).
