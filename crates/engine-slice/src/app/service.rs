@@ -1919,6 +1919,182 @@ mod tests {
         remove_scratch_root(&root);
     }
 
+    /// (The wave-1a integration exit) Builds the backup lane's
+    /// joint-acceptance fixture archive — the RATIFIED oracle
+    /// inputs (plan §2 Wave-1b): a closed disposable v2 project
+    /// whose two objects carry two references to SHARED content
+    /// and one reference to a DISTINCT payload, plus a real v1
+    /// project (the migration fixture), plus the oracle manifest
+    /// (the acknowledged head, IDs, translations, the
+    /// referenced-asset inventory, and every asset's identity and
+    /// byte length). `#[ignore]`d — the sample-generator precedent:
+    /// it writes REAL projects at a chosen target, never a scratch
+    /// witness; run explicitly with the archive path deliberate:
+    /// `WAVE_1A_FIXTURE_ARCHIVE=<dir> cargo test -p engine-slice
+    /// --lib archive_joint_acceptance_fixtures -- --ignored`.
+    #[test]
+    #[ignore = "writes the real fixture archive (set WAVE_1A_FIXTURE_ARCHIVE)"]
+    fn archive_joint_acceptance_fixtures() {
+        let archive = std::env::var("WAVE_1A_FIXTURE_ARCHIVE")
+            .expect("the archive path is deliberate: set WAVE_1A_FIXTURE_ARCHIVE=<dir>");
+        let target = std::path::PathBuf::from(archive);
+        let _ = fs::remove_dir_all(&target);
+        fs::create_dir_all(&target).unwrap();
+
+        // The v2 project: shared + distinct art across two objects.
+        let dir = target.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        assert_eq!(service.object().id, 1);
+        let shared_bytes = admitted_asset("postrust/joint-shared/1", b"joint-acceptance-shared");
+        let distinct_bytes =
+            admitted_asset("postrust/joint-distinct/1", b"joint-acceptance-distinct");
+        let shared = service
+            .register_asset(AssetKind::StaticMesh, shared_bytes.clone())
+            .unwrap()
+            .reference;
+        let distinct = service
+            .register_asset(AssetKind::StaticMesh, distinct_bytes.clone())
+            .unwrap()
+            .reference;
+        // Object 1 carries the shared reference; a real move records
+        // a distinct translation.
+        service.attach_asset(shared).unwrap();
+        service
+            .apply_edit(EditOp::MoveObject {
+                id: 1,
+                translation: [1.25, 0.0, -1.5],
+            })
+            .unwrap();
+        // Object 2 carries the shared reference AND the distinct
+        // one — two references to the shared content in one
+        // document, plus another distinct payload.
+        let second = service
+            .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+            .unwrap();
+        let mut object = service.object_with(second).unwrap().clone();
+        object.assets = vec![shared, distinct];
+        object.assets.sort_by_key(|reference| reference.hash);
+        let edited = service.document().with_object(object).unwrap();
+        let saved = service.save_document(&edited).unwrap();
+        assert!(
+            saved.changed,
+            "the second object's references are a real revision"
+        );
+
+        // The v1 project: one moved object, no assets — checkpointed
+        // so the fixture's store.db is self-contained (no live WAL:
+        // a copier taking the database alone must not miss frames).
+        let v1_dir = target.join("v1-project");
+        create_v1_project(&v1_dir, &[[1.25, 0.0, -1.5]]);
+
+        // The oracle manifest: everything the backup lane's joint
+        // acceptance compares — the acknowledged head, the IDs and
+        // translations, the referenced-asset inventory (bound to the
+        // same head), and every asset's identity and byte length.
+        // Capture the oracle's view before the close consumes the
+        // service.
+        let next_id = service.document().next_id();
+        let objects: Vec<(u64, String, [f32; 3], Vec<AssetRef>)> = service
+            .objects()
+            .iter()
+            .map(|object| {
+                (
+                    object.id,
+                    object.name.clone(),
+                    object.translation,
+                    object.assets.clone(),
+                )
+            })
+            .collect();
+        service.close().unwrap();
+        let mut medium = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = medium.head().unwrap().expect("a founded project");
+        drop(medium);
+        let inventory = super::scene::referenced_assets_root(&dir).unwrap();
+        assert_eq!(inventory.head, Some(head));
+        let super::scene::AssetInventoryScope::HeadAndRetainedUndo { revisions_walked } =
+            inventory.scope
+        else {
+            panic!("the ratified scope is the retained-undo window");
+        };
+        let mut manifest = String::new();
+        manifest.push_str("# wave-1a joint-acceptance fixture oracle\n");
+        manifest.push_str(
+            "# generated by archive_joint_acceptance_fixtures (the service battery's\n\
+             # #[ignore]d entry; the generator is the provenance)\n\n",
+        );
+        manifest.push_str("[project]\n");
+        manifest.push_str(&format!("root = {}\n", dir.display()));
+        manifest.push_str(&format!("acknowledged_head = {}\n", head.hex()));
+        manifest.push_str(&format!(
+            "inventory_revisions_walked = {revisions_walked}\n"
+        ));
+        manifest.push_str(&format!("next_id = {next_id}\n"));
+        for (id, name, translation, references) in &objects {
+            manifest.push_str(&format!("object {id} {name:?} at {translation:?}\n"));
+            for reference in references {
+                manifest.push_str(&format!(
+                    "  reference {} {}\n",
+                    reference.hash.hex(),
+                    engine_persist::hash::hash_object(
+                        &fs::read(dir.join("assets").join(reference.hash.hex())).unwrap()
+                    )
+                    .hex()
+                ));
+            }
+        }
+        manifest.push_str("\n[v1-project]\n");
+        manifest.push_str(&format!("root = {}\n", v1_dir.display()));
+        let mut audit = SqliteMedium::open_read_only(v1_dir.join("store.db")).unwrap();
+        manifest.push_str(&format!(
+            "acknowledged_head = {}\n",
+            audit.head().unwrap().expect("a founded project").hex()
+        ));
+        drop(audit);
+        manifest.push_str("\n[assets]\n");
+        for (label, bytes, reference) in [
+            ("shared", shared_bytes.clone(), shared),
+            ("distinct", distinct_bytes.clone(), distinct),
+        ] {
+            let stored = fs::read(dir.join("assets").join(reference.hash.hex())).unwrap();
+            assert_eq!(stored, bytes, "the stored bytes are the offered bytes");
+            manifest.push_str(&format!(
+                "{label} = {} bytes={}\n",
+                reference.hash.hex(),
+                bytes.len()
+            ));
+        }
+        // The archive's own acceptance: the project reopens with
+        // the oracle's values and every reference resolves.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.object_with(1).unwrap().translation,
+            [1.25, 0.0, -1.5]
+        );
+        assert_eq!(
+            reopened.object_with(second).unwrap().translation,
+            [3.0, 4.0, -5.0]
+        );
+        assert_eq!(reopened.read_asset(&shared).unwrap(), shared_bytes);
+        assert_eq!(reopened.read_asset(&distinct).unwrap(), distinct_bytes);
+        reopened.close().unwrap();
+
+        // The archive's final shape: both databases checkpointed —
+        // self-contained, no live WAL (a copier taking store.db
+        // alone must not miss frames) — and the empty sidecars a
+        // read connection may have created removed (the projects
+        // are closed; the lock files are inert relics).
+        for project in [&dir, &v1_dir] {
+            let mut checkpoint = SqliteMedium::open_existing(project.join("store.db")).unwrap();
+            engine_persist::CanonicalMedium::checkpoint(&mut checkpoint).unwrap();
+            drop(checkpoint);
+            for sidecar in ["store.db-wal", "store.db-shm", "journal.t1.lock"] {
+                let _ = fs::remove_file(project.join(sidecar));
+            }
+        }
+        fs::write(target.join("ORACLE.txt"), manifest).unwrap();
+    }
+
     /// D2 (f): play derives from the authored value by value; the
     /// runtime session can advance without reaching back into the
     /// service's document.
