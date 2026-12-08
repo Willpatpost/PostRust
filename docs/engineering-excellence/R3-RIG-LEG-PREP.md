@@ -35,7 +35,8 @@ The M5 gate's headless replay/sample checks, run headless
 settled head. Full evidence: the lane report
 (`~/postrust-logs/review-campaign/reports/dec2-r3prep-39a22c2.md`) and the
 raw logs (`/tmp/opencode/r3prep-*.log`, the campaign logs dir per the relay's
-standing rule). Every command exited 0; **no pin moved**.
+standing rule) — both dead paths from the previous pod; the tables below are
+the surviving in-tree record. Every command exited 0; **no pin moved**.
 
 | Check | Command (CI-verbatim where CI runs it) | Exit | Result |
 |---|---|---:|---|
@@ -250,4 +251,5 @@ names what was reachable and how).
   `RIG-SESSION-2026-12-01.md` (the device-bar closure record).
 - Lane evidence: the pod-side leg report
   `~/postrust-logs/review-campaign/reports/dec2-r3prep-39a22c2.md` (full
-  commands, exits, raw log paths).
+  commands, exits, raw log paths) — a dead previous-pod path; the §0 tables
+  are the surviving in-tree record.

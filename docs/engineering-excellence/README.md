@@ -97,11 +97,12 @@ companions from actuals only). The nov29audit P2 wave is landed (the durable-inp
 bounds, the public-path panics, the exact-arithmetic edges, the soak-flag
 strictness, the revision-grouped restage, the DOCS-02/03 control-plane refresh);
 the P3 waves landed lane by lane to the engagement close (the closure record
-lives in the 2026-12-04 snapshot above). The relay state (lease, queue, the
-sitting orchestrator) lives outside the repo in
-`~/postrust-logs/review-campaign/STATE.md` + `LOG.md` — the campaign
-discipline is unchanged: verify-before-merge, pins only from measured actuals,
-recursive audits.
+lives in the 2026-12-04 snapshot above). The relay state (the sitting
+orchestrator: active tasks, heartbeat log, pending instructions) lives outside
+the repo at `~/orchestration/state.md` with its charter
+(`~/orchestration/charter.md`; service logs under `~/.local/state/opencode/`)
+— the campaign discipline is unchanged: verify-before-merge, pins only from
+measured actuals, recursive audits.
 
 - **Baseline:** `main` @ `5b9316742b2f9fe4d0fca2a9743275f91a2ff6aa` = tag
   `pre-excellence-5b93167` (unchanged; the charter's one permitted tag).

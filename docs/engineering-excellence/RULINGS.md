@@ -98,7 +98,8 @@ content was lead-authored and proven zero-delta post-hoc. The verbatim relay is
 filed POD-SIDE, external to this repo, at
 `~/postrust-logs/review-campaign/reports/dec2-owner-morning-rulings-2026-12-04-contact.md`
 — not verifiable rig-side, and later removed by the owner-ordered pod
-session/transcript cleanup before export)
+session/transcript cleanup before export; the pod that carried it is
+gone too)
 
 Ruled beyond the four CD rows above (same set, same authority):
 
@@ -193,7 +194,8 @@ record: #165's body claim "this lane never merges" was falsified by its own
 merge — the claim is retired (lanes merge when their verdict lands, through
 the lead channel); and the pod-side provenance store
 (`~/postrust-logs/review-campaign/reports/`) was removed by owner-ordered pod
-session/transcript cleanup before export — the only independent provenance for
+session/transcript cleanup before export, and the pod itself is since gone —
+the only independent provenance for
 the morning-rulings contact record was lost with it. Standing direction: any
 future pod-side deletion exports to the ergo archive FIRST
 (`PostRust-ergo-archive/`, outside this public repo) before the delete runs.

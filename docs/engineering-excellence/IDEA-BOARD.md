@@ -13,9 +13,11 @@ D-EE-13 in [DECISIONS.md](DECISIONS.md) (see §5) — this board is the campaign
 beneath it, not a rival of it.
 
 **Pointer convention (inherited from the register):** `reports/<name>.md` and
-`logs/<name>.log` live in the campaign logs directory
-(`~/postrust-logs/review-campaign/`), OUTSIDE this repository; everything else is
-in-tree. Row references (`R4`, `E8`, …) are [REVIEW-REGISTER.md](REVIEW-REGISTER.md)
+`logs/<name>.log` lived in the campaign logs directory
+(`~/postrust-logs/review-campaign/` on the previous pod, gone with it), OUTSIDE
+this repository; everything else is in-tree. This pod's successors:
+coordination state at `~/orchestration/state.md`, service logs under
+`~/.local/state/opencode/`, scratch under `/tmp/opencode`. Row references (`R4`, `E8`, …) are [REVIEW-REGISTER.md](REVIEW-REGISTER.md)
 rows; `D-*` references are this campaign's `DECISION-*.md` docs in this directory
 (the standing program decisions D-EE-* live in [DECISIONS.md](DECISIONS.md)).
 

@@ -8,14 +8,18 @@ byte-identical to main, verified in §6); the implementing lane follows AFTER th
 relay lead verifies this mapping, under the guard. This lane never merges (the
 lead merges on 20/20 CI).
 
-**Register rows:** `dec2consolidated.md` F-23 (`:336`) and CD-11 (`:527`);
-`dec2rulings.md` CD-11 (`:55`); the source audit's risk §13 item 2
-(`GLMDec2Audit.md:831-834`). The sweep1 evidence note rides the CD-11 row
-(`dec2-sweep1-90e5026.md` §4).
+**Register rows:** `dec2consolidated.md` F-23 (`:350`) and CD-11 (`:549`);
+`dec2rulings.md` CD-11 (`:55`) — the standalone file removed at the pass-2
+consolidation (readable at `79d5b04`); the ruling now lives in the dec2rulings
+register in `RULINGS.md` (CD-11 at `RULINGS.md:71`); the source audit's risk
+§13 item 2 (`GLMDec2Audit.md:831-834`, removed at the pass-1 consolidation,
+readable at `a4ed3fb`). The sweep1 evidence note rides the CD-11 row
+(`dec2-sweep1-90e5026.md` §4 — a pod-side report, gone with the previous pod).
 
 **Verification base:** `94a4f40` (origin/main at the lane's landing; the lane
 branched at `2397349` and rebased when PR #161 — the rulings fold, additive
-to `dec2rulings.md` only, CD-11's row untouched — landed mid-lane). Every
+to `dec2rulings.md` only (the file since folded into `RULINGS.md` at pass-2),
+CD-11's row untouched — landed mid-lane). Every
 code line cite below was read at that tree. The sweep1 report was written at
 `90e5026` (an earlier main); its reclaim-site anchors were re-verified at
 `94a4f40` and agree (the sites are unchanged between the two trees).
@@ -25,8 +29,10 @@ code line cite below was read at that tree. The sweep1 report was written at
 ## 1. The ruled shape (verbatim)
 
 The owner ruled 2026-12-04 (the contact-session ruling set, filed verbatim at
-`~/postrust-logs/review-campaign/reports/dec2-owner-morning-rulings-2026-12-04-contact.md:13-17`;
-folded into `docs/dec2rulings.md:55` through PR #160):
+`~/postrust-logs/review-campaign/reports/dec2-owner-morning-rulings-2026-12-04-contact.md:13-17`
+— a dead previous-pod path; folded through PR #160 into
+`docs/dec2rulings.md:55` (readable at `79d5b04`), since carried into the
+dec2rulings register in `RULINGS.md`):
 
 > 2. CD-11 — RULED IN SHAPE, with an implementation guard:
 >    - SQLite provider: a deletion-prefix-shaped absence is ALWAYS external
