@@ -118,31 +118,30 @@ impl From<ServiceError> for String {
 pub type ServiceResult<T> = Result<T, ServiceError>;
 
 /// One validated edit request for the D2 single-object authoring
-/// surface. D3 extends this enum as the document grows; callers
-/// never reach into the runtime to mutate it.
+/// surface (FA-13: ONE command — the historical `SetTranslation`
+/// twin and the `EditOperation`/`ProjectEdit` aliases are retired;
+/// no on-disk or wire spelling ever carried them, so no externally
+/// committed form exists to keep compiling — the compatibility
+/// surface is the receipt and error contracts, unchanged). D3
+/// extends this enum as the document grows; callers never reach
+/// into the runtime to mutate it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EditOp {
     /// Set one object's whole translation (the gizmo/inspector
-    /// operation; revision-level undo at D2, OD-10).
+    /// operation — the numeric edit and the drag are ONE command,
+    /// the owner's M3 ruling; revision-level undo at D2, OD-10).
     MoveObject { id: u64, translation: [f32; 3] },
-    /// The explicit-name twin of [`Self::MoveObject`], so a caller
-    /// can express intent without knowing the historical name.
-    SetTranslation { id: u64, translation: [f32; 3] },
 }
 
 impl EditOp {
     fn id(self) -> u64 {
-        match self {
-            Self::MoveObject { id, .. } | Self::SetTranslation { id, .. } => id,
-        }
+        let Self::MoveObject { id, .. } = self;
+        id
     }
 
     fn translation(self) -> [f32; 3] {
-        match self {
-            Self::MoveObject { translation, .. } | Self::SetTranslation { translation, .. } => {
-                translation
-            }
-        }
+        let Self::MoveObject { translation, .. } = self;
+        translation
     }
 }
 
@@ -188,11 +187,6 @@ pub struct SaveOutcome {
     /// no-op.
     pub durability: Option<AppendOutcome>,
 }
-
-/// Back-compat names: the edit operation reads naturally under any
-/// of these aliases; all three are the one [`EditOp`] type.
-pub type EditOperation = EditOp;
-pub type ProjectEdit = EditOp;
 
 /// The one project/application boundary.
 ///
@@ -555,11 +549,6 @@ impl ProjectService {
     /// required; it is never guessed.
     pub fn apply_edit(&mut self, edit: EditOp) -> ServiceResult<EditOutcome> {
         self.apply_edit_inner(edit, true)
-    }
-
-    /// The explicit-name twin of [`Self::apply_edit`].
-    pub fn apply_validated_edit(&mut self, edit: EditOp) -> ServiceResult<EditOutcome> {
-        self.apply_edit(edit)
     }
 
     fn apply_edit_inner(
@@ -1035,7 +1024,7 @@ mod tests {
         let born = service.object().translation;
 
         let non_finite = service
-            .apply_edit(EditOp::SetTranslation {
+            .apply_edit(EditOp::MoveObject {
                 id,
                 translation: [f32::NAN, 0.0, 0.0],
             })
@@ -1045,7 +1034,7 @@ mod tests {
             ServiceError::Refusal("translation coordinates must be finite".to_owned())
         );
         let unknown = service
-            .apply_validated_edit(EditOp::MoveObject {
+            .apply_edit(EditOp::MoveObject {
                 id: id + 100,
                 translation: [1.0, 2.0, 3.0],
             })

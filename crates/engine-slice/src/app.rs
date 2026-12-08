@@ -83,8 +83,7 @@ pub use hub::run_hub;
 
 mod service;
 pub use service::{
-    EditOp, EditOperation, EditOutcome, HistoryOutcome, ProjectEdit, ProjectService, SaveOutcome,
-    ServiceError, ServiceResult,
+    EditOp, EditOutcome, HistoryOutcome, ProjectService, SaveOutcome, ServiceError, ServiceResult,
 };
 
 /// The campaign/session half of one open project — the runtime
