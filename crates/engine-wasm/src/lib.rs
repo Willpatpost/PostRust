@@ -34,8 +34,16 @@
 //! the full record against the specification and the engine's
 //! finite-input policy.
 
+#[cfg(test)]
+pub(crate) mod testkit;
+
+pub mod decode;
 pub mod instr;
 pub mod types;
+pub mod validate;
+
+pub use decode::{DecodeError, Module};
+pub use validate::{ModuleError, ValidModule, ValidateError};
 
 pub use instr::{BlockType, Instruction, MemArg};
 pub use types::{
