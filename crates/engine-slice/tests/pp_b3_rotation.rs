@@ -1910,3 +1910,318 @@ fn an_out_of_layout_region_identity_never_panics_the_rotation_classification() {
         }
     }
 }
+
+// --------------------------------------- (FA-25) the ownership list's
+// pre-publication validation — one bound at a time, both together
+
+/// The ownership record's wire overhead: the domain tag, the
+/// version, and the count prefix (`encode_generations`'s own field
+/// order).
+const GENERATIONS_WIRE_OVERHEAD: u64 =
+    8 + engine_persist::rotation::JOURNAL_GENERATIONS_DOMAIN.len() as u64 + 4 + 8;
+
+/// A crafted ownership record: the versioned wire form the rotation
+/// itself writes, over the caller's name list (the battery's
+/// compact boundary fixtures — no thousands of real rotations).
+fn craft_generations_record(names: &[String]) -> Vec<u8> {
+    let mut enc = engine_core::Encoder::new();
+    enc.write_str(engine_persist::rotation::JOURNAL_GENERATIONS_DOMAIN);
+    enc.write_u32(engine_persist::rotation::JOURNAL_GENERATIONS_VERSION);
+    enc.write_count(names.len());
+    for name in names {
+        enc.write_str(name);
+    }
+    enc.into_bytes()
+}
+
+/// The byte length the crafted record encodes to (the writer's own
+/// arithmetic, mirrored).
+fn crafted_record_len(names: &[String]) -> u64 {
+    GENERATIONS_WIRE_OVERHEAD + names.iter().map(|name| 8 + name.len() as u64).sum::<u64>()
+}
+
+/// The new-generation name length at the fixture's clock
+/// reading (the name is `journal-<nanos>.t1`; the nanos only grow,
+/// so the actual addition is this length or one byte more — never
+/// less, which is the safe direction for an over-bound fixture).
+fn new_generation_name_len() -> usize {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("journal-{nanos}.t1").len()
+}
+
+/// A unique name list whose crafted record encodes to EXACTLY
+/// `target` bytes (the prior active listed first, unique fixed-width
+/// fill names, one length-adjusting tail name — every name within
+/// the reader's own rules: unique, plain, bounded).
+fn craft_names_to_exact_total(target: u64, prior: &str) -> Vec<String> {
+    let mut names: Vec<String> = vec![prior.to_owned()];
+    let mut filled = GENERATIONS_WIRE_OVERHEAD + 8 + prior.len() as u64;
+    while target - filled > 8 + 64 {
+        names.push(format!("x{:0>63}", names.len()));
+        filled += 8 + 64;
+    }
+    let mut remainder = target - filled;
+    if remainder < 8 + 1 {
+        // The fill overshot the tail name's minimum: back one fill
+        // name off and absorb its wire cost into the tail.
+        names.pop();
+        remainder += 8 + 64;
+    }
+    assert!(
+        (8 + 1..=8 + 255).contains(&remainder),
+        "the tail name lands inside the reader's own name bound ({remainder})"
+    );
+    names.push(format!(
+        "z{:0>width$}",
+        "",
+        width = (remainder - 9) as usize
+    ));
+    names
+}
+
+#[test]
+fn the_ownership_list_validates_before_publication_or_flip() {
+    // (FA-25) THE WRITE-SIDE BOUNDS: the rotation's ownership-record
+    // write encodes and publishes whatever the post-addition list
+    // holds — its own READER refuses a list over 65,536 names or a
+    // record over 1 MiB encoded, so the writer could publish a
+    // record every later open refuses (the 65,537th rotation name,
+    // or the 1 MiB + 1 encoded byte). The fixed contract: the
+    // post-addition list is validated BEFORE the record is encoded
+    // or published and BEFORE the pointer flips — the publication
+    // ordering keeps every refusal a PRE-FLIP failure (the
+    // authority unchanged, the record's old bytes on disk, the
+    // campaign still backup-able, the next rotation free to run
+    // once the list is legal again). The fixtures are COMPACT — the
+    // crafted record sits at the boundary and ONE real rotation
+    // crosses it; one bound at a time, then both together.
+    let near = near_region_4();
+    let far = far_from_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("fa25-ownership-bounds");
+    let legacy = dir.journal();
+    let journal = T1Journal::open(&legacy).unwrap();
+    let mut crossing = SessionCrossing::open_at(
+        &StoreLocation::Database(dir.db()),
+        journal,
+        "fa25-ownership-bounds",
+    )
+    .unwrap();
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    let mut journaled = Vec::new();
+    durable_boundary_receipts(
+        &mut crossing,
+        &mut spine,
+        &mut director,
+        &far,
+        &mut journaled,
+    );
+    crossing.publish_snapshot(&spine, &director).unwrap();
+
+    // THE REFUSAL SHAPE, asserted once and reused: the typed limit,
+    // the authority unchanged, the record's bytes unchanged.
+    let owned_path = {
+        let mut name = legacy.file_name().unwrap().to_os_string();
+        name.push(engine_persist::rotation::JOURNAL_GENERATIONS_SUFFIX);
+        legacy.with_file_name(name)
+    };
+    let prior_name = legacy.file_name().unwrap().to_str().unwrap().to_owned();
+    let mut assert_refusal = |kind: &'static str, record: &[u8]| {
+        std::fs::write(&owned_path, record).unwrap();
+        let before = std::fs::read(&owned_path).unwrap();
+        let error = crossing
+            .rotate_journal()
+            .expect_err("the over-bound ownership list refuses the rotation");
+        match &error {
+            TransitionError::JournalFailed(PipelineError::Journal(JournalError::Format(
+                engine_core::SaveError::Limit {
+                    section,
+                    kind: observed_kind,
+                    ..
+                },
+            ))) => {
+                assert_eq!(section, &"journal-generations");
+                assert_eq!(observed_kind, &kind, "the refusal names the crossed bound");
+            }
+            other => panic!("the refusal is the reader's own typed limit: {other:?}"),
+        }
+        // THE AUTHORITY UNCHANGED (the pre-flip failure): no pointer,
+        // the legacy IS the active, and the record's bytes stand.
+        assert_eq!(active_journal_path(&legacy).unwrap(), legacy);
+        assert_eq!(
+            std::fs::read(&owned_path).unwrap(),
+            before,
+            "the refused write left the record's old bytes"
+        );
+        // THE NEXT ORDINARY ROTATION refuses identically while the
+        // list stands (the state, not a transient fault).
+        assert!(
+            crossing.rotate_journal().is_err(),
+            "the next ordinary rotation refuses while the over-{kind} list stands"
+        );
+    };
+
+    // ONE BOUND AT A TIME — the COUNT: a reader-legal record holding
+    // 65,535 tiny names (the encoded file ~983 KB, under the 1 MiB
+    // file bound); the rotation's two additions (the prior active
+    // and the new generation) push the count to 65,537, one over.
+    {
+        let names: Vec<String> = (0..65_535).map(|index| format!("g{index:06}")).collect();
+        assert!(
+            crafted_record_len(&names)
+                <= engine_persist::rotation::MAX_JOURNAL_GENERATIONS_FILE_BYTES
+        );
+        let record = craft_generations_record(&names);
+        assert_refusal("count", &record);
+    }
+
+    // ONE BOUND AT A TIME — the FILE LENGTH: a reader-legal record
+    // (well under the count bound) whose encoded length leaves one
+    // byte less than the new generation's wire cost to the bound —
+    // the rotation's one addition (the prior active is already
+    // listed) lands the encoded file exactly one byte over 1 MiB.
+    {
+        let added = 8 + new_generation_name_len() as u64;
+        let target = engine_persist::rotation::MAX_JOURNAL_GENERATIONS_FILE_BYTES - added + 1;
+        let names = craft_names_to_exact_total(target, &prior_name);
+        assert_eq!(
+            crafted_record_len(&names),
+            engine_persist::rotation::MAX_JOURNAL_GENERATIONS_FILE_BYTES - added + 1
+        );
+        let record = craft_generations_record(&names);
+        // The reader accepts the crafted record (under both bounds).
+        std::fs::write(&owned_path, &record).unwrap();
+        assert_eq!(
+            read_journal_generations(&legacy).unwrap().len(),
+            names.len(),
+            "the crafted record is reader-legal before the rotation"
+        );
+        assert_refusal("file-length", &record);
+    }
+
+    // BOTH TOGETHER: a reader-legal record at 65,535 names of mixed
+    // 7/8-byte lengths — the count is one addition-pair from the
+    // bound AND the encoded length is one addition-pair from 1 MiB,
+    // so the rotation's two additions cross BOTH.
+    {
+        let total_names = 65_535usize;
+        let n8 = 65_470usize;
+        let mut names: Vec<String> = Vec::with_capacity(total_names);
+        for index in 0..total_names {
+            if index < n8 {
+                names.push(format!("g{index:07}"));
+            } else {
+                names.push(format!("g{index:06}"));
+            }
+        }
+        let len = crafted_record_len(&names);
+        let additions = 8 + prior_name.len() as u64 + 8 + new_generation_name_len() as u64;
+        assert!(
+            len <= engine_persist::rotation::MAX_JOURNAL_GENERATIONS_FILE_BYTES
+                && len + additions > engine_persist::rotation::MAX_JOURNAL_GENERATIONS_FILE_BYTES,
+            "the both-bounds fixture crosses the file bound on addition ({len} + {additions})"
+        );
+        let record = craft_generations_record(&names);
+        std::fs::write(&owned_path, &record).unwrap();
+        assert_eq!(
+            read_journal_generations(&legacy).unwrap().len(),
+            total_names
+        );
+        assert_refusal("count", &record);
+    }
+
+    // THE CAMPAIGN STILL BACKS UP after the refusals (the authority
+    // and the journal stand; the backup never reads the legacy
+    // campaign's ownership record) — with the crossing dropped, the
+    // offline boundary is establishable.
+    drop(crossing);
+    let out = dir.0.join("backup-after-refusal");
+    backup_campaign(&dir.db(), &legacy, &out)
+        .expect("the campaign backs up after the ownership-bound refusal");
+    verify_backup(&out).expect("the post-refusal set verifies");
+    // Rejoin the campaign for the final-legal witness below.
+    let journal = T1Journal::open(active_journal_path(&legacy).unwrap()).unwrap();
+    let mut crossing = SessionCrossing::open_at(
+        &StoreLocation::Database(dir.db()),
+        journal,
+        "fa25-ownership-bounds",
+    )
+    .unwrap();
+
+    // THE FINAL LEGAL SUCCESSFUL UPDATE + READBACK, one bound at a
+    // time: the FILE bound first — a reader-legal record whose
+    // encoded length leaves EXACTLY the new generation's wire cost
+    // to the bound (the prior active is listed), so the rotation's
+    // one addition lands the encoded file EXACTLY on 1 MiB: the
+    // last legal update on that axis. The rotation completes, the
+    // pointer flips, and the readback returns the complete record
+    // at exactly the bound's byte length.
+    {
+        let added = 8 + new_generation_name_len() as u64;
+        let target = engine_persist::rotation::MAX_JOURNAL_GENERATIONS_FILE_BYTES - added;
+        let names = craft_names_to_exact_total(target, &prior_name);
+        let record = craft_generations_record(&names);
+        std::fs::write(&owned_path, &record).unwrap();
+        let rotation = crossing
+            .rotate_journal()
+            .expect("the exactly-at-bound encoded length is the final legal update");
+        assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
+        let owned = read_journal_generations(&legacy).unwrap();
+        assert_eq!(owned.len(), names.len() + 1);
+        assert_eq!(
+            std::fs::metadata(&owned_path).unwrap().len(),
+            engine_persist::rotation::MAX_JOURNAL_GENERATIONS_FILE_BYTES,
+            "the readback record sits exactly at the encoded bound"
+        );
+        assert!(owned.contains(&prior_name));
+    }
+    // THE COUNT bound's final legal update: a reader-legal record at
+    // 65,534 names — the rotation's two additions land the count
+    // EXACTLY on the 65,536 bound. The rotation completes, the
+    // pointer flips, and the readback returns the complete final
+    // list.
+    {
+        let names: Vec<String> = (0..65_534).map(|index| format!("g{index:06}")).collect();
+        let record = craft_generations_record(&names);
+        std::fs::write(&owned_path, &record).unwrap();
+        // The prior active at THIS rotation is the previous block's
+        // generation (the campaign already rotated once above).
+        let active_before = active_journal_path(&legacy).unwrap();
+        let prior_before = active_before
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap()
+            .to_owned();
+        let rotation = crossing
+            .rotate_journal()
+            .expect("the exactly-at-bound ownership list is the final legal update");
+        assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
+        let owned = read_journal_generations(&legacy).unwrap();
+        assert_eq!(
+            owned.len(),
+            engine_persist::rotation::MAX_JOURNAL_GENERATIONS as usize,
+            "the readback returns the complete final list"
+        );
+        assert!(owned.contains(&prior_before));
+        assert!(owned.iter().any(|name| {
+            name == rotation
+                .new_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap()
+        }));
+        // THE RETRY after a refusal: the record rewritten legal (the
+        // operator's retirement), the next ordinary rotation runs.
+        std::fs::write(&owned_path, craft_generations_record(&[])).unwrap();
+        let rotation = crossing
+            .rotate_journal()
+            .expect("the next ordinary rotation runs once the list is legal again");
+        assert_eq!(active_journal_path(&legacy).unwrap(), rotation.new_path);
+        let owned = read_journal_generations(&legacy).unwrap();
+        assert_eq!(owned.len(), 2, "the empty record grew by the two additions");
+        drop(crossing);
+    }
+}

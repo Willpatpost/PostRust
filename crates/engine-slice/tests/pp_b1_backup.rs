@@ -16,12 +16,12 @@ use engine_persist::reclaim::{
     PlanPublicationOutcome, find_installed_journal_root_binding, founding_identity_medium,
 };
 use engine_persist::{
-    AppendOutcome, CanonicalMedium, CommitOutcome, ConsequenceId, Hash, MediumError,
+    AppendOutcome, CanonicalMedium, CommitOutcome, ConsequenceId, Hash, MediumError, PipelineError,
     RevisionRecord, SqliteMedium, StoredObject, T1Journal,
 };
 use engine_slice::backup::{
-    BACKUP_MANIFEST_DOMAIN, BackupError, backup_campaign, read_bound_provenance, restore_backup,
-    verify_backup,
+    BACKUP_MANIFEST_DOMAIN, BackupError, MANIFEST_V3_MAX_BYTES, MANIFEST_V4_MAX_BYTES,
+    backup_campaign, read_bound_provenance, restore_backup, verify_backup,
 };
 use engine_slice::crossing::{SessionCrossing, TransitionError};
 use engine_slice::npc::{NpcConfig, NpcWorld, install_initial_schedules};
@@ -49,6 +49,20 @@ impl TestDir {
     /// A fresh backup-set output directory.
     fn output(&self) -> PathBuf {
         self.0.join("backup-set")
+    }
+
+    /// The FA-21 restore battery's second campaign pair: a legacy
+    /// set's output, and the bound campaign's database and output.
+    fn legacy_output(&self) -> PathBuf {
+        self.0.join("legacy-backup-set")
+    }
+
+    fn bound_db(&self) -> PathBuf {
+        self.0.join("bound-store.db")
+    }
+
+    fn bound_output(&self) -> PathBuf {
+        self.0.join("bound-backup-set")
     }
 }
 
@@ -1914,4 +1928,776 @@ fn the_scratch_claim_retries_a_deterministic_forced_collision() {
         "the pre-existing directory the verification did not claim is untouched"
     );
     let _ = std::fs::remove_dir_all(&forced);
+}
+
+// ------------------------------------------------ (FA-22) the manifest's
+// campaign-id bound — the canonical founding-record contract
+
+/// A campaign id of an EXACT byte length, ASCII form ('c' repeated).
+fn ascii_campaign_id(len: usize) -> String {
+    "c".repeat(len)
+}
+
+/// A campaign id of an EXACT byte length, multi-byte UTF-8 form:
+/// the wire bound counts BYTES, never characters, so the non-ASCII
+/// rows hit the same byte boundaries through 3-byte 'あ' with a
+/// 2-byte '¢' or 1-byte 'c' tail landing the exact length.
+fn utf8_campaign_id(len: usize) -> String {
+    let threes = len / 3;
+    let mut id = "あ".repeat(threes);
+    match len % 3 {
+        0 => {}
+        1 => id.push('c'),
+        _ => id.push('¢'),
+    }
+    assert_eq!(id.len(), len, "the fixture lands the exact byte length");
+    id
+}
+
+#[test]
+fn the_manifest_campaign_id_bound_is_the_canonical_record_bound() {
+    // (FA-22) THE ALIGNMENT: the manifest's campaign-id wire bound
+    // IS the founding record's canonical 65,536-byte contract
+    // (engine-persist's `MAX_CAMPAIGN_ID_LEN`) — encode never
+    // writes what decode refuses. The pre-alignment manifest capped
+    // the field at its own 1,024, so a legal 1,025-byte founding
+    // ENCODED into a manifest the manifest's own decode then
+    // refused: the capture succeeded and the backup's mandatory
+    // self-verification failed — the set was written and never
+    // usable. Every length below crosses BOTH sides — the real
+    // capture (encode) and the re-verification's decode (read) — at
+    // the exact byte boundaries: 1,024 (the old cap, legal then and
+    // now), 1,025 (the old gap), 65,536 (the canonical bound), and
+    // non-ASCII ids whose BYTE lengths hit the same boundaries.
+    let near = near_region_4();
+    for (label, campaign) in [
+        ("ascii-1024", ascii_campaign_id(1024)),
+        ("ascii-1025", ascii_campaign_id(1025)),
+        ("ascii-65536", ascii_campaign_id(65_536)),
+        ("utf8-1025", utf8_campaign_id(1025)),
+        ("utf8-65536", utf8_campaign_id(65_536)),
+    ] {
+        let (mut spine, mut director) = scenario_pair(150, &near);
+        let dir = TestDir::new(&format!("campaign-id-{label}"));
+        let journal = T1Journal::open(dir.journal()).unwrap();
+        let mut crossing =
+            SessionCrossing::open_at(&StoreLocation::Database(dir.db()), journal, &campaign)
+                .unwrap();
+        run(&mut spine, &mut director, &near, 100);
+        crossing.publish_snapshot(&spine, &director).unwrap();
+        crossing.checkpoint().unwrap();
+        drop(crossing);
+        let report = backup_campaign(&dir.db(), &dir.journal(), &dir.output())
+            .unwrap_or_else(|e| panic!("the {label} campaign id backs up and verifies: {e}"));
+        assert_eq!(
+            report.summary.campaign_id, campaign,
+            "the encode side binds the campaign id: {label}"
+        );
+        // THE READ SIDE: the re-verification decodes the manifest's
+        // campaign id back out of the written bytes (the decode
+        // bound is what the pre-alignment cap refused).
+        let summary = verify_backup(&dir.output())
+            .unwrap_or_else(|e| panic!("the {label} set re-verifies: {e}"));
+        assert_eq!(summary.campaign_id, campaign, "the read side: {label}");
+        assert_eq!(summary, report.summary, "the summary round-trips: {label}");
+    }
+    // 65,537 — ONE BYTE OVER the canonical record bound: the
+    // founding record itself refuses — at the crossing's own entry
+    // (the append's read-back decodes the founding), so the ENCODE
+    // side can never produce a manifest carrying the id: the
+    // campaign cannot be founded through any public boundary. The
+    // typed refusal is the record's own limit, and nothing the
+    // attempt created remains beyond the fresh-path open's own
+    // database file (no output directory, no lock sidecar).
+    let campaign = ascii_campaign_id(65_537);
+    let dir = TestDir::new("campaign-id-65537");
+    let journal = T1Journal::open(dir.journal()).unwrap();
+    let refusal =
+        match SessionCrossing::open_at(&StoreLocation::Database(dir.db()), journal, &campaign) {
+            Err(refusal) => refusal,
+            Ok(_) => {
+                panic!("a campaign id over the canonical record bound must refuse at founding")
+            }
+        };
+    assert!(
+        matches!(
+            &refusal,
+            PipelineError::Medium(MediumError::Format(engine_core::SaveError::Limit {
+                section,
+                value,
+                max,
+                ..
+            })) if section == &"revision-record" && *value == 65_537 && *max == 65_536
+        ),
+        "the over-bound campaign id refuses at the record's own bound: {refusal:?}"
+    );
+    assert!(
+        !dir.output().exists(),
+        "the refused founding created no backup output"
+    );
+    // (The journal's own sidecar lock is the `T1Journal::open` the
+    // test itself performed — the backup was never reached, and the
+    // PR-2 alias witness owns the boundary-creation discipline.)
+    // THE READ SIDE at 65,537: a hand-encoded manifest over a REAL
+    // captured pair refuses at the manifest's own decode bound —
+    // BEFORE any coherence check could name a different cause (the
+    // campaign id is the FIRST length-prefixed field after the
+    // fixed-width ones, so an over-bound id refuses at the decode's
+    // own limit, exactly as the record's decode does).
+    let dir = TestDir::new("campaign-id-65537-read");
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let journal = T1Journal::open(dir.journal()).unwrap();
+    let mut crossing =
+        SessionCrossing::open_at(&StoreLocation::Database(dir.db()), journal, "read-bound")
+            .unwrap();
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    backup_campaign(&dir.db(), &dir.journal(), &dir.output()).unwrap();
+    let report_summary = verify_backup(&dir.output()).unwrap();
+    let journal_len = std::fs::metadata(dir.output().join("journal.t1"))
+        .unwrap()
+        .len();
+    let last_tx = T1Journal::scan_file(dir.output().join("journal.t1"))
+        .unwrap()
+        .committed
+        .last()
+        .map(|transaction| transaction.id.0)
+        .unwrap_or_else(|| Hash::from_bytes(&[0u8; 32]).unwrap());
+    let set = dir.0.join("set-overbound-campaign");
+    std::fs::create_dir(&set).unwrap();
+    std::fs::copy(dir.output().join("store.db"), set.join("store.db")).unwrap();
+    std::fs::copy(dir.output().join("journal.t1"), set.join("journal.t1")).unwrap();
+    let mut enc = Encoder::new();
+    enc.write_str(BACKUP_MANIFEST_DOMAIN);
+    enc.write_u32(3);
+    enc.write_bytes(report_summary.head.as_bytes());
+    enc.write_bytes(Hash::from_bytes(&[0u8; 32]).unwrap().as_bytes());
+    enc.write_u64(report_summary.records);
+    enc.write_str(&ascii_campaign_id(65_537));
+    enc.write_bytes(last_tx.as_bytes());
+    enc.write_u64(journal_len);
+    enc.write_str("/the/source/journal.t1");
+    enc.write_u64(1);
+    enc.write_u32(1);
+    enc.write_u32(1);
+    enc.write_u32(1);
+    std::fs::write(set.join("MANIFEST"), enc.into_bytes()).unwrap();
+    assert!(
+        matches!(
+            verify_backup(&set),
+            Err(BackupError::ManifestCorrupt { detail }) if detail.contains("65537")
+        ),
+        "the over-bound campaign id refuses at the manifest's decode bound"
+    );
+}
+
+// ------------------------------------------- (FA-15) the bounded manifest read
+
+#[test]
+fn the_manifest_read_is_bounded_before_any_allocation() {
+    // (FA-15) THE BOUNDED MANIFEST READ: the retired `fs::read` read
+    // whatever the MANIFEST file held — a tampered or foreign file
+    // of any length was an unbounded allocation before the decode
+    // could refuse it. The bounded read's exact contract, swept at
+    // the boundary:
+    // * SHORT — every truncation of the real manifest refuses as
+    //   corrupt (the decoder's own Truncated gate);
+    // * EXACT — the real manifest reads and verifies;
+    // * TRAILING — legal bytes plus junk (still under the file
+    //   bound) refuse at the decoder's trailing gate;
+    // * OVERSIZE — one byte past the largest length ANY version
+    //   admits refuses at the STAT, before the file is opened: the
+    //   sparse fixture makes the over-length real without
+    //   materializing a byte, and the peak-bytes scope proves the
+    //   reservation never happened (the process would not survive
+    //   a proportional one);
+    // * THE LARGEST ADMISSIBLE FILE — a manifest zero-padded
+    //   (sparse) to exactly the bound reads exactly its bounded
+    //   window — the maximum read/reservation any manifest file can
+    //   force, never a byte past it — and still refuses at the
+    //   decode's trailing gate (the padding).
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("fa15-manifest-bound");
+    let journal = T1Journal::open(dir.journal()).unwrap();
+    let mut crossing =
+        SessionCrossing::open_at(&StoreLocation::Database(dir.db()), journal, "fa15-manifest")
+            .unwrap();
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    backup_campaign(&dir.db(), &dir.journal(), &dir.output()).unwrap();
+    let real = std::fs::read(dir.output().join("MANIFEST")).unwrap();
+    assert!(
+        real.len() as u64 <= MANIFEST_V3_MAX_BYTES,
+        "the real v3 manifest ({} bytes) sits under its derived maximum",
+        real.len()
+    );
+    // SHORT: the leading-window sweep.
+    for cut in [1usize, 8, real.len() / 2, real.len() - 1] {
+        std::fs::write(dir.output().join("MANIFEST"), &real[..cut]).unwrap();
+        assert!(
+            matches!(
+                verify_backup(&dir.output()),
+                Err(BackupError::ManifestCorrupt { .. })
+            ),
+            "a manifest truncated to {cut} bytes refuses as corrupt"
+        );
+    }
+    // EXACT: the real bytes restore the set's verifiability.
+    std::fs::write(dir.output().join("MANIFEST"), &real).unwrap();
+    assert!(verify_backup(&dir.output()).is_ok());
+    // TRAILING: one junk byte past the legal form (far under the
+    // file bound) — the decoder's trailing gate.
+    let mut trailing = real.clone();
+    trailing.push(0x5a);
+    std::fs::write(dir.output().join("MANIFEST"), &trailing).unwrap();
+    assert!(matches!(
+        verify_backup(&dir.output()),
+        Err(BackupError::ManifestCorrupt { .. })
+    ));
+    // OVERSIZE: one byte past the largest length any version
+    // admits — refused at the stat, before the open, with the peak
+    // reservation witnessed flat.
+    {
+        let set = dir.0.join("set-oversize");
+        std::fs::create_dir(&set).unwrap();
+        std::fs::copy(dir.output().join("store.db"), set.join("store.db")).unwrap();
+        std::fs::copy(dir.output().join("journal.t1"), set.join("journal.t1")).unwrap();
+        std::fs::write(set.join("MANIFEST"), &real).unwrap();
+        let file = std::fs::File::options()
+            .append(true)
+            .open(set.join("MANIFEST"))
+            .unwrap();
+        file.set_len(MANIFEST_V4_MAX_BYTES + 1).unwrap();
+        drop(file);
+        let scope = common::PeakBytesScope::new();
+        let refusal = verify_backup(&set).unwrap_err();
+        let peak = scope.peak();
+        assert!(
+            matches!(
+                refusal,
+                BackupError::ManifestCorrupt { ref detail } if detail.contains("over the")
+            ),
+            "the oversize manifest refuses typed at the stat: {refusal:?}"
+        );
+        assert!(
+            peak < 1024 * 1024,
+            "the oversize refusal's peak reservation was {peak} bytes — the stat \
+             refusal allocates nothing proportional to the file"
+        );
+    }
+    // THE LARGEST ADMISSIBLE FILE: the real manifest zero-padded
+    // (sparse) to EXACTLY the bound — the stat still admits it, the
+    // read returns exactly its bounded window (the maximum any
+    // manifest file can force), and the decode refuses the padding
+    // at its trailing gate.
+    {
+        let set = dir.0.join("set-at-bound");
+        std::fs::create_dir(&set).unwrap();
+        std::fs::copy(dir.output().join("store.db"), set.join("store.db")).unwrap();
+        std::fs::copy(dir.output().join("journal.t1"), set.join("journal.t1")).unwrap();
+        std::fs::write(set.join("MANIFEST"), &real).unwrap();
+        let file = std::fs::File::options()
+            .append(true)
+            .open(set.join("MANIFEST"))
+            .unwrap();
+        file.set_len(MANIFEST_V4_MAX_BYTES).unwrap();
+        drop(file);
+        let scope = common::PeakBytesScope::new();
+        let refusal = verify_backup(&set).unwrap_err();
+        let peak = scope.peak();
+        assert!(
+            matches!(refusal, BackupError::ManifestCorrupt { .. }),
+            "the padded manifest refuses at the decode's trailing gate: {refusal:?}"
+        );
+        assert!(
+            peak <= MANIFEST_V4_MAX_BYTES + 256 * 1024,
+            "the bound-sized file's peak reservation was {peak} bytes — the read \
+             never exceeds its bound (plus the decode's own small temporaries)"
+        );
+    }
+}
+
+// ------------------------------------------ (FA-20/21) the bound root's one
+// comparison/encoding policy — representable descriptors only
+
+/// A non-UTF-8 native journal path (Unix): the file name carries
+/// one raw 0xFF byte — a native spelling with NO UTF-8
+/// representation whose LOSSY form is the corresponding
+/// U+FFFD character.
+#[cfg(unix)]
+fn non_utf8_twin_of(journal: &Path) -> PathBuf {
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    let mut bytes = journal.as_os_str().as_bytes().to_vec();
+    // Replace the U+FFFD character's 3 UTF-8 bytes (EF BF BD) with
+    // one raw invalid byte — the distinct native path whose lossy
+    // spelling IS the original.
+    let at = bytes
+        .windows(3)
+        .rposition(|window| window == [0xEF, 0xBF, 0xBD])
+        .expect("the fixture journal path carries the U+FFFD character");
+    bytes.splice(at..at + 3, [0xFF]);
+    PathBuf::from(std::ffi::OsString::from_vec(bytes))
+}
+
+/// A journal path whose ABSOLUTE byte length is exactly `target`:
+/// nested directories of bounded component length under `base`,
+/// then the journal file name landing the total precisely.
+fn journal_path_of_exact_len(base: &Path, target: usize) -> PathBuf {
+    let mut current = base.to_path_buf();
+    let mut remaining = target - current.as_os_str().len();
+    assert!(
+        remaining >= 2,
+        "the base is already too long for an exact fixture"
+    );
+    while remaining > 251 {
+        let name = format!("d{}", "x".repeat(249));
+        current.push(name);
+        std::fs::create_dir(&current).unwrap();
+        remaining -= 251;
+    }
+    // The final component lands the total exactly (the separator
+    // costs the one byte accounted for here).
+    let name = format!("j{}", "x".repeat(remaining - 2));
+    current.join(name)
+}
+
+#[test]
+fn an_unrepresentable_native_root_refuses_the_bound_bootstrap_before_mutation() {
+    // (FA-21) THE TYPED REFUSAL BEFORE MUTATION: a native journal
+    // root with no UTF-8 representation cannot be a binding's
+    // location descriptor (the descriptor is a wire string; the
+    // lossy stand-in is not the path). The pre-fix bootstrap
+    // learned this the hard way — it CREATED the journal and
+    // appended the founding at the native path, then the binding
+    // publication read its bootstrap evidence at the LOSSY
+    // descriptor and refused, leaving the mutation behind. The
+    // fixed contract: the refusal is the bootstrap's FIRST act —
+    // typed, before the medium is even opened (no database, no
+    // journal, no founding, nothing).
+    #[cfg(unix)]
+    {
+        let dir = TestDir::new("fa21-unrepresentable");
+        use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+        let mut name = dir.0.as_os_str().as_bytes().to_vec();
+        name.extend_from_slice(b"/journal-\xff.t1");
+        let journal = PathBuf::from(std::ffi::OsString::from_vec(name));
+        let refusal = match SessionCrossing::open_bound_bootstrap(
+            &StoreLocation::Database(dir.db()),
+            &journal,
+            "fa21-unrepresentable-campaign",
+        ) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("a non-UTF-8 native root must refuse the bound bootstrap"),
+        };
+        assert!(
+            matches!(
+                &refusal,
+                TransitionError::InstallIncompatible {
+                    detail: "journal-root/location-not-utf8",
+                    ..
+                }
+            ),
+            "the refusal is typed and names the unrepresentable spelling: {refusal:?}"
+        );
+        assert!(
+            !journal.exists(),
+            "the refusal precedes every mutation — no journal was created"
+        );
+        assert!(
+            !dir.db().exists(),
+            "the refusal precedes the medium open — no database was created"
+        );
+    }
+    // The over-bound descriptor — the same typed refusal, the other
+    // cause: a native root whose descriptor would exceed the
+    // binding's own wire bound (no binding could ever decode it
+    // back; encode never writes what decode refuses).
+    #[cfg(unix)]
+    {
+        let dir = TestDir::new("fa21-overlong-root");
+        let journal = journal_path_of_exact_len(&dir.0, 1025);
+        let refusal = match SessionCrossing::open_bound_bootstrap(
+            &StoreLocation::Database(dir.db()),
+            &journal,
+            "fa21-overlong-campaign",
+        ) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("an over-bound native root must refuse the bound bootstrap"),
+        };
+        assert!(
+            matches!(
+                &refusal,
+                TransitionError::InstallIncompatible {
+                    detail: "journal-root/location-overlong",
+                    ..
+                }
+            ),
+            "the refusal is typed and names the over-bound descriptor: {refusal:?}"
+        );
+        assert!(
+            !journal.exists(),
+            "the refusal precedes every mutation — no journal was created"
+        );
+        assert!(
+            !dir.db().exists(),
+            "the refusal precedes the medium open — no database was created"
+        );
+    }
+}
+
+#[test]
+fn the_bound_location_descriptor_admits_exactly_the_wire_bound() {
+    // (FA-22 alignment + FA-21) THE EXACT BOUNDARY: a native root
+    // whose descriptor is EXACTLY the binding's wire bound (1,024
+    // bytes) is representable — the bootstrap binds it, the backup
+    // carries it as the manifest's logical root, the recovery
+    // accepts it in place, and the manifest's own location bound
+    // (aligned to the binding's) round-trips it. One byte more
+    // refuses (the companion witness above). The fixture builds the
+    // exact length out of bounded path components (a deep nest, not
+    // one over-long component).
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("fa21-root-1024");
+    let journal = journal_path_of_exact_len(&dir.0, 1024);
+    assert_eq!(journal.as_os_str().len(), 1024);
+    let mut crossing = SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.db()),
+        &journal,
+        "fa21-root-1024-campaign",
+    )
+    .expect("the exactly-at-bound root is representable");
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    // THE BACKUP carries the 1,024-byte descriptor as the manifest's
+    // logical root — the aligned manifest bound round-trips exactly
+    // what the binding installed.
+    backup_campaign(&dir.db(), &journal, &dir.output())
+        .expect("the at-bound bound campaign backs up and verifies");
+    let provenance = read_bound_provenance(&dir.output())
+        .unwrap()
+        .expect("the bound set's provenance");
+    assert_eq!(
+        provenance.logical_root.len(),
+        1024,
+        "the logical root is the exactly-at-bound descriptor"
+    );
+    assert_eq!(
+        provenance.logical_root,
+        journal.to_str().unwrap(),
+        "the descriptor is the journal path's own absolute spelling"
+    );
+    verify_backup(&dir.output()).expect("the set re-verifies");
+    // THE ORDINARY RECOVERY accepts the campaign at its bound root
+    // (the descriptor the binding named), and the in-place restore
+    // is authorized for exactly that root.
+    let (_spine, _director, _crossing) = SessionCrossing::recover_at(
+        &StoreLocation::Database(dir.db()),
+        &journal,
+        "fa21-root-1024-campaign",
+    )
+    .expect("the at-bound bound campaign recovers at its root");
+    restore_backup(&dir.output(), &dir.db(), &journal)
+        .expect_err("the restore refuses only because the source stands — the root IS authorized");
+    // (The source campaign still occupies the destinations, which
+    // is the never-quiet-overwrite rule, not a root refusal: the
+    // foreign-root refusal is the distinct typed witness in
+    // `a_bound_set_refuses_foreign_roots_in_recovery_and_restore`.)
+    let refusal = restore_backup(&dir.output(), &dir.db(), &journal).unwrap_err();
+    assert!(
+        matches!(refusal, BackupError::Layout { .. }),
+        "the at-bound root is the authorized destination (the refusal is the \
+         existing-destination rule): {refusal:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bound_recovery_refuses_the_lossy_collision_root() {
+    // (FA-21) THE FALSE-MATCH WITNESS — the information loss the
+    // lossy normalization could actually cause: two DISTINCT native
+    // paths share one lossy string (a real UTF-8 path containing
+    // U+FFFD, and a non-UTF-8 path whose raw 0xFF byte replaces to
+    // that character). The campaign is bound at the UTF-8 root; the
+    // recovery is then handed the NON-UTF-8 twin (with the journal
+    // copied there, so the evidence exists). The lossy comparison
+    // would MATCH the stored descriptor and recover the campaign at
+    // a native root the binding never named — the fixed comparison
+    // derives the REPRESENTABLE descriptor and refuses typed,
+    // before any journal is opened.
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("fa21-collision");
+    let journal = dir.0.join("journal-\u{FFFD}.t1");
+    let mut crossing = SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.db()),
+        &journal,
+        "fa21-collision-campaign",
+    )
+    .expect("the UTF-8 root containing U+FFFD is representable");
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    // The distinct native twin — same lossy string, different bytes
+    // — with the journal evidence copied to it.
+    let twin = non_utf8_twin_of(&journal);
+    assert_ne!(
+        journal.as_os_str(),
+        twin.as_os_str(),
+        "the twin is a distinct native path"
+    );
+    assert_eq!(
+        engine_persist::reclaim::JournalRootBinding::normalize_location(&twin),
+        engine_persist::reclaim::JournalRootBinding::normalize_location(&journal),
+        "the two distinct native paths share one LOSSY string — the hazard itself"
+    );
+    std::fs::copy(&journal, &twin).unwrap();
+    // THE REFUSAL: the recovery at the twin root is typed and
+    // precedes every journal act — never the lossy false match.
+    let refusal = match SessionCrossing::recover_at(
+        &StoreLocation::Database(dir.db()),
+        &twin,
+        "fa21-collision-campaign",
+    ) {
+        Err(refusal) => refusal,
+        Ok(_) => panic!("the lossy-collision root must refuse the bound recovery"),
+    };
+    assert!(
+        matches!(
+            &refusal,
+            TransitionError::InstallIncompatible {
+                detail: "journal-root/location-not-utf8",
+                ..
+            }
+        ),
+        "the refusal is typed and names the unrepresentable spelling: {refusal:?}"
+    );
+    // The REAL root still recovers (the refusal protected it, never
+    // disturbed it).
+    let (_spine, _director, _crossing) = SessionCrossing::recover_at(
+        &StoreLocation::Database(dir.db()),
+        &journal,
+        "fa21-collision-campaign",
+    )
+    .expect("the bound root itself still recovers");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bound_restore_refuses_an_unrepresentable_destination_typed() {
+    // (FA-21) THE RESTORE SIDE of the one policy: a bound set's
+    // destination root derives through the same representable
+    // descriptor — a non-UTF-8 native destination refuses TYPED
+    // (never a lossy comparison against the logical root), before
+    // any output is created; a LEGACY set is unaffected (no
+    // descriptor is derived for one — a non-UTF-8 destination is a
+    // legal native path for the plain pair copy).
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("fa21-restore-unrepresentable");
+    // The legacy set.
+    let journal = T1Journal::open(dir.journal()).unwrap();
+    let mut crossing = SessionCrossing::open_at(
+        &StoreLocation::Database(dir.db()),
+        journal,
+        "fa21-restore-legacy",
+    )
+    .unwrap();
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    backup_campaign(&dir.db(), &dir.journal(), &dir.legacy_output()).unwrap();
+    // The bound set.
+    let bound_journal = dir.0.join("bound-journal.t1");
+    let mut bound_crossing = SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.bound_db()),
+        &bound_journal,
+        "fa21-restore-bound",
+    )
+    .unwrap();
+    bound_crossing.publish_snapshot(&spine, &director).unwrap();
+    bound_crossing.checkpoint().unwrap();
+    drop(bound_crossing);
+    backup_campaign(&dir.bound_db(), &bound_journal, &dir.bound_output()).unwrap();
+    // THE BOUND REFUSAL: the non-UTF-8 destination root refuses
+    // typed, before any output.
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    let mut name = dir.0.as_os_str().as_bytes().to_vec();
+    name.extend_from_slice(b"/restore-bound-\xff.t1");
+    let unrepresentable = PathBuf::from(std::ffi::OsString::from_vec(name));
+    let refusal = restore_backup(
+        &dir.bound_output(),
+        &dir.0.join("restore-bound.db"),
+        &unrepresentable,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(refusal, BackupError::Unsupported { ref detail } if detail.contains("represented")),
+        "the unrepresentable destination refuses typed: {refusal:?}"
+    );
+    assert!(
+        !unrepresentable.exists() && !dir.0.join("restore-bound.db").exists(),
+        "the refusal created no output"
+    );
+    // THE LEGACY SET restores to a non-UTF-8 destination fine — the
+    // plain pair copy never derives a descriptor.
+    let mut legacy_name = dir.0.as_os_str().as_bytes().to_vec();
+    legacy_name.extend_from_slice(b"/restore-legacy-\xff.t1");
+    let legacy_destination = PathBuf::from(std::ffi::OsString::from_vec(legacy_name));
+    restore_backup(
+        &dir.legacy_output(),
+        &dir.0.join("restore-legacy.db"),
+        &legacy_destination,
+    )
+    .expect("the legacy set restores to the non-UTF-8 native destination");
+    assert_eq!(
+        std::fs::read(&legacy_destination).unwrap(),
+        std::fs::read(dir.legacy_output().join("journal.t1")).unwrap(),
+        "the legacy restore's journal bytes are the set's"
+    );
+}
+
+// ------------------------- (ITEM 6 — plan §2's restore staging discipline)
+
+#[test]
+fn a_read_only_backup_source_still_verifies_and_restores() {
+    // READ-ONLY SOURCE VALIDATION: the restore (and the verification
+    // it runs first) only ever READS the set — a backup directory
+    // the operator has made read-only (the archived, RO-mounted, or
+    // optical copy) verifies and restores completely, and the set's
+    // own bytes stand unchanged through the whole operation. The
+    // restore's only writes are at its exclusively claimed
+    // destinations.
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("item6-readonly-source");
+    let journal = T1Journal::open(dir.journal()).unwrap();
+    let mut crossing = SessionCrossing::open_at(
+        &StoreLocation::Database(dir.db()),
+        journal,
+        "readonly-source",
+    )
+    .unwrap();
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    backup_campaign(&dir.db(), &dir.journal(), &dir.output()).unwrap();
+    let db_bytes = std::fs::read(dir.output().join("store.db")).unwrap();
+    let journal_bytes = std::fs::read(dir.output().join("journal.t1")).unwrap();
+    let manifest_bytes = std::fs::read(dir.output().join("MANIFEST")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        for entry in std::fs::read_dir(dir.output()).unwrap() {
+            let path = entry.unwrap().path();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        }
+        std::fs::set_permissions(dir.output(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let restored_db = dir.0.join("restored.db");
+        let restored_journal = dir.0.join("restored.t1");
+        verify_backup(&dir.output()).expect("the read-only set verifies");
+        restore_backup(&dir.output(), &restored_db, &restored_journal)
+            .expect("the read-only set restores");
+        assert_eq!(
+            std::fs::read(&restored_db).unwrap(),
+            db_bytes,
+            "the restored database is the set's"
+        );
+        assert_eq!(
+            std::fs::read(&restored_journal).unwrap(),
+            journal_bytes,
+            "the restored journal is the set's"
+        );
+        // The source stands byte-identical (and the permissions are
+        // restored so the TestDir cleanup can remove it).
+        assert_eq!(
+            std::fs::read(dir.output().join("store.db")).unwrap(),
+            db_bytes
+        );
+        assert_eq!(
+            std::fs::read(dir.output().join("journal.t1")).unwrap(),
+            journal_bytes
+        );
+        assert_eq!(
+            std::fs::read(dir.output().join("MANIFEST")).unwrap(),
+            manifest_bytes
+        );
+        std::fs::set_permissions(dir.output(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        for entry in std::fs::read_dir(dir.output()).unwrap() {
+            let path = entry.unwrap().path();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_restored_pair_recovers_in_a_new_process() {
+    // THE POWER-LOSS-TIER RECHECK, SEPARATE FROM PROCESS RESTART:
+    // the restore's documented durability tier is its publication
+    // boundaries (every artifact flushed through its write handle,
+    // both destination parents synced after — the inline seam
+    // battery's own order/classification/accounting witnesses), a
+    // DIFFERENT claim from the restart recovery the b4 battery
+    // proves. This is the restart-distinct half: a completed
+    // restore's pair stands ALONE — a NEW PROCESS (no writer alive,
+    // no in-process state) recovers the restored campaign at its
+    // authorized location and continues it.
+    const RESTORE_NEW_PROCESS: &str = "POSTRUST_PP_B1_RESTORE_NEW_PROCESS_CHILD";
+    if std::env::var_os(RESTORE_NEW_PROCESS).is_some() {
+        let db = PathBuf::from("restored.db");
+        let journal = Path::new("restored.t1");
+        let (_spine, _director, mut crossing) = SessionCrossing::recover_at(
+            &StoreLocation::Database(db),
+            journal,
+            "new-process-restore",
+        )
+        .expect("the restored pair recovers in the new process");
+        // The continuation: one more publication and a clean close —
+        // the recovered campaign is writable, not a museum piece.
+        let (spine, director) = scenario_pair(10, &near_region_4());
+        crossing.publish_snapshot(&spine, &director).unwrap();
+        drop(crossing);
+        return;
+    }
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("item6-new-process");
+    let journal = T1Journal::open(dir.journal()).unwrap();
+    let mut crossing = SessionCrossing::open_at(
+        &StoreLocation::Database(dir.db()),
+        journal,
+        "new-process-restore",
+    )
+    .unwrap();
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    backup_campaign(&dir.db(), &dir.journal(), &dir.output()).unwrap();
+    let restored_db = dir.0.join("restored.db");
+    let restored_journal = dir.0.join("restored.t1");
+    restore_backup(&dir.output(), &restored_db, &restored_journal)
+        .expect("the set restores at the campaign's location");
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "the_restored_pair_recovers_in_a_new_process"])
+        .env(RESTORE_NEW_PROCESS, "1")
+        .current_dir(&dir.0)
+        .output()
+        .expect("spawn the new-process recovery with an isolated working directory");
+    assert!(
+        child.status.success(),
+        "the new-process recovery failed:\n{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
 }

@@ -38,6 +38,13 @@ use std::cell::Cell;
 thread_local! {
     static MEASURING: Cell<bool> = const { Cell::new(false) };
     static ALLOC_COUNT: Cell<u64> = const { Cell::new(0) };
+    // (FA-15) The peak-live-bytes counters — the journal reader's
+    // own in-file seam pattern, added to THIS wrapper so the
+    // persistence batteries can instrument a bounded read's
+    // reservation the same way (thread-attributed; inactive unless
+    // a `PeakBytesScope` is alive, exactly like the alloc counter).
+    static LIVE_BYTES: Cell<u64> = const { Cell::new(0) };
+    static PEAK_BYTES: Cell<u64> = const { Cell::new(0) };
 }
 
 #[global_allocator]
@@ -67,7 +74,63 @@ impl Drop for HostAllocScope {
     }
 }
 
+/// (FA-15) Enables peak-live-bytes counting for the current thread
+/// until dropped — the honest reservation proxy for a bounded read:
+/// the high-water mark of bytes concurrently allocated by THIS
+/// thread inside the scope. The counters start at zero on creation;
+/// `peak()` reads at any point inside the scope. The same
+/// thread-attribution discipline as [`HostAllocScope`] (parallel
+/// tests in this binary never contaminate the row).
+pub struct PeakBytesScope;
+
+impl PeakBytesScope {
+    pub fn new() -> Self {
+        LIVE_BYTES.with(|live| live.set(0));
+        PEAK_BYTES.with(|peak| peak.set(0));
+        MEASURING.with(|m| m.set(true));
+        PeakBytesScope
+    }
+
+    /// The peak live allocated bytes counted so far in this scope.
+    pub fn peak(&self) -> u64 {
+        PEAK_BYTES.with(|peak| peak.get())
+    }
+}
+
+impl Drop for PeakBytesScope {
+    fn drop(&mut self) {
+        MEASURING.with(|m| m.set(false));
+    }
+}
+
 struct HostAllocCounter;
+
+impl HostAllocCounter {
+    fn charge(&self, size: usize) {
+        MEASURING.with(|m| {
+            if m.get() {
+                ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
+                LIVE_BYTES.with(|live| {
+                    let charged = live.get().saturating_add(size as u64);
+                    live.set(charged);
+                    PEAK_BYTES.with(|peak| {
+                        if charged > peak.get() {
+                            peak.set(charged);
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    fn discharge(&self, size: usize) {
+        MEASURING.with(|m| {
+            if m.get() {
+                LIVE_BYTES.with(|live| live.set(live.get().saturating_sub(size as u64)));
+            }
+        });
+    }
+}
 
 // SAFETY: the impl header's counterpart of the module-doc
 // rationale above — every method forwards unchanged to
@@ -76,17 +139,14 @@ struct HostAllocCounter;
 unsafe impl GlobalAlloc for HostAllocCounter {
     // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        MEASURING.with(|m| {
-            if m.get() {
-                ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
+        self.charge(layout.size());
         // SAFETY: forwarded unchanged.
         unsafe { System.alloc(layout) }
     }
 
     // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        self.discharge(layout.size());
         // SAFETY: forwarded unchanged.
         unsafe { System.dealloc(ptr, layout) }
     }
@@ -100,23 +160,17 @@ unsafe impl GlobalAlloc for HostAllocCounter {
         // uncounted — a buffer could grow while the gate read
         // zero). Every realloc inside a measuring scope counts as
         // one event, exactly like a fresh alloc (the conservative,
-        // fail-visible direction: an in-place shrink counts too).
-        MEASURING.with(|m| {
-            if m.get() {
-                ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
+        // fail-visible direction: an in-place shrink counts too) —
+        // the charge below carries the event count.
+        self.discharge(old_layout.size());
+        self.charge(new_size);
         // SAFETY: forwarded unchanged.
         unsafe { System.realloc(ptr, old_layout, new_size) }
     }
 
     // SAFETY: forwarded unchanged (see the impl header).
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        MEASURING.with(|m| {
-            if m.get() {
-                ALLOC_COUNT.with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
+        self.charge(layout.size());
         // SAFETY: forwarded unchanged.
         unsafe { System.alloc_zeroed(layout) }
     }
