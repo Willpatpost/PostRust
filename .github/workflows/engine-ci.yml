@@ -28,6 +28,17 @@ on:
       # entry a script-only change matched no path, so the workflow
       # that is supposed to check it never ran.
       - "scripts/**"
+      # (FA-10, foundation audit 2026-12-08, the wave-2d lane) The
+      # sample content the tests consume: sample/crate-mesh.glb is
+      # read by tests/sample_alpha.rs (the heavy g1 shard's --test
+      # sample_alpha leg) and by the in-crate sample-project
+      # generator battery (src/app/sample.rs, g1's --lib leg) — a
+      # sample-only change previously matched no path in either
+      # filter, so the branch-protection checks never ran on it.
+      # The generator script and FIRST-RUN.txt are deliberately NOT
+      # added: no test reads them (assembly-recipe inputs only;
+      # grep-verified in the wave-2d lane report).
+      - "sample/crate-mesh.glb"
   pull_request:
     paths:
       - "crates/**"
@@ -38,6 +49,17 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
+      # (FA-10, foundation audit 2026-12-08, the wave-2d lane) The
+      # sample content the tests consume: sample/crate-mesh.glb is
+      # read by tests/sample_alpha.rs (the heavy g1 shard's --test
+      # sample_alpha leg) and by the in-crate sample-project
+      # generator battery (src/app/sample.rs, g1's --lib leg) — a
+      # sample-only change previously matched no path in either
+      # filter, so the branch-protection checks never ran on it.
+      # The generator script and FIRST-RUN.txt are deliberately NOT
+      # added: no test reads them (assembly-recipe inputs only;
+      # grep-verified in the wave-2d lane report).
+      - "sample/crate-mesh.glb"
       # The status index is load-bearing evidence (capabilities,
       # counts, pins): the branch protection's required checks
       # demand a green run on every PR, and a docs-only settlement
