@@ -26,7 +26,9 @@
 //! ```
 
 use engine_slice::census::carve::CENSUS_EXTENTS;
-use engine_slice::census::composition::run_maximal_composition;
+use engine_slice::census::composition::{
+    run_maximal_composition, run_maximal_composition_with_captures,
+};
 
 fn sdl_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
@@ -55,4 +57,32 @@ fn maximal_composition_curves() {
         );
         assert!(row.gpu_ms.is_some(), "the rig supports timestamps");
     }
+}
+
+/// THE DE-4 COMPOSED HALF (rig-plan §2/§3 L-B): the maximal
+/// composition route with the capture leg — every listed slot must
+/// publish (the leg's finish gate fails the route on a refusal or an
+/// unfulfilled slot), the validation stays clean. The digests print
+/// as `capture digest f<N>: <hex>` rows; the rig archives them for
+/// the paired byte-equality proof. This leg is CORRECTNESS-ONLY here
+/// (§5 of the rig plan) — the DE-4 proof itself is the physical-rig
+/// pair (reference vs candidate tree, same rig same session
+/// discipline).
+#[test]
+#[ignore = "requires a real Vulkan device and windows (the rig run: release, serial; the DE-4 composed capture leg)"]
+fn maximal_composition_capture_publication() {
+    let _guard = sdl_lock();
+    // 61 and 301 sit inside the 60 warmup + 300 measured window (the
+    // request arms the frame AFTER the listed one, so both
+    // handshakes complete before the drain ends); one extent is the
+    // proof's shape — byte-equality, not a curve.
+    let row = run_maximal_composition_with_captures((1280, 720), 60, 300, &[61, 301])
+        .expect("the capture leg's slots all publish");
+    assert_eq!(row.extent, (1280, 720));
+    assert_eq!(row.presented, (60 + 300 + 2) as u64);
+    assert_eq!(
+        row.validation_errors, 0,
+        "the composed capture route stays clean: {:?}",
+        row
+    );
 }

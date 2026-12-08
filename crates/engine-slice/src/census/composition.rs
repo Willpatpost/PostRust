@@ -30,7 +30,9 @@ use engine_renderer::{Renderer, ValidationPreference};
 use engine_shell::{DriverPreference, ShellApp, ShellConfig};
 
 use crate::census::TimingStats;
-use crate::corner_demo::{LocomotionCrowd, corner_submission, demo_bias, route_poses};
+use crate::corner_demo::{
+    FrameCaptureLeg, LocomotionCrowd, corner_submission, demo_bias, route_poses,
+};
 use crate::corner_scene::{attach_corner_scene, corner_bounds};
 use crate::corner_timing::DEMO_CLOCK_DT_F32;
 
@@ -176,7 +178,11 @@ pub fn corner_renderer_at(title: &str, extent: (u32, u32)) -> Result<(ShellApp, 
 /// flags over the advancing route), render-then-step exactly the
 /// way the demo route runs, `lag` drain frames for the timestamp
 /// queries. Returns the row; every frame must present.
-/// `pub(crate)`: takes the demo's own (crate-private) crowd.
+/// `pub(crate)`: takes the demo's own (crate-private) crowd. The
+/// optional capture leg (the DE-4 harness, rig-plan §2) drives the
+/// SAME leg the scripted corner route drives — after each frame's
+/// submission — and its route-end completeness gate runs with the
+/// route's own (a refusal or an unfulfilled slot fails the row).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_family_frames(
     app: &mut ShellApp,
@@ -186,6 +192,7 @@ pub(crate) fn run_family_frames(
     measured: usize,
     mut crowd: Option<&mut LocomotionCrowd>,
     day_night: Option<f32>,
+    mut capture_leg: Option<&mut FrameCaptureLeg>,
 ) -> Result<RouteRow, String> {
     let size = renderer.stats().extent;
     let aspect = size.0 as f32 / size.1 as f32;
@@ -271,6 +278,12 @@ pub(crate) fn run_family_frames(
             ));
         }
         presented += 1;
+        // THE CAPTURE LEG (the DE-4 composed proof's census side —
+        // the same leg the scripted corner route drives, after the
+        // submission; the digest/refusal rows print from the leg).
+        if let Some(leg) = capture_leg.as_deref_mut() {
+            leg.drive_frame(renderer, i as u64)?;
+        }
         // THE CROWD'S TICK (render-then-step).
         if let Some(crowd) = crowd.as_deref_mut() {
             crowd.step(DEMO_CLOCK_DT_F32);
@@ -292,6 +305,11 @@ pub(crate) fn run_family_frames(
             "incomplete GPU timestamp capture: {} of {measured}",
             gpu_times.len()
         ));
+    }
+    // THE CAPTURE LEG's route-end completeness gate (the spec: an
+    // unfulfilled request at route end is a NON-ZERO exit).
+    if let Some(leg) = capture_leg {
+        leg.finish()?;
     }
     Ok(RouteRow {
         extent: size,
@@ -328,7 +346,7 @@ pub fn warm_family(
         .or(plain_crowd.as_mut())
         .map(|crowd| &mut *crowd);
     let day_night = family.maximal_crowd.then_some(DAY_NIGHT_PERIOD);
-    let row = run_family_frames(app, renderer, family, 4, 2, crowd, day_night)?;
+    let row = run_family_frames(app, renderer, family, 4, 2, crowd, day_night, None)?;
     Ok(row.presented)
 }
 
@@ -342,14 +360,47 @@ pub fn run_maximal_composition(
     warmup: usize,
     measured: usize,
 ) -> Result<RouteRow, String> {
-    println!(
-        "P5 §9.6 — the maximal-composition curves at {extent:?} (E-9's flag set; \
-         {warmup} warmup + {measured} measured frames)"
-    );
+    run_maximal_composition_with_captures(extent, warmup, measured, &[])
+}
+
+/// §9.6's curves row with the DE-4 capture leg (rig-plan §3 L-B's
+/// composed half): the maximal composition through the SAME frame
+/// loop with the capture harness driving the listed fixed frames —
+/// the "composed" half of the capture-publication byte-equality
+/// proof. An EMPTY frame list is the plain row (the leg absent —
+/// the no-regression bar's shape, byte-identical output).
+pub fn run_maximal_composition_with_captures(
+    extent: (u32, u32),
+    warmup: usize,
+    measured: usize,
+    capture_frames: &[u64],
+) -> Result<RouteRow, String> {
+    if capture_frames.is_empty() {
+        println!(
+            "P5 §9.6 — the maximal-composition curves at {extent:?} (E-9's flag set; \
+             {warmup} warmup + {measured} measured frames)"
+        );
+    } else {
+        println!(
+            "P5 §9.6 — the maximal-composition curves at {extent:?} (E-9's flag set; \
+             {warmup} warmup + {measured} measured frames) + the DE-4 capture leg at \
+             frames {}",
+            capture_frames
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
     let (mut app, mut renderer) = corner_renderer_at("P5 census composition", extent)?;
     let family = &CENSUS_FAMILIES[5];
     let mut crowd = LocomotionCrowd::with_behavior();
     crowd.rain = Some(crate::corner_weather::RainLayer::new([-5.0, 1.7, 13.0]));
+    let mut capture_leg = if capture_frames.is_empty() {
+        None
+    } else {
+        Some(FrameCaptureLeg::new(capture_frames.to_vec())?)
+    };
     let row = run_family_frames(
         &mut app,
         &mut renderer,
@@ -358,6 +409,7 @@ pub fn run_maximal_composition(
         measured,
         Some(&mut crowd),
         Some(DAY_NIGHT_PERIOD),
+        capture_leg.as_mut(),
     )?;
     let walking = crowd.states().iter().filter(|s| s.speed > 0.0).count();
     println!(

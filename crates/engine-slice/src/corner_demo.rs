@@ -17,8 +17,8 @@ use engine_renderer::lit_scene::{
     LightParams, RouteWaypoint, SCENE_EXTENT, camera_route, day_preset, night_preset,
 };
 use engine_renderer::{
-    AllocationStats, DemoScenePreference, PresentModePreference, ProxyDrawMode, RenderConfig,
-    Renderer, ValidationPreference,
+    AllocationStats, CapturedFrame, DemoScenePreference, PresentModePreference, ProxyDrawMode,
+    RenderConfig, Renderer, RendererError, ValidationPreference,
 };
 use engine_shell::{
     AudioDevice, AudioError, DriverPreference, Keycode, Listener, SOUND_CLASS_FOOTSTEP, ShellApp,
@@ -918,6 +918,8 @@ pub fn demo_bias() -> engine_renderer::shadows::ShadowBias {
 // The behavior spine adds one more flag; the union stays at 8 args.
 // The rain layer adds one more parameter (weather mode) and Era 2
 // package B part 3's audio flag one more bool.
+// The DE-4 capture harness leg (rig-plan §2) adds one more Option
+// (the fixed-frame capture list — the leg's own typed options).
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     night: bool,
@@ -937,6 +939,7 @@ pub fn run(
     weather: Option<String>,
     ripple_decimation: Option<u32>,
     audio: bool,
+    capture_frames: Option<Vec<u64>>,
 ) -> Result<(), String> {
     let mut app = ShellApp::new(ShellConfig {
         title: "One Corner of the City".into(),
@@ -1194,6 +1197,26 @@ pub fn run(
             audio,
         );
     }
+    // The DE-4 capture harness leg (rig-plan §2): the fixed-frame
+    // capture request/publication/digest leg over the SCRIPTED route.
+    // The --free-look combination is refused at parse time (the leg
+    // drives the scripted route's fixed frames; the interactive camera
+    // has none) — the scripted route's own frame numbering (the loop
+    // index, the route's diagnostics' own numbering) is the leg's
+    // frame numbering.
+    let mut capture_leg = match capture_frames {
+        Some(frames) => {
+            let leg = FrameCaptureLeg::new(frames)?;
+            println!(
+                "capture leg: frames {} (the request arms the frame AFTER each listed \
+                 frame's submission; the digest covers the captured texel bytes; a \
+                 refusal or an unfulfilled slot fails the run)",
+                leg.frames_label()
+            );
+            Some(leg)
+        }
+        None => None,
+    };
     let mut poses = route_poses().peekable();
     let count = poses.len();
     let mut pose = *poses.peek().unwrap();
@@ -1309,6 +1332,14 @@ pub fn run(
         if populated && frame.geometry.proxy_draw_calls == 0 {
             return Err("populated route drew no proxy calls".into());
         }
+        // THE CAPTURE LEG (rig-plan §2 — after the submission, the
+        // spec's handshake shape): poll the outstanding slot, then
+        // request the listed slot whose frame is this frame. The
+        // digest/refusal rows print from the leg itself (the one
+        // source of the output format, shared with the census side).
+        if let Some(leg) = capture_leg.as_mut() {
+            leg.drive_frame(&mut renderer, i as u64)?;
+        }
         // THE CROWD'S TICK (render-then-step): the submission above
         // presented frame i; the crowd advances ONE tick per
         // presented frame at the reference 60 Hz cadence (the
@@ -1339,6 +1370,13 @@ pub fn run(
         if let Some(period) = pace {
             pace_until(frame_start + period);
         }
+    }
+    // THE CAPTURE LEG's route-end completeness gate (the spec: an
+    // unfulfilled request at route end is a NON-ZERO exit) — before
+    // the route's own summary lines, so a failed leg never rides a
+    // successful-looking exit.
+    if let Some(leg) = capture_leg.as_ref() {
+        leg.finish()?;
     }
     if renderer.stats().gpu_timestamps_supported && gpu.exact_ms.len() != count {
         return Err(format!(
@@ -1401,6 +1439,304 @@ pub fn run(
         renderer.allocations()
     );
     Ok(())
+}
+
+// ------------------------------------------------------- the DE-4 capture harness leg
+// THE HARNESS GAP (rig-plan §2, wave-e5-evidence/depelim-e5-de4-rig-plan-draft.md):
+// the frame-capture API (request_frame_capture / take_frame_capture /
+// CapturedFrame) had NO rig consumer — no route ever requested a frame
+// capture, so the DE-4 ruling's "capture-publication byte-equality
+// proofs" had nothing to hash. This leg is that consumer: the scripted
+// corner route's fixed-frame capture request/publication/digest leg,
+// composed identically into the census maximal route (the "composed"
+// half of the proof). The E-5 lead committed (2026-12-08) to the
+// capture API's public shape staying byte-stable through the whole
+// migration arc, so the leg builds directly against it.
+//
+// THE HANDSHAKE (the spec's exact shape): at each listed frame, AFTER
+// the frame's submission, request_frame_capture() arms the NEXT
+// recorded frame; the copy publishes when the queue accepts the
+// recording command buffer; take_frame_capture() is polled on later
+// frames until the published capture arrives (the take waits the
+// recording slot's fence — bounded by the renderer's WAIT_TIMEOUT_NS).
+// The digest covers the captured texel bytes in their FIXED readback
+// order — tightly packed rows, top row first, one pixel per 4 bytes in
+// the swapchain's channel order (CapturedFrame's own contract): the
+// bytes are hashed exactly as returned, nothing else. Identical inputs
+// produce identical bytes, hence identical digests (the determinism
+// pillar's proof surface).
+//
+// THE REFUSAL DISCIPLINE: every refusal/drop prints
+// `capture refusal f<N>: <typed error>` — never a silent skip — and an
+// unfulfilled request at route end is a NON-ZERO exit (finish()). A
+// refused slot produces no digest, so it fails the run exactly like an
+// unfulfilled one: the DE-4 proof needs a digest per listed frame.
+
+/// The capture leg's three-call surface on a capture source — the
+/// renderer's public capture API (request / take / last-refusal),
+/// shaped so the headless witness battery scripts every outcome
+/// (refusal, record-time drop, late publication) without a device.
+/// The production impl delegates straight to [`Renderer`]; the trait
+/// exists for the witnesses' device substitute, never as a defensive
+/// layer over the API (the E-5 lead's byte-stability commitment
+/// makes the direct surface safe to build on).
+pub(crate) trait CaptureSource {
+    /// One request attempt: the single-flight policy refuses while an
+    /// earlier capture is pending or ready (`CaptureOutstanding`).
+    fn capture_request(&mut self) -> Result<(), RendererError>;
+    /// One poll of the publication handshake: `Ok(None)` while the
+    /// recorded copy has not published yet.
+    fn capture_take(&mut self) -> Result<Option<CapturedFrame>, RendererError>;
+    /// The most recent capture refusal or drop — the record-time drop
+    /// channel (the typed reason a pending request never published).
+    fn capture_last_refusal(&mut self) -> Option<RendererError>;
+}
+
+impl CaptureSource for Renderer {
+    fn capture_request(&mut self) -> Result<(), RendererError> {
+        self.request_frame_capture()
+    }
+    fn capture_take(&mut self) -> Result<Option<CapturedFrame>, RendererError> {
+        self.take_frame_capture()
+    }
+    fn capture_last_refusal(&mut self) -> Option<RendererError> {
+        self.last_capture_refusal().cloned()
+    }
+}
+
+/// One slot's outcome in the frame list (the single-flight slot
+/// table's state, in argv order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotState {
+    /// Not yet requested — the listed frame has not arrived in the
+    /// route (the frame number is beyond the route's driven frames).
+    Pending,
+    /// Requested; awaiting the publication handshake.
+    Requested,
+    /// Published and taken; the digest and frame rows printed.
+    Fulfilled,
+    /// Refused at request time, dropped at record time, or otherwise
+    /// failed without a digest — the refusal row printed at the
+    /// failure site; [`FrameCaptureLeg::finish`] fails the run.
+    Refused,
+}
+
+/// The frame-list contract check (the slot table's keys): non-empty,
+/// unique. ONE authoritative implementation — the argv parser refuses
+/// early with it (before any window or workload exists), and every
+/// programmatic construction path passes through it too.
+fn checked_capture_frames(frames: &[u64]) -> Result<(), String> {
+    if frames.is_empty() {
+        return Err("--capture-frames requires at least one frame number".into());
+    }
+    for (index, frame) in frames.iter().enumerate() {
+        if frames[index + 1..].contains(frame) {
+            return Err(format!(
+                "--capture-frames repeats frame {frame} (each listed frame is one \
+                 capture slot — the keys are unique)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The `--capture-frames` argv value parser: the comma-separated
+/// fixed-frame list (the rig-plan §2 shape, e.g. `61,301,601`). The
+/// frame numbers are the ROUTE LOOP's own frame indices — the same
+/// numbering the route's own diagnostics use ("route presentation
+/// interrupted at submission {i}") — 0-based, warmup included. Every
+/// malformed spelling is refused loudly (the E11 discipline): empty
+/// list, empty segment, non-numeric segment, repeated frame.
+pub fn parse_capture_frames(value: &str) -> Result<Vec<u64>, String> {
+    let mut frames = Vec::new();
+    for (index, segment) in value.split(',').enumerate() {
+        let frame = segment.parse::<u64>().map_err(|_| {
+            format!(
+                "--capture-frames requires a comma-separated list of frame numbers \
+                 (segment {} \"{}\" is not one)",
+                index + 1,
+                segment
+            )
+        })?;
+        frames.push(frame);
+    }
+    checked_capture_frames(&frames)?;
+    Ok(frames)
+}
+
+/// The DE-4 capture harness leg: the fixed-frame capture
+/// request/publication/digest state machine, driven by the route's
+/// frame loop AFTER each frame's submission (the spec's handshake
+/// shape) and gated at route end ([`FrameCaptureLeg::finish`]).
+pub(crate) struct FrameCaptureLeg {
+    /// The listed fixed route frames, argv order preserved (the
+    /// construction contract: non-empty, unique — [`checked_capture_frames`]).
+    frames: Vec<u64>,
+    /// The next slot index to request.
+    next: usize,
+    /// The outstanding slot's index (None when idle — the leg requests
+    /// only while idle, so the renderer's single-flight policy never
+    /// fires from this leg's own sequencing).
+    outstanding: Option<usize>,
+    /// The per-slot outcomes, parallel to `frames`.
+    states: Vec<SlotState>,
+}
+
+impl FrameCaptureLeg {
+    /// Constructs the leg from a parsed frame list (the contract:
+    /// non-empty, unique — re-checked here so every construction
+    /// path, argv or programmatic, carries the typed refusal).
+    pub(crate) fn new(frames: Vec<u64>) -> Result<Self, String> {
+        checked_capture_frames(&frames)?;
+        let states = vec![SlotState::Pending; frames.len()];
+        Ok(Self {
+            frames,
+            next: 0,
+            outstanding: None,
+            states,
+        })
+    }
+
+    /// The frame list as printed (the resolved-settings banner).
+    pub(crate) fn frames_label(&self) -> String {
+        self.frames
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// Drives ONE route frame AFTER its submission: poll the
+    /// outstanding slot first (the publication may have landed this
+    /// very frame — the poll-before-request order is what keeps
+    /// adjacent listed frames collision-free), then request the
+    /// listed slot whose frame number equals this frame's. A take
+    /// error is a route failure (the fence wait or the device
+    /// refused — the route's own error discipline), never a silent
+    /// skip.
+    pub(crate) fn drive_frame(
+        &mut self,
+        source: &mut impl CaptureSource,
+        frame: u64,
+    ) -> Result<(), String> {
+        // The publication handshake's poll arm.
+        if let Some(slot) = self.outstanding {
+            let slot_frame = self.frames[slot];
+            match source.capture_take() {
+                Ok(Some(captured)) => {
+                    println!("{}", digest_line(slot_frame, &captured));
+                    println!("{}", frame_line(slot_frame, &captured));
+                    self.states[slot] = SlotState::Fulfilled;
+                    self.outstanding = None;
+                }
+                Ok(None) => {
+                    // The record-time drop channel: the swapchain
+                    // changed between the capture preparation and the
+                    // recording, and the renderer consumed the request
+                    // with a typed refusal recorded. The leg is this
+                    // route's sole capture consumer and its request
+                    // cleared the refusal channel on acceptance, so a
+                    // refusal visible here is THIS slot's drop —
+                    // surface it and stop polling a dead request.
+                    if let Some(refusal) = source.capture_last_refusal() {
+                        println!("{}", refusal_line(slot_frame, &refusal.to_string()));
+                        self.states[slot] = SlotState::Refused;
+                        self.outstanding = None;
+                    }
+                }
+                Err(error) => {
+                    return Err(format!("capture take for f{slot_frame} failed: {error}"));
+                }
+            }
+        }
+        // The request arm: the listed slot whose frame is this frame.
+        if self.next < self.frames.len() && self.frames[self.next] == frame {
+            let slot = self.next;
+            self.next += 1;
+            match source.capture_request() {
+                Ok(()) => {
+                    self.states[slot] = SlotState::Requested;
+                    self.outstanding = Some(slot);
+                }
+                Err(error) => {
+                    println!("{}", refusal_line(frame, &error.to_string()));
+                    self.states[slot] = SlotState::Refused;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The route-end completeness gate (the spec: an unfulfilled
+    /// request at route end is a NON-ZERO exit). Every slot must have
+    /// published and been taken; a refused slot (the typed refusal
+    /// row already printed at its failure site) and an unfulfilled one
+    /// BOTH fail the run — the DE-4 proof needs a digest per listed
+    /// frame, and a missing digest is never a silent skip.
+    pub(crate) fn finish(&self) -> Result<(), String> {
+        let mut failures = Vec::new();
+        for (slot, state) in self.states.iter().enumerate() {
+            let frame = self.frames[slot];
+            match state {
+                SlotState::Fulfilled => {}
+                SlotState::Refused => failures.push(format!("f{frame}: refused (no digest)")),
+                SlotState::Requested => {
+                    let reason = "the request never published (the route ended before the \
+                                    handshake completed)";
+                    println!("{}", refusal_line(frame, reason));
+                    failures.push(format!("f{frame}: unfulfilled"));
+                }
+                SlotState::Pending => {
+                    let reason = "the listed frame never arrived in the route (the frame \
+                                    number is beyond the route's driven frames)";
+                    println!("{}", refusal_line(frame, reason));
+                    failures.push(format!("f{frame}: unfulfilled"));
+                }
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "capture leg incomplete ({} of {} slots produced no digest): {}",
+                failures.len(),
+                self.frames.len(),
+                failures.join("; ")
+            ))
+        }
+    }
+}
+
+/// The digest row: the SHA-256 (engine-core's hand-rolled primitive —
+/// the dependency-free pillar; no new dependency) over the captured
+/// texel bytes EXACTLY as returned — the fixed readback order, nothing
+/// else. Known-answer pinned in the witness battery (the "abc"
+/// vector), so the harness's own usage is witnessed, not just the
+/// primitive.
+fn digest_line(frame: u64, captured: &CapturedFrame) -> String {
+    let digest = engine_core::sha256::digest(&captured.bytes);
+    let mut hex = String::with_capacity(64);
+    for byte in &digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    format!("capture digest f{frame}: {hex}")
+}
+
+/// The capture's identity row: the extent and channel order the digest
+/// covers (the CapturedFrame's width/height/format).
+fn frame_line(frame: u64, captured: &CapturedFrame) -> String {
+    format!(
+        "capture frame f{frame}: {}x{} {:?} {} bytes",
+        captured.width,
+        captured.height,
+        captured.format,
+        captured.bytes.len()
+    )
+}
+
+/// The refusal/drop row — never a silent skip.
+fn refusal_line(frame: u64, reason: &str) -> String {
+    format!("capture refusal f{frame}: {reason}")
 }
 
 /// The free-look loop (Era 1 package 1): the SAME renderer
@@ -2631,5 +2967,304 @@ mod tests {
                 .iter()
                 .all(|v| *v == ms(Duration::from_micros(3_000)))
         );
+    }
+
+    // ------------------------------------------------ the DE-4 capture-leg witnesses
+
+    /// The scripted capture source — the headless witness's device
+    /// substitute: every outcome the renderer's capture API can
+    /// produce, scripted per call, with the call log pinning the
+    /// handshake's ORDER and the single-flight policy mirrored (the
+    /// adjacent-frames witness's bite: a request-before-poll ordering
+    /// defect trips the fake's own CaptureOutstanding refusal).
+    struct ScriptedCaptureSource {
+        request_outcomes: std::collections::VecDeque<Result<(), RendererError>>,
+        take_outcomes: std::collections::VecDeque<Result<Option<CapturedFrame>, RendererError>>,
+        last_refusal: Option<RendererError>,
+        outstanding: bool,
+        calls: Vec<String>,
+    }
+
+    impl ScriptedCaptureSource {
+        fn new() -> Self {
+            Self {
+                request_outcomes: std::collections::VecDeque::new(),
+                take_outcomes: std::collections::VecDeque::new(),
+                last_refusal: None,
+                outstanding: false,
+                calls: Vec::new(),
+            }
+        }
+
+        fn frame(bytes: Vec<u8>) -> CapturedFrame {
+            CapturedFrame {
+                width: 2,
+                height: 1,
+                bytes,
+                format: engine_renderer::CaptureFormat::Bgra8,
+            }
+        }
+    }
+
+    impl CaptureSource for ScriptedCaptureSource {
+        fn capture_request(&mut self) -> Result<(), RendererError> {
+            self.calls.push(String::from("request"));
+            if self.outstanding {
+                return Err(RendererError::CaptureOutstanding);
+            }
+            self.outstanding = true;
+            self.request_outcomes
+                .pop_front()
+                .expect("the request script overran")
+        }
+        fn capture_take(&mut self) -> Result<Option<CapturedFrame>, RendererError> {
+            self.calls.push(String::from("take"));
+            let outcome = self
+                .take_outcomes
+                .pop_front()
+                .expect("the take script overran");
+            if matches!(outcome, Ok(Some(_))) {
+                self.outstanding = false;
+            }
+            outcome
+        }
+        fn capture_last_refusal(&mut self) -> Option<RendererError> {
+            self.calls.push(String::from("last_refusal"));
+            self.last_refusal.clone()
+        }
+    }
+
+    /// THE HANDSHAKE (the spec's exact shape): request AFTER the
+    /// listed frame's submission, take polled on later frames until
+    /// the published capture arrives. The known-answer "abc" vector
+    /// pins the digest row end to end — the bytes hashed EXACTLY as
+    /// returned (no header, no length prefix).
+    #[test]
+    fn capture_leg_fulfills_the_handshake_and_digests_the_texel_bytes() {
+        let mut leg = FrameCaptureLeg::new(vec![61]).expect("the frame list is valid");
+        let mut source = ScriptedCaptureSource::new();
+        source.request_outcomes.push_back(Ok(()));
+        source
+            .take_outcomes
+            .push_back(Ok(Some(ScriptedCaptureSource::frame(b"abc".to_vec()))));
+        // Frame 60: nothing listed, nothing outstanding — no calls.
+        leg.drive_frame(&mut source, 60).expect("the drive");
+        assert!(source.calls.is_empty());
+        // Frame 61: the request arms the NEXT recorded frame.
+        leg.drive_frame(&mut source, 61).expect("the drive");
+        assert_eq!(source.calls, vec![String::from("request")]);
+        assert_eq!(leg.states, vec![SlotState::Requested]);
+        // Frame 62: the poll takes the published capture.
+        leg.drive_frame(&mut source, 62).expect("the drive");
+        assert_eq!(
+            source.calls,
+            vec![String::from("request"), String::from("take")]
+        );
+        assert_eq!(leg.states, vec![SlotState::Fulfilled]);
+        assert!(leg.finish().is_ok(), "every slot produced a digest");
+        // FIPS 180-4's "abc" test vector — the harness's own usage
+        // witnessed, not just the primitive's.
+        assert_eq!(
+            digest_line(61, &ScriptedCaptureSource::frame(b"abc".to_vec())),
+            "capture digest f61: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            frame_line(61, &ScriptedCaptureSource::frame(b"abc".to_vec())),
+            "capture frame f61: 2x1 Bgra8 3 bytes"
+        );
+    }
+
+    /// THE DETERMINISM PILLAR (the brief's discipline): the digest is
+    /// over the captured texel bytes in the fixed readback order —
+    /// identical bytes produce identical digests, different bytes
+    /// different ones (the witness is not a constant), and the empty
+    /// capture carries its own known-answer vector.
+    #[test]
+    fn capture_digest_is_deterministic_over_the_texel_bytes() {
+        let frame_a = ScriptedCaptureSource::frame(vec![1, 2, 3, 4]);
+        let frame_b = ScriptedCaptureSource::frame(vec![1, 2, 3, 4]);
+        assert_eq!(digest_line(61, &frame_a), digest_line(61, &frame_b));
+        let frame_c = ScriptedCaptureSource::frame(vec![4, 3, 2, 1]);
+        assert_ne!(digest_line(61, &frame_a), digest_line(61, &frame_c));
+        let empty = CapturedFrame {
+            width: 0,
+            height: 0,
+            bytes: Vec::new(),
+            format: engine_renderer::CaptureFormat::Bgra8,
+        };
+        assert_eq!(
+            digest_line(61, &empty),
+            "capture digest f61: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    /// THE REFUSAL PATH: a refused request prints the typed refusal
+    /// (the refusal row's shape pinned here) and fails the run at the
+    /// end — never a silent skip, never a zero exit with a missing
+    /// digest.
+    #[test]
+    fn capture_leg_request_refusal_fails_the_run() {
+        let mut leg = FrameCaptureLeg::new(vec![61]).expect("the frame list is valid");
+        let mut source = ScriptedCaptureSource::new();
+        source
+            .request_outcomes
+            .push_back(Err(RendererError::CaptureOutstanding));
+        leg.drive_frame(&mut source, 61).expect("the drive");
+        assert_eq!(source.calls, vec![String::from("request")]);
+        assert_eq!(leg.states, vec![SlotState::Refused]);
+        assert_eq!(
+            refusal_line(61, &RendererError::CaptureOutstanding.to_string()),
+            "capture refusal f61: frame capture refused: another capture is outstanding \
+             (take it before requesting again)"
+        );
+        let failure = leg.finish().expect_err("a refused slot fails the run");
+        assert!(failure.contains("f61"), "{failure}");
+    }
+
+    /// THE DROP PATH: the record-time drop (the swapchain changed
+    /// between preparation and recording) surfaces the renderer's
+    /// typed refusal through the last-refusal channel — the poll
+    /// stops on a dead request, the slot is Refused, the run fails.
+    #[test]
+    fn capture_leg_record_time_drop_surfaces_the_typed_refusal() {
+        let mut leg = FrameCaptureLeg::new(vec![61]).expect("the frame list is valid");
+        let mut source = ScriptedCaptureSource::new();
+        source.request_outcomes.push_back(Ok(()));
+        source.take_outcomes.push_back(Ok(None));
+        source.last_refusal = Some(RendererError::CaptureDropped(
+            "the swapchain changed between the capture preparation and the recording".into(),
+        ));
+        leg.drive_frame(&mut source, 61).expect("the drive");
+        leg.drive_frame(&mut source, 62).expect("the drive");
+        assert_eq!(
+            source.calls,
+            vec![
+                String::from("request"),
+                String::from("take"),
+                String::from("last_refusal"),
+            ]
+        );
+        assert_eq!(leg.states, vec![SlotState::Refused]);
+        assert!(leg.finish().is_err());
+    }
+
+    /// THE UNFULFILLED PATH: the request never published (the route
+    /// ended before the handshake completed) — NON-ZERO at route end.
+    #[test]
+    fn capture_leg_unfulfilled_at_route_end_fails() {
+        let mut leg = FrameCaptureLeg::new(vec![61]).expect("the frame list is valid");
+        let mut source = ScriptedCaptureSource::new();
+        source.request_outcomes.push_back(Ok(()));
+        // The take polls stay empty — no publication, no refusal.
+        source.take_outcomes.push_back(Ok(None));
+        source.take_outcomes.push_back(Ok(None));
+        leg.drive_frame(&mut source, 61).expect("the drive");
+        leg.drive_frame(&mut source, 62).expect("the drive");
+        leg.drive_frame(&mut source, 63).expect("the drive");
+        assert_eq!(leg.states, vec![SlotState::Requested]);
+        let failure = leg
+            .finish()
+            .expect_err("an unfulfilled slot is a non-zero exit");
+        assert!(failure.contains("f61"), "{failure}");
+        assert!(failure.contains("unfulfilled"), "{failure}");
+    }
+
+    /// THE NEVER-ARRIVED PATH: a listed frame beyond the route's
+    /// driven frames never requests — the slot is unfulfilled at the
+    /// end (the frame number is a contract violation the run names).
+    #[test]
+    fn capture_leg_frame_beyond_the_route_fails_at_the_end() {
+        let mut leg = FrameCaptureLeg::new(vec![99999]).expect("the frame list is valid");
+        let mut source = ScriptedCaptureSource::new();
+        for frame in 0..5 {
+            leg.drive_frame(&mut source, frame).expect("the drive");
+        }
+        assert!(source.calls.is_empty(), "nothing was ever requested");
+        assert_eq!(leg.states, vec![SlotState::Pending]);
+        assert!(leg.finish().is_err());
+    }
+
+    /// THE COLLISION-FREE ADJACENT SHAPE (the poll-before-request
+    /// order): two back-to-back listed frames — the first slot's take
+    /// lands BEFORE the second's request, so the single-flight policy
+    /// (mirrored in the fake) never fires from the leg's sequencing.
+    #[test]
+    fn capture_leg_adjacent_frames_poll_before_request() {
+        let mut leg = FrameCaptureLeg::new(vec![61, 62]).expect("the frame list is valid");
+        let mut source = ScriptedCaptureSource::new();
+        source.request_outcomes.push_back(Ok(()));
+        source.request_outcomes.push_back(Ok(()));
+        source
+            .take_outcomes
+            .push_back(Ok(Some(ScriptedCaptureSource::frame(b"one".to_vec()))));
+        source
+            .take_outcomes
+            .push_back(Ok(Some(ScriptedCaptureSource::frame(b"two".to_vec()))));
+        leg.drive_frame(&mut source, 61).expect("the drive");
+        leg.drive_frame(&mut source, 62).expect("the drive");
+        leg.drive_frame(&mut source, 63).expect("the drive");
+        assert_eq!(
+            source.calls,
+            vec![
+                String::from("request"), // f61's slot
+                String::from("take"),    // f61's poll — lands first
+                String::from("request"), // f62's slot
+                String::from("take"),    // f62's poll
+            ]
+        );
+        assert_eq!(leg.states, vec![SlotState::Fulfilled, SlotState::Fulfilled]);
+        assert!(leg.finish().is_ok());
+    }
+
+    /// THE TAKE-ERROR PATH: the fence wait or the device refused — a
+    /// ROUTE failure (the route's own error discipline), never a
+    /// silent skip.
+    #[test]
+    fn capture_leg_take_error_is_a_route_failure() {
+        let mut leg = FrameCaptureLeg::new(vec![61]).expect("the frame list is valid");
+        let mut source = ScriptedCaptureSource::new();
+        source.request_outcomes.push_back(Ok(()));
+        source.take_outcomes.push_back(Err(RendererError::Vulkan(
+            "wait_for_fences (capture)".into(),
+        )));
+        leg.drive_frame(&mut source, 61).expect("the drive");
+        let error = leg
+            .drive_frame(&mut source, 62)
+            .expect_err("a take error fails the route");
+        assert!(error.contains("f61"), "{error}");
+    }
+
+    /// THE ARGV VALUE CONTRACT (the parse side of the leg's
+    /// construction contract): the rig-plan §2 shape parses; every
+    /// malformed spelling is refused loudly (the E11 discipline).
+    #[test]
+    fn parse_capture_frames_value_contract() {
+        assert_eq!(
+            parse_capture_frames("61,301,601").expect("the L-B shape"),
+            vec![61, 301, 601]
+        );
+        assert_eq!(parse_capture_frames("7").expect("a single frame"), vec![7]);
+        assert_eq!(
+            parse_capture_frames("0").expect("frame 0 is a valid listed frame"),
+            vec![0]
+        );
+        for bad in [
+            "", "61,", ",61", "61,,301", "x", "61,x", "61,61", "-1", "61, 301", "61;301",
+        ] {
+            assert!(
+                parse_capture_frames(bad).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+    }
+
+    /// THE CONSTRUCTION CONTRACT: the empty list and the repeated
+    /// frame are typed refusals on EVERY construction path (argv or
+    /// programmatic — the census side builds programmatically).
+    #[test]
+    fn capture_leg_construction_refuses_empty_and_repeated_frames() {
+        assert!(FrameCaptureLeg::new(vec![]).is_err());
+        assert!(FrameCaptureLeg::new(vec![61, 61]).is_err());
+        assert!(FrameCaptureLeg::new(vec![61, 301, 601]).is_ok());
     }
 }
