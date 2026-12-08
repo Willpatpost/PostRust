@@ -156,7 +156,11 @@ impl JournalUndo {
                     // (which includes the explicit v1→v2
                     // migration). A malformed/future family record
                     // ends the recoverable prefix exactly as before.
-                    let Ok(document) = decode_family_head(&bytes, &DOCUMENT_DECODE_LIMITS) else {
+                    // The head-form half of the return is the
+                    // service's FA-05/FA-24 concern; the history
+                    // walk needs only the document.
+                    let Ok((document, _form)) = decode_family_head(&bytes, &DOCUMENT_DECODE_LIMITS)
+                    else {
                         break;
                     };
                     let Some(object) = document.objects().first() else {

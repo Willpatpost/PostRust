@@ -81,7 +81,7 @@ use std::path::{Path, PathBuf};
 use engine_persist::hash::{Hash, hash_object};
 use engine_persist::{MediumError, StoredObject};
 
-use super::super::service::{ProjectService, ServiceError, ServiceResult};
+use super::super::service::{ProjectService, SaveOutcome, ServiceError, ServiceResult};
 use super::{AssetKind, AssetRef};
 
 /// The store's directory name under the project root (the editor
@@ -239,13 +239,25 @@ impl ProjectService {
         object.assets.insert(at, reference);
         // The value-producing edit: the runtime never mutates the
         // document in place; the service adopts the new value only
-        // after the append is accepted.
+        // after the append is accepted. The save receipt's no-op
+        // arm cannot arise here (the reference change makes the
+        // candidate differ from the stored value) but stays total:
+        // an already-stored value needs no durability claim.
         let edited = self.document().with_object(object).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
         match self.save_document(&edited)? {
-            engine_persist::AppendOutcome::Accepted { .. } => Ok(()),
-            outcome => Err(ServiceError::Durability(outcome)),
+            SaveOutcome {
+                durability: None, ..
+            } => Ok(()),
+            SaveOutcome {
+                durability: Some(engine_persist::AppendOutcome::Accepted { .. }),
+                ..
+            } => Ok(()),
+            SaveOutcome {
+                durability: Some(outcome),
+                ..
+            } => Err(ServiceError::Durability(outcome)),
         }
     }
 

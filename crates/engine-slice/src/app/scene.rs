@@ -441,6 +441,43 @@ pub(super) fn load_document(
     medium: &mut impl CanonicalMedium,
     limits: &DocumentDecodeLimits,
 ) -> Result<SceneDocument, String> {
+    Ok(match load_document_with_head(medium, limits)? {
+        DocumentHead::Document(document) | DocumentHead::Migrated(document) => document,
+        DocumentHead::Unfounded(document) => document,
+    })
+}
+
+/// How the chain's newest scene-family revision carried the
+/// authored document — the FA-24 no-op condition's input: a `/2`
+/// head already stores the decoded document's exact bytes (an
+/// identical re-save appends nothing), while a v1 head or an
+/// unfounded chain does not (the first save is the required
+/// upgrade / first durable scene event — a REAL revision, never
+/// suppressed).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum DocumentHead {
+    /// The newest scene revision's content is a `/2` document: the
+    /// head stores this value's encoding.
+    Document(SceneDocument),
+    /// The newest scene revision's content is a v1 object; the
+    /// document is its in-memory migration — the head does NOT
+    /// store the document's bytes.
+    Migrated(SceneDocument),
+    /// No scene-family revision exists (the first terminal
+    /// scaffold's shape); the document is the recovery default —
+    /// nothing is stored.
+    Unfounded(SceneDocument),
+}
+
+/// The service open path's document load: the same family walk
+/// [`load_document`] performs, additionally reporting which form
+/// the head carried (one walk, one caller shape — the service's
+/// [`super::service::ProjectService::open`] consumes the form for
+/// its unchanged-save no-op condition).
+pub(super) fn load_document_with_head(
+    medium: &mut impl CanonicalMedium,
+    limits: &DocumentDecodeLimits,
+) -> Result<DocumentHead, String> {
     let mut next = medium.head().map_err(|error| error.to_string())?;
     while let Some(id) = next {
         let record = medium.read_record(&id).map_err(|error| error.to_string())?;
@@ -455,35 +492,56 @@ pub(super) fn load_document(
             let bytes = medium
                 .read_object(hash)
                 .map_err(|error| error.to_string())?;
-            return decode_family_head(&bytes, limits)
-                .map_err(|error| format!("read authored scene: {error}"));
+            let (document, form) = decode_family_head(&bytes, limits)
+                .map_err(|error| format!("read authored scene: {error}"))?;
+            return Ok(match form {
+                FamilyHeadForm::Document => DocumentHead::Document(document),
+                FamilyHeadForm::MigratedObject => DocumentHead::Migrated(document),
+            });
         }
         next = record.parent;
     }
     // Projects created by the first terminal scaffold have only a runtime snapshot.
     SceneDocument::from_v1_object(&SceneObject::default())
+        .map(DocumentHead::Unfounded)
         .map_err(|error| format!("read authored scene: {error}"))
 }
 
-/// The two-decoder dispatch (R2-D0 §5.6: one walk, each revision
-/// decoded by ITS OWN domain tag — two formats, two decoders, never
-/// a guess across versions): peeks the content object's leading
-/// length-prefixed domain tag and hands the bytes to the decoder
-/// that owns it — the `/2` document decoder, or the v1 object
-/// decoder followed by the explicit migration. Any other tag under
-/// the scene family refuses typed naming this walk's newest
-/// supported form (the `/1` form is dispatched before the refusal
-/// can fire); a family record is never skipped to reach an older
-/// one — the head's refusal IS the walk's refusal (§5.2).
+/// Which wire form a family head's content carried (R2-D0 §5.6: one
+/// walk, each revision decoded by ITS OWN domain tag — two formats,
+/// two decoders, never a guess across versions): peeks the content
+/// object's leading length-prefixed domain tag and hands the bytes
+/// to the decoder that owns it — the `/2` document decoder, or the
+/// v1 object decoder followed by the explicit migration. Any other
+/// tag under the scene family refuses typed naming this walk's
+/// newest supported form (the `/1` form is dispatched before the
+/// refusal can fire); a family record is never skipped to reach an
+/// older one — the head's refusal IS the walk's refusal (§5.2).
+/// The returned form serves the service's FA-24 no-op condition (a
+/// `/2` head stores the decoded value's bytes; a v1 head does not).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FamilyHeadForm {
+    /// The content is a `/2` document.
+    Document,
+    /// The content is a v1 object (the document is its migration).
+    MigratedObject,
+}
+
 pub(super) fn decode_family_head(
     bytes: &[u8],
     limits: &DocumentDecodeLimits,
-) -> Result<SceneDocument, SaveError> {
+) -> Result<(SceneDocument, FamilyHeadForm), SaveError> {
     let mut peek = Decoder::new(bytes);
     let observed = peek.read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")?;
     match observed {
-        SCENE_DOCUMENT_DOMAIN => SceneDocument::decode(bytes, limits),
-        SCENE_DOMAIN => SceneDocument::from_v1_object(&SceneObject::decode(bytes)?),
+        SCENE_DOCUMENT_DOMAIN => Ok((
+            SceneDocument::decode(bytes, limits)?,
+            FamilyHeadForm::Document,
+        )),
+        SCENE_DOMAIN => Ok((
+            SceneDocument::from_v1_object(&SceneObject::decode(bytes)?)?,
+            FamilyHeadForm::MigratedObject,
+        )),
         observed => Err(SaveError::Domain {
             expected: SCENE_DOCUMENT_DOMAIN,
             observed: observed.to_owned(),

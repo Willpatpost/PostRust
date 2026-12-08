@@ -29,7 +29,7 @@ use std::path::Path;
 use engine_persist::{AppendOutcome, SqliteMedium};
 
 use super::ProjectRuntime;
-use super::scene::{self, DocumentDecodeLimits, SceneDocument, SceneObject};
+use super::scene::{self, DocumentDecodeLimits, DocumentHead, SceneDocument, SceneObject};
 
 #[cfg(feature = "presentation")]
 use super::journal::JournalUndo;
@@ -169,6 +169,26 @@ pub struct HistoryOutcome {
     pub durability: Option<AppendOutcome>,
 }
 
+/// The receipt for one document save (FA-24's ruled contract): what
+/// kind of save it was and the durability outcome it produced.
+/// `changed` is false ONLY for the honest no-op — the requested
+/// document already equalled the value the journal head stores, so
+/// nothing was appended and no durability is claimed
+/// (`durability: None`), mirroring [`EditOutcome`]'s no-op. A real
+/// save — including the required first v1→v2 upgrade of a migrated
+/// head and the first durable scene event of an unfounded chain —
+/// is `changed: true` with the raw [`AppendOutcome`] carried as-is
+/// for the caller to reconcile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaveOutcome {
+    /// Whether this save appended a revision (`false` only for the
+    /// unchanged-document no-op).
+    pub changed: bool,
+    /// The append outcome of a real save; `None` only for the
+    /// no-op.
+    pub durability: Option<AppendOutcome>,
+}
+
 /// Back-compat names: the edit operation reads naturally under any
 /// of these aliases; all three are the one [`EditOp`] type.
 pub type EditOperation = EditOp;
@@ -200,6 +220,14 @@ pub struct ProjectService {
     /// this service's authored value. Neither may be followed by a
     /// write derived from the now-untrusted in-memory value.
     write_refusal: Option<AppendOutcome>,
+    /// Whether the journal head's scene content IS the current
+    /// document's v2 encoding — the FA-24 no-op condition. False
+    /// after opening a v1 head (the required first upgrade is a
+    /// real revision, never suppressed) or an unfounded chain (the
+    /// first save is the first durable scene event), false while a
+    /// non-accepted outcome leaves the head's content unproven, and
+    /// re-established by every accepted append.
+    head_stores_document: bool,
 }
 
 impl ProjectService {
@@ -221,6 +249,7 @@ impl ProjectService {
             empty_object: SceneObject::default(),
             recovery_required: false,
             write_refusal: None,
+            head_stores_document: false,
         };
         // The born document is the create operation's own initial
         // value: this is its FIRST durable event, so it deliberately
@@ -237,9 +266,14 @@ impl ProjectService {
     /// journal, and the undo tail is rebuilt from the scene-family
     /// chain (v1 and v2 records each decoded by their own domain).
     /// This is also the service's recovery-from-interruption entry.
+    /// The FA-24 no-op condition is recovered with the value: a
+    /// `/2` head already stores the document (an identical re-save
+    /// appends nothing), a v1 head owes its first upgrade (a real
+    /// revision), and an unfounded chain owes its first durable
+    /// scene event.
     pub fn open(root: &Path) -> ServiceResult<Self> {
         let runtime = ProjectRuntime::open(root).map_err(ServiceError::Refusal)?;
-        let document = Self::load_document_at(&runtime.root)?;
+        let (document, head_stores_document) = Self::load_document_state_at(&runtime.root)?;
         #[cfg(feature = "presentation")]
         let history = JournalUndo::recover_root(&runtime.root);
         Ok(Self {
@@ -252,6 +286,7 @@ impl ProjectService {
             empty_object: SceneObject::default(),
             recovery_required: false,
             write_refusal: None,
+            head_stores_document,
         })
     }
 
@@ -336,20 +371,55 @@ impl ProjectService {
         scene::load_document(&mut audit, &DOCUMENT_DECODE_LIMITS).map_err(ServiceError::Refusal)
     }
 
-    /// Saves the authored document as one journal revision and
-    /// returns the append outcome AS-IS (R2-D0 §6). The service's
-    /// current document advances only on `Accepted`; `Unknown` also
-    /// sets [`Self::recovery_required`]. The typed channel preserves
-    /// all three outcomes for the caller; presentation converts them
-    /// to the historical refusal strings only at its edge.
-    pub fn save_document(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
+    /// The open path's document load: the value plus whether the
+    /// journal head already stores it (the FA-24 no-op condition —
+    /// see [`Self::save_document`]).
+    fn load_document_state_at(root: &Path) -> ServiceResult<(SceneDocument, bool)> {
+        let mut audit = SqliteMedium::open_read_only(root.join("store.db")).map_err(|error| {
+            ServiceError::Refusal(format!("read project {}: {error}", root.display()))
+        })?;
+        match scene::load_document_with_head(&mut audit, &DOCUMENT_DECODE_LIMITS)
+            .map_err(ServiceError::Refusal)?
+        {
+            DocumentHead::Document(document) => Ok((document, true)),
+            DocumentHead::Migrated(document) | DocumentHead::Unfounded(document) => {
+                Ok((document, false))
+            }
+        }
+    }
+
+    /// Saves the authored document as one journal revision. The
+    /// receipt is FA-24's ruled contract: a candidate identical to
+    /// the value the journal head already stores is an honest NO-OP
+    /// (`changed: false`, `durability: None`, mirroring
+    /// [`EditOutcome`]'s no-op) — it appends nothing, so the head
+    /// identity, the byte content, and the recovery walk's
+    /// revision allowance stay untouched. Every other save is a
+    /// real revision with the raw [`AppendOutcome`] carried as-is
+    /// (R2-D0 §6): the service's current document advances only on
+    /// `Accepted`; `Unknown` also sets
+    /// [`Self::recovery_required`]. The write gate PRECEDES the
+    /// no-op (a stale or uncertain append still refuses — the
+    /// durability battery's witnesses), and the required first
+    /// v1→v2 upgrade is never suppressed (a migrated head does not
+    /// store the document's bytes, so its first save is real).
+    pub fn save_document(&mut self, document: &SceneDocument) -> ServiceResult<SaveOutcome> {
         self.ensure_writable()?;
+        if self.head_stores_document && document == &self.document {
+            return Ok(SaveOutcome {
+                changed: false,
+                durability: None,
+            });
+        }
         let before = self.document.clone();
         let outcome = self.append_document(document)?;
         if matches!(outcome, AppendOutcome::Accepted { .. }) {
             self.record_saved_transition(&before, document);
         }
-        Ok(outcome)
+        Ok(SaveOutcome {
+            changed: true,
+            durability: Some(outcome),
+        })
     }
 
     /// The service write gate: after a non-accepted outcome, NO
@@ -441,20 +511,28 @@ impl ProjectService {
     /// value untouched without claiming uncertainty. Both close
     /// the write channel until reopen — neither is a retry hint.
     /// The first caller still receives the raw outcome; this
-    /// function never converts it into a different result.
+    /// function never converts it into a different result. The
+    /// FA-24 no-op condition follows the outcome: an accepted
+    /// append means the head now stores the appended value; a
+    /// non-accepted outcome leaves the head's content unproven (a
+    /// foreign revision, or an uncertain install), so the flag
+    /// drops until reopen re-derives it from the chain.
     fn absorb_outcome(&mut self, document: &SceneDocument, outcome: &AppendOutcome) {
         match outcome {
             AppendOutcome::Accepted { .. } => {
                 self.document = document.clone();
                 self.recovery_required = false;
                 self.write_refusal = None;
+                self.head_stores_document = true;
             }
             AppendOutcome::Unknown { .. } => {
                 self.recovery_required = true;
                 self.write_refusal = Some(outcome.clone());
+                self.head_stores_document = false;
             }
             AppendOutcome::RejectedStaleParent { .. } => {
                 self.write_refusal = Some(outcome.clone());
+                self.head_stores_document = false;
             }
         }
     }
@@ -869,7 +947,11 @@ mod tests {
         object.translation = [1.25, 0.0, -1.5];
         edited = edited.with_object(object).unwrap();
         let outcome = service.save_document(&edited).unwrap();
-        assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+        assert!(outcome.changed);
+        assert!(matches!(
+            outcome.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
         assert_eq!(service.document(), &edited);
         assert_eq!(service.load_document().unwrap(), edited);
         service.close().unwrap();
@@ -1024,9 +1106,11 @@ mod tests {
         let mut object = service.object().clone();
         object.assets = ceiling;
         let edited = service.document().with_object(object).unwrap();
+        let saved = service.save_document(&edited).unwrap();
+        assert!(saved.changed);
         assert!(matches!(
-            service.save_document(&edited).unwrap(),
-            AppendOutcome::Accepted { .. }
+            saved.durability,
+            Some(AppendOutcome::Accepted { .. })
         ));
         service.close().unwrap();
         let reopened = ProjectService::open(&dir).unwrap();
@@ -1188,6 +1272,245 @@ mod tests {
         remove_scratch_root(&root);
     }
 
+    /// FA-24 (the audit's reproduced defect), the base-shape RED:
+    /// saving the UNCHANGED document appends a real revision every
+    /// time — 129 such saves consume the recovery walk's whole
+    /// content allowance, so undo after reopen offers nothing (the
+    /// base behavior this test pins the DEPARTURE from: 129
+    /// Accepted head-advances, undo depth 0 after reopen). The
+    /// ruled contract: the unchanged save is an honest no-op at the
+    /// writable service boundary — the receipt mirroring
+    /// `apply_edit`'s no-op (`changed: false`, `durability: None`),
+    /// appending nothing, leaving the head identity and byte
+    /// content untouched, and keeping the walk's allowance
+    /// available for real edits. The write gate still precedes the
+    /// no-op (a stale or uncertain append refuses first — the
+    /// durability battery's own witnesses), and the first v1→v2
+    /// upgrade is NEVER suppressed (a migrated head's first save is
+    /// a real revision).
+    #[test]
+    fn repeated_saves_of_an_unchanged_document_append_nothing() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let born = service.object().translation;
+        // One meaningful edit — the real revision the history should
+        // retain.
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [1.0, 0.0, 0.0],
+            })
+            .unwrap();
+        service.close().unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+
+        // 129 identical saves — the count that consumed the walk's
+        // entire content allowance at the base tree. Each is the
+        // honest no-op: no revision, no durability claim.
+        let mut service = ProjectService::open(&dir).unwrap();
+        let identical = service.document().clone();
+        for _ in 0..129 {
+            let outcome = service.save_document(&identical).unwrap();
+            assert!(!outcome.changed, "the unchanged save is a no-op");
+            assert_eq!(
+                outcome.durability, None,
+                "no durability claim without a durable event"
+            );
+        }
+        // The head identity is unchanged — and because the revision
+        // identity is the content hash over the stored bytes, an
+        // unchanged head is unchanged BYTE CONTENT.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            head,
+            "129 unchanged saves appended nothing"
+        );
+        drop(audit);
+        assert_eq!(
+            service.load_document().unwrap(),
+            identical,
+            "the stored value is the saved value"
+        );
+        assert!(!service.recovery_required());
+        service.close().unwrap();
+
+        // Undo after reopen still reaches the real edit — at the
+        // base tree the identical revisions consumed the walk's
+        // whole allowance and the recovered depth was 0. Ordinary
+        // undo/redo work after the no-ops.
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.undo_depth(),
+            1,
+            "the real edit is the recoverable history"
+        );
+        let undone = reopened.undo().unwrap();
+        assert!(undone.applied);
+        assert_eq!(undone.translation, Some(born));
+        assert_eq!(reopened.object().translation, born);
+        let redone = reopened.redo().unwrap();
+        assert_eq!(redone.translation, Some([1.0, 0.0, 0.0]));
+        assert_eq!(reopened.object().translation, [1.0, 0.0, 0.0]);
+        reopened.close().unwrap();
+
+        // Edit-away-and-back, a repeated explicit Save of the
+        // returned value, and a real content change after a no-op:
+        // every real change appends exactly once, every unchanged
+        // save appends nothing, and the history reflects the real
+        // edits only.
+        let mut service = ProjectService::open(&dir).unwrap();
+        let id = service.object().id;
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [2.0, 0.0, 0.0],
+            })
+            .unwrap();
+        let away = service.document().clone();
+        let repeated = service.save_document(&away).unwrap();
+        assert!(!repeated.changed);
+        assert_eq!(repeated.durability, None);
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [1.0, 0.0, 0.0],
+            })
+            .unwrap();
+        let back = service.document().clone();
+        for _ in 0..3 {
+            let again = service.save_document(&back).unwrap();
+            assert!(!again.changed);
+        }
+        // The real change after a no-op is a real revision.
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [3.0, 0.0, 0.0],
+            })
+            .unwrap();
+        let real = service.save_document(&service.document().clone()).unwrap();
+        assert!(!real.changed, "apply_edit already journaled the value");
+        assert_eq!(real.durability, None);
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [4.0, 0.0, 0.0],
+            })
+            .unwrap();
+        let next_real = service.save_document(&service.document().clone()).unwrap();
+        assert!(!next_real.changed);
+        service.close().unwrap();
+
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.object().translation, [4.0, 0.0, 0.0]);
+        // The journal holds exactly the real transitions — the five
+        // authored edits (born→1, 1→2, 2→1, 1→3, 3→4) plus the
+        // undo/redo pair's own journaled revisions (1→0, 0→1: the
+        // journal IS the history) — seven transitions, not one per
+        // no-op.
+        assert_eq!(reopened.undo_depth(), 7, "only real edits are history");
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// FA-24 (b), the upgrade leg: the first v1→v2 upgrade is NEVER
+    /// suppressed. A migrated head does not store the document's
+    /// bytes (the head content is the v1 form), so the unchanged
+    /// migrated document's first save is the REQUIRED upgrade — a
+    /// real revision carrying the v2 form — and only the saves
+    /// after it are no-ops.
+    #[test]
+    fn the_first_v1_upgrade_save_is_a_real_revision_never_a_no_op() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
+        let mut service = ProjectService::open(&dir).unwrap();
+        let migrated = service.document().clone();
+        assert_eq!(migrated.next_id(), 2);
+
+        // The required first upgrade: a real revision.
+        let first = service.save_document(&migrated).unwrap();
+        assert!(first.changed, "the v1→v2 upgrade is a real revision");
+        assert!(matches!(
+            first.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        // The stored head now carries the v2 form: the revision's
+        // content bytes are exactly the migrated document's encode.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap().unwrap();
+        let record = audit.read_record(&head).unwrap();
+        let [content] = record.content_refs.as_slice() else {
+            panic!("one content object per revision");
+        };
+        assert_eq!(
+            audit.read_object(content).unwrap(),
+            migrated.encode(),
+            "the upgrade revision stores the v2 form"
+        );
+        drop(audit);
+
+        // And now the head stores the value: the identical save is
+        // the honest no-op.
+        let repeated = service.save_document(&migrated).unwrap();
+        assert!(!repeated.changed);
+        assert_eq!(repeated.durability, None);
+        service.close().unwrap();
+
+        // The reopened project holds the v2 head with the same
+        // authored value, and the walk's history is the real
+        // transitions only.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &migrated);
+        assert_eq!(reopened.object().translation, [1.25, 0.0, -1.5]);
+        assert_eq!(
+            reopened.undo_depth(),
+            1,
+            "the v1→v2 upgrade pair is translation-unchanged (skipped); the one real move recovers"
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// FA-24 (b), the unfounded leg: a scaffold-era project (a
+    /// founded campaign with NO scene-family revision) owes its
+    /// first durable scene event — the recovery default's first
+    /// save is a real revision, never a no-op, mirroring
+    /// [`ProjectService::create`]'s deliberate first append.
+    #[test]
+    fn a_scaffold_era_projects_first_scene_save_is_a_real_revision() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        ProjectRuntime::create(&dir).unwrap().close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        let document = service.document().clone();
+        assert_eq!(
+            document,
+            SceneDocument::from_v1_object(&SceneObject::default()).unwrap()
+        );
+
+        let first = service.save_document(&document).unwrap();
+        assert!(first.changed, "the first durable scene event is real");
+        assert!(matches!(
+            first.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        let second = service.save_document(&document).unwrap();
+        assert!(!second.changed, "the stored value now no-ops");
+        assert_eq!(second.durability, None);
+        service.close().unwrap();
+
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &document);
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
     /// D2 (e), the direct-save half: an accepted raw document save
     /// is immediately undoable in the same session. The journal is
     /// the one history; the in-session stack must not disagree with
@@ -1204,7 +1527,11 @@ mod tests {
         let edited = born.with_object(edited_object).unwrap();
 
         let outcome = service.save_document(&edited).unwrap();
-        assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+        assert!(outcome.changed);
+        assert!(matches!(
+            outcome.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
         assert_eq!(service.in_session_undo_depth(), 1);
         let undone = service.undo().unwrap();
         assert!(undone.applied);
