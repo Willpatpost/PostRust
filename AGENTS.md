@@ -78,6 +78,8 @@ OWNER-RATIFICATION marker - never proceed silently.
   lane table, `RULINGS.md` the rulings log; the closed-campaign record set
   removed at the 2026-12-07 consolidation is readable at `a4ed3fb`, the
   pre-pass-2 registers at `79d5b04`)
-- **Relay-orchestrator sessions**: the campaign state at
-  `~/postrust-logs/review-campaign/STATE.md` (lease, queue, resume protocol — all
-  orchestrator-spawned agents arrive through it and are directed here first)
+- **Relay-orchestrator sessions**: the workspace orchestration state at
+  `~/orchestration/state.md` with the standing-orchestrator charter at
+  `~/orchestration/charter.md` (active tasks, heartbeat log, pending instructions —
+  all orchestrator-spawned agents register there and are directed here first; the
+  supervisor/hygiene/heartbeat service logs live under `~/.local/state/opencode/`)
