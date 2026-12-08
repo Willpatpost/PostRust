@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use engine_core::{CompactionError, EventClass, LodLevel, SaveError, Spine, Tick};
 
 use engine_persist::journal::JournalFrontier;
+use engine_persist::reclaim::JournalRootBinding;
 use engine_persist::{
     AppendOutcome, AuthorityMode, AwardCheckpoint, CanonicalMedium, CaptureReceipt, ClassifiedSpan,
     CommitOutcome, CommitPipeline, ConsequenceEnvelope, ConsequenceId, CounterValues, Coverage,
@@ -146,6 +147,21 @@ enum JournalAuthority {
 }
 
 /// (PERSIST-02) The root policy a bound join or recovery runs under:
+/// (FA-21) The typed detail for a native root that cannot be
+/// represented as the binding's location descriptor — the one
+/// refusal vocabulary every descriptor-deriving site in the
+/// crossing shares (the bootstrap's creation refusal and the
+/// recovery's comparison refusal): the non-UTF-8 native spelling
+/// and the over-bound descriptor are distinct, actionable causes,
+/// never one opaque "unrepresentable".
+pub(crate) fn unrepresentable_root_detail(error: &SaveError) -> &'static str {
+    match error {
+        SaveError::Utf8 => "journal-root/location-not-utf8",
+        SaveError::Limit { .. } => "journal-root/location-overlong",
+        _ => "journal-root/location-unrepresentable",
+    }
+}
+
 /// which journal root a bound campaign's copy may be recovered from.
 /// The policy exists because the canonical journal-root binding is
 /// WRITE-ONCE per founding with an ABSOLUTE location descriptor — a
@@ -473,6 +489,26 @@ impl<S: MediumSource> SessionCrossing<S> {
         journal_path: &Path,
         campaign: &str,
     ) -> Result<Self, TransitionError> {
+        // (FA-21) THE REPRESENTABLE-ROOT REFUSAL — the FIRST thing
+        // the bootstrap does, before ANY mutation (the medium is
+        // not even opened): a native journal root that cannot be
+        // represented as the binding's location descriptor (a
+        // non-UTF-8 native spelling, or a descriptor over the
+        // binding's own wire bound) refuses TYPED here. The pre-fix
+        // shape created the journal and appended the founding at
+        // the native path first, then the binding publication read
+        // its bootstrap evidence at the LOSSY descriptor and
+        // failed — a refusal after mutation, and a lossy
+        // normalization that could false-match a DIFFERENT root's
+        // stored descriptor (two distinct native paths sharing one
+        // lossy string). One policy: the descriptor the bootstrap
+        // stores is the descriptor the binding's decode round-trips.
+        let location = JournalRootBinding::location_descriptor(journal_path).map_err(|error| {
+            TransitionError::InstallIncompatible {
+                region: 0,
+                detail: unrepresentable_root_detail(&error),
+            }
+        })?;
         let mut medium = source.open_medium().map_err(PipelineError::Medium)?;
         let fresh_campaign = medium.head()?.is_none();
         // (F4-R8/§7) THE JOURNAL-FIRST ORDERING: the founding record's
@@ -517,8 +553,6 @@ impl<S: MediumSource> SessionCrossing<S> {
             }
             founding
         };
-        let location =
-            engine_persist::reclaim::JournalRootBinding::normalize_location(journal_path);
         let root_id = engine_persist::reclaim::journal_root_id(&founding, &location);
         let installed_binding = if fresh_campaign {
             None
