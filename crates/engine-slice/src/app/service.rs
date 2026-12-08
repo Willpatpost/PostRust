@@ -1344,21 +1344,26 @@ mod tests {
         // Undo after reopen still reaches the real edit — at the
         // base tree the identical revisions consumed the walk's
         // whole allowance and the recovered depth was 0. Ordinary
-        // undo/redo work after the no-ops.
-        let mut reopened = ProjectService::open(&dir).unwrap();
-        assert_eq!(
-            reopened.undo_depth(),
-            1,
-            "the real edit is the recoverable history"
-        );
-        let undone = reopened.undo().unwrap();
-        assert!(undone.applied);
-        assert_eq!(undone.translation, Some(born));
-        assert_eq!(reopened.object().translation, born);
-        let redone = reopened.redo().unwrap();
-        assert_eq!(redone.translation, Some([1.0, 0.0, 0.0]));
-        assert_eq!(reopened.object().translation, [1.0, 0.0, 0.0]);
-        reopened.close().unwrap();
+        // undo/redo work after the no-ops. (The undo surface is the
+        // presentation composition's; the headless build carries
+        // the same journal, witnessed by the history batteries.)
+        #[cfg(feature = "presentation")]
+        {
+            let mut reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                reopened.undo_depth(),
+                1,
+                "the real edit is the recoverable history"
+            );
+            let undone = reopened.undo().unwrap();
+            assert!(undone.applied);
+            assert_eq!(undone.translation, Some(born));
+            assert_eq!(reopened.object().translation, born);
+            let redone = reopened.redo().unwrap();
+            assert_eq!(redone.translation, Some([1.0, 0.0, 0.0]));
+            assert_eq!(reopened.object().translation, [1.0, 0.0, 0.0]);
+            reopened.close().unwrap();
+        }
 
         // Edit-away-and-back, a repeated explicit Save of the
         // returned value, and a real content change after a no-op:
@@ -1414,7 +1419,9 @@ mod tests {
         // authored edits (born→1, 1→2, 2→1, 1→3, 3→4) plus the
         // undo/redo pair's own journaled revisions (1→0, 0→1: the
         // journal IS the history) — seven transitions, not one per
-        // no-op.
+        // no-op (the depth surface is the presentation
+        // composition's).
+        #[cfg(feature = "presentation")]
         assert_eq!(reopened.undo_depth(), 7, "only real edits are history");
         reopened.close().unwrap();
         remove_scratch_root(&root);
@@ -1470,6 +1477,7 @@ mod tests {
         let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(reopened.document(), &migrated);
         assert_eq!(reopened.object().translation, [1.25, 0.0, -1.5]);
+        #[cfg(feature = "presentation")]
         assert_eq!(
             reopened.undo_depth(),
             1,

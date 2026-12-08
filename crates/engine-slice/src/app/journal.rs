@@ -75,11 +75,10 @@
 
 use std::path::Path;
 
-use engine_persist::{CanonicalMedium, SqliteMedium};
+use engine_persist::SqliteMedium;
 
-use super::ops::{OP_HISTORY_DEPTH, SceneField, SceneOp};
-use super::scene::{SCENE_FAMILY, decode_family_head};
-use super::service::DOCUMENT_DECODE_LIMITS;
+use super::ops::{SceneField, SceneOp};
+use super::scene::walk_scene_window;
 #[cfg(test)]
 use super::service::ProjectService;
 
@@ -93,17 +92,6 @@ pub(super) struct JournalUndo {
     tail: Vec<SceneOp>,
 }
 
-/// The open-time history walk's TOTAL record budget. The depth cap
-/// alone bounds scene revisions, not the non-scene records between
-/// them (snapshots, checkpoints, future families): a long unrelated
-/// tail would otherwise make project open walk to the chain's end.
-/// Four records per retained scene revision covers the ordinary
-/// snapshot/checkpoint interleaving while keeping the walk bounded
-/// by a constant, never by campaign age. Exhausting the budget keeps
-/// the readable scene prefix found so far and stops — the same
-/// honest-partial-history posture as an unreadable record.
-const MAX_HISTORY_WALK_RECORDS: usize = (OP_HISTORY_DEPTH + 1) * 4;
-
 impl JournalUndo {
     /// Recovers the undo history for a live service (the battery
     /// seam): the same walk [`Self::recover_root`] performs. The
@@ -115,9 +103,11 @@ impl JournalUndo {
     }
 
     /// Recovers the undo history an open project's journal holds:
-    /// the scene-family revision chain read head→parent (the same
-    /// family filter [`super::scene::load_document`] walks), each
-    /// record decoded by ITS OWN domain tag (v1 object / v2
+    /// the ONE bounded head→parent walk (the relocated core —
+    /// [`super::scene::walk_scene_window`]; its budgets live
+    /// canonically in the scene module, cross-checked against this
+    /// module's op-stack depth cap by the test below), each
+    /// revision decoded by ITS OWN domain tag (v1 object / v2
     /// document — R2-D0 §5.6), diffed into consecutive before/after
     /// pairs, newest retained up to the depth cap. The empty history
     /// for a chain the walk cannot start (a store `load` did not
@@ -125,57 +115,21 @@ impl JournalUndo {
     /// bound.
     pub(super) fn recover_root(root: &Path) -> Self {
         let mut contents = Vec::new();
-        if let Ok(mut medium) = SqliteMedium::open_read_only(root.join("store.db"))
-            && let Ok(mut next) = medium.head()
-        {
-            let mut walked_records = 0usize;
-            while let Some(id) = next {
-                if walked_records >= MAX_HISTORY_WALK_RECORDS {
-                    break;
-                }
-                walked_records += 1;
-                // The honest bound: a record that fails to read,
-                // decode, or match the scene shape ends the walk —
-                // the readable prefix is the recoverable history.
-                let Ok(record) = medium.read_record(&id) else {
-                    break;
+        if let Ok(mut medium) = SqliteMedium::open_read_only(root.join("store.db")) {
+            // The walk's stop reason is the honest bound (an
+            // unreadable record or an exhausted budget ends the
+            // recoverable prefix — the same semantics the inline
+            // walk held); the pairing below consumes the readable
+            // prefix.
+            let window = walk_scene_window(&mut medium);
+            for document in &window.documents {
+                let Some(object) = document.objects().first() else {
+                    // A valid empty document has no translation
+                    // to diff; it is a revision boundary, not a
+                    // move (D3 owns multi-object/command undo).
+                    continue;
                 };
-                if record
-                    .idempotency_key
-                    .as_deref()
-                    .is_some_and(|key| key.starts_with(SCENE_FAMILY.as_bytes()))
-                {
-                    let [hash] = record.content_refs.as_slice() else {
-                        break;
-                    };
-                    let Ok(bytes) = medium.read_object(hash) else {
-                        break;
-                    };
-                    // One walk, each revision decoded by its own
-                    // domain tag: v1 object, or the v2 document
-                    // (which includes the explicit v1→v2
-                    // migration). A malformed/future family record
-                    // ends the recoverable prefix exactly as before.
-                    // The head-form half of the return is the
-                    // service's FA-05/FA-24 concern; the history
-                    // walk needs only the document.
-                    let Ok((document, _form)) = decode_family_head(&bytes, &DOCUMENT_DECODE_LIMITS)
-                    else {
-                        break;
-                    };
-                    let Some(object) = document.objects().first() else {
-                        // A valid empty document has no translation
-                        // to diff; it is a revision boundary, not a
-                        // move (D3 owns multi-object/command undo).
-                        next = record.parent;
-                        continue;
-                    };
-                    contents.push((object.id, object.translation));
-                    if contents.len() == OP_HISTORY_DEPTH + 1 {
-                        break;
-                    }
-                }
-                next = record.parent;
+                contents.push((object.id, object.translation));
             }
         }
         // The walk collected NEWEST-first (head→parent); the tail
@@ -261,9 +215,11 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::super::ProjectService;
+    use super::super::ops::OP_HISTORY_DEPTH;
     use super::super::scene::AssetKind;
+    use super::super::scene::MAX_HISTORY_WALK_RECORDS;
     use engine_core::Encoder;
-    use engine_persist::{AppendOutcome, RevisionRecord};
+    use engine_persist::{AppendOutcome, CanonicalMedium, RevisionRecord};
 
     /// The monotonic per-process scratch counter — the hub
     /// battery's own nonce discipline (parallel threads can draw
@@ -320,6 +276,29 @@ mod tests {
                 other => panic!("the unrelated append must be accepted: {other:?}"),
             };
         }
+    }
+
+    /// WITNESS (the one-canonical-form pin, item 5): the relocated
+    /// walk budgets (scene.rs — the non-gated module both
+    /// compositions compile) keep their exact relation to this
+    /// module's op-stack depth cap: the content budget is the depth
+    /// cap + 1 (the deepest retained pair spans two states that
+    /// really existed) and the record budget is four records per
+    /// retained revision (the ordinary snapshot/checkpoint
+    /// interleaving allowance). A silent edit of either side of the
+    /// feature gate fails here.
+    #[test]
+    fn the_relocated_walk_budgets_match_the_op_history_depth() {
+        assert_eq!(
+            super::super::scene::MAX_HISTORY_WALK_CONTENTS,
+            OP_HISTORY_DEPTH + 1,
+            "the content budget is the op-stack depth cap plus one"
+        );
+        assert_eq!(
+            MAX_HISTORY_WALK_RECORDS,
+            (OP_HISTORY_DEPTH + 1) * 4,
+            "the record budget is four records per retained revision"
+        );
     }
 
     /// WITNESS (the recovery walk): a project's journaled

@@ -1,8 +1,12 @@
 //! The authored starter scene and its canonical campaign representation.
 
+use std::path::Path;
+
 use engine_core::{Decoder, Encoder, SaveError};
 use engine_persist::hash::Hash;
-use engine_persist::{AppendOutcome, CanonicalMedium, RevisionRecord, StoredObject};
+use engine_persist::{AppendOutcome, CanonicalMedium, RevisionRecord, SqliteMedium, StoredObject};
+
+use super::service::DOCUMENT_DECODE_LIMITS;
 
 // The authored scene's idempotency-key family — the prefix every
 // scene revision's key carries (`scene::save` mints it; the M4
@@ -546,5 +550,533 @@ pub(super) fn decode_family_head(
             expected: SCENE_DOCUMENT_DOMAIN,
             observed: observed.to_owned(),
         }),
+    }
+}
+
+// ------------------------------------------------- the bounded history
+// walk core (relocated from the presentation-gated journal module —
+// one canonical form, D0 §2.2's law): the undo recovery and the
+// referenced-asset inventory consume the SAME walk, so the budgets
+// and the loop live here, in a module both compositions compile.
+// The presentation module's cross-check test pins the relation to
+// its op-stack depth cap (one canonical constant each side of the
+// feature gate).
+
+/// The bounded history walk's CONTENT budget: the number of
+/// NON-EMPTY scene revisions the window retains — the presentation
+/// op-stack's depth cap plus one (the `+1` pairs the deepest
+/// retained revision with the state before it, so the oldest
+/// retained undo step spans two states that really existed). The
+/// relation to [`super::ops::OP_HISTORY_DEPTH`] is pinned by the
+/// journal module's cross-check test (the presentation build where
+/// both names are visible).
+pub(in crate::app) const MAX_HISTORY_WALK_CONTENTS: usize = 129;
+
+/// The bounded history walk's TOTAL record budget. The content
+/// budget alone bounds scene revisions, not the non-scene records
+/// between them (snapshots, checkpoints, future families): a long
+/// unrelated tail would otherwise make an open walk to the chain's
+/// end. Four records per retained scene revision covers the
+/// ordinary snapshot/checkpoint interleaving while keeping the walk
+/// bounded by a constant, never by campaign age. Exhausting the
+/// budget keeps the readable scene prefix found so far and stops —
+/// the same honest-partial-history posture as an unreadable record.
+pub(in crate::app) const MAX_HISTORY_WALK_RECORDS: usize = MAX_HISTORY_WALK_CONTENTS * 4;
+
+/// Why the bounded history walk stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::app) enum WalkStop {
+    /// The chain ended: every reachable record was read (an
+    /// unfounded chain or one whose scene records simply ran out).
+    ChainEnded,
+    /// The retained-undo window is FULL (the content budget's worth
+    /// of non-empty scene revisions) — the normal full-window stop;
+    /// the journal owns everything deeper.
+    Window,
+    /// The total record budget was consumed before the window
+    /// filled or the chain ended — unrelated history crowding the
+    /// scene records (the FA-07 shape).
+    Budget,
+    /// A record failed to read, a family record failed to decode,
+    /// or a family record did not reference exactly one content
+    /// object — the readable prefix is what the walk holds (the
+    /// honest bound; the reason names the first failure).
+    Unreadable(String),
+}
+
+/// The bounded head→parent walk's result: the decoded scene-family
+/// revisions (NEWEST-first — the walk order) and why it stopped.
+pub(in crate::app) struct SceneWindow {
+    /// The decoded scene-family revisions, newest-first, each
+    /// decoded by its own domain tag (v1 object or `/2` document —
+    /// the migration included). A valid EMPTY document is a
+    /// revision boundary (it carries no translation to diff and no
+    /// references to union) and does not count against the content
+    /// budget — the journal walk's own recorded semantics.
+    pub(in crate::app) documents: Vec<SceneDocument>,
+    /// Why the walk stopped.
+    pub(in crate::app) stop: WalkStop,
+    /// The chain head the walk started from (the inventory's
+    /// binding identity — `None` for an unfounded chain).
+    pub(in crate::app) chain_head: Option<Hash>,
+}
+
+/// The ONE bounded history walk (the relocated journal core): reads
+/// the chain head→parent under the scene family, decoding each
+/// revision through [`decode_family_head`] under the production
+/// decode limits, retaining at most [`MAX_HISTORY_WALK_CONTENTS`]
+/// non-empty scene revisions while reading at most
+/// [`MAX_HISTORY_WALK_RECORDS`] records in total. A record that
+/// fails to read or decode ENDS the walk — the readable prefix is
+/// the recoverable history (the journal's own honest bound, held
+/// unchanged).
+pub(in crate::app) fn walk_scene_window(medium: &mut impl CanonicalMedium) -> SceneWindow {
+    let mut documents = Vec::new();
+    let mut contents = 0usize;
+    let mut walked_records = 0usize;
+    let chain_head = match medium.head() {
+        Ok(head) => head,
+        Err(error) => {
+            return SceneWindow {
+                documents,
+                stop: WalkStop::Unreadable(error.to_string()),
+                chain_head: None,
+            };
+        }
+    };
+    let mut next = chain_head;
+    while let Some(id) = next {
+        if walked_records >= MAX_HISTORY_WALK_RECORDS {
+            return SceneWindow {
+                documents,
+                stop: WalkStop::Budget,
+                chain_head,
+            };
+        }
+        walked_records += 1;
+        // The honest bound: a record that fails to read, decode, or
+        // match the scene shape ends the walk — the readable prefix
+        // is the recoverable history, and the stop reason names the
+        // first failure (the inventory's refusal teeth).
+        let Ok(record) = medium.read_record(&id) else {
+            return SceneWindow {
+                documents,
+                stop: WalkStop::Unreadable(format!("read the record {id}")),
+                chain_head,
+            };
+        };
+        if record
+            .idempotency_key
+            .as_deref()
+            .is_some_and(|key| key.starts_with(SCENE_FAMILY.as_bytes()))
+        {
+            let [hash] = record.content_refs.as_slice() else {
+                return SceneWindow {
+                    documents,
+                    stop: WalkStop::Unreadable(
+                        "an authored scene revision must reference one object".to_owned(),
+                    ),
+                    chain_head,
+                };
+            };
+            let Ok(bytes) = medium.read_object(hash) else {
+                return SceneWindow {
+                    documents,
+                    stop: WalkStop::Unreadable(format!("read the scene content {hash}")),
+                    chain_head,
+                };
+            };
+            // One walk, each revision decoded by its own domain tag:
+            // v1 object, or the v2 document (which includes the
+            // explicit v1→v2 migration). A malformed/future family
+            // record ends the recoverable prefix exactly as before.
+            // The head-form half of the return is the service's
+            // FA-24 concern; the history walk needs only the
+            // document.
+            let Ok((document, _form)) = decode_family_head(&bytes, &DOCUMENT_DECODE_LIMITS) else {
+                return SceneWindow {
+                    documents,
+                    stop: WalkStop::Unreadable(format!("decode the authored scene {hash}")),
+                    chain_head,
+                };
+            };
+            documents.push(document);
+            if documents
+                .last()
+                .is_some_and(|document| !document.objects().is_empty())
+            {
+                contents += 1;
+                if contents == MAX_HISTORY_WALK_CONTENTS {
+                    return SceneWindow {
+                        documents,
+                        stop: WalkStop::Window,
+                        chain_head,
+                    };
+                }
+            }
+        }
+        next = record.parent;
+    }
+    SceneWindow {
+        documents,
+        stop: WalkStop::ChainEnded,
+        chain_head,
+    }
+}
+
+/// The recoverable-scope selector for a referenced-asset inventory
+/// (the ratified scene/backup contract): which revisions' derived
+/// asset tables the inventory unioned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetInventoryScope {
+    /// Only the chain head's scene revision.
+    HeadOnly,
+    /// The head plus the bounded retained-undo window — the
+    /// revisions an undo-after-reopen could still reach (RATIFIED
+    /// Option B: a retained undo revision CAN reach art beyond the
+    /// head, so the recoverable scope is the window, and
+    /// `revisions_walked` reports how many scene revisions the walk
+    /// actually covered).
+    HeadAndRetainedUndo { revisions_walked: u64 },
+}
+
+/// The canonical enumeration of referenced asset identities for the
+/// agreed recoverable scope (the scene/backup contract the backup
+/// lane consumes): the deduplicated union of every walked scene
+/// revision's derived asset table, in the table's own canonical
+/// (identity, pipeline) order, bound to the chain head the walk
+/// started from — the backup's completeness oracle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferencedAssetInventory {
+    /// The referenced assets, ascending by (identity, pipeline),
+    /// deduplicated — [`SceneDocument::asset_table`]'s own order
+    /// and total order, unioned across the window.
+    pub references: Vec<AssetRef>,
+    /// Which revisions the union covers.
+    pub scope: AssetInventoryScope,
+    /// The chain head the inventory is bound to (the revision
+    /// identity a backup must match to trust this inventory;
+    /// `None` for an unfounded chain).
+    pub head: Option<Hash>,
+}
+
+/// The referenced-asset inventory for a CLOSED project root —
+/// read-only over the journal (the undo recovery walk's own
+/// discipline: no lock, no write, the medium opened read-only).
+/// Failures are typed refusals, never an empty-but-authoritative
+/// inventory: an unreadable authored head or a record budget
+/// consumed before any scene revision refuses, so a backup can
+/// never mistake an incomplete window for a complete one.
+pub fn referenced_assets_root(root: &Path) -> Result<ReferencedAssetInventory, String> {
+    let mut medium = SqliteMedium::open_read_only(root.join("store.db"))
+        .map_err(|error| format!("read project {}: {error}", root.display()))?;
+    inventory_from_window(walk_scene_window(&mut medium))
+}
+
+/// The same inventory bound to a CAPTURED database's chain head —
+/// the backup lane's captured-set verification entry: the captured
+/// store's own head, the same bounded walk, the same refusal
+/// discipline.
+pub fn referenced_assets_in_captured_db(db: &Path) -> Result<ReferencedAssetInventory, String> {
+    let mut medium = SqliteMedium::open_read_only(db)
+        .map_err(|error| format!("read the captured database {}: {error}", db.display()))?;
+    inventory_from_window(walk_scene_window(&mut medium))
+}
+
+/// The inventory over one walked window: the union of every walked
+/// revision's per-object references, sorted and deduplicated under
+/// the derived table's own total order. The empty-window policy is
+/// the contract's teeth: a chain that simply has no scene revisions
+/// yields the honest empty inventory, while a window that never
+/// reached the authored head (budget) or could not read it
+/// (unreadable) refuses — never an empty inventory a backup would
+/// mistake for "no art needed".
+fn inventory_from_window(window: SceneWindow) -> Result<ReferencedAssetInventory, String> {
+    if window.documents.is_empty() {
+        return match window.stop {
+            WalkStop::ChainEnded => Ok(ReferencedAssetInventory {
+                references: Vec::new(),
+                scope: AssetInventoryScope::HeadAndRetainedUndo {
+                    revisions_walked: 0,
+                },
+                head: window.chain_head,
+            }),
+            WalkStop::Window => unreachable!("a full window holds at least one revision"),
+            WalkStop::Budget => Err(
+                "the referenced-asset window's record budget was consumed before any \
+                 scene revision (unrelated history atop the authored head)"
+                    .to_owned(),
+            ),
+            WalkStop::Unreadable(reason) => Err(format!("read the authored scene head: {reason}")),
+        };
+    }
+    // The union: every walked revision's per-object references —
+    // the same flat extension the derived table computes, sorted
+    // and deduplicated under its own (identity, pipeline) total
+    // order (asset_table's order, one canonical form).
+    let mut references: Vec<AssetRef> = window
+        .documents
+        .iter()
+        .flat_map(|document| document.objects().iter())
+        .flat_map(|object| object.assets.iter().copied())
+        .collect();
+    references.sort_unstable_by_key(|reference| (reference.hash, reference.kind.discriminant()));
+    references.dedup();
+    Ok(ReferencedAssetInventory {
+        references,
+        scope: AssetInventoryScope::HeadAndRetainedUndo {
+            revisions_walked: window.documents.len() as u64,
+        },
+        head: window.chain_head,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use engine_core::Encoder;
+    use engine_persist::CanonicalMedium;
+    use engine_persist::{RevisionRecord, StoredObject};
+
+    use super::super::ProjectRuntime;
+    use super::super::service::ProjectService;
+    use super::super::{AssetKind, AssetRef};
+
+    /// The monotonic per-process scratch counter — the batteries'
+    /// own nonce discipline (parallel threads can draw the same
+    /// nanosecond on coarse clocks; the counter + pid cannot
+    /// collide).
+    static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch_root() -> PathBuf {
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "postrust-scene-inventory-{}-{seq}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        root
+    }
+
+    /// Hand-constructs admitted asset bytes (the assets battery's
+    /// own `admitted_bytes` shape — a well-formed leading domain
+    /// tag plus a marker payload).
+    fn admitted_bytes(marker: &[u8], payload_len: usize) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(payload_len);
+        while payload.len() < payload_len {
+            payload.extend_from_slice(marker);
+        }
+        payload.truncate(payload_len);
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/admitted-mesh/1");
+        encoder.write_bytes(&payload);
+        encoder.into_bytes()
+    }
+
+    /// Registers and attaches one asset to the project's single
+    /// object (the reference-recording path the inventory unions).
+    fn attach_fresh(project: &mut ProjectService, marker: &[u8]) -> AssetRef {
+        let registered = project
+            .register_asset(AssetKind::StaticMesh, admitted_bytes(marker, 256))
+            .unwrap();
+        project.attach_asset(registered.reference).unwrap();
+        registered.reference
+    }
+
+    /// Appends records from an unrelated family directly to a closed
+    /// project's chain (the journal battery's own helper shape).
+    fn append_unrelated_records(dir: &Path, count: usize) {
+        let mut medium = engine_persist::SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let mut head = medium
+            .head()
+            .unwrap()
+            .expect("a created project has a head");
+        for step in 0..count {
+            let epoch = medium.read_record(&head).unwrap().epoch;
+            let record = engine_persist::RevisionRecord::regular(head, epoch, 20_000 + step as u64)
+                .with_idempotency_key(format!("postrust/test-inventory-noise/{step}").into_bytes());
+            head = match medium.append(&record, &[], Some(head)).unwrap() {
+                engine_persist::AppendOutcome::Accepted { id, .. } => id,
+                other => panic!("the unrelated append must be accepted: {other:?}"),
+            };
+        }
+    }
+
+    /// WITNESS (the scene/backup contract, RATIFIED Option B): the
+    /// inventory unions every walked revision's derived table — the
+    /// head's references AND the references only a retained undo
+    /// revision still holds (an asset removed from the head stays in
+    /// the recoverable scope: an undo-after-reopen can still reach
+    /// it, so a backup that omitted it would strand that undo). The
+    /// union is canonical (identity, pipeline) order, deduplicated,
+    /// and bound to the chain head the walk started from.
+    #[test]
+    fn the_inventory_unions_the_retained_window_in_canonical_order() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let shared = attach_fresh(&mut project, b"inventory-shared");
+        let removed = attach_fresh(&mut project, b"inventory-removed");
+        let head_only = attach_fresh(&mut project, b"inventory-head-only");
+        // Remove `removed` from the head through the raw value seam
+        // (a value edit: the same object with a smaller reference
+        // set) — the reference survives only in the retained
+        // revisions below the head.
+        let mut object = project.object().clone();
+        object
+            .assets
+            .retain(|recorded| recorded.hash != removed.hash);
+        let edited = project.document().with_object(object).unwrap();
+        let saved = project.save_document(&edited).unwrap();
+        assert!(saved.changed);
+        project.close().unwrap();
+
+        let inventory = super::referenced_assets_root(&dir).unwrap();
+        let mut expected = vec![shared, removed, head_only];
+        expected.sort_by_key(|reference| reference.hash);
+        assert_eq!(inventory.references, expected);
+        assert_eq!(
+            inventory.scope,
+            super::AssetInventoryScope::HeadAndRetainedUndo {
+                // The born document plus the three attaches plus the
+                // removal revision (the head included).
+                revisions_walked: 5,
+            }
+        );
+        // Bound to the chain head: a further edit makes this
+        // inventory stale (the head identity moves).
+        let mut medium =
+            engine_persist::SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = medium.head().unwrap();
+        drop(medium);
+        assert_eq!(inventory.head, head);
+        let mut project = ProjectService::open(&dir).unwrap();
+        attach_fresh(&mut project, b"inventory-after");
+        project.close().unwrap();
+        let moved_on = super::referenced_assets_root(&dir).unwrap();
+        assert_ne!(moved_on.head, head, "the new inventory binds the new head");
+        assert!(moved_on.references.len() > expected.len());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the refusal teeth): an unreadable authored head
+    /// refuses — never an empty-but-authoritative inventory a
+    /// backup would mistake for "no art needed". The fixture is the
+    /// FA-05 corpus's own shape: a synthetic future-domain family
+    /// record at the head (the project itself would refuse to open).
+    #[test]
+    fn the_inventory_refuses_an_unreadable_head() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        attach_fresh(&mut project, b"inventory-unreadable");
+        project.close().unwrap();
+        let mut medium = engine_persist::SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let parent = medium.head().unwrap().unwrap();
+        let parent_epoch = medium.read_record(&parent).unwrap().epoch;
+        let mut garbage = Encoder::new();
+        garbage.write_str("postrust/editor-scene/9");
+        garbage.write_u64(0);
+        let content = StoredObject::new(garbage.into_bytes()).unwrap();
+        let mut key = b"postrust/editor-scene/9".to_vec();
+        key.push(0);
+        key.extend_from_slice(parent.as_bytes());
+        key.extend_from_slice(content.hash().as_bytes());
+        let record = RevisionRecord::try_regular(parent, parent_epoch, 11)
+            .unwrap()
+            .with_content_refs(vec![content.hash()])
+            .with_idempotency_key(key);
+        use engine_persist::AppendOutcome as Outcome;
+        match medium.append(&record, &[content], Some(parent)).unwrap() {
+            Outcome::Accepted { .. } => {}
+            other => panic!("the synthetic family record must install: {other:?}"),
+        }
+        drop(medium);
+        let refusal = super::referenced_assets_root(&dir).unwrap_err();
+        assert!(
+            refusal.contains("read the authored scene head"),
+            "the refusal names the unreadable head: {refusal}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the refusal teeth, the FA-07 shape): a record budget
+    /// consumed before any scene revision refuses — the inventory
+    /// never reports an empty window over an authored head it could
+    /// not reach.
+    #[test]
+    fn the_inventory_refuses_a_budget_exhausted_window() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        attach_fresh(&mut project, b"inventory-budget");
+        project.close().unwrap();
+        append_unrelated_records(&dir, super::MAX_HISTORY_WALK_RECORDS);
+        let refusal = super::referenced_assets_root(&dir).unwrap_err();
+        assert!(
+            refusal.contains("record budget was consumed before any scene revision"),
+            "the refusal names the exhausted window: {refusal}"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the honest empty): a founded campaign with NO
+    /// scene-family revision (the first terminal scaffold's shape)
+    /// yields the honest EMPTY inventory — head bound, zero
+    /// revisions walked, no references — never a refusal and never a
+    /// guessed default document's table.
+    #[test]
+    fn the_inventory_of_a_sceneless_chain_is_empty_and_honest() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        ProjectRuntime::create(&dir).unwrap().close().unwrap();
+        let mut medium =
+            engine_persist::SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = medium.head().unwrap();
+        drop(medium);
+        let inventory = super::referenced_assets_root(&dir).unwrap();
+        assert_eq!(inventory.head, head);
+        assert!(inventory.references.is_empty());
+        assert_eq!(
+            inventory.scope,
+            super::AssetInventoryScope::HeadAndRetainedUndo {
+                revisions_walked: 0,
+            }
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the captured-db entry): the captured-database
+    /// variant binds to the CAPTURED set's own chain head and
+    /// produces the same inventory the project root does — the
+    /// backup lane's captured-set verification consumes exactly this
+    /// shape (a closed, checkpointed store.db copied aside).
+    #[test]
+    fn the_captured_db_variant_binds_to_the_captured_head() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let first = attach_fresh(&mut project, b"inventory-captured-a");
+        let second = attach_fresh(&mut project, b"inventory-captured-b");
+        project.close().unwrap();
+
+        let from_root = super::referenced_assets_root(&dir).unwrap();
+        let captured = root.join("captured.db");
+        fs::copy(dir.join("store.db"), &captured).unwrap();
+        let from_captured = super::referenced_assets_in_captured_db(&captured).unwrap();
+        assert_eq!(from_captured, from_root);
+        let mut expected = vec![first, second];
+        expected.sort_by_key(|reference| reference.hash);
+        assert_eq!(from_captured.references, expected);
+        assert_eq!(from_captured.head, from_root.head);
+        fs::remove_dir_all(root).unwrap();
     }
 }

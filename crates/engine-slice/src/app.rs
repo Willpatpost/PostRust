@@ -30,7 +30,17 @@ mod preferences;
 // headlessly.
 pub mod play;
 mod scene;
-pub use scene::assets::{AssetDurability, AssetError, RegisteredAsset};
+pub use scene::assets::AssetDurability;
+pub use scene::assets::{AssetError, RegisteredAsset};
+// The scene/backup contract (RATIFIED): the referenced-asset
+// inventory the backup lane consumes — published here so
+// `engine_slice::app` names it for consumers outside the app tree
+// (the scene module stays private; this list is app.rs's one
+// writer surface).
+pub use scene::{
+    AssetInventoryScope, ReferencedAssetInventory, referenced_assets_in_captured_db,
+    referenced_assets_root,
+};
 pub use scene::{AssetKind, AssetRef, DocumentDecodeLimits, SceneDocument, SceneObject};
 #[cfg(feature = "presentation")]
 mod edit;
