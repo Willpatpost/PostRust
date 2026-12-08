@@ -7,6 +7,7 @@ members = [
     "crates/engine-renderer",
     "crates/engine-shell",
     "crates/engine-slice",
+    "crates/engine-wasm",
 ]
 
 [workspace.package]
