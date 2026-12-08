@@ -3188,6 +3188,10 @@ mod tests {
     /// order): two back-to-back listed frames — the first slot's take
     /// lands BEFORE the second's request, so the single-flight policy
     /// (mirrored in the fake) never fires from the leg's sequencing.
+    /// The intermediate state is pinned too: after frame 62's drive,
+    /// slot 61 is FULFILLED and slot 62 merely REQUESTED (its poll
+    /// comes with frame 63) — a request-before-poll ordering defect
+    /// fulfils slot 62 a frame early and moves this state.
     #[test]
     fn capture_leg_adjacent_frames_poll_before_request() {
         let mut leg = FrameCaptureLeg::new(vec![61, 62]).expect("the frame list is valid");
@@ -3202,16 +3206,21 @@ mod tests {
             .push_back(Ok(Some(ScriptedCaptureSource::frame(b"two".to_vec()))));
         leg.drive_frame(&mut source, 61).expect("the drive");
         leg.drive_frame(&mut source, 62).expect("the drive");
-        leg.drive_frame(&mut source, 63).expect("the drive");
         assert_eq!(
             source.calls,
             vec![
                 String::from("request"), // f61's slot
                 String::from("take"),    // f61's poll — lands first
                 String::from("request"), // f62's slot
-                String::from("take"),    // f62's poll
             ]
         );
+        assert_eq!(
+            leg.states,
+            vec![SlotState::Fulfilled, SlotState::Requested],
+            "slot 62's copy records with frame 63 — its poll cannot precede it"
+        );
+        leg.drive_frame(&mut source, 63).expect("the drive");
+        assert_eq!(source.calls.len(), 4);
         assert_eq!(leg.states, vec![SlotState::Fulfilled, SlotState::Fulfilled]);
         assert!(leg.finish().is_ok());
     }
