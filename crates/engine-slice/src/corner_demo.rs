@@ -1522,18 +1522,23 @@ enum SlotState {
 }
 
 /// The frame-list contract check (the slot table's keys): non-empty,
-/// unique. ONE authoritative implementation — the argv parser refuses
+/// strictly ascending — the slots are consumed AS THE ROUTE PROGRESSES,
+/// so a repeated or descending frame is a contract violation (the
+/// single-flight policy forbids re-requesting a missed slot's frame
+/// later). ONE authoritative implementation — the argv parser refuses
 /// early with it (before any window or workload exists), and every
 /// programmatic construction path passes through it too.
 fn checked_capture_frames(frames: &[u64]) -> Result<(), String> {
     if frames.is_empty() {
         return Err("--capture-frames requires at least one frame number".into());
     }
-    for (index, frame) in frames.iter().enumerate() {
-        if frames[index + 1..].contains(frame) {
+    for window in frames.windows(2) {
+        if window[0] >= window[1] {
             return Err(format!(
-                "--capture-frames repeats frame {frame} (each listed frame is one \
-                 capture slot — the keys are unique)"
+                "--capture-frames requires the frame numbers in strictly ascending \
+                 order (the capture slots are consumed as the route progresses; got {} \
+                 then {})",
+                window[0], window[1]
             ));
         }
     }
@@ -1546,7 +1551,8 @@ fn checked_capture_frames(frames: &[u64]) -> Result<(), String> {
 /// numbering the route's own diagnostics use ("route presentation
 /// interrupted at submission {i}") — 0-based, warmup included. Every
 /// malformed spelling is refused loudly (the E11 discipline): empty
-/// list, empty segment, non-numeric segment, repeated frame.
+/// list, empty segment, non-numeric segment, repeated or descending
+/// frame.
 pub fn parse_capture_frames(value: &str) -> Result<Vec<u64>, String> {
     let mut frames = Vec::new();
     for (index, segment) in value.split(',').enumerate() {
@@ -1570,7 +1576,8 @@ pub fn parse_capture_frames(value: &str) -> Result<Vec<u64>, String> {
 /// shape) and gated at route end ([`FrameCaptureLeg::finish`]).
 pub(crate) struct FrameCaptureLeg {
     /// The listed fixed route frames, argv order preserved (the
-    /// construction contract: non-empty, unique — [`checked_capture_frames`]).
+    /// construction contract: non-empty, strictly ascending —
+    /// [`checked_capture_frames`]).
     frames: Vec<u64>,
     /// The next slot index to request.
     next: usize,
@@ -1584,8 +1591,9 @@ pub(crate) struct FrameCaptureLeg {
 
 impl FrameCaptureLeg {
     /// Constructs the leg from a parsed frame list (the contract:
-    /// non-empty, unique — re-checked here so every construction
-    /// path, argv or programmatic, carries the typed refusal).
+    /// non-empty, strictly ascending — re-checked here so every
+    /// construction path, argv or programmatic, carries the typed
+    /// refusal).
     pub(crate) fn new(frames: Vec<u64>) -> Result<Self, String> {
         checked_capture_frames(&frames)?;
         let states = vec![SlotState::Pending; frames.len()];
@@ -3258,7 +3266,7 @@ mod tests {
             vec![0]
         );
         for bad in [
-            "", "61,", ",61", "61,,301", "x", "61,x", "61,61", "-1", "61, 301", "61;301",
+            "", "61,", ",61", "61,,301", "x", "61,x", "61,61", "301,61", "-1", "61, 301", "61;301",
         ] {
             assert!(
                 parse_capture_frames(bad).is_err(),
@@ -3267,13 +3275,15 @@ mod tests {
         }
     }
 
-    /// THE CONSTRUCTION CONTRACT: the empty list and the repeated
-    /// frame are typed refusals on EVERY construction path (argv or
-    /// programmatic — the census side builds programmatically).
+    /// THE CONSTRUCTION CONTRACT: the empty list, the repeated frame
+    /// and the descending pair are typed refusals on EVERY
+    /// construction path (argv or programmatic — the census side
+    /// builds programmatically).
     #[test]
-    fn capture_leg_construction_refuses_empty_and_repeated_frames() {
+    fn capture_leg_construction_refuses_empty_repeated_and_descending_frames() {
         assert!(FrameCaptureLeg::new(vec![]).is_err());
         assert!(FrameCaptureLeg::new(vec![61, 61]).is_err());
+        assert!(FrameCaptureLeg::new(vec![301, 61]).is_err());
         assert!(FrameCaptureLeg::new(vec![61, 301, 601]).is_ok());
     }
 }

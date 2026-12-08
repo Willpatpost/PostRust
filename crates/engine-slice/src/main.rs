@@ -2666,7 +2666,8 @@ mod tests {
     /// The capture-frames argv refusals (the E11 discipline — every
     /// malformed spelling a loud typed refusal, never a silent
     /// default): the missing value, the malformed list, the repeated
-    /// frame, and the scripted-route-only relational rule.
+    /// or descending frame, and the scripted-route-only relational
+    /// rule.
     #[test]
     #[cfg(feature = "presentation")]
     fn corner_capture_frames_refusals() {
@@ -2682,6 +2683,7 @@ mod tests {
             vec!["--corner", "--capture-frames", "61,x"],
             vec!["--corner", "--capture-frames", "-1"],
             vec!["--corner", "--capture-frames", "61,61"],
+            vec!["--corner", "--capture-frames", "301,61"],
         ] {
             let message = refusal(&list);
             assert!(
