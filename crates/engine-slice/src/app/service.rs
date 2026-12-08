@@ -464,6 +464,33 @@ impl ProjectService {
     fn append_document(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
         self.ensure_writable()?;
         self.validate_successor(document)?;
+        self.append_under_authority(document)
+    }
+
+    /// The structural successor law (D3): the successor was built
+    /// INTERNALLY from the current value by the structural
+    /// operations — never handed in by a caller — so the raw-save
+    /// structure refusal does not apply. The law that does apply is
+    /// the watermark's: the successor's watermark is at least the
+    /// current one (a structural op never lowers it — the
+    /// never-reuse lineage invariant, journal-enforced per D0 §3.1).
+    fn append_structural_document(
+        &mut self,
+        successor: &SceneDocument,
+    ) -> ServiceResult<AppendOutcome> {
+        self.ensure_writable()?;
+        if successor.next_id() < self.document.next_id() {
+            return Err(ServiceError::Refusal(
+                "the structural edit would move the id watermark backwards".to_owned(),
+            ));
+        }
+        self.append_under_authority(successor)
+    }
+
+    /// The shared append body under the session's authority: the
+    /// one journal path every write takes (the CAS append, the
+    /// outcome absorption).
+    fn append_under_authority(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
         self.runtime
             .assert_authoritative()
             .map_err(ServiceError::Refusal)?;
@@ -621,6 +648,81 @@ impl ProjectService {
     pub fn move_object(&mut self, id: u64, translation: [f32; 3]) -> ServiceResult<()> {
         self.apply_edit(EditOp::MoveObject { id, translation })
             .map(|_| ())
+    }
+
+    /// D3: creates one object — the validated structural operation.
+    /// The id is minted from the document's persisted watermark, so
+    /// ids are strictly ordered and stable across reorder, delete,
+    /// and reopen. The admission is FA-05's one rule set (a blank or
+    /// over-256-byte name, a non-finite translation, or a document
+    /// at the object-count ceiling refuses typed, having appended
+    /// nothing); the append is the one journal path (a stale or
+    /// uncertain outcome closes the write channel until reopen,
+    /// exactly as every edit's does).
+    pub fn create_object(&mut self, name: String, translation: [f32; 3]) -> ServiceResult<u64> {
+        self.ensure_writable()?;
+        let mut successor = self.document.clone();
+        let id = successor.create(name, translation).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(id)
+    }
+
+    /// D3: removes one object, returning its recorded value — the
+    /// value a later [`Self::restore_object`] needs (the structural
+    /// undo-of-removal primitive's input). The watermark is never
+    /// lowered (a later create cannot collide with an object a
+    /// restore may bring back); an unknown id refuses typed.
+    pub fn remove_object(&mut self, id: u64) -> ServiceResult<SceneObject> {
+        self.ensure_writable()?;
+        let Some(object) = self
+            .document
+            .objects()
+            .iter()
+            .find(|object| object.id == id)
+            .cloned()
+        else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        let mut successor = self.document.clone();
+        successor.remove(id).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(object)
+    }
+
+    /// D3: restores a previously-removed object at its ORIGINAL id —
+    /// the structural inverse of [`Self::remove_object`], driven by
+    /// the undo orchestration with the value `remove_object`
+    /// returned. The id must be below the document's watermark (one
+    /// this history minted — a fresh id is [`Self::create_object`]'s)
+    /// and not currently held; the value passes the same admission
+    /// every object passes. The never-reuse watermark guarantees the
+    /// restored id cannot collide with any id minted in between
+    /// (the undo-of-a-removal-after-a-later-allocation guarantee).
+    pub fn restore_object(&mut self, object: SceneObject) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        let successor = self
+            .document
+            .with_restored_object(object)
+            .map_err(|error| {
+                ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+            })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(())
+    }
+
+    /// D3: selects one object by its stable ID — the outliner's row
+    /// identity, stable across reorder, delete, and reopen.
+    pub fn object_with(&self, id: u64) -> Option<&SceneObject> {
+        self.document
+            .objects()
+            .iter()
+            .find(|object| object.id == id)
     }
 
     /// Records a completed working edit in the undo history without
@@ -1541,6 +1643,279 @@ mod tests {
         assert_eq!(redone.translation, Some([4.0, 0.5, -2.0]));
         assert_eq!(service.document(), &edited);
         service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D3 (plan §2 item 6, the structural core): the object
+    /// lifecycle through the service's validated structural
+    /// operations — create two, delete either, delete to empty,
+    /// create again — with strictly ordered IDs minted from the
+    /// persisted watermark (never reused across delete and
+    /// create-again), selection by ID stable across reorder, delete,
+    /// and reopen, the undo-of-a-removal-after-a-later-allocation
+    /// (the restored object keeps its ORIGINAL id while the
+    /// watermark has moved past ids minted in between — the
+    /// never-reuse guarantee), and save/reopen equality at every
+    /// checkpoint.
+    #[test]
+    fn structural_operations_create_remove_restore_and_reopen() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        assert_eq!(service.object().id, 1, "the born crate");
+
+        // Create two more: ids strictly ordered from the watermark.
+        let second = service
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        let third = service
+            .create_object("Lamp".to_owned(), [2.0, 0.0, 0.0])
+            .unwrap();
+        assert_eq!((second, third), (2, 3));
+        assert_eq!(service.document().next_id(), 4);
+        assert_eq!(
+            service
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3],
+            "the collection is strictly ordered"
+        );
+        // Select by ID.
+        assert_eq!(service.object_with(2).unwrap().name, "Pallet");
+        assert!(service.object_with(9).is_none());
+        // Save/reopen equality at the populated checkpoint.
+        service.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.objects().len(), 3);
+        assert_eq!(
+            reopened.object_with(third).unwrap().translation,
+            [2.0, 0.0, 0.0]
+        );
+        assert_eq!(reopened.document().next_id(), 4);
+
+        // Delete either: the removed value returns (the restore
+        // primitive's input), the watermark holds.
+        let removed = reopened.remove_object(second).unwrap();
+        assert_eq!(removed.id, 2);
+        assert_eq!(removed.name, "Pallet");
+        assert!(reopened.object_with(second).is_none());
+        assert_eq!(
+            reopened.document().next_id(),
+            4,
+            "removal never lowers the watermark"
+        );
+        // Delete to empty: the OD-1 product state, round-tripping.
+        reopened.remove_object(1).unwrap();
+        reopened.remove_object(third).unwrap();
+        assert!(reopened.objects().is_empty());
+        assert_eq!(reopened.document().next_id(), 4);
+        reopened.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert!(reopened.objects().is_empty());
+        assert_eq!(
+            reopened.document().next_id(),
+            4,
+            "the empty state reopens with the watermark"
+        );
+
+        // Create again: a FRESH id (never-reuse across the emptying).
+        let fresh = reopened
+            .create_object("Sign".to_owned(), [3.0, 0.0, 0.0])
+            .unwrap();
+        assert_eq!(fresh, 4);
+        assert_eq!(reopened.document().next_id(), 5);
+        reopened.close().unwrap();
+
+        // The undo of a removal after a later allocation: restore
+        // the removed object at its ORIGINAL id while the watermark
+        // has moved past every id minted in between — no collision,
+        // the same value, a real revision.
+        let mut service = ProjectService::open(&dir).unwrap();
+        service.restore_object(removed).unwrap();
+        assert_eq!(service.object_with(2).unwrap().name, "Pallet");
+        assert_eq!(
+            service.object_with(2).unwrap().translation,
+            [1.0, 0.0, 0.0],
+            "the restored value is the recorded one"
+        );
+        assert_eq!(service.object_with(fresh).unwrap().name, "Sign");
+        assert_eq!(
+            service
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>(),
+            vec![2, 4],
+            "the restored id sits at its canonical position beside the later id"
+        );
+        assert_eq!(service.document().next_id(), 5);
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>(),
+            vec![2, 4],
+            "the restoration survives the reopen"
+        );
+        assert_eq!(
+            reopened.object_with(2).unwrap().translation,
+            [1.0, 0.0, 0.0]
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D3: the structural refusals are typed and append nothing —
+    /// an unknown removal, a restore of a held id, a restore of an
+    /// unminted id (at or above the watermark — that is
+    /// create_object's), and FA-05's admission rules through the
+    /// structural operations themselves.
+    #[test]
+    fn structural_refusals_are_typed_and_append_nothing() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        service
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+
+        let unknown = service.remove_object(9).unwrap_err();
+        assert_eq!(
+            unknown,
+            ServiceError::Refusal("the scene has no object with ID 9".to_owned())
+        );
+        let held = service
+            .restore_object(SceneObject {
+                id: 1,
+                name: "Imposter".to_owned(),
+                translation: [0.0; 3],
+                assets: Vec::new(),
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            held.contains("duplicate identity"),
+            "a held id refuses the restore: {held}"
+        );
+        let unminted = service
+            .restore_object(SceneObject {
+                id: 7,
+                name: "Never Minted".to_owned(),
+                translation: [0.0; 3],
+                assets: Vec::new(),
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            unminted.contains("id-above-watermark"),
+            "an unminted id refuses the restore: {unminted}"
+        );
+        let blank = service
+            .create_object("   ".to_owned(), [0.0; 3])
+            .unwrap_err()
+            .to_string();
+        assert!(blank.contains("invalid-object"), "{blank}");
+        let non_finite = service
+            .create_object("NaN".to_owned(), [f32::NAN, 0.0, 0.0])
+            .unwrap_err()
+            .to_string();
+        assert!(non_finite.contains("invalid-object"), "{non_finite}");
+
+        assert_eq!(service.objects().len(), 2, "the refusals mutated nothing");
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the refusals appended nothing");
+        drop(audit);
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D3: a stale structural edit refuses. A foreign writer commits
+    /// between the service's advisory parent read and its CAS
+    /// append; the structural candidate is not installed, and the
+    /// write channel closes until reopen (the existing durability
+    /// law, holding for the structural door exactly as it holds for
+    /// the edit door).
+    #[test]
+    fn a_stale_structural_edit_refuses() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        // The structural successor a create would append, raced by
+        // a foreign write through the battery's CAS-window seam.
+        let mut successor = service.document().clone();
+        successor
+            .create("Raced".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        let foreign_dir = dir.clone();
+        let foreign_write = successor.clone();
+        let outcome = service
+            .append_document_for_test(&successor, None, || {
+                let mut foreign = SqliteMedium::open_existing(foreign_dir.join("store.db"))
+                    .map_err(|error| error.to_string())?;
+                match scene::save_document(&mut foreign, &foreign_write, 0)? {
+                    AppendOutcome::Accepted { .. } => Ok(()),
+                    other => Err(format!("the foreign write was not accepted: {other:?}")),
+                }
+            })
+            .unwrap();
+        assert!(matches!(outcome, AppendOutcome::RejectedStaleParent { .. }));
+        // The stale outcome closes the structural door too: the
+        // next create refuses with the durability refusal, never a
+        // write derived from the now-untrusted value.
+        assert!(matches!(
+            service.create_object("After The Race".to_owned(), [2.0, 0.0, 0.0]),
+            Err(ServiceError::Durability(
+                AppendOutcome::RejectedStaleParent { .. }
+            ))
+        ));
+        service.close().unwrap();
+        // Reopen reconciles: the foreign revision is the head.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.objects().len(), 2);
+        assert_eq!(reopened.object_with(2).unwrap().name, "Raced");
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D3, the walk-boundary witness: a structural revision is a
+    /// revision boundary for the translation history — the recovery
+    /// walk's pair-diff pairs an object only with ITSELF, so a
+    /// removal that changes which object the walk's first-object
+    /// projection names mints no PHANTOM translation step for an
+    /// object that never moved.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_structural_boundary_mints_no_phantom_translation_step() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        // The born crate at the origin; a second object elsewhere.
+        service
+            .create_object("Pallet".to_owned(), [5.0, 0.0, 0.0])
+            .unwrap();
+        // Remove the FIRST object: the walk's projection now names
+        // the second object — which never moved.
+        service.remove_object(1).unwrap();
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.undo_depth(),
+            0,
+            "no translation step spans the structural boundary: the surviving object never moved"
+        );
+        assert_eq!(
+            reopened.object_with(2).unwrap().translation,
+            [5.0, 0.0, 0.0]
+        );
+        reopened.close().unwrap();
         remove_scratch_root(&root);
     }
 

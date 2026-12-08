@@ -163,7 +163,16 @@ impl JournalUndo {
         contents.reverse();
         let mut tail = Vec::with_capacity(contents.len());
         for pair in contents.windows(2) {
-            if pair[0].1 == pair[1].1 {
+            // (D3, the structural-operations landing) A pair spans
+            // true chain neighbors only when it is the SAME object:
+            // a structural boundary (a create, a removal, a
+            // delete-to-empty, a reorder of the first object) changes
+            // which object the walk's first-object projection names,
+            // and pairing across it would mint a PHANTOM translation
+            // step for an object that never moved. Structural undo
+            // is D3 presentation (the restore primitive); the
+            // translation history pairs only an object with itself.
+            if pair[0].0 != pair[1].0 || pair[0].1 == pair[1].1 {
                 continue;
             }
             tail.push(SceneOp {

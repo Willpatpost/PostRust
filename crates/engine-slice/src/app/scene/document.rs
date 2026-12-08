@@ -570,6 +570,41 @@ impl SceneDocument {
         }
     }
 
+    /// Restores a previously-removed object at its ORIGINAL id —
+    /// the value-level structural inverse of [`Self::remove`] (D3:
+    /// the undo-of-removal primitive. The id must be one this
+    /// document's history minted — strictly below the watermark,
+    /// never a fresh id (that is [`Self::create`]'s) — and not
+    /// currently held; the value passes the SAME admission every
+    /// object passes (FA-05's one rule set), and the collection
+    /// caps admit the restored collection. The input document is
+    /// untouched on every path.
+    pub fn with_restored_object(&self, object: SceneObject) -> Result<Self, SaveError> {
+        if object.id >= self.next_id {
+            return Err(SaveError::Integrity("editor-scene/id-above-watermark"));
+        }
+        admit_name(&object.name)?;
+        admit_fields(object.id, &object.name, &object.translation)?;
+        admit_references(&object.assets)?;
+        let at = self
+            .objects
+            .partition_point(|existing| existing.id < object.id);
+        if self
+            .objects
+            .get(at)
+            .is_some_and(|existing| existing.id == object.id)
+        {
+            return Err(SaveError::Duplicate {
+                section: SCENE_DOCUMENT_DOMAIN,
+                seq: at as u64,
+            });
+        }
+        let mut restored = self.clone();
+        restored.objects.insert(at, object);
+        admit_collection(&restored.objects)?;
+        Ok(restored)
+    }
+
     /// The id watermark (the next id `create` mints).
     pub const fn next_id(&self) -> u64 {
         self.next_id
