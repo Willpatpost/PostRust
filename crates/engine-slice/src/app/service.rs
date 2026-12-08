@@ -974,11 +974,13 @@ mod tests {
         let bytes = admitted_asset("postrust/test-asset/1", b"mesh-bytes");
         let reference = service
             .register_asset(AssetKind::StaticMesh, bytes.clone())
-            .unwrap();
+            .unwrap()
+            .reference;
         assert_eq!(
             service
                 .register_asset(AssetKind::StaticMesh, bytes.clone())
-                .unwrap(),
+                .unwrap()
+                .reference,
             reference,
             "the same admitted bytes dedup to one identity"
         );

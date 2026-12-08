@@ -523,7 +523,8 @@ mod tests {
         encoder.write_bytes(b"m5c-pair-diff-single");
         let reference = project
             .register_asset(AssetKind::StaticMesh, encoder.into_bytes())
-            .unwrap();
+            .unwrap()
+            .reference;
         project.attach_asset(reference).unwrap();
         project.close().unwrap();
         let project = reopened(&single);
@@ -553,7 +554,8 @@ mod tests {
         encoder.write_bytes(b"m5c-pair-diff-moved");
         let reference = project
             .register_asset(AssetKind::StaticMesh, encoder.into_bytes())
-            .unwrap();
+            .unwrap()
+            .reference;
         project.attach_asset(reference).unwrap();
         let first = [1.25, 0.0, -1.5];
         let second = [2.5, 0.0, -1.5];

@@ -30,7 +30,7 @@ mod preferences;
 // headlessly.
 pub mod play;
 mod scene;
-pub use scene::assets::AssetError;
+pub use scene::assets::{AssetDurability, AssetError, RegisteredAsset};
 pub use scene::{AssetKind, AssetRef, DocumentDecodeLimits, SceneDocument, SceneObject};
 #[cfg(feature = "presentation")]
 mod edit;
