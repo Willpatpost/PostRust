@@ -2,7 +2,8 @@
 
 **What this is:** the owner-rig device session (NEXT-STEPS §5's top candidate), run on
 the rig (RTX 5070 Ti + Windows, Vulkan 1.4.351) at `main` `318b7a9`→`d4c9806`. Raw logs
-archived at `~/postrust-logs/rig-session-2026-11-30/` (the E-8 discipline).
+were archived at `~/postrust-logs/rig-session-2026-11-30/` (the E-8 discipline;
+a dead previous-pod path — this pod's scratch lives under `/tmp/opencode`).
 
 ## Phase A — the serial battery sweep (17 batteries)
 

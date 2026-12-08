@@ -24,5 +24,6 @@ corner*.log
 # (--demo-persist <dir>, --evidence-dir <dir>, --app new <dir>), so
 # there is no fixed default to list — `git add -A` after a local run
 # must be reviewed, never run blind; the pod's out-of-repo scratch
-# convention (~/postrust-logs) keeps the campaign's own artifacts
+# convention (/tmp/opencode for scratch, ~/orchestration for
+# coordination state) keeps the campaign's own artifacts
 # outside the tree entirely.

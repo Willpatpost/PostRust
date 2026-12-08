@@ -25,8 +25,10 @@ code line cite below was read at that tree. The sweep1 report was written at
 ## 1. The ruled shape (verbatim)
 
 The owner ruled 2026-12-04 (the contact-session ruling set, filed verbatim at
-`~/postrust-logs/review-campaign/reports/dec2-owner-morning-rulings-2026-12-04-contact.md:13-17`;
-folded into `docs/dec2rulings.md:55` through PR #160):
+`~/postrust-logs/review-campaign/reports/dec2-owner-morning-rulings-2026-12-04-contact.md:13-17`
+— a dead previous-pod path; folded through PR #160 into
+`docs/dec2rulings.md:55` (readable at `79d5b04`), since carried into the
+dec2rulings register in `RULINGS.md`):
 
 > 2. CD-11 — RULED IN SHAPE, with an implementation guard:
 >    - SQLite provider: a deletion-prefix-shaped absence is ALWAYS external

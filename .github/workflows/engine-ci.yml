@@ -117,8 +117,9 @@ permissions:
 # job/check count is UNCHANGED (20; no job or step added or
 # removed). The closing evidence — run logs showing a superseded
 # push run cancelled while a dispatch run runs on — can only exist
-# post-merge on real main runs; the collection plan is on the lane
-# record (postrust-logs review-campaign report na25).
+# post-merge on real main runs; the collection plan was on the lane
+# record (postrust-logs review-campaign report na25, a dead
+# previous-pod path).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
