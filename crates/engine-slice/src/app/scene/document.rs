@@ -15,6 +15,16 @@
 //! and bytes: no window, no renderer, no wall clock, no network —
 //! the module compiles in the E10 headless composition.
 //!
+//! THE ADMISSION LAW (FA-05): the value-producing seams — `create`,
+//! `with_object`, `from_v1_object` — admit through the SAME
+//! per-invariant rule functions the decode enforces (the name
+//! bound, the field integrity gate, the per-object reference
+//! ceiling and canonical order, the document count and derived
+//! union ceilings), each returning the decoder's own typed error,
+//! so a document constructed through the public value ops always
+//! encodes to a payload this build's decode accepts: a legal
+//! identity never carries an unreadable payload.
+//!
 //! THE WIRE (§2.1): the `/2` domain tag, a `u32` schema version
 //! (the root-binding DUAL gate — the tag and the version must both
 //! name this form), the `u64` id watermark, the `u64` object count,
@@ -60,7 +70,10 @@ use std::mem::size_of;
 
 use engine_core::{Decoder, Encoder, SaveError};
 
-use super::{ASSETS_SECTION_DOMAIN, AssetRef, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN, SceneObject};
+use super::{
+    ASSETS_SECTION_DOMAIN, AssetRef, MAX_SCENE_ASSETS, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN,
+    SceneObject,
+};
 
 /// The v2 document's schema version (§2.1 row 2, OD-9's dual gate:
 /// the domain tag AND this field must both name the form — a
@@ -138,6 +151,115 @@ fn charge_reserve(
             value: *reserved,
             max: limits.max_reserve_bytes,
         });
+    }
+    Ok(())
+}
+
+// THE ADMISSION RULES (FA-05, one rule per invariant): every
+// value-producing seam — `create`, `with_object`,
+// `from_v1_object`, and the decode itself — admits through the
+// SAME rule functions below, each returning the decoder's own
+// typed error for its invariant, so a document constructed through
+// the public value ops always encodes to a payload this build's
+// decode accepts (the audit's "legal identity with an unreadable
+// payload" gap closed at construction, never patched at the
+// reader). The rules are private to the document module: the wire
+// impl above and the value surface below are the two halves of one
+// contract.
+
+/// The name bound (§7 row 2): the v1 256-byte cap, refused with the
+/// wire's own `read_str` error — one rule with the shared parse.
+fn admit_name(name: &str) -> Result<(), SaveError> {
+    if name.len() > 256 {
+        return Err(SaveError::Limit {
+            section: SCENE_DOMAIN,
+            kind: "byte-length",
+            value: name.len() as u64,
+            max: 256,
+        });
+    }
+    Ok(())
+}
+
+/// The object-field integrity gate (§2.1 rows 5b–5d): a positive
+/// id, a non-blank name, a finite translation — the decoder's own
+/// `editor-scene/invalid-object` refusal, verbatim.
+fn admit_fields(id: u64, name: &str, translation: &[f32; 3]) -> Result<(), SaveError> {
+    if id == 0 || name.trim().is_empty() || !translation.iter().all(|v| v.is_finite()) {
+        return Err(SaveError::Integrity("editor-scene/invalid-object"));
+    }
+    Ok(())
+}
+
+/// The per-object reference-section admission (§2.1 row 5e): the
+/// 4,096 ceiling, then the canonical strictly-ascending order —
+/// the shared parse's own rules and error order (the count bound
+/// at the section read, one comparison per adjacent pair enforcing
+/// both the no-duplicate and the ascending law), one rule set with
+/// the decoder.
+fn admit_references(assets: &[AssetRef]) -> Result<(), SaveError> {
+    if assets.len() as u64 > MAX_SCENE_ASSETS {
+        return Err(SaveError::Limit {
+            section: ASSETS_SECTION_DOMAIN,
+            kind: "asset-reference count",
+            value: assets.len() as u64,
+            max: MAX_SCENE_ASSETS,
+        });
+    }
+    for (seq, pair) in assets.windows(2).enumerate() {
+        if pair[0].hash == pair[1].hash {
+            return Err(SaveError::Duplicate {
+                section: ASSETS_SECTION_DOMAIN,
+                seq: seq as u64 + 1,
+            });
+        }
+        if pair[0].hash > pair[1].hash {
+            return Err(SaveError::Order {
+                section: ASSETS_SECTION_DOMAIN,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The document-level collection admission (§7 rows 1 and 4): the
+/// object-count ceiling and the derived asset-union ceiling — the
+/// decoder's own two document-level caps. Every per-object section
+/// is already admitted ([`admit_references`]), so the TOTAL
+/// reference count upper-bounds the derived union: only when the
+/// total exceeds the union ceiling is the exact deduplicated union
+/// computed (the same sort-and-dedup pass the decode's second
+/// reserve charge runs) — an ordinary document never pays it, and
+/// a heavily-shared document whose total exceeds the ceiling while
+/// its union does not is admitted, exactly as decode admits it.
+fn admit_collection(objects: &[SceneObject]) -> Result<(), SaveError> {
+    if objects.len() as u64 > MAX_DOCUMENT_OBJECTS {
+        return Err(SaveError::Limit {
+            section: SCENE_DOCUMENT_DOMAIN,
+            kind: "document object count",
+            value: objects.len() as u64,
+            max: MAX_DOCUMENT_OBJECTS,
+        });
+    }
+    let total_references: u64 = objects
+        .iter()
+        .map(|object| object.assets.len() as u64)
+        .sum();
+    if total_references > MAX_DOCUMENT_ASSETS {
+        let mut union: Vec<AssetRef> = objects
+            .iter()
+            .flat_map(|object| object.assets.iter().copied())
+            .collect();
+        union.sort_unstable_by_key(|reference| (reference.hash, reference.kind.discriminant()));
+        union.dedup();
+        if union.len() as u64 > MAX_DOCUMENT_ASSETS {
+            return Err(SaveError::Limit {
+                section: SCENE_DOCUMENT_DOMAIN,
+                kind: "document asset union",
+                value: union.len() as u64,
+                max: MAX_DOCUMENT_ASSETS,
+            });
+        }
     }
     Ok(())
 }
@@ -347,10 +469,18 @@ impl SceneDocument {
     /// one v1 object becomes a one-object document whose watermark
     /// is `id + 1` (2 for the born crate). A PURE function — no
     /// write, no journal touch; the walk in the scene module calls
-    /// it on v1 content it has already decoded. An object at the
-    /// id ceiling cannot name a next id and refuses typed
+    /// it on v1 content it has already decoded. The input passes
+    /// the SAME admission the decoder enforces (FA-05: a public
+    /// caller can name a hand-built `SceneObject`, so the migration
+    /// constructor admits through the one rule set — a non-admitted
+    /// object refuses typed, never migrating into a document whose
+    /// encode the reader would refuse). An object at the id ceiling
+    /// cannot name a next id and refuses typed
     /// ([`SaveError::Overflow`]) — the failed-migration refusal.
     pub fn from_v1_object(object: &SceneObject) -> Result<Self, SaveError> {
+        admit_name(&object.name)?;
+        admit_fields(object.id, &object.name, &object.translation)?;
+        admit_references(&object.assets)?;
         let next_id = object.id.checked_add(1).ok_or(SaveError::Overflow {
             section: SCENE_DOCUMENT_DOMAIN,
         })?;
@@ -379,28 +509,36 @@ impl SceneDocument {
     /// Mints a new object (§3.1): the id is the watermark, the
     /// watermark then advances — O(1), no history scan — and the
     /// object is inserted at the collection's canonical position.
-    /// The admission rules are the decode rules (one rule set,
-    /// never two): a blank or over-256-byte name, or a non-finite
-    /// translation, refuses typed having mutated nothing. At the
-    /// identity ceiling the watermark can name no successor, so
-    /// the mint refuses typed before any mutation.
+    /// The admission rules are the decoder's own, one rule set
+    /// never two (FA-05): the collection ceiling first (the count
+    /// is the wire's first collection field, checked before any
+    /// object's fields), then the name bound and the field
+    /// integrity gate — a blank or over-256-byte name, or a
+    /// non-finite translation, refuses typed having mutated
+    /// nothing, and so does the mint that would push the document
+    /// past `MAX_DOCUMENT_OBJECTS` (a document the reader would
+    /// refuse at reopen is never constructed). At the identity
+    /// ceiling the watermark can name no successor, so the mint
+    /// refuses typed before any mutation.
     pub fn create(&mut self, name: String, translation: [f32; 3]) -> Result<u64, SaveError> {
-        // The admission rules are the decoder's own, in the
-        // decoder's order (the wire bound first, then the
-        // integrity gate — one rule set, never two), and they run
-        // BEFORE any mutation: a refused create leaves the
-        // document untouched.
-        if name.len() > 256 {
+        // The collection ceiling (§7 row 1): the mint that would
+        // push the count past the ceiling refuses typed BEFORE any
+        // mutation — the decoder's own count error, at the seam
+        // where the count would grow.
+        if self.objects.len() as u64 >= MAX_DOCUMENT_OBJECTS {
             return Err(SaveError::Limit {
-                section: SCENE_DOMAIN,
-                kind: "byte-length",
-                value: name.len() as u64,
-                max: 256,
+                section: SCENE_DOCUMENT_DOMAIN,
+                kind: "document object count",
+                value: self.objects.len() as u64 + 1,
+                max: MAX_DOCUMENT_OBJECTS,
             });
         }
-        if name.trim().is_empty() || !translation.iter().all(|v| v.is_finite()) {
-            return Err(SaveError::Integrity("editor-scene/invalid-object"));
-        }
+        // The field rules (the minted id is positive by construction
+        // — the watermark starts at 1 and never lowers — so the
+        // integrity gate's id clause is satisfied by the mint
+        // itself; the rule still runs as the one shared predicate).
+        admit_name(&name)?;
+        admit_fields(self.next_id, &name, &translation)?;
         let minted = self.next_id;
         self.next_id = self.next_id.checked_add(1).ok_or(SaveError::Overflow {
             section: SCENE_DOCUMENT_DOMAIN,
@@ -442,41 +580,22 @@ impl SceneDocument {
     /// runtime never receives mutable access, so an edit returns a
     /// NEW document). The id must already exist; creation stays
     /// [`Self::create`]'s watermark-minting operation. Every decode
-    /// admission rule is re-applied (positive id below the
-    /// watermark, non-blank bounded name, finite translation,
-    /// strictly ascending references), and the replacement is
-    /// installed at the canonical position — the input document is
-    /// untouched on every path.
+    /// admission rule is re-applied through the one shared rule set
+    /// (FA-05): the watermark law, the name bound, the field
+    /// integrity gate, the per-object reference ceiling and
+    /// canonical order, and the document-level collection caps —
+    /// the object count and the derived asset union — so a
+    /// replacement can never produce a document whose encode the
+    /// reader would refuse. The replacement is installed at the
+    /// canonical position; the input document is untouched on every
+    /// path.
     pub fn with_object(&self, object: SceneObject) -> Result<Self, SaveError> {
-        if object.id == 0 || object.id >= self.next_id {
+        if object.id >= self.next_id {
             return Err(SaveError::Integrity("editor-scene/id-above-watermark"));
         }
-        if object.name.len() > 256 {
-            return Err(SaveError::Limit {
-                section: SCENE_DOMAIN,
-                kind: "byte-length",
-                value: object.name.len() as u64,
-                max: 256,
-            });
-        }
-        if object.name.trim().is_empty()
-            || !object.translation.iter().all(|value| value.is_finite())
-        {
-            return Err(SaveError::Integrity("editor-scene/invalid-object"));
-        }
-        for pair in object.assets.windows(2) {
-            if pair[0].hash == pair[1].hash {
-                return Err(SaveError::Duplicate {
-                    section: ASSETS_SECTION_DOMAIN,
-                    seq: 1,
-                });
-            }
-            if pair[0].hash > pair[1].hash {
-                return Err(SaveError::Order {
-                    section: ASSETS_SECTION_DOMAIN,
-                });
-            }
-        }
+        admit_name(&object.name)?;
+        admit_fields(object.id, &object.name, &object.translation)?;
+        admit_references(&object.assets)?;
         let at = self
             .objects
             .partition_point(|existing| existing.id < object.id);
@@ -485,6 +604,12 @@ impl SceneDocument {
         }
         let mut edited = self.clone();
         edited.objects[at] = object;
+        // The document-level caps (§7 rows 1 and 4) admit the EDITED
+        // collection: the count is unchanged by a replacement, but
+        // the derived asset union can grow past its ceiling — the
+        // decoder's own union error, refused before the edited value
+        // is returned.
+        admit_collection(&edited.objects)?;
         Ok(edited)
     }
 
@@ -536,10 +661,12 @@ mod tests {
         AppendOutcome, CanonicalMedium, RevisionRecord, SqliteMedium, StoredObject,
     };
 
+    use super::super::super::service::DOCUMENT_DECODE_LIMITS;
     use super::super::super::{ProjectRuntime, ProjectService};
     use super::super::{
-        ASSETS_SECTION_DOMAIN, AssetKind, AssetRef, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN,
-        SCENE_FAMILY, SceneObject, load as load_v1, load_document, save as save_v1, save_document,
+        ASSETS_SECTION_DOMAIN, AssetKind, AssetRef, MAX_SCENE_ASSETS, SCENE_DOCUMENT_DOMAIN,
+        SCENE_DOMAIN, SCENE_FAMILY, SceneObject, load as load_v1, load_document, save as save_v1,
+        save_document,
     };
     use super::{
         DOCUMENT_VERSION, DocumentDecodeLimits, MAX_DOCUMENT_ASSETS, MAX_DOCUMENT_OBJECTS,
@@ -696,6 +823,45 @@ mod tests {
             kind: AssetKind::StaticMesh,
             hash,
         }
+    }
+
+    /// The FA-05 union-ceiling wire fixture: 256 full objects (4,096
+    /// distinct identities each — the `2^20` derived union EXACTLY,
+    /// the §7 row-4 ceiling) plus a 257th object whose references are
+    /// ALL shared with the first. The shared tail is the honest shape
+    /// through which one `with_object` replacement can push the
+    /// union past the ceiling: the replaced object contributes ZERO
+    /// unique identities, so every identity the replacement adds is
+    /// net-new to the union. (The decode-side corpus twin — 256 full
+    /// objects plus a 257th carrying one fresh reference — builds the
+    /// same refusal at the reader; this fixture builds it at the
+    /// value-op admission, where the audit found the gap.)
+    fn union_ceiling_wire() -> Vec<u8> {
+        let mut objects: Vec<Vec<u8>> = Vec::with_capacity(257);
+        for object_index in 0..256u64 {
+            let references: Vec<AssetRef> = (0..MAX_SCENE_ASSETS)
+                .map(|per| mesh(distinct_hash(object_index * MAX_SCENE_ASSETS + per)))
+                .collect();
+            objects.push(object_bytes(
+                1 + object_index,
+                "Union",
+                [0.0; 3],
+                &references,
+            ));
+        }
+        let shared: Vec<AssetRef> = (0..MAX_SCENE_ASSETS)
+            .map(|per| mesh(distinct_hash(per)))
+            .collect();
+        objects.push(object_bytes(257, "Shared", [0.0; 3], &shared));
+        let slices: Vec<&[u8]> = objects.iter().map(|value| value.as_slice()).collect();
+        document_bytes(DOCUMENT_VERSION, 258, 257, &slices)
+    }
+
+    /// A decode budget that admits the union-ceiling fixture's two
+    /// document-level transient charges (the object collection plus
+    /// the ~40 MiB dedup pass over 257 × 4,096 references).
+    fn generous_limits() -> DocumentDecodeLimits {
+        DocumentDecodeLimits::new(64 << 20)
     }
 
     /// Hand-builds one object's v1 bytes with the raw `Encoder`
@@ -1202,15 +1368,443 @@ mod tests {
         ));
         let slices: Vec<&[u8]> = objects.iter().map(|value| value.as_slice()).collect();
         let bytes = document_bytes(DOCUMENT_VERSION, 258, 257, &slices);
-        let generous = DocumentDecodeLimits::new(64 << 20);
         assert_eq!(
-            SceneDocument::decode(&bytes, &generous).unwrap_err(),
+            SceneDocument::decode(&bytes, &generous_limits()).unwrap_err(),
             SaveError::Limit {
                 section: SCENE_DOCUMENT_DOMAIN,
                 kind: "document asset union",
                 value: MAX_DOCUMENT_ASSETS + 1,
                 max: MAX_DOCUMENT_ASSETS,
             }
+        );
+    }
+
+    /// CORPUS (FA-05, the value-op admission gap the audit
+    /// reproduced): `create` mints from the watermark with no
+    /// object-count ceiling, so at the base tree a document built
+    /// entirely through the public value ops could grow past
+    /// `MAX_DOCUMENT_OBJECTS` — a legal identity whose payload the
+    /// decoder refuses at reopen. The admission rule is the
+    /// decoder's own (one rule set, never two): the 65,537th mint
+    /// refuses TYPED with the count error the reader would have
+    /// produced, BEFORE any mutation — the document at the ceiling
+    /// is untouched and still encodes, saves, and reopens (the
+    /// round-trip witness below).
+    #[test]
+    fn create_refuses_the_object_count_ceiling_before_any_mutation() {
+        let mut document = SceneDocument::empty();
+        // Fill to EXACTLY the ceiling through the mint — the value-op
+        // route the audit names (no growing-scene copying, no
+        // journal traffic): ids 1..=65,536, watermark 65,537.
+        for seq in 0..MAX_DOCUMENT_OBJECTS {
+            document
+                .create(format!("Obj{seq}"), [seq as f32, 0.0, 0.0])
+                .expect("every mint below the ceiling is admitted");
+        }
+        assert_eq!(document.objects().len() as u64, MAX_DOCUMENT_OBJECTS);
+        assert_eq!(document.next_id(), MAX_DOCUMENT_OBJECTS + 1);
+        // The 65,537th mint: the decoder's own typed refusal.
+        assert_eq!(
+            document
+                .create("One Too Many".to_owned(), [0.0; 3])
+                .unwrap_err(),
+            SaveError::Limit {
+                section: SCENE_DOCUMENT_DOMAIN,
+                kind: "document object count",
+                value: MAX_DOCUMENT_OBJECTS + 1,
+                max: MAX_DOCUMENT_OBJECTS,
+            }
+        );
+        // The refusal mutated nothing: still at the ceiling, the
+        // watermark unmoved, and the value still round-trips.
+        assert_eq!(document.objects().len() as u64, MAX_DOCUMENT_OBJECTS);
+        assert_eq!(document.next_id(), MAX_DOCUMENT_OBJECTS + 1);
+        assert_eq!(
+            SceneDocument::decode(&document.encode(), &generous_limits()).unwrap(),
+            document,
+            "the at-ceiling document remains a legal payload"
+        );
+    }
+
+    /// CORPUS (FA-05, the accepted boundary): a document at EXACTLY
+    /// the object-count ceiling is a legal payload end to end —
+    /// encode, bounded decode under the PRODUCTION reserve, one
+    /// journal save through the scene seam, and a normal reopen
+    /// through the service boundary. The ceiling refuses the mint
+    /// PAST it, never the document AT it.
+    #[test]
+    fn the_object_count_ceiling_document_round_trips_saves_and_reopens() {
+        let mut document = SceneDocument::empty();
+        for seq in 0..MAX_DOCUMENT_OBJECTS {
+            document
+                .create(format!("Obj{seq}"), [seq as f32, 0.0, 0.0])
+                .unwrap();
+        }
+        let bytes = document.encode();
+        let decoded = SceneDocument::decode(&bytes, &DOCUMENT_DECODE_LIMITS)
+            .expect("the production reserve admits the full object ceiling");
+        assert_eq!(decoded, document);
+        assert_eq!(decoded.encode(), bytes, "re-encode is the identity");
+        // Save → close → normal reopen through the real project.
+        let root = scratch_root();
+        let dir = root.join("project");
+        ProjectService::create(&dir).unwrap().close().unwrap();
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        save_document(&mut medium, &document, 9).unwrap();
+        drop(medium);
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.document(),
+            &document,
+            "the at-ceiling project reopens with its authored state"
+        );
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// CORPUS (FA-05, the per-object reference ceiling at the value
+    /// seam): `with_object` admits a replacement carrying the full
+    /// 4,096-reference section (the v1 ceiling, inherited verbatim)
+    /// and refuses the 4,097th with the shared parse's own typed
+    /// error — on the SAME id, so the refusal cannot be mistaken
+    /// for an unknown-object or ordering refusal. At the base tree
+    /// the 4,097-reference replacement was ACCEPTED, producing a
+    /// document whose decode refuses (the audit's reproduced
+    /// 4,097-reference case).
+    #[test]
+    fn with_object_refuses_the_per_object_reference_ceiling() {
+        let born = object_bytes(1, "Crate", [0.0; 3], &[]);
+        let base = document_bytes(DOCUMENT_VERSION, 2, 1, &[&born]);
+        let document = SceneDocument::decode(&base, &limits()).unwrap();
+        // The ceiling itself is admitted on the same id: 4,096
+        // ascending identities, round-tripping to identical bytes.
+        let full: Vec<AssetRef> = (0..MAX_SCENE_ASSETS)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        let at_ceiling = SceneObject {
+            id: 1,
+            name: "Crate".to_owned(),
+            translation: [0.0; 3],
+            assets: full.clone(),
+        };
+        let admitted = document.with_object(at_ceiling).unwrap();
+        assert_eq!(admitted.objects()[0].assets.len() as u64, MAX_SCENE_ASSETS);
+        let expected_object = object_bytes(1, "Crate", [0.0; 3], &full);
+        let expected = document_bytes(DOCUMENT_VERSION, 2, 1, &[&expected_object]);
+        assert_eq!(admitted.encode(), expected);
+        assert_eq!(
+            SceneDocument::decode(&admitted.encode(), &limits()).unwrap(),
+            admitted
+        );
+        // One reference more, on the SAME id: the decoder's own
+        // typed refusal, the input document untouched.
+        let mut over = full.clone();
+        over.push(mesh(distinct_hash(MAX_SCENE_ASSETS)));
+        let over_ceiling = SceneObject {
+            id: 1,
+            name: "Crate".to_owned(),
+            translation: [0.0; 3],
+            assets: over,
+        };
+        assert_eq!(
+            document.with_object(over_ceiling).unwrap_err(),
+            SaveError::Limit {
+                section: ASSETS_SECTION_DOMAIN,
+                kind: "asset-reference count",
+                value: MAX_SCENE_ASSETS + 1,
+                max: MAX_SCENE_ASSETS,
+            }
+        );
+        assert_eq!(
+            document.encode(),
+            base,
+            "the refused replacement left the document untouched"
+        );
+    }
+
+    /// CORPUS (FA-05, the accepted per-object boundary): the
+    /// 4,096-reference document is a legal payload end to end — one
+    /// save through the scene seam, a normal service reopen, and
+    /// every recorded reference still resolving in the reopened
+    /// document.
+    #[test]
+    fn the_per_object_reference_ceiling_document_saves_and_reopens() {
+        let full: Vec<AssetRef> = (0..MAX_SCENE_ASSETS)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        let full_object = object_bytes(1, "Crate", [0.0; 3], &full);
+        let bytes = document_bytes(DOCUMENT_VERSION, 2, 1, &[&full_object]);
+        let document = SceneDocument::decode(&bytes, &DOCUMENT_DECODE_LIMITS).unwrap();
+        assert_eq!(document.objects()[0].assets.len() as u64, MAX_SCENE_ASSETS);
+        assert_eq!(document.encode(), bytes);
+        let root = scratch_root();
+        let dir = root.join("project");
+        ProjectService::create(&dir).unwrap().close().unwrap();
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        save_document(&mut medium, &document, 9).unwrap();
+        drop(medium);
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &document);
+        assert_eq!(
+            reopened.object().assets.len() as u64,
+            MAX_SCENE_ASSETS,
+            "every recorded reference survives the reopen"
+        );
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// CORPUS (FA-05, the derived-union ceiling at the value seam):
+    /// a replacement may not push the document's DERIVED asset union
+    /// past `MAX_DOCUMENT_ASSETS`. The fixture holds the union AT
+    /// the ceiling (256 full objects) with a 257th object whose
+    /// references are entirely shared — replacing that object with
+    /// another all-shared set stays AT the ceiling (admitted:
+    /// sharing is the norm the derived table dedups), while
+    /// replacing it with 4,095 shared identities plus ONE net-new
+    /// identity pushes the union to the ceiling + 1 and refuses with
+    /// the decoder's own union error. At the base tree the
+    /// net-new replacement was accepted — a saved revision whose
+    /// decode refuses at reopen.
+    #[test]
+    fn with_object_refuses_the_document_asset_union_ceiling() {
+        let wire = union_ceiling_wire();
+        let document = SceneDocument::decode(&wire, &generous_limits()).unwrap();
+        assert_eq!(
+            document.asset_table().len() as u64,
+            MAX_DOCUMENT_ASSETS,
+            "the fixture's union sits at exactly the ceiling"
+        );
+        // An all-shared replacement stays at the ceiling: admitted.
+        let shared: Vec<AssetRef> = (MAX_SCENE_ASSETS..2 * MAX_SCENE_ASSETS)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        let at_ceiling = SceneObject {
+            id: 257,
+            name: "Shared".to_owned(),
+            translation: [0.0; 3],
+            assets: shared,
+        };
+        let admitted = document.with_object(at_ceiling).unwrap();
+        assert_eq!(
+            admitted.asset_table().len() as u64,
+            MAX_DOCUMENT_ASSETS,
+            "an all-shared replacement keeps the union at the ceiling"
+        );
+        assert_eq!(
+            SceneDocument::decode(&admitted.encode(), &generous_limits()).unwrap(),
+            admitted
+        );
+        // 4,095 shared identities plus one net-new identity: the
+        // union crosses the ceiling by exactly one and refuses.
+        let mut over: Vec<AssetRef> = (0..MAX_SCENE_ASSETS - 1)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        over.push(mesh(distinct_hash(MAX_DOCUMENT_ASSETS)));
+        let over_ceiling = SceneObject {
+            id: 257,
+            name: "Shared".to_owned(),
+            translation: [0.0; 3],
+            assets: over,
+        };
+        assert_eq!(
+            document.with_object(over_ceiling).unwrap_err(),
+            SaveError::Limit {
+                section: SCENE_DOCUMENT_DOMAIN,
+                kind: "document asset union",
+                value: MAX_DOCUMENT_ASSETS + 1,
+                max: MAX_DOCUMENT_ASSETS,
+            }
+        );
+        assert_eq!(
+            document.encode(),
+            wire,
+            "the refused replacement left the document untouched"
+        );
+    }
+
+    /// CORPUS (FA-05, the accepted union boundary and the reserve as
+    /// a SEPARATE budget): the union-ceiling document (~40 MiB of
+    /// honest wire — the one corpus entry whose size is the point)
+    /// decodes under the service's PRODUCTION 64 MiB reserve (the
+    /// doc's own claim: the reserve admits both full ceilings),
+    /// saves once through the scene seam, and reopens normally
+    /// through the service. A SMALLER reserve refuses the same bytes
+    /// naming the dedup-pass reservation — the reserve is a caller
+    /// budget distinct from every §7 ceiling, never a second
+    /// enforcement of them.
+    #[test]
+    fn the_union_ceiling_document_fits_the_production_reserve_and_reopens() {
+        let wire = union_ceiling_wire();
+        let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
+            .expect("the production reserve admits the full union ceiling");
+        assert_eq!(document.asset_table().len() as u64, MAX_DOCUMENT_ASSETS);
+        assert_eq!(document.encode(), wire);
+        // The reserve as its own budget: 20 MiB refuses the ~32 MiB
+        // dedup-pass charge while the union itself sits AT the
+        // ceiling — a reservation refusal, not a ceiling refusal.
+        let error = SceneDocument::decode(&wire, &DocumentDecodeLimits::new(20 << 20)).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                SaveError::Limit {
+                    kind: "asset union dedup pass reservation",
+                    ..
+                }
+            ),
+            "the reserve refusal names the dedup-pass reservation: {error:?}"
+        );
+        // Save → close → reopen through the scene seam's load walk —
+        // the same head→parent family walk the service's open
+        // performs internally. The full ProjectService::open leg is
+        // deliberately NOT driven at this fixture's scale: the
+        // service open performs several independent full
+        // verification passes over the head content (the campaign
+        // recovery, the document load, and the undo-recovery walk
+        // each open a fresh medium whose first head read cold-walks
+        // and stream-verifies the whole chain) — measured ~271 s in
+        // the debug battery for this 40 MiB document at this lane's
+        // tree (~1 s in release). That open cost scaling with the
+        // head document's size is the FA-07 class (the
+        // latest-document locator) and belongs to its owner; the
+        // save/close/reopen contract itself is witnessed end to end
+        // through the SERVICE boundary by the object-count and
+        // per-object ceiling corpus entries above.
+        let root = scratch_root();
+        let dir = root.join("project");
+        ProjectService::create(&dir).unwrap().close().unwrap();
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        save_document(&mut medium, &document, 9).unwrap();
+        drop(medium);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let reopened = load_document(&mut audit, &DOCUMENT_DECODE_LIMITS).unwrap();
+        assert_eq!(
+            reopened, document,
+            "the at-ceiling revision reopens with its authored state"
+        );
+        drop(audit);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// CORPUS (FA-05, the migration constructor): `from_v1_object`
+    /// is a CONSTRUCTION seam, so the hand-built `SceneObject` a
+    /// public caller can name must pass the same admission the
+    /// decoder enforces — a 4,097-reference section, duplicate or
+    /// descending references, an over-long or blank name, a
+    /// non-finite translation, or a zero id each refuse typed, never
+    /// migrating into a document whose encode the reader would
+    /// refuse. (A v1-DECODED object already passed these gates; this
+    /// corpus entry is the forged-candidate leg.)
+    #[test]
+    fn from_v1_object_refuses_non_admitted_objects() {
+        let over_references: Vec<AssetRef> = (0..=MAX_SCENE_ASSETS)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        let duplicate = mesh(distinct_hash(5));
+        let descending = vec![mesh(distinct_hash(9)), mesh(distinct_hash(1))];
+        for (label, object, expected) in [
+            (
+                "over-long name",
+                SceneObject {
+                    name: "x".repeat(257),
+                    ..SceneObject::default()
+                },
+                SaveError::Limit {
+                    section: SCENE_DOMAIN,
+                    kind: "byte-length",
+                    value: 257,
+                    max: 256,
+                },
+            ),
+            (
+                "blank name",
+                SceneObject {
+                    name: "   ".to_owned(),
+                    ..SceneObject::default()
+                },
+                SaveError::Integrity("editor-scene/invalid-object"),
+            ),
+            (
+                "non-finite translation",
+                SceneObject {
+                    translation: [f32::NAN, 0.0, 0.0],
+                    ..SceneObject::default()
+                },
+                SaveError::Integrity("editor-scene/invalid-object"),
+            ),
+            (
+                "zero id",
+                SceneObject {
+                    id: 0,
+                    name: "Zero".to_owned(),
+                    ..SceneObject::default()
+                },
+                SaveError::Integrity("editor-scene/invalid-object"),
+            ),
+            (
+                "reference ceiling",
+                SceneObject {
+                    assets: over_references,
+                    ..SceneObject::default()
+                },
+                SaveError::Limit {
+                    section: ASSETS_SECTION_DOMAIN,
+                    kind: "asset-reference count",
+                    value: MAX_SCENE_ASSETS + 1,
+                    max: MAX_SCENE_ASSETS,
+                },
+            ),
+            (
+                "duplicate references",
+                SceneObject {
+                    assets: vec![duplicate, duplicate],
+                    ..SceneObject::default()
+                },
+                SaveError::Duplicate {
+                    section: ASSETS_SECTION_DOMAIN,
+                    seq: 1,
+                },
+            ),
+            (
+                "descending references",
+                SceneObject {
+                    assets: descending,
+                    ..SceneObject::default()
+                },
+                SaveError::Order {
+                    section: ASSETS_SECTION_DOMAIN,
+                },
+            ),
+        ] {
+            assert_eq!(
+                SceneDocument::from_v1_object(&object).unwrap_err(),
+                expected,
+                "{label}: the migration admits only decoder-admissible objects"
+            );
+        }
+    }
+
+    /// CORPUS (the truncated-declaration bound, §7 row 1's second
+    /// half): a count field is checked against the documented
+    /// ceiling AND the bytes actually remaining BEFORE any
+    /// reservation trusts it — a document declaring the full
+    /// 65,536-object ceiling with no object bytes behind it refuses
+    /// typed naming the remaining-byte bound, not the reserve
+    /// ledger (a zero reserve still sees the count refusal, never
+    /// the reservation error).
+    #[test]
+    fn a_truncated_count_declaration_refuses_before_any_reservation() {
+        let bytes = document_bytes(DOCUMENT_VERSION, 2, MAX_DOCUMENT_OBJECTS, &[]);
+        let error = SceneDocument::decode(&bytes, &DocumentDecodeLimits::new(0)).unwrap_err();
+        assert_eq!(
+            error,
+            SaveError::Limit {
+                section: SCENE_DOCUMENT_DOMAIN,
+                kind: "document object count",
+                value: MAX_DOCUMENT_OBJECTS,
+                max: 0,
+            },
+            "the remaining-bytes bound refuses at the count read, before the ledger"
         );
     }
 

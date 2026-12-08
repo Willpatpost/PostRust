@@ -730,7 +730,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use engine_core::Encoder;
-    use engine_persist::hash::hash_object;
+    use engine_persist::hash::{Hash, hash_object};
     use engine_persist::{
         CanonicalMedium, SqliteFaultAction, SqliteFaultControl, SqliteFaultPoint, SqliteMedium,
         SqliteMediumConfig, SyncTier, UnknownReason,
@@ -994,6 +994,83 @@ mod tests {
         ));
         assert_eq!(service.object().translation, [1.0, 2.0, 3.0]);
         service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D2 (c), the FA-05 service leg: the value-op admission gap the
+    /// audit reproduced THROUGH this boundary. `attach_asset` edits
+    /// the one object through `with_object`, so at the base tree the
+    /// 4,097th reference SAVED a revision whose decode refuses at
+    /// reopen — a legal identity with an unreadable payload. The
+    /// admission rule (one rule set with the decoder) must refuse
+    /// the 4,097th reference typed at the attach, having appended
+    /// nothing: the old head, the old object, and every recorded
+    /// reference remain readable, and the project reopens clean at
+    /// the 4,096-reference ceiling.
+    #[test]
+    fn the_service_never_saves_a_revision_the_reopen_refuses() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        // The ceiling through the service's own value seam: 4,096
+        // ascending identities on the one object — one save, and the
+        // project reopens at the ceiling.
+        let ceiling: Vec<AssetRef> = (0..4096u64)
+            .map(|index| AssetRef {
+                kind: AssetKind::StaticMesh,
+                hash: Hash::from_bytes(&index.to_be_bytes().repeat(4)).unwrap(),
+            })
+            .collect();
+        let mut object = service.object().clone();
+        object.assets = ceiling;
+        let edited = service.document().with_object(object).unwrap();
+        assert!(matches!(
+            service.save_document(&edited).unwrap(),
+            AppendOutcome::Accepted { .. }
+        ));
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &edited);
+        assert_eq!(reopened.object().assets.len(), 4096);
+        reopened.close().unwrap();
+
+        // The 4,097th reference through the public attach operation
+        // refuses typed (the shared parse's own error, carried
+        // through the service's edit mapping) and appends nothing.
+        let mut service = ProjectService::open(&dir).unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+        let over = AssetRef {
+            kind: AssetKind::StaticMesh,
+            hash: Hash::from_bytes(&4096u64.to_be_bytes().repeat(4)).unwrap(),
+        };
+        let refusal = service.attach_asset(over).unwrap_err().to_string();
+        assert!(
+            refusal.contains("asset-reference count 4097")
+                && refusal.contains("exceeds its maximum 4096"),
+            "the refusal is the decoder's own typed error: {refusal}"
+        );
+        // The old head, object, and references remain readable.
+        assert_eq!(
+            service.load_document().unwrap(),
+            edited,
+            "the refused attach left the authored value untouched"
+        );
+        assert_eq!(service.object().assets.len(), 4096);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            head,
+            "the refused attach appended nothing"
+        );
+        drop(audit);
+        service.close().unwrap();
+        // And the project still reopens clean at the ceiling.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &edited);
+        assert_eq!(reopened.object().assets.len(), 4096);
+        reopened.close().unwrap();
         remove_scratch_root(&root);
     }
 
