@@ -648,3 +648,93 @@ fn the_foreign_boundary_under_coordination_classifies() {
     drop(medium);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ============================================ (FA-15) the bounded HEAD read
+
+/// The store's own HEAD bytes (the exact wire form `publish_head`
+/// writes) for a given record id — the battery's hand-crafted legal
+/// fixture.
+fn head_wire_bytes(id: &Hash) -> Vec<u8> {
+    let mut enc = engine_core::Encoder::new();
+    enc.write_str(HEAD_DOMAIN);
+    enc.write_u32(HEAD_VERSION);
+    enc.write_bytes(id.as_bytes());
+    enc.into_bytes()
+}
+
+#[test]
+fn the_head_read_refuses_every_length_but_the_exact_wire_form() {
+    // (FA-15) THE LENGTH SWEEP: the HEAD file's wire form is FIXED
+    // (the domain tag, the version, the hash — exactly
+    // HEAD_WIRE_BYTES), so every file length but that one is
+    // corrupt. SHORT files still reach the decoder (its Truncated
+    // refusal classifies them — the shape a torn publication
+    // leaves); LONG files refuse at the read's own stat, BEFORE the
+    // file is opened (the retired `fs::read` read whatever the file
+    // held). The sweep walks the boundary exactly: every truncation
+    // of the legal form, the legal form itself, and every
+    // one-byte-past step to three distinct over-lengths.
+    let root = a_root("fa15-head-sweep");
+    let id = hash_object(b"fa15-head-sweep-record");
+    let legal = head_wire_bytes(&id);
+    assert_eq!(
+        legal.len() as u64,
+        HEAD_WIRE_BYTES,
+        "the derived wire length is the encoder's own output length"
+    );
+    for cut in [0usize, 1, 7, legal.len() / 2, legal.len() - 1] {
+        std::fs::write(root.join(HEAD_FILE), &legal[..cut]).unwrap();
+        let refusal = read_head_at(&root).unwrap_err();
+        assert!(
+            matches!(refusal, MediumError::CorruptHead { .. }),
+            "a HEAD truncated to {cut} bytes refuses as corrupt: {refusal:?}"
+        );
+    }
+    // EXACT: the legal form reads back the record.
+    std::fs::write(root.join(HEAD_FILE), &legal).unwrap();
+    assert_eq!(read_head_at(&root).unwrap(), Some(id));
+    // TRAILING and OVERSIZE: every byte past the wire form refuses
+    // — one, a few, and a very large sparse extension (the stat
+    // refusal never opens the file, so the sparse length is free).
+    for extra in [1u64, 3, 1 << 20, 1 << 40] {
+        std::fs::write(root.join(HEAD_FILE), &legal).unwrap();
+        let file = std::fs::File::options()
+            .append(true)
+            .open(root.join(HEAD_FILE))
+            .unwrap();
+        file.set_len(legal.len() as u64 + extra).unwrap();
+        drop(file);
+        let refusal = read_head_at(&root).unwrap_err();
+        assert!(
+            matches!(&refusal, MediumError::CorruptHead { detail } if detail.contains("over the")),
+            "a HEAD extended by {extra} bytes refuses at the stat, typed: {refusal:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_oversize_head_refuses_before_the_read_allocates() {
+    // (FA-15) THE PEAK-RESERVATION WITNESS: a HEAD file far past any
+    // allocation the process could survive (a sparse 1 TiB — the
+    // retired `fs::read` would have tried to reserve it and died)
+    // refuses at the stat, TYPED, with the process alive and well.
+    // The survival IS the instrumentation: `Vec` reservation of a
+    // terabyte aborts the binary (capacity overflow), so a green
+    // run here proves no reservation proportional to the file
+    // length ever happened — the read's bound is the wire form's
+    // own fixed length, not the file's.
+    let root = a_root("fa15-head-sparse");
+    let file = std::fs::File::create(root.join(HEAD_FILE)).unwrap();
+    file.set_len(1 << 40).unwrap();
+    drop(file);
+    let refusal = read_head_at(&root).unwrap_err();
+    assert!(
+        matches!(
+            &refusal,
+            MediumError::CorruptHead { detail } if detail.contains(&format!("{} bytes", 1u64 << 40))
+        ),
+        "the terabyte HEAD refuses typed at the stat: {refusal:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -394,8 +394,88 @@ fn decode_generations(bytes: &[u8]) -> Result<Vec<String>, JournalError> {
     Ok(names)
 }
 
+/// (FA-25) The pre-publication ownership-list validation: the list
+/// a write is about to publish must satisfy EVERY bound
+/// [`decode_generations`] and [`read_journal_generations`] enforce —
+/// the name count, the per-name byte length and plain-file rule,
+/// the duplicate rule, and the whole-file encoded bound. Checked
+/// BEFORE the record is encoded (the encoded-size check is pure
+/// arithmetic over the same field order `encode_generations`
+/// writes — no bytes materialized) and BEFORE the rotation's
+/// pointer flip: the publication ordering keeps every refusal a
+/// pre-flip failure with the authority unchanged. The reader's own
+/// bound refusals existed first; this closes the write side so the
+/// writer can never publish a record its reader rejects (the audit
+/// shape: 65,537th rotation name or the 1 MiB + 1 encoded byte
+/// would have published fine and refused every subsequent open).
+fn validate_ownership_list(names: &[String]) -> Result<(), JournalError> {
+    const SECTION: &str = "journal-generations";
+    let count = names.len() as u64;
+    if count > MAX_JOURNAL_GENERATIONS {
+        return Err(JournalError::Format(SaveError::Limit {
+            section: SECTION,
+            kind: "count",
+            value: count,
+            max: MAX_JOURNAL_GENERATIONS,
+        }));
+    }
+    let mut seen = BTreeSet::new();
+    // The encoded whole-file length, computed arithmetically in the
+    // encoder's own field order: the domain tag, the version, the
+    // count, then each length-prefixed name.
+    let mut encoded = 8 + JOURNAL_GENERATIONS_DOMAIN.len() as u64 + 4 + 8 + count * 8;
+    for name in names {
+        let length = name.len() as u64;
+        if length > MAX_GENERATION_NAME_BYTES {
+            return Err(JournalError::Format(SaveError::Limit {
+                section: SECTION,
+                // The reader's own kind for this bound (`read_str`'s
+                // length-prefix check) — the writer's refusal is
+                // indistinguishable from the reader's.
+                kind: "byte-length",
+                value: length,
+                max: MAX_GENERATION_NAME_BYTES,
+            }));
+        }
+        // The reader's own plain-file-name rule, verbatim.
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.contains('\\')
+        {
+            return Err(JournalError::Format(SaveError::Integrity(
+                "journal-generations/name",
+            )));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(JournalError::Format(SaveError::Integrity(
+                "journal-generations/duplicate",
+            )));
+        }
+        encoded += name.len() as u64;
+    }
+    if encoded > MAX_JOURNAL_GENERATIONS_FILE_BYTES {
+        return Err(JournalError::Format(SaveError::Limit {
+            section: SECTION,
+            kind: "file-length",
+            value: encoded,
+            max: MAX_JOURNAL_GENERATIONS_FILE_BYTES,
+        }));
+    }
+    Ok(())
+}
+
 /// Writes the ownership record atomically (tmp + fsync + rename +
-/// the directory sync — the pointer's discipline).
+/// the directory sync — the pointer's discipline). (FA-25) The
+/// POST-ADDITION list is validated against EVERY bound the
+/// reader enforces BEFORE any byte is encoded or published — the
+/// pre-flip failure the rotation's publication ordering requires:
+/// the refusal returns with the authority unchanged (the caller
+/// stays safely on the current journal; the record on disk keeps
+/// its old bytes), never a published record the rotation's own
+/// reader would refuse at the next open. Encode never writes what
+/// decode refuses.
 fn write_journal_generations(root: &Path, names: &[String]) -> Result<(), JournalError> {
     if GENERATIONS_IO_FAULT.load(Ordering::Relaxed) {
         return Err(io_err(
@@ -404,6 +484,7 @@ fn write_journal_generations(root: &Path, names: &[String]) -> Result<(), Journa
             std::io::Error::other("injected ownership-record I/O failure"),
         ));
     }
+    validate_ownership_list(names)?;
     let manifest = generations_path(root);
     let tmp = root.with_file_name(format!(
         "{}{JOURNAL_GENERATIONS_SUFFIX}.tmp",
