@@ -264,7 +264,7 @@ route_cmd() {
     w1-sim-determinism) printf '%s\n' "cargo test -p engine-slice --features engine-slice/crash-test-seams --test sim_determinism -- --nocapture" ;;
     w3-sustained-test)  printf '%s\n' "cargo test -p engine-slice --features engine-slice/crash-test-seams --test sustained_load -- --nocapture" ;;
     w4-core-spatial)    printf '%s\n' "cargo test -p engine-core --lib -- --nocapture" ;;
-    w5-pp)              printf '%s\n' "cargo test -p engine-slice --features engine-slice/crash-test-seams --test pp_b1_backup --test pp_b1_migration --test pp_b1_sqlite_lifecycle --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b3_reclaim --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_orchestrated --test pp_b4_pending --test pp_b4_seam --test pp_b4_worker -- --nocapture" ;;
+    w5-pp)              printf '%s\n' "cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --test pp_b1_backup --test pp_b1_migration --test pp_b1_sqlite_lifecycle --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b3_reclaim --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_orchestrated --test pp_b4_pending --test pp_b4_seam --test pp_b4_worker -- --nocapture" ;;
     w8-core-alloc)      printf '%s\n' "cargo test -p engine-core --test spine_allocations --test spatial_query_allocations --test spine_queued_transition_allocations -- --nocapture" ;;
     w8-animation-alloc) printf '%s\n' "cargo test -p engine-animation -- --nocapture" ;;
     w8-shell-audio)     printf '%s\n' "cargo test -p engine-shell --lib --test audio -- --nocapture" ;;
@@ -366,6 +366,30 @@ if [ "$SKIP_BUILD" -ne 1 ]; then
     cat "$OUT/build/04-slice-batteries-debug.txt" >&2
     die "cargo test --no-run (engine-slice seams debug) failed"
   fi
+  # 4b. The W5 pp batteries with the CI-true feature shape (dec2 F-31
+  # / FA-12, 2026-12-08): the worker's fault-control machinery is
+  # compile-time isolated behind `test-support` — the heavy shards
+  # (g1/g2/g3) and the macOS whole-battery leg all run engine-slice
+  # with crash-test-seams AND test-support. The w5-pp route matches
+  # that shape, so its worker fault cases are MEASURED, never silently
+  # filtered (the old invocation listed 10 of the battery's 20 cases:
+  # the ten test-support-gated fault witnesses were compiled out).
+  # The other seams routes keep the crash-test-seams-only shape —
+  # their batteries and their pins are unchanged — so their step-4
+  # binaries stay as they were (cargo keys artifacts by feature set;
+  # the two shapes coexist in the target dir).
+  if cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support \
+      --test pp_b1_backup --test pp_b1_migration --test pp_b1_sqlite_lifecycle \
+      --test pp_b2_compaction --test pp_b3_checkpoint --test pp_b3_reclaim \
+      --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance \
+      --test pp_b4_orchestrated --test pp_b4_pending --test pp_b4_seam \
+      --test pp_b4_worker --no-run \
+      > "$OUT/build/04b-slice-batteries-seams-test-support.txt" 2>&1; then
+    note "engine-slice seams+test-support debug batteries built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/04b-slice-batteries-seams-test-support.txt"))"
+  else
+    cat "$OUT/build/04b-slice-batteries-seams-test-support.txt" >&2
+    die "cargo test --no-run (engine-slice seams+test-support debug) failed"
+  fi
   # 5. engine-core: the lib battery (W4) + the three allocation tests (W8).
   if cargo test -p engine-core --lib \
       --test spine_allocations --test spatial_query_allocations \
@@ -407,8 +431,11 @@ if [ "$SKIP_BUILD" -ne 1 ]; then
   #    measurement package under scripts/perf-w2-10k-cell — its own
   #    workspace root (never a workspace member), path-dep on the
   #    tree's crates, RELEASE per the standing measurement rule. The
-  #    committed Cargo.lock pins the resolution.
-  if cargo build --release --manifest-path scripts/perf-w2-10k-cell/Cargo.toml \
+  #    committed Cargo.lock pins the resolution — ENFORCED with
+  #    --locked (FA-09: the stale-lock defect class was measurement
+  #    packages built WITHOUT --locked; the lock must never be able
+  #    to drift silently under a baseline run).
+  if cargo build --locked --release --manifest-path scripts/perf-w2-10k-cell/Cargo.toml \
       > "$OUT/build/09-w2-10k-cell-wrapper.txt" 2>&1; then
     note "perf-w2-10k-cell wrapper built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/09-w2-10k-cell-wrapper.txt"))"
   else
@@ -418,7 +445,7 @@ if [ "$SKIP_BUILD" -ne 1 ]; then
   # 10. The W5 paired-60 Hz runner wrapper (dec2 w2w5 lane): the
   #     standalone package under scripts/perf-w5-paired-60hz — the
   #     DOCUMENTED headless composition (sqlite, no presentation).
-  if cargo build --release --manifest-path scripts/perf-w5-paired-60hz/Cargo.toml \
+  if cargo build --locked --release --manifest-path scripts/perf-w5-paired-60hz/Cargo.toml \
       > "$OUT/build/10-w5-paired-60hz-wrapper.txt" 2>&1; then
     note "perf-w5-paired-60hz wrapper built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/10-w5-paired-60hz-wrapper.txt"))"
   else
@@ -431,7 +458,7 @@ if [ "$SKIP_BUILD" -ne 1 ]; then
   #     engine-shell measurement surface, RELEASE per the standing
   #     measurement rule. The committed Cargo.lock pins the
   #     resolution.
-  if cargo build --release --manifest-path scripts/perf-w10-audio-callback/Cargo.toml \
+  if cargo build --locked --release --manifest-path scripts/perf-w10-audio-callback/Cargo.toml \
       > "$OUT/build/11-w10-audio-callback-harness.txt" 2>&1; then
     note "perf-w10-audio-callback harness built (Compiling lines: $(grep -c 'Compiling' "$OUT/build/11-w10-audio-callback-harness.txt"))"
   else
