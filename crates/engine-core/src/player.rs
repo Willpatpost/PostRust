@@ -16,11 +16,19 @@
 //! `dt` only. Traces are FNV-1a fingerprints over IEEE-754 bit patterns
 //! under the NEW domain `engine-core/player-trace/1` — no historical
 //! fingerprint domain is touched. Cross-platform bitwise determinism is
-//! claimed ONLY for libm-free scripted workloads (yaw and pitch exactly
-//! zero through the run, so `sin`/`cos` return their exact values and
-//! only correctly-rounded arithmetic remains); look math at nonzero
-//! angles is same-binary-same-platform reproducible, never claimed
-//! stronger (charter rule: no unproven determinism claims).
+//! claimed for EVERY scripted workload, turned movement included (the
+//! FA-04 landing): the look and movement frames derive their
+//! sine/cosine from the engine's hand-rolled [`crate::trig::sin_cos`]
+//! — pure, fixed-order IEEE `f64` arithmetic with one final
+//! correctly-rounded narrowing to `f32` — so identical inputs
+//! produce identical trace bytes on every platform, in debug and
+//! release. At exactly zero angles the pair is exact (`sin(±0) =
+//! ±0`, `cos(±0) = 1`), preserving bit-identity with the
+//! historical zero-look pins (the libm-free class every frozen
+//! fixture rides); at nonzero angles the values are the specified
+//! hand-rolled route's, pinned by the trig battery's golden table
+//! (the measured migration from the former host-libm values is
+//! recorded in the Wave-2b landing's rationale).
 //!
 //! Engine/game boundary: this module owns MECHANICS — movement
 //! integration, collision queries, camera-mode derivation. Game policy
@@ -1357,10 +1365,13 @@ pub struct CameraPose {
 }
 
 /// The look direction for yaw/pitch (Ry·Rx applied to −Z, matching the
-/// application camera's convention: identity at zero angles).
+/// application camera's convention: identity at zero angles). The
+/// sine/cosine pair comes from the engine's hand-rolled
+/// [`crate::trig::sin_cos`] — bit-portable across platforms (the
+/// FA-04 landing: this site no longer rides host libm).
 pub fn look_direction(yaw: f32, pitch: f32) -> [f32; 3] {
-    let (sin_yaw, cos_yaw) = (yaw.sin(), yaw.cos());
-    let (sin_pitch, cos_pitch) = (pitch.sin(), pitch.cos());
+    let (sin_yaw, cos_yaw) = crate::trig::sin_cos(yaw);
+    let (sin_pitch, cos_pitch) = crate::trig::sin_cos(pitch);
     [-cos_pitch * sin_yaw, sin_pitch, -cos_pitch * cos_yaw]
 }
 
@@ -1770,7 +1781,9 @@ pub fn step_player(
     } else {
         config.walk_speed
     };
-    let (sin_yaw, cos_yaw) = (state.yaw.sin(), state.yaw.cos());
+    // The turned-movement frame — the engine's hand-rolled,
+    // bit-portable sine/cosine (FA-04: no host libm on this path).
+    let (sin_yaw, cos_yaw) = crate::trig::sin_cos(state.yaw);
     let mut dir_x = -sin_yaw * forward_input + cos_yaw * strafe_input;
     let mut dir_z = -cos_yaw * forward_input - sin_yaw * strafe_input;
     let magnitude_sq = dir_x * dir_x + dir_z * dir_z;
@@ -3166,7 +3179,16 @@ mod tests {
     #[test]
     fn deterministic_trace_reproducible() {
         // Same-binary-same-platform reproducibility, WITH turns and
-        // jumps (the trig path — deliberately not pinned cross-platform).
+        // jumps (the trig path). Since the FA-04 landing the trig is
+        // the engine's hand-rolled [`crate::trig::sin_cos`], so this
+        // fingerprint is also a CROSS-PLATFORM constant — pinned
+        // below. Measured at the base (the host-libm route, Linux
+        // glibc) AND at the candidate (the hand-rolled route):
+        // bit-identical — the migration moved no byte of this trace
+        // (the full per-tick old/new bit diff is retained in the
+        // Wave-2b landing's evidence). A divergence is an
+        // investigation, never a silent re-pin.
+        const PINNED_TURNED_TRACE_HEX: &str = "0820b2b27b9f9e7c";
         let make = || {
             PlayerDriver::new(
                 PlayerState::spawn([0.0, 3.0, 0.0]),
@@ -3198,6 +3220,40 @@ mod tests {
             "identical scripted runs produce identical traces"
         );
         assert_eq!(bits(first.state().position), bits(second.state().position));
+        assert_eq!(
+            first.trace_fingerprint_hex(),
+            PINNED_TURNED_TRACE_HEX,
+            "the turned-movement trace — now the hand-rolled trig \
+             route's portable checkpoint (the FA-04 landing's \
+             measured actual, identical to the former host-libm \
+             value on this platform)"
+        );
+    }
+
+    /// The look direction's golden bit images at the camera battery's
+    /// own angles — the FA-04 route's composition pin (the
+    /// yaw×pitch product path, not just the trig pair in isolation).
+    /// MEASURED at the base (host libm) and the candidate
+    /// (hand-rolled): bit-identical on this platform; pinned as a
+    /// cross-platform constant at the landing. Zero angles are the
+    /// exact libm-free class ([−0, 0, −1] — the sign of the x
+    /// component comes from the outer negation of sin(+0)).
+    #[test]
+    fn look_direction_golden_bits_pin_the_composition() {
+        let goldens: &[(f32, f32, [u32; 3])] = &[
+            (0.3, -0.2, [0xBE94_4A51, 0xBE4B_6FF9, 0xBF6F_B0ED]),
+            (0.7, -0.4, [0xBF17_E6B0, 0xBEC7_61D7, 0xBF34_57E8]),
+            (0.0, 0.0, [0x8000_0000, 0x0000_0000, 0xBF80_0000]),
+        ];
+        for &(yaw, pitch, expected) in goldens {
+            let look = look_direction(yaw, pitch);
+            let actual = [look[0].to_bits(), look[1].to_bits(), look[2].to_bits()];
+            assert_eq!(
+                actual, expected,
+                "look_direction({yaw}, {pitch}) bit image moved — the \
+                 composition pin"
+            );
+        }
     }
 
     #[test]
