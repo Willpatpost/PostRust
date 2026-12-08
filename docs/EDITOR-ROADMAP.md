@@ -1,43 +1,14 @@
 # Desktop editor development roadmap
 
-Proposed on 2026-11-29 from the merged engine at `d2e8fdc`. The owner-ratified product is a desktop game editor. The sequence below turns the existing product direction and the post-merge review (2026-11-29; removed at the 2026-12-07 consolidation, readable at `a4ed3fb`) into deliverables. Milestones and acceptance tests are proposals. [Product plan](engineering-excellence/FUTURE-APP.md) · [Decision D-EE-13](engineering-excellence/DECISIONS.md)
+PostRust opens to a desktop project hub. The reference workflow is implemented through importing a static mesh, editing its translation, playing the room, saving, and reopening the project. The first distribution decision still depends on a clean Windows walkthrough and physical GPU recovery evidence. Using the editor for valuable projects has a separate data-safety gate. This assessment covers commit `2732a70`, source tree `cff7385`, on 2026-12-07. [Release checklist](engineering-excellence/R3-RIG-LEG-PREP.md) · [Remaining audit items](engineering-excellence/REMAINING-AUDIT-ITEMS-2026-12-07.md)
 
-**First internal release target.** Launch PostRust, create a project, select and move an object, save, quit the process, and reopen the project. The object has the same identity and transform. An interruption during a later save leaves the last acknowledged edit recoverable.
-
-## First work and dependencies
-
-| Workstream | First deliverable | What it enables |
-|---|---|---|
-| Project safety | Fix restore destination ownership and backup source validation. Cover current-directory restores and Unix publication durability in the same workstream. | Use backup and restore on valuable projects once the relevant fixes pass. |
-| Editor and project model | Add an app entry point in engine-slice, a minimal hub, and one versioned project with an editable object. Assign one contributor ownership of the authored project contract. | Build the first authoring session with disposable projects immediately. |
-| Presentation and content | Prepare a small reference room. Fix resize recovery, then player presentation. Schedule the device checks against the actual editor build. | Exercise selection, play mode, import, and packaging against the same scene. |
-
-**First three proposed PRs**
-
-1. **Exclusive restore destinations.** Add the case-insensitive alias regression, preserve both payloads on a valid restore, and test failure to claim the second file.
-2. **Read-only backup source validation.** Exercise an unrelated database and a missing source alongside the existing valid backup fixture.
-3. **Hub with New and Open.** Build a disposable project, exit the app, and recover it on the next launch. This can develop alongside the first two PRs.
-
-**Coverage at `79ffeb1`.** PR #75 landed exclusive restore claims, read-only backup
-source validation, bare-name recovery, and Unix parent-directory sync. The terminal
-scaffold exercises a durable project round trip. PR #82 added direct restore payload
-and alias refusal evidence. PR 3 adds the desktop New/Open path for disposable projects.
-See the acceptance checklist and work plan (WORKLOG-SOL, removed at the 2026-12-07 consolidation — readable at `a4ed3fb`)
-for the remaining safety witnesses and M1 work.
-
-A solo developer can land the first two fixes, then alternate editor features with the fixes needed at each milestone. Multiple contributors can work the three streams concurrently. Integrate around demonstrations on one revision. Measure any test-count changes before updating the existing CI pins.
+Use the [development plan](engineering-excellence/DEVELOPMENT-PLAN.md) for implementation order, tests and handoffs. The [program register](engineering-excellence/PROGRAM-REGISTER.md) owns assignments and the [rulings log](engineering-excellence/RULINGS.md) owns decisions. The original November 29 proposal is preserved at [the preceding revision](https://github.com/Willpatpost/PostRust/blob/2732a70/docs/EDITOR-ROADMAP.md).
 
 ## M1 — Project hub and project contract
 
-Run `cargo run -p engine-slice -- --app` to launch the desktop hub. Choose New with
-a folder that does not yet exist, or Open with an existing project folder. Close
-Project returns to the hub. Quit closes the active project and exits. Test with
-disposable projects while the valuable-data release gate remains open.
+The desktop hub offers New, Open, Recent Projects, Settings, Guides and Quit. Close Project returns to the hub. Preferences live outside the campaign. A project binds to its location and allows one active writer. The service reads the versioned authored scene separately from runtime state. The v2 document orders objects by stable ID and stores the next ID and asset references. The reference editor still presents the starter crate. Structural editing of multiple objects is the next document milestone. [Hub](../crates/engine-slice/src/app/hub.rs) · [Project service](../crates/engine-slice/src/app/service.rs) · [Document contract](engineering-excellence/designs/R2-D0-scene-document-contract.md)
 
-The terminal scaffold creates a bound SQLite campaign with a starter crate.
-Each move saves a versioned authored scene revision. Reopen the project in a
-separate process to recover the crate's ID and translation. Run from the
-workspace root.
+Run `cargo run -p engine-slice -- --app` for the graphical hub. For a disposable project, these separate processes exercise the same project boundary.
 
 ```sh
 cargo run -p engine-slice -- --app new "./Test Project"
@@ -45,69 +16,42 @@ cargo run -p engine-slice -- --app move "./Test Project" 1 3.5 0 -2
 cargo run -p engine-slice -- --app open "./Test Project"
 ```
 
-Grow an app module and an `--app` entry point inside engine-slice. Provide New, Open, Recent Projects, Settings, Guides, and Quit. Store preferences separately from project data. Use a campaign root for project identity and locking. Support one project per editor instance.
+The CLI regression also covers independent projects, refusal of a competing writer, and restoration of the authored translation. The hub battery covers reopening a recent project and removing a missing entry. [CLI lifecycle test](../crates/engine-slice/tests/cli_corpus.rs#L565) · [Recent-project test](../crates/engine-slice/src/app/hub/battery.rs#L119)
 
-Define what is authored, what belongs to a running simulation, and what is a local preference. The existing recovery API returns a `Spine<NpcWorld>`, a `RegionDirector`, and a session crossing. The editor also needs stable object IDs, transforms, asset references, and a versioned representation of edits. Work out how one authored object saves and recovers before committing several UI panels to that format. [Session recovery — `recover_at`](../crates/engine-slice/src/crossing/session/recovery.rs#L32)
+## M2 — Viewport and durable translation
 
-**Exit demonstration.** Create two projects, close and reopen each, and open them in separate processes. A second writer to one project receives a useful refusal. A missing recent project leaves the hub usable. Headless simulation still builds and runs.
+The reference room uses the renderer's lit scene path. Selection, ground-plane drag, cancellation, focus ownership, a dirty indicator and explicit Save are implemented. The editor battery compares reopened scene bytes with the CLI path. The physical walkthrough still needs focus loss during drag, motion beyond the viewport, resize, minimize, restore, and continued editing. FA-18 also records an input-order bug when a press and release arrive in one poll. Check it before widening viewport editing. [Edit state machine](../crates/engine-slice/src/app/edit.rs) · [Save/reopen test](../crates/engine-slice/src/app/hub/battery.rs#L315) · [Input grouping evidence](engineering-excellence/FOUNDATION-AUDIT-2026-12-06-CONTINUATION.md)
 
-## M2 — Viewport and first durable scene edit
+## M3 — Inspector, outliner and undo
 
-> **Status (2026-11-30 overnight):** the CPU half is LANDED — stage A the editor-room
-> viewport (PR #89), stage B the shell input extensions (PR #91), stage C the
-> interactive durable edit (selection, ground-plane gizmo drag with cancellation,
-> dirty indicator, hub save through `Project::move_object`; this PR). The exit
-> demonstration's restart leg passes headlessly and through the real CLI; the
-> save-interruption leg is the existing persist recovery batteries' own ground. The
-> remaining legs are the owner's rig session: the physical focus-loss/beyond-viewport
-> demonstrations and the resize/minimize/restore Windows GPU walkthrough.
+The outliner selects the reference object. Numeric translation and a completed gizmo drag feed reversible edits. Cancellation discards a draft, invalid text stays editable, and a fresh edit clears redo. The hub battery exercises drag, numeric edit, two undos, two redos, save and reopen. Player configuration validation already refuses a vertical or greater pitch limit. Generalized transforms, multi-selection and hierarchy authoring remain future work. [Inspector](../crates/engine-slice/src/app/inspector.rs) · [M3 acceptance test](../crates/engine-slice/src/app/hub/battery.rs#L460) · [Pitch validation](../crates/engine-core/src/player.rs#L3603)
 
-Use a built-in mesh in a small room. Add selection, a translation gizmo, drag cancellation, and a dirty indicator. Translate the authored scene into the renderer’s existing scene submission model. Extend shell input where the hub and gizmo need absolute pointer position, text entry, focus ownership, and cancellation. Exercise focus loss and dragging beyond the viewport. [Shell input](../crates/engine-shell/src/input.rs#L37) · [Renderer scene model](../crates/engine-renderer/src/scene_description.rs#L544)
+M4 extended undo across restart by recovering bounded history from committed scene transitions. An inverse edit can become another durable revision. The in-session redo cursor is transient. Repeated unchanged document saves can exhaust the bounded history walk (FA-24). [Undo decision](engineering-excellence/DECISION-M4-journal-as-undo.md) · [Restart test](../crates/engine-slice/src/app/hub/battery.rs#L1499)
 
-**Exit demonstration.** Move the crate, save, exit the process, and verify the ID and transform after reopen. Interrupt a later save at a known persistence boundary and recover the last acknowledged state. Resize, minimize, and restore on the Windows GPU, then continue editing. This is the first internal distribution candidate.
+## M4 — Play, pause, step and stop
 
-## M3 — Inspector, outliner, and undo
+Play derives a player instance from the authored reference room. The editor can pause, advance one fixed tick, display tick and player state, and stop with the authored room intact. Presentation interpolates the camera and body independently of authoritative stepping. The replay fixture checks identical supported inputs through restart and detects changed inputs or state. Capturing an arbitrary user's project revision and inputs for another developer, timeline scrubbing, and the turned-movement portability work remain open. [Play session](../crates/engine-slice/src/app/play.rs) · [Hub acceptance test](../crates/engine-slice/src/app/hub/battery.rs#L941) · [Replay fixture](../crates/engine-slice/tests/replay_fixture.rs)
 
-Add an outliner and numeric transform fields. Route numeric edits and gizmo drags through the same operation. A completed drag creates one undo entry. A cancelled drag creates none. Define when a new edit clears redo history and decide whether undo history survives restart before advertising project-level undo.
+## M5 — Static mesh import and portable alpha
 
-**Exit demonstration.** Drag the crate, change its transform numerically, undo twice, redo twice, save, and reopen. Invalid numeric input gives the author a correction path and leaves the viewport usable. Land the pitch-limit fix before exposing player configuration in the inspector.
+The importer accepts a bounded static glTF subset. The sample GLB, content-addressed asset files, reference placement, missing-asset fallback and failed-reimport path exist. The hub tests repeat the editing session against the imported mesh. Linux and macOS have portable assembly instructions, including a bundled Vulkan stack on macOS. The Windows candidate is a portable directory containing the editor, guide, sample mesh and runtime DLL. First-run creation of a bound sample project at the installed location is queued after alpha. [Import battery](../crates/engine-slice/src/app/hub/battery.rs#L2023) · [Sample](../sample/FIRST-RUN.txt) · [Platform recipes](engineering-excellence/ALPHA-PORTABLE.md)
 
-## M4 — Play, pause, step, and stop
+**Release decision.** On the exact candidate, run the headless replay and sample checks, author on a clean Windows machine, save and reopen the imported mesh, exercise missing and failed reimport, and observe both acquire- and present-semaphore replacement on the physical GPU. Supply per-branch observations, retry and teardown results, and validation counts. The owner decides distribution from that evidence. Installer tooling and first-run bootstrap follow their recorded gates. [Device protocol](engineering-excellence/R3-RIG-LEG-PREP.md)
 
-Start a runtime instance from the authored scene, using the existing player or encounter scenario. Keep runtime changes isolated from authored data. Add pause, single-tick step, stop, and a readout of tick and player state. Fix translation interpolation before assessing movement feel. Test monotonic presentation across exact and fractional boundaries while preserving authoritative traces.
+## Other release decisions
 
-**Exit demonstration.** Edit the room, play, pause, advance exactly one tick, and stop. The authored room returns with its original state. Replay the same supported scripted input twice and compare fingerprints. Use that fixture for the first shareable deterministic bug report.
-
-## M5 — First imported asset and installable alpha
-
-Document a small glTF subset, beginning with a static mesh and material. Give assets stable project references. Report unsupported input and missing assets clearly. A failed reimport preserves the last working asset. Package the editor with the assets its sample project requires.
-
-**Exit demonstration.** On a clean Windows machine, install, create a project, import a mesh, place it, play, save, restart, and reopen. Repeat with a missing asset and a failed reimport. Validate both Vulkan semaphore replacement failure branches before distributing the alpha. Use the sample project as the first-run guide.
-
-## Release decisions
-
-| Decision point | Evidence needed |
+| Decision | Evidence required |
 |---|---|
-| Use backup or restore on valuable data | Aliased paths refuse safely, rejected backups preserve the source, and ordinary recovery opens a restored pair. The reproduced backup source-path alias (WORKLOG-SOL's PR-2 stop-and-record, removed at the 2026-12-07 consolidation — readable at `a4ed3fb`) is **source/test-closed**: the read-only source/chain validation runs before the journal lock (`backup.rs:857-874`) and `pp_b1_backup.rs:423-480` carries the regression (C0 baseline executed it in `pp_b1_backup` at 17/0/1). Exact-HEAD execution and the owner's valuable-data decision are still required; power-loss durability remains a separate evidence class. |
-| Expose restore in the product | Bare filenames, existing destinations, and a second-destination failure all produce the expected filesystem state. |
-| Claim Unix power-loss durability | The publication protocol covers the new backup directory’s parent, including failure at the final sync. |
-| Offer project exchange or “import as copy” | Specify how the imported project gets its identity and prove the original and copy can evolve independently. The current bound restore accepts only the original logical root. [Restore contract — `restore_backup`](../crates/engine-slice/src/backup.rs#L1407) (bound-root authorization at [`#L1420-L1434`](../crates/engine-slice/src/backup.rs#L1420-L1434)) |
-| Hand viewport builds to testers | Both existing interactive demo callers survive an out-of-date present. The editor continues after resize, minimize, and restore on the physical GPU. |
-| Distribute the alpha | The clean-machine authoring walkthrough passes, headless deterministic checks pass, and renderer teardown handles failed replacement cleanly. |
+| Trust valuable projects | PRs #75 and #82 established exclusive restore claims, read-only backup-source validation and tests for aliases/payloads. Complete the current admission, interrupted asset publication, asset-inclusive backup, native path binding and manifest-limit work. Restore after removing access to the original and reopen the last acknowledged edit. The owner makes the valuable-data decision. |
+| Expose restore through the editor | Exercise bare filenames, path aliases, pre-existing destinations, second-claim failure and real Windows public APIs. Verify resulting files and the next ordinary open. For Unix power-loss claims, cover the new backup directory's parent and failure of the final directory sync. |
+| Exchange projects or import as copy | Bound restore targets the original logical root. A separate copy operation needs an identity policy, independent write histories and evidence that failure preserves the source. |
+| Hand viewport builds to testers | Exercise out-of-date presentation in existing demo callers and the editor, including the M2 physical interaction sequence. Record observed continuation on the target driver. |
+| Establish editor performance budgets | Measure cold launch to usable hub, open, save, input to present, CPU/GPU frame percentiles, peak and steady residency over repeated open/play/stop/close. Record scene, hardware, build, revision, and cold/warm conditions. Use the W11 and CD-18 protocols. |
 
-## Reference content, measurements, and later work
+[Backup implementation](../crates/engine-slice/src/backup.rs) · [Backup tests](../crates/engine-slice/tests/pp_b1_backup.rs) · [Workload portfolio](dec2consolidated.md)
 
-Use one room, one movable crate, a player spawn, and one interaction. Procedural geometry is sufficient for M2. At M5, replace the crate mesh with an imported asset and repeat the same authoring session. Content production can proceed alongside editor implementation.
+## Evidence and next checkpoint
 
-For each milestone, keep a short user walkthrough, an automated regression at the changed boundary, and a repeatable measurement on the reference project. Track launch-to-hub time, project-open time, save latency, viewport frame-time percentiles, and memory across repeated open/play/stop/close cycles. Record revision, build mode, hardware, and scene size. Set budgets from the first repeatable baseline. Use the existing hardware inventory to group relevant checks into one rig session. [Device test inventory](engineering-excellence/IDEA-BOARD.md)
+At source tree `cff7385`, `cargo test --locked -p engine-slice --no-default-features --features sqlite --test cli_corpus app_creates_and_reopens_a_project_in_separate_processes -- --exact` passed (1 test, exit 0). The same configuration with `--test replay_fixture` passed (4 tests, exit 0). Source witnesses above can be located with `rg -n 'fn (the_m[234]|the_import_action|a_failed_reimport|a_missing_asset|hub_reopens_recents)' crates/engine-slice/src/app/hub/battery.rs` (exit 0). These tests establish the corresponding CPU and process behavior. Physical qualification has its own checklist.
 
-| Later investment | Start condition |
-|---|---|
-| Deterministic debugging | After M4, capture a project revision, inputs, and tick fingerprints that let a second developer reproduce a reported result. Add timeline scrubbing after that handoff works. |
-| Scripting | Express the reference interaction in Rust. Derive the behavior contract from it, then add the planned Rhai and WASM hosts as author needs and replay coverage justify them. |
-| Owned physics | Use the existing collision and character controller in the first project. Start rigid-body dynamics with a concrete scene requirement and cross-platform deterministic fixture. |
-| Crate extraction and dependency reduction | Extract engine-app when product and workbench builds show measurable friction. Schedule dependency replacements as isolated changes with their own measurements. |
-| Platform distribution | Validate the internal Windows package and clean-machine installer first. Follow the recorded Linux AppImage and macOS graphics investigation with platform-specific evidence. |
-| First-run sample-project bootstrap | The owner's 2026-12-02 location-binding ruling (OWNER-RATIFIED, queued post-alpha): the editor authors the sample project at the installed path on first run, replacing the assemble-at-assembly recipe. Start when the alpha's distribute gate is behind us. [The ruling record](engineering-excellence/ALPHA-PORTABLE.md) |
-
-The [scripting, dependency, and physics plan](engineering-excellence/FUTURE-SCRIPTING-AND-DEPS.md) records the longer-term direction. The next planning checkpoint is the M2 restart demonstration, when the team can estimate later work from a real editing session.
+The next product checkpoint is the integrated data-safety demonstration on a project with imported art. The gameplay fixture is **push the crate**. Its Rust-native behavior drives skinning and owned physics. The house WASM interpreter has its own development lane and joins the behavior seam after alpha. The shader compiler follows ash removal and the DE-4 device gate. The development plan also covers deterministic debugging, broader editor tools, project exchange, and platform distribution. [Program register](engineering-excellence/PROGRAM-REGISTER.md) · [Dependency end-state ruling](engineering-excellence/FUTURE-DEPS-AT-SCALE.md)
