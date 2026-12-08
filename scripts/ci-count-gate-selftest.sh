@@ -408,7 +408,27 @@ n=$(grep -c 'expected_results=' "$wf")
 # folded tree is 2064 (2062 + this lane's +2 animation — the three
 # workflow pins 722 core + 411 renderer + 931 persist, summed by
 # this control below).
-aggregate_passed=2064
+# (wave-2b host-trig, 2026-12-08, the FA-04 / dec2 F-27 residual
+# lane, the owner-authorized trig change with measured pin
+# movement) +8 core: the hand-rolled bit-portable sin/cos battery
+# in engine-core's new trig module (the FDLIBM coefficient bit
+# images, the zero-angle exactness contract, the exact odd/even
+# symmetry, the unit-circle envelope, the 13-row golden
+# known-answer table) + the turned-movement trace pin and the
+# look-direction composition goldens in player.rs + the
+# spawn-position goldens and the 20-tick patrol world-fingerprint
+# pin in adversary.rs — the five former host-trig sites now ride
+# the engine's own trig (the cross-platform checkpoint constants
+# the core shard enforces on Linux/Windows/macOS) — MEASURED
+# 730/2/25 at the lane tree 0838a2b with the shard core step's
+# exact command and awk (exit 0, zero failures; MEASURED
+# bit-identical in release, 481 serial); the core Darwin pin moves
+# 655 -> 663 by the platform-uniform inference (pure f32/f64
+# tests, no cfg gates, no new binaries); the shard sum moves
+# 2064 -> 2072 in step. Zero existing pin moved (the migration
+# rationale and the full base-vs-candidate bit-diff evidence live
+# in the lane's PR).
+aggregate_passed=2072
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -477,10 +497,10 @@ else
   failed "core non-Darwin leg lost the full bc9 package set"
 fi
 mac_pins=0
-for lit in 'expected=655' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=663' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
-[ "$mac_pins" -eq 3 ] && note "core Darwin pins 655/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2 + the dec2 v1w near-mask witness +1 + the depelim E-2 pod byte-identity witnesses +2, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
+[ "$mac_pins" -eq 3 ] && note "core Darwin pins 663/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2 + the dec2 v1w near-mask witness +1 + the depelim E-2 pod byte-identity witnesses +2 + the wave-2b host-trig battery +8, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
 
 # The persist shard's macOS leg: a three-way case (Linux 906 kept /
 # Darwin 903 / Windows 853 kept) — engine-persist's platform delta

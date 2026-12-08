@@ -1656,11 +1656,34 @@ jobs:
           # 653 -> 655 by the platform-uniform inference (pure-CPU
           # animation witnesses; no cfg gates, no new binaries);
           # the shard sum control moves 2062 -> 2064 in step.
-          expected=722
+          # (wave-2b host-trig, 2026-12-08, the FA-04 / dec2 F-27
+          # residual lane, the owner-authorized trig change with
+          # measured pin movement) +8 platform-uniform passed: the
+          # hand-rolled bit-portable sin/cos battery (engine-core's
+          # new trig module: the FDLIBM coefficient bit images, the
+          # zero-angle exactness contract, the exact odd/even
+          # symmetry, the unit-circle envelope, the 13-row golden
+          # known-answer table) + the turned-movement trace pin and
+          # the look-direction composition goldens in player.rs +
+          # the spawn-position goldens and the 20-tick patrol
+          # world-fingerprint pin in adversary.rs — the five former
+          # host-trig sites now ride the engine's own trig, so these
+          # pins are the cross-platform checkpoint constants this
+          # shard enforces on Linux/Windows/macOS. MEASURED 730/2/25
+          # at the lane tree 0838a2b with this step's exact command
+          # (the local run, exit 0, zero failures, the workflow's
+          # own awk); MEASURED bit-identical in release (481 passed
+          # serial); the Darwin leg moves 655 -> 663 by the
+          # platform-uniform inference (pure f32/f64 tests, no cfg
+          # gates, no new binaries); the shard sum control moves
+          # 2064 -> 2072 in step. Zero existing pin moved (the
+          # migration rationale and the full base-vs-candidate
+          # bit-diff evidence live in the lane's PR).
+          expected=730
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=655
+            expected=663
             expected_ignored=1
             expected_results=18
           fi
