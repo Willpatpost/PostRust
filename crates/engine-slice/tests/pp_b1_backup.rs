@@ -3285,15 +3285,15 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
                 .unwrap_or(text),
         )
     };
-    // (a) BIND ORDINARY, RECOVER/RESTORE VERBATIM.
+    // (a) BIND ORDINARY, RECOVER/RESTORE VERBATIM. The SERVICE
+    // creates the project root (the CI corrective: a pre-created
+    // directory collides with the service's own mkdir — Windows
+    // refuses with os error 183); the two spellings derive AFTER,
+    // once the root exists to canonicalize.
     {
         let dir = TestDir::new("fa20-spellings");
         let project = dir.0.join("project");
-        std::fs::create_dir(&project).unwrap();
-        let ordinary = ordinary_of(&project);
-        let verbatim = project.canonicalize().unwrap();
-        assert_ne!(ordinary, verbatim, "the two spellings differ as strings");
-        let mut service = engine_slice::app::ProjectService::create(&ordinary).unwrap();
+        let mut service = engine_slice::app::ProjectService::create(&project).unwrap();
         service
             .apply_edit(engine_slice::app::EditOp::MoveObject {
                 id: 1,
@@ -3301,6 +3301,9 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             })
             .unwrap();
         service.close().unwrap();
+        let ordinary = ordinary_of(&project);
+        let verbatim = project.canonicalize().unwrap();
+        assert_ne!(ordinary, verbatim, "the two spellings differ as strings");
         let (_spine, _director, _crossing) = SessionCrossing::recover_at(
             &StoreLocation::Database(ordinary.join("store.db")),
             &verbatim.join("journal.t1"),
@@ -3330,14 +3333,12 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
         assert_eq!(service.object().translation, [1.25, 0.0, -1.5]);
         service.close().unwrap();
     }
-    // (b) BIND VERBATIM, RECOVER ORDINARY.
+    // (b) BIND VERBATIM, RECOVER ORDINARY — the service again
+    // creates the root; the verbatim spelling derives after.
     {
         let dir = TestDir::new("fa20-spellings-reverse");
         let project = dir.0.join("project");
-        std::fs::create_dir(&project).unwrap();
-        let verbatim = project.canonicalize().unwrap();
-        let ordinary = ordinary_of(&project);
-        let mut service = engine_slice::app::ProjectService::create(&verbatim).unwrap();
+        let mut service = engine_slice::app::ProjectService::create(&project).unwrap();
         service
             .apply_edit(engine_slice::app::EditOp::MoveObject {
                 id: 1,
@@ -3345,12 +3346,14 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             })
             .unwrap();
         service.close().unwrap();
+        let verbatim = project.canonicalize().unwrap();
+        let ordinary = ordinary_of(&project);
         let (_spine, _director, _crossing) = SessionCrossing::recover_at(
             &StoreLocation::Database(ordinary.join("store.db")),
             &ordinary.join("journal.t1"),
             "fa20-spellings-reverse",
         )
-.expect("the verbatim-bound campaign recovers through the ordinary spelling (recover_at returns plain values)");
+        .expect("the verbatim-bound campaign recovers through the ordinary spelling");
     }
     // (c) A DISTINCT DIRECTORY still refuses, whatever spellings
     // either side carries: the relocated pair is the location
@@ -3358,9 +3361,7 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
     {
         let dir = TestDir::new("fa20-spellings-distinct");
         let project = dir.0.join("project");
-        std::fs::create_dir(&project).unwrap();
-        let ordinary = ordinary_of(&project);
-        let mut service = engine_slice::app::ProjectService::create(&ordinary).unwrap();
+        let mut service = engine_slice::app::ProjectService::create(&project).unwrap();
         service
             .apply_edit(engine_slice::app::EditOp::MoveObject {
                 id: 1,
@@ -3368,6 +3369,7 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             })
             .unwrap();
         service.close().unwrap();
+        let ordinary = ordinary_of(&project);
         let elsewhere = dir.0.join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::copy(project.join("store.db"), elsewhere.join("store.db")).unwrap();
@@ -3480,11 +3482,23 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     // installed root id (never the freshly derived one) for the
     // journal open. Runs only on Windows, where the verbatim
     // spelling is a real path form.
+    //
+    // (The CI corrective, diagnosed blind from the installer's
+    // `journal-root/bootstrap-evidence-missing` refusal: the
+    // publication's bootstrap-evidence check reads the journal AT
+    // THE SUPPLIED LOCATION STRING AS A PATH — so the installer's
+    // location must be a spelling the filesystem actually resolves.
+    // A verbatim prefix DISABLES path normalization, including the
+    // 8.3 short-name expansion the runner's temp directory spelling
+    // may rely on (`RUNNER~1`); the fixture therefore derives the
+    // verbatim spelling from `canonicalize` — the one source of the
+    // TRUE physical spelling — and the ordinary spelling as its
+    // strip, so both sides share one resolvable location whatever
+    // the environment's short-name posture.)
     use engine_persist::reclaim::test_only_install_legacy_binding;
     let dir = TestDir::new("fa20-legacy-verbatim-binding");
     let project = dir.0.join("project");
     std::fs::create_dir(&project).unwrap();
-    let ordinary = project.join("journal.t1");
     // The founding-only chain.
     let mut medium = SqliteMedium::open(dir.db()).unwrap();
     let founding_record = RevisionRecord::founding(
@@ -3496,11 +3510,22 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
         panic!("the founding appends");
     };
     let founding = founding_record.id();
+    // The TRUE physical spellings, both from canonicalize: the
+    // verbatim form the pre-equivalence binding stored, and the
+    // ordinary form the re-entry derives.
+    let ordinary = project.join("journal.t1");
+    let verbatim_journal = ordinary.canonicalize().unwrap();
+    let verbatim_location = verbatim_journal.to_string_lossy().into_owned();
+    let ordinary_path = {
+        let text = verbatim_location
+            .strip_prefix(r"\\?\")
+            .map(|stripped| stripped.to_owned())
+            .unwrap_or_else(|| verbatim_location.clone());
+        std::path::PathBuf::from(text)
+    };
     // The PRE-EQUIVALENCE binding: the verbatim location and the id
-    // derived from it.
-    let ordinary_descriptor =
-        engine_persist::reclaim::JournalRootBinding::location_descriptor(&ordinary).unwrap();
-    let verbatim_location = format!(r"\\?\{}", ordinary_descriptor);
+    // derived from it (the installer's evidence check reads the
+    // journal AT this spelling — the canonicalized form resolves).
     let verbatim_root_id = engine_persist::reclaim::journal_root_id(&founding, &verbatim_location);
     let (_id, _outcome) = test_only_install_legacy_binding(
         &mut medium,
@@ -3511,10 +3536,11 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     )
     .unwrap();
     drop(medium);
-    // The bound journal at the ORDINARY path, its header carrying
-    // the verbatim-derived id.
+    // The bound journal at the ORDINARY spelling, its header
+    // carrying the verbatim-derived id (the same file the verbatim
+    // spelling names).
     std::fs::write(
-        &ordinary,
+        &ordinary_path,
         engine_persist::journal::bound_header_bytes(&founding, &verbatim_root_id),
     )
     .unwrap();
@@ -3522,7 +3548,7 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     // session continues.
     let mut crossing = match SessionCrossing::open_bound_bootstrap(
         &StoreLocation::Database(dir.db()),
-        &ordinary,
+        &ordinary_path,
         "legacy-verbatim",
     ) {
         Ok(crossing) => crossing,
