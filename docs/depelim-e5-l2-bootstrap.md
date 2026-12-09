@@ -1,0 +1,354 @@
+# depelim E-5 L2b — the bootstrap gate artifact: Drop/destroy ownership, the failure-path walk, and the seam inventory
+
+**Landing:** E-5 L2b on `ee/depelim-e5` (base `e412f88`, the L2a registry
+transcription). **Charter:** design `depelim-e5-design.md` §2/§3/§5/§6/§8-L2/§9
+(ruling DE-3); the brief's §2e pins this document as the LANDING GATE — the
+WRITTEN comparison of wrapper Drop/destroy ownership with ash, the
+failure-path evidence, and the seam inventory. This is not an intent doc:
+every claim below carries its source citation (ash/libloading at
+`~/.cargo/registry/src/index.crates.io-*/ash-0.38.0+1.3.281/` +
+`libloading-0.8.9/`, the tree at the L2b working state) or its command.
+
+---
+
+## 1. The Drop/destroy ownership comparison (ash measured vs ours)
+
+### 1a. ash's measured posture (source-verified)
+
+- **`ash::Entry` holds the library by `Arc`** — `entry.rs:18-24`:
+  `pub struct Entry { static_fn, entry_fn_1_0, entry_fn_1_1, _lib_guard:
+  Option<alloc::sync::Arc<Library>> }` (the `_lib_guard` at `entry.rs:23`,
+  `#[cfg(feature = "loaded")]`). The Entry is `Clone` (`entry.rs:17`); the
+  library stays open until the LAST Entry clone drops — then libloading's
+  `Library::drop` runs `dlclose` (`libloading-0.8.9/src/os/unix/mod.rs:372-378`).
+  **Entry has NO `Drop` impl of its own** — the close is the Arc's refcount
+  reaching zero.
+- **`ash::Instance` / `ash::Device` have NO Drop** — `instance.rs:14-20`
+  (handle + three fn tables, nothing else), `device.rs:12-19` (handle +
+  four fn tables). **Zero `impl Drop` in the entire ash 0.38.0+1.3.281
+  source tree** (`grep -rn "impl Drop" ash-0.38.0+1.3.281/src/` = 0
+  matches, verified at the L2b session). Destruction is ONLY via the
+  explicit methods: `Instance::destroy_instance` (`instance.rs:391`),
+  `Device::destroy_device` (`device.rs:991`). Dropping an ash Instance or
+  Device destroys NOTHING — the handles leak by design until the renderer's
+  explicit destroy calls run (the renderer's 7 `destroy_instance` + 2
+  `destroy_device` sites — the inventory §3's measured count; the
+  teardown manifest is the 7th-instance-site owner at runtime).
+- **The consequence ash's posture encodes:** the `Entry` (library) must
+  outlive every function pointer and every dispatchable handle's use —
+  ash's own docs say it: "No Vulkan functions loaded directly or indirectly
+  from this `Entry` may be called after it is dropped" (`entry.rs:41-42`,
+  the `Entry::load` safety doc).
+
+### 1b. Our posture (the L2b wrappers)
+
+- **`ffi::platform::LibraryHandle`** (`ffi/platform.rs:250-378`) — the
+  owning `dlopen`/`LoadLibraryA` reference; `Drop` closes the library
+  (`platform.rs:355-378`: `dlclose`/`FreeLibrary`, exactly-once, the OS
+  reference-counted semantics documented there); `Clone` deliberately
+  ABSENT (a second owner could close the library under live pointers —
+  the minimal honest form; ash's `Arc` duplication existed for Entry
+  clones this surface never makes). This is the ash `Arc<Library>` parity:
+  one owner, close-on-last-drop, no user-level Drop.
+- **`ffi::wrappers::Entry`** (`ffi/wrappers.rs`) — owns the `LibraryHandle`
+  + the `EntryTable`; **NO Drop of its own** (the handle's Drop does the
+  close — the same division as ash). The context's `entry` field IS the
+  lifetime guard: `VulkanContext.entry` (`context.rs`'s field seam, the
+  load-bearing never-read field with the item-level `dead_code` allow —
+  the contract the field doc states). Drop order note: `entry` is the
+  FIRST declared field, so at context drop the library closes BEFORE the
+  instance/device veneer fields drop — sound because by then `destroy()`
+  has run (every Vulkan object destroyed, no pointer can be called) and
+  the veneer fields have no Drop of their own (nothing calls through them
+  after the close). This is the ash-era order exactly (ash's `Entry` was
+  the first field too; its Arc dropped the same way).
+- **`ffi::wrappers::Instance` / `Device`** — the raw handle + table,
+  **NO Drop** (ash's exact posture). `Instance::destroy_instance` /
+  `Device::destroy_device` are the ONE destruction owners each (wrappers.rs
+  — the method docs state the single-owner law). The render path calls
+  them at exactly the sites the ash era called ash's equivalents: the
+  partial-init ladders (our chain, §2 below) and the teardown manifest
+  (the veneers — §2 below); never twice on any path.
+- **The extension loaders** (`SurfaceLoader` / `DebugUtilsLoader`) own
+  no resources beyond the parent handle copy + the fn tables — nothing
+  to drop; their destroy methods (`destroy_surface`,
+  `destroy_debug_utils_messenger`) are the single owners of their
+  objects, called at the same sites as the ash era.
+
+### 1c. The optional-capability rule (the DebugUtils law)
+
+`DebugUtilsTable` is the one table that does NOT refuse on a missing
+entry (`ffi/tables.rs` — the optional-capability law, stated in the
+struct doc + the load doc): constructed UNCONDITIONALLY — when
+VK_EXT_debug_utils is off, its two entries load as guarded panic
+trampolines (ash's exact posture for missing extension entry points —
+ash's generated loaders install the same panic trampolines; verified at
+`ash-0.38.0+1.3.281/src/extensions_generated.rs`'s `InstanceFn::load`
+shape). Every call site guards exactly as the ash-era code did:
+`create_debug_utils_messenger` ONLY when `validation_active` (the
+instance was created with VK_EXT_debug_utils in the enabled list —
+creation success implies the extension is supported AND enabled, so the
+entry loaded); `destroy_debug_utils_messenger` ONLY when the messenger
+handle is non-null (it exists only if create ran). Verified at the
+context sites: the validation attempt chains the messenger create inside
+`if want_validation` with `validation_active` set ONLY on success
+(`context.rs`'s new(), the validation-attempt arm); the four destroy
+sites all guard on the non-null messenger (the ladders + the teardown
+manifest). Reach semantics: the trampolines are `extern "system"` — the
+language's panic-at-the-FFI-boundary law makes a reached trampoline an
+ABORT (a typed stop, never UB, never a null call) — unreachable by the
+guards above. (The L2b session measured a related toolchain fact while
+doctoring: Debug-formatting a NULL fn pointer crashes this rustc build —
+a doctor-only artifact; the production path never holds a null fn
+pointer, since every non-optional table refuses construction instead.)
+
+The `SurfaceTable` is REQUIRED at load (fail-closed like the core
+tables): the renderer's surface path is unconditional, and every surface
+extension depends on VK_KHR_surface — a live surface implies the
+extension implies all five pointers. The loader is constructed AFTER the
+window surface exists (the creation cluster, `context.rs`'s new()) so
+the fail-closed load is a true backstop and the pre-surface corner keeps
+the SDL surface error as the user-facing refusal (the ash-era shape
+exactly — the ash-era loaders were constructed pre-surface but could not
+fail; the observable refusal sequence is unchanged).
+
+---
+
+## 2. The failure-path evidence (every rung, exactly once, correct owner)
+
+The creation cluster (`VulkanContext::new`, `context.rs`) walks the
+partial-init cleanup ladder (corrective finding G) unchanged in ORDER and
+exactly-once discipline — now through the hand-rolled chain's owner for
+each object. Every rung below is the migrated code at the L2b working
+state (line numbers from the current tree):
+
+| # | Failure point | Objects alive at the rung | Destroyed (in order) | Owners |
+|---|---|---|---|---|
+| 1 | SDL surface creation fails (`context.rs:648`) | instance | instance | `Instance::destroy_instance` (our chain) |
+| 1b | `SurfaceLoader::new` refuses (the pathological arm — a spec-violating loader returning NULL for enabled extension functions; unreachable with a conforming loader: a live surface implies VK_KHR_surface implies all five pointers) | surface, instance | surface, instance | surface: the ash `surface_ext` loader (the ONLY `vkDestroySurfaceKHR` available on this arm — the named seam, §3 seam 3); instance: `Instance::destroy_instance` (our chain) |
+| 2 | messenger creation fails (`context.rs:728-729`) | surface, instance | surface, instance | `SurfaceLoader::destroy_surface` + `Instance::destroy_instance` (our chain) |
+| 3 | `pick_physical_device` errors (`context.rs:753-756`) | messenger?, surface, instance | messenger (if non-null), surface, instance | `DebugUtilsLoader::destroy_debug_utils_messenger` + surface/instance owners (our chain) |
+| 4 | no qualifying device (`context.rs:766-769`) | messenger?, surface, instance | same as rung 3 | same as rung 3 |
+| 5 | `create_device` errors (`context.rs:858-861`) | messenger?, surface, instance | same as rung 3 (the device does not exist — the failure is pre-construction) | same as rung 3 |
+| 6 | pipeline-cache creation fails (`context.rs:921-925`) | messenger?, device, surface, instance | messenger (if non-null), device, surface, instance | `DebugUtilsLoader` + `Device::destroy_device` (our chain) + surface/instance owners |
+| 7 | the teardown manifest (`destroy()`, `context.rs:1791+`) | messenger?, pipeline_cache, device, surface, instance | messenger (if non-null) → pipeline_cache → device → surface → instance | messenger: our `DebugUtilsLoader`; surface: our `SurfaceLoader`; pipeline_cache/device/instance: the ash veneers (the same raw handles, the same loader pointers — each object still destroyed exactly once by its manifest rung) |
+
+**Exactly-once invariants (the law each rung upholds):**
+
+- The instance is destroyed on EXACTLY ONE path: either a creation-path
+  ladder (rung 1-6 — the context is never built, the field never exists)
+  or the teardown manifest (rung 7 — the context was built). The two
+  paths are mutually exclusive by construction (the ladders all
+  `return Err` before the context literal; the manifest runs only on a
+  built context).
+- The device likewise: rung 6's `destroy_device` (our chain) OR the
+  manifest (the veneer) — never both (rung 6 returns before the context
+  literal).
+- The messenger: destroyed by its non-null guard at every rung — the
+  guard (`!messenger.is_null()`) is the same predicate the ash era used
+  (`messenger != vk::DebugUtilsMessengerEXT::null()`), on the same
+  handle value.
+- The surface: destroyed by the loaders/manifest at every rung after its
+  creation succeeded; rung 1 (the creation failure) destroys nothing
+  surface-wise (the surface does not exist) — the ash-era shape exactly.
+- The library (`entry`): closed ONLY at context drop (the field's
+  LibraryHandle Drop) — after `destroy()` ran (the Renderer's drop ladder:
+  frames → swapchain → pipes → `ctx.destroy()` → the context's field
+  drops; `renderer.rs:2120` + the field-drop order). The ash-era Arc
+  semantics, preserved.
+
+**The cross-referenced batteries.** The teardown discipline is pinned by:
+
+1. **The code structure itself** — the finding-G ladders (each rung's
+   contract comment) + the destruction-order manifest (`destroy()`'s
+   SAFETY block, `context.rs`) — the same pins the ash era carried (the
+   brief's law: the ladders stay EXACTLY as they are, now through the
+   correct owner).
+2. **The lifecycle batteries** (the state machines around teardown —
+   CPU-side, the legs this pod runs): `vulkan.rs`'s 12 lib tests —
+   including `device_lost_is_typed_at_the_conversion_choke_point`,
+   `the_renderer_lifecycle_poisons_terminal_slot_and_stuck_fence_errors`,
+   `the_fence_poll_classifications_table_every_arm` — and `renderer.rs`'s
+   `the_attach_drain_failure_outcome_table` +
+   `ripple_uniform_packing_known_answers` (2 tests). The integration
+   witnesses exercise the owned-resource release paths end-to-end:
+   `resource_growth_witness` (11), `scene_replacement` (11),
+   `population_sparse` (15), `capture_publication_witness` (13),
+   `color_contract` (17), `indexed_culling_witness` (11),
+   `population_identity` (4) — 82 integration tests, all green at the
+   L2b state (the full-suite count: 441/0/0 — §4 below).
+3. **What those batteries do NOT pin (disclosed):** the actual Vulkan
+   destroy CALLS need a loader + device — the CPU legs never construct a
+   `VulkanContext` (`VulkanContext::new`'s only caller is `renderer.rs:742`,
+   unexercised without a runtime). The Vulkan-side creation/destroy path
+   is gated by the CI/lavapipe correctness legs (paired protocol) and —
+   for the final landing — the DE-4 owner-rig gate (design §10). The L2b
+   legs' own teeth for the bootstrap are the table batteries (§4) + the
+   RED doctors (the evidence files).
+
+**The RED doctors (captured BEFORE the landing is believed — the
+evidence files `~/.local/state/opencode/wave-e5-evidence/l2b-red-doctor*.txt`):**
+
+- **Doctor 1 — the corrupted loader name** (`l2b-red-doctor-tables.txt`):
+  the `DeviceTable` load's `free_memory` entry doctored to request
+  `vkDestroyBuffer` (the wrong symbol name — the field type stays). The
+  roundtrip battery went RED — the asked-set check caught the drift
+  (`vkFreeMemory` never asked, `vkDestroyBuffer` asked twice) AND the
+  fail-closed witness for the device table went RED (the denied name was
+  never requested, so no refusal fired). `test result: FAILED. 7 passed;
+  2 failed` — captured, reverted, 9/9 green again.
+- **Doctor 2 — the neutered fail-closed check** (`l2b-red-doctor-failclosed.txt`):
+  the `load_field!` macro's None arm doctored to load a fake entry
+  (0x1234) instead of refusing. ALL FOUR fail-closed batteries went RED
+  (each `expect_err` failing with the doctored table dumped in the
+  panic message — the fake 0x1234 entry visible in each). `test result:
+  FAILED. 5 passed; 4 failed` — captured, reverted, 9/9 green again.
+  (A null-valued variant of this doctor was tried first and crashed the
+  test process — Debug-formatting a NULL fn pointer on this toolchain;
+  the fake-pointer variant gives the clean RED evidence above. Doctor-
+  only artifact; see §1c's note.)
+- A third doctor class is STRUCTURAL, not runtime: the typed PFN fields
+  make cross-signature wiring swaps a COMPILE error (the L2b session
+  measured this while arming doctor 1 — swapping `free_memory` ↔
+  `destroy_buffer` assignments fails compilation: the field types carry
+  the handle parameters). The runtime roundtrip battery covers the
+  same-signature class.
+
+---
+
+## 3. The seam inventory (design §9's raw-handle coexistence — each named, each with its collapse landing)
+
+| # | Seam | What rides it | Collapse landing |
+|---|---|---|---|
+| 1 | `VulkanContext.instance: ash::Instance` — the veneer REBUILT FROM OUR PROC CHAIN (`Instance::load_with` — the PUBLIC ash 0.38 constructor, `instance.rs:30`; the closure rides our `Instance::get_proc_addr` → our GIPA; the pointers identical to what ash would load) | every cross-file consumer's instance-level call: `resources.rs:36-37` (memory properties), `textures.rs:626/:1085` (image format properties), the pass families' instance queries (`shadow_draw.rs:402`, `corner.rs:749`, `sky_draw.rs:143`, `reflection_draw.rs:309`, `skinned_draw.rs:180`), `pick_depth_format` (renderer.rs:789) | module-by-module through L3.. — the field dies when the last ash-typed instance consumer migrates; the final landing removes it with ash |
+| 2 | `VulkanContext.device: ash::Device` — the veneer twin (`Device::load_with` — `device.rs:29`; the closure rides our GDPA via `Instance::get_device_proc_addr` — ash's exact device-level fetch path) | every cross-file device call (the passes, staging, capture, frame, swapchain — the 74-command surface's consumers) | same — L3.. module-by-module |
+| 3 | `VulkanContext.surface_ext: ash::khr::surface::Instance` — KEPT for the CROSS-FILE consumers: `swapchain.rs:149/:456` (the capabilities queries) + `pick_surface_format` (context.rs, called from swapchain.rs:557). Rebuilt from an ash Entry constructed on OUR GIPA (`Entry::from_static_fn` + the public `StaticFn` field — both verified at source; NO second dlopen — `Entry::load` was NOT called; the transient ash Entry holds only the pointers). It ALSO serves as the `vkDestroySurfaceKHR` owner for rung 1b's ladder (the fail-closed `SurfaceLoader::new` refusal path — the only surface-destroy fn available on that arm; a spec-violating-loader seam, unreachable with a conforming loader). **Divergence record:** the brief's §2d premise ("surface_ext's call sites are ALL context-internal") is falsified by the tree — swapchain.rs's two capabilities sites are cross-file; swapchain.rs is not in this phase's ownership, so the field stays ash for those consumers and the context-internal sites (the creation cluster's support/formats/present-modes queries + EVERY destroy_surface site) ride our `SurfaceLoader` instead. Two surface loaders coexist; neither double-destroys (only our loader destroys on every normal path — the ash loader's sole destroy site is rung 1b's pathological arm, where it is the only available owner). | the brief's §2d intent (context-internal sites on our chain) is honored; the ash field is the named temporary | **swapchain.rs's landing** (the brief names it): the capabilities method joins our `SurfaceLoader`, the ash field dies |
+| 4 | `VulkanContext.swapchain_ext: ash::khr::swapchain::Device::new(&instance_veneer, &device_veneer)` (context.rs's new() — the `(&Instance, &Device)` signature verified at `extensions_generated.rs:9788`; its proc source: the instance veneer's `get_device_proc_addr` — our GDPA) | the 8 cross-file swapchain consumers (swapchain.rs/frame.rs) | **swapchain.rs's landing** (the brief: the swapchain table's consumers are cross-file) |
+| 5 | `VulkanContext.entry: ffi::wrappers::Entry` — OUR type (the lifetime guard; the load-bearing never-read `library` field) | the library's whole lifetime | never collapses — it IS the survivor (the final landing removes ash, not this) |
+| 6 | The transient ash Entry inside `new()` (`Entry::from_static_fn` on our GIPA — seam 3's construction vehicle) | the ash surface_ext construction only | with seam 3 |
+| 7 | `capture.rs`'s `validation_callback` — the four parameter types + return now the ffi transcriptions (`types::DebugUtilsMessageSeverityFlagsEXT` / `MessageTypeFlagsEXT` / `*const types::DebugUtilsMessengerCallbackDataEXT` / `-> types::Bool32`); the signature parity was proven by L2a's battery (`debug_utils_callback_pfn_signature_shape`) and re-proven by the compiler at the `Some(validation_callback)` coercions in `context.rs` (the ffi `DebugUtilsMessengerCreateInfoEXT.pfn_user_callback` field) | the validation messenger's callback chain | already collapsed (the signature is ffi-native; no ash type rides it) |
+| 8 | The raw-handle conversions at the destroy/field sites — `types::DebugUtilsMessengerEXT::from_raw(messenger.as_raw())` (the manifest's messenger destroy), `types::SurfaceKHR::from_raw(surface.as_raw())` (the manifest + ladders' surface destroys), the context-literal conversions (physical_device/graphics_queue/pipeline_cache/messenger/supported_present_modes: ffi → ash via `from_raw`) | the ash-typed fields meeting our loaders' currency | the final landing (the fields become ffi types when their consumers migrate) |
+| 9 | `RendererError::DeviceSelection.error: ash::vk::Result` — the selection ladder's typed errors convert our `types::Result` via `vk::Result::from_raw(error.as_raw())` (`context.rs`'s `device_query_failed` — the value-identical raw seam; both shapes are the registry's i32 codes, the L2a parity battery pins the variant values) | the fail-closed selection refusals + their Display consumers | the final landing (the error surface's own migration) |
+| 10 | The three creation-path message sites (`create_instance`/`create_device`/`messenger`) moved from ash's `Result` Display (human-readable descriptions) to our `Result`'s Debug (ash-identical variant names — L2a's message-shape design; the same form `RendererError::vk` itself uses). Same codes, same refusals, same arms — the text form changed, recorded here as the bounded intentional text change (the brief's no-drift list — Vulkan 1.1, extension plan, validation gating, teardown order — is untouched) | the refusal messages | never — the house form IS the variant-name Debug (the ash Display sugar was ash's own) |
+
+**The bootstrap-chain divergence record (the brief's §2a table split,
+spec-corrected):** the brief places "the bootstrap proc-address fns"
+(plural) in `EntryTable`. The registry's `vkGetInstanceProcAddr`
+behavior table (fetched at the L2b session, KhronosGroup/Vulkan-Docs
+v1.3-extensions man page) lists exactly FOUR global commands
+(`vkEnumerateInstanceVersion`, `vkEnumerateInstanceExtensionProperties`,
+`vkEnumerateInstanceLayerProperties`, `vkCreateInstance`) —
+`vkGetDeviceProcAddr` is NOT among them, so `GIPA(NULL,
+"vkGetDeviceProcAddr")` is not spec-guaranteed (pre-1.2 loaders may
+return NULL). The spec-legal fetch is GIPA with a VALID instance —
+which is ash's exact chain (its `InstanceFnV1_0` loads
+`get_device_proc_addr` via `GIPA(instance, name)` — `instance.rs`'s
+`load_with` closure + `tables.rs`'s InstanceFnV1_0). The landed shape:
+`EntryTable` = GIPA (the dlsym'd bootstrap) + the 2 entry commands;
+`InstanceTable` = the 9 instance commands + `get_device_proc_addr` (the
+10th field, loaded via GIPA(instance)); `DeviceTable` via GDPA(device)
+(ash's exact choice — `device.rs:22-27`'s `Device::load` rides
+`instance_fn.get_device_proc_addr`; the generated device-level extension
+loaders do too — `extensions_generated.rs`'s `Device::new` at :9788
+rides `instance.get_device_proc_addr`). The design §3's own wording
+("the proc-address bootstrap ITSELF", singular) is what the landed shape
+follows; the brief's plural phrasing is recorded here as superseded by
+the spec table + ash's source.
+
+---
+
+## 4. The landing's gate numbers (the record)
+
+- **Test suite:** 432/0/0 at base `e412f88` (the L2a landing's measured
+  baseline — `l2b-baseline-tests.txt`) → **441/0/0 at the L2b state**
+  (`l2b-tests-final.txt`). The +9, itemized (every added test named):
+  the `ffi::tables` battery (9 tests — `tables.rs`'s test module):
+  1. `the_entry_table_roundtrip_places_every_command_under_its_registry_name`
+  2. `the_instance_table_roundtrip_places_every_command_under_its_registry_name`
+  3. `the_device_table_roundtrip_places_every_command_under_its_registry_name`
+  4. `the_surface_table_roundtrip_places_every_command_under_its_registry_name`
+  5. `the_debug_utils_table_loads_unconditionally_with_guarded_trampolines`
+  6. `a_missing_entry_table_entry_refuses_construction_naming_the_command`
+  7. `a_missing_instance_table_entry_refuses_construction_naming_the_command`
+  8. `a_missing_device_table_entry_refuses_construction_naming_the_command`
+  9. `a_missing_surface_table_entry_refuses_construction_naming_the_command`
+  No existing test weakened or removed; the capture/publication oracles
+  EXACT (the 82 integration tests byte-unchanged — their counts move
+  13/17/11/4/15/11/11 + the lib's 350→359).
+- **A tenth candidate test was NOT landed:** a should_panic test calling
+  the debug-utils trampoline — measured: the trampoline is
+  `extern "system"`, so the language's panic-at-the-FFI-boundary law
+  makes it an ABORT (uncatchable by should_panic). The trampoline
+  witness is the field-equality battery (#5) + the documented reach
+  semantics (§1c). Recorded, not faked.
+- **fmt:** `cargo fmt --all -- --check` exit 0.
+- **clippy:** `cargo clippy --locked --workspace --all-targets -- -D
+  warnings` exit 0 (`l2b-clippy-run4.txt`). The `ffi/mod.rs` module-level
+  `dead_code` allow is KEPT, dated + refreshed for L2b: the unconsumed
+  remainder after L2b is the L3-phase transcription types + the table
+  fields without wrapper methods yet (the design's derivation rule —
+  the table carries all 99 commands; the methods grow per landing) +
+  the swapchain-adjacent PFNs. The allow's collapse law stands (removed
+  the moment the remainder is empty; MUST NOT survive the final landing).
+- **CI gate scripts:** `scripts/ci-count-gate-selftest.sh` exit 0 +
+  `scripts/ci-docs-gate.sh` exit 0 (`l2b-ci-count-gate.txt` /
+  `l2b-ci-docs-gate.txt`).
+- **The workflow count pin is STALE at base (pre-existing, disclosed):**
+  `.github/workflows/engine-ci.yml` pins `expected=411` (the renderer
+  shard, :2013 + the release step :649) while the base `e412f88`
+  measures 432 (the L2a landing's +21) — the pin update belongs to the
+  lead's PR assembly (workflows are outside this lane's file ownership;
+  recorded here so the lead's gate run does not attribute the mismatch
+  to L2b). The L2b state measures 441 — the pin must move 411→441 (or
+  the lead's chosen landing-time number) with the itemized reason above.
+- **Refusal-string equivalence (both loader arms — the brief's §2c
+  duty):** the library-open failure path is byte-identical in shape —
+  ash's `LoadingError::LibraryLoadFailure(libloading::Error)` Display
+  delegates to libloading's `Error::DlOpen { desc }` Display = the raw
+  `dlerror()` text (`libloading-0.8.9/src/error.rs`'s `DlOpen` arm +
+  `os/unix/mod.rs:205`'s capture; `ash`'s `LoadingError` Display at
+  `entry.rs:378-386`); our `LoadError`'s Display writes the captured
+  text verbatim with libloading's `DlOpenUnknown` fallback wording
+  (`ffi/platform.rs:199-228` — L2a's verified parity). System arm:
+  `no_stack_refusal(&format!("{error}"), ...)` folds it into
+  "no system Vulkan loader ({text})..." — unchanged composition
+  (`loader_stack.rs`). Bundled arm: "the bundled Vulkan loader {path}
+  could not be opened ({text}); restore the alpha's original files" —
+  unchanged composition. NEW failure class (recorded): a missing
+  required entry (the `EntryError::Missing` arm) surfaces the typed
+  refusal DIRECTLY ("Vulkan error: the Vulkan loader did not provide the
+  required entry point vkX — refusing to construct") rather than folded
+  into a NoLoader parenthetical — the loader is present but incomplete,
+  and "no system Vulkan loader available" would misdescribe it. The
+  bundled arm's CStr conversion of the loader path gains an
+  interior-NUL impossible-corner typed refusal ("the bundled Vulkan
+  loader path is not a C string" — the same discipline
+  `open_sdl_loader` already applies to the same path; impossible on the
+  POSIX filesystems the bundled arm runs on).
+- **The census re-pin:** inventory §3 + design §1/§3/§5 re-pinned to the
+  99-command re-census (entry 2, bootstrap 2, instance 9, device 74,
+  surface 5, debug_utils 2, swapchain 5) with the dated
+  re-measurement note — the surgical-edits-only law honored (the
+  original histograms stand as the original measurement; the note
+  supersedes the unique counts + carries the methodology + the
+  evidence pointers). Site-count citation correction (the brief's
+  examples vs the measured tree): `create_graphics_pipelines` ×14
+  TOTAL (pipelines.rs ×5 + the pass families ×9 — the brief's "×14
+  pipelines.rs" reads as pipelines.rs-only); `map_memory` ×2
+  (resources.rs:245/:472 — the brief's "×27 staging.rs" does not match
+  the tree at `e412f88`; `rg -c "\.map_memory\(" vulkan/` = 2, measured
+  at the L2b session); `wait_for_fences` ×8 (6 files). The durable
+  note cites the MEASURED numbers.
+
+---
+
+## 5. What this artifact does not claim
+
+- No Vulkan-side runtime verification happened (no loader on this pod —
+  the CPU legs only); the creation path's first live exercise is the CI/
+  lavapipe correctness legs + the owner's rig. The bootstrap's teeth
+  here are the table batteries + the RED doctors + the fail-closed
+  construction law.
+- The seam inventory is the L2b state's seams — L3's landings add/close
+  seams as neighbors migrate; the final landing removes ash AND every
+  remaining seam atomically (design §9).

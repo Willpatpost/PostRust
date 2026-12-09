@@ -12,10 +12,10 @@
 //! cores were filled (the measured red-first baseline).
 //!
 //! ONE concern (AGENTS.md priority 2): everything between "renderer
-//! construction" and "a live ash `Entry`" — the detection of a
+//! construction" and "a live hand-rolled `ffi::Entry`" — the detection of a
 //! bundled stack beside the executable, the self-configuration, the
 //! fail-closed refusals, and the opening of BOTH loader entry points
-//! (ash's `Entry` and SDL's `SDL_Vulkan_LoadLibrary` handle). The
+//! (our `ffi::Entry` and SDL's `SDL_Vulkan_LoadLibrary` handle). The
 //! ordering contract the context seam used to carry — SDL must hold
 //! the loader open before the window's `vulkan_instance_extensions`
 //! query — moves here with the code it governs.
@@ -86,10 +86,11 @@
 //! time. The no-stack refusal (bundle absent + the by-name system
 //! load failed) names both remedies.
 
-use std::ffi::{CString, OsStr};
+use std::ffi::{CStr, CString, OsStr};
 use std::path::{Path, PathBuf};
 
-use ash::Entry;
+use super::ffi::platform::PLATFORM_LOADER_NAME;
+use super::ffi::wrappers::{Entry, EntryError};
 
 use super::RendererError;
 
@@ -332,7 +333,8 @@ fn plan(
 
 /// The refusal when NO stack exists: the scan found no bundle and
 /// the by-name system load failed (`failure` carries the loader
-/// library error verbatim — ash's `LoadingError` Display). On an
+/// library error verbatim — our `LoadError`'s Display, libloading-
+/// shaped per `ffi::platform`). On an
 /// activation platform the message names both remedies (restore the
 /// bundled files / install a runtime); everywhere else it is exactly
 /// the pre-pp2m form — the family's `Display` prefix plus the raw
@@ -351,15 +353,15 @@ fn no_stack_refusal(failure: &str, bundled_activation: bool) -> RendererError {
 }
 
 /// Opens the Vulkan loader — BOTH entry points, in the order the
-/// context seam always required: ash's `Entry` first, then SDL's
-/// process-global handle (SDL must hold the loader open before the
+/// context seam always required: our hand-rolled `ffi::Entry` first, then
+/// SDL's process-global handle (SDL must hold the loader open before the
 /// window's `vulkan_instance_extensions` query: its offscreen video
 /// driver only advertises `VK_EXT_headless_surface` when its own
 /// enumeration can see it, and that enumeration needs SDL's loader
 /// handle; windowed drivers return their static platform list either
 /// way — the comment moved here from the seam it governs). Returns
 /// the live `Entry`; SDL's handle stays SDL's own (the library stays
-/// open for the process lifetime next to ash's own dlopen;
+/// open for the process lifetime next to our own dlopen;
 /// `SDL_Quit` releases it at process exit).
 pub(super) fn open() -> Result<Entry, RendererError> {
     let exe_dir = std::env::current_exe()
@@ -379,14 +381,26 @@ pub(super) fn open() -> Result<Entry, RendererError> {
     )?;
     match configured {
         StackPlan::System => {
-            // SAFETY: ash FFI loading the process-global Vulkan
-            // loader — ash's unsafe contract is that the loaded
-            // library obeys the Vulkan ABI (trusting the
-            // environment's runtime); called once here at renderer
-            // construction, before any Vulkan state exists to
-            // interfere with.
-            let entry = unsafe { Entry::load() }
-                .map_err(|error| no_stack_refusal(&format!("{error}"), BUNDLED_STACK_ACTIVATION))?;
+            // The hand-rolled bootstrap (design §2): dlopen the platform
+            // loader, dlsym vkGetInstanceProcAddr, load the entry table
+            // fail-closed — the loading contract (the RTLD flags, the
+            // dlerror discipline, the typed refusals) lives in
+            // `ffi::platform`/`ffi::wrappers`; the call is one-shot here,
+            // before any Vulkan state exists to interfere with. The
+            // library-open failure keeps the seam's exact refusal
+            // composition; a missing required entry surfaces the typed
+            // refusal DIRECTLY (the loader is present but incomplete —
+            // "no system Vulkan loader available" would misdescribe it).
+            let entry = match Entry::open_by_name(PLATFORM_LOADER_NAME) {
+                Ok(entry) => entry,
+                Err(EntryError::Library(error)) => {
+                    return Err(no_stack_refusal(
+                        &format!("{error}"),
+                        BUNDLED_STACK_ACTIVATION,
+                    ));
+                }
+                Err(EntryError::Missing(error)) => return Err(error),
+            };
             open_sdl_loader(None)?;
             Ok(entry)
         }
@@ -397,31 +411,52 @@ pub(super) fn open() -> Result<Entry, RendererError> {
             if let Some(manifest) = manifest_to_apply {
                 apply_icd_filenames(&manifest);
             }
-            // SAFETY: the same FFI contract as the system arm, on
-            // the loader the scan verified beside the executable —
-            // loaded BY EXPLICIT PATH because dlopen by name cannot
-            // find it (macOS 26 searches neither `/usr/local/lib`
-            // nor the executable's directory; the P0-mac measured
-            // blocker this arm answers).
-            let entry = unsafe { Entry::load_from(&loader) }.map_err(|error| {
-                RendererError::NoLoader(format!(
-                    "the bundled Vulkan loader {} could not be opened ({error}); \
-                     restore the alpha's original files",
-                    loader.display()
-                ))
-            })?;
+            // A path containing an interior NUL cannot exist on the
+            // POSIX filesystems this runs on (the bundled arm is
+            // macOS-only); treating the impossible conversion as
+            // unopenable keeps the refusal typed rather than panicking at
+            // the FFI boundary — the same discipline `open_sdl_loader`
+            // applies to the same path below.
+            let Some(loader_cstring) = CString::new(loader.as_os_str().as_encoded_bytes()).ok()
+            else {
+                return Err(RendererError::Surface(
+                    "the bundled Vulkan loader path is not a C string".into(),
+                ));
+            };
+            // The same bootstrap on the loader the scan verified beside
+            // the executable — loaded BY EXPLICIT PATH because dlopen by
+            // name cannot find it (macOS 26 searches neither
+            // `/usr/local/lib` nor the executable's directory; the P0-mac
+            // measured blocker this arm answers). Same refusal split as
+            // the system arm.
+            // SAFETY: a CString's buffer is NUL-terminated with no
+            // interior NUL (the constructor's guarantee) and the binding
+            // below keeps it alive across the call.
+            let bundled_path = unsafe { CStr::from_ptr(loader_cstring.as_ptr()) };
+            let entry = match Entry::open_by_path(bundled_path) {
+                Ok(entry) => entry,
+                Err(EntryError::Library(error)) => {
+                    return Err(RendererError::NoLoader(format!(
+                        "the bundled Vulkan loader {} could not be opened ({error}); \
+                         restore the alpha's original files",
+                        loader.display()
+                    )));
+                }
+                Err(EntryError::Missing(error)) => return Err(error),
+            };
             open_sdl_loader(Some(&loader))?;
             Ok(entry)
         }
     }
 }
 
-/// Opens SDL's process-global handle on the SAME loader ash just
-/// opened: `None` selects SDL's own default discovery (the
+/// Opens SDL's process-global handle on the SAME loader our bootstrap
+/// just opened: `None` selects SDL's own default discovery (the
 /// system-loader path — today's exact behavior), a path opens that
 /// exact file (the bundled arm). The bundled path is the same
-/// absolute path ash holds, so SDL's `vkGetInstanceProcAddr` and
-/// ash's function table come from ONE loaded library — dlopen
+/// absolute path our `LibraryHandle` holds, so SDL's
+/// `vkGetInstanceProcAddr` and our function table come from ONE loaded
+/// library — dlopen
 /// returns the same handle for the same resolved path, satisfying
 /// SDL's non-null-path contract ("retrieve the functions through SDL
 /// unless you can guarantee path points to the same loader library
@@ -627,7 +662,7 @@ mod tests {
     }
 
     /// WITNESS (the no-stack refusal): bundle absent (the scan) +
-    /// the by-name system load failed (ash's error) composes into
+    /// the by-name system load failed (our bootstrap's error) composes into
     /// the typed [`RendererError::NoLoader`] refusal carrying the
     /// corrective hint — both remedies named, the missing bundled
     /// files listed — inside the family's existing `Display`

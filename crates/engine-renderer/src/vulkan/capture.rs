@@ -16,6 +16,7 @@ use ash::vk;
 use super::RendererError;
 use super::WAIT_TIMEOUT_NS;
 use super::context::VulkanContext;
+use super::ffi::types;
 use super::frame::FrameState;
 use super::pipelines::PipelineState;
 use super::resources::create_mapped_buffer;
@@ -87,11 +88,11 @@ pub(super) fn queue_environment_message(text: String) {
 }
 
 pub(super) unsafe extern "system" fn validation_callback(
-    severity: vk::DebugUtilsMessageSeverityFlagsEXT,
-    _types: vk::DebugUtilsMessageTypeFlagsEXT,
-    data: *const vk::DebugUtilsMessengerCallbackDataEXT,
+    severity: types::DebugUtilsMessageSeverityFlagsEXT,
+    _types: types::DebugUtilsMessageTypeFlagsEXT,
+    data: *const types::DebugUtilsMessengerCallbackDataEXT,
     _user_data: *mut core::ffi::c_void,
-) -> vk::Bool32 {
+) -> types::Bool32 {
     // SAFETY: the debug-utils callback contract — the layer passes
     // a valid `data` pointer for the duration of the call; the null
     // check guards the spec's reserved-null edge before the read.
@@ -101,9 +102,9 @@ pub(super) unsafe extern "system" fn validation_callback(
         let text = unsafe { CStr::from_ptr(record.p_message) }
             .to_string_lossy()
             .into_owned();
-        let class = if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
+        let class = if severity.contains(types::DebugUtilsMessageSeverityFlagsEXT::ERROR) {
             2
-        } else if severity.contains(vk::DebugUtilsMessageSeverityFlagsEXT::WARNING) {
+        } else if severity.contains(types::DebugUtilsMessageSeverityFlagsEXT::WARNING) {
             1
         } else {
             0
@@ -114,7 +115,7 @@ pub(super) unsafe extern "system" fn validation_callback(
             queue.push((class, text));
         }
     }
-    vk::FALSE
+    types::FALSE
 }
 
 /// The capture API's supported swapchain formats (the
