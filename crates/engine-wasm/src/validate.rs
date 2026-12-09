@@ -267,7 +267,7 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
     // Own globals: initializer constant expressions (DIALECT.md
     // §1.1).
     for global in &module.globals {
-        check_const_expr(module, imported_globals, &global.init, global.ty.ty)?;
+        check_const_expr(&globals, imported_globals, &global.init, global.ty.ty)?;
         globals.push(global.ty);
     }
 
@@ -317,7 +317,7 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
         if elem.table != 0 {
             return Err(ValidateError::UnknownTable(elem.table));
         }
-        check_const_expr(module, imported_globals, &elem.offset, ValType::I32)?;
+        check_const_expr(&globals, imported_globals, &elem.offset, ValType::I32)?;
         if tables.is_empty() {
             return Err(ValidateError::UnknownTable(0));
         }
@@ -333,7 +333,7 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
         if data.memory != 0 {
             return Err(ValidateError::UnknownMemory(data.memory));
         }
-        check_const_expr(module, imported_globals, &data.offset, ValType::I32)?;
+        check_const_expr(&globals, imported_globals, &data.offset, ValType::I32)?;
         if memories.is_empty() {
             return Err(ValidateError::UnknownMemory(0));
         }
@@ -393,8 +393,16 @@ fn check_memory_limits(limits: &Limits) -> Result<(), ValidateError> {
 /// Checks a constant expression (DIALECT.md §1.1): exactly one
 /// constant of the expected type or a `global.get` of an imported
 /// immutable global of the expected type, then `end`.
+///
+/// `globals` is the global INDEX SPACE under construction (the
+/// imported globals first — the caller's vector IS that prefix in
+/// order), so a `global.get` resolves its type by DIRECT indexing:
+/// O(1) per initializer, never a rescan of the interleaved import
+/// list (a module with G initializers over I imports must not cost
+/// O(G×I) on the validation security boundary — the same quadratic
+/// class the export uniqueness check eliminated).
 fn check_const_expr(
-    module: &Module,
+    globals: &[GlobalType],
     imported_globals: usize,
     expr: &[Instruction],
     expected: ValType,
@@ -448,28 +456,17 @@ fn check_const_expr(
         Instruction::GlobalGet(index) => {
             let global = index as usize;
             // The 1.0 rule: initializers see only imported globals
-            // (initialization order). The index is in the GLOBAL
-            // index space — map it to the nth global import (the
-            // import list interleaves kinds; only the global imports
-            // count here).
+            // (initialization order); the caller's globals vector is
+            // that prefix in index-space order (imports first), so
+            // the type resolves by direct indexing.
             if global >= imported_globals {
                 return Err(ValidateError::UnknownGlobal);
             }
-            let global_import = module
-                .imports
-                .iter()
-                .filter(|import| matches!(import.desc, ImportDesc::Global(_)))
-                .nth(global)
-                .expect("imported_globals bounds the global imports");
-            match &global_import.desc {
-                ImportDesc::Global(ty) => {
-                    if ty.mutability != Mutability::Const {
-                        return Err(ValidateError::ConstantExpressionRequired);
-                    }
-                    expect_type(ty.ty, expected)
-                }
-                _ => unreachable!("the filter selects global imports only"),
+            let ty = &globals[global];
+            if ty.mutability != Mutability::Const {
+                return Err(ValidateError::ConstantExpressionRequired);
             }
+            expect_type(ty.ty, expected)
         }
         _ => Err(ValidateError::ConstantExpressionRequired),
     }
@@ -1071,6 +1068,22 @@ fn store_operand(instr: &Instruction) -> ValType {
 mod tests {
     use super::*;
     use crate::testkit::Bin;
+    use crate::types::Val;
+
+    /// Pushes a u32 LEB128 into a test payload.
+    fn leb_push(out: &mut Vec<u8>, mut v: u32) {
+        loop {
+            let mut byte = (v & 0x7F) as u8;
+            v >>= 7;
+            if v != 0 {
+                byte |= 0x80;
+            }
+            out.push(byte);
+            if v == 0 {
+                return;
+            }
+        }
+    }
 
     /// One void function with the given body, one type `[] -> []`,
     /// decoded and validated.
@@ -1427,6 +1440,106 @@ mod tests {
             .validate()
             .unwrap_err();
         assert_eq!(err, ValidateError::DuplicateExportName);
+    }
+
+    /// (the re-review's medium) Many initializers over many
+    /// imports — the count-based regression witness for the
+    /// constant-expression global lookup: 1,000 interleaved imports
+    /// (500 functions, 500 globals — the global index space is NOT
+    /// the import-list order, the blocker-3 class), 500 own globals
+    /// each initialized by `global.get` of a DISTINCT imported
+    /// global, and the exported samples verified by exact VALUE
+    /// through a real instantiation (a wrong index mapping produces
+    /// wrong values; a rescan-shaped regression reappears as the
+    /// same).
+    #[test]
+    fn many_global_get_initializers_over_many_imports_resolve_exactly() {
+        const GLOBALS: usize = 500;
+        let mut b = Bin::new();
+        // type 0: [] -> [] (the interleaved function imports).
+        b.section(1, &Bin::type_section_payload(&[], &[]));
+        // 1,000 imports: even = function "m"."f<i>", odd = global
+        // "m"."g<i>" (i32, const) — the global index space is the
+        // odd positions' order, not the import-list order.
+        let mut imports = vec![];
+        leb_push(&mut imports, (2 * GLOBALS) as u32);
+        for i in 0..GLOBALS {
+            // import "m"."f{i}": func of type 0.
+            imports.push(0x01);
+            imports.push(b'm');
+            let name = format!("f{i}");
+            leb_push(&mut imports, name.len() as u32);
+            imports.extend_from_slice(name.as_bytes());
+            imports.push(0x00); // func
+            imports.push(0x00); // of type index 0
+            // import "m"."g{i}": global i32 const.
+            imports.push(0x01);
+            imports.push(b'm');
+            let name = format!("g{i}");
+            leb_push(&mut imports, name.len() as u32);
+            imports.extend_from_slice(name.as_bytes());
+            imports.push(0x03); // global
+            imports.push(0x7F); // i32
+            imports.push(0x00); // const
+        }
+        b.section(2, &imports);
+        // 500 own globals: own global j initialized by global.get of
+        // imported global j (index j in the global index space).
+        let mut globals_payload = vec![];
+        leb_push(&mut globals_payload, GLOBALS as u32);
+        for j in 0..GLOBALS {
+            globals_payload.push(0x7F); // i32
+            globals_payload.push(0x00); // const
+            globals_payload.push(0x23); // global.get
+            leb_push(&mut globals_payload, j as u32);
+            globals_payload.push(0x0B); // end
+        }
+        b.section(6, &globals_payload);
+        // Export samples: the first, middle, and last own globals.
+        let mut exports = vec![0x03];
+        for (name, index) in [("e0", 0usize), ("e250", 250), ("e499", 499)] {
+            leb_push(&mut exports, name.len() as u32);
+            exports.extend_from_slice(name.as_bytes());
+            exports.push(0x03); // global
+            leb_push(&mut exports, index as u32);
+        }
+        b.section(7, &exports);
+        let module = ValidModule::decode_and_validate(&b.finish())
+            .expect("1,000 imports x 500 initializers validates");
+
+        // Instantiate with DISTINCT imported-global values (1000+i)
+        // and the function imports resolved positionally; the
+        // exported samples must carry exactly the corresponding
+        // imported values.
+        let mut store = crate::store::Store::new(crate::store::StoreLimits::default());
+        let void = FuncType {
+            params: vec![],
+            results: vec![],
+        };
+        let mut import_values: Vec<crate::store::Extern> = Vec::new();
+        for i in 0..GLOBALS {
+            import_values
+                .push(store.new_host_func(void.clone(), std::rc::Rc::new(|_a| Ok(vec![]))));
+            import_values.push(crate::store::Extern::Global(store.define_global(
+                crate::types::GlobalType {
+                    ty: ValType::I32,
+                    mutability: Mutability::Const,
+                },
+                Val::I32(1000 + i as i32),
+            )));
+        }
+        let instance =
+            crate::Instance::new(&mut store, &module, &import_values).expect("instantiates");
+        for (name, index) in [("e0", 0usize), ("e250", 250), ("e499", 499)] {
+            let Some(crate::store::Extern::Global(global)) = instance.export(&store, name) else {
+                panic!("the export {name}");
+            };
+            assert_eq!(
+                store.global_get(global),
+                Val::I32(1000 + index as i32),
+                "own global {index} reads imported global {index} exactly"
+            );
+        }
     }
 
     /// RED (blocker 3): a constant expression's `global.get` maps
