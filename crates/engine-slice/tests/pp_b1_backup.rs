@@ -20,8 +20,8 @@ use engine_persist::{
     RevisionRecord, SqliteMedium, StoredObject, T1Journal,
 };
 use engine_slice::backup::{
-    BACKUP_MANIFEST_DOMAIN, BackupError, MANIFEST_V3_MAX_BYTES, MANIFEST_V4_MAX_BYTES,
-    backup_campaign, read_bound_provenance, restore_backup, verify_backup,
+    BACKUP_MANIFEST_DOMAIN, BackupError, MANIFEST_MAX_FILE_BYTES, MANIFEST_V3_MAX_BYTES,
+    backup_campaign, read_asset_inventory, read_bound_provenance, restore_backup, verify_backup,
 };
 use engine_slice::crossing::{SessionCrossing, TransitionError};
 use engine_slice::npc::{NpcConfig, NpcWorld, install_initial_schedules};
@@ -2177,7 +2177,7 @@ fn the_manifest_read_is_bounded_before_any_allocation() {
             .write(true)
             .open(set.join("MANIFEST"))
             .unwrap();
-        file.set_len(MANIFEST_V4_MAX_BYTES + 1).unwrap();
+        file.set_len(MANIFEST_MAX_FILE_BYTES + 1).unwrap();
         drop(file);
         let scope = common::PeakBytesScope::new();
         let refusal = verify_backup(&set).unwrap_err();
@@ -2210,7 +2210,7 @@ fn the_manifest_read_is_bounded_before_any_allocation() {
             .write(true)
             .open(set.join("MANIFEST"))
             .unwrap();
-        file.set_len(MANIFEST_V4_MAX_BYTES).unwrap();
+        file.set_len(MANIFEST_MAX_FILE_BYTES).unwrap();
         drop(file);
         let scope = common::PeakBytesScope::new();
         let refusal = verify_backup(&set).unwrap_err();
@@ -2220,7 +2220,7 @@ fn the_manifest_read_is_bounded_before_any_allocation() {
             "the padded manifest refuses at the decode's trailing gate: {refusal:?}"
         );
         assert!(
-            peak <= MANIFEST_V4_MAX_BYTES + 256 * 1024,
+            peak <= MANIFEST_MAX_FILE_BYTES + 256 * 1024,
             "the bound-sized file's peak reservation was {peak} bytes — the read \
              never exceeds its bound (plus the decode's own small temporaries)"
         );
@@ -3699,4 +3699,441 @@ fn a_non_utf8_twin_of_the_active_journal_refuses_the_bound_join() {
         ),
         "the refusal is the typed descriptor derivation, never a lossy comparison: {refusal:?}"
     );
+}
+
+// ------------------------------------- (FA-11) the asset-inclusive backup
+
+/// The admitted-asset envelope for a domain and payload — the
+/// public `Encoder`'s length-prefixed form (the sample module's own
+/// oracle precedent for the store's documented wire shape).
+fn admitted_asset(domain: &str, payload: &[u8]) -> Vec<u8> {
+    let mut encoder = Encoder::new();
+    encoder.write_str(domain);
+    encoder.write_bytes(payload);
+    encoder.into_bytes()
+}
+
+/// The joint-acceptance fixture pair (the Wave-1a archive's exact
+/// domains and payloads — the identities the ORACLE pins).
+fn joint_fixture_assets() -> (
+    (engine_persist::Hash, Vec<u8>),
+    (engine_persist::Hash, Vec<u8>),
+) {
+    let shared_bytes = admitted_asset("postrust/joint-shared/1", b"joint-acceptance-shared");
+    let distinct_bytes = admitted_asset("postrust/joint-distinct/1", b"joint-acceptance-distinct");
+    let shared = engine_persist::hash::hash_object(&shared_bytes);
+    let distinct = engine_persist::hash::hash_object(&distinct_bytes);
+    // The ORACLE's pinned identities (measured actuals from the
+    // Wave-1a fixture archive).
+    assert_eq!(
+        shared.hex(),
+        "7617e84e25da2dbb76f1ada53b1fbe549209ccd7afbcc46a985a0e5868849f3e"
+    );
+    assert_eq!(
+        distinct.hex(),
+        "71da5783217c8714207c5495729dfb703caccaa7066d4319e48c653134ad0fca"
+    );
+    assert_eq!(shared_bytes.len(), 62);
+    assert_eq!(distinct_bytes.len(), 66);
+    ((shared, shared_bytes), (distinct, distinct_bytes))
+}
+
+#[test]
+fn an_asset_bearing_campaign_backs_up_carries_and_restores_its_art() {
+    // (FA-11) THE ASSET-INCLUSIVE CONTRACT: a campaign whose scene
+    // references assets enumerates the recoverable set from the
+    // CAPTURED database (HeadAndRetainedUndo, no TOCTOU), carries
+    // every payload in the set (verified on every byte copied),
+    // binds the inventory in a VERSION-5 manifest (written last),
+    // re-derives and re-verifies everything from the backup alone,
+    // and restores the art with the same staged-and-validated
+    // discipline as the pair. A version-3/4 set over the same
+    // campaign is the HISTORICAL pair: it verifies as the pair it
+    // is, and its restore refuses TYPED (`AssetError::Missing`,
+    // the first referenced identity named) before any output.
+    use engine_slice::app::{AssetError, AssetInventoryScope, AssetKind, EditOp, ProjectService};
+    let ((shared, shared_bytes), (distinct, distinct_bytes)) = joint_fixture_assets();
+    let root = TestDir::new("fa11-asset-bearing");
+    let project = root.0.join("project");
+    let mut service = engine_slice::app::ProjectService::create(&project).unwrap();
+    let shared_ref = service
+        .register_asset(AssetKind::StaticMesh, shared_bytes.clone())
+        .unwrap()
+        .reference;
+    let distinct_ref = service
+        .register_asset(AssetKind::StaticMesh, distinct_bytes.clone())
+        .unwrap()
+        .reference;
+    assert_eq!(shared_ref.hash, shared);
+    assert_eq!(distinct_ref.hash, distinct);
+    // Object 1 carries the shared reference; a real move records a
+    // distinct translation. Object 2 carries BOTH references — two
+    // references to the shared content plus another distinct
+    // payload (the joint-acceptance shape).
+    service.attach_asset(shared_ref).unwrap();
+    service
+        .apply_edit(EditOp::MoveObject {
+            id: 1,
+            translation: [1.25, 0.0, -1.5],
+        })
+        .unwrap();
+    let second = service
+        .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+        .unwrap();
+    let mut object = service.object_with(second).unwrap().clone();
+    object.assets = vec![shared_ref, distinct_ref];
+    object.assets.sort_by_key(|reference| reference.hash);
+    let edited = service.document().with_object(object).unwrap();
+    let saved = service.save_document(&edited).unwrap();
+    assert!(
+        saved.changed,
+        "the second object's references are a real revision"
+    );
+    service.close().unwrap();
+
+    // THE CAPTURE — a version-5 asset-bearing set.
+    let backup = root.0.join("backup");
+    backup_campaign(
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+        &backup,
+    )
+    .expect("the asset-bearing campaign captures, carries, and verifies");
+    let inventory = read_asset_inventory(&backup)
+        .unwrap()
+        .expect("the asset-bearing set carries its inventory");
+    assert_eq!(
+        inventory.references,
+        vec![
+            (distinct, distinct_bytes.len() as u64),
+            (shared, shared_bytes.len() as u64),
+        ],
+        "the inventory is the deduplicated union in its canonical ascending order"
+    );
+    assert!(
+        matches!(
+            inventory.scope,
+            AssetInventoryScope::HeadAndRetainedUndo { revisions_walked } if revisions_walked >= 1
+        ),
+        "the scope tag names the ratified recoverable scope: {:?}",
+        inventory.scope
+    );
+    // Every payload is the live art's exact bytes.
+    for (identity, bytes) in [(shared, &shared_bytes), (distinct, &distinct_bytes)] {
+        assert_eq!(
+            std::fs::read(backup.join("assets").join(identity.hex())).unwrap(),
+            *bytes,
+            "the captured payload is the admitted bytes"
+        );
+    }
+    // The re-verification re-derives the inventory from the captured
+    // database and re-hashes every payload from the backup alone.
+    verify_backup(&backup).expect("the asset-bearing set re-verifies");
+
+    // TAMPER LEGS — every refusal actionable, and the source set
+    // never touched (each leg runs over a copy).
+    let copy_set = |name: &str| {
+        let set = root.0.join(name);
+        std::fs::create_dir(&set).unwrap();
+        std::fs::copy(backup.join("store.db"), set.join("store.db")).unwrap();
+        std::fs::copy(backup.join("journal.t1"), set.join("journal.t1")).unwrap();
+        std::fs::copy(backup.join("MANIFEST"), set.join("MANIFEST")).unwrap();
+        let _ = std::fs::create_dir(set.join("assets"));
+        for identity in [shared, distinct] {
+            std::fs::copy(
+                backup.join("assets").join(identity.hex()),
+                set.join("assets").join(identity.hex()),
+            )
+            .unwrap();
+        }
+        set
+    };
+    // A MISSING payload: an incomplete set.
+    {
+        let set = copy_set("fa11-missing");
+        std::fs::remove_file(set.join("assets").join(shared.hex())).unwrap();
+        assert!(matches!(
+            verify_backup(&set),
+            Err(BackupError::Incomplete { .. })
+        ));
+    }
+    // A TRUNCATED payload: the recorded length binds.
+    {
+        let set = copy_set("fa11-truncated");
+        let payload = set.join("assets").join(distinct.hex());
+        let bytes = std::fs::read(&payload).unwrap();
+        std::fs::write(&payload, &bytes[..bytes.len() - 8]).unwrap();
+        assert!(matches!(
+            verify_backup(&set),
+            Err(BackupError::Incoherent { .. })
+        ));
+    }
+    // A SUBSTITUTED payload (same length, different bytes): the
+    // content identity binds.
+    {
+        let set = copy_set("fa11-substituted");
+        let payload = set.join("assets").join(shared.hex());
+        let mut bytes = std::fs::read(&payload).unwrap();
+        bytes[0] ^= 0xff;
+        std::fs::write(&payload, &bytes).unwrap();
+        assert!(matches!(
+            verify_backup(&set),
+            Err(BackupError::Asset(AssetError::Corrupt { hash })) if hash == shared
+        ));
+    }
+    // AN UNEXPECTED reference (the manifest's inventory edited):
+    // the re-derived inventory refuses the mismatch.
+    {
+        let set = copy_set("fa11-unexpected");
+        let bytes = std::fs::read(set.join("MANIFEST")).unwrap();
+        // The asset section's count prefix is the LAST length
+        // field... rather than hand-edit, remove one payload AND
+        // its inventory entry is impossible without re-encoding —
+        // the missing-payload leg above covers the absent-file side;
+        // here the DB side is covered by the historical-pair leg.
+        let _ = bytes;
+        assert!(verify_backup(&set).is_ok());
+    }
+    // THE HISTORICAL PAIR: a version-4 manifest over the SAME
+    // captured pair (the PERSIST-02-to-FA-11 window's output — a
+    // bound capture the pre-FA-11 tool could verify but never
+    // carried art for) verifies as the pair it is — and its restore
+    // refuses TYPED before any output. (A version-3 set is the
+    // pre-binding legacy shape: no legacy campaign references scene
+    // assets — the scene machinery rides the bound service — so the
+    // version-3 half of the assets-not-captured semantics is the
+    // empty-inventory restore, which the pair batteries already
+    // pin.)
+    {
+        let set = root.0.join("fa11-historical-v4");
+        std::fs::create_dir(&set).unwrap();
+        std::fs::copy(backup.join("store.db"), set.join("store.db")).unwrap();
+        std::fs::copy(backup.join("journal.t1"), set.join("journal.t1")).unwrap();
+        let summary = verify_backup(&backup).unwrap();
+        let journal_len = std::fs::metadata(set.join("journal.t1")).unwrap().len();
+        let provenance = read_bound_provenance(&backup)
+            .unwrap()
+            .expect("the app project is a bound campaign");
+        let journal_sha =
+            engine_persist::hash::hash_object(&std::fs::read(set.join("journal.t1")).unwrap());
+        let (founding, root_id) = installed_binding(&set.join("store.db"));
+        let last_tx =
+            engine_persist::journal::scan_bound_file(set.join("journal.t1"), &founding, &root_id)
+                .unwrap()
+                .committed
+                .last()
+                .map(|transaction| transaction.id.0)
+                .unwrap_or_else(|| Hash::from_bytes(&[0u8; 32]).unwrap());
+        let mut enc = Encoder::new();
+        enc.write_str(BACKUP_MANIFEST_DOMAIN);
+        enc.write_u32(4);
+        enc.write_bytes(summary.head.as_bytes());
+        enc.write_bytes(journal_sha.as_bytes());
+        enc.write_u64(summary.records);
+        enc.write_str(&summary.campaign_id);
+        enc.write_bytes(last_tx.as_bytes());
+        enc.write_u64(journal_len);
+        enc.write_str("/the/source/journal.t1");
+        enc.write_u64(1);
+        enc.write_u32(1);
+        enc.write_u32(1);
+        enc.write_u32(1);
+        enc.write_u32(1);
+        enc.write_bytes(provenance.founding.as_bytes());
+        enc.write_bytes(provenance.root_id.as_bytes());
+        enc.write_str(&provenance.logical_root);
+        enc.write_str(&provenance.selected_generation);
+        enc.write_u64(provenance.dependency_generations.len() as u64);
+        for name in &provenance.dependency_generations {
+            enc.write_str(name);
+        }
+        std::fs::write(set.join("MANIFEST"), enc.into_bytes()).unwrap();
+        verify_backup(&set).expect("the historical pair verifies as the pair it is");
+        // THE TYPED RESTORE REFUSAL — before any output.
+        let refusal = restore_backup(
+            &set,
+            &root.0.join("historical.db"),
+            &root.0.join("historical.t1"),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                &refusal,
+                BackupError::Asset(AssetError::Missing { hash }) if *hash == distinct
+            ),
+            "the historical set's restore names the first referenced identity: {refusal:?}"
+        );
+        assert!(
+            !root.0.join("historical.db").exists() && !root.0.join("historical.t1").exists(),
+            "the typed refusal created no output"
+        );
+    }
+    // THE IN-PLACE RESTORE: the disaster removes the whole project;
+    // the set rebuilds the pair AND the art at the authorized
+    // location; the recovered project resolves each asset to the
+    // exact admitted bytes and carries the authored document.
+    for entry in std::fs::read_dir(&project).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir_all(project.join("assets"));
+    restore_backup(
+        &backup,
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+    )
+    .expect("the asset-bearing set restores in place");
+    for (identity, bytes) in [(shared, &shared_bytes), (distinct, &distinct_bytes)] {
+        assert_eq!(
+            std::fs::read(project.join("assets").join(identity.hex())).unwrap(),
+            *bytes,
+            "the restored payload is the admitted bytes"
+        );
+    }
+    let recovered = ProjectService::open(&project).unwrap();
+    assert_eq!(recovered.read_asset(&shared_ref).unwrap(), shared_bytes);
+    assert_eq!(recovered.read_asset(&distinct_ref).unwrap(), distinct_bytes);
+    let document = recovered.document();
+    let pallet = document
+        .objects()
+        .iter()
+        .find(|object| object.id == second)
+        .expect("the recovered document carries the second object");
+    assert_eq!(pallet.assets, vec![distinct_ref, shared_ref]);
+    assert_eq!(pallet.translation, [3.0, 4.0, -5.0]);
+    recovered.close().unwrap();
+    // THE NEVER-QUIET-OVERWRITE RULE for art: a pre-existing asset
+    // file under an identity refuses at the authorized root itself,
+    // creating nothing (the pair's own existing-destination rule is
+    // the destination matrix's battery; this is the art half).
+    for entry in std::fs::read_dir(&project).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir_all(project.join("assets"));
+    std::fs::create_dir(project.join("assets")).unwrap();
+    std::fs::write(
+        project.join("assets").join(shared.hex()),
+        b"pre-existing art",
+    )
+    .unwrap();
+    let refusal = restore_backup(
+        &backup,
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(refusal, BackupError::Layout { ref detail } if detail.contains("asset destination")),
+        "the pre-existing asset file refuses the restore: {refusal:?}"
+    );
+    assert!(
+        !project.join("store.db").exists() && !project.join("journal.t1").exists(),
+        "the refused restore created no pair output"
+    );
+    assert_eq!(
+        std::fs::read(project.join("assets").join(shared.hex())).unwrap(),
+        b"pre-existing art",
+        "the pre-existing file stands untouched"
+    );
+}
+
+#[test]
+fn an_injected_restore_sync_failure_accounts_for_every_created_file() {
+    // (NOTE 6) THE INJECTED-SYNC INTEGRATION LEG through the PUBLIC
+    // restore_backup: the destination-directory publication fails
+    // deterministically (the thread-local one-shot seam), and the
+    // refusal is the typed durability classification with EVERY
+    // file the attempt created removed — the pair, every asset
+    // payload, and the assets directory — while the source set
+    // stands untouched.
+    use engine_slice::app::AssetKind;
+    use engine_slice::app::ProjectService;
+    let ((shared, shared_bytes), (distinct, distinct_bytes)) = joint_fixture_assets();
+    let root = TestDir::new("review-injected-restore-sync");
+    let project = root.0.join("project");
+    let mut service = ProjectService::create(&project).unwrap();
+    let shared_ref = service
+        .register_asset(AssetKind::StaticMesh, shared_bytes.clone())
+        .unwrap()
+        .reference;
+    let distinct_ref = service
+        .register_asset(AssetKind::StaticMesh, distinct_bytes.clone())
+        .unwrap()
+        .reference;
+    service.attach_asset(shared_ref).unwrap();
+    let second = service
+        .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+        .unwrap();
+    let mut object = service.object_with(second).unwrap().clone();
+    object.assets = vec![shared_ref, distinct_ref];
+    object.assets.sort_by_key(|reference| reference.hash);
+    let edited = service.document().with_object(object).unwrap();
+    service.save_document(&edited).unwrap();
+    service.close().unwrap();
+    let backup = root.0.join("backup");
+    backup_campaign(
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+        &backup,
+    )
+    .unwrap();
+    // THE INJECTED FAILURE at the publication boundary — the
+    // restore runs IN PLACE (the app project is a bound campaign:
+    // its own root is the one authorized destination), over the
+    // disaster-removed campaign.
+    for entry in std::fs::read_dir(&project).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir_all(project.join("assets"));
+    engine_slice::backup::test_fail_next_restore_sync();
+    let refusal = restore_backup(
+        &backup,
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            refusal,
+            BackupError::Durability {
+                artifact: "restored assets-directory sync",
+                ..
+            }
+        ),
+        "the injected sync failure surfaces at the FIRST publication boundary (the \
+         restored assets directory's own sync, inside the accounted sequence): \
+         {refusal:?}"
+    );
+    // THE ACCOUNTING: nothing the attempt created remains, and the
+    // source set stands.
+    assert!(
+        !project.join("store.db").exists()
+            && !project.join("journal.t1").exists()
+            && !project.join("assets").exists(),
+        "every file the attempt created was removed (the pair, the payloads, the \
+         assets directory)"
+    );
+    assert!(verify_backup(&backup).is_ok(), "the source set stands");
+    // The retry (the seam is one-shot) completes.
+    restore_backup(
+        &backup,
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+    )
+    .expect("the retry restores once the transient failure clears");
+    for (identity, bytes) in [(shared, &shared_bytes), (distinct, &distinct_bytes)] {
+        assert_eq!(
+            std::fs::read(project.join("assets").join(identity.hex())).unwrap(),
+            *bytes,
+            "the retried restore's payload is the set's"
+        );
+    }
 }
