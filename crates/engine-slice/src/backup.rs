@@ -1692,8 +1692,8 @@ fn capture_assets(
 /// with the one-byte growth probe, every byte read is digested AND
 /// written, the destination flushes, and the complete copy must
 /// hash to the identity the scene recorded (a truncated, growing,
-/// or substituted source refuses typed; the staged name never
-/// holds unverified bytes and is removed on failure).
+/// or substituted source refuses before publication; a failed copy removes
+/// only the staged file it created).
 fn stream_copy_asset(source: &Path, staged: &Path, identity: &Hash) -> Result<u64, BackupError> {
     let asset_error = |error: AssetError| BackupError::Asset(error);
     let metadata = fs::metadata(source).map_err(|e| {
@@ -1713,30 +1713,25 @@ fn stream_copy_asset(source: &Path, staged: &Path, identity: &Hash) -> Result<u6
             max: MAX_ASSET_BYTES,
         }));
     }
-    let failure = |staged: &Path, error: AssetError| -> BackupError {
+    let reader = File::open(source).map_err(|source_error| {
+        asset_error(AssetError::Io {
+            op: "read the asset",
+            path: source.display().to_string(),
+            source: source_error,
+        })
+    })?;
+    let mut writer = File::create_new(staged).map_err(|source| {
+        asset_error(AssetError::Io {
+            op: "stage the captured asset",
+            path: staged.display().to_string(),
+            source,
+        })
+    })?;
+    // Only a successful exclusive create gives this attempt a file to clean up.
+    let failure = |error: AssetError| -> BackupError {
         let _ = fs::remove_file(staged);
         BackupError::Asset(error)
     };
-    let reader = File::open(source).map_err(|e| {
-        failure(
-            staged,
-            AssetError::Io {
-                op: "read the asset",
-                path: source.display().to_string(),
-                source: e,
-            },
-        )
-    })?;
-    let mut writer = File::create_new(staged).map_err(|e| {
-        failure(
-            staged,
-            AssetError::Io {
-                op: "stage the captured asset",
-                path: staged.display().to_string(),
-                source: e,
-            },
-        )
-    })?;
     let mut digest = Sha256::new();
     let mut buffer = [0u8; ASSET_STREAM_CHUNK_BYTES];
     // The budget mirrors the stat bound, plus one byte so an
@@ -1746,14 +1741,11 @@ fn stream_copy_asset(source: &Path, staged: &Path, identity: &Hash) -> Result<u6
     let mut copied: u64 = 0;
     loop {
         let read = reader.read(&mut buffer).map_err(|e| {
-            failure(
-                staged,
-                AssetError::Io {
-                    op: "read the asset",
-                    path: source.display().to_string(),
-                    source: e,
-                },
-            )
+            failure(AssetError::Io {
+                op: "read the asset",
+                path: source.display().to_string(),
+                source: e,
+            })
         })?;
         if read == 0 {
             break;
@@ -1769,14 +1761,11 @@ fn stream_copy_asset(source: &Path, staged: &Path, identity: &Hash) -> Result<u6
         }
         digest.update(&buffer[..read]);
         writer.write_all(&buffer[..read]).map_err(|e| {
-            failure(
-                staged,
-                AssetError::Io {
-                    op: "write the staged asset",
-                    path: staged.display().to_string(),
-                    source: e,
-                },
-            )
+            failure(AssetError::Io {
+                op: "write the staged asset",
+                path: staged.display().to_string(),
+                source: e,
+            })
         })?;
     }
     let flush_failure = |e: std::io::Error| -> BackupError {
