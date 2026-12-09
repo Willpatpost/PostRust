@@ -1387,7 +1387,6 @@ mod tests {
         let dir = root.join("project");
         let mut service = ProjectService::create(&dir).unwrap();
         let id = service.object().id;
-        let born = service.object().translation;
         // One meaningful edit — the real revision the history should
         // retain.
         service
@@ -1440,6 +1439,10 @@ mod tests {
         // the same journal, witnessed by the history batteries.)
         #[cfg(feature = "presentation")]
         {
+            // The born translation (the state before the edit) is
+            // this block's witness — the binding lives with it so
+            // the headless composition compiles clean.
+            let born = [0.0f32, 0.0, 0.0];
             let mut reopened = ProjectService::open(&dir).unwrap();
             assert_eq!(
                 reopened.undo_depth(),
