@@ -635,6 +635,40 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
     assert!(reopened.status.success() && stdout.contains("(tick 0)"));
     assert!(stdout.contains("object 1 \"Crate\" at [3.5, 4.0, -5.0]"));
 
+    // (Wave-1b) THE JOINT SHAPE'S SEED HALF: the project carries
+    // art — two references to shared content and another distinct
+    // payload (the joint-acceptance corpus's exact fixture shape) —
+    // so the backup leg below crosses the document/art boundary the
+    // separate batteries exercise apart.
+    use engine_slice::app::AssetKind;
+    let admitted = |domain: &str, payload: &[u8]| {
+        let mut encoder = engine_core::Encoder::new();
+        encoder.write_str(domain);
+        encoder.write_bytes(payload);
+        encoder.into_bytes()
+    };
+    let shared_bytes = admitted("postrust/joint-shared/1", b"joint-acceptance-shared");
+    let distinct_bytes = admitted("postrust/joint-distinct/1", b"joint-acceptance-distinct");
+    let mut service = engine_slice::app::ProjectService::open(&project).unwrap();
+    let shared = service
+        .register_asset(AssetKind::StaticMesh, shared_bytes.clone())
+        .unwrap()
+        .reference;
+    let distinct = service
+        .register_asset(AssetKind::StaticMesh, distinct_bytes.clone())
+        .unwrap()
+        .reference;
+    service.attach_asset(shared).unwrap();
+    let pallet = service
+        .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+        .unwrap();
+    let mut object = service.object_with(pallet).unwrap().clone();
+    object.assets = vec![shared, distinct];
+    object.assets.sort_by_key(|reference| reference.hash);
+    let edited = service.document().with_object(object).unwrap();
+    service.save_document(&edited).unwrap();
+    service.close().unwrap();
+
     // Authored edits travel through the same backup as the runtime snapshot.
     use engine_slice::backup::{backup_campaign, restore_backup};
     let project = project.canonicalize().unwrap();
@@ -778,4 +812,356 @@ fn demo_persist_headless_historical_smoke_stays_green() {
         "the founded banner must stay:\n{stdout}"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+// ------------------------------------------------ (Wave-1b joint
+// acceptance — plan §2) the closed project, its art, and the
+// original root, recovered end to end
+
+/// The joint-acceptance fixture archive (Wave-1a's ORACLE): the
+/// pinned asset identities and payload byte lengths the corpus
+/// generator produced, against which the recovered project's art is
+/// byte-compared (root-independent — the identities are
+/// content-derived).
+const JOINT_SHARED_HEX: &str = "7617e84e25da2dbb76f1ada53b1fbe549209ccd7afbcc46a985a0e5868849f3e";
+const JOINT_DISTINCT_HEX: &str = "71da5783217c8714207c5495729dfb703caccaa7066d4319e48c653134ad0fca";
+
+#[test]
+fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
+    // THE JOINT ACCEPTANCE (plan §2): keep a source oracle, capture
+    // and verify a CLOSED disposable project with two references to
+    // shared content and another distinct payload, move the original
+    // out of reach, restore to its authorized location in a NEW
+    // process, resolve each asset, byte-compare, replay and undo a
+    // retained edit, then make a new edit — and repeat the refusal
+    // legs: an interrupted publication, stale/corrupt input, and a
+    // deliberately different destination. The seed shape is the
+    // corpus generator's (the archive's structural oracle: five
+    // walked revisions, two objects, next id 3).
+    const CHILD: &str = "POSTRUST_WAVE1B_JOINT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        // THE NEW PROCESS: the restore, the recovery, the art, and
+        // the continuation all run here — no writer alive from the
+        // capturing process, no in-process state.
+        // The child's working directory IS the corpus root (the
+        // parent spawns it there); the ABSOLUTE form keeps the
+        // bound-root descriptor identical to the captured one (the
+        // binding's location is the campaign's absolute path).
+        let root = std::env::current_dir().unwrap();
+        let project = root.join("project");
+        let backup = root.join("backup");
+        // The emptied authorized location: the disaster removed the
+        // campaign; the operator recreates the project directory
+        // itself (the set rebuilds everything inside it).
+        std::fs::create_dir(&project).unwrap();
+        engine_slice::backup::restore_backup(
+            &backup,
+            &project.join("store.db"),
+            &project.join("journal.t1"),
+        )
+        .expect("the set restores to its authorized location in the new process");
+        let shared = engine_persist::Hash::from_hex(JOINT_SHARED_HEX).unwrap();
+        let distinct = engine_persist::Hash::from_hex(JOINT_DISTINCT_HEX).unwrap();
+        let mut service = engine_slice::app::ProjectService::open(&project).unwrap();
+        // RESOLVE EACH ASSET and byte-compare against the oracle.
+        let shared_bytes = std::fs::read(root.join("oracle-shared")).unwrap();
+        let distinct_bytes = std::fs::read(root.join("oracle-distinct")).unwrap();
+        assert_eq!(
+            service
+                .read_asset(&engine_slice::app::AssetRef {
+                    kind: engine_slice::app::AssetKind::StaticMesh,
+                    hash: shared,
+                })
+                .unwrap(),
+            shared_bytes,
+            "the recovered project resolves the shared art to the oracle bytes"
+        );
+        assert_eq!(
+            service
+                .read_asset(&engine_slice::app::AssetRef {
+                    kind: engine_slice::app::AssetKind::StaticMesh,
+                    hash: distinct,
+                })
+                .unwrap(),
+            distinct_bytes,
+            "the recovered project resolves the distinct art to the oracle bytes"
+        );
+        // THE AUTHORED DOCUMENT: both objects, their translations,
+        // and their references stand (captured by value — the undo
+        // and edit legs below take the service mutably).
+        let pallet_translation = service
+            .document()
+            .objects()
+            .iter()
+            .find(|object| object.name == "Pallet")
+            .map(|object| (object.translation, object.assets.len()))
+            .expect("the recovered document carries the second object");
+        assert_eq!(pallet_translation, ([3.0, 4.0, -5.0], 2));
+        let (crate_id, crate_translation) = service
+            .document()
+            .objects()
+            .iter()
+            .find(|object| object.name == "Crate")
+            .map(|object| (object.id, object.translation))
+            .expect("the recovered document carries the first object");
+        assert_eq!(crate_translation, [1.25, 0.0, -1.5]);
+        // REPLAY AND UNDO A RETAINED EDIT (the presentation shape's
+        // journaled undo — the headless shape's recovery carries the
+        // same history; the undo step itself is the interactive
+        // surface).
+        #[cfg(feature = "presentation")]
+        {
+            let before = service.object_with(crate_id).unwrap().translation;
+            let outcome = service.undo().unwrap();
+            assert!(
+                outcome.applied,
+                "a retained edit is undoable after the cross-process recovery"
+            );
+            let undone = service.object_with(crate_id).unwrap().translation;
+            assert_ne!(before, undone, "the undo changed the translation");
+            service.redo().unwrap();
+            assert_eq!(
+                service.object_with(crate_id).unwrap().translation,
+                before,
+                "the redo restored the retained value"
+            );
+        }
+        // A NEW EDIT on the recovered project.
+        service
+            .apply_edit(engine_slice::app::EditOp::MoveObject {
+                id: crate_id,
+                translation: [9.5, 8.0, -7.5],
+            })
+            .unwrap();
+        assert_eq!(
+            service.object_with(crate_id).unwrap().translation,
+            [9.5, 8.0, -7.5]
+        );
+        service.close().unwrap();
+        return;
+    }
+
+    // THE DISPOSABLE PROJECT — the corpus generator's exact shape.
+    let root = fresh_dir("joint-acceptance");
+    let project = root.join("project");
+    let mut service = engine_slice::app::ProjectService::create(&project).unwrap();
+    let admitted = |domain: &str, payload: &[u8]| {
+        let mut encoder = engine_core::Encoder::new();
+        encoder.write_str(domain);
+        encoder.write_bytes(payload);
+        encoder.into_bytes()
+    };
+    let shared_bytes = admitted("postrust/joint-shared/1", b"joint-acceptance-shared");
+    let distinct_bytes = admitted("postrust/joint-distinct/1", b"joint-acceptance-distinct");
+    // THE ORACLE: the pinned identities (content-derived,
+    // root-independent — the archive's measured actuals).
+    let shared = engine_persist::hash::hash_object(&shared_bytes);
+    let distinct = engine_persist::hash::hash_object(&distinct_bytes);
+    assert_eq!(shared.hex(), JOINT_SHARED_HEX);
+    assert_eq!(distinct.hex(), JOINT_DISTINCT_HEX);
+    assert_eq!(shared_bytes.len(), 62);
+    assert_eq!(distinct_bytes.len(), 66);
+    let shared_ref = service
+        .register_asset(
+            engine_slice::app::AssetKind::StaticMesh,
+            shared_bytes.clone(),
+        )
+        .unwrap()
+        .reference;
+    let distinct_ref = service
+        .register_asset(
+            engine_slice::app::AssetKind::StaticMesh,
+            distinct_bytes.clone(),
+        )
+        .unwrap()
+        .reference;
+    service.attach_asset(shared_ref).unwrap();
+    service
+        .apply_edit(engine_slice::app::EditOp::MoveObject {
+            id: 1,
+            translation: [1.25, 0.0, -1.5],
+        })
+        .unwrap();
+    let second = service
+        .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+        .unwrap();
+    assert_eq!(
+        second, 2,
+        "the archive's next_id oracle: 3 objects' watermark"
+    );
+    let mut object = service.object_with(second).unwrap().clone();
+    object.assets = vec![shared_ref, distinct_ref];
+    object.assets.sort_by_key(|reference| reference.hash);
+    let edited = service.document().with_object(object).unwrap();
+    assert!(service.save_document(&edited).unwrap().changed);
+    service.close().unwrap();
+
+    // CAPTURE AND VERIFY THE CLOSED PROJECT — and ASSERT the
+    // report's oracle (the plan §2 joint-acceptance oracle: the
+    // source fingerprint and the acknowledged state the caller
+    // recorded before the capture; the head itself is
+    // root-dependent for a bound campaign — the binding's location
+    // descriptor feeds the record identities — so the pinned
+    // constants are the content-derived surfaces: the asset
+    // identities, the structural values, and the self-consistent
+    // fingerprint).
+    let pre_capture_journal_sha =
+        engine_persist::hash::hash_object(&std::fs::read(project.join("journal.t1")).unwrap());
+    let backup = root.join("backup");
+    let report = engine_slice::backup::backup_campaign(
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+        &backup,
+    )
+    .expect("the closed project with its art captures and verifies");
+    // The campaign identity is the project DIRECTORY'S NAME (the
+    // service mints it from the root's file name).
+    assert_eq!(report.summary.campaign_id, "project");
+    assert_ne!(
+        report.summary.head,
+        engine_persist::Hash::ZERO,
+        "the acknowledged head is a founded, nonzero identity"
+    );
+    assert!(
+        report.summary.records >= 3,
+        "the campaign carries its founding, snapshots, and the authored revision"
+    );
+    assert_eq!(
+        report.journal_sha256, pre_capture_journal_sha,
+        "the source fingerprint: the manifest's journal hash is the PRE-CAPTURE bytes' \
+         digest (the acknowledged state the caller recorded)"
+    );
+    let inventory = engine_slice::backup::read_asset_inventory(&backup)
+        .unwrap()
+        .expect("the asset-bearing set carries its inventory");
+    assert_eq!(
+        inventory.references,
+        vec![
+            (distinct, distinct_bytes.len() as u64),
+            (shared, shared_bytes.len() as u64),
+        ],
+        "the deduplicated union in canonical order (the archive's inventory oracle)"
+    );
+    assert!(
+        matches!(
+            inventory.scope,
+            engine_slice::app::AssetInventoryScope::HeadAndRetainedUndo {
+                revisions_walked: 5
+            }
+        ),
+        "the archive's structural oracle: five walked revisions, got {:?}",
+        inventory.scope
+    );
+    engine_slice::backup::verify_backup(&backup).unwrap();
+
+    // THE REFUSAL LEGS — each actionable, each leaving the set and
+    // the standing project untouched.
+    // (a) INTERRUPTED PUBLICATION: a capture that never wrote its
+    // manifest (the crash shape) is an incomplete set.
+    {
+        let interrupted = root.join("interrupted");
+        std::fs::create_dir(&interrupted).unwrap();
+        std::fs::copy(backup.join("store.db"), interrupted.join("store.db")).unwrap();
+        std::fs::copy(backup.join("journal.t1"), interrupted.join("journal.t1")).unwrap();
+        let _ = std::fs::create_dir(interrupted.join("assets"));
+        for (identity, bytes) in [(shared, &shared_bytes), (distinct, &distinct_bytes)] {
+            std::fs::write(interrupted.join("assets").join(identity.hex()), bytes).unwrap();
+        }
+        assert!(matches!(
+            engine_slice::backup::verify_backup(&interrupted),
+            Err(engine_slice::backup::BackupError::Incomplete { .. })
+        ));
+    }
+    // (b) STALE/CORRUPT INPUT: a substituted payload refuses typed.
+    {
+        let corrupt = root.join("corrupt");
+        std::fs::create_dir(&corrupt).unwrap();
+        for name in ["store.db", "journal.t1", "MANIFEST"] {
+            std::fs::copy(backup.join(name), corrupt.join(name)).unwrap();
+        }
+        let _ = std::fs::create_dir(corrupt.join("assets"));
+        for identity in [shared, distinct] {
+            std::fs::copy(
+                backup.join("assets").join(identity.hex()),
+                corrupt.join("assets").join(identity.hex()),
+            )
+            .unwrap();
+        }
+        let payload = corrupt.join("assets").join(shared.hex());
+        let mut bytes = std::fs::read(&payload).unwrap();
+        bytes[0] ^= 0xff;
+        std::fs::write(&payload, bytes).unwrap();
+        assert!(matches!(
+            engine_slice::backup::verify_backup(&corrupt),
+            Err(engine_slice::backup::BackupError::Asset(
+                engine_slice::app::AssetError::Corrupt { .. }
+            ))
+        ));
+    }
+    // (c) A DELIBERATELY DIFFERENT DESTINATION: the bound set
+    // restores only to its logical bound root — the relocation is
+    // the unsupported rebind, refused typed before any output.
+    {
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let refusal = engine_slice::backup::restore_backup(
+            &backup,
+            &elsewhere.join("store.db"),
+            &elsewhere.join("journal.t1"),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            refusal,
+            engine_slice::backup::BackupError::Unsupported { .. }
+        ));
+        assert!(
+            elsewhere.read_dir().unwrap().next().is_none(),
+            "the refused relocation created no output"
+        );
+    }
+
+    // MOVE THE ORIGINAL OUT OF REACH, keep the oracle payloads for
+    // the child's byte-comparison, and RESTORE IN A NEW PROCESS.
+    std::fs::write(root.join("oracle-shared"), &shared_bytes).unwrap();
+    std::fs::write(root.join("oracle-distinct"), &distinct_bytes).unwrap();
+    std::fs::rename(&project, root.join("out-of-reach")).unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art",
+        ])
+        .env(CHILD, "1")
+        // The child spawns at the CANONICAL root (the service's own
+        // canonicalize stored the resolved spelling in the binding —
+        // macOS's /var symlink and Windows' 8.3 short form both
+        // differ from it; the child's current_dir then derives the
+        // matching descriptor).
+        .current_dir(root.canonicalize().unwrap())
+        .output()
+        .expect("spawn the new-process joint recovery");
+    assert!(
+        child.status.success(),
+        "the new-process joint recovery failed:\n{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    // THE FRONT DOOR: the recovered project also opens through the
+    // real CLI binary (a genuinely independent process, the
+    // operator's path).
+    let output = run_binary_in(&project, &["--app", "open", project.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "the CLI opens the recovered project: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // The CLI lists the SELECTED object (the front door's contract:
+    // one current object per listing) — the child's new edit is the
+    // recovered project's live truth.
+    assert!(
+        stdout.contains("object 1 \"Crate\" at [9.5, 8.0, -7.5]"),
+        "the CLI listing shows the recovered-and-continued project: {stdout}"
+    );
+    let _ = &report;
+    std::fs::remove_dir_all(root).unwrap();
 }

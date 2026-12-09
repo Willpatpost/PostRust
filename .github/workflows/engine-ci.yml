@@ -2905,13 +2905,13 @@ jobs:
           # workflow's own awk); no new binaries, the census stays
           # 81, ignored/result lines unmoved; the heavy sum control
           # moves 1047 -> 1061 in step.
-          expected=771
+          expected=775
           # (wave-1b, 2026-12-09) Windows runs 2 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=769 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=772 ;;
           esac
           expected_ignored=51
           expected_results=59
@@ -3054,7 +3054,7 @@ jobs:
           # lane tree 5aea367 (this step's awk, exit 0, zero
           # failures, seat-verified w/ teeth); the heavy sum
           # control moves 1004 -> 1008 in step.
-          expected=258
+          expected=259
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)
