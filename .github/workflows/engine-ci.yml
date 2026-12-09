@@ -646,7 +646,7 @@ jobs:
           # exit 0, zero failures); result lines unmoved (no new
           # test binary); the shard sum control moves 2059 -> 2061
           # in step.
-          expected=441
+          expected=447
           expected_results=9
           # G2 (project-review campaign, 2026-11-29): the R6 admission
           # battery — MEASURED on the merged tree 7d88941 (Linux,
@@ -2010,7 +2010,7 @@ jobs:
           # the E-1 lane tree (this step's awk, exit 0, zero
           # failures); the shard sum control moves 2059 -> 2061 in
           # step.
-          expected=441
+          expected=447
           expected_ignored=0
           expected_results=9
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-shard-renderer.log)
