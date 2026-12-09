@@ -702,8 +702,13 @@ fn the_head_read_refuses_every_length_but_the_exact_wire_form() {
     // smaller than the extension).
     for extra in [1u64, 3, 1 << 20, 1 << 32] {
         std::fs::write(root.join(HEAD_FILE), &legal).unwrap();
+        // A WRITE-mode handle, not append: on Windows an append-only
+        // handle carries FILE_APPEND_DATA without FILE_WRITE_DATA,
+        // and `SetEndOfFile` (set_len) refuses with access-denied —
+        // the CI corrective (the extension writes nothing; the
+        // legal bytes landed through the write above).
         let file = std::fs::File::options()
-            .append(true)
+            .write(true)
             .open(root.join(HEAD_FILE))
             .unwrap();
         file.set_len(legal.len() as u64 + extra).unwrap();

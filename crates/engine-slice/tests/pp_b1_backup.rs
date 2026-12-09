@@ -2169,7 +2169,7 @@ fn the_manifest_read_is_bounded_before_any_allocation() {
         std::fs::copy(dir.output().join("journal.t1"), set.join("journal.t1")).unwrap();
         std::fs::write(set.join("MANIFEST"), &real).unwrap();
         let file = std::fs::File::options()
-            .append(true)
+            .write(true)
             .open(set.join("MANIFEST"))
             .unwrap();
         file.set_len(MANIFEST_V4_MAX_BYTES + 1).unwrap();
@@ -2202,7 +2202,7 @@ fn the_manifest_read_is_bounded_before_any_allocation() {
         std::fs::copy(dir.output().join("journal.t1"), set.join("journal.t1")).unwrap();
         std::fs::write(set.join("MANIFEST"), &real).unwrap();
         let file = std::fs::File::options()
-            .append(true)
+            .write(true)
             .open(set.join("MANIFEST"))
             .unwrap();
         file.set_len(MANIFEST_V4_MAX_BYTES).unwrap();
@@ -2697,9 +2697,18 @@ fn a_read_only_backup_source_still_verifies_and_restores() {
     crossing.checkpoint().unwrap();
     drop(crossing);
     backup_campaign(&dir.db(), &dir.journal(), &dir.output()).unwrap();
-    let db_bytes = std::fs::read(dir.output().join("store.db")).unwrap();
-    let journal_bytes = std::fs::read(dir.output().join("journal.t1")).unwrap();
-    let manifest_bytes = std::fs::read(dir.output().join("MANIFEST")).unwrap();
+    // The byte-equality witnesses are the Unix leg's own (the
+    // Windows attribute leg below carries its own); the bindings
+    // live inside their block so neither composition sees an unused
+    // variable.
+    #[cfg(unix)]
+    let (db_bytes, journal_bytes, manifest_bytes) = {
+        (
+            std::fs::read(dir.output().join("store.db")).unwrap(),
+            std::fs::read(dir.output().join("journal.t1")).unwrap(),
+            std::fs::read(dir.output().join("MANIFEST")).unwrap(),
+        )
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -3088,7 +3097,7 @@ fn the_binding_creation_apis_refuse_unrepresentable_roots_before_any_mutation() 
     // the append (no binding object, the chain untouched), and the
     // bound-journal creation refuses a non-UTF-8 native root BEFORE
     // anything is created (no journal file, no directories).
-    use engine_persist::reclaim::{create_campaign_bound_journal, publish_journal_root_binding};
+    use engine_persist::reclaim::publish_journal_root_binding;
     let near = near_region_4();
     let (mut spine, mut director) = scenario_pair(150, &near);
     let dir = TestDir::new("review-binding-apis");
@@ -3131,6 +3140,7 @@ fn the_binding_creation_apis_refuse_unrepresentable_roots_before_any_mutation() 
     // (b) THE NON-UTF-8 ROOT, refused before anything is created.
     #[cfg(unix)]
     {
+        use engine_persist::reclaim::create_campaign_bound_journal;
         use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
         let mut name = dir.0.as_os_str().as_bytes().to_vec();
         name.extend_from_slice(b"/journal-\xff.t1");
@@ -3358,12 +3368,17 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
         std::fs::copy(project.join("store.db"), elsewhere.join("store.db")).unwrap();
         std::fs::copy(project.join("journal.t1"), elsewhere.join("journal.t1")).unwrap();
         let elsewhere_verbatim = elsewhere.canonicalize().unwrap();
-        let refusal = SessionCrossing::recover_at(
+        let refusal = match SessionCrossing::recover_at(
             &StoreLocation::Database(elsewhere.join("store.db")),
             &elsewhere_verbatim.join("journal.t1"),
             "fa20-spellings-distinct",
-        )
-        .expect_err("the relocated pair refuses at the distinct root");
+        ) {
+            Err(refusal) => refusal,
+            Ok((_spine, _director, crossing)) => {
+                drop(crossing);
+                panic!("the relocated pair refuses at the distinct root")
+            }
+        };
         assert!(
             matches!(
                 &refusal,
