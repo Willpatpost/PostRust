@@ -50,6 +50,24 @@
 //!   verified and returns the same reference. Different bytes are
 //!   a new identity (a new file; the old file stays — the journal
 //!   may still reference it).
+//! - **Staged publication** (FA-06, OWNER-RULED shape): a fresh
+//!   identity is published by STAGING — a temp name INSIDE the
+//!   assets directory (same filesystem, so the publication rename
+//!   is atomic; unique per attempt, so concurrent attempts never
+//!   interleave), write + flush, VERIFY the staged bytes (canonical
+//!   length, domain, hash), atomic rename to the identity name,
+//!   then sync the assets directory through the platform's real
+//!   arm (the achieved tier is RECORDED in the receipt, reusing the
+//!   backup tool's arm classification). An interruption at any
+//!   phase leaves at most an inert temp — the identity name only
+//!   ever holds complete verified bytes, so a retry can never meet
+//!   a prefix of a failed attempt read as corruption (the audit's
+//!   permanent-reimport-block defect). A killed writer's leftover
+//!   temp is inert garbage: never read, never swept (a sweep could
+//!   delete a concurrent writer's in-flight temp), bounded by the
+//!   number of interrupted attempts. A pre-existing file under the
+//!   identity that does not hash to its name is corruption —
+//!   fail-closed, never repaired, never renamed over.
 //! - **The preservation rule** (§1d): ADMISSION BEFORE ANY WRITE —
 //!   bytes that are not an admitted form refuse typed
 //!   ([`AssetError::Inadmissible`]) having touched nothing; the
@@ -61,7 +79,11 @@
 //!   itself stays usable (open, edit, save — the scene keeps the
 //!   reference, so restoring the file heals). A file whose bytes
 //!   do not hash to its name is [`AssetError::Corrupt`] — never
-//!   repaired, never deleted (the fail-closed discipline).
+//!   repaired, never deleted (the fail-closed discipline). Reads
+//!   are bounded by stat BEFORE any allocation trusts the file's
+//!   length (the persistence layout's own `load_object_at`
+//!   pattern): an oversize file refuses typed
+//!   ([`AssetError::Oversize`]).
 //! - **Journal flatness** (§1d, AGENTS.md priority 3):
 //!   registration writes ONLY the asset file; attaching records
 //!   only the fixed-size reference in the scene revision — the
@@ -76,17 +98,35 @@
 use std::fmt;
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use engine_core::wire::MAX_BYTE_LEN;
 use engine_persist::hash::{Hash, hash_object};
 use engine_persist::{MediumError, StoredObject};
 
-use super::super::service::{ProjectService, ServiceError, ServiceResult};
+use super::super::service::{ProjectService, SaveOutcome, ServiceError, ServiceResult};
 use super::{AssetKind, AssetRef};
+
+// (FA-06) The backup tool's directory-sync arm classification —
+// REUSED here (the pub enum) so the asset store records the same
+// per-platform vocabulary the backup tier publishes. The arms
+// themselves live in [`sync_assets_directory`] below (the backup
+// module's own `sync_directory` is private; promoting it to a
+// shared seam is a cross-file decision for the integration lead).
+use crate::backup::DirectorySyncMethod;
 
 /// The store's directory name under the project root (the editor
 /// convention §1d ratifies).
 const ASSET_DIR: &str = "assets";
+
+/// The store's documented per-asset byte bound — the persistence
+/// layout's own compile-time object ceiling (`MAX_OBJECT_BYTES` =
+/// [`MAX_BYTE_LEN`], local/layout.rs:171-195's `load_object_at`
+/// precedent), enforced by stat BEFORE any read allocates: an
+/// oversize file under an identity refuses typed without reserving
+/// resources proportional to an invalid length.
+const MAX_ASSET_BYTES: u64 = MAX_BYTE_LEN;
 
 /// A typed asset-store refusal (the na3 lesson — never a panic,
 /// never a stringly error on the store's paths).
@@ -105,6 +145,23 @@ pub enum AssetError {
     /// claims — fail-closed, evidence preserved (never repaired,
     /// never deleted).
     Corrupt { hash: Hash },
+    /// The OFFERED payload exceeds the store's documented per-asset
+    /// byte bound ([`MAX_ASSET_BYTES`]) — refused at admission,
+    /// BEFORE any staging or acknowledgment (the read-side bound's
+    /// write-side twin: an over-bound payload has no identity yet,
+    /// so this refusal names the length, never a hash).
+    PayloadOversize { len: u64, max: u64 },
+    /// A file under the identity exceeds the store's documented
+    /// per-asset byte bound ([`MAX_ASSET_BYTES`]) — refused by stat
+    /// BEFORE any read allocates (the persistence layout's own
+    /// `load_object_at` pattern).
+    Oversize { hash: Hash, len: u64, max: u64 },
+    /// The staged bytes failed verification before publication — a
+    /// torn write between the flush and the rename. The identity
+    /// name was never touched (FA-06: the final name only ever
+    /// holds complete verified bytes); the attempt's staging temp
+    /// was removed.
+    Unverified { hash: Hash },
     /// Filesystem I/O, with the operation and path for context.
     Io {
         op: &'static str,
@@ -127,6 +184,27 @@ impl fmt::Display for AssetError {
             }
             AssetError::Corrupt { hash } => {
                 write!(f, "the asset file for {hash} does not match its identity")
+            }
+            AssetError::Oversize { hash, len, max } => {
+                write!(
+                    f,
+                    "the asset file for {hash} is {len} bytes, above the store's \
+                     documented {max}-byte per-asset bound"
+                )
+            }
+            AssetError::PayloadOversize { len, max } => {
+                write!(
+                    f,
+                    "the offered asset payload is {len} bytes, above the store's \
+                     documented {max}-byte per-asset bound"
+                )
+            }
+            AssetError::Unverified { hash } => {
+                write!(
+                    f,
+                    "the staged bytes for {hash} failed verification before \
+                     publication (the identity name was never touched)"
+                )
             }
             AssetError::Io { op, path, source } => {
                 write!(f, "{op} at {path}: {source}")
@@ -152,6 +230,337 @@ fn asset_path(root: &Path, hash: &Hash) -> PathBuf {
     root.join(ASSET_DIR).join(hash.hex())
 }
 
+/// The durability tier one registration achieved (FA-06: the tier
+/// is RECORDED, never implied — power-loss durability is rechecked
+/// separately from ordinary process restart).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetDurability {
+    /// The bytes were staged on the same filesystem, flushed,
+    /// verified, published by atomic rename, and the assets
+    /// directory's entry synced through the platform's real arm
+    /// (the backup tool's arm classification, reused).
+    Published { directory_sync: DirectorySyncMethod },
+    /// An existing file under the identity was found and verified
+    /// (dedup): no bytes written; the publication's directory-sync
+    /// obligation is (re-)completed so the reference resolves AND
+    /// its directory entries are durable.
+    Reused,
+}
+
+/// The receipt for one asset registration: the reference the scene
+/// records plus the durability tier the publication achieved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegisteredAsset {
+    /// The registered asset's identity and pipeline.
+    pub reference: AssetRef,
+    /// What this registration did (and what proves it durable).
+    pub durability: AssetDurability,
+}
+
+// (FA-06) The publication fault points — the interrupted-write
+// corpus's phase boundaries. TEST-TIER ONLY (the crash-test-seams
+// discipline): the arming surface exists solely inside this
+/// module's battery; the production arm of [`trip_publication_fault`]
+/// is a constant no-op, so no fault control exists in any release
+/// shape. THREAD-LOCAL so concurrently-running batteries on other
+/// threads are unaffected (each test arms and trips on its own
+/// thread).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum PublicationFault {
+    /// `File::create` on the staging temp refuses.
+    TempCreate = 1,
+    /// The payload write stops partway: a prefix lands in the temp
+    /// (the crash shape — never at the identity name). TEST-ONLY
+    /// construction: no production path builds this fault, so the
+    /// variant compiles only where the seam's arming surface does.
+    #[cfg(test)]
+    PartialPayload = 2,
+    /// The staged file's `sync_all` refuses.
+    Flush = 3,
+    /// The atomic rename to the identity name refuses.
+    Publication = 4,
+    /// The project-root sync after the publication refuses — the
+    /// file IS published, but the newly created assets directory's
+    /// entry cannot be proven durable. TEST-ONLY construction (no
+    /// production path builds this fault).
+    #[cfg(test)]
+    RootSync = 5,
+}
+
+/// Arms one publication fault point on this thread (test-tier only;
+/// one-shot — the first registration to reach the point trips it).
+#[cfg(test)]
+fn arm_publication_fault(point: PublicationFault) {
+    ARMED_PUBLICATION_FAULT.with(|armed| armed.set(point as u8));
+}
+
+/// A test's armed fault point with panic-safe auto-disarm at scope
+/// exit: the harness reuses threads across battery entries, so a
+/// lingering arm could fault a LATER test's registration — the
+/// guard guarantees the arm lives only inside its owning test.
+#[cfg(test)]
+struct ArmedPublicationFault;
+
+#[cfg(test)]
+impl ArmedPublicationFault {
+    /// Arms `point` for this thread, returning the disarm guard.
+    fn new(point: PublicationFault) -> Self {
+        arm_publication_fault(point);
+        ArmedPublicationFault
+    }
+}
+
+#[cfg(test)]
+impl Drop for ArmedPublicationFault {
+    fn drop(&mut self) {
+        ARMED_PUBLICATION_FAULT.with(|armed| armed.set(0));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static ARMED_PUBLICATION_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether the armed fault point is `point`, consuming it if so
+/// (one-shot, this thread only).
+#[cfg(test)]
+fn publication_fault_armed(point: PublicationFault) -> bool {
+    ARMED_PUBLICATION_FAULT.with(|armed| armed.get() == point as u8) && {
+        ARMED_PUBLICATION_FAULT.with(|armed| armed.set(0));
+        true
+    }
+}
+
+/// Trips the armed fault point — the test-tier interruption seam.
+/// The production build's arm is the constant no-op.
+#[cfg(test)]
+fn trip_publication_fault(point: PublicationFault) -> io::Result<()> {
+    if publication_fault_armed(point) {
+        return Err(io::Error::other(format!(
+            "the armed publication fault point {point:?}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn trip_publication_fault(_point: PublicationFault) -> io::Result<()> {
+    Ok(())
+}
+
+/// The staging temp's name: `.<identity hex>.tmp-<pid>-<counter>`
+/// inside the assets directory itself — SAME filesystem, so the
+/// publication rename is atomic; UNIQUE per attempt (pid + a
+/// monotonic per-process counter), so a concurrent registration of
+/// the same identity never interleaves writes with this attempt's
+/// temp; NEVER the identity name, so an interruption at any phase
+/// leaves at most an inert temp (an unaddressable dot-prefixed
+/// name the store never reads), never a prefix at the identity
+/// (the audit's permanent-reimport-block defect). A temp left by a
+/// killed writer is inert garbage: never read, never swept (a
+/// sweep could delete a concurrent writer's in-flight temp — the
+/// same-identity prefix is not proof of abandonment), and bounded
+/// by the number of interrupted attempts.
+fn staging_path(dir: &Path, hash: &Hash) -> PathBuf {
+    static STAGING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = STAGING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    dir.join(format!(".{}.tmp-{}-{seq}", hash.hex(), std::process::id()))
+}
+
+/// The platform's real directory-sync arm — the backup tool's
+/// precedent (backup.rs's `sync_directory`), arms and
+/// classification: Unix fsyncs a read-only directory handle;
+/// Windows flushes a write handle opened with
+/// `FILE_FLAG_BACKUP_SEMANTICS` (std's `OpenOptions::custom_flags`).
+/// A directory entry that cannot be proven flushed is never
+/// reported as durable completion — failures propagate.
+fn sync_assets_directory(dir: &Path) -> Result<DirectorySyncMethod, io::Error> {
+    #[cfg(unix)]
+    {
+        let handle = fs::File::open(dir)?;
+        handle.sync_all()?;
+        Ok(DirectorySyncMethod::UnixDirectoryFsync)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let handle = fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)?;
+        handle.sync_all()?;
+        Ok(DirectorySyncMethod::WindowsBackupSemanticsFlush)
+    }
+}
+
+/// The stat-before-read bound plus the hash verification — the
+/// persistence layout's `load_object_at` pattern applied to the
+/// asset store: stat (NotFound → [`AssetError::Missing`], oversize
+/// → [`AssetError::Oversize`], both BEFORE any allocation trusts
+/// the length), read, hash-check against the identity (mismatch →
+/// [`AssetError::Corrupt`], never repaired).
+fn read_asset_verified(path: &Path, hash: &Hash) -> Result<Vec<u8>, AssetError> {
+    let metadata = fs::metadata(path).map_err(|source| match source.kind() {
+        io::ErrorKind::NotFound => AssetError::Missing { hash: *hash },
+        _ => AssetError::Io {
+            op: "stat the asset",
+            path: path.display().to_string(),
+            source,
+        },
+    })?;
+    if metadata.len() > MAX_ASSET_BYTES {
+        return Err(AssetError::Oversize {
+            hash: *hash,
+            len: metadata.len(),
+            max: MAX_ASSET_BYTES,
+        });
+    }
+    let bytes = fs::read(path).map_err(|source| AssetError::Io {
+        op: "read the asset",
+        path: path.display().to_string(),
+        source,
+    })?;
+    if hash_object(&bytes) != *hash {
+        return Err(AssetError::Corrupt { hash: *hash });
+    }
+    Ok(bytes)
+}
+
+/// Publishes admitted bytes under their identity: STAGE on the same
+/// filesystem (a temp name inside the assets directory), write and
+/// flush, VERIFY the staged bytes (canonical length, domain, hash
+/// — what is on the disk is what gets published), publish by
+/// atomic rename, then sync the assets directory through the
+/// platform's real arm. On any failure this attempt's temp is
+/// removed best-effort (a removal failure never masks the original
+/// refusal) and the identity name was never touched. When this
+/// call created the assets directory, the project root is synced
+/// too so the directory's own entry is durable.
+fn publish_asset(
+    dir: &Path,
+    root: &Path,
+    hash: &Hash,
+    payload: &[u8],
+) -> Result<AssetDurability, AssetError> {
+    let created_dir = !dir.exists();
+    fs::create_dir_all(dir).map_err(|source| AssetError::Io {
+        op: "create the assets directory",
+        path: dir.display().to_string(),
+        source,
+    })?;
+    let temp = staging_path(dir, hash);
+    let io_error = |op: &'static str, source: io::Error| AssetError::Io {
+        op,
+        path: temp.display().to_string(),
+        source,
+    };
+    let published = (|| -> Result<DirectorySyncMethod, AssetError> {
+        trip_publication_fault(PublicationFault::TempCreate)
+            .map_err(|source| io_error("create the staged asset", source))?;
+        let mut staged = fs::File::create(&temp)
+            .map_err(|source| io_error("create the staged asset", source))?;
+        write_staged_payload(&mut staged, payload)
+            .map_err(|source| io_error("write the staged asset", source))?;
+        trip_publication_fault(PublicationFault::Flush)
+            .map_err(|source| io_error("flush the staged asset", source))?;
+        staged
+            .sync_all()
+            .map_err(|source| io_error("flush the staged asset", source))?;
+        drop(staged);
+        // VERIFY the staged bytes — what is on the disk is what gets
+        // published: canonical length, the admitted domain form (a
+        // well-formed leading tag — the persistence store's own
+        // admission check, on a borrow), and the content identity. A
+        // torn write refuses here, before anything is published.
+        let observed =
+            fs::read(&temp).map_err(|source| io_error("verify the staged asset", source))?;
+        let mut peek = engine_core::Decoder::new(&observed);
+        let domain_admitted = peek
+            .read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")
+            .is_ok();
+        if observed.len() != payload.len() || !domain_admitted || hash_object(&observed) != *hash {
+            return Err(AssetError::Unverified { hash: *hash });
+        }
+        trip_publication_fault(PublicationFault::Publication)
+            .map_err(|source| io_error("publish the asset", source))?;
+        let path = asset_path(root, hash);
+        fs::rename(&temp, &path).map_err(|source| AssetError::Io {
+            op: "publish the asset",
+            path: path.display().to_string(),
+            source,
+        })?;
+        sync_assets_directory(dir).map_err(|source| AssetError::Io {
+            op: "sync the assets directory",
+            path: dir.display().to_string(),
+            source,
+        })
+    })();
+    match published {
+        Ok(directory_sync) => {
+            if created_dir {
+                // The publication itself succeeded; the newly
+                // created directory's own entry in the project
+                // root must still be proven flushed — the honest
+                // refusal, never a silent durability claim (the
+                // review's should-fix 3: the file IS published, and
+                // the refusal leaves an UNACKNOWLEDGED reference
+                // whose directory entry was never proven durable —
+                // the reuse path below completes the obligation).
+                // The fault trip is the test seam's arm (statement-
+                // gated: the variant exists only in test builds).
+                #[cfg(test)]
+                trip_publication_fault(PublicationFault::RootSync).map_err(|source| {
+                    AssetError::Io {
+                        op: "sync the project root after creating the assets directory",
+                        path: root.display().to_string(),
+                        source,
+                    }
+                })?;
+                sync_assets_directory(root).map_err(|source| AssetError::Io {
+                    op: "sync the project root after creating the assets directory",
+                    path: root.display().to_string(),
+                    source,
+                })?;
+            }
+            Ok(AssetDurability::Published { directory_sync })
+        }
+        Err(error) => {
+            // The directory this attempt created stays (it may
+            // hold nothing yet, but a later registration reuses
+            // it); its entry in the project root gets the same
+            // best-effort flush so the shape is not lost to a
+            // crash before the next publication.
+            if created_dir {
+                let _ = sync_assets_directory(root);
+            }
+            // This attempt's temp, best-effort: never another
+            // writer's file (the name is unique to this attempt).
+            let _ = fs::remove_file(&temp);
+            Err(error)
+        }
+    }
+}
+
+/// Writes the staged payload — the partial-payload fault point
+/// interrupts the write partway (the interrupted-write crash
+/// shape: a prefix in the temp, never at the identity name). The
+/// fault check exists only in test builds; the production arm
+/// writes the whole payload.
+fn write_staged_payload(staged: &mut fs::File, payload: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    if publication_fault_armed(PublicationFault::PartialPayload) {
+        let half = payload.len() / 2;
+        staged.write_all(&payload[..half])?;
+        return Err(io::Error::other(
+            "the armed publication fault point PartialPayload",
+        ));
+    }
+    staged.write_all(payload)
+}
+
 // F-15 (R2-D0 §8 D2, corrected on this lane): the production
 // consumer is the D2 PROJECT SERVICE itself, not a future caller.
 // `ProjectService` exposes register/read/verify/attach on the one
@@ -163,50 +572,86 @@ fn asset_path(root: &Path, hash: &Hash) -> PathBuf {
 impl ProjectService {
     /// Registers admitted asset bytes into the project's asset
     /// store and returns their reference (the identity + the kind
-    /// naming the pipeline the bytes feed). ADMISSION BEFORE ANY
-    /// WRITE (the preservation rule): bytes that are not an
-    /// admitted form refuse typed having touched nothing. The same
-    /// bytes registered twice are ONE asset — the identity is the
-    /// content hash the persistence store already mints (reused,
-    /// never re-derived), so a re-registration finds the file
-    /// present and hash-verified and returns the same reference
-    /// (dedup and reimport detection by hash comparison, §1d).
-    pub fn register_asset(&self, kind: AssetKind, bytes: Vec<u8>) -> Result<AssetRef, AssetError> {
+    /// naming the pipeline the bytes feed) together with the
+    /// durability tier the publication achieved. ADMISSION BEFORE
+    /// ANY WRITE (the preservation rule): bytes that are not an
+    /// admitted form refuse typed having touched nothing.
+    ///
+    /// The publication is STAGED (FA-06): the same bytes registered
+    /// twice are ONE asset — the identity is the content hash the
+    /// persistence store already mints (reused, never re-derived),
+    /// so a re-registration finds the file present and hash-verified
+    /// and reuses it (dedup and reimport detection by hash
+    /// comparison, §1d; the receipt records the reuse). Otherwise
+    /// the bytes are staged under a temp name INSIDE the assets
+    /// directory (same filesystem, so the publication rename is
+    /// atomic), written and flushed, VERIFIED (canonical length,
+    /// domain, hash), published by the atomic rename, and the
+    /// assets directory's entry synced through the platform's real
+    /// arm (the achieved tier is recorded, never implied). An
+    /// interruption at any phase leaves at most an inert temp — the
+    /// identity name only ever holds complete verified bytes, so a
+    /// retry can never meet a prefix of this attempt read as
+    /// corruption (the audit's permanent-reimport-block defect). A
+    /// pre-existing file under the identity that does not hash to
+    /// its name is corruption — fail-closed, never repaired, never
+    /// renamed over. The write touches ONLY this file and the
+    /// assets directory: the journal and the store database are
+    /// unchanged (priority 3).
+    pub fn register_asset(
+        &self,
+        kind: AssetKind,
+        bytes: Vec<u8>,
+    ) -> Result<RegisteredAsset, AssetError> {
+        // The write-side bound (the review's should-fix 4): the
+        // payload is checked against the store's documented
+        // per-asset ceiling BEFORE any staging or acknowledgment —
+        // an over-bound payload must never be acknowledged as a
+        // reference every later read would refuse by stat.
+        if bytes.len() as u64 > MAX_ASSET_BYTES {
+            return Err(AssetError::PayloadOversize {
+                len: bytes.len() as u64,
+                max: MAX_ASSET_BYTES,
+            });
+        }
         let object =
             StoredObject::new(bytes).map_err(|refusal| AssetError::Inadmissible { refusal })?;
         let hash = object.hash();
+        let dir = self.root().join(ASSET_DIR);
         let path = asset_path(self.root(), &hash);
+        // The identity is already stored: verify it (the
+        // stat-before-read bound, then the hash) and dedup onto it
+        // — never repaired, never replaced. The reuse path also
+        // COMPLETES the publication's durability obligation (the
+        // review's should-fix 3): a prior attempt may have
+        // published the file but failed the directory syncs (an
+        // unacknowledged reference), so the reuse re-runs both —
+        // `Reused` honestly means "the reference resolves AND its
+        // directory entries are durable", and a sync that cannot
+        // complete refuses rather than silently assuming the
+        // obligation away.
         if path.exists() {
-            // The identity is already stored: verify it (a file
-            // that does not hash to its name is corruption —
-            // fail-closed, never repaired) and dedup onto it.
-            let stored = fs::read(&path).map_err(|source| AssetError::Io {
-                op: "read the registered asset",
-                path: path.display().to_string(),
+            read_asset_verified(&path, &hash)?;
+            sync_assets_directory(&dir).map_err(|source| AssetError::Io {
+                op: "sync the assets directory",
+                path: dir.display().to_string(),
                 source,
             })?;
-            if hash_object(&stored) != hash {
-                return Err(AssetError::Corrupt { hash });
-            }
-            return Ok(AssetRef { kind, hash });
+            sync_assets_directory(self.root()).map_err(|source| AssetError::Io {
+                op: "sync the project root",
+                path: self.root().display().to_string(),
+                source,
+            })?;
+            return Ok(RegisteredAsset {
+                reference: AssetRef { kind, hash },
+                durability: AssetDurability::Reused,
+            });
         }
-        // The first registration creates the store's directory
-        // (lazily — an assetless project's on-disk form is the
-        // pre-asset form's) and writes the bytes under their
-        // identity. The write touches ONLY this file: the journal
-        // and the store database are unchanged (priority 3).
-        let dir = self.root().join(ASSET_DIR);
-        fs::create_dir_all(&dir).map_err(|source| AssetError::Io {
-            op: "create the assets directory",
-            path: dir.display().to_string(),
-            source,
-        })?;
-        fs::write(&path, object.into_bytes()).map_err(|source| AssetError::Io {
-            op: "write the registered asset",
-            path: path.display().to_string(),
-            source,
-        })?;
-        Ok(AssetRef { kind, hash })
+        let durability = publish_asset(&dir, self.root(), &hash, &object.into_bytes())?;
+        Ok(RegisteredAsset {
+            reference: AssetRef { kind, hash },
+            durability,
+        })
     }
 
     /// Records an asset reference in the versioned authored scene,
@@ -239,13 +684,25 @@ impl ProjectService {
         object.assets.insert(at, reference);
         // The value-producing edit: the runtime never mutates the
         // document in place; the service adopts the new value only
-        // after the append is accepted.
+        // after the append is accepted. The save receipt's no-op
+        // arm cannot arise here (the reference change makes the
+        // candidate differ from the stored value) but stays total:
+        // an already-stored value needs no durability claim.
         let edited = self.document().with_object(object).map_err(|error| {
             ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
         })?;
         match self.save_document(&edited)? {
-            engine_persist::AppendOutcome::Accepted { .. } => Ok(()),
-            outcome => Err(ServiceError::Durability(outcome)),
+            SaveOutcome {
+                durability: None, ..
+            } => Ok(()),
+            SaveOutcome {
+                durability: Some(engine_persist::AppendOutcome::Accepted { .. }),
+                ..
+            } => Ok(()),
+            SaveOutcome {
+                durability: Some(outcome),
+                ..
+            } => Err(ServiceError::Durability(outcome)),
         }
     }
 
@@ -256,28 +713,16 @@ impl ProjectService {
 
     /// Reads an asset's bytes back from the store, verifying them
     /// against the reference's identity (integrity — the store's
-    /// only claim). A missing file refuses typed
-    /// ([`AssetError::Missing`]) with the project unaffected; a
-    /// file that does not hash to its name refuses typed
-    /// ([`AssetError::Corrupt`]) — never repaired.
+    /// only claim). The read is bounded by stat BEFORE any
+    /// allocation trusts the file's length (the persistence
+    /// layout's `load_object_at` pattern): a missing file refuses
+    /// typed ([`AssetError::Missing`]) with the project unaffected;
+    /// an oversize file refuses typed
+    /// ([`AssetError::Oversize`]); a file that does not hash to its
+    /// name refuses typed ([`AssetError::Corrupt`]) — never
+    /// repaired.
     pub fn read_asset(&self, reference: &AssetRef) -> Result<Vec<u8>, AssetError> {
-        let path = asset_path(self.root(), &reference.hash);
-        let bytes = fs::read(&path).map_err(|source| match source.kind() {
-            io::ErrorKind::NotFound => AssetError::Missing {
-                hash: reference.hash,
-            },
-            _ => AssetError::Io {
-                op: "read the asset",
-                path: path.display().to_string(),
-                source,
-            },
-        })?;
-        if hash_object(&bytes) != reference.hash {
-            return Err(AssetError::Corrupt {
-                hash: reference.hash,
-            });
-        }
-        Ok(bytes)
+        read_asset_verified(&asset_path(self.root(), &reference.hash), &reference.hash)
     }
 
     /// Verifies a reference's stored bytes against its identity —
@@ -763,10 +1208,12 @@ mod tests {
         let bytes = admitted_bytes(b"m5b-dedup-payload", 512);
         let first = project
             .register_asset(AssetKind::StaticMesh, bytes.clone())
-            .unwrap();
+            .unwrap()
+            .reference;
         let second = project
             .register_asset(AssetKind::StaticMesh, bytes.clone())
-            .unwrap();
+            .unwrap()
+            .reference;
         assert_eq!(
             first, second,
             "the same bytes register one asset with one identity"
@@ -802,7 +1249,8 @@ mod tests {
         let twin = ProjectService::create(&twin_dir).unwrap();
         let again = twin
             .register_asset(AssetKind::StaticMesh, bytes.clone())
-            .unwrap();
+            .unwrap()
+            .reference;
         assert_eq!(again, first, "the identity is stable across projects");
         assert_eq!(
             fs::read(twin_dir.join(ASSET_DIR).join(first.hash.hex())).unwrap(),
@@ -827,10 +1275,12 @@ mod tests {
         let mut project = ProjectService::create(&dir).unwrap();
         let first = project
             .register_asset(AssetKind::StaticMesh, admitted_bytes(b"m5b-asset-a", 256))
-            .unwrap();
+            .unwrap()
+            .reference;
         let second = project
             .register_asset(AssetKind::StaticMesh, admitted_bytes(b"m5b-asset-b", 256))
-            .unwrap();
+            .unwrap()
+            .reference;
         assert_ne!(
             first.hash, second.hash,
             "different bytes are a new identity"
@@ -879,7 +1329,8 @@ mod tests {
         let bytes = admitted_bytes(b"m5b-working-asset", 512);
         let reference = project
             .register_asset(AssetKind::StaticMesh, bytes.clone())
-            .unwrap();
+            .unwrap()
+            .reference;
         project.attach_asset(reference).unwrap();
         project.close().unwrap();
 
@@ -944,7 +1395,8 @@ mod tests {
         let bytes = admitted_bytes(b"m5b-missing-asset", 256);
         let reference = project
             .register_asset(AssetKind::StaticMesh, bytes.clone())
-            .unwrap();
+            .unwrap()
+            .reference;
         project.attach_asset(reference).unwrap();
         project.close().unwrap();
 
@@ -1029,7 +1481,8 @@ mod tests {
         let before = (size(&dir.join("journal.t1")), size(&dir.join("store.db")));
         let reference = project
             .register_asset(AssetKind::StaticMesh, large.clone())
-            .unwrap();
+            .unwrap()
+            .reference;
         let after_register = (size(&dir.join("journal.t1")), size(&dir.join("store.db")));
         assert_eq!(
             after_register, before,
@@ -1048,7 +1501,10 @@ mod tests {
             size(&twin_dir.join("journal.t1")),
             size(&twin_dir.join("store.db")),
         );
-        let small_reference = twin.register_asset(AssetKind::StaticMesh, small).unwrap();
+        let small_reference = twin
+            .register_asset(AssetKind::StaticMesh, small)
+            .unwrap()
+            .reference;
         let twin_after_register = (
             size(&twin_dir.join("journal.t1")),
             size(&twin_dir.join("store.db")),
@@ -1085,6 +1541,453 @@ mod tests {
                 );
             }
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // ------------------------------------------------- the FA-06 corpus
+    // (the staged-publication contract). At the base tree
+    // `register_asset` fs::write's DIRECTLY to the final identity
+    // name — an interruption between the write and the flush leaves
+    // a PREFIX at the identity, which every retry then reads as
+    // Corrupt (the audit's permanent reimport block). The ruled
+    // shape below is compile-RED at that base: the receipt, the
+    // fault seam, and the staged phases did not exist there.
+
+    /// The store's file names (sorted), temps included — the
+    /// corpus's on-disk-state witness.
+    fn store_entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir.join(ASSET_DIR))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// WITNESS (FA-06, the staged publication): a successful
+    /// registration stages, verifies, publishes atomically, and
+    /// syncs the assets directory through the platform's real arm —
+    /// the receipt RECORDS the achieved tier (the backup tool's arm
+    /// classification, reused), the identity name holds exactly the
+    /// offered bytes, and NO staging temp remains. The second
+    /// registration of the same bytes reuses the verified file
+    /// (dedup, nothing written), and the registered reference
+    /// resolves end to end: attach, close, reopen, read — a
+    /// recovered document always resolves its acknowledged
+    /// reference.
+    #[test]
+    fn publication_is_staged_verified_atomically_published_and_reused() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"fa06-publication", 2048);
+
+        let registered = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        let reference = registered.reference;
+        #[cfg(unix)]
+        assert_eq!(
+            registered.durability,
+            AssetDurability::Published {
+                directory_sync: DirectorySyncMethod::UnixDirectoryFsync,
+            },
+            "the receipt records the platform's real arm"
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            registered.durability,
+            AssetDurability::Published {
+                directory_sync: DirectorySyncMethod::WindowsBackupSemanticsFlush,
+            },
+            "the receipt records the platform's real arm"
+        );
+        // The identity name holds exactly the offered bytes, and no
+        // staging temp remains.
+        assert_eq!(
+            store_entries(&dir),
+            vec![reference.hash.hex()],
+            "one identity-named file, no leftover temp"
+        );
+        assert_eq!(
+            fs::read(dir.join(ASSET_DIR).join(reference.hash.hex())).unwrap(),
+            bytes
+        );
+
+        // Two registrations of matching bytes: the second reuses the
+        // verified file, writing nothing.
+        let second = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        assert_eq!(second.reference, reference);
+        assert_eq!(second.durability, AssetDurability::Reused);
+        assert_eq!(store_entries(&dir), vec![reference.hash.hex()]);
+
+        // The acknowledged reference resolves end to end.
+        project.attach_asset(reference).unwrap();
+        project.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.asset_references(), &[reference]);
+        assert_eq!(reopened.read_asset(&reference).unwrap(), bytes);
+        reopened.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, the interrupted publication): each phase
+    /// boundary refuses typed with the identity name UNTOUCHED —
+    /// temporary creation, a partial payload (the crash shape: a
+    /// prefix lands in the TEMP, never at the identity name), the
+    /// flush, and the publication rename — and this attempt's temp
+    /// is removed on every refusal, so the store holds nothing
+    /// identity-named and nothing staged. The four fault points run
+    /// in ONE test on one thread (the seam is thread-local and
+    /// one-shot).
+    #[test]
+    fn an_interrupted_publication_leaves_the_identity_name_untouched() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"fa06-interrupted", 2048);
+        let identity = hash_object(&bytes);
+        let final_path = dir.join(ASSET_DIR).join(identity.hex());
+
+        for point in [
+            PublicationFault::TempCreate,
+            PublicationFault::PartialPayload,
+            PublicationFault::Flush,
+            PublicationFault::Publication,
+        ] {
+            let _fault = ArmedPublicationFault::new(point);
+            let refused = project
+                .register_asset(AssetKind::StaticMesh, bytes.clone())
+                .unwrap_err();
+            assert!(
+                matches!(refused, AssetError::Io { .. }),
+                "{point:?}: the interruption surfaces as the typed I/O refusal: {refused:?}"
+            );
+            assert!(
+                !final_path.exists(),
+                "{point:?}: the identity name was never touched"
+            );
+            assert!(
+                store_entries(&dir).is_empty(),
+                "{point:?}: this attempt's temp was removed on the refusal"
+            );
+        }
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, the retry): after an interrupted publication
+    /// (the partial-payload crash shape) the retry succeeds — the
+    /// identity name only ever holds complete verified bytes, so the
+    /// retry can never meet a prefix of the failed attempt read as
+    /// corruption (the base tree's permanent reimport block). A
+    /// temp left by a KILLED writer (not an in-process refusal —
+    /// that writer had no cleanup opportunity) stays inert: never
+    /// read, never swept, never blocking anything.
+    #[test]
+    fn a_retry_after_an_interrupted_publication_succeeds() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"fa06-retry", 2048);
+        let identity = hash_object(&bytes);
+
+        // The interrupted attempt: a prefix lands in the temp, the
+        // refusal removes it, the identity name is untouched.
+        let _fault = ArmedPublicationFault::new(PublicationFault::PartialPayload);
+        project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap_err();
+        assert!(!dir.join(ASSET_DIR).join(identity.hex()).exists());
+
+        // The killed writer's leftover temp (hand-placed — the shape
+        // a process kill between the write and the rename leaves).
+        let stale = dir
+            .join(ASSET_DIR)
+            .join(format!(".{}.tmp-killed-writer", identity.hex()));
+        fs::write(&stale, b"a stale prefix from a killed writer").unwrap();
+
+        // The retry: publishes, and the stale temp is inert.
+        let registered = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        assert_eq!(registered.reference.hash, identity);
+        assert!(matches!(
+            registered.durability,
+            AssetDurability::Published { .. }
+        ));
+        assert_eq!(
+            project.read_asset(&registered.reference).unwrap(),
+            bytes,
+            "the retry's publication is complete and verified"
+        );
+        let mut entries = store_entries(&dir);
+        assert!(
+            entries.contains(&identity.hex()),
+            "the identity name holds the published bytes"
+        );
+        entries.retain(|name| name != &identity.hex());
+        assert!(
+            entries.iter().all(|name| name.starts_with('.')),
+            "only the inert dot-prefixed killed-writer temp remains"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, the corrupt-final rule): a pre-existing file
+    /// under the identity that does not hash to its name refuses
+    /// Corrupt on registration AND on read — never repaired, never
+    /// renamed over by a fresh publication of the same identity's
+    /// bytes (the evidence is preserved for the operator).
+    #[test]
+    fn a_pre_existing_corrupt_final_file_refuses_and_is_never_repaired() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"fa06-corrupt-final", 1024);
+        let registered = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        let reference = registered.reference;
+        let path = dir.join(ASSET_DIR).join(reference.hash.hex());
+
+        // Tamper the published file: every later operation refuses.
+        fs::write(&path, b"tampered evidence").unwrap();
+        let refused = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap_err();
+        assert!(
+            matches!(refused, AssetError::Corrupt { hash } if hash == reference.hash),
+            "the re-registration of the same identity refuses Corrupt: {refused:?}"
+        );
+        assert!(
+            matches!(
+                project.read_asset(&reference),
+                Err(AssetError::Corrupt { .. })
+            ),
+            "the read refuses Corrupt"
+        );
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            b"tampered evidence",
+            "the corrupt evidence is preserved, never repaired or replaced"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, the stat-before-read bound — the persistence
+    /// layout's `load_object_at` pattern): an oversize file under
+    /// the identity refuses typed by its STAT, before any read
+    /// allocates a buffer proportional to the bogus length — on
+    /// read, on verify, and on the registration's reuse path alike.
+    /// The fixture is sparse (a 4 GiB + 1 logical length costs
+    /// nothing on disk); the typed Oversize refusal is itself the
+    /// proof the bound fired before the read.
+    #[test]
+    fn an_oversize_asset_file_refuses_by_stat_before_the_read_allocates() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"fa06-oversize", 64);
+        let registered = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        let reference = registered.reference;
+        let path = dir.join(ASSET_DIR).join(reference.hash.hex());
+
+        // The oversize shape: a sparse file one byte past the bound.
+        let oversized = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        oversized.set_len(MAX_ASSET_BYTES + 1).unwrap();
+        drop(oversized);
+
+        let oversize = |error: AssetError| {
+            matches!(
+                error,
+                AssetError::Oversize {
+                    hash,
+                    len,
+                    max,
+                } if hash == reference.hash
+                    && len == MAX_ASSET_BYTES + 1
+                    && max == MAX_ASSET_BYTES
+            )
+        };
+        assert!(
+            oversize(project.read_asset(&reference).unwrap_err()),
+            "the read refuses by stat, before any allocation trusts the length"
+        );
+        assert!(oversize(project.verify_asset(&reference).unwrap_err()));
+        assert!(
+            oversize(
+                project
+                    .register_asset(AssetKind::StaticMesh, bytes.clone())
+                    .unwrap_err()
+            ),
+            "the registration's reuse path takes the same stat bound"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, the review's should-fix 3): the durability
+    /// obligation is never lost on reuse. A publication that
+    /// published the file but failed the project-root sync refuses
+    /// (the unacknowledged reference is honest about what is NOT
+    /// proven); the file under the identity exists and verifies; and
+    /// the NEXT identical registration — the reuse path — completes
+    /// the obligation (both directory syncs re-run) and only then
+    /// acknowledges the reference as `Reused`.
+    #[test]
+    fn a_failed_root_syncs_durability_obligation_is_completed_on_reuse() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"fa06-root-sync", 512);
+        let identity = hash_object(&bytes);
+
+        // The publication fails at the root sync: the file IS
+        // published (it exists and verifies), the reference is NOT
+        // acknowledged.
+        let _fault = ArmedPublicationFault::new(PublicationFault::RootSync);
+        let refused = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap_err();
+        assert!(
+            matches!(refused, AssetError::Io { .. }),
+            "the root-sync failure refuses: {refused:?}"
+        );
+        let final_path = dir.join(ASSET_DIR).join(identity.hex());
+        assert!(final_path.exists(), "the file was published");
+        assert_eq!(
+            project
+                .read_asset(&AssetRef {
+                    kind: AssetKind::StaticMesh,
+                    hash: identity,
+                })
+                .unwrap(),
+            bytes,
+            "the published file verifies"
+        );
+
+        // The reuse completes the obligation and acknowledges.
+        let reused = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        assert_eq!(reused.reference.hash, identity);
+        assert_eq!(reused.durability, AssetDurability::Reused);
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, the review's should-fix 4 — the write-side
+    /// bound): an offered payload above the store's documented
+    /// per-asset ceiling refuses at ADMISSION, before any staging or
+    /// acknowledgment — never a reference whose every later read
+    /// would refuse by stat. The fixture is one byte past the bound
+    /// with a well-formed leading tag (the zero pages are never
+    /// touched, so the allocation is virtual).
+    #[test]
+    fn an_oversize_payload_refuses_at_admission_before_any_staging() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+
+        let tag = {
+            let mut encoder = Encoder::new();
+            encoder.write_str("postrust/admitted-mesh/1");
+            encoder.into_bytes()
+        };
+        let mut payload = vec![0u8; (MAX_ASSET_BYTES + 1) as usize];
+        payload[..tag.len()].copy_from_slice(&tag);
+        let refused = project
+            .register_asset(AssetKind::StaticMesh, payload)
+            .unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                AssetError::PayloadOversize { len, max }
+                    if len == MAX_ASSET_BYTES + 1 && max == MAX_ASSET_BYTES
+            ),
+            "the write-side bound refuses typed at admission: {refused:?}"
+        );
+        // Nothing was staged or published: the store directory
+        // holds no file at all.
+        assert!(
+            !dir.join(ASSET_DIR).exists(),
+            "the refused payload touched nothing"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, cleanup vs the concurrent writer): a
+    /// registration that finds a concurrent writer's PUBLISHED file
+    /// under the identity reuses it (verified — nothing staged,
+    /// nothing renamed over), and a failed attempt's cleanup removes
+    /// ONLY the temp that attempt created: a foreign staging temp is
+    /// never touched (the same-identity prefix of a dot-temp name is
+    /// not proof of abandonment; sweeping it could delete an
+    /// in-flight publication).
+    #[test]
+    fn cleanup_never_removes_a_concurrent_writers_valid_file() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+        let theirs = admitted_bytes(b"fa06-concurrent-theirs", 1024);
+        let ours = admitted_bytes(b"fa06-concurrent-ours", 1024);
+
+        // The concurrent writer's PUBLISHED file (their attempt
+        // completed) and their in-flight temp under THEIR identity.
+        fs::create_dir_all(dir.join(ASSET_DIR)).unwrap();
+        fs::write(
+            dir.join(ASSET_DIR).join(hash_object(&theirs).hex()),
+            &theirs,
+        )
+        .unwrap();
+        let foreign_temp = dir.join(ASSET_DIR).join(format!(
+            ".{}.tmp-concurrent-writer",
+            hash_object(&theirs).hex()
+        ));
+        fs::write(&foreign_temp, b"their in-flight staged bytes").unwrap();
+
+        // A registration of THEIR identity's bytes: their published
+        // file is found and REUSED — verified, never replaced, their
+        // temp never touched.
+        let reused = project
+            .register_asset(AssetKind::StaticMesh, theirs.clone())
+            .unwrap();
+        assert_eq!(
+            reused.durability,
+            AssetDurability::Reused,
+            "the concurrent writer's valid file is reused, never renamed over"
+        );
+        assert_eq!(project.read_asset(&reused.reference).unwrap(), theirs);
+
+        // OUR failed publication of a DIFFERENT identity: our own
+        // temp is removed on the refusal, their file and their temp
+        // survive untouched.
+        let _fault = ArmedPublicationFault::new(PublicationFault::PartialPayload);
+        let refused = project
+            .register_asset(AssetKind::StaticMesh, ours.clone())
+            .unwrap_err();
+        assert!(matches!(refused, AssetError::Io { .. }), "{refused:?}");
+        assert!(
+            !dir.join(ASSET_DIR).join(hash_object(&ours).hex()).exists(),
+            "our interrupted identity was never published"
+        );
+        assert_eq!(
+            store_entries(&dir),
+            vec![
+                format!(".{}.tmp-concurrent-writer", hash_object(&theirs).hex()),
+                hash_object(&theirs).hex(),
+            ],
+            "only OUR temp was removed; their file and temp were never touched"
+        );
+        project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 }

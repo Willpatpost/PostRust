@@ -56,7 +56,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -111,6 +111,19 @@ pub(crate) const HEAD_TMP: &str = "HEAD.tmp";
 /// source (binaries predating the tombstone cannot be made to honor
 /// it; the ratified documented operational limitation).
 pub(crate) const MIGRATED_MARKER: &str = "MIGRATED";
+
+/// The HEAD file's EXACT legal byte length — the fixed wire form a
+/// publication ever writes (the domain tag, the `u32` version, the
+/// hash; see `publish_head`). (FA-15) The read refuses a longer
+/// file at the stat, BEFORE the file is opened or one byte
+/// allocated — the retired `fs::read` read whatever the file held,
+/// so an oversized HEAD (a tampered or foreign file) was an
+/// unbounded allocation. Every shorter file still reaches the
+/// decoder, whose `Truncated` refusal classifies it.
+pub(crate) const HEAD_WIRE_BYTES: u64 = HEAD_DOMAIN_PREFIX_BYTES + 4 + 8 + Hash::WIDTH;
+/// The HEAD wire's length-prefixed domain tag (the `write_str`
+/// form: an 8-byte count plus the tag's bytes).
+const HEAD_DOMAIN_PREFIX_BYTES: u64 = 8 + HEAD_DOMAIN.len() as u64;
 
 /// Documented maximum for a stored object's size (matches the Batch 1
 /// byte-length maximum; enforced by stat before any read allocates).
@@ -500,13 +513,30 @@ impl CanonicalMedium for LocalFileMedium {
 
 /// Reads and decodes the authoritative HEAD file at a store root —
 /// the raw, cursor-free read (the offline migration's cutover
-/// recheck under its own held lock, PP-B1 §6.1).
+/// recheck under its own held lock, PP-B1 §6.1). (FA-15) The read
+/// is BOUNDED at the wire's exact legal length, the object loads'
+/// own stat-before-read discipline: an oversized HEAD refuses at
+/// the stat with the typed `CorruptHead` BEFORE the file is opened
+/// (a very large sparse HEAD never allocates — the retired
+/// `fs::read` read whatever the file held), the opened stream is
+/// itself capped (a file that grew past its stat is caught by the
+/// one-byte probe, never by over-reading), and every shorter file
+/// still reaches the decoder, whose `Truncated` refusal classifies
+/// it as the corrupt head it is.
 pub(crate) fn read_head_at(root: &Path) -> Result<Option<Hash>, MediumError> {
     let path = root.join(HEAD_FILE);
-    let bytes = match fs::read(&path) {
+    let bytes = match read_head_bounded(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(io_err("read HEAD", &path, e)),
+        Err(HeadReadError::Absent) => return Ok(None),
+        Err(HeadReadError::Oversize { observed }) => {
+            return Err(MediumError::CorruptHead {
+                detail: format!(
+                    "the HEAD file is {observed} bytes — over the {HEAD_WIRE_BYTES}-byte \
+                     exact legal length of the HEAD wire form (a tampered or foreign file)"
+                ),
+            });
+        }
+        Err(HeadReadError::Io(source)) => return Err(io_err("read HEAD", &path, source)),
     };
     let corrupt = |error: engine_core::SaveError| MediumError::CorruptHead {
         detail: error.to_string(),
@@ -525,6 +555,51 @@ pub(crate) fn read_head_at(root: &Path) -> Result<Option<Hash>, MediumError> {
     })?;
     dec.finish().map_err(corrupt)?;
     Ok(Some(id))
+}
+
+/// (FA-15) The bounded HEAD read's typed failure classes: the
+/// absent file (the no-HEAD store), the over-bound length (the
+/// stat's and the growth probe's shared refusal), and the raw I/O.
+enum HeadReadError {
+    Absent,
+    Oversize { observed: u64 },
+    Io(io::Error),
+}
+
+/// (FA-15) The bounded HEAD read — `read_journal_bytes`'s own
+/// discipline at the HEAD wire's exact length: the stat refuses an
+/// over-bound file before it is opened, the open reserves exactly
+/// the stat length (≤ the bound), the stream is capped at the
+/// bound, and one further byte is probed so a file that grew past
+/// its stat refuses identically instead of over-reading.
+fn read_head_bounded(path: &Path) -> Result<Vec<u8>, HeadReadError> {
+    let metadata = fs::metadata(path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => HeadReadError::Absent,
+        _ => HeadReadError::Io(e),
+    })?;
+    if metadata.len() > HEAD_WIRE_BYTES {
+        return Err(HeadReadError::Oversize {
+            observed: metadata.len(),
+        });
+    }
+    let mut file = File::open(path).map_err(HeadReadError::Io)?;
+    let mut bytes = Vec::new();
+    let capacity = usize::try_from(metadata.len())
+        .map_err(|_| HeadReadError::Io(io::Error::from(io::ErrorKind::OutOfMemory)))?;
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(|_| HeadReadError::Io(io::Error::from(io::ErrorKind::OutOfMemory)))?;
+    (&mut file)
+        .take(HEAD_WIRE_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(HeadReadError::Io)?;
+    if bytes.len() as u64 == HEAD_WIRE_BYTES && file.read(&mut [0]).map_err(HeadReadError::Io)? != 0
+    {
+        return Err(HeadReadError::Oversize {
+            observed: HEAD_WIRE_BYTES + 1,
+        });
+    }
+    Ok(bytes)
 }
 
 fn io_err(op: &'static str, path: &Path, source: io::Error) -> MediumError {

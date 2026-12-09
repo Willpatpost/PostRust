@@ -44,6 +44,41 @@
 //!   pre-E5 algorithm already got right, pinned so the fix cannot
 //!   regress them.
 //!
+//! FA-03 (2026-12-08) — the contributing-input watch set, the same
+//! way: the tests below pin that the watched set FOLLOWS THE INPUTS
+//! ACTUALLY USED (the path-dependency closure, feature-gated at the
+//! root; the workspace manifest/lock), while the cargo-level
+//! rebuild evidence (the stale-clean reproduction, the re-stamp,
+//! the rebuild-scope controls) is retained in the lane report under
+//! `~/.local/state/opencode/wave-2d-evidence/fa03-*.log`:
+//!
+//! * `a_contributing_path_dependency_edit_moves_the_watched_stamp` —
+//!   the reproduced defect's contract: an unstaged edit in a
+//!   contributing path dependency (no HEAD movement, no package
+//!   file touched) must both be inside the watched set and flip the
+//!   resolved tree status, so a re-run stamp can never keep reading
+//!   the pre-edit clean word.
+//! * `an_optional_path_dependency_watches_only_its_enabling_feature`
+//!   — the headless composition must not re-stamp on renderer/shell
+//!   edits: an optional path dependency is watched only when an
+//!   enabling feature is active in the build being stamped.
+//! * `the_watch_set_covers_the_transitive_path_dependency_closure` —
+//!   a dependency's own path dependencies feed the artifact too.
+//! * `a_manifest_the_scanner_cannot_parse_watches_the_sibling_superset`
+//!   — parse drift degrades to a bounded over-watch, never the
+//!   silent under-watch that is the defect.
+//! * `a_workspace_inherited_dependency_watches_the_sibling_superset`
+//!   — an UNRESOLVABLE `{ workspace = true }` inheritance (no
+//!   [workspace.dependencies] declaration) falls back to coarse,
+//!   never a silent skip.
+//! * `a_workspace_inherited_path_is_resolved_and_watched_wherever_it_lies`
+//!   — a RESOLVED inheritance watches the actual declared path,
+//!   including one OUTSIDE the package tree (vendor/), and an edit to
+//!   it flips the stamp to dirty (Ergo re-review, FA-03).
+//! * `the_workspace_manifest_and_lock_stay_watched` — inherited
+//!   fields and the registry resolution are build inputs HEAD
+//!   movement cannot see.
+//!
 //! The full cargo-level demonstration (a scratch crate built
 //! across a real branch-tip advance, an explicit-revision change,
 //! a linked worktree and a Git-free export, proving the STAMPED
@@ -506,6 +541,384 @@ fn the_stamps_carry_the_trichotomy_and_the_disclosure() {
     assert_eq!(exports[0].1, "unknown");
     assert_eq!(exports[1].1, TreeStatus::Unknown.as_str());
     assert_eq!(exports[2].1, ProvenanceSource::Unavailable.as_str());
+}
+
+/// A repository shaped like the real checkout AND carrying a real
+/// dependency edge: `crates/engine-slice` declares
+/// `crates/engine-core` as a path dependency, the workspace root
+/// manifest and lock sit above both, and everything is committed so
+/// the tree starts CLEAN (the FA-03 measurement shape). Returns the
+/// slice package root.
+fn scaffold_dependent_repository(root: &Path, slice_manifest: &str) -> PathBuf {
+    let repo = root.join("repo");
+    let slice = repo.join("crates").join("engine-slice");
+    let core = repo.join("crates").join("engine-core");
+    std::fs::create_dir_all(slice.join("src")).unwrap();
+    std::fs::create_dir_all(core.join("src")).unwrap();
+    git_in(&repo, &["init", "-q", "-b", "main"]).unwrap_or_else(|| {
+        panic!("git is available — the provenance battery exercises real repositories")
+    });
+    commit(&repo, "founding");
+    std::fs::write(
+        core.join("Cargo.toml"),
+        "[package]\nname = \"engine-core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(core.join("src").join("lib.rs"), "pub fn core_entry() {}\n").unwrap();
+    std::fs::write(slice.join("Cargo.toml"), slice_manifest).unwrap();
+    std::fs::write(
+        slice.join("src").join("lib.rs"),
+        "pub fn slice_entry() {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/engine-core\", \"crates/engine-slice\"]\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("Cargo.lock"), "\n# a committed lock\n").unwrap();
+    git_in(&repo, &["add", "-A"]).expect("git add the dependent shape");
+    commit(&repo, "the dependent shape");
+    slice
+}
+
+/// The plain FA-03 shape: one contributing path dependency.
+fn plain_dependent_manifest() -> &'static str {
+    "[package]\nname = \"engine-slice\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+     \n[dependencies]\nengine-core = { path = \"../engine-core\" }\n"
+}
+
+/// FA-03 — the reproduced defect's contract: the watched set must
+/// include the contributing path dependency's package root, and an
+/// unstaged edit there (no HEAD movement, no package file touched)
+/// must flip the resolved tree status — so a re-run stamp reads
+/// DIRTY, never the pre-edit clean word the base algorithm kept.
+#[test]
+fn a_contributing_path_dependency_edit_moves_the_watched_stamp() {
+    let cleaner = TestDir::new("contributing-dep");
+    let slice_root = scaffold_dependent_repository(&cleaner.root, plain_dependent_manifest());
+    let core_root = cleaner.root.join("repo").join("crates").join("engine-core");
+    let before = resolve(&slice_root, &no_env, &real_git);
+    assert_eq!(before.tree, TreeStatus::Clean);
+    assert_eq!(before.source, ProvenanceSource::Git);
+    assert!(
+        before
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &core_root)),
+        "the contributing dependency's package root must be watched (FA-03): {:?}",
+        before.watch_paths
+    );
+    // The edit: unstaged, inside the contributing crate, touching no
+    // file of the stamped package and moving no ref.
+    std::fs::write(
+        core_root.join("src").join("lib.rs"),
+        "pub fn core_entry() -> u32 { 1 }\n",
+    )
+    .unwrap();
+    let after = resolve(&slice_root, &no_env, &real_git);
+    assert_eq!(
+        after.commit, before.commit,
+        "HEAD did not move — only the tree content did"
+    );
+    assert_eq!(
+        after.tree,
+        TreeStatus::Dirty,
+        "an edit inside a watched contributing crate must flip the resolved \
+         status — the re-run stamp reads dirty, never stale-clean"
+    );
+}
+
+/// FA-03 — the optional path dependency is watched only when an
+/// enabling feature is active in the build being stamped (the
+/// headless composition must not re-stamp on renderer/shell edits).
+#[test]
+fn an_optional_path_dependency_watches_only_its_enabling_feature() {
+    let cleaner = TestDir::new("optional-dep");
+    let manifest = "[package]\nname = \"engine-slice\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                    \n[dependencies]\nengine-core = { path = \"../engine-core\" }\n\
+                    engine-extra = { path = \"../engine-extra\", optional = true }\n\
+                    \n[features]\npresentation = [\"dep:engine-extra\"]\n";
+    let slice_root = scaffold_dependent_repository(&cleaner.root, manifest);
+    let extra_root = cleaner
+        .root
+        .join("repo")
+        .join("crates")
+        .join("engine-extra");
+    std::fs::create_dir_all(extra_root.join("src")).unwrap();
+    std::fs::write(
+        extra_root.join("Cargo.toml"),
+        "[package]\nname = \"engine-extra\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        extra_root.join("src").join("lib.rs"),
+        "pub fn extra_entry() {}\n",
+    )
+    .unwrap();
+
+    let without = resolve(&slice_root, &no_env, &real_git);
+    assert!(
+        !without
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &extra_root)),
+        "an optional dependency whose feature is OFF is not an input of this \
+         build — watching it would re-stamp the headless composition on \
+         renderer/shell edits: {:?}",
+        without.watch_paths
+    );
+    let presentation_on = |name: &str| -> Option<String> {
+        if name == "CARGO_FEATURE_PRESENTATION" {
+            Some("1".to_string())
+        } else {
+            None
+        }
+    };
+    let with = resolve(&slice_root, &presentation_on, &real_git);
+    assert!(
+        with.watch_paths
+            .iter()
+            .any(|path| same_path(path, &extra_root)),
+        "an optional dependency activated by an enabled feature IS an input \
+         of this build and must be watched: {:?}",
+        with.watch_paths
+    );
+}
+
+/// FA-03 — a dependency's own path dependencies feed the artifact
+/// too: the closure, not just the direct edges.
+#[test]
+fn the_watch_set_covers_the_transitive_path_dependency_closure() {
+    let cleaner = TestDir::new("transitive-deps");
+    let slice_root = scaffold_dependent_repository(&cleaner.root, plain_dependent_manifest());
+    // engine-core itself depends on engine-anim.
+    let core = cleaner.root.join("repo").join("crates").join("engine-core");
+    let anim = cleaner.root.join("repo").join("crates").join("engine-anim");
+    std::fs::create_dir_all(anim.join("src")).unwrap();
+    std::fs::write(
+        anim.join("Cargo.toml"),
+        "[package]\nname = \"engine-anim\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(anim.join("src").join("lib.rs"), "pub fn anim_entry() {}\n").unwrap();
+    std::fs::write(
+        core.join("Cargo.toml"),
+        "[package]\nname = \"engine-core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         \n[dependencies]\nengine-anim = { path = \"../engine-anim\" }\n",
+    )
+    .unwrap();
+    let provenance = resolve(&slice_root, &no_env, &real_git);
+    assert!(
+        provenance
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &anim)),
+        "the transitive path dependency's root must be watched: {:?}",
+        provenance.watch_paths
+    );
+}
+
+/// FA-03 — parse drift must degrade to a bounded over-watch (the
+/// manifest's parent directory, the sibling superset), never the
+/// silent under-watch that is the defect: an unclassifiable
+/// dependency line cannot leave a contributing crate unwatched.
+#[test]
+fn a_manifest_the_scanner_cannot_parse_watches_the_sibling_superset() {
+    let cleaner = TestDir::new("coarse-fallback");
+    let broken = "[package]\nname = \"engine-slice\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                  \n[dependencies]\nengine-core = { path = \"../engine-core\"  // unterminated\n";
+    let slice_root = scaffold_dependent_repository(&cleaner.root, broken);
+    let crates_dir = cleaner.root.join("repo").join("crates");
+    let provenance = resolve(&slice_root, &no_env, &real_git);
+    assert!(
+        provenance
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &crates_dir)),
+        "an unparseable dependency section must watch the sibling superset \
+         (over-watch), never risk an unwatched contributor: {:?}",
+        provenance.watch_paths
+    );
+}
+
+/// FA-03 (Ergo review) — a workspace-inherited dependency
+/// (`{ workspace = true }`) with an UNRESOLVABLE declaration — this
+/// scaffold's workspace root declares no [workspace.dependencies], so
+/// the inheritance cannot be resolved to a path. It must therefore
+/// fall back to coarse (the sibling superset) rather than be silently
+/// skipped — a broken inheritance must not reintroduce the stale-clean
+/// defect. (No current manifest uses this form; this guards the
+/// future. The RESOLVED case is the next witness.)
+#[test]
+fn a_workspace_inherited_dependency_watches_the_sibling_superset() {
+    let cleaner = TestDir::new("workspace-inherited");
+    let manifest = "[package]\nname = \"engine-slice\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                    \n[dependencies]\nengine-core = { workspace = true }\n";
+    let slice_root = scaffold_dependent_repository(&cleaner.root, manifest);
+    let crates_dir = cleaner.root.join("repo").join("crates");
+    let provenance = resolve(&slice_root, &no_env, &real_git);
+    assert!(
+        provenance
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &crates_dir)),
+        "an unresolvable workspace inheritance must fall back to the \
+         sibling superset (coarse), never be silently skipped: {:?}",
+        provenance.watch_paths
+    );
+}
+
+/// A repository whose MEMBER manifest takes its dependencies through
+/// `{ workspace = true }` inheritance with the workspace root
+/// DECLARING their paths in `[workspace.dependencies]` — one inside
+/// the package tree (`crates/engine-core`, inline form) and one
+/// OUTSIDE it (`vendor/shared`, `[workspace.dependencies.name]`
+/// subtable form — both declaration forms resolve), the outside case
+/// being one a package-parent watch would not cover. Everything is
+/// committed so the tree starts CLEAN.
+fn scaffold_workspace_inheritance(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let repo = root.join("repo");
+    let slice = repo.join("crates").join("engine-slice");
+    let core = repo.join("crates").join("engine-core");
+    let vendor = repo.join("vendor").join("shared");
+    std::fs::create_dir_all(slice.join("src")).unwrap();
+    std::fs::create_dir_all(core.join("src")).unwrap();
+    std::fs::create_dir_all(vendor.join("src")).unwrap();
+    git_in(&repo, &["init", "-q", "-b", "main"]).unwrap_or_else(|| {
+        panic!("git is available — the provenance battery exercises real repositories")
+    });
+    commit(&repo, "founding");
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/engine-core\", \"crates/engine-slice\"]\n\
+         \n[workspace.dependencies]\n\
+         engine-core = { path = \"crates/engine-core\" }\n\
+         \n[workspace.dependencies.vendor-shared]\n\
+         path = \"vendor/shared\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        core.join("Cargo.toml"),
+        "[package]\nname = \"engine-core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(core.join("src").join("lib.rs"), "pub fn core_entry() {}\n").unwrap();
+    std::fs::write(
+        vendor.join("Cargo.toml"),
+        "[package]\nname = \"vendor-shared\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        vendor.join("src").join("lib.rs"),
+        "pub fn vendor_entry() {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        slice.join("Cargo.toml"),
+        "[package]\nname = \"engine-slice\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         \n[dependencies]\n\
+         engine-core = { workspace = true }\n\
+         vendor-shared = { workspace = true }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        slice.join("src").join("lib.rs"),
+        "pub fn slice_entry() {}\n",
+    )
+    .unwrap();
+    std::fs::write(repo.join("Cargo.lock"), "\n# a committed lock\n").unwrap();
+    git_in(&repo, &["add", "-A"]).expect("git add the workspace-inheritance shape");
+    commit(&repo, "the workspace-inheritance shape");
+    (slice, core, vendor)
+}
+
+/// FA-03 (Ergo re-review) — a `{ workspace = true }` dependency's path
+/// is declared in the ROOT workspace's [workspace.dependencies], which
+/// the scanner must RESOLVE and watch wherever it lies: the declared
+/// path can sit OUTSIDE the package tree (vendor/), where the coarse
+/// package-parent watch would not cover it and an edit would leave
+/// the cached build stamped stale (the FA-03 defect class). The edit
+/// witness: editing the outside-the-tree declared path is inside the
+/// watched set, so the re-run stamp reads DIRTY.
+#[test]
+fn a_workspace_inherited_path_is_resolved_and_watched_wherever_it_lies() {
+    let cleaner = TestDir::new("workspace-dep-resolution");
+    let (slice_root, core_root, vendor_root) = scaffold_workspace_inheritance(&cleaner.root);
+    let before = resolve(&slice_root, &no_env, &real_git);
+    assert_eq!(before.tree, TreeStatus::Clean);
+    assert!(
+        before
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &core_root)),
+        "the workspace-declared path INSIDE the package tree must be watched \
+         (resolved, not just the coarse parent): {:?}",
+        before.watch_paths
+    );
+    assert!(
+        before
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &vendor_root)),
+        "the workspace-declared path OUTSIDE the package tree (vendor/) must \
+         be watched — the package-parent watch would not cover it: {:?}",
+        before.watch_paths
+    );
+    // The edit witness: an unstaged edit to the outside-the-tree
+    // declared path, moving no ref and touching no package file.
+    std::fs::write(
+        vendor_root.join("src").join("lib.rs"),
+        "pub fn vendor_entry() -> u32 { 1 }\n",
+    )
+    .unwrap();
+    let after = resolve(&slice_root, &no_env, &real_git);
+    assert_eq!(
+        after.commit, before.commit,
+        "HEAD did not move — only the tree content did"
+    );
+    assert_eq!(
+        after.tree,
+        TreeStatus::Dirty,
+        "an edit to the workspace-declared path outside crates/ is watched, \
+         so the re-run stamp reads dirty — never the pre-edit clean word"
+    );
+    assert!(
+        after
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &vendor_root)),
+        "the outside-the-tree declared path stays in the watched set after \
+         the edit: {:?}",
+        after.watch_paths
+    );
+}
+
+/// FA-03 — the workspace's own manifest and lock are build inputs
+/// (inherited fields, feature unification, the registry resolution)
+/// that no HEAD movement can see.
+#[test]
+fn the_workspace_manifest_and_lock_stay_watched() {
+    let cleaner = TestDir::new("workspace-inputs");
+    let slice_root = scaffold_dependent_repository(&cleaner.root, plain_dependent_manifest());
+    let repo = cleaner.root.join("repo");
+    let provenance = resolve(&slice_root, &no_env, &real_git);
+    assert!(
+        provenance
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &repo.join("Cargo.toml"))),
+        "the workspace manifest (inherited fields) must be watched: {:?}",
+        provenance.watch_paths
+    );
+    assert!(
+        provenance
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &repo.join("Cargo.lock"))),
+        "the workspace lock (the registry resolution) must be watched: {:?}",
+        provenance.watch_paths
+    );
 }
 
 /// RED at the extraction — the disclosure contract on the real

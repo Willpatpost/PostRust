@@ -29,7 +29,7 @@ use std::path::Path;
 use engine_persist::{AppendOutcome, SqliteMedium};
 
 use super::ProjectRuntime;
-use super::scene::{self, DocumentDecodeLimits, SceneDocument, SceneObject};
+use super::scene::{self, DocumentDecodeLimits, DocumentHead, SceneDocument, SceneObject};
 
 #[cfg(feature = "presentation")]
 use super::journal::JournalUndo;
@@ -118,31 +118,30 @@ impl From<ServiceError> for String {
 pub type ServiceResult<T> = Result<T, ServiceError>;
 
 /// One validated edit request for the D2 single-object authoring
-/// surface. D3 extends this enum as the document grows; callers
-/// never reach into the runtime to mutate it.
+/// surface (FA-13: ONE command — the historical `SetTranslation`
+/// twin and the `EditOperation`/`ProjectEdit` aliases are retired;
+/// no on-disk or wire spelling ever carried them, so no externally
+/// committed form exists to keep compiling — the compatibility
+/// surface is the receipt and error contracts, unchanged). D3
+/// extends this enum as the document grows; callers never reach
+/// into the runtime to mutate it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EditOp {
     /// Set one object's whole translation (the gizmo/inspector
-    /// operation; revision-level undo at D2, OD-10).
+    /// operation — the numeric edit and the drag are ONE command,
+    /// the owner's M3 ruling; revision-level undo at D2, OD-10).
     MoveObject { id: u64, translation: [f32; 3] },
-    /// The explicit-name twin of [`Self::MoveObject`], so a caller
-    /// can express intent without knowing the historical name.
-    SetTranslation { id: u64, translation: [f32; 3] },
 }
 
 impl EditOp {
     fn id(self) -> u64 {
-        match self {
-            Self::MoveObject { id, .. } | Self::SetTranslation { id, .. } => id,
-        }
+        let Self::MoveObject { id, .. } = self;
+        id
     }
 
     fn translation(self) -> [f32; 3] {
-        match self {
-            Self::MoveObject { translation, .. } | Self::SetTranslation { translation, .. } => {
-                translation
-            }
-        }
+        let Self::MoveObject { translation, .. } = self;
+        translation
     }
 }
 
@@ -169,10 +168,29 @@ pub struct HistoryOutcome {
     pub durability: Option<AppendOutcome>,
 }
 
-/// Back-compat names: the edit operation reads naturally under any
-/// of these aliases; all three are the one [`EditOp`] type.
-pub type EditOperation = EditOp;
-pub type ProjectEdit = EditOp;
+/// The receipt for one document save (FA-24's ruled contract): what
+/// kind of save it was and the durability outcome it produced.
+/// `changed` is false ONLY for the honest no-op — the requested
+/// document already equalled the value the journal head stores, so
+/// nothing was appended and no durability is claimed
+/// (`durability: None`), mirroring [`EditOutcome`]'s no-op. A real
+/// save — including the required first v1→v2 upgrade of a migrated
+/// head and the first durable scene event of an unfounded chain —
+/// is `changed: true` with the raw [`AppendOutcome`] carried as-is
+/// for the caller to reconcile.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaveOutcome {
+    /// Whether this save was the honest no-op (`false`) or a real
+    /// save attempt (`true` — including attempts whose outcome was
+    /// rejected or uncertain: a real attempt is not a no-op, and
+    /// `durability` carries the raw outcome for the caller to
+    /// reconcile; only an accepted append actually installs a
+    /// revision).
+    pub changed: bool,
+    /// The append outcome of a real save; `None` only for the
+    /// no-op.
+    pub durability: Option<AppendOutcome>,
+}
 
 /// The one project/application boundary.
 ///
@@ -200,6 +218,14 @@ pub struct ProjectService {
     /// this service's authored value. Neither may be followed by a
     /// write derived from the now-untrusted in-memory value.
     write_refusal: Option<AppendOutcome>,
+    /// Whether the journal head's scene content IS the current
+    /// document's v2 encoding — the FA-24 no-op condition. False
+    /// after opening a v1 head (the required first upgrade is a
+    /// real revision, never suppressed) or an unfounded chain (the
+    /// first save is the first durable scene event), false while a
+    /// non-accepted outcome leaves the head's content unproven, and
+    /// re-established by every accepted append.
+    head_stores_document: bool,
 }
 
 impl ProjectService {
@@ -221,6 +247,7 @@ impl ProjectService {
             empty_object: SceneObject::default(),
             recovery_required: false,
             write_refusal: None,
+            head_stores_document: false,
         };
         // The born document is the create operation's own initial
         // value: this is its FIRST durable event, so it deliberately
@@ -237,9 +264,14 @@ impl ProjectService {
     /// journal, and the undo tail is rebuilt from the scene-family
     /// chain (v1 and v2 records each decoded by their own domain).
     /// This is also the service's recovery-from-interruption entry.
+    /// The FA-24 no-op condition is recovered with the value: a
+    /// `/2` head already stores the document (an identical re-save
+    /// appends nothing), a v1 head owes its first upgrade (a real
+    /// revision), and an unfounded chain owes its first durable
+    /// scene event.
     pub fn open(root: &Path) -> ServiceResult<Self> {
         let runtime = ProjectRuntime::open(root).map_err(ServiceError::Refusal)?;
-        let document = Self::load_document_at(&runtime.root)?;
+        let (document, head_stores_document) = Self::load_document_state_at(&runtime.root)?;
         #[cfg(feature = "presentation")]
         let history = JournalUndo::recover_root(&runtime.root);
         Ok(Self {
@@ -252,6 +284,7 @@ impl ProjectService {
             empty_object: SceneObject::default(),
             recovery_required: false,
             write_refusal: None,
+            head_stores_document,
         })
     }
 
@@ -336,20 +369,55 @@ impl ProjectService {
         scene::load_document(&mut audit, &DOCUMENT_DECODE_LIMITS).map_err(ServiceError::Refusal)
     }
 
-    /// Saves the authored document as one journal revision and
-    /// returns the append outcome AS-IS (R2-D0 §6). The service's
-    /// current document advances only on `Accepted`; `Unknown` also
-    /// sets [`Self::recovery_required`]. The typed channel preserves
-    /// all three outcomes for the caller; presentation converts them
-    /// to the historical refusal strings only at its edge.
-    pub fn save_document(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
+    /// The open path's document load: the value plus whether the
+    /// journal head already stores it (the FA-24 no-op condition —
+    /// see [`Self::save_document`]).
+    fn load_document_state_at(root: &Path) -> ServiceResult<(SceneDocument, bool)> {
+        let mut audit = SqliteMedium::open_read_only(root.join("store.db")).map_err(|error| {
+            ServiceError::Refusal(format!("read project {}: {error}", root.display()))
+        })?;
+        match scene::load_document_with_head(&mut audit, &DOCUMENT_DECODE_LIMITS)
+            .map_err(ServiceError::Refusal)?
+        {
+            DocumentHead::Document(document) => Ok((document, true)),
+            DocumentHead::Migrated(document) | DocumentHead::Unfounded(document) => {
+                Ok((document, false))
+            }
+        }
+    }
+
+    /// Saves the authored document as one journal revision. The
+    /// receipt is FA-24's ruled contract: a candidate identical to
+    /// the value the journal head already stores is an honest NO-OP
+    /// (`changed: false`, `durability: None`, mirroring
+    /// [`EditOutcome`]'s no-op) — it appends nothing, so the head
+    /// identity, the byte content, and the recovery walk's
+    /// revision allowance stay untouched. Every other save is a
+    /// real revision with the raw [`AppendOutcome`] carried as-is
+    /// (R2-D0 §6): the service's current document advances only on
+    /// `Accepted`; `Unknown` also sets
+    /// [`Self::recovery_required`]. The write gate PRECEDES the
+    /// no-op (a stale or uncertain append still refuses — the
+    /// durability battery's witnesses), and the required first
+    /// v1→v2 upgrade is never suppressed (a migrated head does not
+    /// store the document's bytes, so its first save is real).
+    pub fn save_document(&mut self, document: &SceneDocument) -> ServiceResult<SaveOutcome> {
         self.ensure_writable()?;
+        if self.head_stores_document && document == &self.document {
+            return Ok(SaveOutcome {
+                changed: false,
+                durability: None,
+            });
+        }
         let before = self.document.clone();
         let outcome = self.append_document(document)?;
         if matches!(outcome, AppendOutcome::Accepted { .. }) {
             self.record_saved_transition(&before, document);
         }
-        Ok(outcome)
+        Ok(SaveOutcome {
+            changed: true,
+            durability: Some(outcome),
+        })
     }
 
     /// The service write gate: after a non-accepted outcome, NO
@@ -400,6 +468,43 @@ impl ProjectService {
     fn append_document(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
         self.ensure_writable()?;
         self.validate_successor(document)?;
+        self.append_under_authority(document)
+    }
+
+    /// The structural successor law (D3): the successor was built
+    /// INTERNALLY from the current value by the structural
+    /// operations — never handed in by a caller — so the raw-save
+    /// structure refusal does not apply. The law that does apply is
+    /// the watermark's: the successor's watermark is at least the
+    /// current one (a structural op never lowers it — the
+    /// never-reuse lineage invariant, journal-enforced per D0 §3.1).
+    fn append_structural_document(
+        &mut self,
+        successor: &SceneDocument,
+    ) -> ServiceResult<AppendOutcome> {
+        self.ensure_writable()?;
+        if successor.next_id() < self.document.next_id() {
+            return Err(ServiceError::Refusal(
+                "the structural edit would move the id watermark backwards".to_owned(),
+            ));
+        }
+        self.append_under_authority(successor)
+    }
+
+    /// The shared append body under the session's authority: the
+    /// one journal path every write takes (the CAS append, the
+    /// outcome absorption). FA-05's save-side gate: every successor
+    /// is admitted under the PRODUCTION decode limits before any
+    /// journal work — a value decoded under larger caller limits
+    /// (or forged through any future seam) cannot be appended as a
+    /// revision the project could not reopen (the review's
+    /// blocker-2 second half).
+    fn append_under_authority(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
+        document.admit(&DOCUMENT_DECODE_LIMITS).map_err(|error| {
+            ServiceError::Refusal(format!(
+                "the save would produce a revision the project cannot reopen: {error}"
+            ))
+        })?;
         self.runtime
             .assert_authoritative()
             .map_err(ServiceError::Refusal)?;
@@ -441,20 +546,28 @@ impl ProjectService {
     /// value untouched without claiming uncertainty. Both close
     /// the write channel until reopen — neither is a retry hint.
     /// The first caller still receives the raw outcome; this
-    /// function never converts it into a different result.
+    /// function never converts it into a different result. The
+    /// FA-24 no-op condition follows the outcome: an accepted
+    /// append means the head now stores the appended value; a
+    /// non-accepted outcome leaves the head's content unproven (a
+    /// foreign revision, or an uncertain install), so the flag
+    /// drops until reopen re-derives it from the chain.
     fn absorb_outcome(&mut self, document: &SceneDocument, outcome: &AppendOutcome) {
         match outcome {
             AppendOutcome::Accepted { .. } => {
                 self.document = document.clone();
                 self.recovery_required = false;
                 self.write_refusal = None;
+                self.head_stores_document = true;
             }
             AppendOutcome::Unknown { .. } => {
                 self.recovery_required = true;
                 self.write_refusal = Some(outcome.clone());
+                self.head_stores_document = false;
             }
             AppendOutcome::RejectedStaleParent { .. } => {
                 self.write_refusal = Some(outcome.clone());
+                self.head_stores_document = false;
             }
         }
     }
@@ -477,11 +590,6 @@ impl ProjectService {
     /// required; it is never guessed.
     pub fn apply_edit(&mut self, edit: EditOp) -> ServiceResult<EditOutcome> {
         self.apply_edit_inner(edit, true)
-    }
-
-    /// The explicit-name twin of [`Self::apply_edit`].
-    pub fn apply_validated_edit(&mut self, edit: EditOp) -> ServiceResult<EditOutcome> {
-        self.apply_edit(edit)
     }
 
     fn apply_edit_inner(
@@ -512,7 +620,14 @@ impl ProjectService {
         else {
             return Err(format!("the scene has no object with ID {id}").into());
         };
-        if current.translation == translation {
+        // The honest no-op (FA-24's law, the review's blocker 1):
+        // an equal translation may append NOTHING only when the
+        // journal head already stores the document — on a v1 head
+        // the in-memory value is the migration and the head content
+        // is the v1 form, so the equal-value edit is the REQUIRED
+        // first v1→v2 upgrade: a real revision, never suppressed.
+        // Only already-stored VALUES may no-op.
+        if current.translation == translation && self.head_stores_document {
             return Ok(EditOutcome {
                 object: id,
                 translation,
@@ -531,7 +646,14 @@ impl ProjectService {
         let outcome = self.append_document(&edited)?;
         let outcome = Self::require_accepted(outcome)?;
         #[cfg(feature = "presentation")]
-        if record_history {
+        // The history pair is minted only for a translation CHANGE
+        // (the re-review's phantom-step blocker): the equal-value
+        // edit that appends a v1/unfounded head's required upgrade
+        // is a real document revision, but it changed no
+        // translation — an undo pair with before == after would be
+        // a phantom step (in-session depth disagreeing with the
+        // reopen's walk, an undo that "restores" nothing).
+        if record_history && current.translation != translation {
             self.ops.commit(SceneOp {
                 object: id,
                 field: SceneField::Translation,
@@ -554,6 +676,81 @@ impl ProjectService {
     pub fn move_object(&mut self, id: u64, translation: [f32; 3]) -> ServiceResult<()> {
         self.apply_edit(EditOp::MoveObject { id, translation })
             .map(|_| ())
+    }
+
+    /// D3: creates one object — the validated structural operation.
+    /// The id is minted from the document's persisted watermark, so
+    /// ids are strictly ordered and stable across reorder, delete,
+    /// and reopen. The admission is FA-05's one rule set (a blank or
+    /// over-256-byte name, a non-finite translation, or a document
+    /// at the object-count ceiling refuses typed, having appended
+    /// nothing); the append is the one journal path (a stale or
+    /// uncertain outcome closes the write channel until reopen,
+    /// exactly as every edit's does).
+    pub fn create_object(&mut self, name: String, translation: [f32; 3]) -> ServiceResult<u64> {
+        self.ensure_writable()?;
+        let mut successor = self.document.clone();
+        let id = successor.create(name, translation).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(id)
+    }
+
+    /// D3: removes one object, returning its recorded value — the
+    /// value a later [`Self::restore_object`] needs (the structural
+    /// undo-of-removal primitive's input). The watermark is never
+    /// lowered (a later create cannot collide with an object a
+    /// restore may bring back); an unknown id refuses typed.
+    pub fn remove_object(&mut self, id: u64) -> ServiceResult<SceneObject> {
+        self.ensure_writable()?;
+        let Some(object) = self
+            .document
+            .objects()
+            .iter()
+            .find(|object| object.id == id)
+            .cloned()
+        else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        let mut successor = self.document.clone();
+        successor.remove(id).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(object)
+    }
+
+    /// D3: restores a previously-removed object at its ORIGINAL id —
+    /// the structural inverse of [`Self::remove_object`], driven by
+    /// the undo orchestration with the value `remove_object`
+    /// returned. The id must be below the document's watermark (one
+    /// this history minted — a fresh id is [`Self::create_object`]'s)
+    /// and not currently held; the value passes the same admission
+    /// every object passes. The never-reuse watermark guarantees the
+    /// restored id cannot collide with any id minted in between
+    /// (the undo-of-a-removal-after-a-later-allocation guarantee).
+    pub fn restore_object(&mut self, object: SceneObject) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        let successor = self
+            .document
+            .with_restored_object(object)
+            .map_err(|error| {
+                ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+            })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(())
+    }
+
+    /// D3: selects one object by its stable ID — the outliner's row
+    /// identity, stable across reorder, delete, and reopen.
+    pub fn object_with(&self, id: u64) -> Option<&SceneObject> {
+        self.document
+            .objects()
+            .iter()
+            .find(|object| object.id == id)
     }
 
     /// Records a completed working edit in the undo history without
@@ -730,7 +927,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use engine_core::Encoder;
-    use engine_persist::hash::hash_object;
+    use engine_persist::hash::{Hash, hash_object};
     use engine_persist::{
         CanonicalMedium, SqliteFaultAction, SqliteFaultControl, SqliteFaultPoint, SqliteMedium,
         SqliteMediumConfig, SyncTier, UnknownReason,
@@ -840,6 +1037,29 @@ mod tests {
         }
     }
 
+    /// The authored-scene head's content bytes from a project's
+    /// store — the same read-only head-to-parent family walk the
+    /// service's load performs (the document battery's
+    /// `scene_content` shape).
+    fn scene_content_bytes(medium: &mut SqliteMedium) -> Vec<u8> {
+        let mut next = medium.head().unwrap();
+        while let Some(id) = next {
+            let record = medium.read_record(&id).unwrap();
+            if record
+                .idempotency_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(b"postrust/editor-scene/"))
+            {
+                let [hash] = record.content_refs.as_slice() else {
+                    panic!("the authored scene revision references one object");
+                };
+                return medium.read_object(hash).unwrap();
+            }
+            next = record.parent;
+        }
+        panic!("no authored scene revision");
+    }
+
     fn admitted_asset(domain: &str, payload: &[u8]) -> Vec<u8> {
         let mut encoder = Encoder::new();
         encoder.write_str(domain);
@@ -869,7 +1089,11 @@ mod tests {
         object.translation = [1.25, 0.0, -1.5];
         edited = edited.with_object(object).unwrap();
         let outcome = service.save_document(&edited).unwrap();
-        assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+        assert!(outcome.changed);
+        assert!(matches!(
+            outcome.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
         assert_eq!(service.document(), &edited);
         assert_eq!(service.load_document().unwrap(), edited);
         service.close().unwrap();
@@ -892,11 +1116,13 @@ mod tests {
         let bytes = admitted_asset("postrust/test-asset/1", b"mesh-bytes");
         let reference = service
             .register_asset(AssetKind::StaticMesh, bytes.clone())
-            .unwrap();
+            .unwrap()
+            .reference;
         assert_eq!(
             service
                 .register_asset(AssetKind::StaticMesh, bytes.clone())
-                .unwrap(),
+                .unwrap()
+                .reference,
             reference,
             "the same admitted bytes dedup to one identity"
         );
@@ -951,7 +1177,7 @@ mod tests {
         let born = service.object().translation;
 
         let non_finite = service
-            .apply_edit(EditOp::SetTranslation {
+            .apply_edit(EditOp::MoveObject {
                 id,
                 translation: [f32::NAN, 0.0, 0.0],
             })
@@ -961,7 +1187,7 @@ mod tests {
             ServiceError::Refusal("translation coordinates must be finite".to_owned())
         );
         let unknown = service
-            .apply_validated_edit(EditOp::MoveObject {
+            .apply_edit(EditOp::MoveObject {
                 id: id + 100,
                 translation: [1.0, 2.0, 3.0],
             })
@@ -994,6 +1220,85 @@ mod tests {
         ));
         assert_eq!(service.object().translation, [1.0, 2.0, 3.0]);
         service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D2 (c), the FA-05 service leg: the value-op admission gap the
+    /// audit reproduced THROUGH this boundary. `attach_asset` edits
+    /// the one object through `with_object`, so at the base tree the
+    /// 4,097th reference SAVED a revision whose decode refuses at
+    /// reopen — a legal identity with an unreadable payload. The
+    /// admission rule (one rule set with the decoder) must refuse
+    /// the 4,097th reference typed at the attach, having appended
+    /// nothing: the old head, the old object, and every recorded
+    /// reference remain readable, and the project reopens clean at
+    /// the 4,096-reference ceiling.
+    #[test]
+    fn the_service_never_saves_a_revision_the_reopen_refuses() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        // The ceiling through the service's own value seam: 4,096
+        // ascending identities on the one object — one save, and the
+        // project reopens at the ceiling.
+        let ceiling: Vec<AssetRef> = (0..4096u64)
+            .map(|index| AssetRef {
+                kind: AssetKind::StaticMesh,
+                hash: Hash::from_bytes(&index.to_be_bytes().repeat(4)).unwrap(),
+            })
+            .collect();
+        let mut object = service.object().clone();
+        object.assets = ceiling;
+        let edited = service.document().with_object(object).unwrap();
+        let saved = service.save_document(&edited).unwrap();
+        assert!(saved.changed);
+        assert!(matches!(
+            saved.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &edited);
+        assert_eq!(reopened.object().assets.len(), 4096);
+        reopened.close().unwrap();
+
+        // The 4,097th reference through the public attach operation
+        // refuses typed (the shared parse's own error, carried
+        // through the service's edit mapping) and appends nothing.
+        let mut service = ProjectService::open(&dir).unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+        let over = AssetRef {
+            kind: AssetKind::StaticMesh,
+            hash: Hash::from_bytes(&4096u64.to_be_bytes().repeat(4)).unwrap(),
+        };
+        let refusal = service.attach_asset(over).unwrap_err().to_string();
+        assert!(
+            refusal.contains("asset-reference count 4097")
+                && refusal.contains("exceeds its maximum 4096"),
+            "the refusal is the decoder's own typed error: {refusal}"
+        );
+        // The old head, object, and references remain readable.
+        assert_eq!(
+            service.load_document().unwrap(),
+            edited,
+            "the refused attach left the authored value untouched"
+        );
+        assert_eq!(service.object().assets.len(), 4096);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            head,
+            "the refused attach appended nothing"
+        );
+        drop(audit);
+        service.close().unwrap();
+        // And the project still reopens clean at the ceiling.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &edited);
+        assert_eq!(reopened.object().assets.len(), 4096);
+        reopened.close().unwrap();
         remove_scratch_root(&root);
     }
 
@@ -1111,6 +1416,454 @@ mod tests {
         remove_scratch_root(&root);
     }
 
+    /// FA-24 (the audit's reproduced defect), the base-shape RED:
+    /// saving the UNCHANGED document appends a real revision every
+    /// time — 129 such saves consume the recovery walk's whole
+    /// content allowance, so undo after reopen offers nothing (the
+    /// base behavior this test pins the DEPARTURE from: 129
+    /// Accepted head-advances, undo depth 0 after reopen). The
+    /// ruled contract: the unchanged save is an honest no-op at the
+    /// writable service boundary — the receipt mirroring
+    /// `apply_edit`'s no-op (`changed: false`, `durability: None`),
+    /// appending nothing, leaving the head identity and byte
+    /// content untouched, and keeping the walk's allowance
+    /// available for real edits. The write gate still precedes the
+    /// no-op (a stale or uncertain append refuses first — the
+    /// durability battery's own witnesses), and the first v1→v2
+    /// upgrade is NEVER suppressed (a migrated head's first save is
+    /// a real revision).
+    #[test]
+    fn repeated_saves_of_an_unchanged_document_append_nothing() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        // One meaningful edit — the real revision the history should
+        // retain.
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [1.0, 0.0, 0.0],
+            })
+            .unwrap();
+        service.close().unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+
+        // 129 identical saves — the count that consumed the walk's
+        // entire content allowance at the base tree. Each is the
+        // honest no-op: no revision, no durability claim.
+        let mut service = ProjectService::open(&dir).unwrap();
+        let identical = service.document().clone();
+        for _ in 0..129 {
+            let outcome = service.save_document(&identical).unwrap();
+            assert!(!outcome.changed, "the unchanged save is a no-op");
+            assert_eq!(
+                outcome.durability, None,
+                "no durability claim without a durable event"
+            );
+        }
+        // The head identity is unchanged — and because the revision
+        // identity is the content hash over the stored bytes, an
+        // unchanged head is unchanged BYTE CONTENT.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            head,
+            "129 unchanged saves appended nothing"
+        );
+        drop(audit);
+        assert_eq!(
+            service.load_document().unwrap(),
+            identical,
+            "the stored value is the saved value"
+        );
+        assert!(!service.recovery_required());
+        service.close().unwrap();
+
+        // Undo after reopen still reaches the real edit — at the
+        // base tree the identical revisions consumed the walk's
+        // whole allowance and the recovered depth was 0. Ordinary
+        // undo/redo work after the no-ops. (The undo surface is the
+        // presentation composition's; the headless build carries
+        // the same journal, witnessed by the history batteries.)
+        #[cfg(feature = "presentation")]
+        {
+            // The born translation (the state before the edit) is
+            // this block's witness — the binding lives with it so
+            // the headless composition compiles clean.
+            let born = [0.0f32, 0.0, 0.0];
+            let mut reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                reopened.undo_depth(),
+                1,
+                "the real edit is the recoverable history"
+            );
+            let undone = reopened.undo().unwrap();
+            assert!(undone.applied);
+            assert_eq!(undone.translation, Some(born));
+            assert_eq!(reopened.object().translation, born);
+            let redone = reopened.redo().unwrap();
+            assert_eq!(redone.translation, Some([1.0, 0.0, 0.0]));
+            assert_eq!(reopened.object().translation, [1.0, 0.0, 0.0]);
+            reopened.close().unwrap();
+        }
+
+        // Edit-away-and-back, a repeated explicit Save of the
+        // returned value, and a real content change after a no-op:
+        // every real change appends exactly once, every unchanged
+        // save appends nothing, and the history reflects the real
+        // edits only.
+        let mut service = ProjectService::open(&dir).unwrap();
+        let id = service.object().id;
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [2.0, 0.0, 0.0],
+            })
+            .unwrap();
+        let away = service.document().clone();
+        let repeated = service.save_document(&away).unwrap();
+        assert!(!repeated.changed);
+        assert_eq!(repeated.durability, None);
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [1.0, 0.0, 0.0],
+            })
+            .unwrap();
+        let back = service.document().clone();
+        for _ in 0..3 {
+            let again = service.save_document(&back).unwrap();
+            assert!(!again.changed);
+        }
+        // The real change after a no-op is a real revision.
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [3.0, 0.0, 0.0],
+            })
+            .unwrap();
+        let real = service.save_document(&service.document().clone()).unwrap();
+        assert!(!real.changed, "apply_edit already journaled the value");
+        assert_eq!(real.durability, None);
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [4.0, 0.0, 0.0],
+            })
+            .unwrap();
+        let next_real = service.save_document(&service.document().clone()).unwrap();
+        assert!(!next_real.changed);
+        service.close().unwrap();
+
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.object().translation, [4.0, 0.0, 0.0]);
+        // The journal holds exactly the real transitions — the five
+        // authored edits (born→1, 1→2, 2→1, 1→3, 3→4) plus the
+        // undo/redo pair's own journaled revisions (1→0, 0→1: the
+        // journal IS the history) — seven transitions, not one per
+        // no-op (the depth surface is the presentation
+        // composition's).
+        #[cfg(feature = "presentation")]
+        assert_eq!(reopened.undo_depth(), 7, "only real edits are history");
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// FA-24 (b) on the REAL edit paths (the review's blocker 1,
+    /// reproduced): the equality no-op in `apply_edit_inner` fired
+    /// on translation equality ALONE, so on a v1 head a same-value
+    /// edit through `move_object` (the CLI's route) or the hub's
+    /// save gesture (`save_working_translation`) appended nothing —
+    /// the v1→v2 upgrade never landed. The no-op now requires the
+    /// head to already store the document: on a v1 head the
+    /// equal-value edit appends the REQUIRED upgrade revision (the
+    /// head content becomes the v2 form), and only the saves after
+    /// it are no-ops.
+    #[test]
+    fn the_first_v1_upgrade_lands_through_the_edit_paths() {
+        let root = scratch_root();
+        // The CLI's route: move_object to the SAME translation.
+        let dir = root.join("cli-route");
+        create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
+        let mut service = ProjectService::open(&dir).unwrap();
+        let id = service.object().id;
+        let migrated = service.document().clone();
+
+        // Before: the head content is the v1 form.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let v1_head = audit.head().unwrap();
+        let v1_bytes = scene_content_bytes(&mut audit);
+        drop(audit);
+        assert_ne!(v1_bytes, migrated.encode());
+
+        // The same-value move: the upgrade revision lands.
+        service.move_object(id, [1.25, 0.0, -1.5]).unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_ne!(
+            audit.head().unwrap(),
+            v1_head,
+            "the equal-value edit on a v1 head appended the upgrade revision"
+        );
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            migrated.encode(),
+            "the head content is now the v2 form"
+        );
+        drop(audit);
+        // And the head now stores the value: the identical move is
+        // the honest no-op (the head identity stands).
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let upgraded_head = audit.head().unwrap();
+        drop(audit);
+        service.move_object(id, [1.25, 0.0, -1.5]).unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            upgraded_head,
+            "the identical move after the upgrade appends nothing"
+        );
+        drop(audit);
+        // History consistency (the re-review's phantom-step blocker):
+        // the upgrade is a real revision but minted NO undo pair
+        // (the translation did not change) — the in-session depth is
+        // exactly the one real move, and the reopened walk agrees.
+        #[cfg(feature = "presentation")]
+        assert_eq!(
+            service.undo_depth(),
+            1,
+            "no phantom pair for the equal-value upgrade: the one real move is the history"
+        );
+        service.close().unwrap();
+        #[cfg(feature = "presentation")]
+        {
+            let mut reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                reopened.undo_depth(),
+                1,
+                "the reopened walk offers the same depth the session did"
+            );
+            // The undo serves the REAL move honestly — never a
+            // before==after phantom step.
+            let undone = reopened.undo().unwrap();
+            assert!(undone.applied);
+            assert_eq!(
+                undone.translation,
+                Some([0.0, 0.0, 0.0]),
+                "the real move's before-value, not a phantom no-op"
+            );
+            assert!(matches!(
+                undone.durability,
+                Some(AppendOutcome::Accepted { .. })
+            ));
+            reopened.close().unwrap();
+        }
+
+        // The hub's save gesture (the presentation route): the same
+        // v1 shape through save_working_translation.
+        #[cfg(feature = "presentation")]
+        {
+            let dir = root.join("hub-route");
+            create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
+            let mut service = ProjectService::open(&dir).unwrap();
+            let id = service.object().id;
+            let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+            let v1_head = audit.head().unwrap();
+            drop(audit);
+            let durability = service
+                .save_working_translation(id, [1.25, 0.0, -1.5])
+                .unwrap();
+            assert!(
+                matches!(durability, Some(AppendOutcome::Accepted { .. })),
+                "the hub's unchanged save on a v1 head carries the upgrade's durability: {durability:?}"
+            );
+            let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+            assert_ne!(audit.head().unwrap(), v1_head);
+            drop(audit);
+            // The stored value now no-ops the gesture.
+            assert_eq!(
+                service
+                    .save_working_translation(id, [1.25, 0.0, -1.5])
+                    .unwrap(),
+                None,
+                "the hub's unchanged save after the upgrade appends nothing"
+            );
+            assert_eq!(
+                service.undo_depth(),
+                1,
+                "the upgrade through the gesture mints no phantom pair either"
+            );
+            service.close().unwrap();
+        }
+        remove_scratch_root(&root);
+    }
+
+    /// FA-24 (b), the direct-save leg's twin through the edit door
+    /// (kept from the original corpus): the scaffold-era project's
+    /// first scene event through apply_edit is real too.
+    #[test]
+    fn a_scaffold_era_projects_first_edit_is_a_real_revision() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        ProjectRuntime::create(&dir).unwrap().close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        let id = service.object().id;
+        let born = service.object().translation;
+
+        // The equal-value edit on an unfounded chain: the first
+        // durable scene event, a real revision.
+        let edited = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: born,
+            })
+            .unwrap();
+        assert!(edited.changed, "the first durable scene event is real");
+        assert!(matches!(
+            edited.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        // And now the head stores the value: the identical edit is
+        // the honest no-op.
+        let repeated = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: born,
+            })
+            .unwrap();
+        assert!(!repeated.changed);
+        assert_eq!(repeated.durability, None);
+        // History consistency (the re-review's phantom-step blocker):
+        // the first event minted NO undo pair (the translation did
+        // not change) — the depth is zero in-session, zero after
+        // reopen, and a REAL move then mints exactly one pair that
+        // undo serves honestly.
+        #[cfg(feature = "presentation")]
+        assert_eq!(
+            service.undo_depth(),
+            0,
+            "no phantom pair for the equal-value first event"
+        );
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [9.0, 0.0, 0.0],
+            })
+            .unwrap();
+        #[cfg(feature = "presentation")]
+        assert_eq!(service.undo_depth(), 1, "the real move mints its one pair");
+        service.close().unwrap();
+        #[cfg(feature = "presentation")]
+        {
+            let mut reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(reopened.undo_depth(), 1, "the reopened walk agrees");
+            let undone = reopened.undo().unwrap();
+            assert_eq!(
+                undone.translation,
+                Some(born),
+                "the real move's before-value"
+            );
+            reopened.close().unwrap();
+        }
+        remove_scratch_root(&root);
+    }
+
+    /// FA-24 (b), the upgrade leg: the first v1→v2 upgrade is NEVER
+    /// suppressed. A migrated head does not store the document's
+    /// bytes (the head content is the v1 form), so the unchanged
+    /// migrated document's first save is the REQUIRED upgrade — a
+    /// real revision carrying the v2 form — and only the saves
+    /// after it are no-ops.
+    #[test]
+    fn the_first_v1_upgrade_save_is_a_real_revision_never_a_no_op() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
+        let mut service = ProjectService::open(&dir).unwrap();
+        let migrated = service.document().clone();
+        assert_eq!(migrated.next_id(), 2);
+
+        // The required first upgrade: a real revision.
+        let first = service.save_document(&migrated).unwrap();
+        assert!(first.changed, "the v1→v2 upgrade is a real revision");
+        assert!(matches!(
+            first.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        // The stored head now carries the v2 form: the revision's
+        // content bytes are exactly the migrated document's encode.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap().unwrap();
+        let record = audit.read_record(&head).unwrap();
+        let [content] = record.content_refs.as_slice() else {
+            panic!("one content object per revision");
+        };
+        assert_eq!(
+            audit.read_object(content).unwrap(),
+            migrated.encode(),
+            "the upgrade revision stores the v2 form"
+        );
+        drop(audit);
+
+        // And now the head stores the value: the identical save is
+        // the honest no-op.
+        let repeated = service.save_document(&migrated).unwrap();
+        assert!(!repeated.changed);
+        assert_eq!(repeated.durability, None);
+        service.close().unwrap();
+
+        // The reopened project holds the v2 head with the same
+        // authored value, and the walk's history is the real
+        // transitions only.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &migrated);
+        assert_eq!(reopened.object().translation, [1.25, 0.0, -1.5]);
+        #[cfg(feature = "presentation")]
+        assert_eq!(
+            reopened.undo_depth(),
+            1,
+            "the v1→v2 upgrade pair is translation-unchanged (skipped); the one real move recovers"
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// FA-24 (b), the unfounded leg: a scaffold-era project (a
+    /// founded campaign with NO scene-family revision) owes its
+    /// first durable scene event — the recovery default's first
+    /// save is a real revision, never a no-op, mirroring
+    /// [`ProjectService::create`]'s deliberate first append.
+    #[test]
+    fn a_scaffold_era_projects_first_scene_save_is_a_real_revision() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        ProjectRuntime::create(&dir).unwrap().close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        let document = service.document().clone();
+        assert_eq!(
+            document,
+            SceneDocument::from_v1_object(&SceneObject::default()).unwrap()
+        );
+
+        let first = service.save_document(&document).unwrap();
+        assert!(first.changed, "the first durable scene event is real");
+        assert!(matches!(
+            first.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        let second = service.save_document(&document).unwrap();
+        assert!(!second.changed, "the stored value now no-ops");
+        assert_eq!(second.durability, None);
+        service.close().unwrap();
+
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &document);
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
     /// D2 (e), the direct-save half: an accepted raw document save
     /// is immediately undoable in the same session. The journal is
     /// the one history; the in-session stack must not disagree with
@@ -1127,7 +1880,11 @@ mod tests {
         let edited = born.with_object(edited_object).unwrap();
 
         let outcome = service.save_document(&edited).unwrap();
-        assert!(matches!(outcome, AppendOutcome::Accepted { .. }));
+        assert!(outcome.changed);
+        assert!(matches!(
+            outcome.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
         assert_eq!(service.in_session_undo_depth(), 1);
         let undone = service.undo().unwrap();
         assert!(undone.applied);
@@ -1139,6 +1896,452 @@ mod tests {
         assert_eq!(service.document(), &edited);
         service.close().unwrap();
         remove_scratch_root(&root);
+    }
+
+    /// D3 (plan §2 item 6, the structural core): the object
+    /// lifecycle through the service's validated structural
+    /// operations — create two, delete either, delete to empty,
+    /// create again — with strictly ordered IDs minted from the
+    /// persisted watermark (never reused across delete and
+    /// create-again), selection by ID stable across reorder, delete,
+    /// and reopen, the undo-of-a-removal-after-a-later-allocation
+    /// (the restored object keeps its ORIGINAL id while the
+    /// watermark has moved past ids minted in between — the
+    /// never-reuse guarantee), and save/reopen equality at every
+    /// checkpoint.
+    #[test]
+    fn structural_operations_create_remove_restore_and_reopen() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        assert_eq!(service.object().id, 1, "the born crate");
+
+        // Create two more: ids strictly ordered from the watermark.
+        let second = service
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        let third = service
+            .create_object("Lamp".to_owned(), [2.0, 0.0, 0.0])
+            .unwrap();
+        assert_eq!((second, third), (2, 3));
+        assert_eq!(service.document().next_id(), 4);
+        assert_eq!(
+            service
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3],
+            "the collection is strictly ordered"
+        );
+        // Select by ID.
+        assert_eq!(service.object_with(2).unwrap().name, "Pallet");
+        assert!(service.object_with(9).is_none());
+        // Save/reopen equality at the populated checkpoint.
+        service.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.objects().len(), 3);
+        assert_eq!(
+            reopened.object_with(third).unwrap().translation,
+            [2.0, 0.0, 0.0]
+        );
+        assert_eq!(reopened.document().next_id(), 4);
+
+        // Delete either: the removed value returns (the restore
+        // primitive's input), the watermark holds.
+        let removed = reopened.remove_object(second).unwrap();
+        assert_eq!(removed.id, 2);
+        assert_eq!(removed.name, "Pallet");
+        assert!(reopened.object_with(second).is_none());
+        assert_eq!(
+            reopened.document().next_id(),
+            4,
+            "removal never lowers the watermark"
+        );
+        // Delete to empty: the OD-1 product state, round-tripping.
+        reopened.remove_object(1).unwrap();
+        reopened.remove_object(third).unwrap();
+        assert!(reopened.objects().is_empty());
+        assert_eq!(reopened.document().next_id(), 4);
+        reopened.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert!(reopened.objects().is_empty());
+        assert_eq!(
+            reopened.document().next_id(),
+            4,
+            "the empty state reopens with the watermark"
+        );
+
+        // Create again: a FRESH id (never-reuse across the emptying).
+        let fresh = reopened
+            .create_object("Sign".to_owned(), [3.0, 0.0, 0.0])
+            .unwrap();
+        assert_eq!(fresh, 4);
+        assert_eq!(reopened.document().next_id(), 5);
+        reopened.close().unwrap();
+
+        // The undo of a removal after a later allocation: restore
+        // the removed object at its ORIGINAL id while the watermark
+        // has moved past every id minted in between — no collision,
+        // the same value, a real revision.
+        let mut service = ProjectService::open(&dir).unwrap();
+        service.restore_object(removed).unwrap();
+        assert_eq!(service.object_with(2).unwrap().name, "Pallet");
+        assert_eq!(
+            service.object_with(2).unwrap().translation,
+            [1.0, 0.0, 0.0],
+            "the restored value is the recorded one"
+        );
+        assert_eq!(service.object_with(fresh).unwrap().name, "Sign");
+        assert_eq!(
+            service
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>(),
+            vec![2, 4],
+            "the restored id sits at its canonical position beside the later id"
+        );
+        assert_eq!(service.document().next_id(), 5);
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened
+                .objects()
+                .iter()
+                .map(|object| object.id)
+                .collect::<Vec<_>>(),
+            vec![2, 4],
+            "the restoration survives the reopen"
+        );
+        assert_eq!(
+            reopened.object_with(2).unwrap().translation,
+            [1.0, 0.0, 0.0]
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D3: the structural refusals are typed and append nothing —
+    /// an unknown removal, a restore of a held id, a restore of an
+    /// unminted id (at or above the watermark — that is
+    /// create_object's), and FA-05's admission rules through the
+    /// structural operations themselves.
+    #[test]
+    fn structural_refusals_are_typed_and_append_nothing() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        service
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+
+        let unknown = service.remove_object(9).unwrap_err();
+        assert_eq!(
+            unknown,
+            ServiceError::Refusal("the scene has no object with ID 9".to_owned())
+        );
+        let held = service
+            .restore_object(SceneObject {
+                id: 1,
+                name: "Imposter".to_owned(),
+                translation: [0.0; 3],
+                assets: Vec::new(),
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            held.contains("duplicate identity"),
+            "a held id refuses the restore: {held}"
+        );
+        let unminted = service
+            .restore_object(SceneObject {
+                id: 7,
+                name: "Never Minted".to_owned(),
+                translation: [0.0; 3],
+                assets: Vec::new(),
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            unminted.contains("id-above-watermark"),
+            "an unminted id refuses the restore: {unminted}"
+        );
+        let blank = service
+            .create_object("   ".to_owned(), [0.0; 3])
+            .unwrap_err()
+            .to_string();
+        assert!(blank.contains("invalid-object"), "{blank}");
+        let non_finite = service
+            .create_object("NaN".to_owned(), [f32::NAN, 0.0, 0.0])
+            .unwrap_err()
+            .to_string();
+        assert!(non_finite.contains("invalid-object"), "{non_finite}");
+
+        assert_eq!(service.objects().len(), 2, "the refusals mutated nothing");
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the refusals appended nothing");
+        drop(audit);
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D3: a stale structural edit refuses. A foreign writer commits
+    /// between the service's advisory parent read and its CAS
+    /// append; the structural candidate is not installed, and the
+    /// write channel closes until reopen (the existing durability
+    /// law, holding for the structural door exactly as it holds for
+    /// the edit door).
+    #[test]
+    fn a_stale_structural_edit_refuses() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        // The structural successor a create would append, raced by
+        // a foreign write through the battery's CAS-window seam.
+        let mut successor = service.document().clone();
+        successor
+            .create("Raced".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        let foreign_dir = dir.clone();
+        let foreign_write = successor.clone();
+        let outcome = service
+            .append_document_for_test(&successor, None, || {
+                let mut foreign = SqliteMedium::open_existing(foreign_dir.join("store.db"))
+                    .map_err(|error| error.to_string())?;
+                match scene::save_document(&mut foreign, &foreign_write, 0)? {
+                    AppendOutcome::Accepted { .. } => Ok(()),
+                    other => Err(format!("the foreign write was not accepted: {other:?}")),
+                }
+            })
+            .unwrap();
+        assert!(matches!(outcome, AppendOutcome::RejectedStaleParent { .. }));
+        // The stale outcome closes the structural door too: the
+        // next create refuses with the durability refusal, never a
+        // write derived from the now-untrusted value.
+        assert!(matches!(
+            service.create_object("After The Race".to_owned(), [2.0, 0.0, 0.0]),
+            Err(ServiceError::Durability(
+                AppendOutcome::RejectedStaleParent { .. }
+            ))
+        ));
+        service.close().unwrap();
+        // Reopen reconciles: the foreign revision is the head.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.objects().len(), 2);
+        assert_eq!(reopened.object_with(2).unwrap().name, "Raced");
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// D3, the walk-boundary witness: a structural revision is a
+    /// revision boundary for the translation history — the recovery
+    /// walk's pair-diff pairs an object only with ITSELF, so a
+    /// removal that changes which object the walk's first-object
+    /// projection names mints no PHANTOM translation step for an
+    /// object that never moved.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_structural_boundary_mints_no_phantom_translation_step() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        // The born crate at the origin; a second object elsewhere.
+        service
+            .create_object("Pallet".to_owned(), [5.0, 0.0, 0.0])
+            .unwrap();
+        // Remove the FIRST object: the walk's projection now names
+        // the second object — which never moved.
+        service.remove_object(1).unwrap();
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.undo_depth(),
+            0,
+            "no translation step spans the structural boundary: the surviving object never moved"
+        );
+        assert_eq!(
+            reopened.object_with(2).unwrap().translation,
+            [5.0, 0.0, 0.0]
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// (The wave-1a integration exit) Builds the backup lane's
+    /// joint-acceptance fixture archive — the RATIFIED oracle
+    /// inputs (plan §2 Wave-1b): a closed disposable v2 project
+    /// whose two objects carry two references to SHARED content
+    /// and one reference to a DISTINCT payload, plus a real v1
+    /// project (the migration fixture), plus the oracle manifest
+    /// (the acknowledged head, IDs, translations, the
+    /// referenced-asset inventory, and every asset's identity and
+    /// byte length). `#[ignore]`d — the sample-generator precedent:
+    /// it writes REAL projects at a chosen target, never a scratch
+    /// witness; run explicitly with the archive path deliberate:
+    /// `WAVE_1A_FIXTURE_ARCHIVE=<dir> cargo test -p engine-slice
+    /// --lib archive_joint_acceptance_fixtures -- --ignored`.
+    #[test]
+    #[ignore = "writes the real fixture archive (set WAVE_1A_FIXTURE_ARCHIVE)"]
+    fn archive_joint_acceptance_fixtures() {
+        let archive = std::env::var("WAVE_1A_FIXTURE_ARCHIVE")
+            .expect("the archive path is deliberate: set WAVE_1A_FIXTURE_ARCHIVE=<dir>");
+        let target = std::path::PathBuf::from(archive);
+        let _ = fs::remove_dir_all(&target);
+        fs::create_dir_all(&target).unwrap();
+
+        // The v2 project: shared + distinct art across two objects.
+        let dir = target.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        assert_eq!(service.object().id, 1);
+        let shared_bytes = admitted_asset("postrust/joint-shared/1", b"joint-acceptance-shared");
+        let distinct_bytes =
+            admitted_asset("postrust/joint-distinct/1", b"joint-acceptance-distinct");
+        let shared = service
+            .register_asset(AssetKind::StaticMesh, shared_bytes.clone())
+            .unwrap()
+            .reference;
+        let distinct = service
+            .register_asset(AssetKind::StaticMesh, distinct_bytes.clone())
+            .unwrap()
+            .reference;
+        // Object 1 carries the shared reference; a real move records
+        // a distinct translation.
+        service.attach_asset(shared).unwrap();
+        service
+            .apply_edit(EditOp::MoveObject {
+                id: 1,
+                translation: [1.25, 0.0, -1.5],
+            })
+            .unwrap();
+        // Object 2 carries the shared reference AND the distinct
+        // one — two references to the shared content in one
+        // document, plus another distinct payload.
+        let second = service
+            .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+            .unwrap();
+        let mut object = service.object_with(second).unwrap().clone();
+        object.assets = vec![shared, distinct];
+        object.assets.sort_by_key(|reference| reference.hash);
+        let edited = service.document().with_object(object).unwrap();
+        let saved = service.save_document(&edited).unwrap();
+        assert!(
+            saved.changed,
+            "the second object's references are a real revision"
+        );
+
+        // The v1 project: one moved object, no assets — checkpointed
+        // so the fixture's store.db is self-contained (no live WAL:
+        // a copier taking the database alone must not miss frames).
+        let v1_dir = target.join("v1-project");
+        create_v1_project(&v1_dir, &[[1.25, 0.0, -1.5]]);
+
+        // The oracle manifest: everything the backup lane's joint
+        // acceptance compares — the acknowledged head, the IDs and
+        // translations, the referenced-asset inventory (bound to the
+        // same head), and every asset's identity and byte length.
+        // Capture the oracle's view before the close consumes the
+        // service.
+        let next_id = service.document().next_id();
+        let objects: Vec<(u64, String, [f32; 3], Vec<AssetRef>)> = service
+            .objects()
+            .iter()
+            .map(|object| {
+                (
+                    object.id,
+                    object.name.clone(),
+                    object.translation,
+                    object.assets.clone(),
+                )
+            })
+            .collect();
+        service.close().unwrap();
+        let mut medium = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = medium.head().unwrap().expect("a founded project");
+        drop(medium);
+        let inventory = super::scene::referenced_assets_root(&dir).unwrap();
+        assert_eq!(inventory.head, Some(head));
+        let super::scene::AssetInventoryScope::HeadAndRetainedUndo { revisions_walked } =
+            inventory.scope;
+        let mut manifest = String::new();
+        manifest.push_str("# wave-1a joint-acceptance fixture oracle\n");
+        manifest.push_str(
+            "# generated by archive_joint_acceptance_fixtures (the service battery's\n\
+             # #[ignore]d entry; the generator is the provenance)\n\n",
+        );
+        manifest.push_str("[project]\n");
+        manifest.push_str(&format!("root = {}\n", dir.display()));
+        manifest.push_str(&format!("acknowledged_head = {}\n", head.hex()));
+        manifest.push_str(&format!(
+            "inventory_revisions_walked = {revisions_walked}\n"
+        ));
+        manifest.push_str(&format!("next_id = {next_id}\n"));
+        for (id, name, translation, references) in &objects {
+            manifest.push_str(&format!("object {id} {name:?} at {translation:?}\n"));
+            for reference in references {
+                manifest.push_str(&format!(
+                    "  reference {} {}\n",
+                    reference.hash.hex(),
+                    engine_persist::hash::hash_object(
+                        &fs::read(dir.join("assets").join(reference.hash.hex())).unwrap()
+                    )
+                    .hex()
+                ));
+            }
+        }
+        manifest.push_str("\n[v1-project]\n");
+        manifest.push_str(&format!("root = {}\n", v1_dir.display()));
+        let mut audit = SqliteMedium::open_read_only(v1_dir.join("store.db")).unwrap();
+        manifest.push_str(&format!(
+            "acknowledged_head = {}\n",
+            audit.head().unwrap().expect("a founded project").hex()
+        ));
+        drop(audit);
+        manifest.push_str("\n[assets]\n");
+        for (label, bytes, reference) in [
+            ("shared", shared_bytes.clone(), shared),
+            ("distinct", distinct_bytes.clone(), distinct),
+        ] {
+            let stored = fs::read(dir.join("assets").join(reference.hash.hex())).unwrap();
+            assert_eq!(stored, bytes, "the stored bytes are the offered bytes");
+            manifest.push_str(&format!(
+                "{label} = {} bytes={}\n",
+                reference.hash.hex(),
+                bytes.len()
+            ));
+        }
+        // The archive's own acceptance: the project reopens with
+        // the oracle's values and every reference resolves.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.object_with(1).unwrap().translation,
+            [1.25, 0.0, -1.5]
+        );
+        assert_eq!(
+            reopened.object_with(second).unwrap().translation,
+            [3.0, 4.0, -5.0]
+        );
+        assert_eq!(reopened.read_asset(&shared).unwrap(), shared_bytes);
+        assert_eq!(reopened.read_asset(&distinct).unwrap(), distinct_bytes);
+        reopened.close().unwrap();
+
+        // The archive's final shape: both databases checkpointed —
+        // self-contained, no live WAL (a copier taking store.db
+        // alone must not miss frames) — and the empty sidecars a
+        // read connection may have created removed (the projects
+        // are closed; the lock files are inert relics).
+        for project in [&dir, &v1_dir] {
+            let mut checkpoint = SqliteMedium::open_existing(project.join("store.db")).unwrap();
+            engine_persist::CanonicalMedium::checkpoint(&mut checkpoint).unwrap();
+            drop(checkpoint);
+            for sidecar in ["store.db-wal", "store.db-shm", "journal.t1.lock"] {
+                let _ = fs::remove_file(project.join(sidecar));
+            }
+        }
+        fs::write(target.join("ORACLE.txt"), manifest).unwrap();
     }
 
     /// D2 (f): play derives from the authored value by value; the

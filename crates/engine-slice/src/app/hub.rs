@@ -904,7 +904,7 @@ impl Hub {
             .service
             .register_asset(AssetKind::StaticMesh, envelope)
         {
-            Ok(reference) => reference,
+            Ok(registered) => registered.reference,
             Err(error) => {
                 self.error = Some(format!("Register the mesh. {error}"));
                 return;

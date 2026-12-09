@@ -346,6 +346,10 @@ struct CornerArgs {
     weather: Option<String>,
     ripple_decimation: Option<u32>,
     audio: bool,
+    /// The DE-4 capture harness leg (rig-plan §2): the fixed route
+    /// frames at which the scripted route requests a frame capture
+    /// and digests the published texel bytes.
+    capture_frames: Option<Vec<u64>>,
 }
 
 /// `--encounter` — the courtyard demo's typed options (E10: the
@@ -1012,6 +1016,7 @@ fn parse_corner(args: &[String]) -> Result<CornerArgs, String> {
         weather: None,
         ripple_decimation: None,
         audio: false,
+        capture_frames: None,
     };
     let mut tokens = Tokens::new(args);
     while let Some(token) = tokens.next_token() {
@@ -1090,6 +1095,15 @@ fn parse_corner(args: &[String]) -> Result<CornerArgs, String> {
             // near-field session). Refuses without --free-look and
             // --populated.
             "--audio" => corner.audio = true,
+            // The DE-4 capture harness leg (rig-plan §2): the
+            // comma-separated fixed route frames at which the
+            // scripted route requests a frame capture and digests
+            // the published texel bytes (the L-B rig shape).
+            "--capture-frames" => {
+                let value = tokens.value("--capture-frames")?;
+                corner.capture_frames =
+                    Some(engine_slice::corner_demo::parse_capture_frames(value)?);
+            }
             // The free-look smoke's bounded exit — auto-quit after N
             // presented frames. Free-look ONLY: the scripted route
             // has its own fixed 601-frame length, and truncating it
@@ -1115,6 +1129,18 @@ fn parse_corner(args: &[String]) -> Result<CornerArgs, String> {
         return Err(
             "--frames requires --free-look (the scripted route has its own fixed \
              601-frame length; truncating it would silently weaken the measurement)"
+                .into(),
+        );
+    }
+    // --capture-frames is the scripted route's leg (the DE-4 capture
+    // harness): the free-look camera is interactive and has no fixed
+    // route frames — a loud typed refusal, never a silent mode drop
+    // (the --frames precedent).
+    if corner.capture_frames.is_some() && corner.free_look {
+        return Err(
+            "--capture-frames requires the scripted route (the capture leg drives the \
+             scripted route's fixed frames; --free-look is the interactive camera and \
+             has no fixed frames)"
                 .into(),
         );
     }
@@ -1532,6 +1558,14 @@ Interactive modes
                                      rate — the shipped 320:1 policy and its
                                      pins stay the default; the exit summary
                                      prints the diagnostic arm's census
+  --corner --capture-frames <n[,n…]> The DE-4 capture harness leg (the scripted
+                                     route only): at each listed fixed route
+                                     frame the route requests a frame capture
+                                     and prints the published texel bytes'
+                                     SHA-256 (the capture-publication
+                                     byte-equality proof's rig consumer); a
+                                     refusal or an unfulfilled slot fails the
+                                     run
   --corner --free-look               Interactive WASD + mouse camera (Era 1's
                                     eyeball mode — presentation only, the camera
                                     never enters a measured claim; starts on the
@@ -1965,6 +1999,7 @@ fn main() {
                 corner.weather,
                 corner.ripple_decimation,
                 corner.audio,
+                corner.capture_frames,
             ) {
                 eprintln!("error: {e}");
                 std::process::exit(1);
@@ -2591,6 +2626,78 @@ mod tests {
             ]),
             Ok(Command::Corner(_))
         ));
+    }
+
+    /// The DE-4 capture harness's argv contract (rig-plan §2's gap):
+    /// the L-B rig shape — the maximal scripted corner route with the
+    /// fixed-frame capture list — parses into the typed command with
+    /// the frame list typed through. RED at base: the flag did not
+    /// exist (the scripted route had no capture leg), so the strict
+    /// parser refused it as an unknown corner option.
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn corner_capture_frames_lb_shape_parses() {
+        match parse(&[
+            "--corner",
+            "--populated",
+            "--shadows",
+            "--sky",
+            "--post",
+            "--wet",
+            "--weather",
+            "rain",
+            "--day-night",
+            "240",
+            "--capture-frames",
+            "61,301,601",
+        ]) {
+            Ok(Command::Corner(corner)) => {
+                assert_eq!(
+                    corner.capture_frames.as_deref(),
+                    Some(&[61u64, 301, 601][..]),
+                    "the frame list reaches the command typed through"
+                );
+            }
+            Ok(_) => panic!("the L-B capture shape must resolve to the corner mode"),
+            Err(message) => panic!("the L-B capture shape must parse: {message}"),
+        }
+    }
+
+    /// The capture-frames argv refusals (the E11 discipline — every
+    /// malformed spelling a loud typed refusal, never a silent
+    /// default): the missing value, the malformed list, the repeated
+    /// or descending frame, and the scripted-route-only relational
+    /// rule.
+    #[test]
+    #[cfg(feature = "presentation")]
+    fn corner_capture_frames_refusals() {
+        // The malformed list shapes (the parser's own contract,
+        // witnessed here at the argv level too).
+        for list in [
+            vec!["--corner", "--capture-frames"],
+            vec!["--corner", "--capture-frames", ""],
+            vec!["--corner", "--capture-frames", "61,"],
+            vec!["--corner", "--capture-frames", ",61"],
+            vec!["--corner", "--capture-frames", "61,,301"],
+            vec!["--corner", "--capture-frames", "x"],
+            vec!["--corner", "--capture-frames", "61,x"],
+            vec!["--corner", "--capture-frames", "-1"],
+            vec!["--corner", "--capture-frames", "61,61"],
+            vec!["--corner", "--capture-frames", "301,61"],
+        ] {
+            let message = refusal(&list);
+            assert!(
+                message.contains("--capture-frames"),
+                "{list:?} must refuse naming the flag: {message}"
+            );
+        }
+        // The relational rule: the leg drives the SCRIPTED route's
+        // fixed frames — the interactive camera has none.
+        let message = refusal(&["--corner", "--free-look", "--capture-frames", "61"]);
+        assert!(
+            message.contains("--capture-frames requires the scripted route"),
+            "the free-look combination must refuse typed: {message}"
+        );
     }
 
     #[test]

@@ -18,9 +18,37 @@ in), and the top-level index.json / environment.json / AVAILABILITY.md
 It re-checks, as defects (nonzero exit): any run's nonzero exit
 status; a timing route whose metric parser matched nothing (parser
 rot); a cargo route with no `test result:` lines; cross-run logical-
-line divergence; a double-run route whose comparison diverged; and
-the two pin oracles against the values recorded in
-docs/dec2baseline.md (the C0 evidence table).
+line divergence; a double-run route whose comparison diverged or
+was refused as vacuous; and the two pin oracles against the values
+recorded in docs/dec2baseline.md (the C0 evidence table).
+
+FA-02 (2026-12-08): the route PROTOCOL is verified before any
+branch folds a directory — every route's runs.tsv must carry the
+runner's exact run shape (timing: 1 cold + TRIALS measured; the
+four double-run routes: run-01 + run-02 AND a correctness.txt
+verdict, whose absence means the comparison never happened; the
+w12-real-soak window/recovery pair; single-run correctness routes;
+w11's four arms each 1 cold + TRIALS measured), with no duplicate
+labels or files, no header-only TSV, and every requested route one
+this summarizer knows. Missing data is a DEFECT, never a zero
+measurement; the manifest and index.json carry the expected-vs-
+actual route coverage and trial counts so a short or absent
+measurement is visible where the numbers are read (index.json's
+protocol_complete is true only when the protocol genuinely verified
+— the arm routes included, per the ruled NOTE-5 truth-fix).
+
+FA-02 Ergo review (2026-12-09): two more exit-0 absence paths closed.
+(a) PER-RUN METRIC COVERAGE AGAINST THE ROUTE SPECIFICATION — the
+expected metric set comes from the spec's metric declarations (the
+route's vocabulary), never from what the runs happened to parse: a
+family absent from every run is a defect, and a family missing from
+one run is a defect, never a silent smaller n (a supplementary
+(row,name)-level consistency gate keeps cross-run key sets honest;
+the zero-measured row render is only the display). (b) The two
+lavapipe soak routes (w12-real-soak / w12-soak-loop), exempt from the
+battery result-line check and carrying no correctness.txt, must still
+produce NON-EMPTY run output — an empty file with exit 0 is absence,
+never evidence.
 
 python3 stdlib only (the ci-* house discipline).
 """
@@ -48,6 +76,129 @@ TIMING_ROUTES = {
     "instr-ab", "w12-shell-soak",
 }
 DOUBLE_RUN_ROUTES = {"oracle-fingerprint", "oracle-save", "w1-sim-double", "w5-persist-demo"}
+
+# FA-02: the runner's exact per-route protocol — the labels and run
+# counts a route's artifact tree must carry for its measurement to
+# EXIST at all (perf-baseline.sh phase 3/4: timing routes = one
+# `cold` + TRIALS `measured`; the four double-run routes = `run-01` +
+# `run-02` with a correctness.txt comparison; w12-real-soak = its
+# `soak-window` + `recovery` pair; every other correctness route =
+# one `single` run; w11-editor-cold = four arms x (cold + measured),
+# verified HERE so the returned flag is the truth). A runs.tsv that
+# deviates — empty, a run short, duplicate labels, an unexpected
+# extra row — is a DEFECT, never a zero measurement: the base defect
+# was exactly a header-only double-run TSV certifying "no defects"
+# while the route never ran.
+W11_ARMS = ("new", "open", "move", "sample")
+
+
+def protocol_expectation(route, trials):
+    """(kind, expected, description): the run shape one route must carry."""
+    if route in DOUBLE_RUN_ROUTES:
+        return ("double", ["run-01", "run-02"],
+                "double run (two fresh processes, compared via correctness.txt)")
+    if route == "w12-real-soak":
+        return ("double", ["soak-window", "recovery"],
+                "soak window + fresh-process recovery relaunch")
+    if route == "w11-editor-cold":
+        return ("arms", list(W11_ARMS),
+                "four arms x (1 cold + N measured fresh processes)")
+    if route in TIMING_ROUTES:
+        return ("timing", trials, "1 cold + N measured processes, serial")
+    return ("single", ["single"], "single execution (deterministic count/pin battery)")
+
+
+def check_route_protocol(route, runs, trials, defects):
+    """Verify the route's runs.tsv carries its protocol. True when complete."""
+    kind, expected, description = protocol_expectation(route, trials)
+    labels = [run["label"] for run in runs]
+    files = [run["file"] for run in runs]
+    if not runs:
+        defects.append(
+            f"{route}: runs.tsv records NO runs (header-only) — the route's "
+            f"protocol ({description}) never happened; an absent measurement "
+            f"is a defect, never a zero one")
+        return False
+    complete = True
+    # Every row must name a distinct raw output file — two rows
+    # pointing at one file would double-count its samples.
+    duplicate_files = sorted({value for value in files if files.count(value) > 1})
+    if duplicate_files:
+        defects.append(f"{route}: duplicate file(s) in runs.tsv: {duplicate_files}")
+        complete = False
+    if kind == "timing":
+        cold = labels.count("cold")
+        measured = labels.count("measured")
+        if cold != 1 or measured != trials or len(labels) != 1 + trials:
+            defects.append(
+                f"{route}: trial protocol incomplete — expected 1 cold + "
+                f"{trials} measured processes, found {cold} cold + {measured} "
+                f"measured over {len(labels)} row(s) (a short measurement is a "
+                f"defect, never a smaller n; an unexpected label is a defect, "
+                f"never an extra sample)")
+            complete = False
+    elif kind == "arms":
+        # FA-02 NOTE-5 (ruled): the arm protocol verifies HERE — not
+        # deferred to the route's branch — so the returned flag (and
+        # index.json's protocol_complete) is the truth: complete only
+        # when the arms genuinely verify. Each arm must carry exactly
+        # 1 cold + TRIALS measured rows, and every row must belong to
+        # one of the arms (a foreign label is a defect, never an
+        # ignored extra sample).
+        cold_by_arm = {arm: 0 for arm in expected}
+        measured_by_arm = {arm: 0 for arm in expected}
+        foreign = []
+        for label in labels:
+            arm, _, arm_kind = label.rpartition("-")
+            if arm in cold_by_arm and arm_kind == "cold":
+                cold_by_arm[arm] += 1
+            elif arm in measured_by_arm and arm_kind == "measured":
+                measured_by_arm[arm] += 1
+            else:
+                foreign.append(label)
+        if foreign:
+            defects.append(
+                f"{route}: foreign run label(s) {sorted(set(foreign))} — every "
+                f"row must belong to one of the arms {list(expected)}")
+            complete = False
+        for arm in expected:
+            if cold_by_arm[arm] != 1 or measured_by_arm[arm] != trials:
+                defects.append(
+                    f"{route}: the {arm} arm's trial protocol incomplete — "
+                    f"expected 1 cold + {trials} measured, found "
+                    f"{cold_by_arm[arm]} cold + {measured_by_arm[arm]} measured "
+                    f"(a short arm is a defect, never a smaller n)")
+                complete = False
+    else:
+        # Labels are unique per row on the double/single protocols
+        # (timing protocols deliberately repeat cold/measured, and
+        # w11 repeats its arm labels — there the counts govern).
+        duplicate_labels = sorted({value for value in labels if labels.count(value) > 1})
+        if duplicate_labels:
+            defects.append(f"{route}: duplicate label(s) in runs.tsv: {duplicate_labels}")
+            complete = False
+        if sorted(labels) != sorted(expected):
+            defects.append(
+                f"{route}: run labels {sorted(labels)} do not match the "
+                f"protocol's {sorted(expected)} ({description})")
+            complete = False
+    return complete
+
+
+def protocol_summary(route, runs, trials):
+    """The manifest's expected-vs-actual line (coverage + trial counts)."""
+    kind, expected, description = protocol_expectation(route, trials)
+    labels = [run["label"] for run in runs]
+    if kind == "timing":
+        want = f"1 cold + {trials} measured"
+        found = f"{labels.count('cold')} cold + {labels.count('measured')} measured"
+    elif kind == "arms":
+        want = f"4 arms x (1 cold + {trials} measured)"
+        found = f"{len(runs)} run rows across {len({l.rsplit('-', 1)[0] for l in labels})} arm(s)"
+    else:
+        want = " + ".join(expected)
+        found = f"{len(labels)} run(s): {', '.join(labels)}"
+    return want, found, description
 
 # --------------------------------------------------------------------------
 # Per-route parse specs. row_keys: (regex, key-template) pairs that set the
@@ -728,7 +879,7 @@ def distribution(values):
     return None
 
 
-def write_manifest(route, spec, runs, extra_lines, out_dir):
+def write_manifest(route, spec, runs, extra_lines, out_dir, trials):
     lines = []
     kind = "timing" if route in TIMING_ROUTES else "correctness"
     if route in DOUBLE_RUN_ROUTES:
@@ -750,6 +901,12 @@ def write_manifest(route, spec, runs, extra_lines, out_dir):
     lines.append(f"workloads: {spec['w'] if spec else CORRECTNESS_INFO.get(route, '')}")
     lines.append(f"kind: {kind}")
     lines.append(f"protocol: {protocol}")
+    # FA-02: route coverage + trial counts in the manifest itself, so
+    # missing data is visible where the measurement is read, never
+    # folded into a zero row.
+    want, found, description = protocol_summary(route, runs, trials)
+    lines.append(f"route coverage: {len(runs)} run(s) recorded (protocol: {description})")
+    lines.append(f"trial check: expected {want}; found {found}")
     command = read_text(os.path.join(out_dir, "command.txt")) or "(missing)"
     context = read_text(os.path.join(out_dir, "context.txt")) or "(missing)"
     lines.append(f"command: {command.strip()}")
@@ -759,7 +916,13 @@ def write_manifest(route, spec, runs, extra_lines, out_dir):
     for run in runs:
         lines.append(f"  {run['label']} / {run['file']} / {run['exit']} / "
                      f"{run['wall_ms']} / {run['rss']} / {run['vmhwm']}")
-    lines.append(f"exit-status-check: {'ALL ZERO' if all(r['exit'] == 0 for r in runs) else 'FAILURES PRESENT'}")
+    if not runs:
+        exit_stamp = "NO RUNS (vacuous — never a pass)"
+    elif all(r["exit"] == 0 for r in runs):
+        exit_stamp = "ALL ZERO"
+    else:
+        exit_stamp = "FAILURES PRESENT"
+    lines.append(f"exit-status-check: {exit_stamp}")
     lines.extend(extra_lines)
     if spec and spec["notes"]:
         lines.append(f"caveats: {spec['notes']}")
@@ -785,6 +948,18 @@ def main():
         raise SystemExit("usage: perf-baseline-summary.py OUT TRIALS ROUTES... (TRIALS must be an integer)")
     defects = []
     index = []
+    protocol_complete = 0
+
+    # FA-02 route coverage: every route this summarizer is asked to
+    # fold must be one it knows how to verify — an unknown id means
+    # the runner's route table and the summarizer's have drifted, and
+    # the fold would silently carry a directory it never checked.
+    known_routes = set(ROUTE_SPEC) | set(CORRECTNESS_INFO)
+    for route in routes:
+        if route not in known_routes:
+            defects.append(
+                f"{route}: not a route this summarizer knows (runner/summarizer "
+                f"route-table drift — the directory cannot be verified)")
 
     # ---- environment.json ----
     environment = {}
@@ -809,6 +984,11 @@ def main():
         spec = ROUTE_SPEC.get(route)
         kind = "timing" if route in TIMING_ROUTES else "correctness"
 
+        # FA-02: the protocol check — the route's runs.tsv must carry
+        # the runner's exact run shape before any branch can fold it.
+        if check_route_protocol(route, runs, trials, defects):
+            protocol_complete += 1
+
         for run in runs:
             if run["exit"] != 0:
                 defects.append(f"{route}/{run['file']}: exit status {run['exit']}")
@@ -822,8 +1002,12 @@ def main():
             # The bespoke multi-arm timing route: four arms share one runs.tsv
             # (labels arm-cold / arm-measured), so the generic single-command
             # timing branch cannot key them. Everything the generic branch
-            # derives per route is derived here per arm.
-            arms = ("new", "open", "move", "sample")
+            # derives per route is derived here per arm. The arm PROTOCOL
+            # itself (each arm exactly 1 cold + TRIALS measured, every row
+            # belonging to an arm) is verified in check_route_protocol —
+            # FA-02 NOTE-5: the flag must be the truth, so the verification
+            # lives where the flag is computed, not here.
+            arms = W11_ARMS
             summary_lines.append(
                 "## per-arm process wall (the runner's outer measurement, launch to "
                 "exit; median / min / max over the measured processes — the cold "
@@ -835,7 +1019,8 @@ def main():
                 rows_a = [r for r in runs
                           if r["label"] in (f"{arm}-cold", f"{arm}-measured")]
                 if not rows_a:
-                    defects.append(f"{route}: the {arm} arm never ran")
+                    # The protocol check above already recorded why (the
+                    # arm's counts are zero); here it is only flow control.
                     continue
                 measured = [r["wall_ms"] for r in rows_a
                             if r["label"] == f"{arm}-measured"]
@@ -984,7 +1169,12 @@ def main():
                 metrics, logical = extract(spec, text)
                 per_run.append((run, metrics, logical))
             # cross-run logical identity (all runs, cold included)
-            if spec["logical_re"] is None:
+            if not per_run:
+                # FA-02: no readable runs at all — the protocol and
+                # unreadable defects above carry the reason; an empty
+                # per_run must never read as a compared measurement.
+                identity = "NO RUNS (see the defects above — never a pass)"
+            elif spec["logical_re"] is None:
                 identity = "no stable logical lines (see caveats — the battery's own " \
                            "assertions and exit status are the gate)"
             else:
@@ -1002,9 +1192,51 @@ def main():
             for run, metrics, _ in per_run:
                 for (key, name), value in metrics.items():
                     collected.setdefault((key, name), []).append((run["label"], value))
-            if not collected:
+            if not collected and per_run:
                 defects.append(f"{route}: the metric parser matched nothing "
                                f"(parser rot vs the route output)")
+            # FA-02 (Ergo re-review, BLOCKER): the expected metric set
+            # comes from the ROUTE SPECIFICATION, never from observation.
+            # An observation-derived expectation (the union of keys the
+            # runs happened to parse) lets a metric family absent from
+            # EVERY run pass silently — the declared family never enters
+            # the union, so no run is ever "missing" it. The spec's
+            # metric declarations are the route's vocabulary; every run
+            # must cover every declared name (row-keyed metrics are
+            # covered by any row instance; row-level divergence stays
+            # the logical-identity check's job). All timing-route specs
+            # declare fixed-structure families — no conditional metric
+            # exists in the definitions, so the declared set is enforced
+            # as-is (a future conditional metric must be marked in its
+            # spec, never silently exempted).
+            declared_metrics = set()
+            for names, _metric_re, _key_group in spec["metrics"]:
+                declared_metrics.update(names)
+            for run, metrics, _ in per_run:
+                produced = {name for (_row, name) in metrics}
+                missing = sorted(declared_metrics - produced)
+                if missing:
+                    defects.append(
+                        f"{route}/{run['file']}: missing DECLARED metric(s) "
+                        f"{missing} — the route spec declares them; a metric "
+                        f"absent from a run (or from every run) is a defect, "
+                        f"never a silent omission")
+            # FA-02 (Ergo review): cross-run metric-key consistency —
+            # the supplementary (row, name)-level gate. Every run must
+            # carry every key the runs COLLECTIVELY observed; this
+            # catches a run producing a name in a different row than
+            # the others (a partial-row omission the name-level gate
+            # above cannot see). Observation-derived by design — it is
+            # a consistency check, not the expected set (that is the
+            # declared-vocabulary gate above).
+            for run, metrics, _ in per_run:
+                missing = sorted(set(collected) - set(metrics))
+                if missing:
+                    defects.append(
+                        f"{route}/{run['file']}: missing metric key(s) "
+                        f"{[f'{k}/{n}' for k, n in missing]} — every run must "
+                        f"carry the route's full metric-key set (a missing "
+                        f"key is a defect, never a smaller n)")
             summary_lines.append(
                 "## headline metrics across the measured processes "
                 "(median / min / max, n; the cold entry is listed separately and "
@@ -1015,6 +1247,15 @@ def main():
             for (key, name), pairs in ordered:
                 measured = [v for lbl, v in pairs if lbl == "measured"]
                 cold = next((v for lbl, v in pairs if lbl == "cold"), "-")
+                if not measured:
+                    # FA-02: a row with zero measured samples is an
+                    # ABSENCE — a defect fired above (the trial-protocol
+                    # count, or the per-run metric-key enforcement); it
+                    # must never render as a zero measurement.
+                    summary_lines.append(
+                        f"{key}\t{name}\t(NO MEASURED SAMPLES — a defect "
+                        f"fired above)\t-\t-\t0\t{cold}")
+                    continue
                 dist = distribution(measured)
                 if dist is None:
                     summary_lines.append(f"{key}\t{name}\t(categorical) "
@@ -1043,7 +1284,7 @@ def main():
                     f"never as zero)")
             summary_lines.append("")
             extra.append(f"cross-run logical-line identity: {identity}")
-            if spec["logical_re"] is not None and per_run[0][2]:
+            if spec["logical_re"] is not None and per_run and per_run[0][2]:
                 extra.append(f"logical lines ({per_run[0][0]['file']} — the route's "
                              "own workload parameters, actual-work counters and "
                              "fingerprints):")
@@ -1091,11 +1332,43 @@ def main():
                 pass  # bespoke routes: the comparison verdict below is the evidence
             else:
                 defects.append(f"{route}: no `test result:` lines found in its output")
+            # FA-02 (Ergo review, SHOULD-FIX 1): the two lavapipe soak
+            # routes are engine-binary runs, not cargo-test batteries — they
+            # carry no `test result:` lines and (unlike the double-run
+            # routes) no correctness.txt. The exemption above must not
+            # certify EMPTY output: each run's raw file must be non-empty.
+            # Empty is NOT genuinely legal here — the soak window, the
+            # recovery relaunch and the Stage-1 loop all print substantial
+            # output on success — so a zero-byte stdout+stderr with exit 0
+            # is absence, never evidence.
+            if route in ("w12-real-soak", "w12-soak-loop"):
+                for run in runs:
+                    text = read_text(os.path.join(out_dir, run["file"]))
+                    if text is not None and not text.strip():
+                        defects.append(
+                            f"{route}/{run['file']}: empty output — the route "
+                            f"always prints its run output; an empty file with "
+                            f"exit 0 is not evidence (the exemption must not "
+                            f"certify absence)")
             verdict = read_text(os.path.join(out_dir, "correctness.txt"))
+            if route in DOUBLE_RUN_ROUTES and verdict is None:
+                # FA-02: the runner writes correctness.txt whenever
+                # both runs exit zero (even its own refusal verdicts
+                # are written); its absence means the comparison never
+                # happened — the double-run route's ONLY determinism
+                # evidence — so a missing verdict can never pass.
+                defects.append(
+                    f"{route}: the double-run comparison verdict (correctness.txt) "
+                    f"is missing — the comparison never happened, so the route's "
+                    f"determinism evidence is absent")
             if verdict is not None:
                 extra.append(f"comparison verdict: {verdict.strip()}")
                 if "DIVERGED" in verdict:
                     defects.append(f"{route}: the double-run comparison diverged")
+                if "vacuous" in verdict:
+                    defects.append(f"{route}: the comparison refused a vacuous pass "
+                                   f"(no comparable lines — the route's output format "
+                                   f"changed)")
                 summary_lines.append(f"comparison verdict: {verdict.strip()}")
             # pin checks for the oracles (docs/dec2baseline.md's C0 evidence table)
             if route == "oracle-fingerprint":
@@ -1134,7 +1407,9 @@ def main():
                              or "").strip() or "single execution",
             }
 
-        write_manifest(route, spec, runs, extra, out_dir)
+        write_manifest(route, spec, runs, extra, out_dir, trials)
+        want, found, _ = protocol_summary(route, runs, trials)
+        entry["trial_check"] = f"expected {want}; found {found}"
         summary_lines.append("")
         summary_lines.append("raw samples: every run's full stdout+stderr is retained "
                              "in this directory (never summarized away).")
@@ -1147,6 +1422,12 @@ def main():
         json.dump({
             "runner": "scripts/perf-baseline.sh",
             "summarizer": "scripts/perf-baseline-summary.py",
+            "route_coverage": {
+                "requested": len(routes),
+                "with_runs": sum(1 for entry in index if entry["runs"] > 0),
+                "protocol_complete": protocol_complete,
+                "trials_per_timing_route": trials,
+            },
             "routes": index,
             "defects": defects,
         }, handle, indent=1)

@@ -154,22 +154,81 @@ pub fn publish_journal_root_binding(
             rule: "journal-root/binding-invalid",
         });
     }
-    // (F4-R13) THE CANONICAL LOCATION DESCRIPTOR: the supplied
-    // location must BE the exact normalized absolute form required
-    // by the accepted contract — a relative, malformed, or
-    // noncanonical descriptor (anything that is not a fixed point
-    // of the approved normalization rule) refuses BEFORE any
-    // publication work, so the permanent key is never installed
-    // over a descriptor the verifications could not round-trip. The
-    // root ID's derivation check downstream then verifies the ID
-    // against THIS canonical representation.
-    let canonical_location = JournalRootBinding::normalize_location(std::path::Path::new(location));
+    // (F4-R13, BLOCKER 3a — the one-descriptor policy) THE CANONICAL
+    // LOCATION DESCRIPTOR: the supplied location must BE the exact
+    // normalized absolute form required by the accepted contract —
+    // a relative, malformed, or noncanonical descriptor (anything
+    // that is not a fixed point of the approved normalization rule)
+    // refuses BEFORE any publication work, so the permanent key is
+    // never installed over a descriptor the verifications could not
+    // round-trip. The check derives through the REPRESENTABLE
+    // descriptor (the same policy every creation/open/backup/restore
+    // site uses), so a descriptor over the binding's own wire bound
+    // — a location the binding's decode would refuse — ALSO refuses
+    // here, before the append: encode never writes what decode
+    // refuses, and no 1,025-byte location can install a binding no
+    // reader could read back. The root ID's derivation check
+    // downstream then verifies the ID against THIS canonical
+    // representation.
+    let canonical_location =
+        JournalRootBinding::location_descriptor(std::path::Path::new(location)).map_err(|_| {
+            MediumError::Chain {
+                rule: "journal-root/location-not-representable",
+            }
+        })?;
     if location != canonical_location.as_str() {
         return Err(MediumError::Chain {
             rule: "journal-root/location-not-canonical",
         });
     }
+    // (F4-R8) The root ID's INDEPENDENT derivation from the founding
+    // and the canonical location — a caller-supplied root ID
+    // refuses (the canonical publication's own admissibility rule;
+    // the legacy fixture seam deliberately bypasses it, and its
+    // bootstrap-evidence check still pins the journal's header to
+    // the supplied id).
+    if *root_id != journal_root_id(founding, location) {
+        return Err(MediumError::Chain {
+            rule: "journal-root/root-id-derivation",
+        });
+    }
+    install_journal_root_binding(medium, founding, root_id, location, tick)
+}
 
+/// (FA-20 backward-compat fixture seam) TEST-ONLY (the plan
+/// family's `test_only_install_*` precedent): installs a journal-root
+/// binding WITHOUT the canonical-descriptor and root-id-derivation
+/// checks — the PRE-EQUIVALENCE shape a legacy Windows binding
+/// holds (a verbatim location and the root id derived from it).
+/// Exists solely so the crossing's backward-compatibility fixture
+/// can construct that historical shape against the current
+/// admission's rules; engine code never calls it.
+#[doc(hidden)]
+pub fn test_only_install_legacy_binding(
+    medium: &mut dyn CanonicalMedium,
+    founding: &Hash,
+    root_id: &Hash,
+    location: &str,
+    tick: u64,
+) -> Result<(Hash, JournalRootBindingOutcome), MediumError> {
+    if *founding == Hash::ZERO || *root_id == Hash::ZERO || location.is_empty() {
+        return Err(MediumError::Chain {
+            rule: "journal-root/binding-invalid",
+        });
+    }
+    install_journal_root_binding(medium, founding, root_id, location, tick)
+}
+
+/// The publication's own CAS/duplicate/fresh-shape discipline over
+/// an already-validated binding — the body both the canonical
+/// publication and the legacy fixture seam append through.
+fn install_journal_root_binding(
+    medium: &mut dyn CanonicalMedium,
+    founding: &Hash,
+    root_id: &Hash,
+    location: &str,
+    tick: u64,
+) -> Result<(Hash, JournalRootBindingOutcome), MediumError> {
     // The founding authentication: the canonical chain membership —
     // the parentless root record itself (a caller-supplied founding
     // hash that is not the chain's root refuses). The membership
@@ -246,11 +305,13 @@ pub fn publish_journal_root_binding(
         // reach this point (the occupied key returned into the
         // duplicate/conflict discipline above), so the
         // duplicate/conflict refusals keep their delivered shape.
-        if *root_id != journal_root_id(founding, location) {
-            return Err(MediumError::Chain {
-                rule: "journal-root/root-id-derivation",
-            });
-        }
+        // (FA-20 backward-compat split) The ROOT-ID DERIVATION check
+        // lives in the CANONICAL publication only (above): a legacy
+        // binding's id is derived from its own spelling — the
+        // fixture seam installs exactly that shape, and the
+        // bootstrap-evidence check below still requires the journal
+        // at the claimed location to carry the SUPPLIED id's
+        // header, so an arbitrary id cannot install.
         let bootstrap_journal = std::path::Path::new(location);
         // Read only the bound header prefix; the full journal is not needed.
         let bound_header_len = crate::journal::bound_header_bytes(founding, root_id).len();
@@ -456,7 +517,18 @@ pub fn create_campaign_bound_journal(
             }
         }
     }
-    let location = JournalRootBinding::normalize_location(journal_root);
+    // (BLOCKER 3b — the one-descriptor policy) The location derives
+    // through the REPRESENTABLE descriptor BEFORE anything is
+    // created: a non-UTF-8 or over-bound native root refuses TYPED
+    // here — never the lossy normalization that used to derive a
+    // descriptor the journal's own header could not round-trip, and
+    // never after directories or files exist (the pre-corrective
+    // shape mutated first and refused later).
+    let location = JournalRootBinding::location_descriptor(journal_root).map_err(|error| {
+        BoundCreationError::UnrepresentableRoot {
+            detail: error.to_string(),
+        }
+    })?;
     let root_id = journal_root_id(founding, &location);
     crate::journal::T1Journal::open_bound_creating_at(journal_root, founding, &root_id)
         .map_err(BoundCreationError::Journal)
@@ -493,9 +565,23 @@ pub fn publish_reclamation_plan_authorized(
     // production rotation honors (the same root lock across its
     // flip), so a correctly permitted publication cannot race the
     // rotation interval.
-    if JournalRootBinding::normalize_location(permit.locked_root())
-        != JournalRootBinding::normalize_location(journal_root)
-    {
+    // (BLOCKER 3c — the one-descriptor policy) Both roots derive
+    // through the REPRESENTABLE descriptor: a non-UTF-8 or
+    // over-bound root refuses typed here (never a lossy comparison
+    // that could equate two distinct native roots sharing one lossy
+    // spelling — the permit's authorization must bind the ACTUAL
+    // root).
+    let locked_root =
+        JournalRootBinding::location_descriptor(permit.locked_root()).map_err(|_| {
+            MediumError::Chain {
+                rule: "journal-root/location-not-representable",
+            }
+        })?;
+    let publication_root =
+        JournalRootBinding::location_descriptor(journal_root).map_err(|_| MediumError::Chain {
+            rule: "journal-root/location-not-representable",
+        })?;
+    if locked_root != publication_root {
         return Err(MediumError::Chain {
             rule: "reclamation-plan/permit-root-mismatch",
         });

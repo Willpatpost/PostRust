@@ -28,6 +28,17 @@ on:
       # entry a script-only change matched no path, so the workflow
       # that is supposed to check it never ran.
       - "scripts/**"
+      # (FA-10, foundation audit 2026-12-08, the wave-2d lane) The
+      # sample content the tests consume: sample/crate-mesh.glb is
+      # read by tests/sample_alpha.rs (the heavy g1 shard's --test
+      # sample_alpha leg) and by the in-crate sample-project
+      # generator battery (src/app/sample.rs, g1's --lib leg) — a
+      # sample-only change previously matched no path in either
+      # filter, so the branch-protection checks never ran on it.
+      # The generator script and FIRST-RUN.txt are deliberately NOT
+      # added: no test reads them (assembly-recipe inputs only;
+      # grep-verified in the wave-2d lane report).
+      - "sample/crate-mesh.glb"
   pull_request:
     paths:
       - "crates/**"
@@ -38,6 +49,17 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/engine-ci.yml"
       - "scripts/**"
+      # (FA-10, foundation audit 2026-12-08, the wave-2d lane) The
+      # sample content the tests consume: sample/crate-mesh.glb is
+      # read by tests/sample_alpha.rs (the heavy g1 shard's --test
+      # sample_alpha leg) and by the in-crate sample-project
+      # generator battery (src/app/sample.rs, g1's --lib leg) — a
+      # sample-only change previously matched no path in either
+      # filter, so the branch-protection checks never ran on it.
+      # The generator script and FIRST-RUN.txt are deliberately NOT
+      # added: no test reads them (assembly-recipe inputs only;
+      # grep-verified in the wave-2d lane report).
+      - "sample/crate-mesh.glb"
       # The status index is load-bearing evidence (capabilities,
       # counts, pins): the branch protection's required checks
       # demand a green run on every PR, and a docs-only settlement
@@ -1634,11 +1656,34 @@ jobs:
           # 653 -> 655 by the platform-uniform inference (pure-CPU
           # animation witnesses; no cfg gates, no new binaries);
           # the shard sum control moves 2062 -> 2064 in step.
-          expected=722
+          # (wave-2b host-trig, 2026-12-08, the FA-04 / dec2 F-27
+          # residual lane, the owner-authorized trig change with
+          # measured pin movement) +8 platform-uniform passed: the
+          # hand-rolled bit-portable sin/cos battery (engine-core's
+          # new trig module: the FDLIBM coefficient bit images, the
+          # zero-angle exactness contract, the exact odd/even
+          # symmetry, the unit-circle envelope, the 13-row golden
+          # known-answer table) + the turned-movement trace pin and
+          # the look-direction composition goldens in player.rs +
+          # the spawn-position goldens and the 20-tick patrol
+          # world-fingerprint pin in adversary.rs — the five former
+          # host-trig sites now ride the engine's own trig, so these
+          # pins are the cross-platform checkpoint constants this
+          # shard enforces on Linux/Windows/macOS. MEASURED 730/2/25
+          # at the lane tree 0838a2b with this step's exact command
+          # (the local run, exit 0, zero failures, the workflow's
+          # own awk); MEASURED bit-identical in release (481 passed
+          # serial); the Darwin leg moves 655 -> 663 by the
+          # platform-uniform inference (pure f32/f64 tests, no cfg
+          # gates, no new binaries); the shard sum control moves
+          # 2064 -> 2072 in step. Zero existing pin moved (the
+          # migration rationale and the full base-vs-candidate
+          # bit-diff evidence live in the lane's PR).
+          expected=730
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=655
+            expected=663
             expected_ignored=1
             expected_results=18
           fi
@@ -1862,13 +1907,13 @@ jobs:
           # census lock reads 72 at the folded tree (e-1's 80 head
           # minus this lane's eight sha2-family departures — the
           # dep-census lane companion, pins 21/13/6/53/72).
-          expected=931
+          expected=934
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=928 ;;
-            *) expected=875 ;;
+            Darwin) expected=931 ;;
+            *) expected=878 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -2860,8 +2905,15 @@ jobs:
           # workflow's own awk); no new binaries, the census stays
           # 81, ignored/result lines unmoved; the heavy sum control
           # moves 1047 -> 1061 in step.
-          expected=700
-          expected_ignored=48
+          expected=771
+          # (wave-1b, 2026-12-09) Windows runs 2 fewer: the non-UTF-8 twin
+          # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
+          # semantics); Linux is the canonical count, the heavy sum keys
+          # on it (the selftest runs on the Linux leg only).
+          case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) expected=769 ;;
+          esac
+          expected_ignored=51
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
@@ -3002,7 +3054,7 @@ jobs:
           # lane tree 5aea367 (this step's awk, exit 0, zero
           # failures, seat-verified w/ teeth); the heavy sum
           # control moves 1004 -> 1008 in step.
-          expected=257
+          expected=258
           expected_ignored=7
           expected_results=20
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g3.log)

@@ -141,6 +141,12 @@ pub use plan::{
 };
 #[cfg(feature = "composite-test-fixture")]
 pub use plan::{test_only_install_begin_record, test_only_install_completion_marker};
+// (FA-20 backward-compat fixture seam) Unconditional like the
+// rotation fault statics: a doc(hidden) test-only installer whose
+// arming surface exists solely in the batteries (engine code never
+// calls it); the crossing's Windows-compat fixture needs it
+// outside the composite-test-fixture composition.
+pub use plan::test_only_install_legacy_binding;
 
 #[cfg(test)]
 mod tests;
