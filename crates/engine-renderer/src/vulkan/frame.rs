@@ -2680,13 +2680,19 @@ fn record_command_buffer(
             // SceneTargetPipelines is ffi-typed (L3a migrated it wholly);
             // the pipelines below are still ash-CREATED — pipelines.rs is
             // un-migrated and remains their ONE create/destroy owner
-            // through the veneer (unchanged). The raw-value conversions
-            // collapse at frame.rs's own migration.
+            // through the veneer (unchanged) — the sky field EXCEPTED
+            // (its producer migrated at sky_draw's L3b landing; see its
+            // site). The remaining raw-value conversions collapse at
+            // frame.rs's own migration.
             let targets = scene_record::SceneTargetPipelines {
-                sky: pipes
-                    .sky
-                    .as_ref()
-                    .map(|s| ftypes::Pipeline::from_raw(s.pipeline().as_raw())),
+                // The sky field is a same-typed handoff — the L3a
+                // ash→ffi conversion stood here while sky_draw was
+                // un-migrated; sky_draw's L3b landing made the producer
+                // ffi and the round-trip collapsed (the lead's ruling:
+                // the landing that made a conversion stale owns the
+                // truth-up). The block's OTHER conversions still await
+                // frame.rs's own migration.
+                sky: pipes.sky.as_ref().map(|s| s.pipeline()),
                 lit: Some(ftypes::Pipeline::from_raw(pipes.lit_pipeline.as_raw())),
                 shadowed: pipes
                     .shadows
