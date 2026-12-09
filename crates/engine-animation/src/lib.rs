@@ -866,20 +866,72 @@ pub fn rest_pose_block() -> [[[f32; 4]; 4]; HUMANOID_JOINTS] {
     })
 }
 
+/// FA-17 (foundation audit, 2026-12-07): the finite
+/// translation-component lerp. The ORDINARY pinned expression runs
+/// first, unchanged, in its pinned order — every sample it returns
+/// finite keeps its exact bits (the determinism law: no pin moves
+/// on legal inputs; the finite arm IS the old arithmetic, so
+/// ordinary clips are bit-identical to the pre-FA-17 sampler).
+/// ONLY a non-finite ordinary result routes to the two-product
+/// fallback `(1-α)·p0 + α·p1`, which is:
+///
+/// - **Exact at the endpoints.** α=0 returns `p0` bit-for-bit
+///   (`1·p0 + 0·p1`) and α=1 returns `p1` (`0·p0 + 1·p1`): an
+///   authored keyframe can no longer sample as NaN or ±inf at its
+///   own key. That was the audit's reproduced symptom: opposite-
+///   sign `f32::MAX` keys make `p1−p0` overflow to ±inf BEFORE the
+///   multiply, so the authored first key returned NaN (`±inf·0`)
+///   and the exact next key ±inf.
+/// - **Finite for every family that engages it** (α reaches this
+///   function already clamped to [0, 1] by both samplers):
+///   1. `p1−p0 = ±inf` — opposite-sign magnitudes whose sum
+///      overflows. The fallback's products round to `|A| ≤ |p0|`
+///      and `|B| ≤ |p1|` (each scalar lies in [0, 1], and rounding
+///      a real ≤ a representable magnitude cannot exceed it); A
+///      and B then carry OPPOSITE signs, so their exact sum lies
+///      in `[-max(|A|,|B|), max(|A|,|B|)] ⊆ [-f32::MAX, f32::MAX]`,
+///      below the round-to-inf tie.
+///   2. `p1−p0` finite but the final add overflows — constructible
+///      only at α=1 with `|p1| = f32::MAX` (the final-add tie:
+///      `p0 = 2^126 − 2^103`, `p1 = f32::MAX` rounds to +inf;
+///      gating on `d.is_finite()` alone would MISS this family),
+///      where the fallback returns `p1` exactly.
+///
+///   The FA-17 battery pins both families empirically: every
+///   engaged sample across the opposite-sign, same-sign, wrap and
+///   adjacent-representable-time witnesses is finite.
+/// - **Fixed-order, libm-free** — a compare, two multiplies and an
+///   add, no reassociation: identical inputs produce identical
+///   bits on every platform (the house determinism pillar).
+fn lerp_translation(p0: f32, p1: f32, alpha: f32) -> f32 {
+    let ordinary = p0 + (p1 - p0) * alpha;
+    if ordinary.is_finite() {
+        ordinary
+    } else {
+        (1.0 - alpha) * p0 + alpha * p1
+    }
+}
+
 /// The pinned per-joint pose interpolation (R8: ONE implementation
 /// shared by the compatibility sampler [`sample_pose`] and the
 /// admitted-asset sampler `ClipAsset::sample_into` — the fixed
 /// operation order every digest pin rides on). `delta_pos`:
-/// component-wise lerp. `delta_turns`: SIGNED lerp as f32 (crossing
-/// zero the short way — the JointPose docs' zero-crossing
-/// contract), rounded to the nearest integer turn with ties away
-/// from zero (f32::round's documented semantics), clamped to i16.
+/// component-wise lerp through [`lerp_translation`] — the ordinary
+/// expression, with FA-17's finite fallback on the non-finite
+/// extreme-key intervals (see that fn's proof). `delta_turns`:
+/// SIGNED lerp as f32 (crossing zero the short way — the
+/// JointPose docs' zero-crossing contract), rounded to the nearest
+/// integer turn with ties away from zero (f32::round's documented
+/// semantics), clamped to i16 — no fallback needed: the operands
+/// are i16-turned f32 values, so `v1−v0` is bounded by 65536, far
+/// below f32::MAX, and the rounded clamped result is finite by
+/// construction.
 fn interpolate_joint_pose(p0: &JointPose, p1: &JointPose, alpha: f32) -> JointPose {
     let mut out = JointPose {
         delta_pos: [
-            p0.delta_pos[0] + (p1.delta_pos[0] - p0.delta_pos[0]) * alpha,
-            p0.delta_pos[1] + (p1.delta_pos[1] - p0.delta_pos[1]) * alpha,
-            p0.delta_pos[2] + (p1.delta_pos[2] - p0.delta_pos[2]) * alpha,
+            lerp_translation(p0.delta_pos[0], p1.delta_pos[0], alpha),
+            lerp_translation(p0.delta_pos[1], p1.delta_pos[1], alpha),
+            lerp_translation(p0.delta_pos[2], p1.delta_pos[2], alpha),
         ],
         delta_turns: [0; 3],
     };
@@ -930,6 +982,14 @@ fn zero_pose<const N: usize>() -> [JointPose; N] {
 /// increasing key times with the last before the duration put every
 /// alpha inside `[0, 1]` already — the clamp is a no-op (the digest
 /// pins hold).
+///
+/// FA-17 (foundation audit): the per-joint interpolation is finite
+/// for EVERY finite keyframe pose — extreme opposite-sign
+/// translations whose difference overflows fall back to the exact
+/// two-product lerp ([`lerp_translation`]'s proof), so an authored
+/// key returns its authored value and every interior sample stays
+/// finite. The fallback engages only where the ordinary expression
+/// was already non-finite, so valid clips' bits are unchanged.
 pub fn sample_pose(clip: &Clip, t: f32) -> [JointPose; HUMANOID_JOINTS] {
     // Admit the duration (and the sample time) BEFORE the timeline
     // arithmetic — the R8 ordering repair.
@@ -1877,6 +1937,426 @@ mod tests {
                     "seam delta_pos at joint {j} axis {axis}"
                 );
             }
+        }
+    }
+
+    /// FA-17 helpers: the adjacent representable sample times —
+    /// bit-exact neighbors of a non-negative f32 (the audit's
+    /// "adjacent representable times"), no libm.
+    fn next_time_up(t: f32) -> f32 {
+        assert!(t.is_finite() && (0.0..f32::MAX).contains(&t));
+        f32::from_bits(t.to_bits() + 1)
+    }
+
+    fn next_time_down(t: f32) -> f32 {
+        assert!(t.is_finite() && t > 0.0);
+        f32::from_bits(t.to_bits() - 1)
+    }
+
+    /// FA-17's core pin: the shared translation lerp IS the ordinary
+    /// pinned expression whenever that expression is finite (the
+    /// determinism law — no bit may move on a legal input; the
+    /// two-product fallback differs in ulps on ordinary values, so
+    /// this pin has teeth), and every non-finite ordinary result —
+    /// the opposite-sign overflow family and the final-add tie —
+    /// routes to the documented two-product form, finite, exact at
+    /// both endpoints.
+    #[test]
+    fn lerp_translation_keeps_ordinary_bits_and_falls_back_finitely() {
+        let ordinary = |p0: f32, p1: f32, alpha: f32| p0 + (p1 - p0) * alpha;
+        let fallback = |p0: f32, p1: f32, alpha: f32| (1.0 - alpha) * p0 + alpha * p1;
+        // The audit's witness families, including the final-add tie
+        // (2^126 − 2^103, whose ordinary lerp with p1 = f32::MAX
+        // rounds to +inf at α=1 — the family a d.is_finite() gate
+        // would miss) and its negative twin.
+        let max = f32::MAX;
+        let tie_low = f32::from_bits(0x7e7ffffe); // 2^126 − 2^103
+        let mut engaged = 0;
+        for (p0, p1) in [
+            (max, -max),
+            (-max, max),
+            (max, -max / 2.0),
+            (-max / 2.0, max),
+            (max, -1.0),
+            (1.0, -max),
+            (max, -max / 1024.0),
+            (tie_low, max),
+            (-tie_low, -max),
+        ] {
+            for k in 0..=16 {
+                let alpha = k as f32 / 16.0;
+                let got = lerp_translation(p0, p1, alpha);
+                let ord = ordinary(p0, p1, alpha);
+                if ord.is_finite() {
+                    assert_eq!(
+                        got.to_bits(),
+                        ord.to_bits(),
+                        "p0={p0:e} p1={p1:e} a={alpha:e}: a finite ordinary sample keeps its bits"
+                    );
+                } else {
+                    engaged += 1;
+                    assert!(
+                        got.is_finite(),
+                        "p0={p0:e} p1={p1:e} a={alpha:e}: the fallback is finite"
+                    );
+                    assert_eq!(
+                        got.to_bits(),
+                        fallback(p0, p1, alpha).to_bits(),
+                        "p0={p0:e} p1={p1:e} a={alpha:e}: the documented two-product form"
+                    );
+                    if k == 0 {
+                        assert_eq!(
+                            got.to_bits(),
+                            p0.to_bits(),
+                            "α=0 returns the authored key bit-exactly"
+                        );
+                    }
+                    if k == 16 {
+                        assert_eq!(
+                            got.to_bits(),
+                            p1.to_bits(),
+                            "α=1 returns the authored key bit-exactly"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            engaged > 0,
+            "the targeted families must exercise the fallback"
+        );
+        // A deterministic bit-pattern sweep (LCG — no external rng,
+        // the house determinism law): the same two invariants over
+        // the f32 surface. Magnitude-biased (exponents forced into
+        // 240..=254, signs and mantissas random) so the opposite-
+        // sign overflow family is actually reached — under a uniform
+        // bit sweep it is measure-rare.
+        let mut state = 0x0123_4567_89ab_cdefu64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            state >> 32
+        };
+        let mut swept_engaged = 0;
+        for _ in 0..100_000 {
+            let bits0 = next() as u32;
+            let bits1 = next() as u32;
+            let exp0 = (next() % 15) as u32 + 240;
+            let exp1 = (next() % 15) as u32 + 240;
+            let p0 = f32::from_bits((bits0 & 0x807F_FFFF) | (exp0 << 23));
+            let p1 = f32::from_bits((bits1 & 0x807F_FFFF) | (exp1 << 23));
+            let alpha = (next() % 1024) as f32 / 1023.0;
+            let got = lerp_translation(p0, p1, alpha);
+            let ord = ordinary(p0, p1, alpha);
+            if ord.is_finite() {
+                assert_eq!(
+                    got.to_bits(),
+                    ord.to_bits(),
+                    "p0={p0:e} p1={p1:e} a={alpha:e}: the sweep keeps ordinary bits"
+                );
+            } else {
+                swept_engaged += 1;
+                assert!(
+                    got.is_finite(),
+                    "p0={p0:e} p1={p1:e} a={alpha:e}: the sweep's fallback is finite"
+                );
+            }
+        }
+        assert!(swept_engaged > 0, "the sweep must reach the fallback");
+        // The unbiased full-range sweep: ordinary bits across every
+        // magnitude, subnormals included.
+        for _ in 0..100_000 {
+            let p0 = f32::from_bits(next() as u32);
+            let p1 = f32::from_bits(next() as u32);
+            let alpha = (next() % 1024) as f32 / 1023.0;
+            if !p0.is_finite() || !p1.is_finite() {
+                continue;
+            }
+            let got = lerp_translation(p0, p1, alpha);
+            let ord = ordinary(p0, p1, alpha);
+            if ord.is_finite() {
+                assert_eq!(
+                    got.to_bits(),
+                    ord.to_bits(),
+                    "p0={p0:e} p1={p1:e} a={alpha:e}: the unbiased sweep keeps ordinary bits"
+                );
+            } else {
+                assert!(got.is_finite(), "p0={p0:e} p1={p1:e} a={alpha:e}");
+            }
+        }
+    }
+
+    /// FA-17 (foundation audit, reproduced at base): a one-joint
+    /// clip with opposite-sign `f32::MAX` translation keys made the
+    /// pinned lerp overflow BEFORE the multiply — the authored
+    /// first key returned NaN (`±inf · 0`), the exact next key and
+    /// the midpoint ±inf. The finite fallback returns the authored
+    /// keys bit-exactly and finite interior values, at the keys,
+    /// the midpoint and the adjacent representable times, on every
+    /// translation component.
+    #[test]
+    fn extreme_opposite_sign_keys_sample_finite_at_keys_and_between() {
+        let max = f32::MAX;
+        for axis in 0..3 {
+            for (first, second) in [(max, -max), (-max, max)] {
+                let kf = |time: f32, value: f32| {
+                    let mut pose = rest_pose();
+                    pose[7].delta_pos[axis] = value;
+                    Keyframe { time, pose }
+                };
+                let keyframes: &'static [Keyframe] = Box::leak(
+                    [kf(0.0, first), kf(0.5, second)]
+                        .to_vec()
+                        .into_boxed_slice(),
+                );
+                let clip = Clip {
+                    duration: 1.0,
+                    keyframes,
+                };
+                // The authored first key, bit-exact.
+                assert_eq!(
+                    sample_pose(&clip, 0.0)[7].delta_pos[axis].to_bits(),
+                    first.to_bits(),
+                    "axis {axis}: the authored first key returns its authored value"
+                );
+                // The exact next key, bit-exact (the bracket shifts to
+                // the wrap pair at α=0).
+                assert_eq!(
+                    sample_pose(&clip, 0.5)[7].delta_pos[axis].to_bits(),
+                    second.to_bits(),
+                    "axis {axis}: the exact next key returns its authored value"
+                );
+                // The midpoint: finite, and exactly the documented
+                // two-product convex combination.
+                let got = sample_pose(&clip, 0.25)[7].delta_pos[axis];
+                assert!(got.is_finite(), "axis {axis}: the midpoint is finite");
+                assert_eq!(
+                    got.to_bits(),
+                    ((1.0 - 0.5) * first + 0.5 * second).to_bits(),
+                    "axis {axis}: the midpoint is the fallback's convex combination"
+                );
+                // Adjacent representable times on both sides of every
+                // witness time: finite (the overflow engaged at α=0
+                // poisons these too at base).
+                for t in [
+                    next_time_up(0.0),
+                    next_time_up(0.25),
+                    next_time_down(0.25),
+                    next_time_down(0.5),
+                ] {
+                    let got = sample_pose(&clip, t)[7].delta_pos[axis];
+                    assert!(got.is_finite(), "axis {axis}: t={t:e} is finite");
+                }
+            }
+        }
+    }
+
+    /// FA-17: same-sign extremes never overflow the difference, so
+    /// the ordinary pinned expression stays finite and the fallback
+    /// MUST NOT engage — every sample keeps the ordinary bits, at
+    /// the keys, the midpoint, the adjacent representable times and
+    /// through the wrap (the determinism law: no pin may move).
+    #[test]
+    fn extreme_same_sign_keys_keep_the_ordinary_bits() {
+        let max = f32::MAX;
+        let pairs = [
+            (max, max),
+            (max, max / 2.0),
+            (max / 2.0, max),
+            (-max, -max),
+            (-max, -max / 2.0),
+            (-max / 2.0, -max),
+            (1.5, -2.5), // an ordinary clip's moderate opposite sign
+        ];
+        for axis in 0..3 {
+            for &(first, second) in pairs.iter() {
+                let kf = |time: f32, value: f32| {
+                    let mut pose = rest_pose();
+                    pose[7].delta_pos[axis] = value;
+                    Keyframe { time, pose }
+                };
+                let keyframes: &'static [Keyframe] = Box::leak(
+                    [kf(0.0, first), kf(0.5, second)]
+                        .to_vec()
+                        .into_boxed_slice(),
+                );
+                let clip = Clip {
+                    duration: 1.0,
+                    keyframes,
+                };
+                // The ordinary expression with the sampler's own
+                // bracket arithmetic, recomputed here — the pin.
+                let ordinary = |t: f32| {
+                    let t = t.rem_euclid(1.0);
+                    if t < 0.5 {
+                        first + (second - first) * (t / 0.5)
+                    } else {
+                        second + (first - second) * ((t - 0.5) / (1.0 - 0.5))
+                    }
+                };
+                for t in [
+                    0.0,
+                    next_time_up(0.0),
+                    0.125,
+                    0.25,
+                    0.375,
+                    next_time_down(0.5),
+                    0.5,
+                    next_time_up(0.5),
+                    0.625,
+                    0.75,
+                    next_time_down(1.0),
+                    1.0,   // wraps to t=0 exactly
+                    1.5,   // wraps to the exact next key
+                    2.2,   // wraps into the interior
+                    -0.25, // wraps into the wrap interval
+                ] {
+                    let got = sample_pose(&clip, t)[7].delta_pos[axis];
+                    let want = ordinary(t);
+                    assert_eq!(
+                        got.to_bits(),
+                        want.to_bits(),
+                        "axis {axis} first={first:e} second={second:e} t={t:e}: ordinary bits"
+                    );
+                }
+            }
+        }
+    }
+
+    /// FA-17's wrapping family: opposite-sign extremes that meet
+    /// ONLY across the wrap seam (the last key to the first key
+    /// over the duration's remainder) — the wrap midpoint, the seam
+    /// itself and the adjacent representable times around the last
+    /// key and the duration all sample finite, with the authored
+    /// keys exact where the bracket lands on them.
+    #[test]
+    fn extreme_keys_stay_finite_through_the_wrap_interval() {
+        let max = f32::MAX;
+        let kf = |time: f32, value: f32| {
+            let mut pose = rest_pose();
+            pose[7].delta_pos[1] = value;
+            Keyframe { time, pose }
+        };
+        // Interior keys ordinary; the extremes sit at the seam the
+        // wrap interpolates across (last −2.5 → first +MAX).
+        let keyframes: &'static [Keyframe] = Box::leak(
+            [kf(0.0, max), kf(0.4, 1.5), kf(0.6, -2.5)]
+                .to_vec()
+                .into_boxed_slice(),
+        );
+        let clip = Clip {
+            duration: 1.0,
+            keyframes,
+        };
+        // The wrap midpoint: α=0.5 → the two-product form, finite.
+        let got = sample_pose(&clip, 0.8)[7].delta_pos[1];
+        assert!(got.is_finite(), "the wrap midpoint is finite");
+        assert_eq!(
+            got.to_bits(),
+            ((1.0 - 0.5) * -2.5 + 0.5 * max).to_bits(),
+            "the wrap midpoint is the fallback's convex combination"
+        );
+        // Just inside the duration: α→1, still finite.
+        assert!(sample_pose(&clip, next_time_down(1.0))[7].delta_pos[1].is_finite());
+        // Adjacent representable times around the last key: the wrap
+        // seam's α=0 side and the interior's side.
+        assert!(sample_pose(&clip, next_time_down(0.6))[7].delta_pos[1].is_finite());
+        let seam = sample_pose(&clip, next_time_up(0.6))[7].delta_pos[1];
+        assert!(seam.is_finite(), "the first wrap-adjacent time is finite");
+        // The last key itself is exact (the bracket holds it).
+        assert_eq!(
+            sample_pose(&clip, 0.6)[7].delta_pos[1].to_bits(),
+            (-2.5f32).to_bits()
+        );
+        // t=duration wraps to the first key exactly; the first key's
+        // authored extreme returns bit-exactly.
+        assert_eq!(
+            sample_pose(&clip, 1.0)[7].delta_pos[1].to_bits(),
+            max.to_bits()
+        );
+        // Beyond-duration and negative times wrap onto the same
+        // finite answers.
+        assert!(sample_pose(&clip, 2.8)[7].delta_pos[1].is_finite());
+        assert!(sample_pose(&clip, -0.2)[7].delta_pos[1].is_finite());
+    }
+
+    /// FA-17: α can reach EXACTLY 1.0 inside a bracket when the
+    /// subtraction `t − t0` rounds up to the bracket's denominator —
+    /// hand-built `Clip`s carry pub fields, so key times may be
+    /// negative (admitted timelines cannot produce this; the
+    /// compatibility surface must stay total anyway). The exact
+    /// next key then returns its authored value bit-exactly,
+    /// including the final-add overflow family (`p0 = 2^126 − 2^103`
+    /// with `p1 = f32::MAX`, whose ordinary expression rounds to
+    /// +inf at α=1) and the opposite-sign overflow family.
+    #[test]
+    fn alpha_one_returns_the_exact_next_key_finitely() {
+        // The construction: t0 = −32, t1 = 8, t = the representable
+        // below 8 — t − t0 = 40 − 2^−20 rounds to exactly 40 = t1 −
+        // t0, so the sampler's α is exactly 1.0 with t strictly
+        // inside the bracket.
+        let t = next_time_down(8.0);
+        assert_eq!(((t - (-32.0)) / (8.0 - (-32.0))), 1.0);
+        let max = f32::MAX;
+        let tie_low = f32::from_bits(0x7e7ffffe); // 2^126 − 2^103
+        for (first, second) in [(max, -max), (-max, max), (tie_low, max)] {
+            let kf = |time: f32, value: f32| {
+                let mut pose = rest_pose();
+                pose[7].delta_pos[1] = value;
+                Keyframe { time, pose }
+            };
+            let keyframes: &'static [Keyframe] = Box::leak(
+                [kf(-32.0, first), kf(8.0, second)]
+                    .to_vec()
+                    .into_boxed_slice(),
+            );
+            let clip = Clip {
+                duration: 10.0,
+                keyframes,
+            };
+            assert_eq!(
+                sample_pose(&clip, t)[7].delta_pos[1].to_bits(),
+                second.to_bits(),
+                "first={first:e}: α=1 returns the exact next key"
+            );
+        }
+    }
+
+    /// FA-17's every-component survey, turns side: extreme i16 turn
+    /// keys (±32767) lerp finitely — the i16 operand bound keeps
+    /// `v1 − v0` three orders below f32::MAX — with the authored
+    /// keys exact and the sign crossing through zero the short way.
+    #[test]
+    fn extreme_turn_keys_stay_finite_and_exact() {
+        let kf = |time: f32, pitch: i16| {
+            let mut pose = rest_pose();
+            pose[7].delta_turns = [pitch, 0, 0];
+            Keyframe { time, pose }
+        };
+        let keyframes: &'static [Keyframe] = Box::leak(
+            [kf(0.0, 32767), kf(0.5, -32767)]
+                .to_vec()
+                .into_boxed_slice(),
+        );
+        let clip = Clip {
+            duration: 1.0,
+            keyframes,
+        };
+        assert_eq!(sample_pose(&clip, 0.0)[7].delta_turns[0], 32767);
+        assert_eq!(sample_pose(&clip, 0.5)[7].delta_turns[0], -32767);
+        assert_eq!(sample_pose(&clip, 0.25)[7].delta_turns[0], 0);
+        for t in [
+            next_time_up(0.0),
+            next_time_down(0.5),
+            next_time_up(0.5),
+            0.75,
+        ] {
+            let turn = sample_pose(&clip, t)[7].delta_turns[0];
+            assert!(
+                i32::from(turn).abs() <= 32767,
+                "t={t:e}: the turn stays in the authored i16 envelope"
+            );
         }
     }
 

@@ -68,6 +68,11 @@
 //! the shared per-joint interpolation — so an admitted
 //! (skeleton, clip) pair over the humanoid fixture reproduces the
 //! compatibility digests bit for bit (pinned by the tests below).
+//! FA-17's finite translation fallback rides INSIDE that shared
+//! interpolation: it engages only where the ordinary lerp was
+//! already non-finite (opposite-sign extremes whose difference
+//! overflows), so every finite sample — and with it every digest
+//! pin — is unchanged.
 
 use crate::{BIND_CONSTRUCTIONS, Joint, JointPose, SKIN_EVALUATIONS};
 use std::sync::OnceLock;
@@ -349,7 +354,13 @@ impl ClipAsset {
     /// sample). TOTAL: a non-finite t returns the rest pose; the
     /// duration is positive finite by admission. The bracket is the
     /// BINARY SEARCH (module docs) with the same fixed interpolation
-    /// core the compatibility sampler pins.
+    /// core the compatibility sampler pins — including FA-17's
+    /// finite translation fallback: extreme opposite-sign keys
+    /// (whose difference overflows f32) sample their authored values
+    /// bit-exactly at the keys and finite convex combinations
+    /// between them, while every previously-finite sample keeps its
+    /// ordinary bits (the fallback engages only on a non-finite
+    /// ordinary result).
     pub fn sample_into(&self, t: f32, out: &mut Vec<JointPose>) {
         out.clear();
         out.resize(
@@ -1355,6 +1366,312 @@ mod tests {
                 delta_turns: [0; 3]
             }; crate::HUMANOID_JOINTS][..]
         );
+    }
+
+    /// FA-17 helpers: the adjacent representable sample times —
+    /// bit-exact neighbors of a non-negative f32 (the audit's
+    /// "adjacent representable times"), no libm.
+    fn next_time_up(t: f32) -> f32 {
+        assert!(t.is_finite() && (0.0..f32::MAX).contains(&t));
+        f32::from_bits(t.to_bits() + 1)
+    }
+
+    fn next_time_down(t: f32) -> f32 {
+        assert!(t.is_finite() && t > 0.0);
+        f32::from_bits(t.to_bits() - 1)
+    }
+
+    /// FA-17's one-joint admitted witness: opposite-sign `f32::MAX`
+    /// translation keys — the first key, the exact next key, the
+    /// midpoint and the adjacent representable times all sample
+    /// finite, with the authored keys bit-exact; every translation
+    /// component surveyed; same-sign extremes and ordinary clips
+    /// keep the ordinary pinned bits (the determinism law); the wrap
+    /// interval and the arena admission path carry the same
+    /// guarantees.
+    #[test]
+    fn admitted_extreme_clips_sample_finite_every_family() {
+        let max = f32::MAX;
+        let extreme_clip = |first: f32, second: f32, axis: usize| {
+            let pose_at = |value: f32| JointPose {
+                delta_pos: [
+                    if axis == 0 { value } else { 0.0 },
+                    if axis == 1 { value } else { 0.0 },
+                    if axis == 2 { value } else { 0.0 },
+                ],
+                delta_turns: [0; 3],
+            };
+            ClipAsset::new(
+                1.0,
+                vec![
+                    AssetKeyframe {
+                        time: 0.0,
+                        pose: vec![pose_at(first)],
+                    },
+                    AssetKeyframe {
+                        time: 0.5,
+                        pose: vec![pose_at(second)],
+                    },
+                ],
+            )
+            .expect("finite extreme keys admit — admission checks finiteness, not magnitude")
+        };
+        for axis in 0..3 {
+            // OPPOSITE-SIGN EXTREMES: the audit's reproduced family.
+            for (first, second) in [(max, -max), (-max, max)] {
+                let clip = extreme_clip(first, second, axis);
+                let mut pose = Vec::new();
+                // The authored first key, bit-exact.
+                clip.sample_into(0.0, &mut pose);
+                assert_eq!(
+                    pose[0].delta_pos[axis].to_bits(),
+                    first.to_bits(),
+                    "axis {axis}: the authored first key returns its authored value"
+                );
+                // The exact next key, bit-exact (the bracket shifts to
+                // the wrap pair at α=0).
+                clip.sample_into(0.5, &mut pose);
+                assert_eq!(
+                    pose[0].delta_pos[axis].to_bits(),
+                    second.to_bits(),
+                    "axis {axis}: the exact next key returns its authored value"
+                );
+                // The midpoint: finite, exactly the documented
+                // two-product convex combination.
+                clip.sample_into(0.25, &mut pose);
+                assert!(pose[0].delta_pos[axis].is_finite());
+                assert_eq!(
+                    pose[0].delta_pos[axis].to_bits(),
+                    ((1.0 - 0.5) * first + 0.5 * second).to_bits(),
+                    "axis {axis}: the midpoint is the fallback's convex combination"
+                );
+                // Adjacent representable times around every witness
+                // time, both sides of the bracket.
+                for t in [
+                    next_time_up(0.0),
+                    next_time_up(0.25),
+                    next_time_down(0.25),
+                    next_time_down(0.5),
+                    next_time_up(0.5),
+                ] {
+                    clip.sample_into(t, &mut pose);
+                    assert!(
+                        pose[0].delta_pos[axis].is_finite(),
+                        "axis {axis}: t={t:e} is finite"
+                    );
+                }
+                // The wrap interval (last → first over the duration's
+                // remainder) is itself an opposite-sign interval here.
+                clip.sample_into(0.75, &mut pose);
+                assert!(pose[0].delta_pos[axis].is_finite(), "the wrap midpoint");
+                clip.sample_into(next_time_down(1.0), &mut pose);
+                assert!(
+                    pose[0].delta_pos[axis].is_finite(),
+                    "just inside the duration"
+                );
+                // t=duration wraps to the first key exactly.
+                clip.sample_into(1.0, &mut pose);
+                assert_eq!(pose[0].delta_pos[axis].to_bits(), first.to_bits());
+                // Beyond-duration and negative times wrap the same.
+                for t in [1.5f32, 2.2, -0.25] {
+                    clip.sample_into(t, &mut pose);
+                    assert!(pose[0].delta_pos[axis].is_finite(), "t={t:e} wraps finite");
+                }
+                // The untouched axes keep the ordinary zero bits.
+                for other in 0..3 {
+                    if other != axis {
+                        clip.sample_into(0.25, &mut pose);
+                        assert_eq!(
+                            pose[0].delta_pos[other].to_bits(),
+                            0.0f32.to_bits(),
+                            "axis {other}: an ordinary component keeps its bits"
+                        );
+                    }
+                }
+                // The arena admission path carries the same exactness.
+                let mut arena = SkeletalArena::new();
+                let handle = arena
+                    .admit_clip(
+                        1.0,
+                        vec![
+                            AssetKeyframe {
+                                time: 0.0,
+                                pose: vec![clip.keyframes()[0].pose[0]],
+                            },
+                            AssetKeyframe {
+                                time: 0.5,
+                                pose: vec![clip.keyframes()[1].pose[0]],
+                            },
+                        ],
+                    )
+                    .expect("the extreme clip admits through the arena");
+                let via_arena = arena.clip(handle).expect("the handle is live");
+                let mut arena_pose = Vec::new();
+                for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+                    via_arena.sample_into(t, &mut arena_pose);
+                    assert!(
+                        arena_pose[0].delta_pos[axis].is_finite(),
+                        "t={t}: the arena-sampled pose is finite"
+                    );
+                }
+                assert_eq!(
+                    via_arena.sample(0.0)[0].delta_pos[axis].to_bits(),
+                    first.to_bits(),
+                    "the arena path returns the authored first key exactly"
+                );
+            }
+            // SAME-SIGN EXTREMES + ORDINARY CLIPS: the difference never
+            // overflows, the ordinary expression stays finite — the
+            // fallback must not move a single bit.
+            for (first, second) in [
+                (max, max),
+                (max, max / 2.0),
+                (max / 2.0, max),
+                (-max, -max),
+                (-max, -max / 2.0),
+                (-max / 2.0, -max),
+                (1.5, -2.5),
+            ] {
+                let clip = extreme_clip(first, second, axis);
+                let ordinary = |t: f32| {
+                    let t = t.rem_euclid(1.0);
+                    if t < 0.5 {
+                        first + (second - first) * (t / 0.5)
+                    } else {
+                        second + (first - second) * ((t - 0.5) / (1.0 - 0.5))
+                    }
+                };
+                let mut pose = Vec::new();
+                for t in [
+                    0.0,
+                    next_time_up(0.0),
+                    0.125,
+                    0.25,
+                    0.375,
+                    next_time_down(0.5),
+                    0.5,
+                    0.75,
+                    next_time_down(1.0),
+                    1.0,
+                    1.5,
+                    -0.25,
+                ] {
+                    clip.sample_into(t, &mut pose);
+                    assert_eq!(
+                        pose[0].delta_pos[axis].to_bits(),
+                        ordinary(t).to_bits(),
+                        "axis {axis} first={first:e} second={second:e} t={t:e}: ordinary bits"
+                    );
+                }
+            }
+        }
+    }
+
+    /// FA-17's proof chain (the finite-output claim R4-1b's skinning
+    /// work leans on): the finite extreme poses actually SURVIVE pose
+    /// packing and the CPU skinning oracle — sample → joint worlds →
+    /// skin matrices → packed pose block (every LE f32 coefficient
+    /// finite) → skinned vertex position and normal finite, at every
+    /// witness time of the one-joint extreme clip, on every
+    /// translation component.
+    #[test]
+    fn extreme_poses_survive_packing_and_the_cpu_skinning_oracle() {
+        let max = f32::MAX;
+        let skeleton = SkeletonAsset::new(&[Joint {
+            parent: None,
+            pivot: [0.0, 1.0, 0.0],
+        }])
+        .expect("one joint admits");
+        let mut pose = Vec::new();
+        let mut worlds = Vec::new();
+        let mut skins = Vec::new();
+        let mut block = Vec::new();
+        for axis in 0..3 {
+            for (first, second) in [(max, -max), (-max, max), (max, max)] {
+                let pose_at = |value: f32| JointPose {
+                    delta_pos: [
+                        if axis == 0 { value } else { 0.0 },
+                        if axis == 1 { value } else { 0.0 },
+                        if axis == 2 { value } else { 0.0 },
+                    ],
+                    delta_turns: [0; 3],
+                };
+                let clip = ClipAsset::new(
+                    1.0,
+                    vec![
+                        AssetKeyframe {
+                            time: 0.0,
+                            pose: vec![pose_at(first)],
+                        },
+                        AssetKeyframe {
+                            time: 0.5,
+                            pose: vec![pose_at(second)],
+                        },
+                    ],
+                )
+                .expect("the extreme clip admits");
+                for t in [
+                    0.0,
+                    next_time_up(0.0),
+                    0.25,
+                    next_time_down(0.25),
+                    0.5,
+                    next_time_up(0.5),
+                    0.75,
+                    next_time_down(1.0),
+                ] {
+                    clip.sample_into(t, &mut pose);
+                    assert!(
+                        pose[0].delta_pos.iter().all(|d| d.is_finite()),
+                        "axis {axis} t={t}: the sampled pose is finite"
+                    );
+                    compose_joint_worlds_into(&skeleton, &pose, &mut worlds)
+                        .expect("the pose is joint-count by construction");
+                    assert!(
+                        worlds[0]
+                            .iter()
+                            .all(|col| col.iter().all(|f| f.is_finite())),
+                        "axis {axis} t={t}: the joint world is finite"
+                    );
+                    skin_matrices_admitted_into(&worlds, &skeleton, &mut skins)
+                        .expect("the worlds are joint-count by construction");
+                    assert!(
+                        skins[0].iter().all(|col| col.iter().all(|f| f.is_finite())),
+                        "axis {axis} t={t}: the skin matrix is finite"
+                    );
+                    pack_pose_block_into(&skins, &mut block);
+                    assert_eq!(
+                        block.len(),
+                        JOINT_MATRIX_BYTES,
+                        "one joint packs one matrix"
+                    );
+                    for (i, chunk) in block.as_chunks::<4>().0.iter().enumerate() {
+                        let f = f32::from_le_bytes(*chunk);
+                        assert!(
+                            f.is_finite(),
+                            "axis {axis} t={t}: packed coefficient {i} is finite"
+                        );
+                    }
+                    // The CPU skinning oracle over the same matrices.
+                    let vertex = crate::SkinnedVertex {
+                        pos: [0.5, 1.0, 0.5],
+                        normal: [0.0, 1.0, 0.0],
+                        uv: [0.0, 0.0],
+                        joints: [0, 0, 0, 0],
+                        weights: [1.0, 0.0, 0.0, 0.0],
+                    };
+                    let (skinned_pos, skinned_normal) = skin_vertex_on_palette(&vertex, &skins);
+                    assert!(
+                        skinned_pos.iter().all(|f| f.is_finite()),
+                        "axis {axis} t={t}: the skinned position is finite"
+                    );
+                    assert!(
+                        skinned_normal.iter().all(|f| f.is_finite()),
+                        "axis {axis} t={t}: the skinned normal is finite"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
