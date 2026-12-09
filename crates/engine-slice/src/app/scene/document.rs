@@ -951,6 +951,35 @@ mod tests {
         DocumentDecodeLimits::new(64 << 20)
     }
 
+    /// The object-count-ceiling wire fixture: MAX_DOCUMENT_OBJECTS
+    /// minimal objects, ids 1..=65,536, watermark 65,537. The
+    /// at-ceiling corpus decodes this (~O(n), the plan's own 'do
+    /// NOT copy a growing scene' discipline — the SF2 finding: the
+    /// per-mint budget sum made 65,536 mints an O(n^2) battery leg
+    /// at ~27 s; the admission cost at the seam stays O(objects)
+    /// per mint — bounded, and the honest price of the value type
+    /// keeping no cached second form of the total (OD-2's law:
+    /// derived data is computed on access, never a stored field
+    /// that can drift).
+    fn object_count_ceiling_wire() -> Vec<u8> {
+        let mut objects: Vec<Vec<u8>> = Vec::with_capacity(MAX_DOCUMENT_OBJECTS as usize);
+        for seq in 0..MAX_DOCUMENT_OBJECTS {
+            objects.push(object_bytes(
+                1 + seq,
+                &format!("Obj{seq}"),
+                [seq as f32, 0.0, 0.0],
+                &[],
+            ));
+        }
+        let slices: Vec<&[u8]> = objects.iter().map(|value| value.as_slice()).collect();
+        document_bytes(
+            DOCUMENT_VERSION,
+            MAX_DOCUMENT_OBJECTS + 1,
+            MAX_DOCUMENT_OBJECTS,
+            &slices,
+        )
+    }
+
     /// Hand-builds one object's v1 bytes with the raw `Encoder`
     /// primitives — the exact wire shape the v1 decoder specifies,
     /// independent of the code under witness (`assets.rs`'s
@@ -1479,15 +1508,12 @@ mod tests {
     /// round-trip witness below).
     #[test]
     fn create_refuses_the_object_count_ceiling_before_any_mutation() {
-        let mut document = SceneDocument::empty();
-        // Fill to EXACTLY the ceiling through the mint — the value-op
-        // route the audit names (no growing-scene copying, no
-        // journal traffic): ids 1..=65,536, watermark 65,537.
-        for seq in 0..MAX_DOCUMENT_OBJECTS {
-            document
-                .create(format!("Obj{seq}"), [seq as f32, 0.0, 0.0])
-                .expect("every mint below the ceiling is admitted");
-        }
+        // The at-ceiling document, decoded from wire (the fixture
+        // helper's doc records the SF2 trade: the per-mint budget
+        // sum made the mint-by-mint build an O(n^2) battery leg).
+        let wire = object_count_ceiling_wire();
+        let mut document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
+            .expect("the production reserve admits the full object ceiling");
         assert_eq!(document.objects().len() as u64, MAX_DOCUMENT_OBJECTS);
         assert_eq!(document.next_id(), MAX_DOCUMENT_OBJECTS + 1);
         // The 65,537th mint: the decoder's own typed refusal.
@@ -1521,13 +1547,14 @@ mod tests {
     /// PAST it, never the document AT it.
     #[test]
     fn the_object_count_ceiling_document_round_trips_saves_and_reopens() {
-        let mut document = SceneDocument::empty();
-        for seq in 0..MAX_DOCUMENT_OBJECTS {
-            document
-                .create(format!("Obj{seq}"), [seq as f32, 0.0, 0.0])
-                .unwrap();
-        }
+        let wire = object_count_ceiling_wire();
+        let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
+            .expect("the production reserve admits the full object ceiling");
         let bytes = document.encode();
+        assert_eq!(
+            bytes, wire,
+            "the decoded fixture re-encodes to the identity"
+        );
         let decoded = SceneDocument::decode(&bytes, &DOCUMENT_DECODE_LIMITS)
             .expect("the production reserve admits the full object ceiling");
         assert_eq!(decoded, document);
