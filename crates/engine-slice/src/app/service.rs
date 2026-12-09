@@ -646,7 +646,14 @@ impl ProjectService {
         let outcome = self.append_document(&edited)?;
         let outcome = Self::require_accepted(outcome)?;
         #[cfg(feature = "presentation")]
-        if record_history {
+        // The history pair is minted only for a translation CHANGE
+        // (the re-review's phantom-step blocker): the equal-value
+        // edit that appends a v1/unfounded head's required upgrade
+        // is a real document revision, but it changed no
+        // translation — an undo pair with before == after would be
+        // a phantom step (in-session depth disagreeing with the
+        // reopen's walk, an undo that "restores" nothing).
+        if record_history && current.translation != translation {
             self.ops.commit(SceneOp {
                 object: id,
                 field: SceneField::Translation,
@@ -1619,7 +1626,40 @@ mod tests {
             "the identical move after the upgrade appends nothing"
         );
         drop(audit);
+        // History consistency (the re-review's phantom-step blocker):
+        // the upgrade is a real revision but minted NO undo pair
+        // (the translation did not change) — the in-session depth is
+        // exactly the one real move, and the reopened walk agrees.
+        #[cfg(feature = "presentation")]
+        assert_eq!(
+            service.undo_depth(),
+            1,
+            "no phantom pair for the equal-value upgrade: the one real move is the history"
+        );
         service.close().unwrap();
+        #[cfg(feature = "presentation")]
+        {
+            let mut reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(
+                reopened.undo_depth(),
+                1,
+                "the reopened walk offers the same depth the session did"
+            );
+            // The undo serves the REAL move honestly — never a
+            // before==after phantom step.
+            let undone = reopened.undo().unwrap();
+            assert!(undone.applied);
+            assert_eq!(
+                undone.translation,
+                Some([0.0, 0.0, 0.0]),
+                "the real move's before-value, not a phantom no-op"
+            );
+            assert!(matches!(
+                undone.durability,
+                Some(AppendOutcome::Accepted { .. })
+            ));
+            reopened.close().unwrap();
+        }
 
         // The hub's save gesture (the presentation route): the same
         // v1 shape through save_working_translation.
@@ -1649,6 +1689,11 @@ mod tests {
                     .unwrap(),
                 None,
                 "the hub's unchanged save after the upgrade appends nothing"
+            );
+            assert_eq!(
+                service.undo_depth(),
+                1,
+                "the upgrade through the gesture mints no phantom pair either"
             );
             service.close().unwrap();
         }
@@ -1690,7 +1735,34 @@ mod tests {
             .unwrap();
         assert!(!repeated.changed);
         assert_eq!(repeated.durability, None);
+        // History consistency (the re-review's phantom-step blocker):
+        // the first event minted NO undo pair (the translation did
+        // not change) — the depth is zero in-session, zero after
+        // reopen, and a REAL move then mints exactly one pair that
+        // undo serves honestly.
+        #[cfg(feature = "presentation")]
+        assert_eq!(
+            service.undo_depth(),
+            0,
+            "no phantom pair for the equal-value first event"
+        );
+        service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [9.0, 0.0, 0.0],
+            })
+            .unwrap();
+        #[cfg(feature = "presentation")]
+        assert_eq!(service.undo_depth(), 1, "the real move mints its one pair");
         service.close().unwrap();
+        #[cfg(feature = "presentation")]
+        {
+            let mut reopened = ProjectService::open(&dir).unwrap();
+            assert_eq!(reopened.undo_depth(), 1, "the reopened walk agrees");
+            let undone = reopened.undo().unwrap();
+            assert_eq!(undone.translation, Some(born), "the real move's before-value");
+            reopened.close().unwrap();
+        }
         remove_scratch_root(&root);
     }
 
