@@ -468,3 +468,12 @@ guard a panicking test's unwind-drop segfaulted.
 **The count pin moves once more with this round:** the renderer suite is
 **447/0/0** (441 + 4 enumerate-semantics tests + 2 failure-rung tests;
 every existing test untouched).
+
+### §3a — the consumer-band seam inventory (the L3.. landings' rows; folded as each lands)
+
+| # | Seam | What rides it | Collapse landing |
+|---|---|---|---|
+| L3a-1 | `VulkanContext.ffi_device` (OURS) coexisting with `VulkanContext.device` (the ash veneer) — ONE `create_device` call, ONE DeviceTable load, two wrapper faces | the migrated passes' device surface vs every un-migrated caller's | the LAST consumer's landing — the veneer and the accessor die together (design §9) |
+| L3a-2 | frame.rs's seam pair (the SceneTargetPipelines construction + the record_corner_scene call) | the main frame pass's ash-typed pipelines/cmd/sets meeting scene_record's ffi pub interface | frame.rs's own migration (the design §8 mid band) |
+| L3a-3 | post_draw.rs's seam pair (the same two shapes, the HDR arm) | the HDR pass's ash-typed pipelines/cmd/sets meeting the same interface | post_draw.rs's own migration (the design's LAST band item) |
+| L3a-4 | scene_record's 15 interior crossings | scene_record's ffi types meeting 7 un-migrated callee modules (reflection_draw, proxy_draw, corner, sky_draw, shadow_draw, skinned_draw, pipelines) | each callee's own landing (each site's comment names it) |
