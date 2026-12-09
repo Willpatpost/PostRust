@@ -1495,13 +1495,17 @@ mod tests {
             globals_payload.push(0x0B); // end
         }
         b.section(6, &globals_payload);
-        // Export samples: the first, middle, and last own globals.
+        // Export samples: the first, middle, and last OWN globals —
+        // the global index space is 500 imported then 500 own, so
+        // own global j carries index 500+j (exporting j itself would
+        // sample the IMPORTED globals and verify nothing about the
+        // initializers).
         let mut exports = vec![0x03];
-        for (name, index) in [("e0", 0usize), ("e250", 250), ("e499", 499)] {
+        for (name, j) in [("e0", 0usize), ("e250", 250), ("e499", 499)] {
             leb_push(&mut exports, name.len() as u32);
             exports.extend_from_slice(name.as_bytes());
             exports.push(0x03); // global
-            leb_push(&mut exports, index as u32);
+            leb_push(&mut exports, (GLOBALS + j) as u32);
         }
         b.section(7, &exports);
         let module = ValidModule::decode_and_validate(&b.finish())
@@ -1530,14 +1534,15 @@ mod tests {
         }
         let instance =
             crate::Instance::new(&mut store, &module, &import_values).expect("instantiates");
-        for (name, index) in [("e0", 0usize), ("e250", 250), ("e499", 499)] {
+        for (name, j) in [("e0", 0usize), ("e250", 250), ("e499", 499)] {
             let Some(crate::store::Extern::Global(global)) = instance.export(&store, name) else {
                 panic!("the export {name}");
             };
             assert_eq!(
                 store.global_get(global),
-                Val::I32(1000 + index as i32),
-                "own global {index} reads imported global {index} exactly"
+                Val::I32(1000 + j as i32),
+                "own global {j} (index {}) reads imported global {j} exactly",
+                GLOBALS + j
             );
         }
     }
