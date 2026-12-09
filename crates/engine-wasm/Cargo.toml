@@ -1,0 +1,20 @@
+[package]
+name = "engine-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "PostRust — the hand-rolled WebAssembly 1.0 (MVP) interpreter (Wave-2a, the scripting rung's ruled mechanism)"
+license.workspace = true
+
+# (wave-2a, 2026-12-08) ZERO dependencies, permanently: the owner-ruled
+# hand-rolled interpreter (FUTURE-DEPS-AT-SCALE.md ruling 1 — a NEW
+# dependency is an owner decision, and this lane is the hand-roll itself).
+# The dialect contract — what the MVP dialect admits and refuses, the
+# deterministic NaN/resource choices, the failure taxonomy — is
+# DIALECT.md at this crate's root; the tests cite it.
+# The temporary dev-only `wasmi` differential oracle lives in
+# [dev-dependencies] ONLY during the arc (ruling 2) and is deleted
+# before landing; while present it appears in NO normal/build graph.
+
+[lints]
+workspace = true

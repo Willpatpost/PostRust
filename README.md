@@ -57,7 +57,7 @@ commit before the sweep:
 
 ## Layout
 
-Six workspace crates:
+Seven workspace crates:
 
 | Path | Contents |
 |---|---|
@@ -67,6 +67,7 @@ Six workspace crates:
 | `crates/engine-renderer` | The Vulkan backend (ash) |
 | `crates/engine-shell` | The SDL3 application shell (windowing, input intents, audio device) |
 | `crates/engine-slice` | The integration/demo driver and test batteries |
+| `crates/engine-wasm` | The hand-rolled WebAssembly 1.0 (MVP) interpreter — the scripting rung's ruled mechanism (safe Rust, zero dependencies; dialect contract in the crate's DIALECT.md) |
 | `docs/` | The engineering-excellence control plane (status, the program register, rulings, decisions, designs) |
 | `scripts/` | The CI gate scripts (count-gate self-test, docs gate) |
 
@@ -80,6 +81,7 @@ engine-core            no dependencies (the zero-registry-dep spine)
 ├─ engine-renderer     core + animation + ash, sdl3, naga (shader build)
 ├─ engine-shell        core + sdl3, sdl3-sys
 └─ engine-slice        all five engine crates (the integration driver)
+engine-wasm         no dependencies (the WebAssembly 1.0 interpreter, standalone until the post-alpha host)
 ```
 
 Every crate is consumable through its public API; the measured

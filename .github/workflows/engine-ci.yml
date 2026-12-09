@@ -282,6 +282,20 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/dep-census.sh
+      # (wave-2a, 2026-12-09, the interpreter landing) The engine-wasm
+      # retained corpus in CI — the plan §5 Wave-2a's closing
+      # obligation ("run the retained corpus in CI"): the spec-suite
+      # replay (73 fixtures, the pinned manifest drift-enforced) plus
+      # the seeded differential corpus and the unit battery, ~4s,
+      # three binaries. No new check name (a step inside the existing
+      # Linux job — the branch-protection set is unchanged); the
+      # count-gate selftest's census moved in step by the orchestrator.
+      - name: Tests (engine-wasm — the interpreter's retained corpus)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p engine-wasm 2>&1 | tee engine-wasm-tests.log
       - name: Build
         run: cargo build --workspace
       # R16 (the K2-C1 final-review activation-isolation check): the
@@ -2490,7 +2504,7 @@ jobs:
       # macOS whole-battery leg would carry it alone, silently) —
       # the selftest's tree-side enumeration refuses that omission
       # (DOCS-04, nov29audit).
-      - name: Workspace inventory guard (exactly the six authorized packages)
+      - name: Workspace inventory guard (exactly the seven authorized packages)
         shell: bash
         run: |
           # Package ids are "<path>#<version>" (the pinned toolchain's
@@ -2501,14 +2515,21 @@ jobs:
           # refused by design at the integration and the inventory
           # review happened: the new member is pure pose math, deps
           # bytemuck only, no consumer-closure growth).
+          # (wave-2a, 2026-12-09) 6 -> 7 — engine-wasm added (the
+          # plan §5 Wave-2a interpreter ruling; this guard refused by
+          # design again and the inventory review happened here: the
+          # new member is DEPENDENCY-FREE (dep-census's five pins
+          # unmoved), sits in NO heavy/tests-shard --test group (its
+          # corpus runs in the Linux leg's dedicated step), and adds
+          # no consumer-closure growth).
           members=$(cargo metadata --no-deps --format-version 1 | grep -oE '"workspace_members":\[[^]]*\]' | grep -oE '[A-Za-z0-9_-]+#[0-9][0-9.]*' | sed 's/#.*//' | sort)
           count=$(printf '%s\n' "$members" | wc -l)
           echo "workspace members ($count): $(printf '%s\n' "$members" | tr '\n' ' ')"
-          [ "$count" -eq 6 ] || { echo "WORKSPACE INVENTORY CHANGED: $count members, expected exactly 6 — the package sharding requires an explicit inventory review"; exit 1; }
-          for pkg in engine-core engine-persist engine-renderer engine-shell engine-slice engine-animation; do
+          [ "$count" -eq 7 ] || { echo "WORKSPACE INVENTORY CHANGED: $count members, expected exactly 7 — the package sharding requires an explicit inventory review"; exit 1; }
+          for pkg in engine-core engine-persist engine-renderer engine-shell engine-slice engine-animation engine-wasm; do
             printf '%s\n' "$members" | grep -qx "$pkg" || { echo "MISSING EXPECTED PACKAGE: $pkg"; exit 1; }
           done
-          echo "inventory guard: exactly the six authorized packages"
+          echo "inventory guard: exactly the seven authorized packages"
       # (dec2 F-37, 2026-12-05) Provenance moved verbatim (1138 lines) to docs/engineering-excellence/ENGINE-CI-NARRATIVE-ARCHIVE-2026-12-05.md#the-heavy-shard-narrative
       - name: Tests (heavy shard g1 — lib/bins/doc-tests + 49 integration binaries)
         if: matrix.group == 'g1'
