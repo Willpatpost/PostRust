@@ -474,19 +474,38 @@ fn parse_manifest(text: &str) -> ManifestDeps {
 
 /// The path declarations in a manifest's `[workspace.dependencies]`
 /// section: (dep name, path) pairs for the entries that declare a
-/// path. The paths are relative to the manifest's directory (the
-/// workspace root). Entries without a `path` are registry deps — no
-/// source path to watch (the lock covers their version).
+/// path, in BOTH forms — the inline table
+/// (`name = { path = "..." }`) and the `[workspace.dependencies.name]`
+/// subtable (`path = "..."` under the header). The paths are relative
+/// to the manifest's directory (the workspace root). Entries without
+/// a `path` are registry deps — no source path to watch (the lock
+/// covers their version).
 fn workspace_dependency_paths(text: &str) -> Vec<(String, String)> {
     let mut result = Vec::new();
     let mut in_section = false;
+    let mut sub_name = String::new();
     for raw in text.lines() {
         let line = raw.trim();
         if line.starts_with('[') && line.ends_with(']') {
-            in_section = line == "[workspace.dependencies]";
+            let header = &line[1..line.len() - 1];
+            in_section =
+                header == "workspace.dependencies" || header.starts_with("workspace.dependencies.");
+            sub_name = header
+                .strip_prefix("workspace.dependencies.")
+                .unwrap_or_default()
+                .to_string();
             continue;
         }
         if !in_section || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if !sub_name.is_empty() {
+            // The subtable form: only the `path` key carries a
+            // watch-relevant fact; the entry's other keys (version,
+            // features, ...) are not source paths.
+            if let Some(path) = quoted_value(line, "path") {
+                result.push((sub_name.clone(), path));
+            }
             continue;
         }
         let Some((name, value)) = line.split_once('=') else {

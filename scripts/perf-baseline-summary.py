@@ -33,7 +33,9 @@ labels or files, no header-only TSV, and every requested route one
 this summarizer knows. Missing data is a DEFECT, never a zero
 measurement; the manifest and index.json carry the expected-vs-
 actual route coverage and trial counts so a short or absent
-measurement is visible where the numbers are read.
+measurement is visible where the numbers are read (index.json's
+protocol_complete is true only when the protocol genuinely verified
+— the arm routes included, per the ruled NOTE-5 truth-fix).
 
 FA-02 Ergo review (2026-12-09): two more exit-0 absence paths closed.
 (a) PER-RUN METRIC COVERAGE AGAINST THE ROUTE SPECIFICATION — the
@@ -82,11 +84,14 @@ DOUBLE_RUN_ROUTES = {"oracle-fingerprint", "oracle-save", "w1-sim-double", "w5-p
 # `run-02` with a correctness.txt comparison; w12-real-soak = its
 # `soak-window` + `recovery` pair; every other correctness route =
 # one `single` run; w11-editor-cold = four arms x (cold + measured),
-# checked in its own branch). A runs.tsv that deviates — empty, a
-# run short, duplicate labels, an unexpected extra row — is a
-# DEFECT, never a zero measurement: the base defect was exactly a
-# header-only double-run TSV certifying "no defects" while the route
-# never ran.
+# verified HERE so the returned flag is the truth). A runs.tsv that
+# deviates — empty, a run short, duplicate labels, an unexpected
+# extra row — is a DEFECT, never a zero measurement: the base defect
+# was exactly a header-only double-run TSV certifying "no defects"
+# while the route never ran.
+W11_ARMS = ("new", "open", "move", "sample")
+
+
 def protocol_expectation(route, trials):
     """(kind, expected, description): the run shape one route must carry."""
     if route in DOUBLE_RUN_ROUTES:
@@ -96,7 +101,7 @@ def protocol_expectation(route, trials):
         return ("double", ["soak-window", "recovery"],
                 "soak window + fresh-process recovery relaunch")
     if route == "w11-editor-cold":
-        return ("arms", None,
+        return ("arms", list(W11_ARMS),
                 "four arms x (1 cold + N measured fresh processes)")
     if route in TIMING_ROUTES:
         return ("timing", trials, "1 cold + N measured processes, serial")
@@ -133,7 +138,37 @@ def check_route_protocol(route, runs, trials, defects):
                 f"never an extra sample)")
             complete = False
     elif kind == "arms":
-        pass  # the w11 branch checks each arm's cold/measured counts
+        # FA-02 NOTE-5 (ruled): the arm protocol verifies HERE — not
+        # deferred to the route's branch — so the returned flag (and
+        # index.json's protocol_complete) is the truth: complete only
+        # when the arms genuinely verify. Each arm must carry exactly
+        # 1 cold + TRIALS measured rows, and every row must belong to
+        # one of the arms (a foreign label is a defect, never an
+        # ignored extra sample).
+        cold_by_arm = {arm: 0 for arm in expected}
+        measured_by_arm = {arm: 0 for arm in expected}
+        foreign = []
+        for label in labels:
+            arm, _, arm_kind = label.rpartition("-")
+            if arm in cold_by_arm and arm_kind == "cold":
+                cold_by_arm[arm] += 1
+            elif arm in measured_by_arm and arm_kind == "measured":
+                measured_by_arm[arm] += 1
+            else:
+                foreign.append(label)
+        if foreign:
+            defects.append(
+                f"{route}: foreign run label(s) {sorted(set(foreign))} — every "
+                f"row must belong to one of the arms {list(expected)}")
+            complete = False
+        for arm in expected:
+            if cold_by_arm[arm] != 1 or measured_by_arm[arm] != trials:
+                defects.append(
+                    f"{route}: the {arm} arm's trial protocol incomplete — "
+                    f"expected 1 cold + {trials} measured, found "
+                    f"{cold_by_arm[arm]} cold + {measured_by_arm[arm]} measured "
+                    f"(a short arm is a defect, never a smaller n)")
+                complete = False
     else:
         # Labels are unique per row on the double/single protocols
         # (timing protocols deliberately repeat cold/measured, and
@@ -967,8 +1002,12 @@ def main():
             # The bespoke multi-arm timing route: four arms share one runs.tsv
             # (labels arm-cold / arm-measured), so the generic single-command
             # timing branch cannot key them. Everything the generic branch
-            # derives per route is derived here per arm.
-            arms = ("new", "open", "move", "sample")
+            # derives per route is derived here per arm. The arm PROTOCOL
+            # itself (each arm exactly 1 cold + TRIALS measured, every row
+            # belonging to an arm) is verified in check_route_protocol —
+            # FA-02 NOTE-5: the flag must be the truth, so the verification
+            # lives where the flag is computed, not here.
+            arms = W11_ARMS
             summary_lines.append(
                 "## per-arm process wall (the runner's outer measurement, launch to "
                 "exit; median / min / max over the measured processes — the cold "
@@ -976,33 +1015,16 @@ def main():
             summary_lines.append("")
             summary_lines.append("arm\tkind\tmedian_ms\tmin_ms\tmax_ms\tn")
             arm_walls = {}
-            # FA-02: the four arms x (1 cold + TRIALS measured) must
-            # account for EVERY row — a foreign label is a defect,
-            # never an ignored extra sample.
-            if len(runs) != len(arms) * (trials + 1):
-                defects.append(
-                    f"{route}: {len(runs)} run row(s) across the four arms do not "
-                    f"match the protocol's {len(arms)} x (1 cold + {trials} "
-                    f"measured) = {len(arms) * (trials + 1)}")
             for arm in arms:
                 rows_a = [r for r in runs
                           if r["label"] in (f"{arm}-cold", f"{arm}-measured")]
                 if not rows_a:
-                    defects.append(f"{route}: the {arm} arm never ran")
+                    # The protocol check above already recorded why (the
+                    # arm's counts are zero); here it is only flow control.
                     continue
                 measured = [r["wall_ms"] for r in rows_a
                             if r["label"] == f"{arm}-measured"]
                 cold = next((r for r in rows_a if r["label"] == f"{arm}-cold"), None)
-                # FA-02: the arm's trial protocol — 1 cold + TRIALS
-                # measured, exactly; a short arm is a defect, never a
-                # smaller n (an arm with zero measured rows must not
-                # certify a cold-only "measurement").
-                cold_count = sum(1 for r in rows_a if r["label"] == f"{arm}-cold")
-                if cold_count != 1 or len(measured) != trials:
-                    defects.append(
-                        f"{route}: the {arm} arm's trial protocol incomplete — "
-                        f"expected 1 cold + {trials} measured, found {cold_count} "
-                        f"cold + {len(measured)} measured")
                 if measured:
                     arm_walls[arm] = median(measured)
                     summary_lines.append(

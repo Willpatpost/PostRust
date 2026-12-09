@@ -772,9 +772,11 @@ fn a_workspace_inherited_dependency_watches_the_sibling_superset() {
 /// A repository whose MEMBER manifest takes its dependencies through
 /// `{ workspace = true }` inheritance with the workspace root
 /// DECLARING their paths in `[workspace.dependencies]` — one inside
-/// the package tree (`crates/engine-core`) and one OUTSIDE it
-/// (`vendor/shared`), the case a package-parent watch would not
-/// cover. Everything is committed so the tree starts CLEAN.
+/// the package tree (`crates/engine-core`, inline form) and one
+/// OUTSIDE it (`vendor/shared`, `[workspace.dependencies.name]`
+/// subtable form — both declaration forms resolve), the outside case
+/// being one a package-parent watch would not cover. Everything is
+/// committed so the tree starts CLEAN.
 fn scaffold_workspace_inheritance(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let repo = root.join("repo");
     let slice = repo.join("crates").join("engine-slice");
@@ -792,7 +794,8 @@ fn scaffold_workspace_inheritance(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
         "[workspace]\nmembers = [\"crates/engine-core\", \"crates/engine-slice\"]\n\
          \n[workspace.dependencies]\n\
          engine-core = { path = \"crates/engine-core\" }\n\
-         vendor-shared = { path = \"vendor/shared\" }\n",
+         \n[workspace.dependencies.vendor-shared]\n\
+         path = \"vendor/shared\"\n",
     )
     .unwrap();
     std::fs::write(
