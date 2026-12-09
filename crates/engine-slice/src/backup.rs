@@ -1537,6 +1537,25 @@ pub fn test_fail_next_restore_sync() {
     FAIL_NEXT_RESTORE_SYNC.with(|armed| armed.set(true));
 }
 
+// (SF 1's verified-witness seam) Test-only (the destination-sync
+// seam's own thread-local one-shot shape): when armed, the calling
+// thread's NEXT asset-publication RENAME in a restore fails with a
+// real I/O refusal — the deterministic injection that proves the
+// staged payload is removed before the refusal escapes. Engine
+// code never arms it.
+thread_local! {
+    static FAIL_NEXT_ASSET_RENAME: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    };
+}
+
+/// Arms the calling thread's next restore asset-rename failure
+/// (test-only; see [`FAIL_NEXT_ASSET_RENAME`]).
+#[doc(hidden)]
+pub fn test_fail_next_asset_rename() {
+    FAIL_NEXT_ASSET_RENAME.with(|armed| armed.set(true));
+}
+
 thread_local! {
     static FORCED_SCRATCH_COLLISION: std::cell::Cell<bool> = const {
         std::cell::Cell::new(false)
@@ -1640,8 +1659,14 @@ fn capture_assets(
         let staged = assets_dir.join(format!("{}{ASSET_STAGING_SUFFIX}", identity.hex()));
         let published = assets_dir.join(identity.hex());
         let length = stream_copy_asset(&source, &staged, &identity)?;
-        fs::rename(&staged, &published)
-            .map_err(|e| io_err("publish the captured asset", &published, e))?;
+        let publish = fs::rename(&staged, &published);
+        if publish.is_err() {
+            // (SF 1) The staged payload never survives a failed
+            // publication — the attempt's own artifact, removed
+            // before the refusal escapes.
+            let _ = fs::remove_file(&staged);
+        }
+        publish.map_err(|e| io_err("publish the captured asset", &published, e))?;
         references.push(ManifestAsset {
             identity,
             kind: reference.kind,
@@ -2506,8 +2531,23 @@ pub fn restore_backup(
                     hash: reference.identity,
                 }));
             }
-            fs::rename(&staged, destination)
-                .map_err(|e| io_err("publish the restored asset", destination, e))?;
+            let publish = if FAIL_NEXT_ASSET_RENAME.with(|armed| armed.replace(false)) {
+                Err(std::io::Error::other(
+                    "injected asset-publication rename failure (the SF 1 seam)",
+                ))
+            } else {
+                fs::rename(&staged, destination)
+            };
+            if publish.is_err() {
+                // (SF 1, the confirmation's residual) The staged
+                // payload never survives a failed publication —
+                // the attempt's own artifact, removed before the
+                // refusal escapes (the outer cleanup removes final
+                // paths only; a surviving .staged would defeat the
+                // assets directory's own removal).
+                let _ = fs::remove_file(&staged);
+            }
+            publish.map_err(|e| io_err("publish the restored asset", destination, e))?;
         }
         copy_into_synced(&backup_dir.join(BACKUP_DB), &mut database).map_err(|e| {
             classify_durability_failure("restore database copy flush", db_destination, e)

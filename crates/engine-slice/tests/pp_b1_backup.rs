@@ -4331,6 +4331,9 @@ fn a_dangling_symlink_at_an_asset_destination_refuses_and_never_touches_it() {
     let edited = service.document().with_object(object).unwrap();
     service.save_document(&edited).unwrap();
     service.close().unwrap();
+    // The CANONICAL project root (the service's binding stores the
+    // resolved spelling; see the FA-11 battery's note).
+    let project = project.canonicalize().unwrap();
     let backup = root.0.join("backup");
     backup_campaign(
         &project.join("store.db"),
@@ -4401,4 +4404,114 @@ fn a_dangling_symlink_at_an_asset_destination_refuses_and_never_touches_it() {
     );
     let _ = std::fs::remove_file(&symlinked);
     let _ = std::fs::remove_dir(&assets_dir);
+}
+
+#[test]
+fn an_injected_asset_publication_failure_leaves_no_staged_payload() {
+    // (SF 1's verified witness) A failed asset-publication RENAME
+    // must remove the attempt's own staged payload before the
+    // refusal escapes — no `.staged` survives anywhere in the
+    // destination, and the outer accounting still removes every
+    // final path the attempt created (the pair, the earlier
+    // successfully-published payloads, the assets directory). The
+    // rename fails through the lane's established thread-local
+    // one-shot seam (the destination-sync seam's own shape) — the
+    // deterministic injection for a window no external fixture can
+    // reach (the claim and the staging both succeed; only the
+    // publication refuses).
+    let ((shared, shared_bytes), (distinct, distinct_bytes)) = joint_fixture_assets();
+    let root = TestDir::new("sf1-staged-leak");
+    let project = root.0.join("project");
+    let mut service = engine_slice::app::ProjectService::create(&project).unwrap();
+    let shared_ref = service
+        .register_asset(
+            engine_slice::app::AssetKind::StaticMesh,
+            shared_bytes.clone(),
+        )
+        .unwrap()
+        .reference;
+    let distinct_ref = service
+        .register_asset(
+            engine_slice::app::AssetKind::StaticMesh,
+            distinct_bytes.clone(),
+        )
+        .unwrap()
+        .reference;
+    service.attach_asset(shared_ref).unwrap();
+    let second = service
+        .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+        .unwrap();
+    let mut object = service.object_with(second).unwrap().clone();
+    object.assets = vec![shared_ref, distinct_ref];
+    object.assets.sort_by_key(|reference| reference.hash);
+    let edited = service.document().with_object(object).unwrap();
+    service.save_document(&edited).unwrap();
+    service.close().unwrap();
+    let project = project.canonicalize().unwrap();
+    let backup = root.0.join("backup");
+    backup_campaign(
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+        &backup,
+    )
+    .unwrap();
+    // The disaster; the restore runs in place with the rename seam
+    // armed — the FIRST payload stages and flushes, its publication
+    // refuses, and the refusal must carry no staged residue.
+    for entry in std::fs::read_dir(&project).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir_all(project.join("assets"));
+    engine_slice::backup::test_fail_next_asset_rename();
+    let refusal = restore_backup(
+        &backup,
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&refusal, BackupError::Io { op, .. } if op == &"publish the restored asset"),
+        "the injected rename failure surfaces typed: {refusal:?}"
+    );
+    let assets_dir = project.join("assets");
+    if let Ok(entries) = std::fs::read_dir(&assets_dir) {
+        for entry in entries {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            assert!(
+                !name.ends_with(".staged"),
+                "no staged payload survives the refusal: {name}"
+            );
+        }
+    }
+    // The outer accounting removed every final path (the first
+    // payload was PUBLISHED before the seam fired? No — the seam
+    // fires on the FIRST rename, so no payload published; the pair
+    // and the assets directory are the attempt's whole footprint).
+    assert!(
+        !assets_dir.join(distinct.hex()).exists() && !assets_dir.join(shared.hex()).exists(),
+        "no payload was published (the seam fired on the first rename)"
+    );
+    assert!(!project.join("store.db").exists() && !project.join("journal.t1").exists());
+    assert!(
+        !assets_dir.exists(),
+        "the attempt-created assets directory is removed (nothing staged survived to \
+         defeat it)"
+    );
+    // The retry (the seam is one-shot) completes.
+    restore_backup(
+        &backup,
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+    )
+    .expect("the retry restores once the transient failure clears");
+    for (identity, bytes) in [(shared, &shared_bytes), (distinct, &distinct_bytes)] {
+        assert_eq!(
+            std::fs::read(project.join("assets").join(identity.hex())).unwrap(),
+            *bytes,
+            "the retried restore's payload is the set's"
+        );
+    }
 }
