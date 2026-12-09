@@ -1278,3 +1278,90 @@ const _: () = {
     let probe: PFN_vkDestroyDebugUtilsMessengerEXT = expected_destroy_debug_utils_messenger_e_x_t;
     let _ = probe;
 };
+/// PFN_vkInternalAllocationNotification — the registry's own funcpointer signature (vk.xml v1.3.281), independently derived (the host-callback probes the command set does not cover).
+unsafe extern "system" fn expected_vk_internal_allocation_notification(
+    _a: *mut core::ffi::c_void,
+    _b: usize,
+    _c: InternalAllocationType,
+    _d: SystemAllocationScope,
+) -> () {
+    unreachable!()
+}
+const _: () = {
+    let probe: PFN_vkInternalAllocationNotification =
+        Some(expected_vk_internal_allocation_notification);
+    let _ = probe;
+};
+/// PFN_vkInternalFreeNotification — the registry's own funcpointer signature (vk.xml v1.3.281), independently derived (the host-callback probes the command set does not cover).
+unsafe extern "system" fn expected_vk_internal_free_notification(
+    _a: *mut core::ffi::c_void,
+    _b: usize,
+    _c: InternalAllocationType,
+    _d: SystemAllocationScope,
+) -> () {
+    unreachable!()
+}
+const _: () = {
+    let probe: PFN_vkInternalFreeNotification = Some(expected_vk_internal_free_notification);
+    let _ = probe;
+};
+/// PFN_vkReallocationFunction — the registry's own funcpointer signature (vk.xml v1.3.281), independently derived (the host-callback probes the command set does not cover).
+unsafe extern "system" fn expected_vk_reallocation_function(
+    _a: *mut core::ffi::c_void,
+    _b: *mut core::ffi::c_void,
+    _c: usize,
+    _d: usize,
+    _e: SystemAllocationScope,
+) -> *mut core::ffi::c_void {
+    unreachable!()
+}
+const _: () = {
+    let probe: PFN_vkReallocationFunction = Some(expected_vk_reallocation_function);
+    let _ = probe;
+};
+/// PFN_vkAllocationFunction — the registry's own funcpointer signature (vk.xml v1.3.281), independently derived (the host-callback probes the command set does not cover).
+unsafe extern "system" fn expected_vk_allocation_function(
+    _a: *mut core::ffi::c_void,
+    _b: usize,
+    _c: usize,
+    _d: SystemAllocationScope,
+) -> *mut core::ffi::c_void {
+    unreachable!()
+}
+const _: () = {
+    let probe: PFN_vkAllocationFunction = Some(expected_vk_allocation_function);
+    let _ = probe;
+};
+/// PFN_vkFreeFunction — the registry's own funcpointer signature (vk.xml v1.3.281), independently derived (the host-callback probes the command set does not cover).
+unsafe extern "system" fn expected_vk_free_function(
+    _a: *mut core::ffi::c_void,
+    _b: *mut core::ffi::c_void,
+) -> () {
+    unreachable!()
+}
+const _: () = {
+    let probe: PFN_vkFreeFunction = Some(expected_vk_free_function);
+    let _ = probe;
+};
+/// PFN_vkVoidFunction — the registry's own funcpointer signature (vk.xml v1.3.281), independently derived (the host-callback probes the command set does not cover).
+unsafe extern "system" fn expected_vk_void_function() -> () {
+    unreachable!()
+}
+const _: () = {
+    let probe: PFN_vkVoidFunction = Some(expected_vk_void_function);
+    let _ = probe;
+};
+/// PFN_vkDebugUtilsMessengerCallbackEXT — the registry's own funcpointer signature (vk.xml v1.3.281), independently derived (the host-callback probes the command set does not cover).
+unsafe extern "system" fn expected_vk_debug_utils_messenger_callback_e_x_t(
+    _a: DebugUtilsMessageSeverityFlagsEXT,
+    _b: DebugUtilsMessageTypeFlagsEXT,
+    _c: *const DebugUtilsMessengerCallbackDataEXT,
+    _d: *mut core::ffi::c_void,
+) -> Bool32 {
+    unreachable!()
+}
+const _: () = {
+    let probe: PFN_vkDebugUtilsMessengerCallbackEXT =
+        Some(expected_vk_debug_utils_messenger_callback_e_x_t);
+    let _ = probe;
+};

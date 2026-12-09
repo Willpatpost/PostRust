@@ -859,7 +859,14 @@ mod tests {
         count_query_result: types::Result,
         counts: Vec<u32>,
         fill_results: Vec<types::Result>,
-        written: u32,
+        /// PER-FILL written counts — each fill writes at most ITS OWN
+        /// advertised count (the enumerate helper's allocation), the
+        /// registry's own contract (the review's finding: a first fill
+        /// writing more than the count-query's answer overflows the
+        /// helper's buffer — a driver doing that is spec-violating, and
+        /// the test must not model a violating driver to prove the
+        /// retry).
+        writtens: Vec<u32>,
         fill_calls: usize,
     }
 
@@ -873,14 +880,16 @@ mod tests {
                 self.count_query_result
             } else {
                 self.fill_calls += 1;
-                for i in 0..self.written as usize {
+                let written = self.writtens.remove(0);
+                for i in 0..written as usize {
                     // SAFETY: the fill's data pointer is the vector the
                     // enumerate helper allocated at the queued count; the
-                    // written prefix stays within it.
+                    // per-fill written count stays within it by
+                    // construction (this driver's own script).
                     unsafe { *data.add(i) = (i + 1) as u64 };
                 }
                 // SAFETY: as the count arm — the fill updates the count.
-                unsafe { *count = self.written };
+                unsafe { *count = written };
                 self.fill_results.remove(0)
             }
         }
@@ -895,7 +904,7 @@ mod tests {
             count_query_result: types::Result::SUCCESS,
             counts: vec![2, 3],
             fill_results: vec![types::Result::INCOMPLETE, types::Result::SUCCESS],
-            written: 3,
+            writtens: vec![2, 3],
             fill_calls: 0,
         };
         let items = enumerate(0u64, |count, data| driver.call(count, data))
@@ -913,7 +922,7 @@ mod tests {
             count_query_result: types::Result::SUCCESS,
             counts: vec![5],
             fill_results: vec![types::Result::SUCCESS],
-            written: 2,
+            writtens: vec![2],
             fill_calls: 0,
         };
         let items = enumerate(0u64, |count, data| driver.call(count, data))
@@ -933,7 +942,7 @@ mod tests {
             count_query_result: types::Result::ERROR_INITIALIZATION_FAILED,
             counts: vec![4],
             fill_results: vec![],
-            written: 0,
+            writtens: vec![],
             fill_calls: 0,
         };
         let err = enumerate(0u64, |count, data| driver.call(count, data))
@@ -950,7 +959,7 @@ mod tests {
             count_query_result: types::Result::SUCCESS,
             counts: vec![0],
             fill_results: vec![],
-            written: 0,
+            writtens: vec![],
             fill_calls: 0,
         };
         let items = enumerate(0u64, |count, data| driver.call(count, data))
@@ -971,15 +980,31 @@ mod failure_rungs {
     use crate::vulkan::ffi::platform::LibraryHandle;
     use crate::vulkan::ffi::tables::EntryTable;
     use crate::vulkan::ffi::types;
+    use core::cell::RefCell;
     use core::ffi::c_char;
-    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-    static DESTROY_COUNT: AtomicU32 = AtomicU32::new(0);
-    static LAST_DESTROYED: AtomicU64 = AtomicU64::new(0);
+    /// The rungs' witness state — THREAD-LOCAL (the review's finding:
+    /// the renderer shard runs the plain parallel test harness, so
+    /// shared statics interleave across tests). Each test owns its
+    /// thread's cell; every fake is called synchronously from the
+    /// driving test's thread, so the fakes and the resets always see
+    /// the same cell — no cross-test sharing, no lock ordering, no
+    /// serialization needed.
+    #[derive(Default)]
+    struct RungState {
+        destroy_count: u32,
+        last_destroyed: u64,
+        /// Serve everything, or omit `vkEnumeratePhysicalDevices` (the
+        /// instance rung's trip).
+        omit_instance_entry: bool,
+    }
+
+    thread_local! {
+        static STATE: RefCell<RungState> = RefCell::new(RungState::default());
+    }
 
     fn reset() {
-        DESTROY_COUNT.store(0, Ordering::SeqCst);
-        LAST_DESTROYED.store(0, Ordering::SeqCst);
+        STATE.with(|state| *state.borrow_mut() = RungState::default());
     }
 
     /// The recorded `vkDestroyInstance` fake — the rung's witness.
@@ -987,8 +1012,11 @@ mod failure_rungs {
         instance: types::Instance,
         _allocator: *const types::AllocationCallbacks,
     ) {
-        DESTROY_COUNT.fetch_add(1, Ordering::SeqCst);
-        LAST_DESTROYED.store(instance.as_raw(), Ordering::SeqCst);
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.destroy_count += 1;
+            state.last_destroyed = instance.as_raw();
+        });
     }
 
     /// The recorded `vkDestroyDevice` fake — the device rung's witness.
@@ -996,8 +1024,11 @@ mod failure_rungs {
         device: types::Device,
         _allocator: *const types::AllocationCallbacks,
     ) {
-        DESTROY_COUNT.fetch_add(1, Ordering::SeqCst);
-        LAST_DESTROYED.store(device.as_raw(), Ordering::SeqCst);
+        STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            state.destroy_count += 1;
+            state.last_destroyed = device.as_raw();
+        });
     }
 
     /// The generic never-called stub every other table slot receives
@@ -1015,12 +1046,8 @@ mod failure_rungs {
         // SAFETY: the name is one of this module's own NUL-terminated
         // literals (the tables' load names or the rung's destroy fetch).
         let name = unsafe { CStr::from_ptr(name) };
-        let omitted = OMITTED_INSTANCE_ENTRY.load(Ordering::SeqCst);
-        let omitted_name: &CStr = match omitted {
-            1 => c"vkEnumeratePhysicalDevices",
-            _ => c"\u{1}never-a-name",
-        };
-        if name == omitted_name {
+        let omit = STATE.with(|state| state.borrow().omit_instance_entry);
+        if omit && name == c"vkEnumeratePhysicalDevices" {
             return None;
         }
         if name == c"vkDestroyInstance" {
@@ -1066,8 +1093,6 @@ mod failure_rungs {
         let _ = instance;
         Some(stub)
     }
-
-    static OMITTED_INSTANCE_ENTRY: AtomicU32 = AtomicU32::new(0);
 
     /// The scripted GDPA (fetched through the fake GIPA — the spec-legal
     /// chain): omits ONE device-level name; stubs everything else.
@@ -1132,7 +1157,7 @@ mod failure_rungs {
     #[test]
     fn instance_table_failure_destroys_the_created_instance_exactly_once() {
         reset();
-        OMITTED_INSTANCE_ENTRY.store(1, Ordering::SeqCst);
+        STATE.with(|state| state.borrow_mut().omit_instance_entry = true);
         let entry = battery_entry();
         let info = types::InstanceCreateInfo::default();
         let error = match entry.create_instance_with_gipa(&info, fake_gipa) {
@@ -1144,16 +1169,14 @@ mod failure_rungs {
             "the refusal is the typed missing-entry error (the Vulkan arm — \
              missing_command's documented law)"
         );
-        assert_eq!(
-            DESTROY_COUNT.load(Ordering::SeqCst),
-            1,
-            "exactly one destroy call"
-        );
-        assert_eq!(
-            LAST_DESTROYED.load(Ordering::SeqCst),
-            0x_C0FF_EE01,
-            "the destroyed handle is the created one"
-        );
+        STATE.with(|state| {
+            let state = state.borrow();
+            assert_eq!(state.destroy_count, 1, "exactly one destroy call");
+            assert_eq!(
+                state.last_destroyed, 0x_C0FF_EE01,
+                "the destroyed handle is the created one"
+            );
+        });
         // The battery Entry drops normally — the null-guarded Drop
         // (platform.rs) skips the never-opened handle safely.
         drop(entry);
@@ -1167,34 +1190,32 @@ mod failure_rungs {
     #[test]
     fn device_table_failure_destroys_the_created_device_exactly_once() {
         reset();
-        OMITTED_INSTANCE_ENTRY.store(0, Ordering::SeqCst);
         let entry = battery_entry();
         let info = types::InstanceCreateInfo::default();
         let instance = entry
             .create_instance_with_gipa(&info, fake_gipa)
             .expect("the fully-served instance table loads");
-        // BISECT MARKER
         let device_info = types::DeviceCreateInfo::default();
         let error = match instance.create_device(types::PhysicalDevice::from_raw(1), &device_info) {
             Err(error) => error,
             Ok(_) => panic!("the omitted device entry must refuse construction"),
         };
-        println!("bisect: error is {:?}", std::mem::discriminant(&error));
         assert!(
             matches!(error, crate::RendererError::Vulkan(_)),
             "the refusal is the typed missing-entry error (the Vulkan arm — \
              missing_command's documented law)"
         );
-        assert_eq!(
-            DESTROY_COUNT.load(Ordering::SeqCst),
-            1,
-            "exactly one destroy call — the device, never anything else"
-        );
-        assert_eq!(
-            LAST_DESTROYED.load(Ordering::SeqCst),
-            0x_C0FF_EE02,
-            "the destroyed handle is the created device"
-        );
+        STATE.with(|state| {
+            let state = state.borrow();
+            assert_eq!(
+                state.destroy_count, 1,
+                "exactly one destroy call — the device, never anything else"
+            );
+            assert_eq!(
+                state.last_destroyed, 0x_C0FF_EE02,
+                "the destroyed handle is the created device"
+            );
+        });
         core::mem::forget(entry);
     }
 }
