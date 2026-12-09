@@ -136,12 +136,14 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use engine_core::sha256::Sha256;
 use engine_core::{Decoder, Encoder};
 use engine_persist::hash::Hash;
 use engine_persist::{
     CanonicalMedium, ChainSummary, MediumError, SqliteMedium, T1Journal, active_journal_path,
 };
 
+use crate::app::{AssetError, AssetInventoryScope, AssetKind, referenced_assets_in_captured_db};
 use crate::crossing::SessionCrossing;
 use crate::store::StoreLocation;
 
@@ -168,6 +170,67 @@ pub const MANIFEST_V4_MAX_BYTES: u64 = MANIFEST_V3_MAX_BYTES
         MAX_GENERATION_NAME,
         MAX_DEPENDENCY_GENERATIONS,
     );
+/// (FA-11) The version-5 manifest's MAXIMUM LEGAL byte length — the
+/// complete prior shape at its bounds (the bound-provenance
+/// presence flag, the bound section when present) plus the asset
+/// section at its bounds (the count, each reference's identity,
+/// kind, and length, and the scope tag). The largest manifest any
+/// version admits: the file-level read bound.
+pub const MANIFEST_V5_MAX_BYTES: u64 = MANIFEST_V3_MAX_BYTES
+    + 4 // the version-5 bound-presence flag
+    + manifest_v4_section_length(
+        MAX_BOUND_LOCATION,
+        MAX_SELECTED_GENERATION,
+        MAX_GENERATION_NAME,
+        MAX_DEPENDENCY_GENERATIONS,
+    )
+    + manifest_v5_asset_section_length(MAX_MANIFEST_ASSETS);
+/// (FA-15) The manifest FILE bound — the largest legal manifest any
+/// version admits (the version is only known AFTER the prefix is
+/// read, so the file-level stat bound must admit the largest). The
+/// read refuses a longer file at the stat, BEFORE the file is
+/// opened or one byte allocated.
+pub const MANIFEST_MAX_FILE_BYTES: u64 = MANIFEST_V5_MAX_BYTES;
+/// (FA-11) The manifest's wire version for ASSET-BEARING sets: the
+/// complete prior field set (the bound-provenance section when the
+/// campaign is bound, flagged for presence) plus the asset section
+/// — the captured inventory (each reference's identity, pipeline
+/// kind, and payload length) and the scope tag the enumeration
+/// walked. Version bumps are never interpreted across (D0 §5.1):
+/// a version-5 manifest is a distinct shape, never a version-4
+/// plus guessing, and the versions below carry the EXPLICIT
+/// assets-not-captured semantics (a restore of such a set whose
+/// captured database references assets refuses typed
+/// `AssetError::Missing`).
+const ASSET_MANIFEST_VERSION: u32 = 5;
+/// (FA-11) The asset payloads' directory inside a set and inside a
+/// restored project root — the asset store's own documented layout
+/// (`<project root>/assets/<identity hex>`, one file per identity,
+/// the identity the name): the capture copies each payload to
+/// `<set>/assets/<identity hex>`, the restore stages and validates
+/// each one back at the project root's same form.
+const ASSETS_DIR: &str = "assets";
+/// (FA-11) The staged-copy suffix inside the set's assets directory
+/// (the FA-06 publication discipline: the identity name only ever
+/// holds complete verified bytes).
+const ASSET_STAGING_SUFFIX: &str = ".staged";
+/// (FA-11) The manifest's asset-count wire bound — the scene
+/// admission's own derived-asset-union ceiling (`MAX_DOCUMENT_ASSETS`,
+/// 2^20 distinct identities per scene revision): the backup refuses
+/// an inventory whose deduplicated union exceeds the same ceiling
+/// the scene itself admits (fail-closed at capture, documented
+/// operational bound; the walk-window union of real projects sits
+/// far below it).
+const MAX_MANIFEST_ASSETS: u64 = 1 << 20;
+/// (FA-11) The per-asset payload byte bound — the asset store's own
+/// per-asset bound (`MAX_ASSET_BYTES`, the persistence wire's
+/// `MAX_BYTE_LEN`): the capture's stat and stream both refuse an
+/// over-bound payload before any allocation proportional to it.
+const MAX_ASSET_BYTES: u64 = engine_core::wire::MAX_BYTE_LEN;
+/// (FA-11) The streamed asset copy's buffer — one bounded working
+/// set for any payload length (the journal hash stream's own
+/// standard chunk, not a format rule).
+const ASSET_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 /// The manifest's wire version for LEGACY (unbound) campaigns —
 /// byte-identical to the pre-PERSIST-02 output: a legacy capture's
 /// manifest is unchanged, and a version-3 manifest is still decoded
@@ -280,6 +343,16 @@ const fn manifest_v4_section_length(
         + dependency_count * (8 + dependency_name) // the dependency names
 }
 
+/// (FA-11) The version-5 asset section's deterministic wire length
+/// at its bounds — the count, each reference's identity (a
+/// length-prefixed hash), kind, and payload length, and the scope
+/// tag (the discriminant plus the walked-revision count).
+const fn manifest_v5_asset_section_length(asset_count: u64) -> u64 {
+    8 // the asset count
+        + asset_count * ((8 + Hash::WIDTH) + 8 + 8) // identity, kind, length
+        + 4 + 8 // the scope discriminant and the walked-revision count
+}
+
 /// The backup tool's typed failures — fail-closed everywhere: a set
 /// is never called usable on a failure path, and no partial state is
 /// ever silently promoted.
@@ -326,6 +399,14 @@ pub enum BackupError {
         artifact: &'static str,
         source: std::io::Error,
     },
+    /// (FA-11) An asset-level failure, carried through the scene
+    /// store's own typed vocabulary — the actionable refusal class
+    /// for a set's referenced assets: a payload missing from the
+    /// set (or from a version-3/4 set that predates asset capture —
+    /// `AssetError::Missing` names the first referenced identity),
+    /// a payload that does not hash to its recorded identity, or an
+    /// over-bound payload.
+    Asset(AssetError),
     /// A medium-level failure, carried through.
     Medium(MediumError),
     /// Filesystem I/O during the tool's own file operations.
@@ -375,6 +456,9 @@ impl std::fmt::Display for BackupError {
                      completion is never reported on an unproven flush"
                 )
             }
+            BackupError::Asset(error) => {
+                write!(f, "the backup set's referenced assets failed: {error}")
+            }
             BackupError::Medium(error) => write!(f, "medium failure: {error}"),
             BackupError::Io { op, path, source } => {
                 write!(f, "backup I/O failure during {op} at {path}: {source}")
@@ -386,6 +470,7 @@ impl std::fmt::Display for BackupError {
 impl std::error::Error for BackupError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            BackupError::Asset(error) => Some(error),
             BackupError::Medium(error) => Some(error),
             BackupError::Io { source, .. } => Some(source),
             BackupError::Durability { source, .. } => Some(source),
@@ -649,19 +734,59 @@ struct Manifest {
     /// cross-checks the claim against the captured database — a
     /// manifest contradicting the database is an incoherent set).
     bound: Option<BoundSetProvenance>,
+    /// (FA-11) The captured asset inventory — `None` on a
+    /// version-3/4 manifest (the EXPLICIT assets-not-captured
+    /// semantics: such a set restores its pair only, and a restore
+    /// whose captured database references assets refuses typed
+    /// `AssetError::Missing` before any output), `Some` on a
+    /// version-5 one. The capture decides: a campaign whose
+    /// captured database references a non-empty recoverable asset
+    /// set is an ASSET-BEARING set and writes version 5 (the
+    /// verification re-derives the inventory and cross-checks every
+    /// reference and payload).
+    assets: Option<AssetSection>,
+}
+
+/// (FA-11) The manifest's asset section — the captured inventory
+/// and the scope the enumeration walked, the fields a version-5
+/// manifest carries after the bound-provenance section.
+struct AssetSection {
+    /// The inventory's references in their own canonical
+    /// (identity, pipeline) order — ascending, deduplicated — each
+    /// with the payload's byte length as captured (the independent
+    /// cheap check beside the content identity).
+    references: Vec<ManifestAsset>,
+    /// The scope the enumeration walked (the ratified recoverable
+    /// scope for backups: the head plus the bounded retained-undo
+    /// window).
+    scope: AssetInventoryScope,
+}
+
+/// (FA-11) One captured asset reference — the identity the scene
+/// records, the pipeline kind naming it, and the payload length the
+/// capture verified.
+struct ManifestAsset {
+    identity: Hash,
+    kind: AssetKind,
+    length: u64,
 }
 
 fn manifest_bytes(manifest: &Manifest) -> Vec<u8> {
     let mut enc = Encoder::new();
     enc.write_str(BACKUP_MANIFEST_DOMAIN);
-    // (PERSIST-02) The version SELECTS the shape: a legacy (unbound)
-    // campaign keeps the version-3 field set byte-for-byte; a bound
-    // campaign writes version 4 — the same fields plus the
-    // bound-provenance section below.
-    match &manifest.bound {
-        None => enc.write_u32(BACKUP_MANIFEST_VERSION),
-        Some(_) => enc.write_u32(BOUND_MANIFEST_VERSION),
-    }
+    // (PERSIST-02, FA-11) The version SELECTS the shape: a legacy
+    // (unbound) campaign keeps the version-3 field set
+    // byte-for-byte; a bound campaign writes version 4 — the same
+    // fields plus the bound-provenance section below; an
+    // ASSET-BEARING capture (the enumerated inventory non-empty)
+    // writes version 5 — the prior shape with the bound section's
+    // PRESENCE flagged, plus the asset section last.
+    let version = match (&manifest.bound, &manifest.assets) {
+        (None, None) => BACKUP_MANIFEST_VERSION,
+        (Some(_), None) => BOUND_MANIFEST_VERSION,
+        (_, Some(_)) => ASSET_MANIFEST_VERSION,
+    };
+    enc.write_u32(version);
     enc.write_bytes(manifest.head.as_bytes());
     enc.write_bytes(manifest.journal_sha256.as_bytes());
     enc.write_u64(manifest.records);
@@ -673,18 +798,153 @@ fn manifest_bytes(manifest: &Manifest) -> Vec<u8> {
     enc.write_u32(manifest.checkpointed as u32);
     enc.write_u32(manifest.journal_locked as u32);
     enc.write_u32(manifest.head_stable as u32);
-    if let Some(bound) = &manifest.bound {
-        enc.write_u32(1);
-        enc.write_bytes(bound.founding.as_bytes());
-        enc.write_bytes(bound.root_id.as_bytes());
-        enc.write_str(&bound.logical_root);
-        enc.write_str(&bound.selected_generation);
-        enc.write_u64(bound.dependency_generations.len() as u64);
-        for name in &bound.dependency_generations {
-            enc.write_str(name);
+    match (&manifest.bound, version) {
+        // The version-5 layout flags the bound section's presence
+        // explicitly (a legacy asset-bearing capture carries none).
+        (bound, ASSET_MANIFEST_VERSION) => {
+            enc.write_u32(bound.is_some() as u32);
+            if let Some(bound) = bound {
+                encode_bound_section(&mut enc, bound);
+            }
         }
+        (Some(bound), _) => {
+            enc.write_u32(1);
+            encode_bound_section(&mut enc, bound);
+        }
+        (None, _) => {}
+    }
+    if let Some(assets) = &manifest.assets {
+        encode_asset_section(&mut enc, assets);
     }
     enc.into_bytes()
+}
+
+/// (PERSIST-02) The bound-provenance section's fields — the shape
+/// the version-4 manifest carries after its `1` flag and the
+/// version-5 manifest carries after its presence flag.
+fn encode_bound_section(enc: &mut Encoder, bound: &BoundSetProvenance) {
+    enc.write_bytes(bound.founding.as_bytes());
+    enc.write_bytes(bound.root_id.as_bytes());
+    enc.write_str(&bound.logical_root);
+    enc.write_str(&bound.selected_generation);
+    enc.write_u64(bound.dependency_generations.len() as u64);
+    for name in &bound.dependency_generations {
+        enc.write_str(name);
+    }
+}
+
+/// (FA-11) The asset section's fields — the inventory's references
+/// in their canonical order, each with its payload length, then the
+/// scope tag the enumeration walked.
+fn encode_asset_section(enc: &mut Encoder, assets: &AssetSection) {
+    enc.write_count(assets.references.len());
+    for reference in &assets.references {
+        enc.write_bytes(reference.identity.as_bytes());
+        enc.write_u64(asset_kind_discriminant(reference.kind));
+        enc.write_u64(reference.length);
+    }
+    encode_inventory_scope(enc, assets.scope);
+}
+
+/// (FA-11) The inventory scope's wire form — the scene/backup
+/// contract's single recoverable scope (HeadAndRetainedUndo, the
+/// ratified Option B), its walked-revision count carried beside the
+/// discriminant; the discriminant exists so a future scope variant
+/// is a wire change, never a silent reinterpretation.
+fn encode_inventory_scope(enc: &mut Encoder, scope: AssetInventoryScope) {
+    match scope {
+        AssetInventoryScope::HeadAndRetainedUndo { revisions_walked } => {
+            enc.write_u32(1);
+            enc.write_u64(revisions_walked);
+        }
+    }
+}
+
+/// (FA-11) The asset pipeline kind's wire discriminant — the scene's
+/// own `AssetKind` discriminant contract (StaticMesh is 0). Local
+/// and EXHAUSTIVE over the enum: a second admitted kind breaks this
+/// match at compile time, so the manifest's form cannot drift from
+/// the scene's (a pub export on `AssetKind` is queued with the
+/// document lane for the single-source form).
+fn asset_kind_discriminant(kind: AssetKind) -> u64 {
+    match kind {
+        AssetKind::StaticMesh => 0,
+    }
+}
+
+/// (FA-11) The decode side — fail-closed on every value the scene's
+/// own decoder refuses.
+fn asset_kind_from_discriminant(value: u64) -> Option<AssetKind> {
+    match value {
+        0 => Some(AssetKind::StaticMesh),
+        _ => None,
+    }
+}
+
+/// (PERSIST-02, FA-11) The bound-provenance section's decode — the
+/// shape the version-4 manifest carries after its `1` flag and the
+/// version-5 manifest carries after its presence flag.
+fn decode_bound_section(
+    dec: &mut Decoder<'_>,
+    corrupt: &impl Fn(String) -> BackupError,
+) -> Result<BoundSetProvenance, BackupError> {
+    let founding = Hash::from_bytes(
+        dec.read_bytes(Hash::WIDTH, "backup-bound-founding")
+            .map_err(|e| corrupt(e.to_string()))?,
+    )
+    .ok_or_else(|| corrupt("bound founding width".to_owned()))?;
+    let root_id = Hash::from_bytes(
+        dec.read_bytes(Hash::WIDTH, "backup-bound-root")
+            .map_err(|e| corrupt(e.to_string()))?,
+    )
+    .ok_or_else(|| corrupt("bound root-identity width".to_owned()))?;
+    let logical_root = dec
+        .read_str(MAX_BOUND_LOCATION, "backup-bound-root-location")
+        .map_err(|e| corrupt(e.to_string()))?
+        .to_owned();
+    if logical_root.is_empty() {
+        return Err(corrupt(
+            "the bound logical root is absent — the manifest must name the binding's \
+             authoritative location"
+                .to_owned(),
+        ));
+    }
+    let selected_generation = dec
+        .read_str(MAX_SELECTED_GENERATION, "backup-bound-generation")
+        .map_err(|e| corrupt(e.to_string()))?
+        .to_owned();
+    if selected_generation.is_empty() {
+        return Err(corrupt(
+            "the bound selected generation is absent — the manifest must name the \
+             journal file actually captured"
+                .to_owned(),
+        ));
+    }
+    let dependency_count = dec.read_u64().map_err(|e| corrupt(e.to_string()))?;
+    if dependency_count > MAX_DEPENDENCY_GENERATIONS {
+        return Err(corrupt(format!(
+            "the bound dependency-generation count {dependency_count} exceeds the \
+             wire bound {MAX_DEPENDENCY_GENERATIONS}"
+        )));
+    }
+    let mut dependency_generations = Vec::with_capacity(dependency_count as usize);
+    for _ in 0..dependency_count {
+        let name = dec
+            .read_str(MAX_GENERATION_NAME, "backup-bound-dependency")
+            .map_err(|e| corrupt(e.to_string()))?
+            .to_owned();
+        if name.is_empty() {
+            return Err(corrupt("an empty dependency-generation name".to_owned()));
+        }
+        dependency_generations.push(name);
+    }
+    Ok(BoundSetProvenance {
+        founding,
+        root_id,
+        logical_root,
+        selected_generation,
+        dependency_generations,
+    })
 }
 
 fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
@@ -703,12 +963,18 @@ fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
     let bound_versioned = match version {
         BACKUP_MANIFEST_VERSION => false,
         BOUND_MANIFEST_VERSION => true,
+        // (FA-11) The version-5 layout carries the bound section
+        // behind an explicit PRESENCE flag read after the v3 field
+        // set (exactly where the encoder writes it); the flag's
+        // value decides below.
+        ASSET_MANIFEST_VERSION => false,
         unsupported => {
             return Err(corrupt(format!(
                 "unsupported manifest version {unsupported}"
             )));
         }
     };
+    let asset_versioned = version == ASSET_MANIFEST_VERSION;
     let head = Hash::from_bytes(
         dec.read_bytes(Hash::WIDTH, "backup-head")
             .map_err(|e| corrupt(e.to_string()))?,
@@ -753,10 +1019,25 @@ fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
     // (PERSIST-02) The bound-provenance section — present on a
     // version-4 manifest only, read AFTER the v3 field set exactly
     // where the encoder writes it.
-    let bound = if bound_versioned {
+    // (FA-11) The version-5 layout carries the bound section behind
+    // an explicit PRESENCE flag (a legacy asset-bearing capture has
+    // no bound provenance) — read after the v3 field set, exactly
+    // where the encoder writes it.
+    let bound = if asset_versioned {
+        match dec.read_u32().map_err(|e| corrupt(e.to_string()))? {
+            0 => None,
+            1 => Some(decode_bound_section(&mut dec, &corrupt)?),
+            other => {
+                return Err(corrupt(format!(
+                    "the version-5 manifest's bound-presence flag is {other}"
+                )));
+            }
+        }
+    } else if bound_versioned {
         // A version-4 manifest is a BOUND set's: the flag must be
         // present and set (a v4 was never written for a legacy
-        // campaign, so a clear flag is a corrupt hand-craft).
+        // campaign, so a clear flag is a corrupt hand-craft). The
+        // version-5 layout consumed its own presence flag above.
         let flag = dec.read_u32().map_err(|e| corrupt(e.to_string()))?;
         if flag != 1 {
             return Err(corrupt(format!(
@@ -764,63 +1045,59 @@ fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
                  section is absent or malformed"
             )));
         }
-        let founding = Hash::from_bytes(
-            dec.read_bytes(Hash::WIDTH, "backup-bound-founding")
-                .map_err(|e| corrupt(e.to_string()))?,
-        )
-        .ok_or_else(|| corrupt("bound founding width".to_owned()))?;
-        let root_id = Hash::from_bytes(
-            dec.read_bytes(Hash::WIDTH, "backup-bound-root")
-                .map_err(|e| corrupt(e.to_string()))?,
-        )
-        .ok_or_else(|| corrupt("bound root-identity width".to_owned()))?;
-        let logical_root = dec
-            .read_str(MAX_BOUND_LOCATION, "backup-bound-root-location")
-            .map_err(|e| corrupt(e.to_string()))?
-            .to_owned();
-        if logical_root.is_empty() {
-            return Err(corrupt(
-                "the bound logical root is absent — the manifest must name the binding's \
-                 authoritative location"
-                    .to_owned(),
-            ));
-        }
-        let selected_generation = dec
-            .read_str(MAX_SELECTED_GENERATION, "backup-bound-generation")
-            .map_err(|e| corrupt(e.to_string()))?
-            .to_owned();
-        if selected_generation.is_empty() {
-            return Err(corrupt(
-                "the bound selected generation is absent — the manifest must name the \
-                 journal file actually captured"
-                    .to_owned(),
-            ));
-        }
-        let dependency_count = dec.read_u64().map_err(|e| corrupt(e.to_string()))?;
-        if dependency_count > MAX_DEPENDENCY_GENERATIONS {
-            return Err(corrupt(format!(
-                "the bound dependency-generation count {dependency_count} exceeds the \
-                 wire bound {MAX_DEPENDENCY_GENERATIONS}"
-            )));
-        }
-        let mut dependency_generations = Vec::with_capacity(dependency_count as usize);
-        for _ in 0..dependency_count {
-            let name = dec
-                .read_str(MAX_GENERATION_NAME, "backup-bound-dependency")
-                .map_err(|e| corrupt(e.to_string()))?
-                .to_owned();
-            if name.is_empty() {
-                return Err(corrupt("an empty dependency-generation name".to_owned()));
+        Some(decode_bound_section(&mut dec, &corrupt)?)
+    } else {
+        None
+    };
+    // (FA-11) The asset section — present on a version-5 manifest
+    // only, read after the bound-provenance section exactly where
+    // the encoder writes it. The per-entry bounds (the count at the
+    // scene's own union ceiling, the payload length at the asset
+    // store's own per-asset bound, the kind at the scene's own
+    // discriminant) are checked before any allocation may trust
+    // them.
+    let assets = if asset_versioned {
+        let count = dec
+            .read_count(MAX_MANIFEST_ASSETS, "backup-assets", "count")
+            .map_err(|e| corrupt(e.to_string()))?;
+        let mut references = Vec::with_capacity(count as usize);
+        let mut previous: Option<Hash> = None;
+        for _ in 0..count {
+            let identity = Hash::from_bytes(
+                dec.read_bytes(Hash::WIDTH, "backup-asset-identity")
+                    .map_err(|e| corrupt(e.to_string()))?,
+            )
+            .ok_or_else(|| corrupt("asset identity width".to_owned()))?;
+            // The inventory's own canonical order — ascending by
+            // identity, deduplicated (the derived table's total
+            // order): a manifest out of order or duplicating is a
+            // corrupt hand-craft.
+            if previous.is_some_and(|previous| previous >= identity) {
+                return Err(corrupt(
+                    "the manifest's asset references are not in ascending deduplicated \
+                     order"
+                        .to_owned(),
+                ));
             }
-            dependency_generations.push(name);
+            previous = Some(identity);
+            let kind =
+                asset_kind_from_discriminant(dec.read_u64().map_err(|e| corrupt(e.to_string()))?)
+                    .ok_or_else(|| corrupt("unsupported asset kind in the manifest".to_owned()))?;
+            let length = dec.read_u64().map_err(|e| corrupt(e.to_string()))?;
+            if length > MAX_ASSET_BYTES {
+                return Err(corrupt(format!(
+                    "an asset payload length {length} exceeds the asset store's own \
+                     bound {MAX_ASSET_BYTES}"
+                )));
+            }
+            references.push(ManifestAsset {
+                identity,
+                kind,
+                length,
+            });
         }
-        Some(BoundSetProvenance {
-            founding,
-            root_id,
-            logical_root,
-            selected_generation,
-            dependency_generations,
-        })
+        let scope = decode_inventory_scope(&mut dec)?;
+        Some(AssetSection { references, scope })
     } else {
         None
     };
@@ -838,7 +1115,23 @@ fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
         journal_locked,
         head_stable,
         bound,
+        assets,
     })
+}
+
+/// (FA-11) The inventory scope's wire decode — the discriminant and
+/// the walked-revision count; every value but the contract's single
+/// scope refuses.
+fn decode_inventory_scope(dec: &mut Decoder<'_>) -> Result<AssetInventoryScope, BackupError> {
+    let corrupt = |detail: String| BackupError::ManifestCorrupt { detail };
+    match dec.read_u32().map_err(|e| corrupt(e.to_string()))? {
+        1 => Ok(AssetInventoryScope::HeadAndRetainedUndo {
+            revisions_walked: dec.read_u64().map_err(|e| corrupt(e.to_string()))?,
+        }),
+        other => Err(corrupt(format!(
+            "unsupported asset inventory scope discriminant {other}"
+        ))),
+    }
 }
 
 /// The none-sentinel for the last-committed-transaction binding.
@@ -1093,6 +1386,19 @@ pub fn backup_campaign(
         })
     });
     let bound = bound.transpose()?;
+    // (FA-11) THE ASSET-INCLUSIVE CAPTURE: the recoverable asset
+    // set enumerates from the CAPTURED database itself —
+    // `referenced_assets_in_captured_db`, the ratified
+    // HeadAndRetainedUndo scope — so the inventory binds to the
+    // captured revision with no TOCTOU against the live store; each
+    // payload then stream-copies from the campaign's
+    // content-addressed asset store (immutable once published)
+    // through one bounded buffer, verified on every byte (the
+    // SHA-256 over the complete canonical bytes, and the length).
+    // An empty inventory keeps the prior manifest shape (a set with
+    // nothing to carry is provably complete as the pair); a
+    // non-empty one is an ASSET-BEARING set and writes version 5.
+    let assets = capture_assets(&backup_db, db_path, output_dir)?;
     // (5) The manifest LAST, atomically — its presence is what marks
     // the set complete — carrying the complete ratified §6.2
     // bindings: the head, the journal hash, the records, the campaign
@@ -1167,6 +1473,7 @@ pub fn backup_campaign(
         journal_locked: true,
         head_stable: true,
         bound,
+        assets,
     };
     let directory_sync = write_manifest(output_dir, &manifest)?;
     // (6) Usable only after the verification: the isolated scratch
@@ -1281,6 +1588,225 @@ fn read_manifest_bytes(manifest_path: &Path) -> Result<Vec<u8>, BackupError> {
         return Err(oversize(MANIFEST_V4_MAX_BYTES + 1));
     }
     Ok(bytes)
+}
+
+/// (FA-11) The asset-inclusive capture: enumerate the recoverable
+/// inventory from the CAPTURED database (binding to the captured
+/// revision, no TOCTOU with the live store), then stream-copy each
+/// payload from the campaign root's content-addressed asset store
+/// into `<set>/assets/<identity hex>` — staged, flushed, VERIFIED
+/// (length and content identity), then published by rename (the
+/// FA-06 discipline: the identity name only ever holds complete
+/// verified bytes) — and sync the assets directory so every payload
+/// is durable before the manifest that binds them. An enumeration
+/// the captured database cannot yield refuses the capture (the set
+/// can never be proven asset-complete); a missing, corrupt, or
+/// over-bound payload refuses typed through the asset store's own
+/// vocabulary.
+fn capture_assets(
+    captured_db: &Path,
+    live_db: &Path,
+    output_dir: &Path,
+) -> Result<Option<AssetSection>, BackupError> {
+    let inventory = referenced_assets_in_captured_db(captured_db).map_err(|detail| {
+        BackupError::Incoherent {
+            detail: format!(
+                "the captured database's referenced-asset inventory does not read: {detail}"
+            ),
+        }
+    })?;
+    // The inventory binds to the captured chain's head — the same
+    // head the manifest records (the coherence cross-check below).
+    if inventory.references.is_empty() {
+        return Ok(None);
+    }
+    if inventory.references.len() as u64 > MAX_MANIFEST_ASSETS {
+        return Err(BackupError::Incoherent {
+            detail: format!(
+                "the referenced-asset inventory holds {} references — over the \
+                 scene admission's own derived-union ceiling {MAX_MANIFEST_ASSETS}",
+                inventory.references.len()
+            ),
+        });
+    }
+    let campaign_root = live_db.parent().unwrap_or_else(|| Path::new("."));
+    let assets_dir = output_dir.join(ASSETS_DIR);
+    fs::create_dir(&assets_dir)
+        .map_err(|e| io_err("create the set's assets directory", &assets_dir, e))?;
+    let mut references = Vec::with_capacity(inventory.references.len());
+    for reference in &inventory.references {
+        let identity = reference.hash;
+        let source = campaign_root.join(ASSETS_DIR).join(identity.hex());
+        let staged = assets_dir.join(format!("{}{ASSET_STAGING_SUFFIX}", identity.hex()));
+        let published = assets_dir.join(identity.hex());
+        let length = stream_copy_asset(&source, &staged, &identity)?;
+        fs::rename(&staged, &published)
+            .map_err(|e| io_err("publish the captured asset", &published, e))?;
+        references.push(ManifestAsset {
+            identity,
+            kind: reference.kind,
+            length,
+        });
+    }
+    // Every payload is durable before the manifest that binds them
+    // (the artifacts-before-manifest ordering; the manifest's own
+    // sync below then flushes the set directory's entry for the
+    // assets directory itself).
+    sync_directory(&assets_dir).map_err(|e| {
+        classify_durability_failure("captured assets-directory sync", &assets_dir, e)
+    })?;
+    Ok(Some(AssetSection {
+        references,
+        scope: inventory.scope,
+    }))
+}
+
+/// (FA-11) The streamed asset copy — one bounded buffer for any
+/// payload length: the source's stat refuses an over-bound payload
+/// BEFORE the file is opened, the stream is capped at the bound
+/// with the one-byte growth probe, every byte read is digested AND
+/// written, the destination flushes, and the complete copy must
+/// hash to the identity the scene recorded (a truncated, growing,
+/// or substituted source refuses typed; the staged name never
+/// holds unverified bytes and is removed on failure).
+fn stream_copy_asset(source: &Path, staged: &Path, identity: &Hash) -> Result<u64, BackupError> {
+    let asset_error = |error: AssetError| BackupError::Asset(error);
+    let metadata = fs::metadata(source).map_err(|e| {
+        asset_error(match e.kind() {
+            std::io::ErrorKind::NotFound => AssetError::Missing { hash: *identity },
+            _ => AssetError::Io {
+                op: "stat the asset",
+                path: source.display().to_string(),
+                source: e,
+            },
+        })
+    })?;
+    if metadata.len() > MAX_ASSET_BYTES {
+        return Err(asset_error(AssetError::Oversize {
+            hash: *identity,
+            len: metadata.len(),
+            max: MAX_ASSET_BYTES,
+        }));
+    }
+    let failure = |staged: &Path, error: AssetError| -> BackupError {
+        let _ = fs::remove_file(staged);
+        BackupError::Asset(error)
+    };
+    let reader = File::open(source).map_err(|e| {
+        failure(
+            staged,
+            AssetError::Io {
+                op: "read the asset",
+                path: source.display().to_string(),
+                source: e,
+            },
+        )
+    })?;
+    let mut writer = File::create_new(staged).map_err(|e| {
+        failure(
+            staged,
+            AssetError::Io {
+                op: "stage the captured asset",
+                path: staged.display().to_string(),
+                source: e,
+            },
+        )
+    })?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; ASSET_STREAM_CHUNK_BYTES];
+    // The budget mirrors the stat bound, plus one byte so an
+    // over-bound growth surfaces as the typed refusal rather than a
+    // silently truncated copy.
+    let mut reader = reader.take(MAX_ASSET_BYTES + 1);
+    let mut copied: u64 = 0;
+    loop {
+        let read = reader.read(&mut buffer).map_err(|e| {
+            failure(
+                staged,
+                AssetError::Io {
+                    op: "read the asset",
+                    path: source.display().to_string(),
+                    source: e,
+                },
+            )
+        })?;
+        if read == 0 {
+            break;
+        }
+        copied += read as u64;
+        if copied > MAX_ASSET_BYTES {
+            let _ = fs::remove_file(staged);
+            return Err(asset_error(AssetError::Oversize {
+                hash: *identity,
+                len: copied,
+                max: MAX_ASSET_BYTES,
+            }));
+        }
+        digest.update(&buffer[..read]);
+        writer.write_all(&buffer[..read]).map_err(|e| {
+            failure(
+                staged,
+                AssetError::Io {
+                    op: "write the staged asset",
+                    path: staged.display().to_string(),
+                    source: e,
+                },
+            )
+        })?;
+    }
+    let flush_failure = |e: std::io::Error| -> BackupError {
+        let _ = fs::remove_file(staged);
+        classify_durability_failure("captured asset flush", staged, e)
+    };
+    writer.sync_all().map_err(flush_failure)?;
+    let observed = Hash::from_bytes(digest.finish().as_slice())
+        .expect("the sha-256 digest is exactly the hash width");
+    if observed != *identity {
+        let _ = fs::remove_file(staged);
+        return Err(asset_error(AssetError::Corrupt { hash: *identity }));
+    }
+    if copied != metadata.len() {
+        let _ = fs::remove_file(staged);
+        return Err(asset_error(AssetError::Corrupt { hash: *identity }));
+    }
+    Ok(copied)
+}
+
+/// (FA-11) The streamed asset digest + length —
+/// `hash_journal_file`'s own discipline over one asset payload at
+/// the asset store's own bound: every byte read through one bounded
+/// buffer, none materialized, an over-bound growth refused by the
+/// take-cap's budget rather than a silently truncated prefix.
+fn hash_asset_file(path: &Path) -> Result<(Hash, u64), std::io::Error> {
+    let file = File::open(path)?;
+    let length = file.metadata()?.len();
+    if length > MAX_ASSET_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("the asset payload is {length} bytes — over {MAX_ASSET_BYTES}"),
+        ));
+    }
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; ASSET_STREAM_CHUNK_BYTES];
+    let mut reader = file.take(MAX_ASSET_BYTES + 1);
+    let mut hashed: u64 = 0;
+    loop {
+        let read = reader.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hashed += read as u64;
+        if hashed > MAX_ASSET_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("the asset payload grew past {MAX_ASSET_BYTES} during the read"),
+            ));
+        }
+        digest.update(&buffer[..read]);
+    }
+    let hash = Hash::from_bytes(digest.finish().as_slice())
+        .expect("the sha-256 digest is exactly the hash width");
+    Ok((hash, hashed))
 }
 
 /// Verifies a backup set: the manifest present and decodable, the
@@ -1436,6 +1962,82 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
                      captured through the offline boundary discipline"
                 .to_owned(),
         });
+    }
+    // (FA-11) THE ASSET COMPLETENESS ORACLE: a version-5 set's
+    // inventory must EQUAL the inventory re-derived from the
+    // captured database (the same enumeration the capture ran —
+    // head-bound, scope-tagged, canonically ordered), and every
+    // payload must verify FROM THE BACKUP ALONE (present, within
+    // the asset store's own bound, exactly the recorded length,
+    // hashing to the identity the scene recorded). A missing
+    // payload is an incomplete set; a truncated, substituted, or
+    // unexpected reference is an incoherent one — both actionable,
+    // before any caller trusts the recovered project.
+    if let Some(assets) = &manifest.assets {
+        let inventory = referenced_assets_in_captured_db(&backup_db).map_err(|detail| {
+            BackupError::Incoherent {
+                detail: format!(
+                    "the captured database's referenced-asset inventory does not read: {detail}"
+                ),
+            }
+        })?;
+        if inventory.head != Some(manifest.head) {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest's asset inventory binds a different chain head than \
+                         the set's — a mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        if inventory.scope != assets.scope
+            || inventory.references.len() != assets.references.len()
+            || inventory
+                .references
+                .iter()
+                .zip(&assets.references)
+                .any(|(expected, recorded)| {
+                    expected.hash != recorded.identity || expected.kind != recorded.kind
+                })
+        {
+            return Err(BackupError::Incoherent {
+                detail: "the manifest's asset inventory does not match the captured \
+                         database's referenced assets — a tampered manifest or a \
+                         mixed-time pairing"
+                    .to_owned(),
+            });
+        }
+        for reference in &assets.references {
+            let payload = backup_dir.join(ASSETS_DIR).join(reference.identity.hex());
+            let metadata = fs::metadata(&payload).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    BackupError::Incomplete {
+                        detail: format!(
+                            "the captured asset {} is absent from the set",
+                            reference.identity
+                        ),
+                    }
+                } else {
+                    io_err("stat the captured asset", &payload, e)
+                }
+            })?;
+            if metadata.len() != reference.length {
+                return Err(BackupError::Incoherent {
+                    detail: format!(
+                        "the captured asset {} is {} bytes — the manifest binds {} \
+                         (a truncated or substituted payload)",
+                        reference.identity,
+                        metadata.len(),
+                        reference.length
+                    ),
+                });
+            }
+            let (observed, hashed) = hash_asset_file(&payload)
+                .map_err(|e| io_err("hash the captured asset", &payload, e))?;
+            if observed != reference.identity || hashed != reference.length {
+                return Err(BackupError::Asset(AssetError::Corrupt {
+                    hash: reference.identity,
+                }));
+            }
+        }
     }
     // The restoration: an isolated scratch environment (never the
     // source, never a live campaign directory) and the real B4
@@ -1596,6 +2198,55 @@ pub fn read_bound_provenance(backup_dir: &Path) -> Result<Option<BoundSetProvena
     Ok(decode_manifest(&bytes)?.bound)
 }
 
+/// (FA-11) The observational inventory read: the identities a set
+/// carries (each with its payload length) and the scope the capture
+/// enumerated.
+pub struct CapturedAssetInventory {
+    /// The carried references' identities and payload lengths, in
+    /// the inventory's canonical ascending order.
+    pub references: Vec<(Hash, u64)>,
+    /// The scope the capture enumerated.
+    pub scope: AssetInventoryScope,
+}
+
+/// (FA-11) Reads a set's captured asset inventory from its manifest
+/// — the operator's inspection surface for the completeness
+/// questions the audit requires answerable BEFORE a restore is
+/// attempted: which identities the set carries (each with its
+/// payload length) and which scope the capture enumerated. `None`
+/// on a version-3/4 set (the explicit assets-not-captured
+/// semantics — such a set restores its pair only, and a restore
+/// whose captured database references assets refuses typed
+/// `AssetError::Missing`). OBSERVATIONAL, decode-only: this reports
+/// what the manifest CLAIMS; the trust boundary is
+/// [`verify_backup`] (which re-derives the inventory from the
+/// captured database and verifies every payload from the backup
+/// alone).
+pub fn read_asset_inventory(
+    backup_dir: &Path,
+) -> Result<Option<CapturedAssetInventory>, BackupError> {
+    let manifest_path = backup_dir.join(MANIFEST_FILE);
+    if !manifest_path.is_file() {
+        return Err(BackupError::Incomplete {
+            detail: format!(
+                "no manifest at {} — the capture never completed (the manifest is written last)",
+                manifest_path.display()
+            ),
+        });
+    }
+    let bytes = read_manifest_bytes(&manifest_path)?;
+    Ok(decode_manifest(&bytes)?
+        .assets
+        .map(|assets| CapturedAssetInventory {
+            references: assets
+                .references
+                .into_iter()
+                .map(|reference| (reference.identity, reference.length))
+                .collect(),
+            scope: assets.scope,
+        }))
+}
+
 /// (PERSIST-02) THE EXPLICIT RESTORE: write a VERIFIED backup set's
 /// pair to its authorized destination — the operation the audit
 /// prescribes for bound sets, where a silent copy is never enough
@@ -1643,6 +2294,31 @@ pub fn restore_backup(
     // including the isolated scratch recovery. Its decoded manifest
     // (the verified provenance) authorizes the destination below.
     let (_summary, manifest) = verify_set(backup_dir)?;
+    // (FA-11) THE EXPLICIT COMPLETENESS SEMANTICS: a version-3/4
+    // manifest predates asset capture — its set carries the pair
+    // only. A restore of such a set whose captured database
+    // references assets refuses TYPED (`AssetError::Missing`, the
+    // first referenced identity named) BEFORE any output is
+    // created: the caller never receives a recovered project whose
+    // art is silently absent. A set whose captured database
+    // references nothing restores as the pair it is.
+    let asset_section = match &manifest.assets {
+        None => {
+            let inventory = referenced_assets_in_captured_db(&backup_dir.join(BACKUP_DB)).map_err(
+                |detail| BackupError::Incoherent {
+                    detail: format!(
+                        "the captured database's referenced-asset inventory does not \
+                             read: {detail}"
+                    ),
+                },
+            )?;
+            if let Some(first) = inventory.references.first() {
+                return Err(BackupError::Asset(AssetError::Missing { hash: first.hash }));
+            }
+            None
+        }
+        Some(assets) => Some(assets),
+    };
     // (1) THE AUTHORIZED DESTINATION — decided BEFORE any output is
     // created. A bound set's one authorized root is its logical
     // bound root; anything else is the unsupported rebind, refused
@@ -1708,6 +2384,47 @@ pub fn restore_backup(
             ),
         });
     }
+    // (FA-11) THE ASSET DESTINATIONS — the project root the restored
+    // database lives in (the asset store's own layout: the service
+    // opens `<root>/store.db` and resolves `<root>/assets/<hex>`),
+    // every payload claimed exclusively beside the pair, all BEFORE
+    // the first byte is written. A pre-existing asset file under an
+    // identity is the never-quiet-overwrite rule; a pre-existing
+    // assets directory is tolerated (the per-file claims enforce
+    // exclusivity — the empty-directory shape a recreated project
+    // root presents).
+    let asset_root = db_destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let asset_destinations: Vec<PathBuf> = match asset_section {
+        Some(assets) => {
+            let dir = asset_root.join(ASSETS_DIR);
+            match fs::create_dir(&dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => {}
+                Err(e) => return Err(io_err("create the assets destination", &dir, e)),
+            }
+            for reference in &assets.references {
+                let destination = dir.join(reference.identity.hex());
+                if destination.exists() {
+                    return Err(BackupError::Layout {
+                        detail: format!(
+                            "the asset destination {} already exists — refusing to \
+                             overwrite it",
+                            destination.display()
+                        ),
+                    });
+                }
+            }
+            assets
+                .references
+                .iter()
+                .map(|reference| dir.join(reference.identity.hex()))
+                .collect()
+        }
+        None => Vec::new(),
+    };
     // Let the filesystem arbitrate aliases and concurrent creation.
     // Claim both outputs before copying either payload.
     let mut database = File::create_new(db_destination)
@@ -1725,10 +2442,62 @@ pub fn restore_backup(
             ));
         }
     };
+    // (FA-11) THE ASSET CLAIMS — every payload exclusively, after
+    // the pair's claims so a second-claim failure releases the
+    // first (the destination matrix's discipline, extended to the
+    // asset files).
+    let mut asset_claims = Vec::with_capacity(asset_destinations.len());
+    for destination in &asset_destinations {
+        match File::create_new(destination) {
+            Ok(file) => asset_claims.push(file),
+            Err(error) => {
+                drop(database);
+                drop(journal);
+                drop(asset_claims);
+                let journal_cleanup = fs::remove_file(journal_destination);
+                let database_cleanup = fs::remove_file(db_destination);
+                let asset_cleanup = fs::remove_file(destination);
+                journal_cleanup.map_err(|e| {
+                    io_err("release the journal destination", journal_destination, e)
+                })?;
+                database_cleanup
+                    .map_err(|e| io_err("release the database destination", db_destination, e))?;
+                asset_cleanup
+                    .map_err(|e| io_err("release the asset destination", destination, e))?;
+                return Err(io_err("claim the asset destination", destination, error));
+            }
+        }
+    }
     let copied = (|| {
         // Check after both claims so a destination that aliases the other
         // destination's sidecar is visible to the filesystem probe too.
         require_clear_restore_sidecars(db_destination, journal_destination)?;
+        // (FA-11) THE STAGED, VALIDATED ASSET RESTORE: each payload
+        // stream-copies to a staged name, flushes, and must VERIFY
+        // (the content identity and the exact recorded length)
+        // BEFORE its identity name ever holds a byte — validation
+        // precedes success, never the reverse; only then does the
+        // pair copy. A non-asset set has no destinations: the loop
+        // body is empty and the pair copies alone.
+        let asset_references = asset_section
+            .map(|assets| assets.references.iter())
+            .unwrap_or_default();
+        for (reference, destination) in asset_references.zip(&asset_destinations) {
+            let source = backup_dir.join(ASSETS_DIR).join(reference.identity.hex());
+            let staged = destination.with_file_name(format!(
+                "{}{ASSET_STAGING_SUFFIX}",
+                reference.identity.hex()
+            ));
+            let length = stream_copy_asset(&source, &staged, &reference.identity)?;
+            if length != reference.length {
+                let _ = fs::remove_file(&staged);
+                return Err(BackupError::Asset(AssetError::Corrupt {
+                    hash: reference.identity,
+                }));
+            }
+            fs::rename(&staged, destination)
+                .map_err(|e| io_err("publish the restored asset", destination, e))?;
+        }
         copy_into_synced(&backup_dir.join(BACKUP_DB), &mut database).map_err(|e| {
             classify_durability_failure("restore database copy flush", db_destination, e)
         })?;
@@ -1736,13 +2505,24 @@ pub fn restore_backup(
             classify_durability_failure("restore journal copy flush", journal_destination, e)
         })
     })();
-    drop((database, journal));
+    drop((database, journal, asset_claims));
     if let Err(error) = copied {
+        // THE ACCOUNTING: every file THIS attempt created is removed
+        // — the pair, every asset payload, and the assets directory
+        // itself when the attempt created it.
         let journal_cleanup = fs::remove_file(journal_destination);
         let database_cleanup = fs::remove_file(db_destination);
+        let asset_cleanups: Vec<std::io::Result<()>> =
+            asset_destinations.iter().map(fs::remove_file).collect();
         journal_cleanup
             .map_err(|e| io_err("remove the partial journal", journal_destination, e))?;
         database_cleanup.map_err(|e| io_err("remove the partial database", db_destination, e))?;
+        for (destination, cleanup) in asset_destinations.iter().zip(asset_cleanups) {
+            cleanup.map_err(|e| io_err("remove the partial asset", destination, e))?;
+        }
+        if !asset_destinations.is_empty() {
+            let _ = fs::remove_dir(asset_root.join(ASSETS_DIR));
+        }
         return Err(error);
     }
     // (4) The destination directory entries — flushed through the
@@ -1758,7 +2538,23 @@ pub fn restore_backup(
     // arm fronted by the test-only one-shot injected-failure seam —
     // the deterministic leg that drives this accounted path through
     // the PUBLIC restore_backup.
-    publish_restore_destinations(db_destination, journal_destination, restore_sync)?;
+    // (FA-11 + NOTE 6) An asset-bearing restore also flushes the
+    // restored assets directory's own entry (the payload renames
+    // inside it are durable only once the directory's entries are)
+    // — INSIDE the accounted publication sequence, so a refusal
+    // there is accounted exactly like a destination-parent refusal.
+    // The publication routes through the platform's real arm
+    // fronted by the test-only one-shot injected-failure seam — the
+    // deterministic leg that drives this accounted path through the
+    // PUBLIC restore_backup.
+    let assets_dir = (!asset_destinations.is_empty()).then(|| asset_root.join(ASSETS_DIR));
+    // EVERY file this attempt created, in the accounting's removal
+    // order (the journal and database first, then every asset
+    // payload) — the publication's refusal accounting removes them
+    // all.
+    let mut created_files: Vec<&Path> = vec![journal_destination, db_destination];
+    created_files.extend(asset_destinations.iter().map(|path| path.as_path()));
+    publish_restore_destinations(&created_files, assets_dir.as_deref(), restore_sync)?;
     Ok(())
 }
 
@@ -1798,20 +2594,19 @@ fn restore_sync(path: &Path) -> Result<DirectorySyncMethod, std::io::Error> {
 /// never a silent success). The injected-sync integration leg
 /// drives this whole path through the PUBLIC [`restore_backup`].
 fn publish_restore_destinations(
-    db_destination: &Path,
-    journal_destination: &Path,
+    created_files: &[&Path],
+    assets_dir: Option<&Path>,
     sync: impl FnMut(&Path) -> Result<DirectorySyncMethod, std::io::Error>,
 ) -> Result<(), BackupError> {
-    let (artifact, source) =
-        match sync_restore_destinations(db_destination, journal_destination, sync) {
-            Ok(()) => return Ok(()),
-            Err(BackupError::Durability { artifact, source }) => (artifact, source),
-            // Unreachable today (the seam's only failure path classifies
-            // as Durability); kept honest rather than unwrapped.
-            Err(other) => return Err(other),
-        };
+    let (artifact, source) = match sync_restore_destinations(created_files, assets_dir, sync) {
+        Ok(()) => return Ok(()),
+        Err(BackupError::Durability { artifact, source }) => (artifact, source),
+        // Unreachable today (the seam's only failure path classifies
+        // as Durability); kept honest rather than unwrapped.
+        Err(other) => return Err(other),
+    };
     let mut detail = source.to_string();
-    for created in [journal_destination, db_destination] {
+    for created in created_files {
         match fs::remove_file(created) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1821,6 +2616,12 @@ fn publish_restore_destinations(
                 created.display()
             )),
         }
+    }
+    // The assets DIRECTORY this attempt created goes with its
+    // payloads (best-effort, exactly like the copy-failure cleanup:
+    // an already-absent or non-empty directory is not an error).
+    if let Some(assets_dir) = assets_dir {
+        let _ = fs::remove_dir(assets_dir);
     }
     Err(BackupError::Durability {
         artifact,
@@ -1833,11 +2634,19 @@ fn publish_restore_destinations(
 /// inline battery injects its failing sync into, the manifest
 /// rename's own [`sync_manifest_directories`] pattern.
 fn sync_restore_destinations(
-    db_destination: &Path,
-    journal_destination: &Path,
+    created_files: &[&Path],
+    assets_dir: Option<&Path>,
     mut sync: impl FnMut(&Path) -> Result<DirectorySyncMethod, std::io::Error>,
 ) -> Result<(), BackupError> {
-    for destination in [db_destination, journal_destination] {
+    // The restored assets directory's own entry flushes first (the
+    // payload renames inside it are durable only once the
+    // directory's entries are).
+    if let Some(assets_dir) = assets_dir {
+        sync(assets_dir).map_err(|e| {
+            classify_durability_failure("restored assets-directory sync", assets_dir, e)
+        })?;
+    }
+    for destination in created_files {
         let parent = containing_directory(destination);
         sync(parent).map_err(|e| {
             classify_durability_failure("restore destination-directory sync", parent, e)
@@ -2256,7 +3065,8 @@ mod tests {
         let journal_destination = dir.0.join("nested").join("restored.t1");
         std::fs::create_dir_all(journal_destination.parent().unwrap()).unwrap();
         let mut attempts = Vec::new();
-        sync_restore_destinations(&db_destination, &journal_destination, |path| {
+        let created = [&db_destination as &Path, &journal_destination];
+        sync_restore_destinations(&created, None, |path| {
             attempts.push(path.to_path_buf());
             Ok(DirectorySyncMethod::UnixDirectoryFsync)
         })
@@ -2272,7 +3082,8 @@ mod tests {
         // A failure at the SECOND parent (the journal's — the Unix
         // parent-sync leg) classifies as the typed restore-boundary
         // durability refusal.
-        let failure = sync_restore_destinations(&db_destination, &journal_destination, |path| {
+        let created = [&db_destination as &Path, &journal_destination];
+        let failure = sync_restore_destinations(&created, None, |path| {
             if path == containing_directory(&journal_destination) {
                 return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
             }
@@ -2300,9 +3111,10 @@ mod tests {
         let journal_destination = dir.0.join("restored.t1");
         std::fs::write(&db_destination, b"database bytes").unwrap();
         std::fs::write(&journal_destination, b"journal bytes").unwrap();
+        let created = [&db_destination as &Path, &journal_destination];
         let failure = publish_restore_destinations(
-            &db_destination,
-            &journal_destination,
+            &created,
+            None,
             |_| -> Result<DirectorySyncMethod, std::io::Error> {
                 Err(std::io::Error::other("injected destination-sync failure"))
             },
@@ -2333,9 +3145,10 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&stubborn, std::fs::Permissions::from_mode(0o500)).unwrap();
+            let stubborn_created = [&stubborn_db as &Path, &stubborn_journal];
             let failure = publish_restore_destinations(
-                &stubborn_db,
-                &stubborn_journal,
+                &stubborn_created,
+                None,
                 |_| -> Result<DirectorySyncMethod, std::io::Error> {
                     Err(std::io::Error::other("injected destination-sync failure"))
                 },
@@ -2381,6 +3194,7 @@ mod tests {
             journal_locked: true,
             head_stable: true,
             bound: None,
+            assets: None,
         };
         assert_eq!(
             manifest_bytes(&v3_max).len() as u64,
@@ -2404,6 +3218,26 @@ mod tests {
             manifest_bytes(&v4_max).len() as u64,
             MANIFEST_V4_MAX_BYTES,
             "the v4 maximum is the max-field encoding's own length"
+        );
+        let v5_max = Manifest {
+            assets: Some(AssetSection {
+                references: (0..MAX_MANIFEST_ASSETS)
+                    .map(|index| ManifestAsset {
+                        identity: Hash::from_bytes(&[index as u8; 32]).unwrap(),
+                        kind: crate::app::AssetKind::StaticMesh,
+                        length: u64::MAX,
+                    })
+                    .collect(),
+                scope: crate::app::AssetInventoryScope::HeadAndRetainedUndo {
+                    revisions_walked: u64::MAX,
+                },
+            }),
+            ..v4_max
+        };
+        assert_eq!(
+            manifest_bytes(&v5_max).len() as u64,
+            MANIFEST_V5_MAX_BYTES,
+            "the v5 maximum is the max-field encoding's own length"
         );
     }
 }
