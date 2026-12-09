@@ -726,11 +726,12 @@ pub(in crate::app) fn walk_scene_window(medium: &mut impl CanonicalMedium) -> Sc
 
 /// The recoverable-scope selector for a referenced-asset inventory
 /// (the ratified scene/backup contract): which revisions' derived
-/// asset tables the inventory unioned.
+/// asset tables the inventory unioned. The RATIFIED Option B scope
+/// is the retained-undo window; a head-only scope has no consumer
+/// (the review's note) and earns its variant back only when one
+/// exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssetInventoryScope {
-    /// Only the chain head's scene revision.
-    HeadOnly,
     /// The head plus the bounded retained-undo window — the
     /// revisions an undo-after-reopen could still reach (RATIFIED
     /// Option B: a retained undo revision CAN reach art beyond the

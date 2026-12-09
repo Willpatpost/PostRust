@@ -145,6 +145,12 @@ pub enum AssetError {
     /// claims — fail-closed, evidence preserved (never repaired,
     /// never deleted).
     Corrupt { hash: Hash },
+    /// The OFFERED payload exceeds the store's documented per-asset
+    /// byte bound ([`MAX_ASSET_BYTES`]) — refused at admission,
+    /// BEFORE any staging or acknowledgment (the read-side bound's
+    /// write-side twin: an over-bound payload has no identity yet,
+    /// so this refusal names the length, never a hash).
+    PayloadOversize { len: u64, max: u64 },
     /// A file under the identity exceeds the store's documented
     /// per-asset byte bound ([`MAX_ASSET_BYTES`]) — refused by stat
     /// BEFORE any read allocates (the persistence layout's own
@@ -183,6 +189,13 @@ impl fmt::Display for AssetError {
                 write!(
                     f,
                     "the asset file for {hash} is {len} bytes, above the store's \
+                     documented {max}-byte per-asset bound"
+                )
+            }
+            AssetError::PayloadOversize { len, max } => {
+                write!(
+                    f,
+                    "the offered asset payload is {len} bytes, above the store's \
                      documented {max}-byte per-asset bound"
                 )
             }
@@ -228,7 +241,9 @@ pub enum AssetDurability {
     /// (the backup tool's arm classification, reused).
     Published { directory_sync: DirectorySyncMethod },
     /// An existing file under the identity was found and verified
-    /// (dedup): nothing was written.
+    /// (dedup): no bytes written; the publication's directory-sync
+    /// obligation is (re-)completed so the reference resolves AND
+    /// its directory entries are durable.
     Reused,
 }
 
@@ -265,6 +280,12 @@ enum PublicationFault {
     Flush = 3,
     /// The atomic rename to the identity name refuses.
     Publication = 4,
+    /// The project-root sync after the publication refuses — the
+    /// file IS published, but the newly created assets directory's
+    /// entry cannot be proven durable. TEST-ONLY construction (no
+    /// production path builds this fault).
+    #[cfg(test)]
+    RootSync = 5,
 }
 
 /// Arms one publication fault point on this thread (test-tier only;
@@ -479,16 +500,30 @@ fn publish_asset(
     })();
     match published {
         Ok(directory_sync) => {
-            if created_dir && let Err(error) = sync_assets_directory(root) {
+            if created_dir {
                 // The publication itself succeeded; the newly
-                // created directory's own entry in the project root
-                // could not be proven flushed — the honest refusal,
-                // never a silent durability claim.
-                return Err(AssetError::Io {
+                // created directory's own entry in the project
+                // root must still be proven flushed — the honest
+                // refusal, never a silent durability claim (the
+                // review's should-fix 3: the file IS published, and
+                // the refusal leaves an UNACKNOWLEDGED reference
+                // whose directory entry was never proven durable —
+                // the reuse path below completes the obligation).
+                // The fault trip is the test seam's arm (statement-
+                // gated: the variant exists only in test builds).
+                #[cfg(test)]
+                trip_publication_fault(PublicationFault::RootSync).map_err(|source| {
+                    AssetError::Io {
+                        op: "sync the project root after creating the assets directory",
+                        path: root.display().to_string(),
+                        source,
+                    }
+                })?;
+                sync_assets_directory(root).map_err(|source| AssetError::Io {
                     op: "sync the project root after creating the assets directory",
                     path: root.display().to_string(),
-                    source: error,
-                });
+                    source,
+                })?;
             }
             Ok(AssetDurability::Published { directory_sync })
         }
@@ -568,6 +603,17 @@ impl ProjectService {
         kind: AssetKind,
         bytes: Vec<u8>,
     ) -> Result<RegisteredAsset, AssetError> {
+        // The write-side bound (the review's should-fix 4): the
+        // payload is checked against the store's documented
+        // per-asset ceiling BEFORE any staging or acknowledgment —
+        // an over-bound payload must never be acknowledged as a
+        // reference every later read would refuse by stat.
+        if bytes.len() as u64 > MAX_ASSET_BYTES {
+            return Err(AssetError::PayloadOversize {
+                len: bytes.len() as u64,
+                max: MAX_ASSET_BYTES,
+            });
+        }
         let object =
             StoredObject::new(bytes).map_err(|refusal| AssetError::Inadmissible { refusal })?;
         let hash = object.hash();
@@ -575,9 +621,27 @@ impl ProjectService {
         let path = asset_path(self.root(), &hash);
         // The identity is already stored: verify it (the
         // stat-before-read bound, then the hash) and dedup onto it
-        // — never repaired, never replaced.
+        // — never repaired, never replaced. The reuse path also
+        // COMPLETES the publication's durability obligation (the
+        // review's should-fix 3): a prior attempt may have
+        // published the file but failed the directory syncs (an
+        // unacknowledged reference), so the reuse re-runs both —
+        // `Reused` honestly means "the reference resolves AND its
+        // directory entries are durable", and a sync that cannot
+        // complete refuses rather than silently assuming the
+        // obligation away.
         if path.exists() {
             read_asset_verified(&path, &hash)?;
+            sync_assets_directory(&dir).map_err(|source| AssetError::Io {
+                op: "sync the assets directory",
+                path: dir.display().to_string(),
+                source,
+            })?;
+            sync_assets_directory(self.root()).map_err(|source| AssetError::Io {
+                op: "sync the project root",
+                path: self.root().display().to_string(),
+                source,
+            })?;
             return Ok(RegisteredAsset {
                 reference: AssetRef { kind, hash },
                 durability: AssetDurability::Reused,
@@ -1764,6 +1828,97 @@ mod tests {
                     .unwrap_err()
             ),
             "the registration's reuse path takes the same stat bound"
+        );
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, the review's should-fix 3): the durability
+    /// obligation is never lost on reuse. A publication that
+    /// published the file but failed the project-root sync refuses
+    /// (the unacknowledged reference is honest about what is NOT
+    /// proven); the file under the identity exists and verifies; and
+    /// the NEXT identical registration — the reuse path — completes
+    /// the obligation (both directory syncs re-run) and only then
+    /// acknowledges the reference as `Reused`.
+    #[test]
+    fn a_failed_root_syncs_durability_obligation_is_completed_on_reuse() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+        let bytes = admitted_bytes(b"fa06-root-sync", 512);
+        let identity = hash_object(&bytes);
+
+        // The publication fails at the root sync: the file IS
+        // published (it exists and verifies), the reference is NOT
+        // acknowledged.
+        let _fault = ArmedPublicationFault::new(PublicationFault::RootSync);
+        let refused = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap_err();
+        assert!(
+            matches!(refused, AssetError::Io { .. }),
+            "the root-sync failure refuses: {refused:?}"
+        );
+        let final_path = dir.join(ASSET_DIR).join(identity.hex());
+        assert!(final_path.exists(), "the file was published");
+        assert_eq!(
+            project
+                .read_asset(&AssetRef {
+                    kind: AssetKind::StaticMesh,
+                    hash: identity,
+                })
+                .unwrap(),
+            bytes,
+            "the published file verifies"
+        );
+
+        // The reuse completes the obligation and acknowledges.
+        let reused = project
+            .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        assert_eq!(reused.reference.hash, identity);
+        assert_eq!(reused.durability, AssetDurability::Reused);
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (FA-06, the review's should-fix 4 — the write-side
+    /// bound): an offered payload above the store's documented
+    /// per-asset ceiling refuses at ADMISSION, before any staging or
+    /// acknowledgment — never a reference whose every later read
+    /// would refuse by stat. The fixture is one byte past the bound
+    /// with a well-formed leading tag (the zero pages are never
+    /// touched, so the allocation is virtual).
+    #[test]
+    fn an_oversize_payload_refuses_at_admission_before_any_staging() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+
+        let tag = {
+            let mut encoder = Encoder::new();
+            encoder.write_str("postrust/admitted-mesh/1");
+            encoder.into_bytes()
+        };
+        let mut payload = vec![0u8; (MAX_ASSET_BYTES + 1) as usize];
+        payload[..tag.len()].copy_from_slice(&tag);
+        let refused = project
+            .register_asset(AssetKind::StaticMesh, payload)
+            .unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                AssetError::PayloadOversize { len, max }
+                    if len == MAX_ASSET_BYTES + 1 && max == MAX_ASSET_BYTES
+            ),
+            "the write-side bound refuses typed at admission: {refused:?}"
+        );
+        // Nothing was staged or published: the store directory
+        // holds no file at all.
+        assert!(
+            !dir.join(ASSET_DIR).exists(),
+            "the refused payload touched nothing"
         );
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
