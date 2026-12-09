@@ -80,7 +80,15 @@
 //! it; a cancelled drag never leaves the saved value (the cancel
 //! restores the exact pre-drag bits); and an undo or redo that
 //! returns the working translation to the saved value clears it —
-//! a reopened project starts clean.
+//! a reopened project starts clean. Every one of these
+//! "did the value change" decisions — the dirty flag, the frame's
+//! `translation_moved`, and the commit condition that gates the
+//! undo entry — is BIT-EXACT ([`translations_bit_identical`], the
+//! save paths' own law): `f32 ==` equates −0.0 and +0.0, but the
+//! wire writes `to_bits()`, so a signed-zero flip is a real edit
+//! (the save bytes differ) and must read as moved/dirty — never an
+//! equality a stale save or a missing undo entry could hide
+//! behind.
 
 use engine_shell::{FocusOwner, InputSnapshot, MouseButton};
 
@@ -90,6 +98,24 @@ use super::viewport;
 /// viewport constant, minted here for production (the shell never
 /// reads the id back; no other consumer mints 1).
 pub(super) const VIEWPORT: FocusOwner = FocusOwner::new(1);
+
+/// Bit-exact translation equality — the edit machine's "did the
+/// value change" law, the save paths' own form (the #224 hotfix's
+/// `translations_bit_identical` in `service.rs`, mirrored here
+/// while that PR rides an open branch: MIRRORED, not forked — the
+/// law is ONE law, and the step-2 composition unifies the two
+/// spellings into one app-visible seam when the hotfix lands).
+/// `f32 ==` equates −0.0 and +0.0, but the wire writes `to_bits()`:
+/// a signed-zero flip is a REAL edit (the save bytes differ, the
+/// undo history must record it) — never an honest "not moved". The
+/// dirty flag, the frame's `translation_moved`, and the commit
+/// condition (the undo entry's own gate) all compare the bit
+/// patterns — the same identity the encoder writes.
+fn translations_bit_identical(before: &[f32; 3], after: &[f32; 3]) -> bool {
+    before[0].to_bits() == after[0].to_bits()
+        && before[1].to_bits() == after[1].to_bits()
+        && before[2].to_bits() == after[2].to_bits()
+}
 
 /// What the hub must drive through `ShellApp`'s passthroughs after a
 /// frame — the shell owns the ONE pending interaction, the machine
@@ -173,8 +199,11 @@ impl EditMachine {
     /// the save clears it, a cancelled drag never leaves the saved
     /// value, and an undo/redo that RESTORES the saved translation
     /// clears it — the flag can never lie about unsaved changes.
+    /// The comparison is BIT-EXACT (see [`translations_bit_identical`]):
+    /// a signed-zero flip changes the save bytes, so it is dirty —
+    /// never an `f32 ==` that would read it clean.
     pub(super) fn dirty(&self) -> bool {
-        self.translation != self.saved
+        !translations_bit_identical(&self.translation, &self.saved)
     }
 
     /// The hub's save succeeded: the working translation became
@@ -245,7 +274,7 @@ impl EditMachine {
             }
             return EditOutcome {
                 drive,
-                translation_moved: self.translation != before,
+                translation_moved: !translations_bit_identical(&self.translation, &before),
                 // A cancelled drag creates NO undo entry (the
                 // owner's M3 ruling) — the cancel already restored
                 // the exact pre-drag bits.
@@ -261,15 +290,21 @@ impl EditMachine {
             if snapshot.mouse_released.contains(&MouseButton::Left) {
                 // Commit at button-up: the drag ends with no cancel
                 // edge; it is an edit only if the crate moved — the
-                // SAME condition that set m2c's dirty flag and now
-                // mints the ONE undo entry per completed drag (the
-                // owner's M3 ruling). The dirty flag itself derives
-                // from working-vs-saved.
-                let committed = (self.translation != drag.pre_drag).then_some(drag.pre_drag);
+                // SAME bit-exact condition that sets the dirty flag
+                // and now mints the ONE undo entry per completed
+                // drag (the owner's M3 ruling). BIT-EXACT (see
+                // [`translations_bit_identical`]): a signed-zero
+                // flip between the drag result and the pre-drag
+                // pose is a REAL edit — the save bytes differ — so
+                // it commits an undo entry, never an `f32 ==` that
+                // would strand the edit outside the history. The
+                // dirty flag itself derives from working-vs-saved.
+                let committed = (!translations_bit_identical(&self.translation, &drag.pre_drag))
+                    .then_some(drag.pre_drag);
                 drive = InteractionDrive::End;
                 return EditOutcome {
                     drive,
-                    translation_moved: self.translation != before,
+                    translation_moved: !translations_bit_identical(&self.translation, &before),
                     committed,
                 };
             } else {
@@ -320,7 +355,7 @@ impl EditMachine {
         }
         EditOutcome {
             drive,
-            translation_moved: self.translation != before,
+            translation_moved: !translations_bit_identical(&self.translation, &before),
             // Only a committed drag mints an op (the release arm
             // above); every other frame — motion, click, press,
             // idle — carries none.
@@ -924,6 +959,102 @@ mod tests {
             hidpi.translation().map(f32::to_bits),
             uniform.translation().map(f32::to_bits),
             "points convert through the extent/logical ratio to the same world ray"
+        );
+    }
+
+    /// WITNESS (the signed-zero flip, the #224 hotfix's residual in
+    /// these surfaces — RED at base): `f32 ==` equates −0.0 and
+    /// +0.0, but the wire writes `to_bits()`, so a flip between the
+    /// zeros is a REAL edit — the save bytes differ — and every
+    /// "did the value change" decision must read it as moved/dirty.
+    /// At the base tree the dirty flag read CLEAN on a flipped
+    /// working translation, and a drag whose result differed from
+    /// its pre-drag pose only in a zero's sign committed NO undo
+    /// entry — a real revision stranded outside the history (the
+    /// flag itself never gated `save_project`, so no data loss; the
+    /// indicator and the undo entry were the lies). All three sites
+    /// now compare the bit patterns (the machine's own seams drive
+    /// the flip deterministically: `restore` writes the working
+    /// translation, and the battery can construct the in-flight
+    /// drag directly).
+    #[test]
+    fn a_signed_zero_flip_reads_as_moved_and_dirty() {
+        let minus_zero = [-0.0f32, 0.0, 0.0];
+        let plus_zero = [0.0f32, 0.0, 0.0];
+        assert_eq!(
+            minus_zero[0].to_bits(),
+            plus_zero[0].to_bits() ^ 0x8000_0000,
+            "the fixture is a genuine sign-only flip"
+        );
+        assert_eq!(&minus_zero[1..], &plus_zero[1..]);
+        assert!(
+            minus_zero == plus_zero,
+            "the premise: f32 == equates the signed zeros (the defect's own arithmetic)"
+        );
+        // The dirty flag: a restored flip off the saved pose is
+        // dirty (RED at base: == read it clean), the save clears
+        // it, and restoring the flipped value back clears it too —
+        // the flag tracks the BITS, never an approximation of them.
+        let mut machine = super::EditMachine::new(plus_zero);
+        assert!(!machine.dirty(), "the fresh machine is clean");
+        machine.restore(minus_zero);
+        assert!(
+            machine.dirty(),
+            "a signed-zero flip off the saved pose is a real unsaved edit"
+        );
+        machine.mark_saved();
+        assert!(!machine.dirty(), "the save cleared the flag");
+        machine.restore(plus_zero);
+        assert!(
+            machine.dirty(),
+            "the flip back is just as real — the bits differ again"
+        );
+        machine.restore(minus_zero);
+        assert!(!machine.dirty(), "restoring the saved BITS clears it");
+        // The commit condition (the undo entry's gate): a drag in
+        // flight whose result differs from its pre-drag pose only
+        // in a zero's sign COMMITS — the undo history must hold the
+        // real edit (RED at base: == stranded it with no entry).
+        // The working translation is written directly (the drag
+        // arithmetic's own placement of the frame's result — the
+        // battery places the machine in the state the rounding can
+        // produce; the witness pins the DECISION law, not the
+        // arithmetic).
+        machine.translation = plus_zero;
+        machine.mark_saved();
+        machine.drag = Some(super::Drag {
+            pre_drag: plus_zero,
+            anchor: [0.0; 3],
+        });
+        machine.translation = minus_zero;
+        let committed = machine.frame(&release(pointer(pixel_of([0.0, 0.5, 0.0]))), EXTENT, EXTENT);
+        assert_eq!(committed.drive, super::InteractionDrive::End);
+        assert!(
+            committed.committed.is_some(),
+            "a sign-only flip commits the undo entry — the save bytes differ"
+        );
+        assert!(
+            machine.dirty(),
+            "and the flag agrees: the working bits are off the saved ones"
+        );
+        // The cancel arm's translation_moved: cancelling a drag
+        // whose working pose differs from the pre-drag pose only in
+        // a zero's sign reports the frame MOVED (RED at base: ==
+        // reported nothing moved).
+        machine.drag = Some(super::Drag {
+            pre_drag: minus_zero,
+            anchor: [0.0; 3],
+        });
+        machine.translation = plus_zero;
+        let cancelled = machine.frame(&esc_cancel(), EXTENT, EXTENT);
+        assert!(
+            cancelled.translation_moved,
+            "the cancel restored flipped bits — the frame moved"
+        );
+        assert_eq!(
+            machine.translation().map(f32::to_bits),
+            minus_zero.map(f32::to_bits),
+            "the cancel restored the pre-drag bits exactly"
         );
     }
 }
