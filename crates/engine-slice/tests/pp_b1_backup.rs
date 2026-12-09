@@ -3346,7 +3346,6 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             })
             .unwrap();
         service.close().unwrap();
-        let verbatim = project.canonicalize().unwrap();
         let ordinary = ordinary_of(&project);
         let (_spine, _director, _crossing) = SessionCrossing::recover_at(
             &StoreLocation::Database(ordinary.join("store.db")),
@@ -3369,7 +3368,6 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             })
             .unwrap();
         service.close().unwrap();
-        let ordinary = ordinary_of(&project);
         let elsewhere = dir.0.join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::copy(project.join("store.db"), elsewhere.join("store.db")).unwrap();
