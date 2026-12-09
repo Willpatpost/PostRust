@@ -1907,13 +1907,13 @@ jobs:
           # census lock reads 72 at the folded tree (e-1's 80 head
           # minus this lane's eight sha2-family departures — the
           # dep-census lane companion, pins 21/13/6/53/72).
-          expected=931
+          expected=934
           # (bc10) three-way platform pin: Linux 887 / Windows 834 (the
           # bc9 inference) / macOS 884 — see the bc10 comment above.
           case "$(uname -s)" in
             Linux) ;;
-            Darwin) expected=928 ;;
-            *) expected=875 ;;
+            Darwin) expected=931 ;;
+            *) expected=878 ;;
           esac
           expected_ignored=0
           expected_results=14
@@ -2905,7 +2905,7 @@ jobs:
           # workflow's own awk); no new binaries, the census stays
           # 81, ignored/result lines unmoved; the heavy sum control
           # moves 1047 -> 1061 in step.
-          expected=754
+          expected=770
           expected_ignored=51
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)

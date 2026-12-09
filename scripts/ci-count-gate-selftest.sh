@@ -428,7 +428,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # 2064 -> 2072 in step. Zero existing pin moved (the migration
 # rationale and the full base-vs-candidate bit-diff evidence live
 # in the lane's PR).
-aggregate_passed=2072
+aggregate_passed=2075
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
