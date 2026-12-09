@@ -299,6 +299,12 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         } else if app.focus_owner().is_some() {
             app.set_focus_owner(None);
         }
+        // FA-18: the edit replay judges a press AFTER a same-poll
+        // focus reset by the owner the project screen just
+        // re-established — the owner a later poll would carry. The
+        // field is set for every frame (the shell leaves it None);
+        // the edit machine consults it only after a FocusLost edge.
+        snapshot.focus_owner_after_poll = app.focus_owner();
         // The edit machine steps even on minimized frames: the
         // cancel edge is per-poll and must never be missed (a
         // minimized window cancels the drag through the same edge).

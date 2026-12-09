@@ -3160,10 +3160,10 @@ mod tests {
     /// edge, and the viewport owns focus.
     fn edge_snapshot(edges: Vec<engine_shell::InputEdge>) -> engine_shell::InputSnapshot {
         let pointer_position = edges.iter().rev().find_map(|edge| match *edge {
-            engine_shell::InputEdge::Motion { position }
+            engine_shell::InputEdge::Motion { position, .. }
             | engine_shell::InputEdge::Press { position, .. }
             | engine_shell::InputEdge::Release { position, .. } => Some(position),
-            engine_shell::InputEdge::Cancel => None,
+            engine_shell::InputEdge::FocusLost | engine_shell::InputEdge::Cancel => None,
         });
         engine_shell::InputSnapshot {
             input_edges: edges,
@@ -3177,12 +3177,14 @@ mod tests {
         engine_shell::InputEdge::Press {
             button: engine_shell::MouseButton::Left,
             position: (pixel[0], pixel[1]),
+            focus_owner: Some(edit::VIEWPORT),
         }
     }
 
     fn edge_motion_at(pixel: [f32; 2]) -> engine_shell::InputEdge {
         engine_shell::InputEdge::Motion {
             position: (pixel[0], pixel[1]),
+            focus_owner: Some(edit::VIEWPORT),
         }
     }
 
@@ -3190,6 +3192,7 @@ mod tests {
         engine_shell::InputEdge::Release {
             button: engine_shell::MouseButton::Left,
             position: (pixel[0], pixel[1]),
+            focus_owner: Some(edit::VIEWPORT),
         }
     }
 

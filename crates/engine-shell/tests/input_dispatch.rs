@@ -583,24 +583,32 @@ fn reusing_an_edited_snapshot_preserves_event_order_and_frame_boundaries() {
                 InputEdge::Press {
                     button: MouseButton::Right,
                     position: (17.0, 24.0),
+                    focus_owner: None,
                 },
                 InputEdge::Press {
                     button: MouseButton::Left,
                     position: (17.0, 24.0),
+                    focus_owner: None,
                 },
                 InputEdge::Release {
                     button: MouseButton::Left,
                     position: (18.0, 25.0),
+                    focus_owner: None,
                 },
                 InputEdge::Release {
                     button: MouseButton::Right,
                     position: (18.0, 25.0),
+                    focus_owner: None,
                 },
                 InputEdge::Motion {
                     position: (0.0, 0.0),
+                    focus_owner: None,
                 },
+                InputEdge::FocusLost,
+                InputEdge::FocusLost,
                 InputEdge::Motion {
                     position: (0.0, 0.0),
+                    focus_owner: None,
                 },
             ],
             look_delta: (2.0, -3.0),

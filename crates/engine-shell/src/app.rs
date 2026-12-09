@@ -514,8 +514,10 @@ impl ShellApp {
     }
 
     /// Replaces the caller's snapshot with this frame's intents. Repeated
-    /// polls reuse its four edge buffers up to their respective high-water
-    /// marks. Drop the snapshot to release that storage.
+    /// polls reuse its edge buffers (key presses/releases, mouse
+    /// presses/releases, the ordered input-edge stream) and its text
+    /// buffer up to their respective high-water marks. Drop the snapshot
+    /// to release that storage.
     pub fn frame_into(&mut self, snapshot: &mut InputSnapshot) {
         self.frame_into_with_events(snapshot, |_| {});
     }

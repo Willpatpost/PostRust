@@ -78,7 +78,7 @@ pub use engine_core::diag::{Diagnostics, Level};
 /// and therefore lands as a coordinated shell-API event, never as a
 /// routine dependency bump.
 pub use sdl3::keyboard::{Keycode, Mod as KeyModifiers};
-pub use sdl3::mouse::MouseButton;
+pub use sdl3::mouse::{MouseButton, MouseState};
 // E2 (project review): the event types pass through the same
 // stability coupling as the two enums above — consumers of the
 // shell's public input API (the slice's window-presentation tests)
