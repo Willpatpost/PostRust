@@ -514,13 +514,13 @@ blk=$(sed -n "/- name: Tests (shard persist /,/RESULT-LINE MISMATCH/p" "$wf")
 # gates, no new binary — Darwin 925 -> 927, Windows 872 -> 874 by
 # the platform-uniform inference (Linux MEASURED 930/0/14 at the
 # lane tree with the shard persist step's exact command and awk).
-persist_darwin_pin=928
+persist_darwin_pin=931
 if printf '%s\n' "$blk" | grep -qF "Darwin) expected=$persist_darwin_pin"; then
   note "persist Darwin pin $persist_darwin_pin present (931 minus the linux-gated trio, na18 +7 + the na24 +1 + the p17 +8 unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence pair-of-pairs +5 + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform)"
 else
   failed "persist Darwin pin $persist_darwin_pin missing"
 fi
-persist_windows_pin=875
+persist_windows_pin=878
 if printf '%s\n' "$blk" | grep -qF "*) expected=$persist_windows_pin"; then
   note "persist Windows pin $persist_windows_pin retained in the case statement (na18 +7 + the na24 +1 + the p17 +7 — the a12 witness unix-gated + the dec2 flake-corrective concurrent-mint witness +1 + the CD-11 reclamation evidence three + the dec2 F-30 cyclic-descent witnesses +2 + the depelim E-3 sha-swap witness +1, platform-uniform — the composite a3 accounting pair rides the same cfg(unix) gate as its store helper)"
 else
@@ -709,7 +709,7 @@ done
 # g1 686 -> 700 and the heavy sum 1047 -> 1061, MEASURED at this
 # tree with the CI's exact command pair incl. the --doc leg, exit 0,
 # zero failures (ignored 69 and result lines 93 unmoved).
-[ "$heavy_sum_p" -eq 1116 ] && note "the three heavy-group passed pins sum to the current aggregate (1116)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1116"
+[ "$heavy_sum_p" -eq 1132 ] && note "the three heavy-group passed pins sum to the current aggregate (1132)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1132"
 [ "$heavy_sum_i" -eq 72 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (72)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 72"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 
