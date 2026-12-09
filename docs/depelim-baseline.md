@@ -33,9 +33,12 @@ FUTURE-DEPS-AT-SCALE ruling).
 
 ### The census, remeasured at this tree
 
-`bash scripts/dep-census.sh` at `bcc3fe9` (the wave-2d branch head, clean
-tree; the workflow's Linux target configuration — x86_64-unknown-linux-gnu,
-the host resolution the pins describe), exit 0, all five green:
+`bash scripts/dep-census.sh` at `983efa4` (the wave-2d branch head at Ergo
+review — a reachable commit; re-confirmed 2026-12-09 after the review
+fixes, none of which touch a manifest or lock, so the dependency graph is
+unchanged), clean tree; the workflow's Linux target configuration —
+x86_64-unknown-linux-gnu, the host resolution the pins describe — exit 0,
+all five green:
 
 | Shape | MEASURED (2026-12-08, ×1 run, gate exit 0) | E-0 snapshot (`bb80fe0`) |
 |---|---|---|
@@ -47,7 +50,8 @@ the host resolution the pins describe), exit 0, all five green:
 
 The gate's own pins (`scripts/dep-census.sh` `expected_*`: 7/7/0/45/55) match
 the remeasurement — the E-4 re-pin held from `26498ea` through this tree.
-Evidence: `~/.local/state/opencode/wave-2d-evidence/fa01-census-rerun.log`.
+Evidence: `~/.local/state/opencode/wave-2d-evidence/fa01-census-rerun.log`
+and the Ergo-review re-run `fa01-ergo-census-rerun.log`.
 
 ### The feature graph, audited against the manifests (2026-12-08)
 

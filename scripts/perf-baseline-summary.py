@@ -35,6 +35,16 @@ measurement; the manifest and index.json carry the expected-vs-
 actual route coverage and trial counts so a short or absent
 measurement is visible where the numbers are read.
 
+FA-02 Ergo review (2026-12-09): two more exit-0 absence paths closed.
+(a) PER-RUN METRIC-KEY ENFORCEMENT — every run must carry every
+metric key the union of runs observed; a metric missing from any run
+is a defect, never a silent smaller n (the zero-measured row render
+is only the display; this is the gate). (b) The two lavapipe soak
+routes (w12-real-soak / w12-soak-loop), exempt from the battery
+result-line check and carrying no correctness.txt, must still produce
+NON-EMPTY run output — an empty file with exit 0 is absence, never
+evidence.
+
 python3 stdlib only (the ci-* house discipline).
 """
 
@@ -1160,6 +1170,23 @@ def main():
             if not collected and per_run:
                 defects.append(f"{route}: the metric parser matched nothing "
                                f"(parser rot vs the route output)")
+            # FA-02 (Ergo review, BLOCKER): per-run metric-key enforcement.
+            # The route's output format is fixed per process, so every run
+            # must carry every metric key the union of runs observed — a
+            # metric missing from any run is parser rot or an output change,
+            # never a silent smaller n. Without this gate, a route whose
+            # measured outputs omit the metric lines certified green with
+            # every metric row unmeasured (the zero-measured render below is
+            # only the DISPLAY), and one run missing one metric passed with
+            # a silent n.
+            for run, metrics, _ in per_run:
+                missing = sorted(set(collected) - set(metrics))
+                if missing:
+                    defects.append(
+                        f"{route}/{run['file']}: missing metric key(s) "
+                        f"{[f'{k}/{n}' for k, n in missing]} — every run must "
+                        f"carry the route's full metric set (a missing metric "
+                        f"is a defect, never a smaller n)")
             summary_lines.append(
                 "## headline metrics across the measured processes "
                 "(median / min / max, n; the cold entry is listed separately and "
@@ -1172,11 +1199,12 @@ def main():
                 cold = next((v for lbl, v in pairs if lbl == "cold"), "-")
                 if not measured:
                     # FA-02: a row with zero measured samples is an
-                    # ABSENCE (the trial-protocol defect above fired);
-                    # it must never render as a zero measurement.
+                    # ABSENCE — a defect fired above (the trial-protocol
+                    # count, or the per-run metric-key enforcement); it
+                    # must never render as a zero measurement.
                     summary_lines.append(
-                        f"{key}\t{name}\t(NO MEASURED SAMPLES — see the "
-                        f"trial-protocol defect)\t-\t-\t0\t{cold}")
+                        f"{key}\t{name}\t(NO MEASURED SAMPLES — a defect "
+                        f"fired above)\t-\t-\t0\t{cold}")
                     continue
                 dist = distribution(measured)
                 if dist is None:
@@ -1254,6 +1282,24 @@ def main():
                 pass  # bespoke routes: the comparison verdict below is the evidence
             else:
                 defects.append(f"{route}: no `test result:` lines found in its output")
+            # FA-02 (Ergo review, SHOULD-FIX 1): the two lavapipe soak
+            # routes are engine-binary runs, not cargo-test batteries — they
+            # carry no `test result:` lines and (unlike the double-run
+            # routes) no correctness.txt. The exemption above must not
+            # certify EMPTY output: each run's raw file must be non-empty.
+            # Empty is NOT genuinely legal here — the soak window, the
+            # recovery relaunch and the Stage-1 loop all print substantial
+            # output on success — so a zero-byte stdout+stderr with exit 0
+            # is absence, never evidence.
+            if route in ("w12-real-soak", "w12-soak-loop"):
+                for run in runs:
+                    text = read_text(os.path.join(out_dir, run["file"]))
+                    if text is not None and not text.strip():
+                        defects.append(
+                            f"{route}/{run['file']}: empty output — the route "
+                            f"always prints its run output; an empty file with "
+                            f"exit 0 is not evidence (the exemption must not "
+                            f"certify absence)")
             verdict = read_text(os.path.join(out_dir, "correctness.txt"))
             if route in DOUBLE_RUN_ROUTES and verdict is None:
                 # FA-02: the runner writes correctness.txt whenever

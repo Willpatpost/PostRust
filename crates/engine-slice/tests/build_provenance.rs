@@ -67,6 +67,10 @@
 //! * `a_manifest_the_scanner_cannot_parse_watches_the_sibling_superset`
 //!   — parse drift degrades to a bounded over-watch, never the
 //!   silent under-watch that is the defect.
+//! * `a_workspace_inherited_dependency_watches_the_sibling_superset`
+//!   — a `{ workspace = true }` dep (path resolved in the root
+//!   workspace, unreadable locally) falls back to coarse, never a
+//!   silent skip (Ergo review, FA-03).
 //! * `the_workspace_manifest_and_lock_stay_watched` — inherited
 //!   fields and the registry resolution are build inputs HEAD
 //!   movement cannot see.
@@ -730,6 +734,32 @@ fn a_manifest_the_scanner_cannot_parse_watches_the_sibling_superset() {
             .any(|path| same_path(path, &crates_dir)),
         "an unparseable dependency section must watch the sibling superset \
          (over-watch), never risk an unwatched contributor: {:?}",
+        provenance.watch_paths
+    );
+}
+
+/// FA-03 (Ergo review) — a workspace-inherited dependency
+/// (`{ workspace = true }`) cannot be resolved locally: the path (if
+/// any) lives in the ROOT workspace's [workspace.dependencies], which
+/// the scanner does not read. It must therefore fall back to coarse
+/// (the sibling superset) rather than be silently skipped — a future
+/// manifest using this form must not reintroduce the stale-clean
+/// defect. (No current manifest uses it; this guards the future.)
+#[test]
+fn a_workspace_inherited_dependency_watches_the_sibling_superset() {
+    let cleaner = TestDir::new("workspace-inherited");
+    let manifest = "[package]\nname = \"engine-slice\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                    \n[dependencies]\nengine-core = { workspace = true }\n";
+    let slice_root = scaffold_dependent_repository(&cleaner.root, manifest);
+    let crates_dir = cleaner.root.join("repo").join("crates");
+    let provenance = resolve(&slice_root, &no_env, &real_git);
+    assert!(
+        provenance
+            .watch_paths
+            .iter()
+            .any(|path| same_path(path, &crates_dir)),
+        "a workspace-inherited dep must fall back to the sibling superset \
+         (coarse), never be silently skipped: {:?}",
         provenance.watch_paths
     );
 }

@@ -369,6 +369,13 @@ fn parse_manifest(text: &str) -> ManifestDeps {
                     sub_path = Some(path);
                 } else if line == "optional = true" {
                     sub_optional = true;
+                } else if line == "workspace = true" {
+                    // A workspace-inherited dep in subtable form: the path
+                    // (if any) lives in the root workspace's
+                    // [workspace.dependencies], not here — watch the sibling
+                    // superset rather than risk an unwatched contributor
+                    // (the FA-03 stale-clean defect class).
+                    coarse = true;
                 } else if !known_entry_key(line) {
                     coarse = true;
                 }
@@ -396,10 +403,20 @@ fn parse_manifest(text: &str) -> ManifestDeps {
                         path,
                         optional: body.contains("optional = true"),
                     });
+                } else if body.contains("workspace = true") {
+                    // A workspace-inherited dep (`{ workspace = true }`):
+                    // the path (if any) is declared in the ROOT workspace's
+                    // [workspace.dependencies], not in this manifest, so the
+                    // scanner cannot resolve it locally. Watch the sibling
+                    // superset (coarse) rather than risk an unwatched
+                    // contributor — the FA-03 stale-clean defect class. A
+                    // registry dep inherited this way over-watches (bounded),
+                    // never under-watches.
+                    coarse = true;
                 }
-                // An inline table without a `path` is a registry dep
-                // (or a `workspace = true` inheritance this tree does
-                // not use) — not a contributing package.
+                // An inline table without a `path` and without
+                // `workspace = true` is a registry dep (`{ version = "..." }`)
+                // — not a contributing package.
             }
             ManifestSection::Features => {
                 let Some((name, value)) = line.split_once('=') else {
