@@ -64,7 +64,42 @@ impl Error for InstantiateError {}
 impl Instance {
     /// Instantiates a validated module against the positional import
     /// values (in the module's import declaration order).
+    ///
+    /// TRANSACTIONAL up to the commit point: a failure BEFORE the
+    /// instance's segments apply (an unsatisfied or mismatched
+    /// import, a budget refusal, a segment that does not fit — the
+    /// two-phase discipline guarantees no write landed) rolls the
+    /// store back exactly; repeated hostile failures cannot consume
+    /// the store. A trapping START function runs AFTER the commit:
+    /// the spec's instantiation semantics keeps the applied state
+    /// (the linking corpus pins the shared-memory writes and the
+    /// shared-table entries — a failed instance's functions remain
+    /// callable through a shared table), so the store is NOT rolled
+    /// back there.
     pub fn new(
+        store: &mut Store,
+        module: &ValidModule,
+        imports: &[Extern],
+    ) -> Result<Instance, InstantiateError> {
+        let snapshot = store.entity_snapshot();
+        let instance = match Instance::new_inner(store, module, imports) {
+            Ok(instance) => instance,
+            Err(e) => {
+                store.entity_rollback(&snapshot);
+                return Err(e);
+            }
+        };
+        // The start function (post-commit): a trap keeps the store.
+        if let Some(start) = module.module().start {
+            let func = Func(store.instance_func(instance, start));
+            exec::invoke(store, func, Vec::new()).map_err(InstantiateError::Trapped)?;
+        }
+        Ok(instance)
+    }
+
+    /// The instantiation body through the segment applies (the
+    /// caller owns the pre-commit rollback).
+    fn new_inner(
         store: &mut Store,
         module: &ValidModule,
         imports: &[Extern],
@@ -112,9 +147,12 @@ impl Instance {
                     if !limits_match(actual, &expected.limits) {
                         return Err(InstantiateError::IncompatibleImportType);
                     }
-                    store
-                        .account_imported_memory(actual.min)
-                        .map_err(instantiate_trap)?;
+                    // The memory's pages were counted when the store
+                    // created (or first instantiated) it — importing
+                    // references the same entity and must not count
+                    // them again (a tight store budget must not
+                    // refuse a valid import of a memory that already
+                    // fits).
                     memory_addrs.push(memory.0);
                 }
                 (ImportDesc::Global(expected), Extern::Global(global)) => {
@@ -236,12 +274,6 @@ impl Instance {
         for (segment, (memory, offset)) in m.datas.iter().zip(data_plans) {
             let wrote = store.memory_write(memory, offset as usize, &segment.bytes);
             debug_assert!(wrote, "phase one bounds-checked this write");
-        }
-
-        // 6. The start function (a trap is the instantiation trap).
-        if let Some(start) = m.start {
-            let func = Func(store.instances[instance.0 as usize].func_addrs[start as usize]);
-            exec::invoke(store, func, Vec::new()).map_err(InstantiateError::Trapped)?;
         }
 
         Ok(instance)

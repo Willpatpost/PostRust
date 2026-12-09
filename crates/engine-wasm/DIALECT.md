@@ -114,6 +114,8 @@ platform):
 | float → integer conversions | TRAP on NaN and out-of-range (never saturate) | the 1.0 spec; the nontrapping forms are the refused `trunc_sat` proposal |
 | integer division / remainder | trap on zero divisor; `MIN / −1` traps (overflow); `MIN % −1` is `0` (no trap) | the 1.0 spec's integer-overflow edge, implemented with checked arithmetic — never Rust debug panics |
 | results observed by the host | exact IEEE values, including ±0, ±inf and the canonical NaN, exposed as `Val` with bit access | the interpreter is spec-faithful; the FUTURE behavior-seam admission (the post-alpha scripting milestone) applies the engine's standing finite-validation rule at that boundary — the seam refuses non-finite before values enter the deterministic spine, exactly as every other admission boundary in this engine does |
+| host-callback results | validated against the callback's declared signature (arity and types) at the engine boundary — a lying host gets a typed refusal, never operand-stack corruption | the host is the caller's responsibility; the ENGINE is the boundary (a wrong-typed result must never reach the operand stack) |
+| instantiation failure | TRANSACTIONAL up to the commit point: an unsatisfied/mismatched import, a budget refusal, or a segment that does not fit (checked BEFORE any write lands, per the two-phase discipline) rolls the store back exactly — repeated hostile failures cannot consume the store. A trapping START function runs after the commit and keeps the applied state (the spec's instantiation semantics; the linking corpus pins the shared-memory writes and shared-table entries) | trap atomicity extended to pre-commit instantiation failure; the start-trap retention is the spec's own model |
 | memory growth | `memory.grow` returns `−1` on refusal (never traps); grown pages are zero-filled | the 1.0 spec |
 | trap atomicity | a trap unwinds the whole invocation: the observable store (memories, tables, globals) keeps every effect performed BEFORE the trapping instruction, and partial frame state is never exposed | the 1.0 spec's trap semantics (stack unwinding); asserted by the lane's trap-atomicity battery |
 | iteration order | none — no hash maps on any execution path; every lookup is index- or scan-ordered | the fixed-order discipline |
@@ -130,7 +132,7 @@ the corpus's "call stack exhausted" class for both stack kinds.
 | Limit | Default | Kind | Rationale |
 |---|---|---|---|
 | call depth | 1024 frames | `Exhaustion::CallDepth` | above the corpus's deepest legal recursion, low enough to bound native recursion in the interpreter loop itself |
-| value stack | 2^20 entries | `Exhaustion::ValueStack` | a hostile local count (up to the format's u32 sum) must exhaust typed, not OOM the host |
+| value stack | 2^20 entries | `Exhaustion::ValueStack` | a hostile local count (up to the format's u32 sum) must exhaust typed, not OOM the host — validation itself is O(runs) over the local run table (never O(locals)); the budget check fires at invocation |
 | memory pages (total, per store) | 65536 | `Exhaustion::MemoryPages` / instantiation refusal | the spec-legal maximum; a product host sets a lower store limit — the limit is the host's dial, not the module's |
 | table elements (per table) | 2^20 | `Exhaustion::TableElems` | same reasoning as memory |
 | host functions, instances | unbounded (usize) | — | store-local; the host that creates them owns their count |

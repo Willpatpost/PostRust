@@ -153,12 +153,24 @@ impl Executor<'_> {
         let ty = self.store.func_type(func).clone();
         let params = ty.params.len();
         match &self.store.funcs[func.0 as usize] {
-            FuncInst::Host { callback, .. } => {
+            FuncInst::Host { ty, callback, .. } => {
                 // Host functions are the capability-minimal surface:
-                // arguments in, results out, no store access.
+                // arguments in, results out, no store access. The
+                // engine is the BOUNDARY: the callback's results are
+                // validated against the declared signature — a wrong
+                // arity or type is a typed refusal, never operand-
+                // stack corruption.
                 let args = self.values.split_off(self.values.len() - params);
                 let callback = callback.clone();
                 let results = callback(&args)?;
+                if results.len() != ty.results.len()
+                    || results
+                        .iter()
+                        .zip(&ty.results)
+                        .any(|(value, want)| value.ty() != *want)
+                {
+                    return Err(Trap::IndirectCallTypeMismatch);
+                }
                 self.values.extend(results);
                 Ok(())
             }

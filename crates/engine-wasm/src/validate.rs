@@ -271,13 +271,17 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
         globals.push(global.ty);
     }
 
-    // Exports: unique names, in-range indices.
-    for (i, export) in module.exports.iter().enumerate() {
-        for other in &module.exports[..i] {
-            if other.name == export.name {
-                return Err(ValidateError::DuplicateExportName);
-            }
+    // Exports: unique names (sort + dedup — a hostile export count
+    // must not become a quadratic CPU-exhaustion surface), in-range
+    // indices.
+    {
+        let mut names: Vec<&str> = module.exports.iter().map(|e| e.name.as_str()).collect();
+        names.sort_unstable();
+        if names.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(ValidateError::DuplicateExportName);
         }
+    }
+    for export in module.exports.iter() {
         match &export.desc {
             ExportDesc::Func(index) => {
                 check_index(funcs.len(), *index, ValidateError::UnknownFunction)?
@@ -347,13 +351,7 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
     // runs, zero-initialized (DIALECT.md §3).
     for (func_index, body) in module.code.iter().enumerate() {
         let ty = &module.types[module.func_types[func_index] as usize];
-        let mut locals = Vec::with_capacity(ty.params.len() + body.locals.len());
-        locals.extend_from_slice(&ty.params);
-        for &(count, ty) in &body.locals {
-            for _ in 0..count {
-                locals.push(ty);
-            }
-        }
+        let locals = Locals::build(&ty.params, &body.locals);
         validate_function(&context, ty, &locals, &body.body)?;
     }
     Ok(())
@@ -450,18 +448,27 @@ fn check_const_expr(
         Instruction::GlobalGet(index) => {
             let global = index as usize;
             // The 1.0 rule: initializers see only imported globals
-            // (initialization order).
+            // (initialization order). The index is in the GLOBAL
+            // index space — map it to the nth global import (the
+            // import list interleaves kinds; only the global imports
+            // count here).
             if global >= imported_globals {
                 return Err(ValidateError::UnknownGlobal);
             }
-            match &module.imports[global].desc {
+            let global_import = module
+                .imports
+                .iter()
+                .filter(|import| matches!(import.desc, ImportDesc::Global(_)))
+                .nth(global)
+                .expect("imported_globals bounds the global imports");
+            match &global_import.desc {
                 ImportDesc::Global(ty) => {
                     if ty.mutability != Mutability::Const {
                         return Err(ValidateError::ConstantExpressionRequired);
                     }
                     expect_type(ty.ty, expected)
                 }
-                _ => unreachable!("an import below imported_globals is a global"),
+                _ => unreachable!("the filter selects global imports only"),
             }
         }
         _ => Err(ValidateError::ConstantExpressionRequired),
@@ -489,13 +496,63 @@ struct Frame {
     height: usize,
     /// Whether the frame is in unreachable code (polymorphic).
     unreachable: bool,
+    /// Whether this frame is an `if` (its false path needs an else
+    /// when results are demanded).
+    is_if: bool,
+    /// Whether the frame's `else` was seen.
+    saw_else: bool,
+}
+
+/// A function's locals as the RUN TABLE (params as runs of one,
+/// then the declared runs): O(runs) memory — never O(locals) — so a
+/// hostile declared count (bounded only by the format's u32 sum)
+/// validates in bounded time and refuses typed at the STORE's
+/// value-stack budget when invoked (DIALECT.md §4).
+struct Locals {
+    /// Cumulative start offset of each run (runs.len() + 1 entries,
+    /// the last being the total).
+    starts: Vec<u64>,
+    /// Each run's type.
+    types: Vec<ValType>,
+}
+
+impl Locals {
+    /// Builds the table (the params first, then the declared runs).
+    fn build(params: &[ValType], runs: &[(u32, ValType)]) -> Locals {
+        let mut starts = Vec::with_capacity(params.len() + runs.len() + 1);
+        let mut types = Vec::with_capacity(params.len() + runs.len());
+        let mut offset: u64 = 0;
+        for &ty in params {
+            starts.push(offset);
+            types.push(ty);
+            offset += 1;
+        }
+        for &(count, ty) in runs {
+            starts.push(offset);
+            types.push(ty);
+            offset += u64::from(count);
+        }
+        starts.push(offset);
+        Locals { starts, types }
+    }
+
+    /// The type of local `index` (None beyond the locals).
+    fn ty(&self, index: u32) -> Option<ValType> {
+        let index = u64::from(index);
+        let total = *self.starts.last().expect("the total sentinel");
+        if index >= total {
+            return None;
+        }
+        let run = self.starts.partition_point(|&start| start <= index) - 1;
+        Some(self.types[run])
+    }
 }
 
 /// The per-function instruction checker (the 1.0 validation
 /// algorithm).
 struct Checker<'a> {
     context: &'a Context<'a>,
-    locals: &'a [ValType],
+    locals: &'a Locals,
     /// The value stack; `None` is the unknown type (unreachable-code
     /// polymorphism).
     values: Vec<Option<ValType>>,
@@ -579,7 +636,7 @@ impl<'a> Checker<'a> {
 fn validate_function(
     context: &Context<'_>,
     ty: &FuncType,
-    locals: &[ValType],
+    locals: &Locals,
     body: &[Instruction],
 ) -> Result<(), ValidateError> {
     let mut checker = Checker {
@@ -591,6 +648,8 @@ fn validate_function(
             end_types: ty.results.clone(),
             height: 0,
             unreachable: false,
+            is_if: false,
+            saw_else: false,
         }],
         results: ty.results.clone(),
     };
@@ -606,6 +665,8 @@ fn validate_function(
                     end_types,
                     height: checker.values.len(),
                     unreachable: false,
+                    is_if: false,
+                    saw_else: false,
                 });
             }
             Instruction::Loop { ty: bt } => {
@@ -617,6 +678,8 @@ fn validate_function(
                     end_types,
                     height: checker.values.len(),
                     unreachable: false,
+                    is_if: false,
+                    saw_else: false,
                 });
             }
             Instruction::If { ty: bt, .. } => {
@@ -627,6 +690,8 @@ fn validate_function(
                     end_types,
                     height: checker.values.len(),
                     unreachable: false,
+                    is_if: true,
+                    saw_else: false,
                 });
             }
             Instruction::Else { .. } => {
@@ -644,18 +709,24 @@ fn validate_function(
                 let frame = checker.frames.last_mut().expect("a frame is always open");
                 checker.values.truncate(frame.height);
                 frame.unreachable = false;
+                frame.saw_else = true;
             }
             Instruction::End => {
                 // The frame's end types are checked with the frame
                 // still current (its height governs the polymorphic
                 // underflow rule), then the frame closes and its
                 // results become the parent's stack top.
-                let end_types = checker
-                    .frames
-                    .last()
-                    .expect("a frame is always open")
-                    .end_types
-                    .clone();
+                let (end_types, is_if, saw_else) = {
+                    let frame = checker.frames.last().expect("a frame is always open");
+                    (frame.end_types.clone(), frame.is_if, frame.saw_else)
+                };
+                // A result-typed `if` without an else cannot produce
+                // its result on the false path — the 1.0 rule (the
+                // corpus's no-else-vs-num battery; at runtime the
+                // false path would underflow the operand stack).
+                if is_if && !saw_else && !end_types.is_empty() {
+                    return Err(ValidateError::TypeMismatch);
+                }
                 for ty in end_types.iter().rev() {
                     checker.pop_expect(*ty)?;
                 }
@@ -754,23 +825,23 @@ fn validate_function(
                 }
             }
             Instruction::LocalGet(index) => {
-                let ty = *checker
+                let ty = checker
                     .locals
-                    .get(*index as usize)
+                    .ty(*index)
                     .ok_or(ValidateError::UnknownLocal)?;
                 checker.push_known(ty);
             }
             Instruction::LocalSet(index) => {
-                let ty = *checker
+                let ty = checker
                     .locals
-                    .get(*index as usize)
+                    .ty(*index)
                     .ok_or(ValidateError::UnknownLocal)?;
                 checker.pop_expect(ty)?;
             }
             Instruction::LocalTee(index) => {
-                let ty = *checker
+                let ty = checker
                     .locals
-                    .get(*index as usize)
+                    .ty(*index)
                     .ok_or(ValidateError::UnknownLocal)?;
                 checker.pop_expect(ty)?;
                 checker.push_known(ty);
@@ -1274,6 +1345,173 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(err, ValidateError::TypeMismatch);
+    }
+
+    /// RED (blocker 1): a result-typed `if` WITHOUT an else cannot
+    /// produce its result on the false path — the 1.0 rule (the
+    /// corpus's if.wast no-else-vs-num battery; the false path
+    /// would underflow the operand stack at runtime).
+    #[test]
+    fn result_typed_if_without_else_refuses() {
+        // (func (result i32) (i32.const 0) (if (result i32)
+        //   (then (i32.const 1))))
+        let body: &[u8] = &[
+            0x41, 0x00, // i32.const 0 (the condition)
+            0x04, 0x7F, // if (result i32)
+            0x41, 0x01, // then: 1
+            0x0B, // end (the if has NO else)
+            0x0B, // end (function)
+        ];
+        let err = module_with(body, &[], &[0x7F]).validate().unwrap_err();
+        assert_eq!(err, ValidateError::TypeMismatch);
+
+        // With an else producing the result, it validates.
+        let body: &[u8] = &[
+            0x41, 0x00, // the condition
+            0x04, 0x7F, // if (result i32)
+            0x41, 0x01, // then: 1
+            0x05, // else
+            0x41, 0x02, // else: 2
+            0x0B, 0x0B,
+        ];
+        assert!(module_with(body, &[], &[0x7F]).validate().is_ok());
+
+        // A VOID if without an else stays valid (the false path
+        // produces nothing — the void shape).
+        let body: &[u8] = &[
+            0x41, 0x00, 0x04, 0x40, 0x01, 0x0B, // if (void) nop end
+            0x0B,
+        ];
+        assert!(module_with(body, &[], &[]).validate().is_ok());
+    }
+
+    /// (low 9) A large export section validates in bounded time —
+    /// the uniqueness check is sort+dedup, not the quadratic pair
+    /// scan (a hostile export count must not become a CPU-
+    /// exhaustion surface).
+    #[test]
+    fn large_export_section_uniqueness_is_bounded() {
+        let mut b = crate::testkit::Bin::new();
+        let (funcs, code) = crate::testkit::Bin::func_code(&[0x0B]);
+        b.section(1, &crate::testkit::Bin::type_section_payload(&[], &[]));
+        b.section(3, &funcs);
+        // 4000 uniquely-named exports of the same function.
+        let mut payload = vec![0xA0, 0x1F]; // 4000 as LEB (4000 = 0x20 | 31<<7)
+        for i in 0..4000u32 {
+            let name = format!("f{i}");
+            payload.push(name.len() as u8);
+            payload.extend_from_slice(name.as_bytes());
+            payload.push(0x00);
+            payload.push(0x00);
+        }
+        b.section(7, &payload);
+        b.section(10, &code);
+        let module = Module::decode(&b.finish()).expect("decodes");
+        module.validate().expect("4000 unique exports validate");
+
+        // A duplicate still refuses.
+        let mut payload = vec![0x02];
+        for name in ["a", "a"] {
+            payload.push(1);
+            payload.push(name.as_bytes()[0]);
+            payload.push(0x00);
+            payload.push(0x00);
+        }
+        let mut b = crate::testkit::Bin::new();
+        b.section(1, &crate::testkit::Bin::type_section_payload(&[], &[]));
+        b.section(3, &funcs);
+        b.section(7, &payload);
+        b.section(10, &code);
+        let err = Module::decode(&b.finish())
+            .expect("decodes")
+            .validate()
+            .unwrap_err();
+        assert_eq!(err, ValidateError::DuplicateExportName);
+    }
+
+    /// RED (blocker 3): a constant expression's `global.get` maps
+    /// its GLOBAL-INDEX-SPACE index to the nth GLOBAL import — a
+    /// function import preceding the global must not shift the
+    /// lookup (the import list is interleaved kinds; the global
+    /// index space counts globals only).
+    #[test]
+    fn const_expr_global_get_maps_the_global_index_space() {
+        // import 0: a func; import 1: a global (i32, const 42-ish);
+        // a module global initialized by global.get 0 (the GLOBAL
+        // import, index 0 in the global index space).
+        let mut b = crate::testkit::Bin::new();
+        // types: 0 = [] -> [] (the imported func), 1 = [] -> [i32]
+        // (the own function).
+        b.section(1, &[0x02, 0x60, 0x00, 0x00, 0x60, 0x00, 0x01, 0x7F]);
+        // import "m"."f" func 0, then "m"."g" global i32 const.
+        b.section(
+            2,
+            &[
+                0x02, 0x01, b'm', 0x01, b'f', 0x00, 0x00, 0x01, b'm', 0x01, b'g', 0x03, 0x7F, 0x00,
+            ],
+        );
+        // own function of type 1 ([] -> [i32]: the body returns the
+        // global's value), exported "f".
+        let mut code = vec![0x01];
+        let body = [0x00, 0x23, 0x00, 0x0B]; // no locals; global.get 0; end
+        code.push(body.len() as u8);
+        code.extend_from_slice(&body);
+        b.section(3, &[0x01, 0x01]);
+        // global 0 (own): i32, initialized by global.get 0 (the
+        // imported global).
+        b.section(6, &[0x01, 0x7F, 0x00, 0x23, 0x00, 0x0B]);
+        b.section(7, &[0x02, 0x01, b'f', 0x00, 0x01, 0x01, b'g', 0x03, 0x01]);
+        b.section(10, &code);
+        let bytes = b.finish();
+        let module = Module::decode(&bytes).expect("decodes");
+        module
+            .validate()
+            .expect("the global.get 0 initializer reads the imported global");
+    }
+
+    /// RED (blocker 2): a hostile local count (near u32::MAX) must
+    /// refuse typed at the resource boundary — never expand into
+    /// memory during validation (DIALECT.md §4: the value-stack
+    /// budget is the dial; validation is store-independent and must
+    /// stay O(runs), not O(locals)).
+    #[test]
+    fn hostile_local_count_never_expands_or_ooms() {
+        // A function declaring 0xFFFFFFF0 i32 locals: decode accepts
+        // (the u32 sum bound), validation must accept in bounded
+        // time and memory (the INDEX check is over the run table),
+        // and only the store's value-stack budget refuses — typed,
+        // at invocation.
+        let mut b = crate::testkit::Bin::new();
+        let (funcs, _) = crate::testkit::Bin::func_code(&[0x0B]);
+        b.section(1, &crate::testkit::Bin::type_section_payload(&[], &[]));
+        b.section(3, &funcs);
+        b.section(7, &[0x01, 0x01, b'f', 0x00, 0x00]);
+        let mut code = vec![0x01];
+        let body = [
+            0x01, 0xF0, 0xFF, 0xFF, 0xFF, 0x0F, 0x7F, // 1 run: 0xFFFFFFF0 i32
+            0x0B,
+        ];
+        code.push(body.len() as u8);
+        code.extend_from_slice(&body);
+        b.section(10, &code);
+        let bytes = b.finish();
+        let module = Module::decode(&bytes).expect("decodes (the sum fits u32)");
+        let valid = module
+            .validate()
+            .expect("validation is O(runs): the hostile count passes the type check");
+        // The invocation refuses typed at the value-stack budget —
+        // never an OOM, never a panic.
+        let mut store = crate::store::Store::new(crate::store::StoreLimits::default());
+        let instance = crate::Instance::new(&mut store, &valid, &[]).expect("instantiates");
+        let err = instance.invoke(&mut store, "f", &[]).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                crate::exec::Trap::Exhaustion(crate::store::ExhaustionKind::ValueStack)
+            ),
+            "the typed exhaustion, got {err}"
+        );
+        assert!(err.to_string().contains("call stack exhausted"));
     }
 
     /// DIALECT.md §5: unreachable-code polymorphism — after

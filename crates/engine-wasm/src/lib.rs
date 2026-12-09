@@ -613,6 +613,130 @@ mod runtime_tests {
         assert!(err.to_string().contains("indirect call type mismatch"));
     }
 
+    /// RED (low 8): a host callback's results are validated against
+    /// its declared signature — a wrong arity or type is a typed
+    /// refusal, never operand-stack corruption or a panic (the host
+    /// is the caller's responsibility; the engine is the boundary).
+    #[test]
+    fn host_callback_results_are_boundary_checked() {
+        let mut b = crate::testkit::Bin::new();
+        // type 0: [] -> [i32]; the module imports it and returns its
+        // result.
+        b.section(1, &[0x01, 0x60, 0x00, 0x01, 0x7F]);
+        b.section(2, &[0x01, 0x01, b'e', 0x01, b'd', 0x00, 0x00]);
+        let (funcs, code) = crate::testkit::Bin::func_code(&[0x10, 0x00, 0x0B]);
+        b.section(3, &funcs);
+        b.section(7, &[0x01, 0x01, b'f', 0x00, 0x01]);
+        b.section(10, &code);
+        let module = ValidModule::decode_and_validate(&b.finish()).expect("valid");
+
+        // A host function DECLARING [] -> [i32] but returning an i64.
+        let mut store = Store::new(StoreLimits::default());
+        let lying = store.new_host_func(
+            crate::types::FuncType {
+                params: vec![],
+                results: vec![ValType::I32],
+            },
+            std::rc::Rc::new(|_args: &[Val]| Ok(vec![Val::I64(7)])),
+        );
+        let instance = Instance::new(&mut store, &module, &[lying]).expect("links");
+        let err = instance.invoke(&mut store, "f", &[]).unwrap_err();
+        assert!(
+            matches!(err, Trap::IndirectCallTypeMismatch),
+            "typed, got {err}"
+        );
+
+        // And one returning the wrong ARITY (nothing).
+        let mut store = Store::new(StoreLimits::default());
+        let empty = store.new_host_func(
+            crate::types::FuncType {
+                params: vec![],
+                results: vec![ValType::I32],
+            },
+            std::rc::Rc::new(|_args: &[Val]| Ok(vec![])),
+        );
+        let instance = Instance::new(&mut store, &module, &[empty]).expect("links");
+        let err = instance.invoke(&mut store, "f", &[]).unwrap_err();
+        assert!(
+            matches!(err, Trap::IndirectCallTypeMismatch),
+            "typed, got {err}"
+        );
+    }
+
+    /// RED (medium 6): an imported memory's pages are counted ONCE
+    /// (at its definition/creation) — importing must not add them
+    /// again (a tight store budget must not refuse a valid import
+    /// of a memory that already fits).
+    #[test]
+    fn imported_memory_pages_count_once() {
+        // A module importing a memory (min 1) and exporting a
+        // function reading its size.
+        let mut b = crate::testkit::Bin::new();
+        let (funcs, code) = crate::testkit::Bin::func_code(&[0x3F, 0x00, 0x0B]);
+        b.section(1, &crate::testkit::Bin::type_section_payload(&[], &[0x7F]));
+        // import "m"."mem" memory (min 1).
+        b.section(
+            2,
+            &[0x01, 0x01, b'm', 0x03, b'm', b'e', b'm', 0x02, 0x00, 0x01],
+        );
+        b.section(3, &funcs);
+        b.section(7, &[0x01, 0x01, b'f', 0x00, 0x00]);
+        b.section(10, &code);
+        let module = ValidModule::decode_and_validate(&b.finish()).expect("valid");
+
+        // The store's ENTIRE page budget is the memory itself.
+        let mut store = Store::new(StoreLimits {
+            memory_pages: 1,
+            ..StoreLimits::default()
+        });
+        let host_memory = store.define_memory(1, None);
+        let imports = [Extern::Memory(host_memory)];
+        let instance = Instance::new(&mut store, &module, &imports)
+            .expect("the import fits the budget (counted once)");
+        let out = instance.invoke(&mut store, "f", &[]).expect("ok");
+        assert_eq!(out, vec![Val::I32(1)], "the memory is 1 page");
+    }
+
+    /// RED (high 4): a FAILED instantiation must leave the store
+    /// exactly as before — no leaked entities, no leaked page budget
+    /// (repeated hostile failures must not consume the store; the
+    /// same failure repeats, not a budget refusal).
+    #[test]
+    fn failed_instantiation_rolls_the_store_back() {
+        // A module with memory min 1 and an out-of-bounds data
+        // segment: instantiation refuses on the segment. The store's
+        // budget (2 pages, 1 consumed by a host memory) leaves room
+        // for exactly one such module memory — the SECOND attempt
+        // must fail on the segment again, not on a leaked budget.
+        let mut b = crate::testkit::Bin::new();
+        let (funcs, code) = crate::testkit::Bin::func_code(&[0x0B]);
+        b.section(1, &crate::testkit::Bin::type_section_payload(&[], &[]));
+        b.section(3, &funcs);
+        b.section(5, &[0x01, 0x00, 0x01]); // memory 1
+        // data at 0x10000 (out of bounds for 1 page).
+        b.section(10, &code);
+        b.section(
+            11,
+            &[0x01, 0x00, 0x41, 0x80, 0x80, 0x04, 0x0B, 0x01, 0x61], // memidx 0; i32.const 65536; 1 byte
+        );
+        let module = ValidModule::decode_and_validate(&b.finish()).expect("valid");
+        let mut store = Store::new(StoreLimits {
+            memory_pages: 2,
+            ..StoreLimits::default()
+        });
+        store.define_memory(1, None); // the host memory: 1 page of the budget
+        for _ in 0..2 {
+            let err = Instance::new(&mut store, &module, &[]).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    crate::instance::InstantiateError::DataSegmentDoesNotFit
+                ),
+                "the segment refusal every time, got {err}"
+            );
+        }
+    }
+
     /// DIALECT.md §4: the store limits — a module whose memory min
     /// exceeds the store budget refuses instantiation typed.
     #[test]

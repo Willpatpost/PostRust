@@ -73,17 +73,8 @@ impl Registry {
     }
 }
 
-/// The known fixture-conversion divergences (accounted, with the
-/// reason — DIALECT.md §6): wabt 1.0.12 ELIDES an empty `(else)`
-/// clause when compiling `(if ... (then ...) (else))`, so the
-/// compiled binary lacks the else the 1.0 reference kept — the
-/// source-level module is invalid (the empty else produces nothing
-/// for a result-typed if) while the compiled binary is valid. The
-/// engine is correct about the binary it was given.
-const KNOWN_DIVERGENCES: &[(&str, u64)] = &[("if", 564), ("if", 576)];
-
-/// Runs one fixture directory (its name, for the divergence list).
-fn run_fixture(dir: &std::path::Path, name: &str) -> Outcome {
+/// Runs one fixture directory.
+fn run_fixture(dir: &std::path::Path) -> Outcome {
     let commands = load_commands(dir);
     let mut outcome = Outcome {
         total: commands.len(),
@@ -331,19 +322,10 @@ fn run_fixture(dir: &std::path::Path, name: &str) -> Outcome {
                             &mut outcome,
                             format!("assert_invalid text mismatch: got {err}, want {text}"),
                         ),
-                        Ok(_) => {
-                            if KNOWN_DIVERGENCES
-                                .iter()
-                                .any(|&(fixture, line)| fixture == name && line == entry.line)
-                            {
-                                outcome.cascade_unsupported += 1;
-                            } else {
-                                note(
-                                    &mut outcome,
-                                    format!("assert_invalid validated (want {text})"),
-                                )
-                            }
-                        }
+                        Ok(_) => note(
+                            &mut outcome,
+                            format!("assert_invalid validated (want {text})"),
+                        ),
                     },
                 }
             }
@@ -372,10 +354,14 @@ fn run_fixture(dir: &std::path::Path, name: &str) -> Outcome {
             }
             Command::AssertUnlinkable { bytes, text } => {
                 match ValidModule::decode_and_validate(bytes) {
+                    // ONLY the dialect's documented unsupported set
+                    // (the refused proposals, by kind) classifies as
+                    // deliberate — any other decode refusal of an
+                    // assert_unlinkable module is an unresolved
+                    // regression to investigate, never silently
+                    // unsupported (a valid-opcode module mis-decoded
+                    // must not hide).
                     Err(ModuleError::Decode(DecodeError::UnsupportedProposal(_))) => {
-                        outcome.cascade_unsupported += 1;
-                    }
-                    Err(ModuleError::Decode(DecodeError::UnknownOpcode(_))) => {
                         outcome.cascade_unsupported += 1;
                     }
                     Err(ModuleError::Decode(err)) => note(
@@ -480,6 +466,9 @@ const MANIFEST: &[(&str, usize, usize, usize, usize)] = &[
     // (fixture, total, passed, text-unsupported, cascade-unsupported)
     // MEASURED at the lane tree against the vendored wg-1.0 corpus;
     // every line moves only from a measured actual with a rationale.
+    // Re-pinned at the review-fix tree: the no-else result-typed if
+    // is correctly refused (blocker 1), so the if fixture's two
+    // commands moved from cascade to passed — 18,840/430/0.
     ("address", 243, 242, 1, 0),
     ("align", 156, 110, 46, 0),
     ("binary", 82, 82, 0, 0),
@@ -516,7 +505,7 @@ const MANIFEST: &[(&str, usize, usize, usize, usize)] = &[
     ("globals", 78, 78, 0, 0),
     ("i32", 443, 443, 0, 0),
     ("i64", 389, 389, 0, 0),
-    ("if", 151, 139, 10, 2),
+    ("if", 151, 141, 10, 0),
     ("imports", 149, 133, 16, 0),
     ("inline-module", 1, 1, 0, 0),
     ("int_exprs", 108, 108, 0, 0),
@@ -573,7 +562,7 @@ fn spec_mvp_corpus_accounts_exactly() {
             .expect("a name")
             .to_string_lossy()
             .to_string();
-        let outcome = run_fixture(dir, &name);
+        let outcome = run_fixture(dir);
         // Every command is accounted (the law: passed + unsupported
         // + unresolved == total).
         assert_eq!(
@@ -602,8 +591,11 @@ fn spec_mvp_corpus_accounts_exactly() {
             all_unresolved.push(format!("{name}: {line}"));
         }
     }
+    // The measured-manifest report goes to the system temp directory
+    // (CI-portable: no assumption about the workspace layout).
+    let report = std::env::temp_dir().join("wave-2a-spec-manifest.md");
     std::fs::write(
-        "/tmp/opencode/spec-manifest.md",
+        &report,
         format!(
             "# measured manifest\n\n| fixture | total | passed | text | cascade | unresolved |\n|---|---|---|---|---|---|\n{}\n\n# unresolved\n{}\n",
             manifest_lines.join("\n"),
@@ -611,6 +603,7 @@ fn spec_mvp_corpus_accounts_exactly() {
         ),
     )
     .expect("write the measured manifest");
+    eprintln!("measured manifest: {}", report.display());
 
     // The pinned manifest governs (empty while measuring: the first
     // run produces the table above for review before pinning).

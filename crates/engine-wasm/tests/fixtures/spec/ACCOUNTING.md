@@ -7,26 +7,26 @@ table's twin manifest on every run: any drift in any count fails the
 suite, so neither coverage nor refusals can silently change.
 
 **The law (DIALECT.md §6):** every command is PASSED, DELIBERATELY
-UNSUPPORTED, or UNRESOLVED. The measured state: **18,838 passed
-(97.8%), 430 deliberately unsupported (2.2%), 2 accounted conversion
-divergences, 0 unresolved.**
+UNSUPPORTED, or UNRESOLVED. The measured state: **18,840 passed
+(97.8%), 430 deliberately unsupported (2.2%), 0 unresolved.**
 
-## The unsupported classes (all deliberate, DIALECT.md §2)
+## The unsupported class (deliberate, DIALECT.md §2)
 
-1. **`module_type: "text"` — 430 commands**: the text-format
-   malformed batteries (`token`, `comments`, `names`, `align`'s text
-   arms, `imports`' "import after *" class, ...). The product dialect
-   is BINARY-ONLY; a `wat` parser is not product surface. The
-   `.wast` sources carry these cases in full for review.
-2. **`trunc_sat` / typed-select / reftypes modules — 2 commands**
-   (`conversions`, `select`): the module command refuses typed
-   (UnsupportedProposal) and the dependent assert_returns cascade.
-3. **The accounted conversion divergences — 2 commands** (`if`
-   lines 564, 576): wabt 1.0.12 ELIDES an empty `(else)` clause, so
-   the compiled binary is valid where the source-level module is
-   not ("type mismatch" per the 1.0 reference). The engine is
-   correct about the binary it was given; the divergence is
-   recorded here, not worked around.
+**`module_type: "text"` — 430 commands**: the text-format malformed
+batteries (`token`, `comments`, `names`, `align`'s text arms,
+`imports`' "import after *" class, ...). The product dialect is
+BINARY-ONLY; a `wat` parser is not product surface. The `.wast`
+sources carry these cases in full for review.
+
+There is NO other unsupported class: the earlier revision of this
+table claimed a trunc_sat/typed-select cascade (a mis-projection
+from the MODERN testsuite's content — the wg-1.0 files carry
+neither, verified by grep) and two "wabt conversion divergences"
+for the no-else result-typed `if` — refuted by the review: that
+shape is SPEC-INVALID (the 1.0 rule the corpus's own
+`no-else-vs-num` battery pins), and the validator now refuses it
+(the review-fix commit); those two commands are counted PASSED, as
+correctly-refused `assert_invalid`s.
 
 ## The measured table
 
@@ -68,7 +68,7 @@ divergences, 0 unresolved.**
 | globals | 78 | 78 | 0 | 0 | 0 |
 | i32 | 443 | 443 | 0 | 0 | 0 |
 | i64 | 389 | 389 | 0 | 0 | 0 |
-| if | 151 | 139 | 10 | 2 | 0 |
+| if | 151 | 141 | 10 | 0 | 0 |
 | imports | 149 | 133 | 16 | 0 | 0 |
 | inline-module | 1 | 1 | 0 | 0 | 0 |
 | int_exprs | 108 | 108 | 0 | 0 | 0 |
@@ -109,9 +109,9 @@ divergences, 0 unresolved.**
 ## How the runner counts
 
 Per command: `module`/`register`/`action`/`assert_*` outcomes are
-counted when they occur; a module refused for an unsupported proposal
-sets a cascading marker — the commands depending on that instance
-cascade as unsupported (never silently skipped, never failed). The
-equation `passed + text + cascade + unresolved == total` is asserted
-per fixture, and the pinned manifest is compared per fixture per
-column.
+counted when they occur; a module refused for an unsupported
+proposal sets a cascading marker — the commands depending on that
+instance cascade as unsupported (never silently skipped, never
+failed). The equation `passed + text + cascade + unresolved ==
+total` is asserted per fixture, and the pinned manifest is compared
+per fixture per column.

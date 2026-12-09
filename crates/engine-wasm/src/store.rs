@@ -116,6 +116,19 @@ pub struct Store {
     total_pages: u32,
 }
 
+/// A snapshot of the store's entity extents — instantiation's
+/// rollback boundary (a FAILED instantiation leaves the store
+/// exactly as before: no leaked entities, no leaked page budget;
+/// repeated hostile failures cannot consume the store).
+pub(crate) struct EntitySnapshot {
+    funcs: usize,
+    tables: usize,
+    memories: usize,
+    globals: usize,
+    instances: usize,
+    total_pages: u32,
+}
+
 impl Store {
     /// A store with the given limits.
     pub fn new(limits: StoreLimits) -> Store {
@@ -133,6 +146,35 @@ impl Store {
     /// The store's limits.
     pub fn limits(&self) -> &StoreLimits {
         &self.limits
+    }
+
+    /// Captures the entity extents (the rollback boundary for a
+    /// transactional instantiation).
+    pub(crate) fn entity_snapshot(&self) -> EntitySnapshot {
+        EntitySnapshot {
+            funcs: self.funcs.len(),
+            tables: self.tables.len(),
+            memories: self.memories.len(),
+            globals: self.globals.len(),
+            instances: self.instances.len(),
+            total_pages: self.total_pages,
+        }
+    }
+
+    /// Rolls the store back to a snapshot: entities allocated after
+    /// it are dropped and the page budget restored. Effects on
+    /// entities that existed before the snapshot (an imported shared
+    /// memory's contents, for instance) are NOT rolled back — the
+    /// spec's instantiation semantics keeps applied segment writes
+    /// on shared entities when a start function traps (the linking
+    /// corpus pins it); only the failed instance's OWN entities go.
+    pub(crate) fn entity_rollback(&mut self, snap: &EntitySnapshot) {
+        self.funcs.truncate(snap.funcs);
+        self.tables.truncate(snap.tables);
+        self.memories.truncate(snap.memories);
+        self.globals.truncate(snap.globals);
+        self.instances.truncate(snap.instances);
+        self.total_pages = snap.total_pages;
     }
 
     /// Creates a host function entity (DIALECT.md §4: the
@@ -251,6 +293,12 @@ impl Store {
         *slot = Some(func);
     }
 
+    /// A function handle from an instance's function index space
+    /// (the start-function entry point).
+    pub(crate) fn instance_func(&self, instance: Instance, index: u32) -> u32 {
+        self.instances[instance.0 as usize].func_addrs[index as usize]
+    }
+
     /// A table's declared maximum, if any.
     pub(crate) fn table_max(&self, table: Table) -> Option<u32> {
         self.tables[table.0 as usize].max
@@ -318,16 +366,6 @@ impl Store {
         let handle = Global(self.globals.len() as u32);
         self.globals.push(GlobalInst { value, ty });
         handle
-    }
-
-    /// Adopts an imported memory into the store's page budget (the
-    /// budget counts every memory the store carries).
-    pub(crate) fn account_imported_memory(&mut self, pages: u32) -> Result<(), Trap> {
-        if self.total_pages + pages > self.limits.memory_pages {
-            return Err(Trap::Exhaustion(ExhaustionKind::MemoryPages));
-        }
-        self.total_pages += pages;
-        Ok(())
     }
 }
 
