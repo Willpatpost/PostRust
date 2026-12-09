@@ -1553,20 +1553,20 @@ thread_local! {
 /// the bound, and a file that GREW past the bound between the stat
 /// and the read is caught by the one-byte probe — the same typed
 /// refusal the stat produces. The bound is
-/// [`MANIFEST_V4_MAX_BYTES`] (the largest manifest any version
+/// [`MANIFEST_MAX_FILE_BYTES`] (the largest manifest any version
 /// admits; the version is only known after the prefix decodes).
 fn read_manifest_bytes(manifest_path: &Path) -> Result<Vec<u8>, BackupError> {
     let oversize = |observed: u64| BackupError::ManifestCorrupt {
         detail: format!(
             "the manifest at {} is {observed} bytes — over the \
-             {MANIFEST_V4_MAX_BYTES}-byte maximum any manifest version admits (a \
+             {MANIFEST_MAX_FILE_BYTES}-byte maximum any manifest version admits (a \
              tampered, truncated, or foreign file)",
             manifest_path.display()
         ),
     };
     let metadata =
         fs::metadata(manifest_path).map_err(|e| io_err("stat the manifest", manifest_path, e))?;
-    if metadata.len() > MANIFEST_V4_MAX_BYTES {
+    if metadata.len() > MANIFEST_MAX_FILE_BYTES {
         return Err(oversize(metadata.len()));
     }
     let read = |e: std::io::Error| io_err("read the manifest", manifest_path, e);
@@ -1578,14 +1578,14 @@ fn read_manifest_bytes(manifest_path: &Path) -> Result<Vec<u8>, BackupError> {
         .try_reserve_exact(capacity)
         .map_err(|_| read(std::io::Error::from(std::io::ErrorKind::OutOfMemory)))?;
     (&mut file)
-        .take(MANIFEST_V4_MAX_BYTES)
+        .take(MANIFEST_MAX_FILE_BYTES)
         .read_to_end(&mut bytes)
         .map_err(read)?;
     // THE GROWTH PROBE: the stream stopped at the bound — a file
     // holding even one more byte (it grew past its stat) refuses
     // with the stat's own typed oversize, never by over-reading.
-    if bytes.len() as u64 == MANIFEST_V4_MAX_BYTES && file.read(&mut [0]).map_err(read)? != 0 {
-        return Err(oversize(MANIFEST_V4_MAX_BYTES + 1));
+    if bytes.len() as u64 == MANIFEST_MAX_FILE_BYTES && file.read(&mut [0]).map_err(read)? != 0 {
+        return Err(oversize(MANIFEST_MAX_FILE_BYTES + 1));
     }
     Ok(bytes)
 }
@@ -2442,28 +2442,39 @@ pub fn restore_backup(
             ));
         }
     };
-    // (FA-11) THE ASSET CLAIMS — every payload exclusively, after
-    // the pair's claims so a second-claim failure releases the
-    // first (the destination matrix's discipline, extended to the
-    // asset files).
+    // (FA-11, BLOCKER 2) THE ASSET CLAIMS — every payload
+    // exclusively, after the pair's claims so a second-claim
+    // failure releases the first (the destination matrix's
+    // discipline, extended to the asset files). The refusal
+    // accounting removes ONLY the files THIS attempt successfully
+    // claimed — never the FAILED destination itself (a dangling
+    // symlink has exists() == false yet fails create_new; removing
+    // it would destroy a pre-existing object on a refusal, the
+    // never-touch law) — and every earlier successful claim is
+    // released (no leaks).
     let mut asset_claims = Vec::with_capacity(asset_destinations.len());
+    let mut claimed_paths: Vec<&Path> = Vec::with_capacity(asset_destinations.len());
     for destination in &asset_destinations {
         match File::create_new(destination) {
-            Ok(file) => asset_claims.push(file),
+            Ok(file) => {
+                asset_claims.push(file);
+                claimed_paths.push(destination);
+            }
             Err(error) => {
                 drop(database);
                 drop(journal);
                 drop(asset_claims);
                 let journal_cleanup = fs::remove_file(journal_destination);
                 let database_cleanup = fs::remove_file(db_destination);
-                let asset_cleanup = fs::remove_file(destination);
                 journal_cleanup.map_err(|e| {
                     io_err("release the journal destination", journal_destination, e)
                 })?;
                 database_cleanup
                     .map_err(|e| io_err("release the database destination", db_destination, e))?;
-                asset_cleanup
-                    .map_err(|e| io_err("release the asset destination", destination, e))?;
+                for claimed in &claimed_paths {
+                    fs::remove_file(claimed)
+                        .map_err(|e| io_err("release the claimed asset", claimed, e))?;
+                }
                 return Err(io_err("claim the asset destination", destination, error));
             }
         }

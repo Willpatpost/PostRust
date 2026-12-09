@@ -996,7 +996,17 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
     assert!(service.save_document(&edited).unwrap().changed);
     service.close().unwrap();
 
-    // CAPTURE AND VERIFY THE CLOSED PROJECT.
+    // CAPTURE AND VERIFY THE CLOSED PROJECT — and ASSERT the
+    // report's oracle (the plan §2 joint-acceptance oracle: the
+    // source fingerprint and the acknowledged state the caller
+    // recorded before the capture; the head itself is
+    // root-dependent for a bound campaign — the binding's location
+    // descriptor feeds the record identities — so the pinned
+    // constants are the content-derived surfaces: the asset
+    // identities, the structural values, and the self-consistent
+    // fingerprint).
+    let pre_capture_journal_sha =
+        engine_persist::hash::hash_object(&std::fs::read(project.join("journal.t1")).unwrap());
     let backup = root.join("backup");
     let report = engine_slice::backup::backup_campaign(
         &project.join("store.db"),
@@ -1004,6 +1014,23 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
         &backup,
     )
     .expect("the closed project with its art captures and verifies");
+    // The campaign identity is the project DIRECTORY'S NAME (the
+    // service mints it from the root's file name).
+    assert_eq!(report.summary.campaign_id, "project");
+    assert_ne!(
+        report.summary.head,
+        engine_persist::Hash::ZERO,
+        "the acknowledged head is a founded, nonzero identity"
+    );
+    assert!(
+        report.summary.records >= 3,
+        "the campaign carries its founding, snapshots, and the authored revision"
+    );
+    assert_eq!(
+        report.journal_sha256, pre_capture_journal_sha,
+        "the source fingerprint: the manifest's journal hash is the PRE-CAPTURE bytes' \
+         digest (the acknowledged state the caller recorded)"
+    );
     let inventory = engine_slice::backup::read_asset_inventory(&backup)
         .unwrap()
         .expect("the asset-bearing set carries its inventory");
@@ -1104,7 +1131,12 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
             "the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art",
         ])
         .env(CHILD, "1")
-        .current_dir(&root)
+        // The child spawns at the CANONICAL root (the service's own
+        // canonicalize stored the resolved spelling in the binding —
+        // macOS's /var symlink and Windows' 8.3 short form both
+        // differ from it; the child's current_dir then derives the
+        // matching descriptor).
+        .current_dir(root.canonicalize().unwrap())
         .output()
         .expect("spawn the new-process joint recovery");
     assert!(
@@ -1130,6 +1162,6 @@ fn the_joint_acceptance_oracle_recovers_the_closed_project_and_its_art() {
         stdout.contains("object 1 \"Crate\" at [9.5, 8.0, -7.5]"),
         "the CLI listing shows the recovered-and-continued project: {stdout}"
     );
-    let _ = report;
+    let _ = &report;
     std::fs::remove_dir_all(root).unwrap();
 }

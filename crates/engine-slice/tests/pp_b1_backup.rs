@@ -2195,11 +2195,16 @@ fn the_manifest_read_is_bounded_before_any_allocation() {
              refusal allocates nothing proportional to the file"
         );
     }
-    // THE LARGEST ADMISSIBLE FILE: the real manifest zero-padded
-    // (sparse) to EXACTLY the bound — the stat still admits it, the
-    // read returns exactly its bounded window (the maximum any
-    // manifest file can force), and the decode refuses the padding
-    // at its trailing gate.
+    // THE LARGEST ADMISSIBLE FILE (the review's corrective: the
+    // witness must DISTINGUISH stat admission from decode refusal)
+    // — the real manifest zero-padded (sparse) to EXACTLY the
+    // v5 file bound: the STAT ADMITS it (the read path's bound is
+    // the largest any version admits — a v5-sized file is not
+    // refused at the stat), the BOUNDED READ returns exactly its
+    // window (the peak reservation proves the read happened — far
+    // above the small real manifest's own size), and the DECODE
+    // refuses the padding at its trailing gate (the refusal's
+    // detail is the decode's Trailing, never the stat's oversize).
     {
         let set = dir.0.join("set-at-bound");
         std::fs::create_dir(&set).unwrap();
@@ -2212,12 +2217,28 @@ fn the_manifest_read_is_bounded_before_any_allocation() {
             .unwrap();
         file.set_len(MANIFEST_MAX_FILE_BYTES).unwrap();
         drop(file);
+        assert!(
+            real.len() < 1024 * 1024,
+            "the real manifest is small — the fixture's padding is the bulk"
+        );
         let scope = common::PeakBytesScope::new();
         let refusal = verify_backup(&set).unwrap_err();
         let peak = scope.peak();
+        match &refusal {
+            BackupError::ManifestCorrupt { detail } => {
+                assert!(
+                    detail.contains("trailing"),
+                    "the refusal is the DECODE's trailing gate over the read window, \
+                     never the stat's oversize: {detail}"
+                );
+            }
+            other => panic!("the padded manifest refuses at the decode: {other:?}"),
+        }
         assert!(
-            matches!(refusal, BackupError::ManifestCorrupt { .. }),
-            "the padded manifest refuses at the decode's trailing gate: {refusal:?}"
+            peak >= real.len() as u64,
+            "the bounded READ happened (peak {peak} covers the manifest's own \
+             {} bytes)",
+            real.len()
         );
         assert!(
             peak <= MANIFEST_MAX_FILE_BYTES + 256 * 1024,
@@ -3881,18 +3902,149 @@ fn an_asset_bearing_campaign_backs_up_carries_and_restores_its_art() {
             Err(BackupError::Asset(AssetError::Corrupt { hash })) if hash == shared
         ));
     }
-    // AN UNEXPECTED reference (the manifest's inventory edited):
-    // the re-derived inventory refuses the mismatch.
+    // AN UNEXPECTED reference (the review's corrective: the leg
+    // must PROVE the inventory cross-check, never vacuously pass):
+    // a version-5 manifest carrying a FOREIGN reference the
+    // captured database does not name refuses as incoherent. The
+    // section is rebuilt by SPLICING the real manifest's tail (the
+    // asset section is the file's last 8 + n*56 + 12 bytes — the
+    // encoder's own field order), with the foreign entry appended
+    // and the count bumped.
     {
         let set = copy_set("fa11-unexpected");
-        let bytes = std::fs::read(set.join("MANIFEST")).unwrap();
-        // The asset section's count prefix is the LAST length
-        // field... rather than hand-edit, remove one payload AND
-        // its inventory entry is impossible without re-encoding —
-        // the missing-payload leg above covers the absent-file side;
-        // here the DB side is covered by the historical-pair leg.
-        let _ = bytes;
-        assert!(verify_backup(&set).is_ok());
+        let real_bytes = std::fs::read(set.join("MANIFEST")).unwrap();
+        let inventory = read_asset_inventory(&set).unwrap().unwrap();
+        let references = inventory.references.clone();
+        let scope = inventory.scope;
+        let section_len = 8 + references.len() * 56 + 12;
+        let head = &real_bytes[..real_bytes.len() - section_len];
+        let foreign = engine_persist::hash::hash_object(b"foreign-reference-payload");
+        // The foreign entry is placed in the section's own ascending
+        // order (the decode's order rule must PASS so the refusal
+        // under test is the INVENTORY CROSS-CHECK, never the decode).
+        let mut entries = references.clone();
+        entries.push((foreign, 62));
+        entries.sort_by_key(|(identity, _)| *identity);
+        let mut enc = Encoder::new();
+        enc.write_count(entries.len());
+        for (identity, length) in &entries {
+            enc.write_bytes(identity.as_bytes());
+            enc.write_u64(0); // StaticMesh
+            enc.write_u64(*length);
+        }
+        match scope {
+            engine_slice::app::AssetInventoryScope::HeadAndRetainedUndo { revisions_walked } => {
+                enc.write_u32(1);
+                enc.write_u64(revisions_walked);
+            }
+        }
+        let mut rebuilt = head.to_vec();
+        rebuilt.extend_from_slice(&enc.into_bytes());
+        std::fs::write(set.join("MANIFEST"), rebuilt).unwrap();
+        let outcome = verify_backup(&set);
+        assert!(
+            matches!(&outcome, Err(BackupError::Incoherent { .. })),
+            "the foreign reference refuses the inventory cross-check: {outcome:?}"
+        );
+    }
+    // DECODE WITNESSES (the review's battery): the v5 asset
+    // section's own refusal classes — order, duplication, the
+    // scope discriminant, the kind discriminant, and the count
+    // bound.
+    {
+        let set = copy_set("fa11-decode-witnesses");
+        let real_bytes = std::fs::read(set.join("MANIFEST")).unwrap();
+        let references = read_asset_inventory(&set).unwrap().unwrap().references;
+        let section_len = 8 + references.len() * 56 + 12;
+        let head = real_bytes[..real_bytes.len() - section_len].to_vec();
+        let rebuild = |section: &[u8]| {
+            let mut rebuilt = head.clone();
+            rebuilt.extend_from_slice(section);
+            std::fs::write(set.join("MANIFEST"), &rebuilt).unwrap();
+            verify_backup(&set)
+        };
+        let reencode = |refs: &[(Hash, u64)]| -> Vec<u8> {
+            let mut enc = Encoder::new();
+            enc.write_count(refs.len());
+            for (identity, length) in refs {
+                enc.write_bytes(identity.as_bytes());
+                enc.write_u64(0);
+                enc.write_u64(*length);
+            }
+            enc.write_u32(1);
+            enc.write_u64(5);
+            enc.into_bytes()
+        };
+        // OUT OF ORDER: the descending pair refuses.
+        let mut reversed = references.clone();
+        reversed.reverse();
+        assert!(
+            matches!(
+                rebuild(&reencode(&reversed)),
+                Err(BackupError::ManifestCorrupt { .. })
+            ),
+            "the descending inventory refuses the order rule"
+        );
+        // DUPLICATE: the same identity twice refuses.
+        let duplicated = vec![references[0], references[0]];
+        assert!(
+            matches!(
+                rebuild(&reencode(&duplicated)),
+                Err(BackupError::ManifestCorrupt { .. })
+            ),
+            "the duplicated inventory refuses the dedup rule"
+        );
+        // SCOPE DISCRIMINANT: an unknown value refuses.
+        {
+            let mut enc = Encoder::new();
+            enc.write_count(references.len());
+            for (identity, length) in &references {
+                enc.write_bytes(identity.as_bytes());
+                enc.write_u64(0);
+                enc.write_u64(*length);
+            }
+            enc.write_u32(7);
+            enc.write_u64(5);
+            assert!(
+                matches!(
+                    rebuild(&enc.into_bytes()),
+                    Err(BackupError::ManifestCorrupt { .. })
+                ),
+                "the unknown scope discriminant refuses"
+            );
+        }
+        // KIND DISCRIMINANT: an unknown pipeline refuses.
+        {
+            let mut enc = Encoder::new();
+            enc.write_count(1);
+            enc.write_bytes(references[0].0.as_bytes());
+            enc.write_u64(9);
+            enc.write_u64(references[0].1);
+            enc.write_u32(1);
+            enc.write_u64(5);
+            assert!(
+                matches!(
+                    rebuild(&enc.into_bytes()),
+                    Err(BackupError::ManifestCorrupt { .. })
+                ),
+                "the unknown kind discriminant refuses"
+            );
+        }
+        // COUNT BOUND: a count over the scene's own union ceiling
+        // refuses at the decode's read_count.
+        {
+            let mut enc = Encoder::new();
+            enc.write_count((1 << 20) + 1);
+            enc.write_u32(1);
+            enc.write_u64(5);
+            assert!(
+                matches!(
+                    rebuild(&enc.into_bytes()),
+                    Err(BackupError::ManifestCorrupt { .. })
+                ),
+                "the over-ceiling count refuses at the decode's own bound"
+            );
+        }
     }
     // THE HISTORICAL PAIR: a version-4 manifest over the SAME
     // captured pair (the PERSIST-02-to-FA-11 window's output — a
@@ -4136,4 +4288,117 @@ fn an_injected_restore_sync_failure_accounts_for_every_created_file() {
             "the retried restore's payload is the set's"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_symlink_at_an_asset_destination_refuses_and_never_touches_it() {
+    // (BLOCKER 2, the reviewer's RED case) A DANGLING SYMLINK at an
+    // asset destination has exists() == false yet fails create_new
+    // (the symlink itself is a pre-existing directory entry). The
+    // refusal must leave the symlink UNTOUCHED (never remove the
+    // failed destination — the never-touch law), remove every file
+    // THIS attempt successfully claimed (the earlier asset payloads
+    // and the pair — no leaks), and clean up the attempt-created
+    // assets directory.
+    use std::os::unix::fs::symlink;
+    let ((shared, shared_bytes), (distinct, _distinct_bytes)) = joint_fixture_assets();
+    let root = TestDir::new("blocker2-dangling-symlink");
+    let project = root.0.join("project");
+    let mut service = engine_slice::app::ProjectService::create(&project).unwrap();
+    let shared_ref = service
+        .register_asset(
+            engine_slice::app::AssetKind::StaticMesh,
+            shared_bytes.clone(),
+        )
+        .unwrap()
+        .reference;
+    let distinct_ref = service
+        .register_asset(
+            engine_slice::app::AssetKind::StaticMesh,
+            admitted_asset("postrust/joint-distinct/1", b"joint-acceptance-distinct"),
+        )
+        .unwrap()
+        .reference;
+    assert_eq!(distinct_ref.hash, distinct);
+    service.attach_asset(shared_ref).unwrap();
+    let second = service
+        .create_object("Pallet".to_owned(), [3.0, 4.0, -5.0])
+        .unwrap();
+    let mut object = service.object_with(second).unwrap().clone();
+    object.assets = vec![shared_ref, distinct_ref];
+    object.assets.sort_by_key(|reference| reference.hash);
+    let edited = service.document().with_object(object).unwrap();
+    service.save_document(&edited).unwrap();
+    service.close().unwrap();
+    let backup = root.0.join("backup");
+    backup_campaign(
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+        &backup,
+    )
+    .unwrap();
+    // The disaster removes the campaign; the restore goes to a fresh
+    // root whose assets directory carries the DANGLING SYMLINK at
+    // the LAST-claimed destination's identity (the claim loop
+    // reaches it after the earlier payload's successful claim —
+    // ascending order: distinct 71da… claims first, shared 7617…
+    // second; the symlink sits at the SECOND so the first claim's
+    // leak is proven too).
+    for entry in std::fs::read_dir(&project).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    let _ = std::fs::remove_dir_all(project.join("assets"));
+    // The restore goes IN PLACE (the bound campaign's own root is
+    // the one authorized destination); the assets directory is
+    // recreated with the DANGLING SYMLINK at the LAST-claimed
+    // destination's identity (ascending order: distinct 71da…
+    // claims first, shared 7617… second — the symlink sits at the
+    // SECOND so the first claim's leak is proven too).
+    let destination = project.clone();
+    let assets_dir = destination.join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    let symlinked = assets_dir.join(shared.hex());
+    symlink("/a/target/that/does/not/exist", &symlinked).unwrap();
+    assert!(
+        !symlinked.exists(),
+        "the symlink is dangling — exists() is false while the entry stands"
+    );
+    let refusal = restore_backup(
+        &backup,
+        &destination.join("store.db"),
+        &destination.join("journal.t1"),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&refusal, BackupError::Io { op, .. } if op == &"claim the asset destination"),
+        "the dangling symlink fails the exclusive claim, typed: {refusal:?}"
+    );
+    // THE SYMLINK STANDS UNTOUCHED (never the failed destination).
+    assert!(
+        std::fs::symlink_metadata(&symlinked).is_ok(),
+        "the pre-existing dangling symlink is NOT removed on the refusal"
+    );
+    // EVERY attempt-created file is removed: the pair, the earlier
+    // claimed payload — and the attempt-created assets directory is
+    // gone (the symlink inside it is a PRE-EXISTING entry; the
+    // directory removal must therefore FAIL, proving the cleanup
+    // never destroys the pre-existing object — the refusal names
+    // the leftover for the operator).
+    assert!(!destination.join("store.db").exists());
+    assert!(!destination.join("journal.t1").exists());
+    assert!(
+        !assets_dir.join(distinct.hex()).exists(),
+        "the earlier successfully-claimed payload is released (no leak)"
+    );
+    assert!(
+        assets_dir.exists(),
+        "the assets directory still holds the pre-existing symlink — the cleanup \\
+         never removed a directory containing a foreign entry"
+    );
+    let _ = std::fs::remove_file(&symlinked);
+    let _ = std::fs::remove_dir(&assets_dir);
 }
