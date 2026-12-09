@@ -197,7 +197,16 @@ impl<S: MediumSource> SessionCrossing<S> {
                                     detail: super::unrepresentable_root_detail(&error),
                                 }
                             })?;
-                        if binding.location != location {
+                        // (FA-20, owner-ruled) The comparison runs
+                        // through the verbatim-strip policy — the
+                        // ordinary and verbatim spellings of ONE
+                        // location verify, distinct locations stay
+                        // distinct, and the stored bytes are never
+                        // rewritten.
+                        if !engine_persist::reclaim::JournalRootBinding::equivalent_location_descriptors(
+                            &binding.location,
+                            &location,
+                        ) {
                             return Err(TransitionError::InstallIncompatible {
                                 region: 0,
                                 detail: "journal-root/location-mismatch",

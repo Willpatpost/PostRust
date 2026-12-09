@@ -626,7 +626,10 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
                     rule: "journal-root/location-not-representable",
                 })
             })?;
-        if *installed_location != location {
+        if !crate::reclaim::JournalRootBinding::equivalent_location_descriptors(
+            installed_location,
+            &location,
+        ) {
             return Err(SessionRotationError::Medium(
                 crate::medium::MediumError::Chain {
                     rule: "journal-root/location-mismatch",

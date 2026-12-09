@@ -1358,7 +1358,10 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
         (Some(provenance), Some(detected)) => {
             if provenance.founding != detected.founding
                 || provenance.root_id != detected.root_id
-                || provenance.logical_root != detected.location
+                || !engine_persist::reclaim::JournalRootBinding::equivalent_location_descriptors(
+                    &provenance.logical_root,
+                    &detected.location,
+                )
             {
                 return Err(BackupError::Incoherent {
                     detail: "the manifest's bound provenance does not match the captured \
@@ -1659,7 +1662,14 @@ pub fn restore_backup(
                     journal_destination.display()
                 ),
             })?;
-        if destination_root != provenance.logical_root {
+        // (FA-20, owner-ruled) The destination comparison runs
+        // through the verbatim-strip policy — the ordinary and
+        // verbatim spellings of the ONE authorized root both
+        // restore, distinct roots stay the unsupported rebind.
+        if !engine_persist::reclaim::JournalRootBinding::equivalent_location_descriptors(
+            &destination_root,
+            &provenance.logical_root,
+        ) {
             return Err(BackupError::Unsupported {
                 detail: format!(
                     "a bound set restores only to its logical bound root {} — the \
@@ -2243,8 +2253,7 @@ mod tests {
         let journal_destination = dir.0.join("nested").join("restored.t1");
         std::fs::create_dir_all(journal_destination.parent().unwrap()).unwrap();
         let mut attempts = Vec::new();
-        let created = [&db_destination as &Path, &journal_destination];
-        sync_restore_destinations(&created, None, |path| {
+        sync_restore_destinations(&db_destination, &journal_destination, |path| {
             attempts.push(path.to_path_buf());
             Ok(DirectorySyncMethod::UnixDirectoryFsync)
         })
@@ -2260,7 +2269,7 @@ mod tests {
         // A failure at the SECOND parent (the journal's — the Unix
         // parent-sync leg) classifies as the typed restore-boundary
         // durability refusal.
-        let failure = sync_restore_destinations(&created, None, |path| {
+        let failure = sync_restore_destinations(&db_destination, &journal_destination, |path| {
             if path == containing_directory(&journal_destination) {
                 return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
             }
@@ -2288,10 +2297,9 @@ mod tests {
         let journal_destination = dir.0.join("restored.t1");
         std::fs::write(&db_destination, b"database bytes").unwrap();
         std::fs::write(&journal_destination, b"journal bytes").unwrap();
-        let created = [&db_destination as &Path, &journal_destination];
         let failure = publish_restore_destinations(
-            &created,
-            None,
+            &db_destination,
+            &journal_destination,
             |_| -> Result<DirectorySyncMethod, std::io::Error> {
                 Err(std::io::Error::other("injected destination-sync failure"))
             },
@@ -2322,10 +2330,9 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&stubborn, std::fs::Permissions::from_mode(0o500)).unwrap();
-            let stubborn_created = [&stubborn_db as &Path, &stubborn_journal];
             let failure = publish_restore_destinations(
-                &stubborn_created,
-                None,
+                &stubborn_db,
+                &stubborn_journal,
                 |_| -> Result<DirectorySyncMethod, std::io::Error> {
                     Err(std::io::Error::other("injected destination-sync failure"))
                 },
@@ -2371,7 +2378,6 @@ mod tests {
             journal_locked: true,
             head_stable: true,
             bound: None,
-            assets: None,
         };
         assert_eq!(
             manifest_bytes(&v3_max).len() as u64,
@@ -2395,26 +2401,6 @@ mod tests {
             manifest_bytes(&v4_max).len() as u64,
             MANIFEST_V4_MAX_BYTES,
             "the v4 maximum is the max-field encoding's own length"
-        );
-        let v5_max = Manifest {
-            assets: Some(AssetSection {
-                references: (0..MAX_MANIFEST_ASSETS)
-                    .map(|index| ManifestAsset {
-                        identity: Hash::from_bytes(&[index as u8; 32]).unwrap(),
-                        kind: crate::app::AssetKind::StaticMesh,
-                        length: u64::MAX,
-                    })
-                    .collect(),
-                scope: crate::app::AssetInventoryScope::HeadAndRetainedUndo {
-                    revisions_walked: u64::MAX,
-                },
-            }),
-            ..v4_max
-        };
-        assert_eq!(
-            manifest_bytes(&v5_max).len() as u64,
-            MANIFEST_V5_MAX_BYTES,
-            "the v5 maximum is the max-field encoding's own length"
         );
     }
 }

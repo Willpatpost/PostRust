@@ -1880,7 +1880,7 @@ pub fn verify_bound_journal_authority(
         JournalRootBinding::location_descriptor(journal_root).map_err(|_| MediumError::Chain {
             rule: "journal-root/location-not-representable",
         })?;
-    if binding.location != location {
+    if !JournalRootBinding::equivalent_location_descriptors(&binding.location, &location) {
         return Err(MediumError::Chain {
             rule: "journal-root/location-mismatch",
         });

@@ -3172,3 +3172,132 @@ fn an_over_bound_lossy_source_path_refuses_before_the_manifest() {
         .expect("the campaign captures from a representable journal path");
     assert!(verify_backup(&output).is_ok());
 }
+
+#[cfg(windows)]
+#[test]
+fn the_bound_root_verifies_through_both_windows_spellings() {
+    // (FA-20, owner-ruled) THE WINDOWS EQUIVALENCE MATRIX, through
+    // the real machinery: a campaign bound through ONE spelling of
+    // its root recovers, backs up, and restores through the OTHER
+    // (both directions — the verbatim prefix is pure syntax, not
+    // location identity); a DISTINCT directory still refuses (the
+    // write-once relocation guard is untouched, whatever spellings
+    // either side carries). The unrepresentable-native-root and
+    // one-spelling-unchanged halves are the platform-neutral
+    // batteries' own. Runs only on Windows, where both spellings
+    // resolve.
+    let ordinary_of = |root: &Path| -> PathBuf {
+        let physical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let text = physical.to_string_lossy().into_owned();
+        PathBuf::from(
+            text.strip_prefix(r"\\?\")
+                .map(|stripped| stripped.to_owned())
+                .unwrap_or(text),
+        )
+    };
+    // (a) BIND ORDINARY, RECOVER/RESTORE VERBATIM.
+    {
+        let dir = TestDir::new("fa20-spellings");
+        let project = dir.0.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let ordinary = ordinary_of(&project);
+        let verbatim = project.canonicalize().unwrap();
+        assert_ne!(ordinary, verbatim, "the two spellings differ as strings");
+        let mut service = engine_slice::app::ProjectService::create(&ordinary).unwrap();
+        service
+            .apply_edit(engine_slice::app::EditOp::MoveObject {
+                id: 1,
+                translation: [1.25, 0.0, -1.5],
+            })
+            .unwrap();
+        service.close().unwrap();
+        let (_spine, _director, _crossing) = SessionCrossing::recover_at(
+            &StoreLocation::Database(ordinary.join("store.db")),
+            &verbatim.join("journal.t1"),
+            "fa20-spellings",
+        )
+        .expect("the ordinary-bound campaign recovers through the verbatim spelling");
+        let backup = dir.0.join("backup-ordinary");
+        backup_campaign(
+            &ordinary.join("store.db"),
+            &ordinary.join("journal.t1"),
+            &backup,
+        )
+        .unwrap();
+        for entry in std::fs::read_dir(&project).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        restore_backup(
+            &backup,
+            &verbatim.join("store.db"),
+            &verbatim.join("journal.t1"),
+        )
+        .expect("the bound set restores through the verbatim spelling of the SAME root");
+        let mut service = engine_slice::app::ProjectService::open(&ordinary).unwrap();
+        assert_eq!(service.object().translation, [1.25, 0.0, -1.5]);
+        service.close().unwrap();
+    }
+    // (b) BIND VERBATIM, RECOVER ORDINARY.
+    {
+        let dir = TestDir::new("fa20-spellings-reverse");
+        let project = dir.0.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let verbatim = project.canonicalize().unwrap();
+        let ordinary = ordinary_of(&project);
+        let mut service = engine_slice::app::ProjectService::create(&verbatim).unwrap();
+        service
+            .apply_edit(engine_slice::app::EditOp::MoveObject {
+                id: 1,
+                translation: [2.5, 0.0, -1.5],
+            })
+            .unwrap();
+        service.close().unwrap();
+        let (_spine, _director, _crossing) = SessionCrossing::recover_at(
+            &StoreLocation::Database(ordinary.join("store.db")),
+            &ordinary.join("journal.t1"),
+            "fa20-spellings-reverse",
+        )
+        .expect("the verbatim-bound campaign recovers through the ordinary spelling");
+    }
+    // (c) A DISTINCT DIRECTORY still refuses, whatever spellings
+    // either side carries: the relocated pair is the location
+    // mismatch (the foreign-root guard, unchanged).
+    {
+        let dir = TestDir::new("fa20-spellings-distinct");
+        let project = dir.0.join("project");
+        std::fs::create_dir(&project).unwrap();
+        let ordinary = ordinary_of(&project);
+        let mut service = engine_slice::app::ProjectService::create(&ordinary).unwrap();
+        service
+            .apply_edit(engine_slice::app::EditOp::MoveObject {
+                id: 1,
+                translation: [3.5, 0.0, -1.5],
+            })
+            .unwrap();
+        service.close().unwrap();
+        let elsewhere = dir.0.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::copy(project.join("store.db"), elsewhere.join("store.db")).unwrap();
+        std::fs::copy(project.join("journal.t1"), elsewhere.join("journal.t1")).unwrap();
+        let elsewhere_verbatim = elsewhere.canonicalize().unwrap();
+        let refusal = SessionCrossing::recover_at(
+            &StoreLocation::Database(elsewhere.join("store.db")),
+            &elsewhere_verbatim.join("journal.t1"),
+            "fa20-spellings-distinct",
+        )
+        .expect_err("the relocated pair refuses at the distinct root");
+        assert!(
+            matches!(
+                &refusal,
+                TransitionError::InstallIncompatible {
+                    detail: "journal-root/location-mismatch",
+                    ..
+                }
+            ),
+            "the distinct-directory refusal is the unchanged guard: {refusal:?}"
+        );
+    }
+}

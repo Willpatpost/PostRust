@@ -565,7 +565,12 @@ impl<S: MediumSource> SessionCrossing<S> {
             // resumes only on the EXACT bound root with the journal
             // present and COMPLETE (a torn or corrupt header is
             // damaged evidence, never repaired here — F4-R9).
-            if installed.root_id != root_id || installed.location != location {
+            if installed.root_id != root_id
+                || !JournalRootBinding::equivalent_location_descriptors(
+                    &installed.location,
+                    &location,
+                )
+            {
                 return Err(TransitionError::InstallIncompatible {
                     region: 0,
                     detail: "journal-root/binding-conflict",

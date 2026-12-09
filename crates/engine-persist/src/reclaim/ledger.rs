@@ -1357,16 +1357,60 @@ impl JournalRootBinding {
     /// form serves the string-side normalization of an
     /// already-representable descriptor.
     pub fn normalize_location(path: &std::path::Path) -> String {
-        let mut text = Self::absolute_form(path).to_string_lossy().into_owned();
+        let absolute = Self::absolute_form(path).to_string_lossy().into_owned();
+        let mut text = Self::strip_verbatim_prefix(&absolute).into_owned();
         Self::trim_trailing_separator(&mut text);
         text
     }
 
+    /// (FA-20, owner-ruled) The compare-time verbatim-prefix strip:
+    /// `\\?\C:\x` and `\\?\UNC\server\x` normalize to their
+    /// ordinary forms — AT DERIVATION (a verbatim-supplied native
+    /// path derives its ordinary descriptor) and AT COMPARISON
+    /// (both sides through this same strip, see
+    /// [`Self::equivalent_location_descriptors`]). The verbatim
+    /// prefix is pure SYNTAX, not location identity — stripping it
+    /// cannot equate two different locations, which is what makes
+    /// this categorically safe where case folding is not (NO case
+    /// folding: `C:\Foo` and `C:\foo` remain distinct). The stored
+    /// binding bytes are UNTOUCHED (no migration, no wire change —
+    /// existing bindings keep verifying, whatever spelling they
+    /// were written with); the write-once rule's purpose (prevent
+    /// quiet RELOCATION) is unaffected since the bytes land exactly
+    /// where bound.
+    fn strip_verbatim_prefix(text: &str) -> std::borrow::Cow<'_, str> {
+        if let Some(tail) = text.strip_prefix(r"\\?\") {
+            // The drive form: `\?\C:\x` → `C:\x`.
+            let bytes = tail.as_bytes();
+            if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+                return std::borrow::Cow::Borrowed(tail);
+            }
+            // The UNC form: `\?\UNC\server\x` → `\\server\x`.
+            if let Some(remote) = tail.strip_prefix("UNC\\") {
+                return std::borrow::Cow::Owned(format!(r"\\{remote}"));
+            }
+        }
+        std::borrow::Cow::Borrowed(text)
+    }
+
+    /// (FA-20, owner-ruled) The comparison policy for location
+    /// descriptors: BOTH sides through the verbatim-prefix strip,
+    /// never through the stored bytes alone — a binding stored in
+    /// one spelling verifies against a path supplied in the other
+    /// (the ordinary and verbatim forms of ONE location), while
+    /// distinct locations (different drives, shares, or paths — and
+    /// case-different spellings, which are NOT folded) stay
+    /// distinct. The stored bytes themselves are never rewritten.
+    pub fn equivalent_location_descriptors(stored: &str, derived: &str) -> bool {
+        Self::strip_verbatim_prefix(stored) == Self::strip_verbatim_prefix(derived)
+    }
+
     /// (FA-21) The REPRESENTABLE location descriptor — the exact
     /// normalization rule of [`Self::normalize_location`] (the
-    /// shared absolute form and trailing-separator trim), refusing
-    /// TYPED when the native path cannot be represented as the
-    /// binding's location descriptor:
+    /// shared absolute form and trailing-separator trim, plus the
+    /// owner-ruled verbatim-prefix strip), refusing TYPED when the
+    /// native path cannot be represented as the binding's location
+    /// descriptor:
     ///
     /// * a NON-UTF-8 native spelling: the descriptor is a wire
     ///   string, and the lossy form is NOT the path (U+FFFD
@@ -1397,7 +1441,8 @@ impl JournalRootBinding {
     /// on a case-sensitive volume stay distinct).
     pub fn location_descriptor(path: &std::path::Path) -> Result<String, SaveError> {
         let absolute = Self::absolute_form(path);
-        let mut text = absolute.to_str().ok_or(SaveError::Utf8)?.to_owned();
+        let text = absolute.to_str().ok_or(SaveError::Utf8)?;
+        let mut text = Self::strip_verbatim_prefix(text).into_owned();
         Self::trim_trailing_separator(&mut text);
         let length = text.len() as u64;
         if length > Self::MAX_LOCATION_BYTES {
@@ -1648,4 +1693,83 @@ pub struct ReclaimOutcome {
     pub removed: u64,
     pub mandatory: Vec<Hash>,
     pub deferred: Vec<Hash>,
+}
+
+#[cfg(test)]
+mod fa20_verbatim_equivalence_tests {
+    use super::JournalRootBinding;
+
+    /// (FA-20, owner-ruled) The compare-time verbatim-prefix strip —
+    /// the ruled narrow mechanism, exercised as pure string policy
+    /// (every platform): the drive and UNC verbatim forms normalize
+    /// to their ordinary forms, both sides through the same
+    /// function; distinct locations — and case-different spellings,
+    /// which are NOT folded — stay distinct; the stored bytes are
+    /// never rewritten.
+    #[test]
+    fn the_verbatim_prefix_strips_to_the_ordinary_forms_only() {
+        assert_eq!(
+            JournalRootBinding::equivalent_location_descriptors(
+                r"\\?\C:\proj\journal.t1",
+                r"C:\proj\journal.t1",
+            ),
+            true,
+            "the drive form's two spellings are ONE location"
+        );
+        assert_eq!(
+            JournalRootBinding::equivalent_location_descriptors(
+                r"\\?\UNC\server\share\proj\journal.t1",
+                r"\\server\share\proj\journal.t1",
+            ),
+            true,
+            "the UNC form's two spellings are ONE location"
+        );
+        assert_eq!(
+            JournalRootBinding::equivalent_location_descriptors(
+                r"C:\proj\journal.t1",
+                r"\\?\C:\proj\journal.t1",
+            ),
+            true,
+            "the equivalence is symmetric (either side may carry the prefix)"
+        );
+        assert_eq!(
+            JournalRootBinding::equivalent_location_descriptors(
+                r"\\?\C:\proj\journal.t1",
+                r"C:\other\journal.t1",
+            ),
+            false,
+            "different paths stay distinct"
+        );
+        assert_eq!(
+            JournalRootBinding::equivalent_location_descriptors(
+                r"\\?\C:\proj\journal.t1",
+                r"\\?\D:\proj\journal.t1",
+            ),
+            false,
+            "different drives stay distinct (both verbatim)"
+        );
+        assert_eq!(
+            JournalRootBinding::equivalent_location_descriptors(
+                r"C:\Proj\journal.t1",
+                r"C:\proj\journal.t1",
+            ),
+            false,
+            "NO case folding: case-different spellings stay distinct"
+        );
+        // The prefix without a drive or UNC body is not a location
+        // form the rule names — unchanged (fail-visible, never a
+        // silent reinterpretation).
+        assert_eq!(
+            JournalRootBinding::equivalent_location_descriptors(
+                r"\\?\PIPE\thing",
+                r"\\?\PIPE\thing",
+            ),
+            true,
+        );
+        assert_eq!(
+            JournalRootBinding::equivalent_location_descriptors(r"\\?\PIPE\thing", r"PIPE\thing",),
+            false,
+            "the unmapped verbatim body is not stripped"
+        );
+    }
 }
