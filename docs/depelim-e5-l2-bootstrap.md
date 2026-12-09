@@ -295,6 +295,23 @@ the FIRST real-device execution of the hand-rolled chain is the paired
 protocol working as designed: CI/lavapipe is correctness-only, and it
 earned its keep before any rig time was spent.
 
+**Round 2 (bd29903): the count-symmetry law.** CI round 2 caught the
+Windows renderer legs at 439 vs 441 — the platform battery was cfg-gated
+per arm (the fail-closed test cfg(unix); the flags pair split
+linux-family/apple with no Windows arm), breaking the crate's standing
+zero-cfg-gated-tests law (the workflow's cross-platform count inference
+grep-verifies it) and leaving the LoadLibraryA arm — the DE-4 rig's arm
+— untested. Ruling (lead, with the standing orchestrator): EQUALIZE,
+never per-OS pins. The restructure: the fail-closed test runs everywhere
+(its body was already platform-independent); the flags tests merged into
+one `loading_configuration` test with cfg statements inside — unix
+`OPEN_FLAGS == RTLD_LAZY`, apple `1 | 4`, Windows the ANSI loader-name
+form. Three platform tests on every platform; the count is 441
+everywhere. **Standing law for every future landing: no `#[cfg]`-gated
+`#[test]` in engine-renderer — per-platform arms ride cfg statements
+inside one test, and the push-time gate includes a grep for cfg-gated
+tests.**
+
 - **Test suite:** 432/0/0 at base `e412f88` (the L2a landing's measured
   baseline — `l2b-baseline-tests.txt`) → **441/0/0 at the L2b state**
   (`l2b-tests-final.txt`). The +9, itemized (every added test named):
