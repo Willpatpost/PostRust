@@ -3812,6 +3812,13 @@ fn an_asset_bearing_campaign_backs_up_carries_and_restores_its_art() {
     );
     service.close().unwrap();
 
+    // The service canonicalized the project root at creation (the binding
+    // stores the resolved spelling — /private/var on macOS, the long form
+    // on Windows); every backup/restore leg below derives from the
+    // canonical root or the bound-root check refuses a raw-spelling
+    // restore before its intended leg on those platforms.
+    let project = project.canonicalize().unwrap();
+
     // THE CAPTURE — a version-5 asset-bearing set.
     let backup = root.0.join("backup");
     backup_campaign(
@@ -4227,6 +4234,10 @@ fn an_injected_restore_sync_failure_accounts_for_every_created_file() {
     let edited = service.document().with_object(object).unwrap();
     service.save_document(&edited).unwrap();
     service.close().unwrap();
+    // Canonical root (the service resolved the spelling at creation —
+    // see the asset-bearing battery's note; raw-spelling restores refuse
+    // at the bound-root check on macOS /var and Windows 8.3 temps).
+    let project = project.canonicalize().unwrap();
     let backup = root.0.join("backup");
     backup_campaign(
         &project.join("store.db"),
