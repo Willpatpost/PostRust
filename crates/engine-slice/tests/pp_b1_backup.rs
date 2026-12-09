@@ -52,15 +52,20 @@ impl TestDir {
     }
 
     /// The FA-21 restore battery's second campaign pair: a legacy
-    /// set's output, and the bound campaign's database and output.
+    /// set's output, and the bound campaign's database and output
+    /// (Unix-leg-only callers — the battery that uses them is
+    /// Unix-gated, so the helpers gate with it).
+    #[cfg(unix)]
     fn legacy_output(&self) -> PathBuf {
         self.0.join("legacy-backup-set")
     }
 
+    #[cfg(unix)]
     fn bound_db(&self) -> PathBuf {
         self.0.join("bound-store.db")
     }
 
+    #[cfg(unix)]
     fn bound_output(&self) -> PathBuf {
         self.0.join("bound-backup-set")
     }
@@ -2799,7 +2804,7 @@ fn a_read_only_backup_source_still_verifies_and_restores() {
         // attribute — copying a writable object clears it; the
         // production tool never needs any of this, its scratch
         // copies go through fresh handles).
-        let writable = std::fs::metadata(&dir.db()).unwrap().permissions();
+        let writable = std::fs::metadata(dir.db()).unwrap().permissions();
         for entry in std::fs::read_dir(dir.output()).unwrap() {
             let path = entry.unwrap().path();
             std::fs::set_permissions(&path, writable.clone()).unwrap();
@@ -3321,7 +3326,7 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             &verbatim.join("journal.t1"),
         )
         .expect("the bound set restores through the verbatim spelling of the SAME root");
-        let mut service = engine_slice::app::ProjectService::open(&ordinary).unwrap();
+        let service = engine_slice::app::ProjectService::open(&ordinary).unwrap();
         assert_eq!(service.object().translation, [1.25, 0.0, -1.5]);
         service.close().unwrap();
     }
@@ -3529,6 +3534,6 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     };
     let (mut spine, mut director) = scenario_pair(10, &near_region_4());
     run(&mut spine, &mut director, &near_region_4(), 10);
-    crossing.publish_snapshot(&spine, &mut director).unwrap();
+    crossing.publish_snapshot(&spine, &director).unwrap();
     drop(crossing);
 }
