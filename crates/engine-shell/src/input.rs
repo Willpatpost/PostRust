@@ -87,6 +87,32 @@ impl FocusOwner {
     }
 }
 
+/// One positioned pointer transition in event order (FA-18). The
+/// SDL event stream's order is preserved so an editor can replay a
+/// press/move/release sequence identically whether SDL delivered it
+/// in one poll or many.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InputEdge {
+    /// The pointer moved to a window position.
+    Motion { position: (f32, f32) },
+    /// A mouse button went down at a window position.
+    Press {
+        button: MouseButton,
+        position: (f32, f32),
+    },
+    /// A mouse button came up at a window position.
+    Release {
+        button: MouseButton,
+        position: (f32, f32),
+    },
+    /// The pending interaction was cancelled at this point in the
+    /// stream (a fresh Esc press, focus loss, minimization, or a
+    /// focus transfer/release). The edge's POSITION in the ordered
+    /// stream is what makes a cancel-before-release and a
+    /// release-before-cancel different, deterministic outcomes.
+    Cancel,
+}
+
 /// One poll's worth of input intents.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct InputSnapshot {
@@ -112,6 +138,13 @@ pub struct InputSnapshot {
     pub mouse_pressed: Vec<MouseButton>,
     /// Mouse buttons released in this snapshot.
     pub mouse_released: Vec<MouseButton>,
+    /// The poll's positioned pointer edges and cancellation markers
+    /// in SDL EVENT ORDER (FA-18). `mouse_pressed`/`mouse_released`
+    /// stay the unordered per-button intent lists every existing
+    /// consumer reads; this ordered stream is the editor's
+    /// partition-independent gesture input (press, move, release,
+    /// and a cancel where it actually occurred).
+    pub input_edges: Vec<InputEdge>,
     /// Window resize reported in this snapshot. SDL delivers
     /// `Resized` in POINTS (the window's logical size; the pixel
     /// twin is `PixelSizeChanged`, unhandled here by design): the
@@ -203,6 +236,7 @@ pub struct InputState {
     key_repeats: u32,
     mouse_pressed: Vec<MouseButton>,
     mouse_released: Vec<MouseButton>,
+    input_edges: Vec<InputEdge>,
     /// SDL points (== pixels while the shell builds no high-DPI
     /// window — see [`InputSnapshot::resized`] for the contract).
     resized: Option<(u32, u32)>,
@@ -250,6 +284,7 @@ impl InputState {
             key_repeats: 0,
             mouse_pressed: Vec::new(),
             mouse_released: Vec::new(),
+            input_edges: Vec::new(),
             resized: None,
             focus_gained: false,
             focus_lost: false,
@@ -328,6 +363,11 @@ impl InputState {
     fn cancel_pending(&mut self) {
         if self.pending_interaction.take().is_some() {
             self.cancelled = true;
+            // FA-18: the cancellation joins the ordered edge stream
+            // at the point it happened, so a release before a focus
+            // loss stays a commit while a release after it stays a
+            // cancelled drag — regardless of poll partitioning.
+            self.input_edges.push(InputEdge::Cancel);
         }
     }
 
@@ -396,6 +436,8 @@ impl InputState {
                 // or not relative capture is on); the look-delta
                 // accumulation stays capture-gated.
                 self.pointer_position = Some((*x, *y));
+                self.input_edges
+                    .push(InputEdge::Motion { position: (*x, *y) });
                 if self.relative_capture {
                     self.look_delta.0 += *xrel;
                     self.look_delta.1 += *yrel;
@@ -410,12 +452,20 @@ impl InputState {
             } => {
                 self.pointer_position = Some((*x, *y));
                 self.mouse_pressed.push(*mouse_btn);
+                self.input_edges.push(InputEdge::Press {
+                    button: *mouse_btn,
+                    position: (*x, *y),
+                });
             }
             Event::MouseButtonUp {
                 mouse_btn, x, y, ..
             } => {
                 self.pointer_position = Some((*x, *y));
                 self.mouse_released.push(*mouse_btn);
+                self.input_edges.push(InputEdge::Release {
+                    button: *mouse_btn,
+                    position: (*x, *y),
+                });
             }
             _ => {}
         }
@@ -493,6 +543,7 @@ impl InputState {
         reuse(&mut self.keys_released, &mut previous.keys_released);
         reuse(&mut self.mouse_pressed, &mut previous.mouse_pressed);
         reuse(&mut self.mouse_released, &mut previous.mouse_released);
+        reuse(&mut self.input_edges, &mut previous.input_edges);
         // The text buffer rides the same reuse discipline: the drained
         // accumulator (empty since the last poll took it) swaps with
         // the previous snapshot's buffer, so a steady typing cadence
@@ -518,6 +569,7 @@ impl InputState {
             key_repeats: self.key_repeats,
             mouse_pressed: std::mem::take(&mut self.mouse_pressed),
             mouse_released: std::mem::take(&mut self.mouse_released),
+            input_edges: std::mem::take(&mut self.input_edges),
             resized: self.resized,
             focus_gained: self.focus_gained,
             focus_lost: self.focus_lost,
@@ -622,6 +674,18 @@ mod tests {
 
     fn button_down_at(x: f32, y: f32) -> Event {
         Event::MouseButtonDown {
+            timestamp: 0,
+            window_id: 0,
+            which: 0,
+            mouse_btn: MouseButton::Left,
+            clicks: 1,
+            x,
+            y,
+        }
+    }
+
+    fn button_up_at(x: f32, y: f32) -> Event {
+        Event::MouseButtonUp {
             timestamp: 0,
             window_id: 0,
             which: 0,
@@ -924,5 +988,91 @@ mod tests {
         assert_eq!(snapshot.text_input, "", "the batch's text is discarded");
         assert_eq!(snapshot.focus_owner, None);
         assert_eq!(snapshot.pending_interaction, None);
+    }
+
+    /// FA-18: the ordered positioned edge stream preserves SDL event
+    /// order across presses, motions and releases — the input the
+    /// editor needs to replay one gesture identically whatever the
+    /// poll partition. The legacy per-button vectors stay beside it.
+    #[test]
+    fn input_edges_preserve_positioned_event_order() {
+        let mut state = InputState::new();
+        state.process(&button_down_at(10.0, 20.0));
+        state.process(&motion_at(11.0, 21.0));
+        state.process(&button_up_at(12.0, 22.0));
+        state.process(&button_down_at(13.0, 23.0));
+        state.process(&button_up_at(14.0, 24.0));
+        let snapshot = state.poll();
+        assert_eq!(
+            snapshot.input_edges,
+            vec![
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (10.0, 20.0),
+                },
+                InputEdge::Motion {
+                    position: (11.0, 21.0),
+                },
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    position: (12.0, 22.0),
+                },
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (13.0, 23.0),
+                },
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    position: (14.0, 24.0),
+                },
+            ]
+        );
+        assert_eq!(
+            snapshot.mouse_pressed,
+            vec![MouseButton::Left, MouseButton::Left]
+        );
+        assert_eq!(
+            snapshot.mouse_released,
+            vec![MouseButton::Left, MouseButton::Left]
+        );
+        assert!(
+            state.poll().input_edges.is_empty(),
+            "the ordered stream drains per poll"
+        );
+    }
+
+    /// FA-18: a cancellation occupies its TRUE position in the
+    /// ordered stream — a release after focus loss is not a commit,
+    /// and a release before it is. The per-poll `cancelled` flag
+    /// stays exactly as before.
+    #[test]
+    fn a_cancel_edge_keeps_its_position_in_the_ordered_stream() {
+        let mut state = InputState::new();
+        state.set_focus_owner(Some(VIEWPORT));
+        assert!(state.begin_interaction(VIEWPORT));
+        state.process(&button_down_at(10.0, 20.0));
+        state.process(&motion_at(11.0, 21.0));
+        state.process(&window(WindowEvent::FocusLost));
+        state.process(&button_up_at(12.0, 22.0));
+        let snapshot = state.poll();
+        assert!(snapshot.cancelled, "focus loss raised the cancel edge");
+        assert_eq!(
+            snapshot.input_edges,
+            vec![
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (10.0, 20.0),
+                },
+                InputEdge::Motion {
+                    position: (11.0, 21.0),
+                },
+                InputEdge::Cancel,
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    position: (12.0, 22.0),
+                },
+            ],
+            "the cancel sits between the motion and the release"
+        );
     }
 }

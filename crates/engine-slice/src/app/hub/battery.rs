@@ -2988,4 +2988,277 @@ mod tests {
         assert!(hub.error.is_none(), "{:?}", hub.error);
         fs::remove_dir_all(root).unwrap();
     }
+
+    // ═══════════════ FA-14: the source ceiling (wave-2c) ═══════════════
+
+    /// A sparse file of exactly `len` bytes (metadata only — the
+    /// fixture costs no disk blocks, so a huge boundary is cheap).
+    fn sparse_file(root: &Path, name: &str, len: u64) -> PathBuf {
+        let path = root.join(name);
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(len).unwrap();
+        path
+    }
+
+    /// FA-14 WITNESS (the UI contract): an over-ceiling source
+    /// refuses typed into the error line while the form stays live,
+    /// the placed composition keeps rendering the OLD mesh, and the
+    /// next valid import succeeds. Latency is measured separately
+    /// (the refusal path must be metadata-bound, not read-bound).
+    #[test]
+    fn fa14_an_over_ceiling_import_keeps_the_form_and_the_old_mesh_usable() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("project").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        import_through_the_hub(&mut hub, &mesh_path);
+        let (reference, composed_before) = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the import left the project screen");
+            };
+            let reference = state.service.asset_references()[0];
+            let composed = state
+                .composed_program()
+                .expect("the working import composes the placed scene");
+            assert!(!state.crate_gizmo(), "the imported mesh renders");
+            (reference, composed)
+        };
+
+        // The over-ceiling source: sparse, so the fixture costs no
+        // disk; the refusal must come from the opened handle's
+        // metadata, measured under the peak-byte scope.
+        let huge = sparse_file(&root, "huge.glb", MAX_MESH_BYTES + 1);
+        hub.apply(Action::Import);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        hub.text(huge.to_str().unwrap());
+        let started = std::time::Instant::now();
+        hub.apply(Action::ConfirmImport);
+        let elapsed = started.elapsed();
+        assert!(
+            hub.error
+                .as_deref()
+                .unwrap()
+                .contains("larger than the M5 import ceiling"),
+            "the typed ceiling refusal: {:?}",
+            hub.error
+        );
+        println!("FA14_UI oversize_refusal_us={}", elapsed.as_micros());
+        {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the refusal left the project screen");
+            };
+            assert!(state.import.is_some(), "the form stays live");
+            assert!(
+                state.composed_program().is_none(),
+                "the refusal did not dirty the working composition"
+            );
+            assert!(!state.crate_gizmo(), "the old mesh still renders");
+            assert_eq!(
+                state.service.asset_references(),
+                &[reference],
+                "the working reference is untouched"
+            );
+            assert_eq!(
+                state.service.read_asset(&reference).unwrap(),
+                admitted_mesh_envelope(&triangle_glb()),
+                "the working asset's bytes are untouched"
+            );
+        }
+
+        // The correction path: cancel, then a valid import succeeds.
+        hub.apply(Action::CancelImport);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        let started = std::time::Instant::now();
+        import_through_the_hub(&mut hub, &mesh_path);
+        println!(
+            "FA14_UI valid_reimport_us={}",
+            started.elapsed().as_micros()
+        );
+        let Screen::Project(state) = &mut hub.screen else {
+            panic!("the reimport left the project screen");
+        };
+        assert!(state.import.is_none(), "the valid import completed");
+        assert_eq!(
+            state.service.asset_references(),
+            &[reference],
+            "the same source reimports as the same identity"
+        );
+        assert_eq!(
+            state
+                .composed_program()
+                .expect("the reimport composes the same placed scene"),
+            composed_before,
+            "the next valid import succeeds"
+        );
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// FA-14 WITNESS (empty and truncated UI sources): both refuse
+    /// typed with the form live and the old mesh rendering — the
+    /// failure paths the source ceiling must not regress.
+    #[test]
+    fn fa14_empty_and_truncated_sources_keep_the_working_mesh() {
+        let root = scratch_root();
+        let mesh_path = write_triangle(&root, "triangle.glb");
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("project").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        import_through_the_hub(&mut hub, &mesh_path);
+        let reference = {
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the import left the project screen");
+            };
+            let reference = state.service.asset_references()[0];
+            let _ = state
+                .composed_program()
+                .expect("the working import composes the placed scene");
+            assert!(!state.crate_gizmo(), "the imported mesh renders");
+            reference
+        };
+
+        let empty = root.join("empty.glb");
+        fs::write(&empty, b"").unwrap();
+        let truncated = root.join("truncated.glb");
+        fs::write(&truncated, &triangle_glb()[..40]).unwrap();
+        for path in [&empty, &truncated] {
+            hub.apply(Action::Import);
+            hub.text(path.to_str().unwrap());
+            hub.apply(Action::ConfirmImport);
+            assert!(
+                hub.error.is_some(),
+                "the empty/truncated source refuses typed"
+            );
+            let Screen::Project(state) = &mut hub.screen else {
+                panic!("the refusal left the project screen");
+            };
+            assert!(state.import.is_some(), "the form stays live");
+            assert!(
+                state.composed_program().is_none(),
+                "the refusal did not dirty the working composition"
+            );
+            assert!(!state.crate_gizmo(), "the old mesh still renders");
+            assert_eq!(state.service.asset_references(), &[reference]);
+            hub.apply(Action::CancelImport);
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+        }
+        hub.apply(Action::Close);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    // ═══════════════ FA-18: poll-partition-independent gestures ═══════════════
+
+    /// One ordered-edge snapshot for the hub battery (the production
+    /// shape): the final pointer position is the last positioned
+    /// edge, and the viewport owns focus.
+    fn edge_snapshot(edges: Vec<engine_shell::InputEdge>) -> engine_shell::InputSnapshot {
+        let pointer_position = edges.iter().rev().find_map(|edge| match *edge {
+            engine_shell::InputEdge::Motion { position }
+            | engine_shell::InputEdge::Press { position, .. }
+            | engine_shell::InputEdge::Release { position, .. } => Some(position),
+            engine_shell::InputEdge::Cancel => None,
+        });
+        engine_shell::InputSnapshot {
+            input_edges: edges,
+            pointer_position,
+            focus_owner: Some(edit::VIEWPORT),
+            ..Default::default()
+        }
+    }
+
+    fn edge_press_at(pixel: [f32; 2]) -> engine_shell::InputEdge {
+        engine_shell::InputEdge::Press {
+            button: engine_shell::MouseButton::Left,
+            position: (pixel[0], pixel[1]),
+        }
+    }
+
+    fn edge_motion_at(pixel: [f32; 2]) -> engine_shell::InputEdge {
+        engine_shell::InputEdge::Motion {
+            position: (pixel[0], pixel[1]),
+        }
+    }
+
+    fn edge_release_at(pixel: [f32; 2]) -> engine_shell::InputEdge {
+        engine_shell::InputEdge::Release {
+            button: engine_shell::MouseButton::Left,
+            position: (pixel[0], pixel[1]),
+        }
+    }
+
+    /// FA-18 WITNESS (through the hub's edit step): the same ordered
+    /// press/move/release sequence in one poll, many polls, or split
+    /// across polls produces the same selected ID, translation bits,
+    /// drag-in-flight, dirty state and undo count — exactly one undo
+    /// entry for the one completed gesture.
+    #[test]
+    fn fa18_one_completed_gesture_is_one_edit_across_poll_partitions() {
+        let root = scratch_root();
+        let press = pointer_pixel([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press, MENU_SIZE);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let first = pointer_pixel([anchor[0] + 0.5, 0.0, anchor[2] - 0.25]);
+        let second = pointer_pixel([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let release = pointer_pixel([anchor[0] - 0.5, 0.0, anchor[2] + 0.5]);
+        let edges = vec![
+            edge_press_at(press),
+            edge_motion_at(first),
+            edge_motion_at(second),
+            edge_release_at(release),
+        ];
+        let partitions: Vec<Vec<Vec<engine_shell::InputEdge>>> = vec![
+            vec![edges.clone()],
+            vec![
+                vec![edges[0]],
+                vec![edges[1]],
+                vec![edges[2]],
+                vec![edges[3]],
+            ],
+            vec![vec![edges[0], edges[1]], vec![edges[2], edges[3]]],
+        ];
+        let mut results = Vec::new();
+        for (index, groups) in partitions.iter().enumerate() {
+            let mut hub = test_hub(&root);
+            hub.apply(Action::Choose(ProjectChoice::New));
+            hub.text(root.join(format!("partition-{index}")).to_str().unwrap());
+            hub.apply(Action::Confirm);
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+            {
+                let Screen::Project(state) = &mut hub.screen else {
+                    panic!("new did not open a project");
+                };
+                for group in groups {
+                    let _ = state.step_edit(&edge_snapshot(group.clone()), MENU_SIZE, MENU_SIZE);
+                }
+            }
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the partition left the project screen");
+            };
+            results.push((
+                state.outliner.selected(),
+                state.edit.translation().map(f32::to_bits),
+                state.edit.drag_in_flight(),
+                state.edit.dirty(),
+                state.service.in_session_undo_depth(),
+            ));
+            hub.apply(Action::Close);
+            assert!(hub.error.is_none(), "{:?}", hub.error);
+        }
+        assert_eq!(results[0], results[1], "one poll vs many polls");
+        assert_eq!(results[0], results[2], "one poll vs split polls");
+        let (selected, _, drag, dirty, undo) = results[0];
+        assert_eq!(selected, Some(1), "the crate is selected");
+        assert!(!drag, "the drag completed");
+        assert!(dirty, "the completed edit is dirty");
+        assert_eq!(undo, 1, "one completed gesture is one edit");
+        fs::remove_dir_all(root).unwrap();
+    }
 }

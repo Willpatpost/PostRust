@@ -58,7 +58,7 @@ pub use app::{
     DEFAULT_INTERVAL_RETENTION, FrameStats, IntervalRetention, IntervalSample, LoopControl,
     QuitReason, RunSummary, SPIN_MARGIN, ShellApp, ShellConfig, pace_until, resident_set_kib,
 };
-pub use input::{FocusOwner, InputSnapshot, InputState};
+pub use input::{FocusOwner, InputEdge, InputSnapshot, InputState};
 pub use platform::{DriverPreference, Platform};
 
 /// Re-exported so applications configure the shell's diagnostics (focus

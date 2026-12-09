@@ -19,7 +19,6 @@ mod battery;
 pub use run::run_hub;
 
 use std::f32::consts::FRAC_PI_3;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -73,7 +72,7 @@ const ADMITTED_MESH_DOMAIN: &str = "postrust/admitted-mesh/1";
 /// single-mesh art scale; the import action refuses a larger file
 /// BEFORE any write (fail-early), so the strip below never meets
 /// an oversized payload through the flow.
-const MAX_MESH_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_MESH_BYTES: u64 = gltf::MAX_SOURCE_BYTES;
 
 /// Mints the admitted-mesh envelope: the domain tag + the glTF
 /// source bytes. Deterministic — the fixed tag over the same
@@ -266,13 +265,12 @@ impl ProjectScreen {
         logical: (u32, u32),
     ) -> EditOutcome {
         let outcome = self.edit.frame(snapshot, extent, logical);
-        if let Some(before) = outcome.committed {
+        if !outcome.commits.is_empty() {
             let id = self.service.object().id;
-            if let Err(error) =
-                self.service
-                    .record_completed_edit(id, before, self.edit.translation())
-            {
-                self.refusal = Some(error.to_string());
+            for (before, after) in &outcome.commits {
+                if let Err(error) = self.service.record_completed_edit(id, *before, *after) {
+                    self.refusal = Some(error.to_string());
+                }
             }
             // M5: a committed edit moves the working translation
             // past the placed composition — the next hub frame
@@ -890,20 +888,24 @@ impl Hub {
             return;
         }
         let path = PathBuf::from(&field.value);
-        let source = match fs::read(&path) {
+        // FA-14: the ceiling applies to the OPENED handle BEFORE the
+        // whole-file allocation, and the read is capped at ceiling + 1
+        // so a file that grows after metadata inspection cannot pull
+        // an unbounded allocation into the UI handler. Every refusal
+        // keeps the form live and the last working composition intact.
+        let source = match gltf::read_source(&path) {
             Ok(source) => source,
             Err(error) => {
-                self.error = Some(format!("read the mesh file {}: {error}", path.display()));
+                self.error = Some(match error {
+                    gltf::SourceReadError::TooLarge { .. } => format!(
+                        "the mesh file {} is larger than the M5 import ceiling",
+                        path.display()
+                    ),
+                    other => other.to_string(),
+                });
                 return;
             }
         };
-        if source.len() as u64 > MAX_MESH_BYTES {
-            self.error = Some(format!(
-                "the mesh file {} is larger than the M5 import ceiling",
-                path.display()
-            ));
-            return;
-        }
         if let Err(refusal) = gltf::import(&source) {
             self.error = Some(format!("Import the mesh. {refusal}"));
             return;

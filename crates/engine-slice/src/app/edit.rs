@@ -90,7 +90,7 @@
 //! equality a stale save or a missing undo entry could hide
 //! behind.
 
-use engine_shell::{FocusOwner, InputSnapshot, MouseButton};
+use engine_shell::{FocusOwner, InputEdge, InputSnapshot, MouseButton};
 
 use super::scene::translations_bit_identical;
 use super::viewport;
@@ -105,8 +105,6 @@ pub(super) const VIEWPORT: FocusOwner = FocusOwner::new(1);
 /// only decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum InteractionDrive {
-    /// Nothing to arbitrate this frame.
-    None,
     /// A drag began: the viewport claims the pending interaction
     /// (`ShellApp::begin_interaction`).
     Begin,
@@ -123,11 +121,17 @@ pub(super) enum InteractionDrive {
 /// on cancel, click, and motion-only frames: a cancelled drag
 /// creates NO undo entry (the owner's M3 ruling — the op-stack
 /// rides the commit, never the cancel).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct EditOutcome {
-    pub drive: InteractionDrive,
+    /// The shell interaction transitions this frame, in order. A
+    /// frame can contain several (press/release/press), so the hub
+    /// replays them in order rather than collapsing to one.
+    pub drives: Vec<InteractionDrive>,
     pub translation_moved: bool,
-    pub committed: Option<[f32; 3]>,
+    /// Every completed drag's (before, after) pair, in order — one
+    /// undo entry per completed gesture, even when several complete
+    /// inside one poll.
+    pub commits: Vec<([f32; 3], [f32; 3])>,
 }
 
 /// One ground-plane drag in flight.
@@ -182,9 +186,6 @@ impl EditMachine {
     /// the save clears it, a cancelled drag never leaves the saved
     /// value, and an undo/redo that RESTORES the saved translation
     /// clears it — the flag can never lie about unsaved changes.
-    /// The comparison is BIT-EXACT (see [`translations_bit_identical`]):
-    /// a signed-zero flip changes the save bytes, so it is dirty —
-    /// never an `f32 ==` that would read it clean.
     pub(super) fn dirty(&self) -> bool {
         !translations_bit_identical(&self.translation, &self.saved)
     }
@@ -244,106 +245,172 @@ impl EditMachine {
         extent: (u32, u32),
         logical: (u32, u32),
     ) -> EditOutcome {
-        let before = self.translation;
-        let mut drive = InteractionDrive::None;
-        // The cancel edge: the m2b contract delivered exactly one
-        // edge for the aborted interaction — restore and stop. A
-        // cancelled frame never begins a new interaction (the
-        // aborting cause already passed the shell's arbitration;
-        // nothing in flight survives it).
-        if snapshot.cancelled {
-            if let Some(drag) = self.drag.take() {
-                self.translation = drag.pre_drag;
+        let mut outcome = EditOutcome {
+            drives: Vec::new(),
+            translation_moved: false,
+            commits: Vec::new(),
+        };
+        if snapshot.input_edges.is_empty() {
+            // The pre-FA-18 synthetic shape (and every caller that
+            // still builds a snapshot from the button vectors): one
+            // press, then one release, at the carried position. The
+            // cancel edge keeps its old whole-frame precedence here —
+            // there is no ordered stream to place it in.
+            if snapshot.cancelled {
+                self.cancel_frame(&mut outcome);
+                return outcome;
             }
-            return EditOutcome {
-                drive,
-                translation_moved: !translations_bit_identical(&self.translation, &before),
-                // A cancelled drag creates NO undo entry (the
-                // owner's M3 ruling) — the cancel already restored
-                // the exact pre-drag bits.
-                committed: None,
-            };
+            let pressed = snapshot.mouse_pressed.contains(&MouseButton::Left);
+            let released = snapshot.mouse_released.contains(&MouseButton::Left);
+            if pressed && let Some(position) = snapshot.pointer_position {
+                self.press(position, snapshot, extent, logical, &mut outcome);
+            }
+            if released {
+                self.release(&mut outcome);
+            }
+            if !pressed
+                && !released
+                && self.drag.is_some()
+                && let Some(position) = snapshot.pointer_position
+            {
+                self.drag_motion(position, extent, logical, &mut outcome);
+            }
+            return outcome;
         }
-        // The pointer's renderer pixels; None until a positioned
-        // event or on a zero-sized frame (the machine stays total).
-        let pixel = snapshot
-            .pointer_position
-            .and_then(|position| pointer_pixels(position, extent, logical));
+        // The production shape: replay the ordered SDL edges exactly
+        // as they arrived (FA-18). The final pointer/button fields
+        // are NOT consulted here — they are the same events' lossy
+        // projection; the ordered stream is the truth.
+        let mut saw_cancel = false;
+        for edge in &snapshot.input_edges {
+            match *edge {
+                InputEdge::Motion { position } => {
+                    self.drag_motion(position, extent, logical, &mut outcome);
+                }
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position,
+                } => self.press(position, snapshot, extent, logical, &mut outcome),
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    ..
+                } => self.release(&mut outcome),
+                InputEdge::Cancel => {
+                    saw_cancel = true;
+                    self.cancel_frame(&mut outcome);
+                }
+                _ => {}
+            }
+        }
+        // A caller that set `cancelled` without an ordered marker
+        // gets the cancel at the END of the poll (the natural
+        // position for a frame-level cancellation); production always
+        // carries the marker at its true position.
+        if snapshot.cancelled && !saw_cancel {
+            self.cancel_frame(&mut outcome);
+        }
+        outcome
+    }
+
+    /// One positioned press: the camera-ray pick selects, and under
+    /// the viewport's ownership begins the drag (the never-fight
+    /// contract's state half). A press while a drag is already in
+    /// flight is ignored — the in-flight gesture owns the pointer
+    /// until release or cancel (the pre-FA-18 frame's `else if`).
+    fn press(
+        &mut self,
+        position: (f32, f32),
+        snapshot: &InputSnapshot,
+        extent: (u32, u32),
+        logical: (u32, u32),
+        outcome: &mut EditOutcome,
+    ) {
+        if self.drag.is_some() {
+            return;
+        }
+        let Some(pixel) = pointer_pixels(position, extent, logical) else {
+            return;
+        };
+        let (origin, direction) = viewport::pointer_ray(pixel, extent);
+        if viewport::ray_hits_crate(origin, direction, self.translation) {
+            self.selected = true;
+            if snapshot.focus_owner == Some(VIEWPORT)
+                && let Some(anchor) = viewport::ground_point(origin, direction)
+            {
+                self.drag = Some(Drag {
+                    pre_drag: self.translation,
+                    anchor,
+                });
+                outcome.drives.push(InteractionDrive::Begin);
+            }
+        } else {
+            self.selected = false;
+        }
+    }
+
+    /// One positioned motion: re-derives the translation from the
+    /// drag's anchor (never accumulated), holding the last finite
+    /// translation when the ray misses the ground or overflows.
+    fn drag_motion(
+        &mut self,
+        position: (f32, f32),
+        extent: (u32, u32),
+        logical: (u32, u32),
+        outcome: &mut EditOutcome,
+    ) {
+        let Some(drag) = self.drag.as_ref() else {
+            return;
+        };
+        let pre_drag = drag.pre_drag;
+        let anchor = drag.anchor;
+        let Some(pixel) = pointer_pixels(position, extent, logical) else {
+            return;
+        };
+        let (origin, direction) = viewport::pointer_ray(pixel, extent);
+        if let Some(point) = viewport::ground_point(origin, direction) {
+            let candidate = [
+                pre_drag[0] + (point[0] - anchor[0]),
+                pre_drag[1],
+                pre_drag[2] + (point[2] - anchor[2]),
+            ];
+            if candidate.iter().all(|coordinate| coordinate.is_finite())
+                && !translations_bit_identical(&self.translation, &candidate)
+            {
+                self.translation = candidate;
+                outcome.translation_moved = true;
+            }
+        }
+    }
+
+    /// One positioned release: commits the drag at the CURRENT
+    /// translation (the release position is never applied — the
+    /// pre-FA-18 release arm's exact semantics) and records one
+    /// (before, after) edit iff the gesture moved. A release with no
+    /// drag is a no-op (a click after a cancel, a foreign button).
+    fn release(&mut self, outcome: &mut EditOutcome) {
         if let Some(drag) = self.drag.take() {
-            if snapshot.mouse_released.contains(&MouseButton::Left) {
-                // Commit at button-up: the drag ends with no cancel
-                // edge; it is an edit only if the crate moved — the
-                // SAME bit-exact condition that sets the dirty flag
-                // and now mints the ONE undo entry per completed
-                // drag (the owner's M3 ruling). BIT-EXACT (see
-                // [`translations_bit_identical`]): a signed-zero
-                // flip between the drag result and the pre-drag
-                // pose is a REAL edit — the save bytes differ — so
-                // it commits an undo entry, never an `f32 ==` that
-                // would strand the edit outside the history. The
-                // dirty flag itself derives from working-vs-saved.
-                let committed = (!translations_bit_identical(&self.translation, &drag.pre_drag))
-                    .then_some(drag.pre_drag);
-                drive = InteractionDrive::End;
-                return EditOutcome {
-                    drive,
-                    translation_moved: !translations_bit_identical(&self.translation, &before),
-                    committed,
-                };
-            } else {
-                if let Some(pixel) = pixel {
-                    let (origin, direction) = viewport::pointer_ray(pixel, extent);
-                    if let Some(point) = viewport::ground_point(origin, direction) {
-                        let candidate = [
-                            drag.pre_drag[0] + (point[0] - drag.anchor[0]),
-                            drag.pre_drag[1],
-                            drag.pre_drag[2] + (point[2] - drag.anchor[2]),
-                        ];
-                        // The one finiteness guard: an unclamped
-                        // pointer can overflow the pinhole
-                        // arithmetic to a non-finite ground point —
-                        // hold the last finite translation rather
-                        // than authoring state no store could hold.
-                        if candidate.iter().all(|coordinate| coordinate.is_finite()) {
-                            self.translation = candidate;
-                        }
-                    }
-                }
-                self.drag = Some(drag);
+            let after = self.translation;
+            if !translations_bit_identical(&after, &drag.pre_drag) {
+                outcome.commits.push((drag.pre_drag, after));
             }
-        } else if snapshot.mouse_pressed.contains(&MouseButton::Left)
-            && let Some(pixel) = pixel
+            outcome.drives.push(InteractionDrive::End);
+        }
+    }
+
+    /// The cancel edge: restore the exact pre-drag bits and clear
+    /// the frame's pending drives (the shell's pending interaction
+    /// was already cleared at the event that raised the edge — a
+    /// begin replayed after this point would be a phantom). Completed
+    /// commits earlier in the same ordered stream stay committed:
+    /// they are edits the user finished before the cancel.
+    fn cancel_frame(&mut self, outcome: &mut EditOutcome) {
+        if let Some(drag) = self.drag.take()
+            && !translations_bit_identical(&self.translation, &drag.pre_drag)
         {
-            let (origin, direction) = viewport::pointer_ray(pixel, extent);
-            if viewport::ray_hits_crate(origin, direction, self.translation) {
-                self.selected = true;
-                // The drag is the shell's ONE pending interaction:
-                // it begins only under the viewport's ownership
-                // (m2b's never-fight contract — the hub re-asserts
-                // ownership each frame on the project screen).
-                // Selection itself is the viewport's own state and
-                // needs no arbitration.
-                if snapshot.focus_owner == Some(VIEWPORT)
-                    && let Some(anchor) = viewport::ground_point(origin, direction)
-                {
-                    self.drag = Some(Drag {
-                        pre_drag: self.translation,
-                        anchor,
-                    });
-                    drive = InteractionDrive::Begin;
-                }
-            } else {
-                self.selected = false;
-            }
+            self.translation = drag.pre_drag;
+            outcome.translation_moved = true;
         }
-        EditOutcome {
-            drive,
-            translation_moved: !translations_bit_identical(&self.translation, &before),
-            // Only a committed drag mints an op (the release arm
-            // above); every other frame — motion, click, press,
-            // idle — carries none.
-            committed: None,
-        }
+        outcome.drives.clear();
     }
 }
 
@@ -369,7 +436,7 @@ fn pointer_pixels(
 mod tests {
     use super::VIEWPORT;
     use crate::app::viewport;
-    use engine_shell::{FocusOwner, InputSnapshot, MouseButton};
+    use engine_shell::{FocusOwner, InputEdge, InputSnapshot, MouseButton};
 
     /// The window the battery drives: the hub's menu size, renderer
     /// pixels == SDL points (logical == extent), aspect 780/460.
@@ -493,7 +560,7 @@ mod tests {
         let outcome = machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
         assert!(machine.selected, "the ray through the crate selects it");
         assert!(machine.drag.is_some());
-        assert_eq!(outcome.drive, super::InteractionDrive::Begin);
+        assert_eq!(outcome.drives, vec![super::InteractionDrive::Begin]);
         // A click (release without motion) commits with no move.
         machine.frame(&release(pointer(press_pixel)), EXTENT, EXTENT);
         assert!(machine.selected, "selection survives the release");
@@ -558,7 +625,7 @@ mod tests {
         );
         // The release commits the move: dirty, no drive left pending.
         let outcome = machine.frame(&release(pointer(target)), EXTENT, EXTENT);
-        assert_eq!(outcome.drive, super::InteractionDrive::End);
+        assert_eq!(outcome.drives, vec![super::InteractionDrive::End]);
         assert!(machine.drag.is_none());
         assert!(machine.dirty(), "a completed drag sets the dirty flag");
         assert!(!outcome.translation_moved);
@@ -593,7 +660,7 @@ mod tests {
                 "the drag moved the crate before the cancel"
             );
             let outcome = machine.frame(&cancel, EXTENT, EXTENT);
-            assert_eq!(outcome.drive, super::InteractionDrive::None);
+            assert!(outcome.drives.is_empty());
             assert!(machine.drag.is_none(), "the cancel ends the drag");
             assert_eq!(
                 machine.translation().map(f32::to_bits),
@@ -604,7 +671,7 @@ mod tests {
             assert!(machine.selected, "the selection survives for the next drag");
             // A fresh drag begins after the cancellation.
             let outcome = machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
-            assert_eq!(outcome.drive, super::InteractionDrive::Begin);
+            assert_eq!(outcome.drives, vec![super::InteractionDrive::Begin]);
             assert!(machine.drag.is_some());
         }
     }
@@ -721,17 +788,24 @@ mod tests {
         machine.frame(&press(pointer(press_pixel)), EXTENT, EXTENT);
         let moved = machine.frame(&motion(pointer(target)), EXTENT, EXTENT);
         assert!(moved.translation_moved);
-        assert!(moved.committed.is_none(), "a motion frame mints no op");
+        assert!(moved.commits.is_empty(), "a motion frame mints no op");
         // The release commits: the op's before is the pre-drag
         // translation, and the machine now sits at the after.
         let committed = machine.frame(&release(pointer(target)), EXTENT, EXTENT);
-        assert_eq!(committed.drive, super::InteractionDrive::End);
-        let before = committed
-            .committed
+        assert_eq!(committed.drives, vec![super::InteractionDrive::End]);
+        let (before, after) = committed
+            .commits
+            .first()
+            .copied()
             .expect("a completed drag reports its pre-drag translation");
         assert_eq!(
             before, [0.0; 3],
             "the op's before-value is the pre-drag pose"
+        );
+        assert_eq!(
+            after,
+            machine.translation(),
+            "the op's after-value is the machine's committed pose"
         );
         assert_ne!(
             machine.translation(),
@@ -750,7 +824,7 @@ mod tests {
         let moved_center = pixel_of([machine.translation()[0], 0.5, machine.translation()[2]]);
         machine.frame(&press(pointer(moved_center)), EXTENT, EXTENT);
         let click = machine.frame(&release(pointer(moved_center)), EXTENT, EXTENT);
-        assert!(click.committed.is_none(), "a click is not an edit");
+        assert!(click.commits.is_empty(), "a click is not an edit");
         assert!(
             !machine.dirty(),
             "the working translation never left the saved one"
@@ -766,10 +840,7 @@ mod tests {
         machine.frame(&press(pointer(moved_center)), EXTENT, EXTENT);
         machine.frame(&motion(pointer(moved_target)), EXTENT, EXTENT);
         let cancelled = machine.frame(&esc_cancel(), EXTENT, EXTENT);
-        assert!(
-            cancelled.committed.is_none(),
-            "a cancelled drag mints no op"
-        );
+        assert!(cancelled.commits.is_empty(), "a cancelled drag mints no op");
         assert!(!machine.dirty());
     }
 
@@ -813,7 +884,7 @@ mod tests {
         machine.frame(&motion(pointer(home)), EXTENT, EXTENT);
         let returned = machine.frame(&release(pointer(home)), EXTENT, EXTENT);
         assert!(
-            returned.committed.is_some(),
+            !returned.commits.is_empty(),
             "the drag home committed an op"
         );
         for axis in 0..3 {
@@ -906,9 +977,8 @@ mod tests {
                 ..Default::default()
             };
             let outcome = machine.frame(&snapshot, EXTENT, EXTENT);
-            assert_eq!(
-                outcome.drive,
-                super::InteractionDrive::None,
+            assert!(
+                outcome.drives.is_empty(),
                 "a non-owner cannot begin the pending interaction"
             );
             assert!(machine.selected, "selection is the viewport's own state");
@@ -945,21 +1015,293 @@ mod tests {
         );
     }
 
-    /// WITNESS (the signed-zero flip, the #224 hotfix's residual in
-    /// these surfaces — RED at base): `f32 ==` equates −0.0 and
-    /// +0.0, but the wire writes `to_bits()`, so a flip between the
-    /// zeros is a REAL edit — the save bytes differ — and every
-    /// "did the value change" decision must read it as moved/dirty.
-    /// At the base tree the dirty flag read CLEAN on a flipped
-    /// working translation, and a drag whose result differed from
-    /// its pre-drag pose only in a zero's sign committed NO undo
-    /// entry — a real revision stranded outside the history (the
-    /// flag itself never gated `save_project`, so no data loss; the
-    /// indicator and the undo entry were the lies). All three sites
-    /// now compare the bit patterns (the machine's own seams drive
-    /// the flip deterministically: `restore` writes the working
-    /// translation, and the battery can construct the in-flight
-    /// drag directly).
+    // ═══════════════ FA-18: poll-partition-independent gestures ═══════════════
+
+    fn edge_press(pixel: [f32; 2]) -> InputEdge {
+        InputEdge::Press {
+            button: MouseButton::Left,
+            position: pointer(pixel),
+        }
+    }
+
+    fn edge_motion(pixel: [f32; 2]) -> InputEdge {
+        InputEdge::Motion {
+            position: pointer(pixel),
+        }
+    }
+
+    fn edge_release(pixel: [f32; 2]) -> InputEdge {
+        InputEdge::Release {
+            button: MouseButton::Left,
+            position: pointer(pixel),
+        }
+    }
+
+    /// One ordered-edge snapshot (the production shape): the final
+    /// `pointer_position` is the last positioned edge, exactly as the
+    /// shell's projection carries it.
+    fn edges_frame(
+        edges: Vec<InputEdge>,
+        focus_owner: Option<FocusOwner>,
+        cancelled: bool,
+    ) -> InputSnapshot {
+        let pointer_position = edges.iter().rev().find_map(|edge| match *edge {
+            InputEdge::Motion { position }
+            | InputEdge::Press { position, .. }
+            | InputEdge::Release { position, .. } => Some(position),
+            InputEdge::Cancel => None,
+        });
+        InputSnapshot {
+            input_edges: edges,
+            pointer_position,
+            focus_owner,
+            cancelled,
+            ..Default::default()
+        }
+    }
+
+    /// The FA-18 fixture: press at the crate center, two ordered
+    /// motions, and a release at a DIFFERENT position (the release
+    /// must never be applied to the translation).
+    fn gesture_edges() -> (Vec<InputEdge>, [f32; 2], [f32; 2]) {
+        let press_pixel = pixel_of([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press_pixel, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let first = pixel_of([anchor[0] + 0.5, 0.0, anchor[2] - 0.25]);
+        let second = pixel_of([anchor[0] + 1.25, 0.0, anchor[2] - 1.5]);
+        let release = pixel_of([anchor[0] - 0.5, 0.0, anchor[2] + 0.5]);
+        (
+            vec![
+                edge_press(press_pixel),
+                edge_motion(first),
+                edge_motion(second),
+                edge_release(release),
+            ],
+            first,
+            second,
+        )
+    }
+
+    /// Runs one partition and returns (translation bits, selected,
+    /// drag-in-flight, dirty, commits, flattened drives).
+    #[allow(clippy::type_complexity)]
+    fn run_partition(
+        groups: &[Vec<InputEdge>],
+    ) -> (
+        [u32; 3],
+        bool,
+        bool,
+        bool,
+        Vec<([f32; 3], [f32; 3])>,
+        Vec<super::InteractionDrive>,
+    ) {
+        let mut machine = super::EditMachine::new([0.0; 3]);
+        let mut commits = Vec::new();
+        let mut drives = Vec::new();
+        for edges in groups {
+            let outcome = machine.frame(
+                &edges_frame(edges.clone(), Some(VIEWPORT), false),
+                EXTENT,
+                EXTENT,
+            );
+            commits.extend(outcome.commits);
+            drives.extend(outcome.drives);
+        }
+        (
+            machine.translation().map(f32::to_bits),
+            machine.selected,
+            machine.drag.is_some(),
+            machine.dirty(),
+            commits,
+            drives,
+        )
+    }
+
+    /// FA-18 WITNESS (the audit's replay): one ordered press/move/
+    /// release sequence produces the SAME final edit whether it
+    /// arrives in one poll, many polls, or split across polls — the
+    /// selected state, translation bits, drag-in-flight, dirty flag,
+    /// commits and interaction drives all agree, and the release
+    /// position is never applied.
+    #[test]
+    fn fa18_the_same_ordered_gesture_is_identical_across_poll_partitions() {
+        let (edges, first, second) = gesture_edges();
+        let one = run_partition(std::slice::from_ref(&edges));
+        let many = run_partition(&[
+            vec![edges[0]],
+            vec![edges[1]],
+            vec![edges[2]],
+            vec![edges[3]],
+        ]);
+        let split = run_partition(&[vec![edges[0], edges[1]], vec![edges[2], edges[3]]]);
+        assert_eq!(one, many, "one poll vs many polls");
+        assert_eq!(one, split, "one poll vs split polls");
+        // The one completed gesture is one edit (the release
+        // position never entered the translation).
+        assert_eq!(one.4.len(), 1, "one completed gesture, one edit");
+        assert_eq!(one.4[0].0, [0.0; 3], "the op's before is the pre-drag pose");
+        let expected = expected_translation([0.0; 3], pixel_of([0.0, 0.5, 0.0]), second);
+        assert_eq!(one.0, expected.map(f32::to_bits));
+        assert_ne!(
+            one.0,
+            expected_translation([0.0; 3], pixel_of([0.0, 0.5, 0.0]), first).map(f32::to_bits)
+        );
+        assert!(one.1, "the crate is selected");
+        assert!(!one.2, "the drag is not in flight after the release");
+        assert!(one.3, "the committed edit is dirty");
+        assert_eq!(
+            one.5,
+            vec![super::InteractionDrive::Begin, super::InteractionDrive::End],
+            "the interaction began and ended exactly once"
+        );
+    }
+
+    /// FA-18 WITNESS (the audit's exact defect): a press and release
+    /// in the SAME first snapshot clears the drag. The old frame
+    /// started a drag on the press and never saw the release until
+    /// the next poll, leaving `drag_in_flight=true`.
+    #[test]
+    fn fa18_a_press_and_release_in_one_snapshot_clears_the_drag() {
+        let press_pixel = pixel_of([0.0, 0.5, 0.0]);
+        let mut machine = super::EditMachine::new([0.0; 3]);
+        let outcome = machine.frame(
+            &edges_frame(
+                vec![edge_press(press_pixel), edge_release(press_pixel)],
+                Some(VIEWPORT),
+                false,
+            ),
+            EXTENT,
+            EXTENT,
+        );
+        assert!(machine.selected, "the press selected the crate");
+        assert!(
+            !machine.drag.is_some(),
+            "the immediate release cleared the drag"
+        );
+        assert!(outcome.commits.is_empty(), "a click is not an edit");
+        assert!(
+            !machine.dirty(),
+            "a click leaves the saved state clean
+        "
+        );
+        assert_eq!(
+            outcome.drives,
+            vec![super::InteractionDrive::Begin, super::InteractionDrive::End],
+            "the interaction began and ended within the one snapshot"
+        );
+    }
+
+    /// FA-18 WITNESS (cancel ordering and focus loss): a release
+    /// BEFORE the cancel is a completed edit; a release AFTER the
+    /// cancel is a cancelled drag — in one poll and across polls the
+    /// final selected/translation/dirty/drag state agrees, and a
+    /// focus-loss cancel restores the exact pre-drag bits.
+    #[test]
+    fn fa18_cancel_and_focus_loss_keep_their_ordered_semantics() {
+        let (edges, _first, second) = gesture_edges();
+        let release = edges[3];
+        let cancel = InputEdge::Cancel;
+        // The release precedes the cancel: the gesture commits.
+        let release_first = run_partition(&[vec![edges[0], edges[1], edges[2], release, cancel]]);
+        // The cancel precedes the release: no commit, exact restore.
+        let cancel_first = run_partition(&[vec![edges[0], edges[1], edges[2], cancel, release]]);
+        assert_eq!(release_first.4.len(), 1, "release-before-cancel commits");
+        assert!(cancel_first.4.is_empty(), "cancel-before-release does not");
+        assert_eq!(
+            cancel_first.0,
+            [0.0f32; 3].map(f32::to_bits),
+            "the cancel restored the exact pre-drag bits"
+        );
+        assert!(!cancel_first.3, "the cancelled drag leaves no dirty flag");
+        assert!(!cancel_first.2, "the cancelled drag is not in flight");
+        assert!(release_first.3, "the completed edit is dirty");
+        // The same ordered events split across polls: identical final
+        // state (the drives' per-poll grouping is the only difference,
+        // and the shell ends with no pending interaction either way).
+        let release_split =
+            run_partition(&[vec![edges[0], edges[1], edges[2], release], vec![cancel]]);
+        let cancel_split =
+            run_partition(&[vec![edges[0], edges[1], edges[2], cancel], vec![release]]);
+        assert_eq!(release_first.0, release_split.0);
+        assert_eq!(release_first.4, release_split.4);
+        assert_eq!(release_first.3, release_split.3);
+        assert_eq!(cancel_first.0, cancel_split.0);
+        assert_eq!(cancel_first.4, cancel_split.4);
+        assert_eq!(cancel_first.3, cancel_split.3);
+        // The release position never entered the translation.
+        let expected = expected_translation([0.0; 3], pixel_of([0.0, 0.5, 0.0]), second);
+        assert_eq!(release_first.0, expected.map(f32::to_bits));
+    }
+
+    /// FA-18 WITNESS (motion outside the viewport): an out-of-window
+    /// position during the gesture maps exactly as it does in its own
+    /// poll — finite, unclamped, and identical across partitions.
+    #[test]
+    fn fa18_motion_outside_the_viewport_is_partition_independent() {
+        let press_pixel = pixel_of([0.0, 0.5, 0.0]);
+        let (origin, direction) = viewport::pointer_ray(press_pixel, EXTENT);
+        let anchor =
+            viewport::ground_point(origin, direction).expect("the press aims below the horizon");
+        let outside = [-40.0, 1000.0];
+        let _ = anchor;
+        let one = run_partition(&[vec![
+            edge_press(press_pixel),
+            edge_motion(outside),
+            edge_release(outside),
+        ]]);
+        let split = run_partition(&[
+            vec![edge_press(press_pixel)],
+            vec![edge_motion(outside)],
+            vec![edge_release(outside)],
+        ]);
+        assert_eq!(one, split);
+        assert!(one.0.iter().all(|bits| f32::from_bits(*bits).is_finite()));
+        assert_eq!(one.4.len(), 1, "the completed drag is one edit");
+    }
+
+    /// FA-18 WITNESS (inspector focus): a press while another
+    /// consumer owns focus still selects, but no drag begins and no
+    /// edit commits — in one poll or many (the never-fight contract
+    /// is a function of the ordered events, not the partition).
+    #[test]
+    fn fa18_inspector_focus_never_begins_a_drag() {
+        let press_pixel = pixel_of([0.0, 0.5, 0.0]);
+        let edges = vec![edge_press(press_pixel), edge_release(press_pixel)];
+        let mut one = super::EditMachine::new([0.0; 3]);
+        let one_outcome = one.frame(
+            &edges_frame(edges.clone(), Some(PATH_FIELD), false),
+            EXTENT,
+            EXTENT,
+        );
+        let mut split = super::EditMachine::new([0.0; 3]);
+        split.frame(
+            &edges_frame(vec![edges[0]], Some(PATH_FIELD), false),
+            EXTENT,
+            EXTENT,
+        );
+        let split_outcome = split.frame(
+            &edges_frame(vec![edges[1]], Some(PATH_FIELD), false),
+            EXTENT,
+            EXTENT,
+        );
+        assert!(
+            one.selected && split.selected,
+            "selection is the viewport's own"
+        );
+        assert!(one.drag.is_none() && split.drag.is_none());
+        assert!(one_outcome.commits.is_empty() && split_outcome.commits.is_empty());
+        assert!(one_outcome.drives.is_empty() && split_outcome.drives.is_empty());
+        assert!(!one.dirty() && !split.dirty());
+    }
+
+    /// WITNESS (the signed-zero flip, #226's residual in these
+    /// surfaces): `f32 ==` equates −0.0 and +0.0, but the wire
+    /// writes `to_bits()`, so a flip between the zeros is a REAL
+    /// edit — the save bytes differ — and every "did the value
+    /// change" decision must read it as moved/dirty. The dirty
+    /// flag, the commit gate, and the cancel arm all compare the
+    /// bit patterns (the machine's own seams drive the flip).
     #[test]
     fn a_signed_zero_flip_reads_as_moved_and_dirty() {
         let minus_zero = [-0.0f32, 0.0, 0.0];
@@ -974,10 +1316,6 @@ mod tests {
             minus_zero == plus_zero,
             "the premise: f32 == equates the signed zeros (the defect's own arithmetic)"
         );
-        // The dirty flag: a restored flip off the saved pose is
-        // dirty (RED at base: == read it clean), the save clears
-        // it, and restoring the flipped value back clears it too —
-        // the flag tracks the BITS, never an approximation of them.
         let mut machine = super::EditMachine::new(plus_zero);
         assert!(!machine.dirty(), "the fresh machine is clean");
         machine.restore(minus_zero);
@@ -994,15 +1332,8 @@ mod tests {
         );
         machine.restore(minus_zero);
         assert!(!machine.dirty(), "restoring the saved BITS clears it");
-        // The commit condition (the undo entry's gate): a drag in
-        // flight whose result differs from its pre-drag pose only
-        // in a zero's sign COMMITS — the undo history must hold the
-        // real edit (RED at base: == stranded it with no entry).
-        // The working translation is written directly (the drag
-        // arithmetic's own placement of the frame's result — the
-        // battery places the machine in the state the rounding can
-        // produce; the witness pins the DECISION law, not the
-        // arithmetic).
+        // The commit gate: a drag whose result differs from its
+        // pre-drag pose only in a zero's sign COMMITS.
         machine.translation = plus_zero;
         machine.mark_saved();
         machine.drag = Some(super::Drag {
@@ -1011,9 +1342,9 @@ mod tests {
         });
         machine.translation = minus_zero;
         let committed = machine.frame(&release(pointer(pixel_of([0.0, 0.5, 0.0]))), EXTENT, EXTENT);
-        assert_eq!(committed.drive, super::InteractionDrive::End);
+        assert_eq!(committed.drives, vec![super::InteractionDrive::End]);
         assert!(
-            committed.committed.is_some(),
+            !committed.commits.is_empty(),
             "a sign-only flip commits the undo entry — the save bytes differ"
         );
         assert!(
@@ -1022,8 +1353,7 @@ mod tests {
         );
         // The cancel arm's translation_moved: cancelling a drag
         // whose working pose differs from the pre-drag pose only in
-        // a zero's sign reports the frame MOVED (RED at base: ==
-        // reported nothing moved).
+        // a zero's sign reports the frame MOVED.
         machine.drag = Some(super::Drag {
             pre_drag: minus_zero,
             anchor: [0.0; 3],

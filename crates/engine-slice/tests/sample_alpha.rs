@@ -60,6 +60,8 @@
 //! here, so the close-before-cleanup discipline has no surface in
 //! this binary.
 
+mod common;
+
 use std::fs;
 use std::path::PathBuf;
 
@@ -353,4 +355,119 @@ fn a_corrupted_sample_mesh_refuses_typed_like_the_failed_reimport_leg() {
         "the GLB container declares 2056 bytes but the input carries 2040 \
          (truncated or overlong)"
     );
+}
+
+/// FA-14 (wave-2c): the source ceiling is enforced on the OPENED
+/// handle's metadata, so an over-ceiling file costs no whole-file
+/// allocation. The peak is measured through the shared
+/// thread-attributed allocator scope over the public source reader —
+/// the UI's own I/O boundary.
+#[cfg(feature = "presentation")]
+#[test]
+fn an_over_ceiling_source_refuses_without_a_whole_file_allocation() {
+    use engine_slice::app::gltf::{MAX_SOURCE_BYTES, SourceReadError, read_source};
+
+    let root = common::temp_root("postrust-fa14-peak");
+    let path = root.join("huge.glb");
+    let file = fs::File::create(&path).unwrap();
+    file.set_len(MAX_SOURCE_BYTES + 1).unwrap();
+    drop(file);
+
+    let scope = common::PeakBytesScope::new();
+    let refused = read_source(&path);
+    let peak = scope.peak();
+    drop(scope);
+
+    assert!(matches!(
+        refused,
+        Err(SourceReadError::TooLarge { len }) if len == MAX_SOURCE_BYTES + 1
+    ));
+    assert!(
+        peak < 1024 * 1024,
+        "the metadata refusal must not allocate the file (peak {peak} bytes)"
+    );
+    println!("FA14_SOURCE_PEAK peak_bytes={peak}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// FA-16 (wave-2c): verify-only, reimport and decode callers keep
+/// their memory contracts distinct. Verification streams the
+/// existing hash domain through a bounded buffer, so its peak is
+/// flat in asset size; a same-content reimport holds only the
+/// caller's one offered copy; the decode caller that must return
+/// bytes retains exactly the file's own buffer.
+#[cfg(feature = "presentation")]
+#[test]
+fn fa16_verification_memory_is_bounded_while_decode_retains_the_bytes() {
+    use engine_slice::app::{AssetKind, ProjectService};
+
+    let root = common::temp_root("postrust-fa16-peak");
+    let dir = root.join("project");
+    let project = ProjectService::create(&dir).unwrap();
+
+    let envelope = |payload_len: usize| {
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/admitted-mesh/1");
+        encoder.write_bytes(&vec![0x5a; payload_len]);
+        encoder.into_bytes()
+    };
+    let envelope_len = |payload_len: usize| 8 + "postrust/admitted-mesh/1".len() + 8 + payload_len;
+
+    for payload_len in [0usize, 1, 4096, 1 << 20, 8 << 20, 32 << 20] {
+        let bytes = envelope(payload_len);
+        let registered = project
+            .register_asset(AssetKind::StaticMesh, bytes)
+            .unwrap();
+        let reference = registered.reference;
+
+        // VERIFY-ONLY: bounded buffer, peak independent of size.
+        let scope = common::PeakBytesScope::new();
+        let verified = project.verify_asset(&reference);
+        let verify_peak = scope.peak();
+        drop(scope);
+        assert!(verified.is_ok(), "the stored asset verifies");
+        println!("FA16_VERIFY payload_bytes={payload_len} peak_bytes={verify_peak}");
+        assert!(
+            verify_peak < 1024 * 1024,
+            "verify-only must stay bounded (payload {payload_len}, peak {verify_peak})"
+        );
+
+        // DECODE: the caller needs the bytes, so it retains exactly
+        // the file's own buffer (plus the allocator's granularity).
+        let scope = common::PeakBytesScope::new();
+        let read = project.read_asset(&reference).unwrap();
+        let read_peak = scope.peak();
+        drop(scope);
+        assert_eq!(read.len(), envelope_len(payload_len));
+        println!("FA16_DECODE payload_bytes={payload_len} peak_bytes={read_peak}");
+        assert!(
+            read_peak >= read.len() as u64,
+            "the decode caller retains the bytes it returns"
+        );
+        drop(read);
+    }
+
+    // REIMPORT (same content): the caller's offered bytes are the
+    // one resident copy; the store's verification must not add a
+    // second whole-file allocation.
+    let payload_len = 16usize << 20;
+    let bytes = envelope(payload_len);
+    let first = project
+        .register_asset(AssetKind::StaticMesh, bytes.clone())
+        .unwrap();
+    let scope = common::PeakBytesScope::new();
+    let reused = project
+        .register_asset(AssetKind::StaticMesh, bytes)
+        .unwrap();
+    let reimport_peak = scope.peak();
+    drop(scope);
+    assert_eq!(reused.reference, first.reference);
+    println!("FA16_REIMPORT payload_bytes={payload_len} peak_bytes={reimport_peak}");
+    assert!(
+        reimport_peak < (payload_len as u64) + 4 * 1024 * 1024,
+        "the reimport must not add a second whole-file copy (peak {reimport_peak})"
+    );
+
+    project.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
 }

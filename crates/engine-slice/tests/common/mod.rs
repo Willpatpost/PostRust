@@ -38,10 +38,10 @@ use std::cell::Cell;
 thread_local! {
     static MEASURING: Cell<bool> = const { Cell::new(false) };
     static ALLOC_COUNT: Cell<u64> = const { Cell::new(0) };
-    // (FA-15) The peak-live-bytes counters — the journal reader's
-    // own in-file seam pattern, added to THIS wrapper so the
-    // persistence batteries can instrument a bounded read's
-    // reservation the same way (thread-attributed; inactive unless
+    // The peak-live-bytes counters — the bounded-read
+    // reservation high-water mark, added to THIS wrapper so the
+    // import and persistence batteries can instrument a bounded
+    // read the same way (thread-attributed; inactive unless
     // a `PeakBytesScope` is alive, exactly like the alloc counter).
     static LIVE_BYTES: Cell<u64> = const { Cell::new(0) };
     static PEAK_BYTES: Cell<u64> = const { Cell::new(0) };
@@ -74,7 +74,7 @@ impl Drop for HostAllocScope {
     }
 }
 
-/// (FA-15) Enables peak-live-bytes counting for the current thread
+/// Enables peak-live-bytes counting for the current thread
 /// until dropped — the honest reservation proxy for a bounded read:
 /// the high-water mark of bytes concurrently allocated by THIS
 /// thread inside the scope. The counters start at zero on creation;

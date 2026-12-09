@@ -314,6 +314,8 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             owned_view = {
                 let mut view = snapshot.clone();
                 view.mouse_pressed.clear();
+                view.input_edges
+                    .retain(|edge| !matches!(edge, engine_shell::InputEdge::Press { .. }));
                 view
             };
             &owned_view
@@ -344,14 +346,15 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
             } else {
                 let outcome = state.step_edit(machine_snapshot, extent, logical);
                 translation_moved = outcome.translation_moved;
-                match outcome.drive {
-                    edit::InteractionDrive::Begin => {
-                        app.begin_interaction(edit::VIEWPORT);
+                for drive in &outcome.drives {
+                    match drive {
+                        edit::InteractionDrive::Begin => {
+                            app.begin_interaction(edit::VIEWPORT);
+                        }
+                        edit::InteractionDrive::End => {
+                            app.end_interaction(edit::VIEWPORT);
+                        }
                     }
-                    edit::InteractionDrive::End => {
-                        app.end_interaction(edit::VIEWPORT);
-                    }
-                    edit::InteractionDrive::None => {}
                 }
             }
         }

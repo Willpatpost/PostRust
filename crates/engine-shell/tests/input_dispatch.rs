@@ -13,7 +13,7 @@ mod host_alloc;
 
 use std::time::Duration;
 
-use engine_shell::{InputSnapshot, QuitReason, ShellApp};
+use engine_shell::{InputEdge, InputSnapshot, QuitReason, ShellApp};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::{Keycode, Mod, Scancode};
 use sdl3::mouse::{MouseButton, MouseState};
@@ -577,6 +577,32 @@ fn reusing_an_edited_snapshot_preserves_event_order_and_frame_boundaries() {
             key_repeats: 1,
             mouse_pressed: vec![MouseButton::Right, MouseButton::Left],
             mouse_released: vec![MouseButton::Left, MouseButton::Right],
+            // The same events in their SDL order (FA-18): the two
+            // presses, the two releases, then the two motions.
+            input_edges: vec![
+                InputEdge::Press {
+                    button: MouseButton::Right,
+                    position: (17.0, 24.0),
+                },
+                InputEdge::Press {
+                    button: MouseButton::Left,
+                    position: (17.0, 24.0),
+                },
+                InputEdge::Release {
+                    button: MouseButton::Left,
+                    position: (18.0, 25.0),
+                },
+                InputEdge::Release {
+                    button: MouseButton::Right,
+                    position: (18.0, 25.0),
+                },
+                InputEdge::Motion {
+                    position: (0.0, 0.0),
+                },
+                InputEdge::Motion {
+                    position: (0.0, 0.0),
+                },
+            ],
             look_delta: (2.0, -3.0),
             // The batch's last positioned event — the motion trailing
             // the resize — leaves the pointer at its coordinates,
