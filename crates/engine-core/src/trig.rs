@@ -119,12 +119,16 @@
 //!
 //! ## Consumers
 //!
-//! The five former host-trig sites, and nothing else:
-//! `player::look_direction` (yaw and pitch), `player::step_player`
-//! (turned movement), and `adversary::circuit_waypoint` (the seeded
-//! patrol circuit). The module is `pub(crate)` on purpose: the
-//! public surface stays the callers'; engine-core keeps zero
-//! external dependencies and no new public API.
+//! The five original host-trig sites — `player::look_direction`
+//! (yaw and pitch), `player::step_player` (turned movement), and
+//! `adversary::circuit_waypoint` (the seeded patrol circuit) — and
+//! the residual-trig lane's consumers: `collision::RotatedCollider`
+//! (the yaw frame), the engine-slice camera rotations
+//! (`math::rotation_x/y/z`), the perf-sweep orbit fixture, and the
+//! combat ring fixtures. The module stays private; the single
+//! entry point is re-exported at the crate root ([`crate::sin_cos`])
+//! so the integration tier consumes this exact route — one public
+//! function, no new dependency, and no second implementation.
 
 // The FDLIBM coefficient literals are VERBATIM transcriptions of the
 // published tables (20 significant digits, more than f64
@@ -162,10 +166,11 @@ const C5: f64 = 2.08757232129817482790e-09;
 const C6: f64 = -1.13596475577881948265e-11;
 
 /// `(sin(x), cos(x))` for a finite `f32` angle in radians — the
-/// bit-portable replacement for the five former host-trig sites.
+/// bit-portable replacement for the host-trig sites (re-exported at
+/// the crate root as [`crate::sin_cos`] for the integration tier).
 /// The full behavioral specification lives in the module banner;
 /// the battery below pins it bit-exactly.
-pub(crate) fn sin_cos(x: f32) -> (f32, f32) {
+pub fn sin_cos(x: f32) -> (f32, f32) {
     // Signed zero is exact and explicit: sin(±0) = ±0, cos(±0) = 1.
     // (This is also the fast path the zero-angle scripted class
     // rides — no reduction arithmetic at all.)

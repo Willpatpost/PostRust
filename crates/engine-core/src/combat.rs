@@ -1978,11 +1978,13 @@ mod tests {
                 Shape::Ring => {
                     let angle = index as f32 * 0.6180339; // golden-angle spacing
                     let radius = 24.0;
-                    [
-                        radius * angle.cos(),
-                        rng.range(0.0, 2.0),
-                        radius * angle.sin(),
-                    ]
+                    // The fixture's ring positions feed exact
+                    // equivalence/count assertions, so they ride the
+                    // engine's bit-portable pair: the fixture (and
+                    // its engine-slice twin) is identical on every
+                    // platform instead of inheriting libm ulps.
+                    let (sin_angle, cos_angle) = crate::trig::sin_cos(angle);
+                    [radius * cos_angle, rng.range(0.0, 2.0), radius * sin_angle]
                 }
             };
             let half = rng.range(0.25, 0.6);
@@ -3391,6 +3393,91 @@ mod tests {
                 slope(grid_points),
                 slope(linear_points)
             );
+        }
+    }
+
+    /// The ring fixture's golden bit table: the exact hit-box images
+    /// the bit-portable route produces (the x/z coordinates are the
+    /// fixture's `sin_cos` pair; y and the half-extents are the
+    /// unchanged RNG draws). Measured once at the residual-trig
+    /// landing and frozen: the fixture is test-only, but its exact
+    /// positions feed the equivalence/count assertions, so a
+    /// platform-variant fixture would make those assertions
+    /// platform-variant too. The pre-landing host-libm route differed
+    /// at index 2 only (one ulp, both seeds — the retained
+    /// before/after probe); every other row was already identical.
+    #[test]
+    fn ring_fixture_golden_bits_pin_the_bit_portable_route() {
+        let cases: &[(u64, usize, [u32; 3], [u32; 3])] = &[
+            (
+                0xC0AB_0001,
+                0,
+                [0x41BC_EF23, 0x3E04_FDA8, 0xBEC4_3740],
+                [0x41C3_10DD, 0x3FCA_76B5, 0x3EC4_3740],
+            ),
+            (
+                0xC0AB_0001,
+                1,
+                [0x4199_B801, 0x3F24_11B4, 0x4158_F904],
+                [0x419F_3FA7, 0x4001_0A4C, 0x4164_0850],
+            ),
+            (
+                0xC0AB_0001,
+                2,
+                [0x40EE_B2F9, 0x3F25_AE96, 0x41B1_F1B9],
+                [0x4104_F2C1, 0x3FED_204B, 0x41B8_BE5B],
+            ),
+            (
+                0xC0AB_0001,
+                3,
+                [0xC0E3_FFFE, 0x3ED3_E4A4, 0x41B5_0423],
+                [0xC0C9_5BF6, 0x3FD1_0933, 0x41BB_AD25],
+            ),
+            (
+                0xC0AB_0001,
+                15,
+                [0xC1C0_F46E, 0x3EC3_5874, 0x4052_23DE],
+                [0xC1BA_7C1C, 0x3FF1_9DC5, 0x4082_F33A],
+            ),
+            (
+                0xC0AB_0010,
+                2,
+                [0x40F3_E4D3, 0x3E80_2588, 0x41B3_3E2F],
+                [0x4102_59D4, 0x3FD5_AC6E, 0x41B7_71E5],
+            ),
+        ];
+        for &(seed, index, min_bits, max_bits) in cases {
+            let roster = fixture_roster(seed, 16, Shape::Ring, false);
+            let b = roster[index].hit_box;
+            assert_eq!(
+                [b.min[0].to_bits(), b.min[1].to_bits(), b.min[2].to_bits()],
+                min_bits,
+                "ring fixture seed={seed:#x} index={index} min moved"
+            );
+            assert_eq!(
+                [b.max[0].to_bits(), b.max[1].to_bits(), b.max[2].to_bits()],
+                max_bits,
+                "ring fixture seed={seed:#x} index={index} max moved"
+            );
+        }
+        // The route itself: every ring position's x/z pair is the
+        // engine's bit-portable `sin_cos`, not a host libm call.
+        // Replay the fixture's own RNG draws (y, half, height per
+        // index) to recover the exact half-extent, then pin the
+        // hit-box faces to the pair.
+        let roster = fixture_roster(0xC0AB_0001, 16, Shape::Ring, false);
+        let mut rng = FixtureRng(0xC0AB_0001);
+        for (index, combatant) in roster.iter().enumerate() {
+            let angle = index as f32 * 0.6180339;
+            let (sin_angle, cos_angle) = crate::trig::sin_cos(angle);
+            let _y = rng.range(0.0, 2.0);
+            let half = rng.range(0.25, 0.6);
+            let _height = rng.range(1.2, 2.0);
+            let b = combatant.hit_box;
+            assert_eq!(b.min[0], 24.0 * cos_angle - half, "ring min x {index}");
+            assert_eq!(b.max[0], 24.0 * cos_angle + half, "ring max x {index}");
+            assert_eq!(b.min[2], 24.0 * sin_angle - half, "ring min z {index}");
+            assert_eq!(b.max[2], 24.0 * sin_angle + half, "ring max z {index}");
         }
     }
 }

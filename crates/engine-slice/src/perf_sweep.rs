@@ -317,10 +317,14 @@ fn sweep_adversary_config(population: usize, seed: u64) -> AdversaryConfig {
 /// The deterministic player script: a seeded-phase orbit at the cell's
 /// radius around the spawn center (one full circuit per 180 ticks).
 /// The position is finite by construction (cos/sin of bounded angles).
+/// The pair comes from the engine's bit-portable route (residual-trig)
+/// so the perf workload's positions — and therefore its measurements —
+/// are identical on every platform instead of inheriting libm ulps.
 fn orbit_position(seed: u64, tick: u64, radius: f32) -> [f32; 3] {
     let phase = (seed % 360) as f32;
     let angle = phase + (tick as f32) * (std::f32::consts::TAU / 180.0);
-    [radius * angle.cos(), 0.0, radius * angle.sin()]
+    let (sin_angle, cos_angle) = engine_core::sin_cos(angle);
+    [radius * cos_angle, 0.0, radius * sin_angle]
 }
 
 /// Reads this process's resident set size (kB) — the honest memory
@@ -1121,5 +1125,51 @@ mod tests {
         // 50 depth fill + the chain's one in-flight successor (each
         // execution has already scheduled the next tick's event).
         assert_eq!(spine.pending_count(), 51);
+    }
+
+    /// The orbit fixture's golden bit table: the exact positions the
+    /// bit-portable route produces at representative seed/tick/radius
+    /// points, measured once at the residual-trig landing and frozen.
+    /// The pre-landing host-libm route differed at the seed-359 tick-0
+    /// points (one ulp — the retained before/after probe); every other
+    /// row was already identical. The fixture is measurement-only, but
+    /// its positions drive the perf workload, so a platform-variant
+    /// orbit would make the measurements platform-variant too.
+    #[test]
+    fn orbit_golden_bits_pin_the_bit_portable_route() {
+        let cases: &[(u64, u64, u32, [u32; 3])] = &[
+            (0, 0, 0x40A0_0000, [0x40A0_0000, 0x0000_0000, 0x0000_0000]),
+            (0, 0, 0x41C0_0000, [0x41C0_0000, 0x0000_0000, 0x0000_0000]),
+            (0, 90, 0x40A0_0000, [0xC0A0_0000, 0x0000_0000, 0xB4EA_AC7A]),
+            (
+                0,
+                12_345,
+                0x41C0_0000,
+                [0xC1A6_471A, 0x0000_0000, 0xC13F_FF3E],
+            ),
+            (45, 90, 0x40A0_0000, [0xC028_1A4A, 0x0000_0000, 0xC088_250A]),
+            (359, 0, 0x40A0_0000, [0x4051_289D, 0x0000_0000, 0x4072_2EDF]),
+            (359, 0, 0x41C0_0000, [0x417A_FD8A, 0x0000_0000, 0x4191_4F53]),
+            (
+                1,
+                12_345,
+                0x40A0_0000,
+                [0xBE71_9B6C, 0x0000_0000, 0xC09F_D25F],
+            ),
+        ];
+        for &(seed, tick, radius_bits, expected) in cases {
+            let p = orbit_position(seed, tick, f32::from_bits(radius_bits));
+            assert_eq!(
+                [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()],
+                expected,
+                "orbit seed={seed} tick={tick} radius={radius_bits:#010x} moved"
+            );
+        }
+        // The route itself: the position is the engine pair's.
+        let (sin_angle, cos_angle) = engine_core::sin_cos(359.0 + (std::f32::consts::TAU / 180.0));
+        assert_eq!(
+            orbit_position(359, 1, 5.0),
+            [5.0 * cos_angle, 0.0, 5.0 * sin_angle]
+        );
     }
 }

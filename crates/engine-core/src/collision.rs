@@ -24,9 +24,11 @@
 //! axis order; the segment parameter `t` is invariant under the
 //! rigid local-frame transform, so the rotated slab result is the
 //! exact analog of the AABB slab method; no wall-clock, no RNG. The
-//! rotation frame (`cos`/`sin` of the yaw) is computed ONCE at
+//! rotation frame (`cos`/`sin` of the yaw) comes from the engine's
+//! bit-portable [`crate::trig::sin_cos`] and is computed ONCE at
 //! construction and cached — per-query work is adds and multiplies
-//! only.
+//! only, and the cached frame is identical on every platform (the
+//! former F-27 libm carve-out is closed).
 //!
 //! Coexistence with the axis-aligned world (the byte-identity
 //! guarantee): a [`CollisionWorld`] whose rotated list is EMPTY takes
@@ -123,30 +125,25 @@ impl RotatedCollider {
         if !valid {
             return None;
         }
-        // The residual sin/cos libm site (F-27: the player module's
-        // documented carve-out, mirrored at the source — the module
-        // rules above claim closed-form arithmetic, and this yaw
-        // frame is the one libm step on the path). Construction-time
-        // values, computed ONCE and cached (the frame fields plus the
-        // derived world AABB below) — never recomputed per query.
-        // Every reconstruction re-runs this constructor verbatim:
-        // `from_base_yaw`/`moved_to`/`resized`/`with_yaw` delegate
-        // here, and a rebuild-style reset (the encounter demo's
-        // full-round reset reconstructs the arena's cover pieces)
-        // re-derives the identical cache — the collider is geometry,
-        // never serialized, so no restored frame can drift;
-        // same-binary-same-platform reproducible. Cross-platform
-        // bit-identity is NOT claimed for a world carrying
-        // nonzero-yaw rotated colliders: libm `sin`/`cos` are not
-        // guaranteed bit-portable, and a 1-ulp difference here shifts
-        // the cached frame and AABB bits into every query's exact
-        // narrow phase — the resolution outcomes (player positions,
-        // LOS and fire results) are hashed through `to_bits` by the
-        // player-trace and adversary fingerprints, so a fingerprint
-        // can move; a save byte cannot (the save codecs are
-        // integer-only — the wire encoder has no f32 surface).
-        let cos_yaw = yaw.cos();
-        let sin_yaw = yaw.sin();
+        // The yaw frame from the engine's bit-portable pair (the
+        // residual-trig landing): `sin_cos` is fixed-order IEEE f64
+        // arithmetic with one f32 narrowing, so the cached frame and
+        // every derived AABB bit are identical on every platform —
+        // the fingerprint surface a world with nonzero-yaw rotated
+        // colliders feeds. Construction-time values, computed ONCE
+        // and cached (the frame fields plus the derived world AABB
+        // below) — never recomputed per query. Every reconstruction
+        // re-runs this constructor verbatim: `from_base_yaw`/
+        // `moved_to`/`resized`/`with_yaw` delegate here, and a
+        // rebuild-style reset (the encounter demo's full-round reset
+        // reconstructs the arena's cover pieces) re-derives the
+        // identical cache — the collider is geometry, never
+        // serialized, so no restored frame can drift. Save bytes are
+        // unaffected by construction (the save codecs are
+        // integer-only — the wire encoder has no f32 surface); the
+        // fingerprints that hash query outcomes through `to_bits`
+        // are the surface this route stabilizes.
+        let (sin_yaw, cos_yaw) = crate::trig::sin_cos(yaw);
         let mut aabb_min = [f32::INFINITY; 3];
         let mut aabb_max = [f32::NEG_INFINITY; 3];
         for corner_x in [-half[0], half[0]] {
@@ -2011,5 +2008,43 @@ mod tests {
         // collider no longer answers where it no longer is.
         assert!(!linear.box_overlaps([-0.5, 0.5, -0.5], [0.5, 1.5, 0.5]));
         assert!(!gridded.box_overlaps([-0.5, 0.5, -0.5], [0.5, 1.5, 0.5]));
+    }
+
+    /// The yaw frame's golden bit table: the exact `cos`/`sin` images
+    /// the bit-portable route produces at the consumer angle classes
+    /// (the encounter cover's 30°/60°, the 45° diagonal class, the
+    /// test suite's 0.6/0.7/0.785/1.0/−0.8/2.2 yaws, and zero). The
+    /// values are the `trig::sin_cos` route's, measured once at the
+    /// residual-trig landing and frozen — the same constants on every
+    /// platform because nothing platform-variant is on the path. The
+    /// pre-landing host-libm route agreed at every one of these yaws
+    /// (the retained before/after probe), so this is a route pin, not
+    /// a value migration.
+    #[test]
+    fn yaw_frame_golden_bits_pin_the_bit_portable_route() {
+        let cases: &[(u32, u32, u32)] = &[
+            (0x0000_0000, 0x3F80_0000, 0x0000_0000), // 0
+            (0x3F06_0A92, 0x3F5D_B3D7, 0x3F00_0000), // FRAC_PI_6
+            (0x3F49_0FDB, 0x3F35_04F3, 0x3F35_04F3), // FRAC_PI_4
+            (0x3F86_0A92, 0x3EFF_FFFF, 0x3F5D_B3D8), // FRAC_PI_3
+            (0x3F19_999A, 0x3F53_4932, 0x3F10_8C69), // 0.6
+            (0x3F33_3333, 0x3F43_CCB3, 0x3F24_EB73), // 0.7
+            (0x3F48_F5C3, 0x3F35_1765, 0x3F34_F27F), // 0.785
+            (0x3F80_0000, 0x3F0A_5140, 0x3F57_6AA4), // 1.0
+            (0xBF4C_CCCD, 0x3F32_5B5F, 0xBF37_A4A6), // -0.8
+            (0x400C_CCCD, 0xBF16_A803, 0x3F4E_F99E), // 2.2
+        ];
+        for &(yaw_bits, cos_bits, sin_bits) in cases {
+            let yaw = f32::from_bits(yaw_bits);
+            let collider = RotatedCollider::new([1.0, 2.0, 3.0], [2.0, 1.0, 2.0], yaw)
+                .expect("the golden yaw is finite and positive");
+            assert_eq!(collider.cos_yaw.to_bits(), cos_bits, "cos({yaw}) moved");
+            assert_eq!(collider.sin_yaw.to_bits(), sin_bits, "sin({yaw}) moved");
+            // The route, not a coincidental host agreement: the
+            // cached frame IS the engine pair.
+            let (sin, cos) = crate::trig::sin_cos(yaw);
+            assert_eq!(collider.cos_yaw.to_bits(), cos.to_bits());
+            assert_eq!(collider.sin_yaw.to_bits(), sin.to_bits());
+        }
     }
 }

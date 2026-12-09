@@ -382,11 +382,12 @@ mod tests {
                 Shape::Ring => {
                     let angle = index as f32 * 0.6180339; // golden-angle spacing
                     let radius = 24.0;
-                    [
-                        radius * angle.cos(),
-                        rng.range(0.0, 2.0),
-                        radius * angle.sin(),
-                    ]
+                    // The engine fixture twin's route (residual-trig):
+                    // the same bit-portable pair, so the twin stays
+                    // position-identical to engine-core's fixture on
+                    // every platform.
+                    let (sin_angle, cos_angle) = engine_core::sin_cos(angle);
+                    [radius * cos_angle, rng.range(0.0, 2.0), radius * sin_angle]
                 }
             };
             let (min, max) = adversary_body(base);
@@ -1401,5 +1402,90 @@ mod tests {
              linear 0/0; declined 0/0 (PINNED, double-run identical)",
             first.0, first.1
         );
+    }
+
+    /// The ring twin's golden bit table: the exact hit-box images the
+    /// bit-portable route produces, matching engine-core's fixture
+    /// route position-for-position. Measured once at the
+    /// residual-trig landing and frozen: the pre-landing host-libm
+    /// route differed at index 2 only (one ulp — the retained
+    /// before/after probe); every other row was already identical.
+    /// The twin is test-only, but its positions feed the adoption
+    /// equivalence assertions, so it must stay platform-stable and
+    /// identical to the engine fixture it twins.
+    #[test]
+    fn ring_twin_golden_bits_pin_the_shared_route() {
+        let cases: &[(usize, [u32; 3], [u32; 3])] = &[
+            (
+                0,
+                [0x41BC_6666, 0x0000_0000, 0xBEE6_6666],
+                [0x41C3_999A, 0x3FE6_6666, 0x3EE6_6666],
+            ),
+            (
+                1,
+                [0x4198_E23A, 0x0000_0000, 0x4157_4D77],
+                [0x41A0_156E, 0x3FE6_6666, 0x4165_B3DD],
+            ),
+            (
+                2,
+                [0x40ED_E5D8, 0x0000_0000, 0x41B1_BE70],
+                [0x4105_5952, 0x3FE6_6666, 0x41B8_F1A4],
+            ),
+            (
+                3,
+                [0xC0E5_1460, 0x0000_0000, 0x41B4_BF0A],
+                [0xC0C8_4794, 0x3FE6_6666, 0x41BB_F23E],
+            ),
+            (
+                4,
+                [0xC19A_2892, 0x0000_0000, 0x4167_185D],
+                [0xC192_F55E, 0x3FE6_6666, 0x4175_7EC3],
+            ),
+        ];
+        for &(index, min_bits, max_bits) in cases {
+            let roster = fixture_roster(0xC0AB_0001, 16, Shape::Ring, false);
+            let b = roster[index].hit_box;
+            assert_eq!(
+                [b.min[0].to_bits(), b.min[1].to_bits(), b.min[2].to_bits()],
+                min_bits,
+                "ring twin index={index} min moved"
+            );
+            assert_eq!(
+                [b.max[0].to_bits(), b.max[1].to_bits(), b.max[2].to_bits()],
+                max_bits,
+                "ring twin index={index} max moved"
+            );
+        }
+        // The route itself: the twin's ring x/z pair is the engine's
+        // bit-portable pair (the same call engine-core's fixture
+        // makes), so the two fixtures cannot drift apart.
+        let roster = fixture_roster(0xC0AB_0001, 16, Shape::Ring, false);
+        let half_x = crate::combat_demo::ADVERSARY_HALF[0];
+        let half_z = crate::combat_demo::ADVERSARY_HALF[2];
+        for (index, combatant) in roster.iter().enumerate() {
+            let angle = index as f32 * 0.6180339;
+            let (sin_angle, cos_angle) = engine_core::sin_cos(angle);
+            let b = combatant.hit_box;
+            assert_eq!(
+                b.min[0],
+                24.0 * cos_angle - half_x,
+                "ring twin index={index} min x"
+            );
+            assert_eq!(
+                b.max[0],
+                24.0 * cos_angle + half_x,
+                "ring twin index={index} max x"
+            );
+            assert_eq!(
+                b.min[2],
+                24.0 * sin_angle - half_z,
+                "ring twin index={index} min z"
+            );
+            assert_eq!(
+                b.max[2],
+                24.0 * sin_angle + half_z,
+                "ring twin index={index} max z"
+            );
+        }
     }
 }
