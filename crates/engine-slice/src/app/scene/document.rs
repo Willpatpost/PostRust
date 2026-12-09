@@ -41,6 +41,27 @@
 //! emits only the canonical order and re-encoding a decoded
 //! document is the identity function on bytes.
 //!
+//! THE DEFINITIONS EXTENSION (the wave-1a schema ladder, step 1,
+//! the M5 optional-section precedent): a document that mints asset
+//! definitions carries, AFTER the final object, the definitions
+//! section — its own versioned domain tag, the `u64` definition id
+//! watermark, the `u64` definition count, then each definition's
+//! record (id, name, canonical reference set). The section is
+//! ABSENT while the watermark is virgin (no definition was ever
+//! minted), so a definition-less document's bytes are
+//! BYTE-IDENTICAL to the pre-ladder form and every pre-ladder pin
+//! stands unchanged; a reader that does not know the section
+//! refuses it typed at its own end-of-stream gate, never guessing
+//! across versions. An object instantiates a definition through
+//! its own optional instance-reference section (inside the object
+//! bytes, after the translation — see [`SceneObject`]); the
+//! document's admission refuses a dangling instance reference
+//! typed (one rule, both doors). The definitions collection is
+//! strictly ascending by id under one comparison, every held id
+//! below the watermark (§3.1's law mirrored), and the derived
+//! asset union covers the definitions' reference sets beside the
+//! objects' own.
+//!
 //! IDENTITY (§3.1): ids are positive, unique within a revision,
 //! and allocated from the persisted `next_id` watermark (mint,
 //! then advance) — O(1) allocation with no history scan, and
@@ -48,18 +69,27 @@
 //! the watermark, so a later create cannot collide with an object
 //! an undo may restore. Every decoded object id is below the
 //! watermark; a zero watermark names no future valid id and
-//! refuses typed.
+//! refuses typed. DEFINITION ids carry the identical law on their
+//! own watermark (`next_definition_id`): minted in order, never
+//! reused, never lowered by a removal — the delete-to-empty state
+//! keeps the advanced watermark (the section rides with count 0),
+//! so a restored definition can never collide with an id minted
+//! in between.
 //!
 //! BOUNDED DECODE (§7): the fixed budgets are contract constants —
-//! `MAX_DOCUMENT_OBJECTS` at the count field, the v1 name and
-//! per-object reference caps inherited verbatim through the shared
-//! parse, `MAX_DOCUMENT_ASSETS` on the derived asset-union — and
-//! the decode RESERVE is a mandatory caller budget (the T21 form:
-//! every document-level transient charged at its requested
-//! capacity BEFORE the allocation trusts it, refused typed as
-//! [`SaveError::Limit`] naming the budget; there is no
+//! `MAX_DOCUMENT_OBJECTS` at the count field,
+//! `MAX_DOCUMENT_DEFINITIONS` at the definitions count field, the
+//! v1 name and per-object reference caps inherited verbatim
+//! through the shared parse, `MAX_DOCUMENT_ASSETS` on the derived
+//! asset-union — and the decode RESERVE is a mandatory caller
+//! budget (the T21 form: every document-level transient charged at
+//! its requested capacity BEFORE the allocation trusts it, refused
+//! typed as [`SaveError::Limit`] naming the budget; there is no
 //! `u64::MAX` default anywhere — the F-24 lesson applied to this
-//! anchor from day one).
+//! anchor from day one). The production 64 MiB reserve admits
+//! every at-ceiling composition of all three collections (the
+//! object ceiling 2^16 × 88 plus the definition ceiling
+//! 2^16 × 56 plus the union ceiling 2^20 × 32 ≈ 41 MiB).
 //!
 //! DETERMINISM (§4): fixed field order, `f32` bit patterns with
 //! the finiteness gate, no map-iteration or environment dependence
@@ -76,8 +106,8 @@ use engine_persist::hash::Hash;
 
 use super::super::service::DOCUMENT_DECODE_LIMITS;
 use super::{
-    AssetRef, MAX_OBJECT_NAME_BYTES, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN, SceneObject,
-    admit_reference_count, admit_reference_step,
+    AssetRef, DEFINITIONS_SECTION_DOMAIN, MAX_OBJECT_NAME_BYTES, SCENE_DOCUMENT_DOMAIN,
+    SCENE_DOMAIN, SceneDefinition, SceneObject, admit_reference_count, admit_reference_step,
 };
 
 /// The v2 document's schema version (§2.1 row 2, OD-9's dual gate:
@@ -92,6 +122,15 @@ const DOCUMENT_VERSION: u32 = 2;
 /// Ratchetable only via a versioned migration (OD-5), never
 /// silently.
 const MAX_DOCUMENT_OBJECTS: u64 = 1 << 16;
+
+/// The documented maximum for the document's definition
+/// collection (the ladder's step 1, §7's discipline applied to the
+/// new collection): the `read_count` ceiling at the definitions
+/// count field, checked together with the bytes remaining before
+/// any allocation trusts the value — the same class as the object
+/// ceiling, sized so the production reserve admits every
+/// at-ceiling composition of all three collections.
+const MAX_DOCUMENT_DEFINITIONS: u64 = 1 << 16;
 
 /// The documented maximum for the document's DERIVED asset table —
 /// the distinct-identity union over every object's references
@@ -199,6 +238,54 @@ fn admit_fields(id: u64, name: &str, translation: &[f32; 3]) -> Result<(), SaveE
     Ok(())
 }
 
+/// The definition-field integrity gate (the ladder's step 1): a
+/// positive id and a non-blank name — the object gate's own shape,
+/// the definition entity's own typed refusal (the shared name
+/// byte-length bound rides [`admit_name`] and the wire door's
+/// `read_str` form, ONE rule for every name in the document).
+fn admit_definition_fields(id: u64, name: &str) -> Result<(), SaveError> {
+    if id == 0 || name.trim().is_empty() {
+        return Err(SaveError::Integrity("editor-scene/invalid-definition"));
+    }
+    Ok(())
+}
+
+/// The instance-reference rule (the ladder's step 1, one rule both
+/// doors): an object's optional definition reference must name a
+/// definition THIS document holds — a reference to an absent
+/// definition is a dangling authoring pointer, refused with the
+/// decoder's own typed integrity error (fail-closed, never
+/// partially loaded; the plan's missing-definition case).
+fn admit_instance(
+    definition: Option<u64>,
+    definitions: &[SceneDefinition],
+) -> Result<(), SaveError> {
+    if let Some(id) = definition
+        && !definitions.iter().any(|held| held.id == id)
+    {
+        return Err(SaveError::Integrity("editor-scene/unknown-definition"));
+    }
+    Ok(())
+}
+
+/// The definition-reference admission (the ladder's step 1, one
+/// rule both doors): a definition's reference set is NEVER empty —
+/// a definition exists to share art, the encoder never emits an
+/// empty collection, and the wire door's own parse refuses one
+/// (`empty-asset-section`, the identical error here — one
+/// canonical refusal, never a value the encode would strand) —
+/// then the ONE shared count and pair rules every reference
+/// collection passes. (An OBJECT's empty set is the legal
+/// assetless form; a definition's is not — the entity exists to
+/// hold art, which is why this rule is the definition's own and
+/// not a change to the shared object form.)
+fn admit_definition_references(assets: &[AssetRef]) -> Result<(), SaveError> {
+    if assets.is_empty() {
+        return Err(SaveError::Integrity("editor-scene/empty-asset-section"));
+    }
+    admit_references(assets)
+}
+
 /// The per-object reference-section admission (§2.1 row 5e): the
 /// ONE count rule and the ONE pair rule the stream parse itself
 /// consumes (the parent's `admit_reference_count` /
@@ -216,20 +303,25 @@ fn admit_references(assets: &[AssetRef]) -> Result<(), SaveError> {
 }
 
 /// The document-level budget admission (§7 rows 1, 4, and 5) under
-/// an explicit reserve: the object-count ceiling and the TWO T21
-/// reserve charges the decode's own ledger runs (the object
-/// collection and the asset-union dedup pass, each charged at its
-/// requested capacity) — the same arithmetic, one canonical form
-/// both the decode and the value seams consume. Pure arithmetic:
-/// no allocation. The dedup-pass charge is the review's blocker-2
-/// blind spot made good — a heavily-shared document whose UNION is
-/// small but whose TOTAL reference count exceeds the reserve is a
-/// payload the production decode refuses, so the admission refuses
-/// it too (FA-05: a legal identity never carries an unreadable
-/// payload).
+/// an explicit reserve: the object-count and definition-count
+/// ceilings and the THREE T21 reserve charges the decode's own
+/// ledger runs (the object collection, the definition collection,
+/// and the asset-union dedup pass over BOTH collections' total
+/// references, each charged at its requested capacity) — the same
+/// arithmetic, one canonical form both the decode and the value
+/// seams consume. Pure arithmetic: no allocation. The dedup-pass
+/// charge is the review's blocker-2 blind spot made good — a
+/// heavily-shared document whose UNION is small but whose TOTAL
+/// reference count exceeds the reserve is a payload the production
+/// decode refuses, so the admission refuses it too (FA-05: a legal
+/// identity never carries an unreadable payload). A collection at
+/// zero charges zero: a definition-less document's budget
+/// arithmetic is the pre-ladder arithmetic exactly.
 fn admit_collection_budgets(
     object_count: u64,
-    total_references: u64,
+    total_object_references: u64,
+    definition_count: u64,
+    total_definition_references: u64,
     limits: &DocumentDecodeLimits,
 ) -> Result<(), SaveError> {
     if object_count > MAX_DOCUMENT_OBJECTS {
@@ -240,6 +332,14 @@ fn admit_collection_budgets(
             max: MAX_DOCUMENT_OBJECTS,
         });
     }
+    if definition_count > MAX_DOCUMENT_DEFINITIONS {
+        return Err(SaveError::Limit {
+            section: DEFINITIONS_SECTION_DOMAIN,
+            kind: "document definition count",
+            value: definition_count,
+            max: MAX_DOCUMENT_DEFINITIONS,
+        });
+    }
     let mut reserved = 0;
     charge_reserve(
         object_count * size_of::<SceneObject>() as u64,
@@ -248,7 +348,13 @@ fn admit_collection_budgets(
         &mut reserved,
     )?;
     charge_reserve(
-        total_references * size_of::<AssetRef>() as u64,
+        definition_count * size_of::<SceneDefinition>() as u64,
+        "definition collection reservation",
+        limits,
+        &mut reserved,
+    )?;
+    charge_reserve(
+        (total_object_references + total_definition_references) * size_of::<AssetRef>() as u64,
         "asset union dedup pass reservation",
         limits,
         &mut reserved,
@@ -257,20 +363,37 @@ fn admit_collection_budgets(
 }
 
 /// The derived-union ceiling (§7 row 4) — the exact dedup pass
-/// ONLY when the total reference count exceeds the ceiling (the
-/// union is then at most the total, so the exact pass is the only
-/// way to know; an ordinary document never pays it). The pass is
-/// the decode's own sort-and-dedup over the same (identity,
-/// pipeline) total order — one canonical form.
-fn admit_union_ceiling(objects: &[SceneObject]) -> Result<(), SaveError> {
+/// ONLY when the total reference count (objects' own plus the
+/// definitions') exceeds the ceiling (the union is then at most
+/// the total, so the exact pass is the only way to know; an
+/// ordinary document never pays it). The pass is the decode's own
+/// sort-and-dedup over the same (identity, pipeline) total order —
+/// one canonical form, now flat-mapping the definitions'
+/// reference sets beside the objects' (a held definition's art is
+/// referenced art: the derived table and the backup inventory
+/// count it, whether or not an instance currently names it — the
+/// conservative union an undo window can always reach).
+fn admit_union_ceiling(
+    objects: &[SceneObject],
+    definitions: &[SceneDefinition],
+) -> Result<(), SaveError> {
     let total_references: u64 = objects
         .iter()
         .map(|object| object.assets.len() as u64)
-        .sum();
+        .sum::<u64>()
+        + definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum::<u64>();
     if total_references > MAX_DOCUMENT_ASSETS {
         let mut union: Vec<AssetRef> = objects
             .iter()
             .flat_map(|object| object.assets.iter().copied())
+            .chain(
+                definitions
+                    .iter()
+                    .flat_map(|definition| definition.assets.iter().copied()),
+            )
             .collect();
         union.sort_unstable_by_key(|reference| (reference.hash, reference.kind.discriminant()));
         union.dedup();
@@ -301,7 +424,10 @@ fn admit_union_ceiling(objects: &[SceneObject]) -> Result<(), SaveError> {
 /// canonical wire order (ascending by id), and the invariant is
 /// locally provable: every constructor (decode, migration,
 /// `create`) inserts through a partition point, and decode
-/// additionally refuses any non-ascending stream.
+/// additionally refuses any non-ascending stream. The DEFINITIONS
+/// collection carries the identical discipline on its own
+/// watermark (the ladder's step 1): kept-sorted ascending by id,
+/// never-reuse, the section riding only once a mint has happened.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneDocument {
     /// The id watermark: the next id `create` mints. Positive,
@@ -311,6 +437,14 @@ pub struct SceneDocument {
     /// The objects, strictly ascending by id (the canonical order
     /// the wire carries).
     objects: Vec<SceneObject>,
+    /// The definition id watermark: the next id
+    /// `create_definition` mints — §3.1's law mirrored (positive,
+    /// monotone, never lowered by a removal; virgin at 1, which is
+    /// the definitions section's ABSENT form on the wire).
+    next_definition_id: u64,
+    /// The held asset definitions, strictly ascending by id (the
+    /// canonical order the wire carries).
+    definitions: Vec<SceneDefinition>,
 }
 
 /// The wire: the `/2` header and each object's exact v1 bytes
@@ -321,7 +455,14 @@ impl SceneDocument {
     /// the schema version, the watermark, the count, then every
     /// object's v1 bytes VERBATIM (the embed property — the v1
     /// born/moved pins remain the object-level witnesses inside
-    /// the document bytes at a fixed offset). Identical logical
+    /// the document bytes at a fixed offset), then — only once a
+    /// definition mint has happened — the definitions section
+    /// (its tag, the definition watermark, the count, and each
+    /// definition's record). A definition-less document encodes
+    /// BYTE-IDENTICALLY to the pre-ladder form; a document that
+    /// minted definitions and removed them all still encodes the
+    /// section (count 0, the advanced watermark) so the
+    /// never-reuse law survives the round trip. Identical logical
     /// documents encode byte-identically on every platform.
     pub fn encode(&self) -> Vec<u8> {
         let mut encoder = Encoder::new();
@@ -331,6 +472,20 @@ impl SceneDocument {
         encoder.write_count(self.objects.len());
         for object in &self.objects {
             object.encode_into(&mut encoder);
+        }
+        if self.next_definition_id > 1 {
+            encoder.write_str(DEFINITIONS_SECTION_DOMAIN);
+            encoder.write_u64(self.next_definition_id);
+            encoder.write_count(self.definitions.len());
+            for definition in &self.definitions {
+                encoder.write_u64(definition.id);
+                encoder.write_str(&definition.name);
+                encoder.write_count(definition.assets.len());
+                for reference in &definition.assets {
+                    encoder.write_u64(reference.kind.discriminant());
+                    encoder.write_bytes(reference.hash.as_bytes());
+                }
+            }
         }
         encoder.into_bytes()
     }
@@ -434,41 +589,94 @@ impl SceneDocument {
             objects.push(object);
             pending = trailing;
         }
-        // A tag the last object's parse consumed but no object
-        // claimed is trailing bytes wearing a tag: the parse
-        // consumed exactly its length prefix plus the tag, which
-        // `finish` can no longer see, so the loop refuses it here
-        // with the byte count it occupied (§2.1 row 6).
-        if let Some(observed) = pending {
-            return Err(SaveError::Trailing {
-                leftover: 8 + observed.len() as u64,
-            });
+        // The definitions section (the ladder's step 1): a tag the
+        // last object's parse consumed and handed back is the
+        // section's leading tag — parsed here; any OTHER pending
+        // tag is trailing bytes wearing a tag: the parse consumed
+        // exactly its length prefix plus the tag, which `finish`
+        // can no longer see, so the loop refuses it here with the
+        // byte count it occupied (§2.1 row 6, the refusal shape the
+        // pre-ladder corpus pins).
+        let mut definitions: Vec<SceneDefinition> = Vec::new();
+        let mut next_definition_id = 1;
+        let mut definitions_parsed = false;
+        match pending.take() {
+            Some(tag) if tag == DEFINITIONS_SECTION_DOMAIN => {
+                let parsed = parse_definitions_section(&mut decoder, &mut reserved, limits)?;
+                definitions = parsed.0;
+                next_definition_id = parsed.1;
+                definitions_parsed = true;
+            }
+            Some(observed) => {
+                return Err(SaveError::Trailing {
+                    leftover: 8 + observed.len() as u64,
+                });
+            }
+            None => {}
+        }
+        // The last object's parse may have ended at one of its own
+        // sections with the definitions collection still ahead
+        // (pending consumed nothing there): bytes remain, and the
+        // house Decoder cannot peek without consuming. Read the
+        // leading tag; a read that FAILS is exactly the malformed
+        // trailing bytes `finish` itself would refuse by count, so
+        // the refusal reports the same Trailing shape finish
+        // produces — the pre-ladder behavior for a byte tail after
+        // a section, preserved bit-for-bit.
+        if !definitions_parsed && decoder.remaining() > 0 {
+            let leftover = decoder.remaining() as u64;
+            let observed = decoder.read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag");
+            match observed {
+                Ok(tag) if tag == DEFINITIONS_SECTION_DOMAIN => {
+                    let parsed = parse_definitions_section(&mut decoder, &mut reserved, limits)?;
+                    definitions = parsed.0;
+                    next_definition_id = parsed.1;
+                }
+                _ => {
+                    return Err(SaveError::Trailing { leftover });
+                }
+            }
         }
         decoder.finish()?;
         // The derived asset union (§2.2/§7): the dedup pass charged
         // at its requested capacity before any reservation trusts
-        // it (T21 charge two — the ledger is the decode's own), then
+        // it (T21 charge — the ledger is the decode's own), then
         // the ONE shared union ceiling (admit_union_ceiling — the
         // same canonical form every value seam consumes; the exact
         // dedup pass runs only when the total exceeds the ceiling,
         // so an ordinary decode allocates nothing here). The
-        // per-object reference vectors are not document-level
-        // transients: each is bounded by the v1 section's own 4096
-        // ceiling inside the shared parse (the inherited gate), so
-        // the ledger charges exactly the two transients this decode
-        // itself creates.
-        let total_references: u64 = objects
+        // per-object reference vectors and the per-definition
+        // reference sets are not document-level transients: each is
+        // bounded by the v1 section's own 4096 ceiling inside the
+        // shared parse (the inherited gate), so the ledger charges
+        // exactly the transients this decode itself creates. The
+        // instance-reference admission (one rule, both doors) runs
+        // beside the union check — the cross-collection invariants,
+        // once both collections exist.
+        let total_object_references: u64 = objects
             .iter()
             .map(|object| object.assets.len() as u64)
             .sum();
+        let total_definition_references: u64 = definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum();
         charge_reserve(
-            total_references * size_of::<AssetRef>() as u64,
+            (total_object_references + total_definition_references) * size_of::<AssetRef>() as u64,
             "asset union dedup pass reservation",
             limits,
             &mut reserved,
         )?;
-        admit_union_ceiling(&objects)?;
-        Ok(Self { next_id, objects })
+        admit_union_ceiling(&objects, &definitions)?;
+        for object in &objects {
+            admit_instance(object.definition, &definitions)?;
+        }
+        Ok(Self {
+            next_id,
+            objects,
+            next_definition_id,
+            definitions,
+        })
     }
 
     /// The explicit v1→v2 migration (§5.6, upgrade-on-next-save):
@@ -483,18 +691,104 @@ impl SceneDocument {
     /// encode the reader would refuse). An object at the id ceiling
     /// cannot name a next id and refuses typed
     /// ([`SaveError::Overflow`]) — the failed-migration refusal.
+    /// The migrated document is definition-less with the VIRGIN
+    /// definition watermark (the pre-ladder form byte-identically:
+    /// the definitions section is absent, and the v1 born/moved
+    /// pins below remain the migration's byte-level witnesses).
     pub fn from_v1_object(object: &SceneObject) -> Result<Self, SaveError> {
         admit_name(&object.name)?;
         admit_fields(object.id, &object.name, &object.translation)?;
         admit_references(&object.assets)?;
+        admit_instance(object.definition, &[])?;
         let next_id = object.id.checked_add(1).ok_or(SaveError::Overflow {
             section: SCENE_DOCUMENT_DOMAIN,
         })?;
         Ok(Self {
             next_id,
             objects: vec![object.clone()],
+            next_definition_id: 1,
+            definitions: Vec::new(),
         })
     }
+}
+
+/// Parses the document's definitions section AFTER its leading
+/// tag has been consumed (either handed back by the final object's
+/// parse or read fresh at the section boundary) — the definition
+/// id watermark, the count under its own ceiling and the T21
+/// reserve charge, then each record: the id (below the watermark,
+/// §3.1 mirrored), the name (the ONE name bound, the wire door's
+/// `read_str` form with the rule's own error identity), the
+/// canonical reference set (the shared pair parse), and the
+/// field-integrity gate. One comparison per collection enforces
+/// the ascending order and the no-duplicate rule. A section whose
+/// watermark is zero names no future valid definition id and
+/// refuses typed; a PRESENT section at the virgin watermark (1)
+/// is a noncanonical form the encoder never emits (the section
+/// rides only once a mint has happened) and refuses typed, never
+/// repaired.
+fn parse_definitions_section(
+    decoder: &mut Decoder,
+    reserved: &mut u64,
+    limits: &DocumentDecodeLimits,
+) -> Result<(Vec<SceneDefinition>, u64), SaveError> {
+    let next_definition_id = decoder.read_u64()?;
+    if next_definition_id == 0 {
+        return Err(SaveError::Integrity(
+            "editor-scene/invalid-definition-watermark",
+        ));
+    }
+    let count = decoder.read_count(
+        MAX_DOCUMENT_DEFINITIONS,
+        DEFINITIONS_SECTION_DOMAIN,
+        "document definition count",
+    )?;
+    charge_reserve(
+        count * size_of::<SceneDefinition>() as u64,
+        "definition collection reservation",
+        limits,
+        reserved,
+    )?;
+    let mut definitions: Vec<SceneDefinition> = Vec::with_capacity(count as usize);
+    for seq in 0..count {
+        let id = decoder.read_u64()?;
+        let name = decoder
+            .read_str(MAX_OBJECT_NAME_BYTES, SCENE_DOMAIN)?
+            .to_owned();
+        let assets = SceneObject::parse_reference_section(decoder)?;
+        admit_definition_fields(id, &name)?;
+        // §3.1's per-revision invariant, mirrored: every held
+        // definition id is below the watermark (an id at or above
+        // it was never minted by this document's history).
+        if id >= next_definition_id {
+            return Err(SaveError::Integrity(
+                "editor-scene/definition-id-above-watermark",
+            ));
+        }
+        // The collection is strictly ascending by id — one
+        // comparison enforces both the order and the no-duplicate
+        // rule, the object law mirrored.
+        if let Some(previous) = definitions.last() {
+            if previous.id == id {
+                return Err(SaveError::Duplicate {
+                    section: DEFINITIONS_SECTION_DOMAIN,
+                    seq,
+                });
+            }
+            if previous.id > id {
+                return Err(SaveError::Order {
+                    section: DEFINITIONS_SECTION_DOMAIN,
+                });
+            }
+        }
+        definitions.push(SceneDefinition { id, name, assets });
+    }
+    if next_definition_id == 1 {
+        return Err(SaveError::Integrity(
+            "editor-scene/virgin-definitions-section",
+        ));
+    }
+    Ok((definitions, next_definition_id))
 }
 
 // The value surface: the empty document, the service's edit
@@ -504,11 +798,16 @@ impl SceneDocument {
 impl SceneDocument {
     /// The empty document (OD-1, owner-ruled ALLOW): zero objects,
     /// watermark 1 — deletion-to-empty is a product state, and the
-    /// watermark keeps the never-reuse law through it.
+    /// watermark keeps the never-reuse law through it. The
+    /// definition collection is likewise empty at the VIRGIN
+    /// definition watermark (the definitions section's absent
+    /// form).
     pub const fn empty() -> Self {
         Self {
             next_id: 1,
             objects: Vec::new(),
+            next_definition_id: 1,
+            definitions: Vec::new(),
         }
     }
 
@@ -525,21 +824,31 @@ impl SceneDocument {
     /// past `MAX_DOCUMENT_OBJECTS` (a document the reader would
     /// refuse at reopen is never constructed). At the identity
     /// ceiling the watermark can name no successor, so the mint
-    /// refuses typed before any mutation.
+    /// refuses typed before any mutation. A minted object is
+    /// definition-less (instantiate through the edit seam).
     pub fn create(&mut self, name: String, translation: [f32; 3]) -> Result<u64, SaveError> {
         // The collection budgets (§7 rows 1 and 5): the mint that
         // would push the count past the ceiling — or the resulting
         // collection past the production reserve — refuses typed
         // BEFORE any mutation, the decoder's own errors at the seam
-        // where the collection would grow.
-        let total_references: u64 = self
+        // where the collection would grow. The definitions
+        // collection is untouched by an object mint; its stats
+        // ride the same one canonical budget form.
+        let total_object_references: u64 = self
             .objects
             .iter()
             .map(|object| object.assets.len() as u64)
             .sum();
+        let total_definition_references: u64 = self
+            .definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum();
         admit_collection_budgets(
             self.objects.len() as u64 + 1,
-            total_references,
+            total_object_references,
+            self.definitions.len() as u64,
+            total_definition_references,
             &DOCUMENT_DECODE_LIMITS,
         )?;
         // The field rules (the minted id is positive by construction
@@ -560,6 +869,7 @@ impl SceneDocument {
                 name,
                 translation,
                 assets: Vec::new(),
+                definition: None,
             },
         );
         Ok(minted)
@@ -585,7 +895,9 @@ impl SceneDocument {
     /// document's history minted — strictly below the watermark,
     /// never a fresh id (that is [`Self::create`]'s) — and not
     /// currently held; the value passes the SAME admission every
-    /// object passes (FA-05's one rule set), and the collection
+    /// object passes (FA-05's one rule set — including the
+    /// instance-reference rule: the restored object may name only
+    /// a definition this document holds), and the collection
     /// caps admit the restored collection. The input document is
     /// untouched on every path.
     pub fn with_restored_object(&self, object: SceneObject) -> Result<Self, SaveError> {
@@ -595,6 +907,7 @@ impl SceneDocument {
         admit_name(&object.name)?;
         admit_fields(object.id, &object.name, &object.translation)?;
         admit_references(&object.assets)?;
+        admit_instance(object.definition, &self.definitions)?;
         let at = self
             .objects
             .partition_point(|existing| existing.id < object.id);
@@ -610,17 +923,24 @@ impl SceneDocument {
         }
         let mut restored = self.clone();
         restored.objects.insert(at, object);
-        let total_references: u64 = restored
+        let total_object_references: u64 = restored
             .objects
             .iter()
             .map(|object| object.assets.len() as u64)
             .sum();
+        let total_definition_references: u64 = restored
+            .definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum();
         admit_collection_budgets(
             restored.objects.len() as u64,
-            total_references,
+            total_object_references,
+            restored.definitions.len() as u64,
+            total_definition_references,
             &DOCUMENT_DECODE_LIMITS,
         )?;
-        admit_union_ceiling(&restored.objects)?;
+        admit_union_ceiling(&restored.objects, &restored.definitions)?;
         Ok(restored)
     }
 
@@ -637,8 +957,10 @@ impl SceneDocument {
     /// admission rule is re-applied through the one shared rule set
     /// (FA-05): the watermark law, the name bound, the field
     /// integrity gate, the per-object reference ceiling and
-    /// canonical order, and the document-level collection caps —
-    /// the object count and the derived asset union — so a
+    /// canonical order, the instance-reference rule (the
+    /// replacement may name only a definition this document holds —
+    /// the ladder's step 1), and the document-level collection
+    /// caps — the object count and the derived asset union — so a
     /// replacement can never produce a document whose encode the
     /// reader would refuse. The replacement is installed at the
     /// canonical position; the input document is untouched on every
@@ -650,6 +972,7 @@ impl SceneDocument {
         admit_name(&object.name)?;
         admit_fields(object.id, &object.name, &object.translation)?;
         admit_references(&object.assets)?;
+        admit_instance(object.definition, &self.definitions)?;
         let at = self
             .objects
             .partition_point(|existing| existing.id < object.id);
@@ -664,17 +987,24 @@ impl SceneDocument {
         // replacement, but the total reference count and the
         // derived union can grow past their ceilings — the decoder's
         // own errors, refused before the edited value is returned.
-        let total_references: u64 = edited
+        let total_object_references: u64 = edited
             .objects
             .iter()
             .map(|object| object.assets.len() as u64)
             .sum();
+        let total_definition_references: u64 = edited
+            .definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum();
         admit_collection_budgets(
             edited.objects.len() as u64,
-            total_references,
+            total_object_references,
+            edited.definitions.len() as u64,
+            total_definition_references,
             &DOCUMENT_DECODE_LIMITS,
         )?;
-        admit_union_ceiling(&edited.objects)?;
+        admit_union_ceiling(&edited.objects, &edited.definitions)?;
         Ok(edited)
     }
 
@@ -689,36 +1019,64 @@ impl SceneDocument {
     /// the service's pre-append validation (FA-05: every appended
     /// revision is a payload the production decode accepts, so a
     /// value decoded under larger caller limits cannot be appended
-    /// — the review's blocker-2 second half). Every per-object rule
-    /// and every document-level budget runs: the same canonical
-    /// forms the value seams and the decoder consume.
+    /// — the review's blocker-2 second half). Every per-object
+    /// rule, every per-definition rule, the instance-reference
+    /// rule, and every document-level budget runs: the same
+    /// canonical forms the value seams and the decoder consume.
     pub fn admit(&self, limits: &DocumentDecodeLimits) -> Result<(), SaveError> {
         for object in &self.objects {
             admit_name(&object.name)?;
             admit_fields(object.id, &object.name, &object.translation)?;
             admit_references(&object.assets)?;
+            admit_instance(object.definition, &self.definitions)?;
         }
-        let total_references: u64 = self
+        for definition in &self.definitions {
+            admit_name(&definition.name)?;
+            admit_definition_fields(definition.id, &definition.name)?;
+            admit_definition_references(&definition.assets)?;
+        }
+        let total_object_references: u64 = self
             .objects
             .iter()
             .map(|object| object.assets.len() as u64)
             .sum();
-        admit_collection_budgets(self.objects.len() as u64, total_references, limits)?;
-        admit_union_ceiling(&self.objects)
+        let total_definition_references: u64 = self
+            .definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum();
+        admit_collection_budgets(
+            self.objects.len() as u64,
+            total_object_references,
+            self.definitions.len() as u64,
+            total_definition_references,
+            limits,
+        )?;
+        admit_union_ceiling(&self.objects, &self.definitions)
     }
 
     /// The derived asset table (§2.2, OD-2): the deduplicated union
-    /// of the per-object reference sets, ascending — computed on
-    /// access from the objects, never a stored field, so there is
-    /// no table-vs-refs consistency to validate and no second
-    /// canonical form to drift. The union's SIZE is bounded at
-    /// decode ([`MAX_DOCUMENT_ASSETS`]); this accessor only
-    /// derives what decode already admitted.
+    /// of the per-object reference sets AND the held definitions'
+    /// reference sets, ascending — computed on access from the
+    /// collections, never a stored field, so there is no
+    /// table-vs-refs consistency to validate and no second
+    /// canonical form to drift. A held definition's art is
+    /// referenced art whether or not an instance currently names
+    /// it (the conservative union an undo window can always
+    /// reach — the backup inventory's completeness oracle). The
+    /// union's SIZE is bounded at decode
+    /// ([`MAX_DOCUMENT_ASSETS`]); this accessor only derives what
+    /// decode already admitted.
     pub fn asset_table(&self) -> Vec<AssetRef> {
         let mut table: Vec<AssetRef> = self
             .objects
             .iter()
             .flat_map(|object| object.assets.iter().copied())
+            .chain(
+                self.definitions
+                    .iter()
+                    .flat_map(|definition| definition.assets.iter().copied()),
+            )
             .collect();
         // The total order is (identity, pipeline): deterministic
         // even in the future shape where two admitted pipelines
@@ -731,6 +1089,191 @@ impl SceneDocument {
         table.sort_unstable_by_key(|reference| (reference.hash, reference.kind.discriminant()));
         table.dedup();
         table
+    }
+
+    /// The definition id watermark (the next id
+    /// [`Self::create_definition`] mints) — §3.1's law mirrored:
+    /// positive, monotone, never lowered by a removal; virgin at
+    /// 1, the definitions section's ABSENT wire form.
+    pub const fn next_definition_id(&self) -> u64 {
+        self.next_definition_id
+    }
+
+    /// The held asset definitions, ascending by id — the canonical
+    /// order the wire carries, shared read-only.
+    pub fn definitions(&self) -> &[SceneDefinition] {
+        &self.definitions
+    }
+
+    /// Finds one held definition by its stable ID — the outliner's
+    /// row identity for a definition, stable across reorder,
+    /// delete, and reopen.
+    pub fn definition_with(&self, id: u64) -> Option<&SceneDefinition> {
+        self.definitions
+            .iter()
+            .find(|definition| definition.id == id)
+    }
+
+    /// Mints one asset definition (the ladder's step 1, §3.1's law
+    /// mirrored): the id is the definition watermark, the watermark
+    /// then advances — O(1), no history scan — and the definition
+    /// is inserted at the collection's canonical position. The
+    /// admission rules are the decoder's own, one rule set never
+    /// two (FA-05): the collection ceiling and the T21 budget
+    /// arithmetic first, then the name bound, the field integrity
+    /// gate, and the reference-section rules — a blank or
+    /// over-256-byte name, a non-canonical or empty reference set,
+    /// or a document at the definition-count ceiling refuses typed
+    /// having mutated nothing. At the identity ceiling the
+    /// watermark can name no successor, so the mint refuses typed
+    /// before any mutation.
+    pub fn create_definition(
+        &mut self,
+        name: String,
+        assets: Vec<AssetRef>,
+    ) -> Result<u64, SaveError> {
+        let total_object_references: u64 = self
+            .objects
+            .iter()
+            .map(|object| object.assets.len() as u64)
+            .sum();
+        let total_definition_references: u64 = self
+            .definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum();
+        admit_collection_budgets(
+            self.objects.len() as u64,
+            total_object_references,
+            self.definitions.len() as u64 + 1,
+            total_definition_references + assets.len() as u64,
+            &DOCUMENT_DECODE_LIMITS,
+        )?;
+        admit_definition_references(&assets)?;
+        // The field rules (the minted id is positive by construction
+        // — the watermark starts at 1 and never lowers — so the
+        // integrity gate's id clause is satisfied by the mint
+        // itself; the rule still runs as the one shared predicate).
+        admit_name(&name)?;
+        admit_definition_fields(self.next_definition_id, &name)?;
+        // The derived-union ceiling (the decode's own check, one
+        // canonical form): the candidate collection — every held
+        // definition's references plus the mint's — beside the
+        // objects' own. The collection clone is the with_object
+        // precedent's own value-producing cost shape (bounded by
+        // the definition ceiling; the mint is an authoring
+        // operation, never a hot path), and the refusal fires
+        // BEFORE any mutation (the preservation rule).
+        let mut candidate = self.definitions.clone();
+        candidate.push(SceneDefinition {
+            id: self.next_definition_id,
+            name,
+            assets,
+        });
+        admit_union_ceiling(&self.objects, &candidate)?;
+        let minted = self.next_definition_id;
+        self.next_definition_id =
+            self.next_definition_id
+                .checked_add(1)
+                .ok_or(SaveError::Overflow {
+                    section: DEFINITIONS_SECTION_DOMAIN,
+                })?;
+        let record = candidate
+            .pop()
+            .expect("the candidate record was just pushed");
+        let at = self
+            .definitions
+            .partition_point(|definition| definition.id < minted);
+        self.definitions.insert(at, record);
+        Ok(minted)
+    }
+
+    /// Removes the definition with this id. The watermark is NEVER
+    /// lowered (§3.1 mirrored: never-reuse — a later create cannot
+    /// collide with a definition an undo may restore, so the
+    /// delete-to-empty state still encodes the section with count 0
+    /// and the advanced watermark); an unknown id refuses typed. A
+    /// definition an object still instantiates refuses the removal
+    /// (the instance-reference rule: the successor would carry a
+    /// dangling reference — a document whose decode refuses; the
+    /// caller detaches the instances first).
+    pub fn remove_definition(&mut self, id: u64) -> Result<(), SaveError> {
+        if self
+            .objects
+            .iter()
+            .any(|object| object.definition == Some(id))
+        {
+            return Err(SaveError::Integrity("editor-scene/definition-in-use"));
+        }
+        let at = self
+            .definitions
+            .partition_point(|definition| definition.id < id);
+        if self
+            .definitions
+            .get(at)
+            .is_some_and(|definition| definition.id == id)
+        {
+            self.definitions.remove(at);
+            Ok(())
+        } else {
+            Err(SaveError::Integrity("editor-scene/unknown-definition"))
+        }
+    }
+
+    /// Restores a previously-removed definition at its ORIGINAL id
+    /// — the value-level structural inverse of
+    /// [`Self::remove_definition`] (the ladder's
+    /// undo-of-definition-removal primitive). The id must be one
+    /// this document's history minted — strictly below the
+    /// definition watermark, never a fresh id (that is
+    /// [`Self::create_definition`]'s) — and not currently held;
+    /// the value passes the SAME admission every definition passes
+    /// (FA-05's one rule set), and the collection caps admit the
+    /// restored collection. The input document is untouched on
+    /// every path.
+    pub fn with_restored_definition(&self, definition: SceneDefinition) -> Result<Self, SaveError> {
+        if definition.id >= self.next_definition_id {
+            return Err(SaveError::Integrity(
+                "editor-scene/definition-id-above-watermark",
+            ));
+        }
+        admit_name(&definition.name)?;
+        admit_definition_fields(definition.id, &definition.name)?;
+        admit_definition_references(&definition.assets)?;
+        let at = self
+            .definitions
+            .partition_point(|existing| existing.id < definition.id);
+        if self
+            .definitions
+            .get(at)
+            .is_some_and(|existing| existing.id == definition.id)
+        {
+            return Err(SaveError::Duplicate {
+                section: DEFINITIONS_SECTION_DOMAIN,
+                seq: at as u64,
+            });
+        }
+        let mut restored = self.clone();
+        restored.definitions.insert(at, definition);
+        let total_object_references: u64 = restored
+            .objects
+            .iter()
+            .map(|object| object.assets.len() as u64)
+            .sum();
+        let total_definition_references: u64 = restored
+            .definitions
+            .iter()
+            .map(|definition| definition.assets.len() as u64)
+            .sum();
+        admit_collection_budgets(
+            restored.objects.len() as u64,
+            total_object_references,
+            restored.definitions.len() as u64,
+            total_definition_references,
+            &DOCUMENT_DECODE_LIMITS,
+        )?;
+        admit_union_ceiling(&restored.objects, &restored.definitions)?;
+        Ok(restored)
     }
 }
 
@@ -755,9 +1298,10 @@ mod tests {
         SCENE_DOMAIN, SCENE_FAMILY, SceneObject, load as load_v1, load_document, save as save_v1,
         save_document,
     };
+    use super::super::{DEFINITIONS_SECTION_DOMAIN, SceneDefinition};
     use super::{
-        DOCUMENT_VERSION, DocumentDecodeLimits, MAX_DOCUMENT_ASSETS, MAX_DOCUMENT_OBJECTS,
-        SceneDocument,
+        DOCUMENT_VERSION, DocumentDecodeLimits, MAX_DOCUMENT_ASSETS, MAX_DOCUMENT_DEFINITIONS,
+        MAX_DOCUMENT_OBJECTS, SceneDocument,
     };
 
     /// The v1 born object's pinned content bytes — the same 64
@@ -834,6 +1378,51 @@ mod tests {
         "02000000",
         "0100000000000000",
         "0000000000000000",
+    );
+
+    /// The v2 INSTANCE-BEARING object (the ladder's step 1): the
+    /// pinned 64-byte v1 born form with the instance-reference
+    /// section riding after the translation — the section's tag
+    /// (8-byte length prefix + the 34-char domain) then the
+    /// definition id as a u64. 114 bytes, hand-derived from the
+    /// wire spec (the parse order: translation, then the
+    /// definition section; the asset section would follow, absent
+    /// here). The pre-ladder prefix (the first 64 bytes) is the
+    /// PINNED_V1_BORN_FORM verbatim — the embed property holds at
+    /// the section boundary: an instance-bearing object is the
+    /// born form plus the section, byte-for-byte.
+    const PINNED_INSTANCE_OBJECT: &str = concat!(
+        "1700000000000000",
+        "706f7374727573742f656469746f722d7363656e652f31",
+        "0100000000000000",
+        "0500000000000000",
+        "4372617465",
+        "000000000000000000000000",
+        "2200000000000000",
+        "706f7374727573742f656469746f722d7363656e652f646566696e6974696f6e2f31",
+        "0100000000000000",
+    );
+
+    /// The v2 DEFINITIONS section (the ladder's step 1): the
+    /// section's tag (8-byte length prefix + the 35-char domain),
+    /// the definition watermark (2 — one mint happened), the count
+    /// (1), then the record: id 1, the name "Shared", one static
+    /// mesh reference (the kind discriminant, then the identity as
+    /// a length-prefixed byte array — the house `write_bytes` form,
+    /// 32 bytes of `distinct_hash(0)`). Hand-derived from the wire
+    /// spec, pinned against the encoder below.
+    const PINNED_DEFINITIONS_SECTION: &str = concat!(
+        "2300000000000000",
+        "706f7374727573742f656469746f722d7363656e652f646566696e6974696f6e732f31",
+        "0200000000000000",
+        "0100000000000000",
+        "0100000000000000",
+        "0600000000000000",
+        "536861726564",
+        "0100000000000000",
+        "0000000000000000",
+        "2000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000",
     );
 
     /// The monotonic per-process scratch counter — the journal
@@ -984,12 +1573,30 @@ mod tests {
     /// primitives — the exact wire shape the v1 decoder specifies,
     /// independent of the code under witness (`assets.rs`'s
     /// `base_form_bytes`/`asset_bearing_form_bytes` pattern,
-    /// generalized to any id/name).
+    /// generalized to any id/name). The instance-less form (the
+    /// ladder's step 1): the definition section is absent, exactly
+    /// the pre-ladder shape.
     fn object_bytes(
         id: u64,
         name: &str,
         translation: [f32; 3],
         references: &[AssetRef],
+    ) -> Vec<u8> {
+        object_bytes_with_definition(id, name, translation, references, None)
+    }
+
+    /// Hand-builds one object's v1 bytes INCLUDING its optional
+    /// instance-reference section — the exact wire shape the
+    /// extended object form specifies (the definition section
+    /// AFTER the translation and BEFORE the asset section, the
+    /// canonical order the encoder emits), independent of the
+    /// code under witness.
+    fn object_bytes_with_definition(
+        id: u64,
+        name: &str,
+        translation: [f32; 3],
+        references: &[AssetRef],
+        definition: Option<u64>,
     ) -> Vec<u8> {
         let mut encoder = Encoder::new();
         encoder.write_str("postrust/editor-scene/1");
@@ -997,6 +1604,10 @@ mod tests {
         encoder.write_str(name);
         for coordinate in translation {
             encoder.write_u32(coordinate.to_bits());
+        }
+        if let Some(definition) = definition {
+            encoder.write_str("postrust/editor-scene/definition/1");
+            encoder.write_u64(definition);
         }
         if !references.is_empty() {
             encoder.write_str("postrust/editor-scene/assets/1");
@@ -1007,6 +1618,39 @@ mod tests {
             }
         }
         encoder.into_bytes()
+    }
+
+    /// Hand-builds one definition's record bytes — the exact wire
+    /// shape the definitions section specifies (id, name, then the
+    /// canonical reference set), independent of the encoder under
+    /// witness.
+    fn definition_record_bytes(id: u64, name: &str, references: &[AssetRef]) -> Vec<u8> {
+        let mut encoder = Encoder::new();
+        encoder.write_u64(id);
+        encoder.write_str(name);
+        encoder.write_count(references.len());
+        for reference in references {
+            encoder.write_u64(reference.kind.discriminant());
+            encoder.write_bytes(reference.hash.as_bytes());
+        }
+        encoder.into_bytes()
+    }
+
+    /// Hand-builds the document's definitions section — its tag,
+    /// the definition watermark, the count, then each record — the
+    /// exact wire shape the extended document form specifies,
+    /// independent of the encoder under witness. The corpus writes
+    /// deliberately-invalid watermarks and counts.
+    fn definitions_section_bytes(watermark: u64, definitions: &[&[u8]]) -> Vec<u8> {
+        let mut encoder = Encoder::new();
+        encoder.write_str(DEFINITIONS_SECTION_DOMAIN);
+        encoder.write_u64(watermark);
+        encoder.write_count(definitions.len());
+        let mut bytes = encoder.into_bytes();
+        for definition in definitions {
+            bytes.extend_from_slice(definition);
+        }
+        bytes
     }
 
     /// Hand-builds one `/2` document: the header with an EXPLICIT
@@ -1600,6 +2244,7 @@ mod tests {
             name: "Crate".to_owned(),
             translation: [0.0; 3],
             assets: full.clone(),
+            definition: None,
         };
         let admitted = document.with_object(at_ceiling).unwrap();
         assert_eq!(admitted.objects()[0].assets.len() as u64, MAX_SCENE_ASSETS);
@@ -1619,6 +2264,7 @@ mod tests {
             name: "Crate".to_owned(),
             translation: [0.0; 3],
             assets: over,
+            definition: None,
         };
         assert_eq!(
             document.with_object(over_ceiling).unwrap_err(),
@@ -1698,6 +2344,7 @@ mod tests {
             name: "Shared".to_owned(),
             translation: [0.0; 3],
             assets: shared,
+            definition: None,
         };
         let admitted = document.with_object(at_ceiling).unwrap();
         assert_eq!(
@@ -1720,6 +2367,7 @@ mod tests {
             name: "Shared".to_owned(),
             translation: [0.0; 3],
             assets: over,
+            definition: None,
         };
         assert_eq!(
             document.with_object(over_ceiling).unwrap_err(),
@@ -1734,6 +2382,51 @@ mod tests {
             document.encode(),
             wire,
             "the refused replacement left the document untouched"
+        );
+        // The definitions half of the union law (the ladder's step
+        // 1): a held definition's references count in the derived
+        // union beside the objects' own — an all-shared definition
+        // stays AT the ceiling (admitted: sharing is the norm the
+        // derived table dedups), while the same set plus ONE
+        // net-new identity pushes the union past the ceiling and
+        // refuses with the decoder's own union error, the input
+        // document untouched.
+        let mut definitions_doc = document;
+        let all_shared: Vec<AssetRef> = (MAX_SCENE_ASSETS..2 * MAX_SCENE_ASSETS)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        definitions_doc
+            .create_definition("Shared Kit".to_owned(), all_shared.clone())
+            .unwrap();
+        assert_eq!(
+            definitions_doc.asset_table().len() as u64,
+            MAX_DOCUMENT_ASSETS,
+            "an all-shared definition keeps the union at the ceiling"
+        );
+        let mut over: Vec<AssetRef> = (MAX_SCENE_ASSETS..2 * MAX_SCENE_ASSETS - 1)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        over.push(mesh(distinct_hash(MAX_DOCUMENT_ASSETS + 1)));
+        assert_eq!(
+            definitions_doc
+                .create_definition("Over Kit".to_owned(), over)
+                .unwrap_err(),
+            SaveError::Limit {
+                section: SCENE_DOCUMENT_DOMAIN,
+                kind: "document asset union",
+                value: MAX_DOCUMENT_ASSETS + 1,
+                max: MAX_DOCUMENT_ASSETS,
+            }
+        );
+        assert_eq!(
+            definitions_doc.definitions().len(),
+            1,
+            "the refused mint mutated nothing"
+        );
+        assert_eq!(
+            definitions_doc.next_definition_id(),
+            2,
+            "the refused mint minted nothing"
         );
     }
 
@@ -1800,10 +2493,13 @@ mod tests {
     /// 2^20 ceiling; total references 520 × 4,096 = 2,129,920)
     /// decode under a GENEROUS caller reserve, but the production
     /// 64 MiB decode refuses the accumulated T21 ledger (the
-    /// object-collection charge 520 × 72 = 37,440 plus the
-    /// dedup-pass charge 2,129,920 × 32 = 68,157,440 — 68,194,880 >
+    /// object-collection charge 520 × 88 = 45,760 plus the
+    /// dedup-pass charge 2,129,920 × 32 = 68,157,440 — 68,203,200 >
     /// 67,108,864; `AssetKind` is zero-sized, so an `AssetRef`
-    /// reserves 32 bytes) — and the value-op admission accepted it,
+    /// reserves 32 bytes, and a `SceneObject` reserves 88 — the
+    /// ladder's instance-reference field moved the object's
+    /// footprint at D-ladder-step-1, re-measured) — and the
+    /// value-op admission accepted it,
     /// so a `with_object` edit could build a document whose encode
     /// the project could not reopen. The admission now charges the
     /// decode's own T21 arithmetic under the production budget (one
@@ -2401,6 +3097,7 @@ mod tests {
             name: "Ceiling".to_owned(),
             translation: [0.0; 3],
             assets: Vec::new(),
+            definition: None,
         };
         save_v1(&mut medium, &ceiling, 9).unwrap();
         drop(medium);
@@ -2449,6 +3146,83 @@ mod tests {
             journal_bytes(&dir),
             before,
             "the refused service open wrote nothing either"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the ladder's step 1, the failed-migration class on
+    /// the NEW invariant): a real project whose head carries a
+    /// hand-forged document with a DANGLING instance reference (an
+    /// object naming a definition the revision does not hold —
+    /// well-formed sections, failed cross-collection invariant)
+    /// refuses typed, WHOLE, with nothing written: the refusal runs
+    /// through read-only media, the journal's bytes are
+    /// byte-identical before and after, the prior good revision
+    /// still decodes, and the service refuses the same head typed
+    /// (the id-ceiling witness's own shape, on the instance rule).
+    #[test]
+    fn a_dangling_instance_head_is_typed_and_leaves_the_journal_untouched() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let service = ProjectService::create(&dir).unwrap();
+        service.close().unwrap();
+        // The forged head: a valid one-object document whose object
+        // instantiates definition 5, with no definitions section —
+        // installed through the medium directly (the synthetic
+        // family-record pattern; only a hand can build this shape).
+        let instantiated = object_bytes_with_definition(1, "Crate", [0.0; 3], &[], Some(5));
+        let bytes = document_bytes(DOCUMENT_VERSION, 2, 1, &[&instantiated]);
+        let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
+        let parent = medium.head().unwrap().unwrap();
+        let parent_epoch = medium.read_record(&parent).unwrap().epoch;
+        let content = StoredObject::new(bytes.clone()).unwrap();
+        let mut key = SCENE_DOCUMENT_DOMAIN.as_bytes().to_vec();
+        key.push(0);
+        key.extend_from_slice(parent.as_bytes());
+        key.extend_from_slice(content.hash().as_bytes());
+        let record = RevisionRecord::try_regular(parent, parent_epoch, 13)
+            .unwrap()
+            .with_content_refs(vec![content.hash()])
+            .with_idempotency_key(key);
+        match medium.append(&record, &[content], Some(parent)).unwrap() {
+            AppendOutcome::Accepted { .. } => {}
+            other => panic!("the synthetic family record must install: {other:?}"),
+        }
+        drop(medium);
+        let before = journal_bytes(&dir);
+        // The refusal: typed, whole, through read-only media — both
+        // the walk and the service boundary.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let refused = load_document(&mut audit, &limits()).unwrap_err();
+        assert!(
+            refused.contains("unknown-definition"),
+            "the refusal names the dangling instance: {refused}"
+        );
+        // The prior good revision (the born document the create
+        // wrote) still decodes through the same walk's parent hop.
+        let head = audit.head().unwrap().unwrap();
+        let head_record = audit.read_record(&head).unwrap();
+        let parent = head_record.parent.unwrap();
+        let parent_record = audit.read_record(&parent).unwrap();
+        let [born_hash] = parent_record.content_refs.as_slice() else {
+            panic!("one content object per revision");
+        };
+        let born = audit.read_object(born_hash).unwrap();
+        assert_eq!(
+            SceneDocument::decode(&born, &limits()).unwrap(),
+            SceneDocument::from_v1_object(&SceneObject::default()).unwrap(),
+            "the prior good revision still loads"
+        );
+        drop(audit);
+        let refusal = ProjectService::open(&dir).unwrap_err().to_string();
+        assert!(
+            refusal.contains("unknown-definition"),
+            "the service refuses the dangling head typed: {refusal}"
+        );
+        assert_eq!(
+            journal_bytes(&dir),
+            before,
+            "the refusing attempt left the journal byte-identical"
         );
         fs::remove_dir_all(root).unwrap();
     }
@@ -2515,5 +3289,678 @@ mod tests {
                 observed: SCENE_DOCUMENT_DOMAIN.to_owned(),
             }
         );
+    }
+
+    /// WITNESS (the ladder's step 1, the old-forms-read-natively
+    /// law): every PINNED pre-ladder document decodes under the new
+    /// reader as the definition-less value with the VIRGIN
+    /// definition watermark, and re-encoding is the identity on
+    /// bytes — the pre-step build's documents need NO migration
+    /// (the definitions section is absent, so the native read IS
+    /// the whole story), and their bytes never move.
+    #[test]
+    fn the_pinned_pre_ladder_forms_read_natively_as_definitionless() {
+        for pinned in [
+            PINNED_BORN_DOCUMENT,
+            PINNED_MOVED_DOCUMENT,
+            PINNED_EMPTY_DOCUMENT,
+        ] {
+            let bytes = bytes_from_hex(pinned);
+            let document = SceneDocument::decode(&bytes, &limits()).unwrap();
+            assert_eq!(document.next_definition_id(), 1, "the virgin watermark");
+            assert!(document.definitions().is_empty(), "no definitions are held");
+            assert!(
+                document
+                    .objects()
+                    .iter()
+                    .all(|object| object.definition.is_none()),
+                "no object carries an instance reference"
+            );
+            assert_eq!(
+                document.encode(),
+                bytes,
+                "re-encoding a definition-less document is the identity on bytes"
+            );
+        }
+    }
+
+    /// WITNESS (the composed form, the ladder's step 1): a document
+    /// whose object instantiates a definition and whose definitions
+    /// section holds that definition encodes as the pinned 51-byte
+    /// header + the pinned 114-byte instance-bearing object + the
+    /// pinned definitions section — 283 bytes — with the
+    /// pre-ladder born form riding VERBATIM at offset 51 (the embed
+    /// property holding across the section boundary), and the form
+    /// round-trips: decode recovers the value field-for-field and
+    /// re-encoding is the identity on bytes. The derived asset
+    /// table counts the definition's reference beside the object's
+    /// own (none here) — the conservative union.
+    #[test]
+    fn the_definitions_document_is_the_pinned_form_and_round_trips() {
+        let expected = [
+            &bytes_from_hex(PINNED_BORN_DOCUMENT)[..51],
+            &bytes_from_hex(PINNED_INSTANCE_OBJECT),
+            &bytes_from_hex(PINNED_DEFINITIONS_SECTION),
+        ]
+        .concat();
+        assert_eq!(
+            expected.len(),
+            51 + 114 + (8 + 35 + 8 + 8 + 8 + (8 + 6) + 8 + (8 + 8 + 32)),
+            "51 header + 114 object + 137 section bytes"
+        );
+        // The value: the born crate instantiating definition 1,
+        // which holds one static-mesh reference.
+        let mut document = SceneDocument::empty();
+        let crate_id = document.create("Crate".to_owned(), [0.0; 3]).unwrap();
+        let definition_id = document
+            .create_definition("Shared".to_owned(), vec![mesh(distinct_hash(0))])
+            .unwrap();
+        assert_eq!((crate_id, definition_id), (1, 1));
+        let mut object = document.objects()[0].clone();
+        object.definition = Some(definition_id);
+        let document = document.with_object(object).unwrap();
+        assert_eq!(document.encode(), expected, "the pinned composed form");
+        // The embed property across the section boundary: the
+        // object's first 64 bytes are the pinned v1 born form, and
+        // the instance section rides directly after them.
+        assert_eq!(
+            &document.encode()[51..115],
+            bytes_from_hex(PINNED_V1_BORN_FORM),
+            "the pre-ladder born form rides verbatim inside the instance-bearing object"
+        );
+        // Round trip: field-for-field, then the identity on bytes.
+        let decoded = SceneDocument::decode(&expected, &limits()).unwrap();
+        assert_eq!(decoded, document);
+        assert_eq!(decoded.next_id(), 2);
+        assert_eq!(decoded.next_definition_id(), 2);
+        assert_eq!(decoded.objects()[0].definition, Some(1));
+        assert_eq!(decoded.definitions().len(), 1);
+        assert_eq!(decoded.definitions()[0].name, "Shared");
+        assert_eq!(
+            decoded.definitions()[0].assets,
+            vec![mesh(distinct_hash(0))]
+        );
+        assert_eq!(decoded.encode(), expected);
+        // The derived table counts the definition's art.
+        assert_eq!(decoded.asset_table(), vec![mesh(distinct_hash(0))]);
+    }
+
+    /// WITNESS (the failed migration class, the ladder's step 1):
+    /// a v1 object carrying an instance-reference section is
+    /// v1-VALID (the shared parse accepts the section — the M5
+    /// precedent) but CANNOT migrate — the one-object migration
+    /// holds no definitions, so the instance reference is dangling
+    /// and the migration refuses typed, whole, never partially
+    /// (the id-ceiling refusal's own class: a head this build
+    /// refuses to carry forward).
+    #[test]
+    fn a_v1_object_with_an_instance_reference_cannot_migrate() {
+        let object = object_bytes_with_definition(1, "Crate", [0.0; 3], &[], Some(1));
+        // The v1 reader accepts the extended object form.
+        let decoded = SceneObject::decode(&object).unwrap();
+        assert_eq!(decoded.definition, Some(1));
+        // The migration refuses: no definition can hold the
+        // reference in a one-object document.
+        assert_eq!(
+            SceneDocument::from_v1_object(&decoded).unwrap_err(),
+            SaveError::Integrity("editor-scene/unknown-definition")
+        );
+    }
+
+    /// CORPUS (the instance-reference rule, one rule both doors):
+    /// an object naming a definition the document does not hold
+    /// refuses TYPED at the decode, and the value seams refuse the
+    /// same document's edits with the decoder's own error — a
+    /// dangling authoring pointer is never partially loaded, and a
+    /// forged candidate through any seam cannot produce it.
+    #[test]
+    fn a_dangling_instance_reference_refuses_typed() {
+        let instantiated = object_bytes_with_definition(1, "Crate", [0.0; 3], &[], Some(5));
+        let bytes = document_bytes(DOCUMENT_VERSION, 2, 1, &[&instantiated]);
+        assert_eq!(
+            SceneDocument::decode(&bytes, &limits()).unwrap_err(),
+            SaveError::Integrity("editor-scene/unknown-definition")
+        );
+        // The value seams: a replacement naming an absent
+        // definition refuses with the SAME error (one rule), the
+        // input document untouched.
+        let plain = document_bytes(
+            DOCUMENT_VERSION,
+            2,
+            1,
+            &[&object_bytes(1, "Crate", [0.0; 3], &[])],
+        );
+        let document = SceneDocument::decode(&plain, &limits()).unwrap();
+        let dangling = SceneObject {
+            id: 1,
+            name: "Crate".to_owned(),
+            translation: [0.0; 3],
+            assets: Vec::new(),
+            definition: Some(5),
+        };
+        assert_eq!(
+            document.with_object(dangling.clone()).unwrap_err(),
+            SaveError::Integrity("editor-scene/unknown-definition")
+        );
+        assert_eq!(
+            document.with_restored_object(dangling).unwrap_err(),
+            SaveError::Integrity("editor-scene/unknown-definition")
+        );
+        assert_eq!(
+            document.encode(),
+            plain,
+            "the refused edits left the document untouched"
+        );
+        // A held definition admits the reference (the positive
+        // boundary): the instantiated object round-trips.
+        let mut with_definition = document.clone();
+        with_definition
+            .create_definition("Shared".to_owned(), vec![mesh(distinct_hash(0))])
+            .unwrap();
+        let instantiated_object = SceneObject {
+            id: 1,
+            name: "Crate".to_owned(),
+            translation: [0.0; 3],
+            assets: Vec::new(),
+            definition: Some(1),
+        };
+        let admitted = with_definition.with_object(instantiated_object).unwrap();
+        assert_eq!(
+            SceneDocument::decode(&admitted.encode(), &limits()).unwrap(),
+            admitted
+        );
+    }
+
+    /// CORPUS (the definitions section, one rule per invariant):
+    /// the zero watermark, the present-but-virgin section (a
+    /// noncanonical form the encoder never emits), the count
+    /// ceiling, an id at or above the watermark, duplicate and
+    /// descending definition ids, the blank and over-long name, and
+    /// the per-definition reference rules — the shared pair parse's
+    /// own errors, running unchanged inside the section. Every case
+    /// is a one-object document plus the definitions section under
+    /// test.
+    #[test]
+    fn definitions_section_refusals_are_typed() {
+        let reference = mesh(distinct_hash(0));
+        let good = definition_record_bytes(1, "Shared", &[reference]);
+        let plain = object_bytes(1, "Crate", [0.0; 3], &[]);
+        let document_with_section = |section: &[u8]| -> Vec<u8> {
+            let mut bytes = document_bytes(DOCUMENT_VERSION, 2, 1, &[&plain]);
+            bytes.extend_from_slice(section);
+            bytes
+        };
+        // The zero watermark.
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(0, &[&good])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-definition-watermark")
+        );
+        // The present-but-virgin section: the encoder emits the
+        // section only once a mint has happened, so a watermark-1
+        // section is a noncanonical form, never repaired.
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(1, &[])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Integrity("editor-scene/virgin-definitions-section")
+        );
+        // The definition count ceiling: the declared count above
+        // `MAX_DOCUMENT_DEFINITIONS` refuses typed at the count
+        // read (the ceiling check fires before the bytes-remaining
+        // bound), before any allocation trusts it.
+        let mut over_count = definitions_section_bytes(2, &[&good]);
+        over_count[8 + 35 + 8..8 + 35 + 8 + 8]
+            .copy_from_slice(&(MAX_DOCUMENT_DEFINITIONS + 1).to_le_bytes());
+        assert_eq!(
+            SceneDocument::decode(&document_with_section(&over_count), &limits()).unwrap_err(),
+            SaveError::Limit {
+                section: DEFINITIONS_SECTION_DOMAIN,
+                kind: "document definition count",
+                value: MAX_DOCUMENT_DEFINITIONS + 1,
+                max: MAX_DOCUMENT_DEFINITIONS,
+            }
+        );
+        // Id at/above the watermark.
+        let beyond = definition_record_bytes(2, "Beyond", &[reference]);
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(2, &[&beyond])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Integrity("editor-scene/definition-id-above-watermark")
+        );
+        // Duplicate ids (the offending sequence number named).
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(3, &[&good, &good])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Duplicate {
+                section: DEFINITIONS_SECTION_DOMAIN,
+                seq: 1,
+            }
+        );
+        // Descending ids.
+        let second = definition_record_bytes(2, "Second", &[reference]);
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(3, &[&second, &good])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Order {
+                section: DEFINITIONS_SECTION_DOMAIN,
+            }
+        );
+        // Blank name (the definition field-integrity gate).
+        let blank = definition_record_bytes(1, "   ", &[reference]);
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(2, &[&blank])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Integrity("editor-scene/invalid-definition")
+        );
+        // Over-long name (the ONE name bound's own error identity).
+        let long = definition_record_bytes(1, &"x".repeat(257), &[reference]);
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(2, &[&long])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Limit {
+                section: SCENE_DOMAIN,
+                kind: "byte-length",
+                value: 257,
+                max: 256,
+            }
+        );
+        // The per-definition reference rules: the shared pair
+        // parse's own errors, running unchanged inside the section.
+        let empty_refs = definition_record_bytes(1, "Empty", &[]);
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(2, &[&empty_refs])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Integrity("editor-scene/empty-asset-section")
+        );
+        let over_refs: Vec<AssetRef> = (0..=MAX_SCENE_ASSETS)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        let over = definition_record_bytes(1, "Hoard", &over_refs);
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(2, &[&over])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Limit {
+                section: ASSETS_SECTION_DOMAIN,
+                kind: "asset-reference count",
+                value: MAX_SCENE_ASSETS + 1,
+                max: MAX_SCENE_ASSETS,
+            }
+        );
+        let descending_refs = definition_record_bytes(
+            1,
+            "Backwards",
+            &[mesh(distinct_hash(5)), mesh(distinct_hash(1))],
+        );
+        assert_eq!(
+            SceneDocument::decode(
+                &document_with_section(&definitions_section_bytes(2, &[&descending_refs])),
+                &limits(),
+            )
+            .unwrap_err(),
+            SaveError::Order {
+                section: ASSETS_SECTION_DOMAIN,
+            }
+        );
+    }
+
+    /// CORPUS (the unknown future sections, fail-closed): a
+    /// per-object instance section this build does not know (a
+    /// future `/2` form) refuses typed through BOTH readers — the
+    /// v1 reader's own Domain gate and the document reader's
+    /// end-of-stream refusal — and a document-level future
+    /// definitions tag refuses the same way. Never a guess across
+    /// versions.
+    #[test]
+    fn future_definition_section_tags_refuse_typed() {
+        let mut future_object = object_bytes(1, "Crate", [0.0; 3], &[]);
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/definition/2");
+        encoder.write_u64(1);
+        future_object.extend_from_slice(&encoder.into_bytes());
+        // The v1 reader: the unknown tag is not the asset section's.
+        assert_eq!(
+            SceneObject::decode(&future_object).unwrap_err(),
+            SaveError::Domain {
+                expected: ASSETS_SECTION_DOMAIN,
+                observed: "postrust/editor-scene/definition/2".to_owned(),
+            }
+        );
+        // The document reader: the object's parse hands the unknown
+        // tag back and no object claims it — trailing bytes wearing
+        // a tag (8 + 34).
+        let bytes = document_bytes(DOCUMENT_VERSION, 2, 1, &[&future_object]);
+        assert_eq!(
+            SceneDocument::decode(&bytes, &limits()).unwrap_err(),
+            SaveError::Trailing { leftover: 42 }
+        );
+        // A future document-level definitions tag after the last
+        // object: same refusal shape (8 + 35).
+        let mut bytes = document_bytes(
+            DOCUMENT_VERSION,
+            2,
+            1,
+            &[&object_bytes(1, "Crate", [0.0; 3], &[])],
+        );
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/definitions/2");
+        bytes.extend_from_slice(&encoder.into_bytes());
+        assert_eq!(
+            SceneDocument::decode(&bytes, &limits()).unwrap_err(),
+            SaveError::Trailing { leftover: 43 }
+        );
+    }
+
+    /// CORPUS (the canonical section order): the instance-reference
+    /// section precedes the asset-reference section — a stream
+    /// carrying them the other way is noncanonical and refuses
+    /// typed (mid-stream through the object loop's own domain
+    /// gate; the parse never repairs or reorders).
+    #[test]
+    fn an_assets_section_after_a_definition_section_refuses() {
+        // The object's bytes with art first, instance second — the
+        // wrong order: the parse stops at the asset section (its
+        // bytes belong to the caller, exactly as the pre-ladder law
+        // holds), so the loop's next leading-tag read meets the
+        // definition tag where an object tag must be.
+        let mut encoder = Encoder::new();
+        encoder.write_str("postrust/editor-scene/1");
+        encoder.write_u64(1);
+        encoder.write_str("Crate");
+        for coordinate in [0.0f32; 3] {
+            encoder.write_u32(coordinate.to_bits());
+        }
+        encoder.write_str("postrust/editor-scene/assets/1");
+        encoder.write_count(1);
+        encoder.write_u64(0);
+        encoder.write_bytes(mesh(distinct_hash(0)).hash.as_bytes());
+        encoder.write_str("postrust/editor-scene/definition/1");
+        encoder.write_u64(1);
+        let reversed = encoder.into_bytes();
+        let second = object_bytes(2, "Pallet", [0.0; 3], &[]);
+        let bytes = document_bytes(DOCUMENT_VERSION, 3, 2, &[&reversed, &second]);
+        assert_eq!(
+            SceneDocument::decode(&bytes, &limits()).unwrap_err(),
+            SaveError::Domain {
+                expected: SCENE_DOMAIN,
+                observed: "postrust/editor-scene/definition/1".to_owned(),
+            }
+        );
+    }
+
+    /// WITNESS (§3.1 mirrored on the definition watermark): ids
+    /// mint in order, removal NEVER lowers the watermark (the next
+    /// mint after removing the highest id is fresh, never a reuse
+    /// an undo could collide with), the delete-to-empty state keeps
+    /// the ADVANCED watermark through the round trip (the section
+    /// rides with count 0 — the never-reuse law survives it), and
+    /// a restore reoccupies its ORIGINAL id beside a later one. At
+    /// the identity ceiling the watermark can name no successor and
+    /// the mint refuses typed before any mutation.
+    #[test]
+    fn definition_ids_never_reuse_and_the_empty_state_keeps_the_watermark() {
+        let mut document = SceneDocument::empty();
+        assert_eq!(
+            document
+                .create_definition("Pallet Kit".to_owned(), vec![mesh(distinct_hash(0))])
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            document
+                .create_definition("Lamp Kit".to_owned(), vec![mesh(distinct_hash(1))])
+                .unwrap(),
+            2
+        );
+        assert_eq!(document.next_definition_id(), 3);
+        document.remove_definition(2).unwrap();
+        assert_eq!(
+            document
+                .create_definition("Sign Kit".to_owned(), vec![mesh(distinct_hash(2))])
+                .unwrap(),
+            3,
+            "removing the highest id never lowers the watermark"
+        );
+        // Delete to empty: the section still rides, count 0.
+        document.remove_definition(1).unwrap();
+        document.remove_definition(3).unwrap();
+        assert!(document.definitions().is_empty());
+        assert_eq!(document.next_definition_id(), 4);
+        let bytes = document.encode();
+        let section = definitions_section_bytes(4, &[]);
+        assert_eq!(
+            bytes[bytes.len() - section.len()..],
+            section,
+            "the delete-to-empty state encodes the section with count 0 and the advanced watermark"
+        );
+        let mut decoded = SceneDocument::decode(&bytes, &limits()).unwrap();
+        assert_eq!(decoded, document);
+        assert_eq!(
+            decoded.next_definition_id(),
+            4,
+            "the watermark survives the round trip through the count-0 section"
+        );
+        assert_eq!(
+            decoded
+                .create_definition("Fresh Kit".to_owned(), vec![mesh(distinct_hash(3))])
+                .unwrap(),
+            4,
+            "the watermark survived the removal to empty"
+        );
+        // A restore reoccupies its ORIGINAL id beside a later one.
+        let restored = document
+            .with_restored_definition(SceneDefinition {
+                id: 2,
+                name: "Lamp Kit".to_owned(),
+                assets: vec![mesh(distinct_hash(1))],
+            })
+            .unwrap();
+        assert_eq!(
+            restored
+                .definitions()
+                .iter()
+                .map(|definition| definition.id)
+                .collect::<Vec<_>>(),
+            vec![2],
+            "the restored id sits at its canonical position"
+        );
+        assert_eq!(restored.next_definition_id(), 4);
+        // The restore refusals: an unminted id (at or above the
+        // watermark — that is create_definition's), and a held id.
+        assert_eq!(
+            document
+                .with_restored_definition(SceneDefinition {
+                    id: 7,
+                    name: "Never Minted".to_owned(),
+                    assets: vec![mesh(distinct_hash(0))],
+                })
+                .unwrap_err(),
+            SaveError::Integrity("editor-scene/definition-id-above-watermark")
+        );
+        let mut held = document.clone();
+        held.create_definition("Held".to_owned(), vec![mesh(distinct_hash(0))])
+            .unwrap();
+        assert_eq!(
+            held.with_restored_definition(SceneDefinition {
+                id: 4,
+                name: "Held".to_owned(),
+                assets: vec![mesh(distinct_hash(0))],
+            })
+            .unwrap_err(),
+            SaveError::Duplicate {
+                section: DEFINITIONS_SECTION_DOMAIN,
+                seq: 0,
+            }
+        );
+        // The identity ceiling.
+        let mut ceiling = document.clone();
+        ceiling.next_definition_id = u64::MAX;
+        assert_eq!(
+            ceiling
+                .create_definition("Next".to_owned(), vec![mesh(distinct_hash(0))])
+                .unwrap_err(),
+            SaveError::Overflow {
+                section: DEFINITIONS_SECTION_DOMAIN,
+            }
+        );
+        assert_eq!(
+            ceiling.definitions().len(),
+            0,
+            "the refusal mutated nothing"
+        );
+    }
+
+    /// CORPUS (the empty reference set at the value seam — the
+    /// FA-05 gap this lane's own battery caught before it shipped):
+    /// a definition's reference set is never empty (the entity
+    /// exists to share art; the wire door's parse refuses an empty
+    /// collection), so the value seams — the mint and the restore —
+    /// refuse it with the IDENTICAL error, never building a
+    /// document whose encode the decode would refuse.
+    #[test]
+    fn the_value_seams_refuse_an_empty_definition_reference_set() {
+        let mut document = SceneDocument::empty();
+        document.create("Crate".to_owned(), [0.0; 3]).unwrap();
+        assert_eq!(
+            document
+                .create_definition("Empty".to_owned(), Vec::new())
+                .unwrap_err(),
+            SaveError::Integrity("editor-scene/empty-asset-section")
+        );
+        // The restore's own leg: a definition this history minted
+        // (create one, remove it — the watermark holds at 2) with
+        // an empty set refuses at the SAME rule, past the id and
+        // name gates the refusal ordering runs first.
+        document
+            .create_definition("Minted".to_owned(), vec![mesh(distinct_hash(0))])
+            .unwrap();
+        document.remove_definition(1).unwrap();
+        assert_eq!(
+            document
+                .with_restored_definition(SceneDefinition {
+                    id: 1,
+                    name: "Empty".to_owned(),
+                    assets: Vec::new(),
+                })
+                .unwrap_err(),
+            SaveError::Integrity("editor-scene/empty-asset-section")
+        );
+        assert_eq!(
+            document.next_definition_id(),
+            2,
+            "the refusals minted nothing"
+        );
+        assert!(
+            document.definitions().is_empty(),
+            "the refusals mutated nothing"
+        );
+    }
+
+    /// CORPUS (the in-use removal): a definition an object still
+    /// instantiates refuses the removal — the successor would carry
+    /// a dangling instance reference, a document whose decode
+    /// refuses (FA-05: the value seam never produces an unreadable
+    /// payload); the caller detaches the instances first.
+    #[test]
+    fn remove_definition_refuses_while_an_object_instantiates_it() {
+        let mut document = SceneDocument::empty();
+        document.create("Crate".to_owned(), [0.0; 3]).unwrap();
+        document
+            .create_definition("Shared".to_owned(), vec![mesh(distinct_hash(0))])
+            .unwrap();
+        let mut object = document.objects()[0].clone();
+        object.definition = Some(1);
+        let document = document.with_object(object).unwrap();
+        let before = document.encode();
+        assert_eq!(
+            document.clone().remove_definition(1).unwrap_err(),
+            SaveError::Integrity("editor-scene/definition-in-use")
+        );
+        assert_eq!(
+            document.encode(),
+            before,
+            "the refused removal left the document untouched"
+        );
+        // Detached, the removal proceeds.
+        let mut object = document.objects()[0].clone();
+        object.definition = None;
+        let mut detached = document.with_object(object).unwrap();
+        detached.remove_definition(1).unwrap();
+        assert!(detached.definitions().is_empty());
+        assert_eq!(detached.next_definition_id(), 2, "never-reuse holds");
+    }
+
+    /// CORPUS (the reserve budget's definition charge, §7 row 5):
+    /// the definition collection's reservation is charged at its
+    /// requested capacity BEFORE the reservation — a caller budget
+    /// that admits the object collection but not the definition
+    /// collection's charge refuses typed naming the budget (the
+    /// T21 form, the same ledger the object collection charges
+    /// against).
+    #[test]
+    fn the_reserve_budget_charges_the_definition_collection() {
+        let one_definition = size_of::<SceneDefinition>() as u64;
+        let one_object = size_of::<SceneObject>() as u64;
+        let reference = mesh(distinct_hash(0));
+        let record = definition_record_bytes(1, "Shared", &[reference]);
+        let section = definitions_section_bytes(2, &[&record]);
+        let mut bytes = document_bytes(
+            DOCUMENT_VERSION,
+            2,
+            1,
+            &[&object_bytes(1, "Crate", [0.0; 3], &[])],
+        );
+        bytes.extend_from_slice(&section);
+        let error = SceneDocument::decode(
+            &bytes,
+            &DocumentDecodeLimits::new(one_object + one_definition - 1),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                SaveError::Limit {
+                    kind: "definition collection reservation",
+                    ..
+                }
+            ),
+            "the definition charge refuses before the reservation: {error:?}"
+        );
+        // The charge is admitted at exactly the collections' sizes
+        // plus the single reference's dedup charge (the ledger's
+        // three charges for this document, all dynamic — the
+        // ladder's object footprint is measured, never guessed).
+        let admitted = SceneDocument::decode(
+            &bytes,
+            &DocumentDecodeLimits::new(one_object + one_definition + size_of::<AssetRef>() as u64),
+        )
+        .unwrap();
+        assert_eq!(admitted.definitions().len(), 1);
     }
 }

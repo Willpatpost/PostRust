@@ -41,6 +41,37 @@ pub use document::{DocumentDecodeLimits, SceneDocument};
 /// fail-closed `Trailing` error), never guesses across versions.
 const ASSETS_SECTION_DOMAIN: &str = "postrust/editor-scene/assets/1";
 
+/// The instance-reference section's domain tag — the object's
+/// optional naming of the asset DEFINITION it instantiates (the
+/// wave-1a schema ladder, step 1: definitions shared by
+/// instances). Rides INSIDE the scene content object AFTER the
+/// translation and BEFORE the asset-reference section (the
+/// canonical section order: the instance names its definition
+/// first, its own art second), and is ABSENT for a
+/// definition-less object: the pre-ladder object form stays
+/// byte-identical, and the section's `/1` tag is the version bump
+/// that names the instance-bearing form — a reader that does not
+/// know the section refuses it typed, never guesses across
+/// versions. At most one instance-reference section per object
+/// (a second is not an object tag, so the caller's own gates
+/// refuse it — the same law a second asset section already rides).
+const DEFINITION_SECTION_DOMAIN: &str = "postrust/editor-scene/definition/1";
+
+/// The document-level definitions collection's domain tag (the
+/// wave-1a schema ladder, step 1): the shared asset definitions
+/// the document holds, riding AFTER the final object as the
+/// document's own trailing section. ABSENT while the definition
+/// watermark is virgin (`next_definition_id == 1` — no definition
+/// was ever minted), so a definition-less document's bytes are
+/// BYTE-IDENTICAL to the pre-ladder form and a reader that does
+/// not know the section refuses it typed at its own end-of-stream
+/// gate. The section carries the definition id watermark (the
+/// never-reuse law survives delete-to-empty: a document that held
+/// definitions and removed them all still encodes the section
+/// with count 0 and the advanced watermark), the definition count,
+/// then each definition's record (id, name, reference set).
+const DEFINITIONS_SECTION_DOMAIN: &str = "postrust/editor-scene/definitions/1";
+
 /// The v2 authored-document domain (R2-D0 §2.1 row 1): the wire
 /// identity of the deterministic scene document — the versioned,
 /// canonically ordered object collection plus the id watermark
@@ -155,6 +186,27 @@ pub struct AssetRef {
     pub hash: Hash,
 }
 
+/// One asset definition the document holds (the wave-1a schema
+/// ladder, step 1): a NAMED, shared reference set — the entity
+/// [`SceneObject`] instances reference through their optional
+/// instance-reference section, so art shared by many objects is
+/// recorded once and referenced per instance (the shared-art shape
+/// the joint-acceptance corpus already exercises at the wire level
+/// through duplicate per-object references, given a first-class
+/// entity). Mirrors [`SceneObject`]'s identity law exactly: ids
+/// mint from the document's definition watermark (strictly
+/// ordered, never reused — a removal never lowers the watermark),
+/// the name passes the same bound every name passes
+/// ([`MAX_OBJECT_NAME_BYTES`]), and the reference set is canonical
+/// (strictly ascending by identity, at least one reference — a
+/// definition exists to share art).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneDefinition {
+    pub id: u64,
+    pub name: String,
+    pub assets: Vec<AssetRef>,
+}
+
 /// The first scene format contains a single built-in crate with a stable ID.
 ///
 /// The M5 asset-reference extension (§1d): `assets` holds the
@@ -162,12 +214,23 @@ pub struct AssetRef {
 /// (ascending, no duplicate identities — `decode` enforces both).
 /// An EMPTY list is the assetless form, which encodes BYTE-IDENTICALLY
 /// to the pre-asset format (the section is absent, never empty).
+///
+/// The instance-reference extension (the wave-1a schema ladder,
+/// step 1): `definition` optionally names the asset DEFINITION
+/// this object instantiates — the definition's id in this
+/// document's collection. `None` is the instance-less form, which
+/// encodes byte-identically to the pre-ladder form (the section is
+/// absent). A held definition id is the only legal value: the
+/// document's admission refuses a dangling reference typed (a
+/// reference naming a definition this revision does not hold is an
+/// authoring pointer nowhere, never partially loaded).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneObject {
     pub id: u64,
     pub name: String,
     pub translation: [f32; 3],
     pub assets: Vec<AssetRef>,
+    pub definition: Option<u64>,
 }
 
 impl Default for SceneObject {
@@ -177,6 +240,7 @@ impl Default for SceneObject {
             name: "Crate".to_owned(),
             translation: [0.0; 3],
             assets: Vec::new(),
+            definition: None,
         }
     }
 }
@@ -198,13 +262,25 @@ impl SceneObject {
     /// VERBATIM (the embed property, R2-D0 §5.3 promise 3: a
     /// document is the v2 header plus the unmodified v1 bytes of
     /// every object it holds — the v1 born/moved pins remain the
-    /// object-level witnesses inside it).
+    /// object-level witnesses inside it). The instance-reference
+    /// section (the ladder's step 1) rides AFTER the translation
+    /// and BEFORE the asset-reference section, ABSENT when the
+    /// object references no definition (the pre-ladder form stays
+    /// byte-identical — the section is absent, never empty).
     fn encode_into(&self, encoder: &mut Encoder) {
         encoder.write_str(SCENE_DOMAIN);
         encoder.write_u64(self.id);
         encoder.write_str(&self.name);
         for coordinate in self.translation {
             encoder.write_u32(coordinate.to_bits());
+        }
+        // The instance-reference section: written ONLY when the
+        // object instantiates a definition (the canonical section
+        // order: the instance names its definition first, its own
+        // art second — the parse enforces the same order).
+        if let Some(definition) = self.definition {
+            encoder.write_str(DEFINITION_SECTION_DOMAIN);
+            encoder.write_u64(definition);
         }
         // The asset-reference section: written ONLY when a reference
         // exists (the assetless form emits nothing after the
@@ -259,22 +335,66 @@ impl SceneObject {
         Ok(object)
     }
 
+    /// Parses one canonical reference collection — the count and
+    /// the kind/identity pairs — the ONE pair parse the object's
+    /// asset-reference section and a definition's reference set
+    /// both consume (the `scene.rs` one-decoder law; SF1's
+    /// one-rule-per-invariant shape: the count rule and the pair
+    /// rule are the parent's single-sourced forms, the sequence
+    /// numbers are the offending element's index, and a collection
+    /// carrying zero references is the noncanonical empty section,
+    /// never repaired).
+    fn parse_reference_section(decoder: &mut Decoder) -> Result<Vec<AssetRef>, SaveError> {
+        let count = decoder.read_count(
+            MAX_SCENE_ASSETS,
+            ASSETS_SECTION_DOMAIN,
+            "asset-reference count",
+        )?;
+        if count == 0 {
+            return Err(SaveError::Integrity("editor-scene/empty-asset-section"));
+        }
+        let mut assets = Vec::with_capacity(count as usize);
+        let mut previous: Option<Hash> = None;
+        for seq in 0..count {
+            let kind = AssetKind::from_discriminant(decoder.read_u64()?)?;
+            let identity = decoder.read_bytes(Hash::WIDTH, ASSETS_SECTION_DOMAIN)?;
+            let hash = Hash::from_bytes(identity)
+                .ok_or(SaveError::Integrity("editor-scene/invalid-asset-identity"))?;
+            // The ONE pair rule (SF1): the same comparison core
+            // the value admission's admit_references consumes.
+            admit_reference_step(previous, hash, seq)?;
+            previous = Some(hash);
+            assets.push(AssetRef { kind, hash });
+        }
+        Ok(assets)
+    }
+
     /// Parses one object's fields AFTER its leading domain tag —
     /// the shared parse, one implementation with two callers (the
     /// v1 reader above and the v2 document stream in [`document`],
     /// the `scene.rs` one-decoder law lifted to the collection).
     ///
     /// The section decision: bytes that remain after the
-    /// translation carry EITHER this object's asset-reference
-    /// section OR — only in a document stream — the NEXT object's
-    /// leading domain tag. The house `Decoder` cannot peek without
-    /// consuming, so the parse reads the tag to classify it and
-    /// hands a non-assets tag back as `Some(observed)`: the v1
-    /// caller re-mints the exact `Domain` refusal above (the v1
-    /// error shape is part of the format's compatibility surface),
-    /// and the document caller adopts it as the next object's
-    /// leading tag. The reads, their order, and every error below
-    /// are the v1 decoder's own, unchanged.
+    /// translation carry this object's sections in the CANONICAL
+    /// order — the instance-reference section first (the ladder's
+    /// step 1: the definition the object instantiates), then the
+    /// asset-reference section — each at most once, each ABSENT
+    /// when unused. The house `Decoder` cannot peek without
+    /// consuming, so the parse reads a tag to classify it and
+    /// hands a tag it does not know back as `Some(observed)`: the
+    /// v1 caller re-mints the exact `Domain` refusal above (the
+    /// v1 error shape is part of the format's compatibility
+    /// surface), and the document caller adopts it as the next
+    /// object's leading tag. The eager tag read happens ONLY at a
+    /// section boundary the current form already defines — after
+    /// the translation, and (only in the instance-bearing form)
+    /// after the instance-reference section — so every
+    /// pre-ladder shape parses with exactly the reads, their
+    /// order, and every error the v1 decoder's own battery pins
+    /// (an asset section is still the parse's LAST word: bytes
+    /// after it belong to the caller, exactly as before). The
+    /// reads, their order, and every error below are the v1
+    /// decoder's own, unchanged.
     fn parse_fields(decoder: &mut Decoder) -> Result<(Self, Option<String>), SaveError> {
         let id = decoder.read_u64()?;
         let name = decoder
@@ -285,52 +405,41 @@ impl SceneObject {
             f32::from_bits(decoder.read_u32()?),
             f32::from_bits(decoder.read_u32()?),
         ];
-        let assets = if decoder.remaining() > 0 {
+        let mut assets = Vec::new();
+        let mut definition = None;
+        let mut pending = None;
+        if decoder.remaining() > 0 {
             let observed = decoder.read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")?;
-            if observed != ASSETS_SECTION_DOMAIN {
-                return Ok((
-                    Self {
-                        id,
-                        name,
-                        translation,
-                        assets: Vec::new(),
-                    },
-                    Some(observed.to_owned()),
-                ));
+            if observed == DEFINITION_SECTION_DOMAIN {
+                // The instance-reference section: the definition id
+                // this object instantiates. Only in this
+                // instance-bearing form may another section follow —
+                // the canonical order's second slot, the object's
+                // own art.
+                definition = Some(decoder.read_u64()?);
+                if decoder.remaining() > 0 {
+                    let next = decoder.read_str(engine_core::wire::MAX_TAG_LEN, "domain-tag")?;
+                    if next == ASSETS_SECTION_DOMAIN {
+                        assets = Self::parse_reference_section(decoder)?;
+                    } else {
+                        pending = Some(next.to_owned());
+                    }
+                }
+            } else if observed == ASSETS_SECTION_DOMAIN {
+                assets = Self::parse_reference_section(decoder)?;
+            } else {
+                pending = Some(observed.to_owned());
             }
-            let count = decoder.read_count(
-                MAX_SCENE_ASSETS,
-                ASSETS_SECTION_DOMAIN,
-                "asset-reference count",
-            )?;
-            if count == 0 {
-                return Err(SaveError::Integrity("editor-scene/empty-asset-section"));
-            }
-            let mut assets = Vec::with_capacity(count as usize);
-            let mut previous: Option<Hash> = None;
-            for seq in 0..count {
-                let kind = AssetKind::from_discriminant(decoder.read_u64()?)?;
-                let identity = decoder.read_bytes(Hash::WIDTH, ASSETS_SECTION_DOMAIN)?;
-                let hash = Hash::from_bytes(identity)
-                    .ok_or(SaveError::Integrity("editor-scene/invalid-asset-identity"))?;
-                // The ONE pair rule (SF1): the same comparison core
-                // the value admission's admit_references consumes.
-                admit_reference_step(previous, hash, seq)?;
-                previous = Some(hash);
-                assets.push(AssetRef { kind, hash });
-            }
-            assets
-        } else {
-            Vec::new()
-        };
+        }
         Ok((
             Self {
                 id,
                 name,
                 translation,
                 assets,
+                definition,
             },
-            None,
+            pending,
         ))
     }
 }
@@ -852,15 +961,29 @@ fn inventory_from_window(window: SceneWindow) -> Result<ReferencedAssetInventory
             WalkStop::Unreadable(reason) => Err(format!("read the authored scene head: {reason}")),
         };
     }
-    // The union: every walked revision's per-object references —
-    // the same flat extension the derived table computes, sorted
-    // and deduplicated under its own (identity, pipeline) total
-    // order (asset_table's order, one canonical form).
+    // The union: every walked revision's per-object references AND
+    // the held definitions' reference sets (the ladder's step 1: a
+    // definition's art is referenced art — the conservative union
+    // an undo window can always reach, exactly the derived table's
+    // own extension) — the same flat extension the derived table
+    // computes, sorted and deduplicated under its own (identity,
+    // pipeline) total order (asset_table's order, one canonical
+    // form).
     let mut references: Vec<AssetRef> = window
         .documents
         .iter()
-        .flat_map(|document| document.objects().iter())
-        .flat_map(|object| object.assets.iter().copied())
+        .flat_map(|document| {
+            document
+                .objects()
+                .iter()
+                .flat_map(|object| object.assets.iter().copied())
+                .chain(
+                    document
+                        .definitions()
+                        .iter()
+                        .flat_map(|definition| definition.assets.iter().copied()),
+                )
+        })
         .collect();
     references.sort_unstable_by_key(|reference| (reference.hash, reference.kind.discriminant()));
     references.dedup();
@@ -1119,6 +1242,58 @@ mod tests {
         expected.sort_by_key(|reference| reference.hash);
         assert_eq!(from_captured.references, expected);
         assert_eq!(from_captured.head, from_root.head);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the definitions half of the scene/backup contract,
+    /// the ladder's step 1): the inventory unions the held
+    /// definitions' reference sets beside the objects' own — a
+    /// definition's art is referenced art whether or not an
+    /// instance currently names it (the conservative union: a
+    /// backup that omitted it would strand the undo that re-mounts
+    /// the instances), the shared identity appears ONCE (the
+    /// deduped union — the joint-acceptance shape one level up),
+    /// and an instance's mounting adds nothing the definition has
+    /// not already named.
+    #[test]
+    fn the_inventory_counts_definition_art() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut project = ProjectService::create(&dir).unwrap();
+        let shared = attach_fresh(&mut project, b"definition-shared");
+        let distinct = attach_fresh(&mut project, b"definition-distinct");
+        // A definition holding both references (canonically
+        // ordered — the reference-section pair law), mounted on no
+        // object: its art still counts (the conservative union).
+        let mut kit = vec![shared, distinct];
+        kit.sort_by_key(|reference| reference.hash);
+        let definition = project.create_definition("Kit".to_owned(), kit).unwrap();
+        project.close().unwrap();
+
+        let inventory = super::referenced_assets_root(&dir).unwrap();
+        let mut expected = vec![shared, distinct];
+        expected.sort_by_key(|reference| reference.hash);
+        assert_eq!(
+            inventory.references, expected,
+            "a held definition's art counts whether or not an instance names it"
+        );
+
+        // Mounting the definition's instances adds NOTHING the
+        // definition has not already named (the deduped union).
+        let mut project = ProjectService::open(&dir).unwrap();
+        project.set_object_definition(1, Some(definition)).unwrap();
+        let second = project
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        project
+            .set_object_definition(second, Some(definition))
+            .unwrap();
+        project.close().unwrap();
+        let mounted = super::referenced_assets_root(&dir).unwrap();
+        assert_eq!(
+            mounted.references, expected,
+            "instances of the definition add nothing to the union"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }

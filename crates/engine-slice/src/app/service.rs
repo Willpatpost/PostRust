@@ -29,7 +29,9 @@ use std::path::Path;
 use engine_persist::{AppendOutcome, SqliteMedium};
 
 use super::ProjectRuntime;
-use super::scene::{self, DocumentDecodeLimits, DocumentHead, SceneDocument, SceneObject};
+use super::scene::{
+    self, AssetRef, DocumentDecodeLimits, DocumentHead, SceneDefinition, SceneDocument, SceneObject,
+};
 
 #[cfg(feature = "presentation")]
 use super::journal::JournalUndo;
@@ -435,20 +437,36 @@ impl ProjectService {
     /// existing object collection in place; structural changes and
     /// watermark movement belong to D3's create/remove operations.
     /// A raw document save may change the existing objects' values
-    /// but may not smuggle in a different collection or lower the
-    /// persisted identity watermark.
+    /// and the existing definitions' values (names, reference
+    /// sets), but may not smuggle in a different collection, a
+    /// different instance wiring the value seams did not produce,
+    /// or a lower persisted identity watermark — on EITHER
+    /// watermark.
     fn validate_successor(&self, candidate: &SceneDocument) -> ServiceResult<()> {
         if candidate.next_id() < self.document.next_id() {
             return Err(ServiceError::Refusal(
                 "the authored scene save would move the id watermark backwards".to_owned(),
             ));
         }
+        if candidate.next_definition_id() < self.document.next_definition_id() {
+            return Err(ServiceError::Refusal(
+                "the authored scene save would move the definition id watermark backwards"
+                    .to_owned(),
+            ));
+        }
         let same_structure = candidate.next_id() == self.document.next_id()
+            && candidate.next_definition_id() == self.document.next_definition_id()
             && candidate.objects().len() == self.document.objects().len()
             && candidate
                 .objects()
                 .iter()
                 .zip(self.document.objects())
+                .all(|(candidate, current)| candidate.id == current.id)
+            && candidate.definitions().len() == self.document.definitions().len()
+            && candidate
+                .definitions()
+                .iter()
+                .zip(self.document.definitions())
                 .all(|(candidate, current)| candidate.id == current.id);
         if !same_structure {
             return Err(ServiceError::Refusal(
@@ -475,9 +493,10 @@ impl ProjectService {
     /// INTERNALLY from the current value by the structural
     /// operations — never handed in by a caller — so the raw-save
     /// structure refusal does not apply. The law that does apply is
-    /// the watermark's: the successor's watermark is at least the
-    /// current one (a structural op never lowers it — the
-    /// never-reuse lineage invariant, journal-enforced per D0 §3.1).
+    /// the watermarks': the successor's object AND definition
+    /// watermarks are at least the current ones (a structural op
+    /// never lowers either — the never-reuse lineage invariant,
+    /// journal-enforced per D0 §3.1, now on both id spaces).
     fn append_structural_document(
         &mut self,
         successor: &SceneDocument,
@@ -486,6 +505,11 @@ impl ProjectService {
         if successor.next_id() < self.document.next_id() {
             return Err(ServiceError::Refusal(
                 "the structural edit would move the id watermark backwards".to_owned(),
+            ));
+        }
+        if successor.next_definition_id() < self.document.next_definition_id() {
+            return Err(ServiceError::Refusal(
+                "the structural edit would move the definition id watermark backwards".to_owned(),
             ));
         }
         self.append_under_authority(successor)
@@ -751,6 +775,129 @@ impl ProjectService {
             .objects()
             .iter()
             .find(|object| object.id == id)
+    }
+
+    /// The schema ladder, step 1: creates one asset definition — a
+    /// named, shared reference set instances reference. The id is
+    /// minted from the document's definition watermark (strictly
+    /// ordered, stable across reorder, delete, and reopen; never
+    /// reused after a removal). The admission is FA-05's one rule
+    /// set (a blank or over-256-byte name, an empty or noncanonical
+    /// reference set, or a document at the definition-count ceiling
+    /// refuses typed, having appended nothing); the append is the
+    /// one structural journal path (a stale or uncertain outcome
+    /// closes the write channel until reopen, exactly as every
+    /// structural edit's does).
+    pub fn create_definition(&mut self, name: String, assets: Vec<AssetRef>) -> ServiceResult<u64> {
+        self.ensure_writable()?;
+        let mut successor = self.document.clone();
+        let id = successor.create_definition(name, assets).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(id)
+    }
+
+    /// The schema ladder, step 1: removes one asset definition,
+    /// returning its recorded value — the value a later
+    /// [`Self::restore_definition`] needs (the
+    /// undo-of-definition-removal primitive's input). The
+    /// definition watermark is never lowered (a later create cannot
+    /// collide with a definition a restore may bring back); an
+    /// unknown id refuses typed, and so does a definition an
+    /// object still instantiates (the successor would carry a
+    /// dangling instance reference — detach the instances first).
+    pub fn remove_definition(&mut self, id: u64) -> ServiceResult<SceneDefinition> {
+        self.ensure_writable()?;
+        let Some(definition) = self.document.definition_with(id).cloned() else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no definition with ID {id}"
+            )));
+        };
+        if self
+            .document
+            .objects()
+            .iter()
+            .any(|object| object.definition == Some(id))
+        {
+            return Err(ServiceError::Refusal(format!(
+                "the definition {id} is referenced by an object (detach the instances first)"
+            )));
+        }
+        let mut successor = self.document.clone();
+        successor.remove_definition(id).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(definition)
+    }
+
+    /// The schema ladder, step 1: restores a previously-removed
+    /// definition at its ORIGINAL id — the structural inverse of
+    /// [`Self::remove_definition`], driven by the undo
+    /// orchestration with the value `remove_definition` returned.
+    /// The id must be below the document's definition watermark
+    /// (one this history minted — a fresh id is
+    /// [`Self::create_definition`]'s) and not currently held; the
+    /// value passes the same admission every definition passes.
+    /// The never-reuse watermark guarantees the restored id cannot
+    /// collide with any id minted in between (the
+    /// undo-of-a-removal-after-a-later-allocation guarantee,
+    /// mirrored).
+    pub fn restore_definition(&mut self, definition: SceneDefinition) -> ServiceResult<()> {
+        self.ensure_writable()?;
+        let successor = self
+            .document
+            .with_restored_definition(definition)
+            .map_err(|error| {
+                ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+            })?;
+        Self::require_accepted(self.append_structural_document(&successor)?)?;
+        Ok(())
+    }
+
+    /// The schema ladder, step 1: selects one held definition by
+    /// its stable ID — the outliner/asset-browser row identity,
+    /// stable across reorder, delete, and reopen.
+    pub fn definition_with(&self, id: u64) -> Option<&SceneDefinition> {
+        self.document.definition_with(id)
+    }
+
+    /// The schema ladder, step 1: sets one object's instance
+    /// reference — `Some(id)` instantiates the held definition,
+    /// `None` detaches. The edit rides the D2 value seam
+    /// ([`SceneDocument::with_object`]): the instance-reference
+    /// admission is the decoder's own one rule (a definition this
+    /// document does not hold refuses typed), and the FA-24 no-op
+    /// law carries unchanged — setting the reference to the value
+    /// the journal head already stores appends nothing
+    /// (`changed: false`), while the same edit on a v1 head is the
+    /// required first v1→v2 upgrade (a real revision, never
+    /// suppressed). An instance-reference change is not a
+    /// translation move and records no undo pair (the M5
+    /// asset-only transition's own recorded choice).
+    pub fn set_object_definition(
+        &mut self,
+        id: u64,
+        definition: Option<u64>,
+    ) -> ServiceResult<SaveOutcome> {
+        self.ensure_writable()?;
+        let Some(mut object) = self
+            .document
+            .objects()
+            .iter()
+            .find(|object| object.id == id)
+            .cloned()
+        else {
+            return Err(ServiceError::Refusal(format!(
+                "the scene has no object with ID {id}"
+            )));
+        };
+        object.definition = definition;
+        let edited = self.document.with_object(object).map_err(|error| {
+            ServiceError::Refusal(format!("the scene edit is invalid: {error}"))
+        })?;
+        self.save_document(&edited)
     }
 
     /// Records a completed working edit in the undo history without
@@ -2050,6 +2197,7 @@ mod tests {
                 name: "Imposter".to_owned(),
                 translation: [0.0; 3],
                 assets: Vec::new(),
+                definition: None,
             })
             .unwrap_err()
             .to_string();
@@ -2063,6 +2211,7 @@ mod tests {
                 name: "Never Minted".to_owned(),
                 translation: [0.0; 3],
                 assets: Vec::new(),
+                definition: None,
             })
             .unwrap_err()
             .to_string();
@@ -2168,6 +2317,411 @@ mod tests {
             [5.0, 0.0, 0.0]
         );
         reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// The schema ladder, step 1 (the definition lifecycle through
+    /// the service's validated structural operations): register
+    /// real art, create two definitions sharing it, instantiate
+    /// objects onto them, save/reopen equality at every checkpoint
+    /// (the document value AND the head's content bytes —
+    /// byte-identical), remove-while-instantiated refuses (detach
+    /// first), delete-to-empty keeps the ADVANCED definition
+    /// watermark through the round trip (the count-0 section),
+    /// create-again mints a fresh id, and the restore of a removal
+    /// after a later allocation reoccupies its ORIGINAL id (the
+    /// never-reuse guarantee, mirrored).
+    #[test]
+    fn definitions_create_remove_restore_and_reopen() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        // Real art: two admitted assets, one shared by both
+        // definitions (the joint-acceptance shape, one level up).
+        let shared = service
+            .register_asset(
+                AssetKind::StaticMesh,
+                admitted_asset("postrust/ladder-shared/1", b"ladder-shared-art"),
+            )
+            .unwrap()
+            .reference;
+        let distinct = service
+            .register_asset(
+                AssetKind::StaticMesh,
+                admitted_asset("postrust/ladder-distinct/1", b"ladder-distinct-art"),
+            )
+            .unwrap()
+            .reference;
+        let second = service
+            .create_object("Pallet".to_owned(), [1.0, 0.0, 0.0])
+            .unwrap();
+        // Create two definitions: ids strictly ordered from the
+        // definition watermark.
+        let first_definition = service
+            .create_definition("Crate Kit".to_owned(), vec![shared, distinct])
+            .unwrap();
+        let second_definition = service
+            .create_definition("Pallet Kit".to_owned(), vec![shared])
+            .unwrap();
+        assert_eq!((first_definition, second_definition), (1, 2));
+        assert_eq!(service.document().next_definition_id(), 3);
+        assert_eq!(
+            service
+                .document()
+                .definitions()
+                .iter()
+                .map(|definition| definition.id)
+                .collect::<Vec<_>>(),
+            vec![1, 2],
+            "the collection is strictly ordered"
+        );
+        // Select by ID.
+        assert_eq!(
+            service.definition_with(first_definition).unwrap().name,
+            "Crate Kit"
+        );
+        assert!(service.definition_with(9).is_none());
+        // Instantiate: both objects onto the first definition.
+        service
+            .set_object_definition(1, Some(first_definition))
+            .unwrap();
+        let instantiated = service
+            .set_object_definition(second, Some(first_definition))
+            .unwrap();
+        assert!(instantiated.changed);
+        assert_eq!(service.object_with(1).unwrap().definition, Some(1));
+        assert_eq!(service.object_with(second).unwrap().definition, Some(1));
+        // The derived table counts the definitions' art beside the
+        // objects' own (none carried directly): the shared identity
+        // appears ONCE — the deduped union.
+        let mut expected_table = vec![shared, distinct];
+        expected_table.sort_by_key(|reference| reference.hash);
+        assert_eq!(service.document().asset_table(), expected_table);
+        // Save/reopen equality at the populated checkpoint — the
+        // document value AND the head's exact content bytes.
+        let populated = service.document().clone();
+        service.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document(), &populated);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            populated.encode(),
+            "the head content is exactly the document's bytes"
+        );
+        drop(audit);
+        assert_eq!(reopened.document().next_definition_id(), 3);
+
+        // Remove-while-instantiated refuses (the one rule, the
+        // service's own message), appending nothing.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+        let in_use = reopened.remove_definition(first_definition).unwrap_err();
+        assert_eq!(
+            in_use,
+            ServiceError::Refusal(format!(
+                "the definition {first_definition} is referenced by an object (detach the \
+                 instances first)"
+            ))
+        );
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the refusal appended nothing");
+        drop(audit);
+        // Detach, then remove: the value returns (the restore
+        // primitive's input), the watermark holds.
+        reopened.set_object_definition(1, None).unwrap();
+        reopened.set_object_definition(second, None).unwrap();
+        let removed = reopened.remove_definition(first_definition).unwrap();
+        assert_eq!(removed.id, 1);
+        assert_eq!(removed.name, "Crate Kit");
+        assert_eq!(removed.assets.len(), 2);
+        assert!(reopened.definition_with(1).is_none());
+        assert_eq!(
+            reopened.document().next_definition_id(),
+            3,
+            "removal never lowers the watermark"
+        );
+        // Delete to empty: the count-0 section state, round-tripping.
+        reopened.remove_definition(second_definition).unwrap();
+        assert!(reopened.document().definitions().is_empty());
+        assert_eq!(reopened.document().next_definition_id(), 3);
+        reopened.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert!(reopened.document().definitions().is_empty());
+        assert_eq!(
+            reopened.document().next_definition_id(),
+            3,
+            "the empty state reopens with the watermark"
+        );
+        // Create again: a FRESH id (never-reuse across the emptying).
+        let fresh = reopened
+            .create_definition("Sign Kit".to_owned(), vec![shared])
+            .unwrap();
+        assert_eq!(fresh, 3);
+        assert_eq!(reopened.document().next_definition_id(), 4);
+        reopened.close().unwrap();
+
+        // The undo of a definition removal after a later allocation:
+        // restore at its ORIGINAL id while the watermark has moved
+        // past every id minted in between — no collision, the same
+        // value, a real revision.
+        let mut service = ProjectService::open(&dir).unwrap();
+        service.restore_definition(removed.clone()).unwrap();
+        assert_eq!(
+            service.definition_with(first_definition).unwrap().name,
+            "Crate Kit"
+        );
+        assert_eq!(
+            service
+                .document()
+                .definitions()
+                .iter()
+                .map(|definition| definition.id)
+                .collect::<Vec<_>>(),
+            vec![1, 3],
+            "the restored id sits at its canonical position beside the later id"
+        );
+        assert_eq!(service.document().next_definition_id(), 4);
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened
+                .document()
+                .definitions()
+                .iter()
+                .map(|definition| definition.id)
+                .collect::<Vec<_>>(),
+            vec![1, 3],
+            "the restoration survives the reopen"
+        );
+        assert_eq!(
+            reopened.definition_with(first_definition).unwrap().assets,
+            removed.assets,
+            "the restored value is the recorded one"
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// The schema ladder, step 1 (the typed refusals, appending
+    /// nothing): an unknown removal, a restore of a held id, a
+    /// restore of an unminted id, the admission rules through the
+    /// structural operations themselves (blank name, empty and
+    /// noncanonical reference sets), and the write gate — a
+    /// durability-closed service refuses the definition door too
+    /// (the same door every structural edit takes).
+    #[test]
+    fn definition_refusals_are_typed_and_append_nothing() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let reference = service
+            .register_asset(
+                AssetKind::StaticMesh,
+                admitted_asset("postrust/ladder-refusal/1", b"ladder-refusal-art"),
+            )
+            .unwrap()
+            .reference;
+        service
+            .create_definition("Held".to_owned(), vec![reference])
+            .unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+
+        let unknown = service.remove_definition(9).unwrap_err();
+        assert_eq!(
+            unknown,
+            ServiceError::Refusal("the scene has no definition with ID 9".to_owned())
+        );
+        let held = service
+            .restore_definition(SceneDefinition {
+                id: 1,
+                name: "Imposter".to_owned(),
+                assets: vec![reference],
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            held.contains("duplicate identity"),
+            "a held id refuses the restore: {held}"
+        );
+        let unminted = service
+            .restore_definition(SceneDefinition {
+                id: 7,
+                name: "Never Minted".to_owned(),
+                assets: vec![reference],
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            unminted.contains("definition-id-above-watermark"),
+            "an unminted id refuses the restore: {unminted}"
+        );
+        let blank = service
+            .create_definition("   ".to_owned(), vec![reference])
+            .unwrap_err()
+            .to_string();
+        assert!(blank.contains("invalid-definition"), "{blank}");
+        let empty = service
+            .create_definition("Empty".to_owned(), Vec::new())
+            .unwrap_err()
+            .to_string();
+        assert!(empty.contains("empty-asset-section"), "{empty}");
+        let noncanonical = service
+            .create_definition("Backwards".to_owned(), vec![reference, reference])
+            .unwrap_err()
+            .to_string();
+        assert!(noncanonical.contains("duplicate"), "{noncanonical}");
+
+        assert_eq!(
+            service.document().definitions().len(),
+            1,
+            "the refusals mutated nothing"
+        );
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the refusals appended nothing");
+        drop(audit);
+
+        // The write gate: after a non-accepted outcome the
+        // definition door closes exactly like the edit door — no
+        // definition write is derived from the untrusted value.
+        let stale = AppendOutcome::RejectedStaleParent {
+            observed: Some(engine_persist::hash::hash_object(b"foreign winner")),
+        };
+        let current = service.document().clone();
+        service.absorb_outcome(&current, &stale);
+        assert!(matches!(
+            service.create_definition("After The Refusal".to_owned(), vec![reference]),
+            Err(ServiceError::Durability(
+                AppendOutcome::RejectedStaleParent { .. }
+            ))
+        ));
+        drop(service);
+        // Reopen reconciles: the definition survives, the head
+        // stands where the accepted appends left it.
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.document().definitions().len(), 1);
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// The schema ladder, step 1 (the instance-reference edit
+    /// seam): the FA-24 no-op law carries — setting the reference
+    /// to the value the head already stores appends nothing
+    /// (`changed: false`), the same edit on a v1 head is the
+    /// REQUIRED first v1→v2 upgrade (a real revision, never
+    /// suppressed), an unknown definition refuses typed (the one
+    /// admission rule), and the change records no translation undo
+    /// pair (the M5 asset-only transition's own recorded choice —
+    /// the walk's pair-diff skips it, and a definition-only
+    /// structural revision is not a translation step either).
+    #[test]
+    fn instance_reference_edits_follow_the_no_op_law_and_leave_history_honest() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let reference = service
+            .register_asset(
+                AssetKind::StaticMesh,
+                admitted_asset("postrust/ladder-instance/1", b"ladder-instance-art"),
+            )
+            .unwrap()
+            .reference;
+        let definition = service
+            .create_definition("Crate Kit".to_owned(), vec![reference])
+            .unwrap();
+        let id = service.object().id;
+
+        // An unknown definition refuses typed through the service
+        // seam (the decoder's own rule, mapped).
+        let dangling = service.set_object_definition(id, Some(9)).unwrap_err();
+        assert!(
+            dangling.to_string().contains("unknown-definition"),
+            "the refusal is the decoder's own typed error: {dangling}"
+        );
+        // The real instantiation: a real revision.
+        let instantiated = service.set_object_definition(id, Some(definition)).unwrap();
+        assert!(instantiated.changed);
+        assert!(matches!(
+            instantiated.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        assert_eq!(
+            service.object_with(id).unwrap().definition,
+            Some(definition)
+        );
+        // The no-op: setting the SAME reference again appends
+        // nothing (the FA-24 law, the same receipt shape).
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let head = audit.head().unwrap();
+        drop(audit);
+        let no_op = service.set_object_definition(id, Some(definition)).unwrap();
+        assert!(!no_op.changed, "the equal-value set is a no-op");
+        assert_eq!(no_op.durability, None);
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(audit.head().unwrap(), head, "the no-op appended nothing");
+        drop(audit);
+        // The instance-reference change is not a translation move:
+        // no undo pair for it (in-session and after reopen).
+        #[cfg(feature = "presentation")]
+        {
+            assert_eq!(
+                service.undo_depth(),
+                0,
+                "an instance-reference change mints no translation pair"
+            );
+        }
+        // Detach: a real revision returning to None.
+        let detached = service.set_object_definition(id, None).unwrap();
+        assert!(detached.changed);
+        assert_eq!(service.object_with(id).unwrap().definition, None);
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(reopened.object_with(id).unwrap().definition, None);
+        #[cfg(feature = "presentation")]
+        assert_eq!(
+            reopened.undo_depth(),
+            0,
+            "the reopened walk offers no phantom step for the instance edits"
+        );
+        reopened.close().unwrap();
+
+        // The v1-head leg: the same-value set on a migrated head is
+        // the REQUIRED first v1→v2 upgrade — a real revision (the
+        // FA-24 law through the new seam).
+        let v1_dir = root.join("v1-route");
+        create_v1_project(&v1_dir, &[[1.25, 0.0, -1.5]]);
+        let mut service = ProjectService::open(&v1_dir).unwrap();
+        let id = service.object().id;
+        let mut audit = SqliteMedium::open_read_only(v1_dir.join("store.db")).unwrap();
+        let v1_head = audit.head().unwrap();
+        drop(audit);
+        // The equal-value detach (None -> None) on a v1 head: the
+        // upgrade revision lands.
+        let upgrade = service.set_object_definition(id, None).unwrap();
+        assert!(upgrade.changed, "the v1 head's first scene event is real");
+        assert!(matches!(
+            upgrade.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        let mut audit = SqliteMedium::open_read_only(v1_dir.join("store.db")).unwrap();
+        assert_ne!(
+            audit.head().unwrap(),
+            v1_head,
+            "the equal-value set on a v1 head appended the upgrade revision"
+        );
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            service.document().encode(),
+            "the head content is now the v2 form"
+        );
+        drop(audit);
+        // And the stored value now no-ops.
+        let repeated = service.set_object_definition(id, None).unwrap();
+        assert!(!repeated.changed);
+        service.close().unwrap();
         remove_scratch_root(&root);
     }
 
