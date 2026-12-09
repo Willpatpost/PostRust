@@ -47,6 +47,9 @@
 //! `policy_tests::the_collapsed_frame_parameters_are_copy_stack_data`.
 
 use ash::vk;
+// The ash Handle trait — the L3a frame.rs seam's ash→ffi conversions
+// read the ash handles' `as_raw` through it.
+use ash::vk::Handle;
 
 use super::RendererError;
 use super::WAIT_TIMEOUT_NS;
@@ -55,6 +58,7 @@ use super::capture::{
     queue_environment_message,
 };
 use super::context::VulkanContext;
+use super::ffi::types as ftypes;
 use super::frame_plan::FramePlan;
 use super::frame_prepare::{FramePreparationResult, prepare_after_recreation, prepare_frame};
 use super::pipelines::PipelineState;
@@ -2671,24 +2675,40 @@ fn record_command_buffer(
             // from the main pass and HDR pass. Returns Some(proxy_calls) when
             // corner-family (shadowed or ordinary) was recorded, None when
             // neither occurred (the else-branch body runs below).
+            // L3a seam (design §9 — the raw-handle conversion at the
+            // UN-MIGRATED CALLER's edge): scene_record's
+            // SceneTargetPipelines is ffi-typed (L3a migrated it wholly);
+            // the pipelines below are still ash-CREATED — pipelines.rs is
+            // un-migrated and remains their ONE create/destroy owner
+            // through the veneer (unchanged). The raw-value conversions
+            // collapse at frame.rs's own migration.
             let targets = scene_record::SceneTargetPipelines {
-                sky: pipes.sky.as_ref().map(|s| s.pipeline()),
-                lit: Some(pipes.lit_pipeline),
-                shadowed: pipes.shadows.as_ref().map(|s| s.shadowed(slot).0),
-                proxy: Some(pipes.proxy_pipeline),
+                sky: pipes
+                    .sky
+                    .as_ref()
+                    .map(|s| ftypes::Pipeline::from_raw(s.pipeline().as_raw())),
+                lit: Some(ftypes::Pipeline::from_raw(pipes.lit_pipeline.as_raw())),
+                shadowed: pipes
+                    .shadows
+                    .as_ref()
+                    .map(|s| ftypes::Pipeline::from_raw(s.shadowed(slot).0.as_raw())),
+                proxy: Some(ftypes::Pipeline::from_raw(pipes.proxy_pipeline.as_raw())),
                 // The rain kind's main-pass pipeline (the unlit
                 // blended particle object — the third populated
                 // kind).
-                proxy_rain: Some(pipes.rain_pipeline),
-                proxy_skinned: pipes.skinned.as_ref().map(|s| s.pipeline()),
+                proxy_rain: Some(ftypes::Pipeline::from_raw(pipes.rain_pipeline.as_raw())),
+                proxy_skinned: pipes
+                    .skinned
+                    .as_ref()
+                    .map(|s| ftypes::Pipeline::from_raw(s.pipeline().as_raw())),
                 shadowed_proxy_skinned: pipes
                     .shadowed_proxy
                     .as_ref()
-                    .map(|s| s.skinned_shadowed_pipeline()),
+                    .map(|s| ftypes::Pipeline::from_raw(s.skinned_shadowed_pipeline().as_raw())),
                 shadowed_proxy_vehicle: pipes
                     .shadowed_proxy
                     .as_ref()
-                    .map(|s| s.plain_shadowed_pipeline()),
+                    .map(|s| ftypes::Pipeline::from_raw(s.plain_shadowed_pipeline().as_raw())),
             };
             // The wet receiver's placement (finding 14): the ground
             // re-draw moved INSIDE the scene recorder, between the
@@ -2703,14 +2723,19 @@ fn record_command_buffer(
             match scene_record::record_corner_scene(
                 ctx,
                 pipes,
-                command,
+                // L3a seam (design §9 — as the construction above):
+                // frame.rs is un-migrated, so the command buffer and the
+                // proxy sets arrive ash-typed; the raw-value conversions
+                // collapse at frame.rs's own migration.
+                ftypes::CommandBuffer::from_raw(command.as_raw()),
                 slot,
                 targets,
                 corner_params,
                 shadowed,
                 sky,
                 proxy,
-                proxy_sets,
+                proxy_sets
+                    .map(|sets| sets.map(|set| ftypes::DescriptorSet::from_raw(set.as_raw()))),
                 ground,
                 // R11: the CAMERA's plan (None on the flat default —
                 // the landed whole material ranges).

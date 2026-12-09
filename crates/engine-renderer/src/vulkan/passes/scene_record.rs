@@ -24,9 +24,14 @@
 //! sequencing they were duplicated around is shared.
 
 use crate::vulkan::corner;
+use crate::vulkan::ffi::types as ftypes;
 use crate::vulkan::shadow_draw;
 use crate::vulkan::sky_draw;
 use ash::vk;
+// The ash Handle trait — the L3a interior seams' ash→ffi conversions
+// read the ash handles' `as_raw` through it (the ffi side's `from_raw`
+// is inherent on the transcriptions; no conflict).
+use ash::vk::Handle;
 
 /// The wet-ground receiver redraw's placement inside the scene
 /// pass (the audit's finding 14 corrective): the recorder slots the
@@ -71,7 +76,7 @@ impl GroundRedrawPass {
 ///
 /// # Design choice: Option fields for belt-check style guards
 ///
-/// All pipeline fields are `Option<vk::Pipeline>` to preserve the belt-check
+/// All pipeline fields are `Option<ftypes::Pipeline>` to preserve the belt-check
 /// style guards of both the main pass and HDR pass:
 ///
 /// - Main pass sky guard: `if let (Some(sky_state), Some(params)) = ...`
@@ -97,18 +102,18 @@ impl GroundRedrawPass {
 pub(crate) struct SceneTargetPipelines {
     /// The sky pipeline handle — `Option` for belt-check style guards.
     /// Main pass: `pipes.sky.map(|s| s.pipeline())`; HDR pass: `self.sky_hdr`.
-    pub sky: Option<vk::Pipeline>,
+    pub sky: Option<ftypes::Pipeline>,
     /// The ordinary lit pipeline handle — `Option` for belt-check style.
     /// Main pass: `Some(pipes.lit_pipeline)`; HDR pass: `Some(self.lit_hdr)`.
-    pub lit: Option<vk::Pipeline>,
+    pub lit: Option<ftypes::Pipeline>,
     /// The SHADOWED lit pipeline handle — `Option` for belt-check style.
     /// Main pass: `pipes.shadows.map(|s| s.shadowed(slot).0)`; HDR pass:
     /// `self.shadowed_hdr`.
-    pub shadowed: Option<vk::Pipeline>,
+    pub shadowed: Option<ftypes::Pipeline>,
     /// The proxy pipeline handle — `Option` for belt-check style.
     /// Main pass: `Some(pipes.proxy_pipeline)`; HDR pass: `Some(self.proxy_hdr)`.
     /// (The VEHICLE kind's pipeline — the npc kind's is `proxy_skinned`.)
-    pub proxy: Option<vk::Pipeline>,
+    pub proxy: Option<ftypes::Pipeline>,
     /// The RAIN kind's pipeline handle (the unlit blended particle
     /// variant — the Era-2 package C third populated kind). Main
     /// pass: `Some(pipes.rain_pipeline)`; HDR pass: the post state's
@@ -117,20 +122,20 @@ pub(crate) struct SceneTargetPipelines {
     /// shadowed variant: the translucent streaks receive no shadows,
     /// so both the ordinary and the shadowed arm draw them through
     /// this same pipeline with the corner material set.
-    pub proxy_rain: Option<vk::Pipeline>,
+    pub proxy_rain: Option<ftypes::Pipeline>,
     /// The SKINNED proxy pipeline handle (the npc kind's — this
     /// render pass's variant). Main pass: `pipes.skinned.map(|s| s.pipeline())`;
     /// HDR pass: the skinned state's `skinned_hdr` (ensured at the
     /// first populated post frame).
-    pub proxy_skinned: Option<vk::Pipeline>,
+    pub proxy_skinned: Option<ftypes::Pipeline>,
     /// The shadowed-populated npc kind pipeline (the main pass's
     /// skinned shadowed pipeline). HDR passes the ensured variant
     /// (the frame flow's family-growth block; the belt-check below
     /// remains for the lazy first-frame window and pipeline-replacement).
-    pub shadowed_proxy_skinned: Option<vk::Pipeline>,
+    pub shadowed_proxy_skinned: Option<ftypes::Pipeline>,
     /// The shadowed-populated vehicle kind pipeline (the main pass's
     /// plain shadowed pipeline). HDR passes the ensured variant.
-    pub shadowed_proxy_vehicle: Option<vk::Pipeline>,
+    pub shadowed_proxy_vehicle: Option<ftypes::Pipeline>,
 }
 
 /// The per-kind proxy bind family for one lighting variant (P4 D2
@@ -197,7 +202,7 @@ pub(crate) enum LitBind {
 unsafe fn record_wet_receiver(
     ctx: &crate::vulkan::VulkanContext,
     pipes: &crate::vulkan::PipelineState,
-    cmd: vk::CommandBuffer,
+    cmd: ftypes::CommandBuffer,
     slot: usize,
     ground: GroundRedrawPass,
 ) {
@@ -210,7 +215,11 @@ unsafe fn record_wet_receiver(
             reflection_state.record_ground_redraw(
                 ctx,
                 corner,
-                cmd,
+                // L3a seam (design §9): reflection_draw.rs is un-migrated
+                // — its record_ground_redraw takes the ash command-buffer
+                // handle; the raw-value conversion collapses at
+                // reflection_draw.rs's own landing.
+                vk::CommandBuffer::from_raw(cmd.as_raw()),
                 slot,
                 ground.in_hdr(),
                 corner.receiver_range(),
@@ -243,7 +252,7 @@ unsafe fn record_wet_receiver(
 unsafe fn record_proxy_sequence(
     ctx: &crate::vulkan::VulkanContext,
     pipes: &crate::vulkan::PipelineState,
-    cmd: vk::CommandBuffer,
+    cmd: ftypes::CommandBuffer,
     slot: usize,
     upload: &crate::vulkan::proxy_draw::ProxyFrameUpload<'_>,
     proxy_state: &crate::vulkan::proxy_draw::ProxyResources,
@@ -266,7 +275,19 @@ unsafe fn record_proxy_sequence(
     // SAFETY: this function's documented contract (the arms' own
     // arguments, unchanged).
     let opaque_calls = unsafe {
-        proxy_state.draw_opaque_kinds(ctx, cmd, slot, upload, pipelines, &skinned, &vehicle, &rain)
+        // L3a seam (design §9): proxy_draw.rs is un-migrated — its
+        // draw entry points take the ash command-buffer handle; the
+        // raw-value conversion collapses at proxy_draw.rs's own landing.
+        proxy_state.draw_opaque_kinds(
+            ctx,
+            vk::CommandBuffer::from_raw(cmd.as_raw()),
+            slot,
+            upload,
+            pipelines,
+            &skinned,
+            &vehicle,
+            &rain,
+        )
     };
     // THE WET RECEIVER, between the opaque kinds and the translucent
     // rain kind (finding 14's ordered blend).
@@ -281,7 +302,18 @@ unsafe fn record_proxy_sequence(
     // above carries; the frame flow satisfies the slot-ownership
     // precondition at Phase 3).
     let rain_calls = unsafe {
-        proxy_state.draw_rain_kind(ctx, cmd, slot, upload, pipelines, &skinned, &vehicle, &rain)
+        // L3a seam (design §9): proxy_draw.rs is un-migrated — as the
+        // opaque call above; collapses at proxy_draw.rs's own landing.
+        proxy_state.draw_rain_kind(
+            ctx,
+            vk::CommandBuffer::from_raw(cmd.as_raw()),
+            slot,
+            upload,
+            pipelines,
+            &skinned,
+            &vehicle,
+            &rain,
+        )
     };
     opaque_calls + rain_calls
 }
@@ -350,14 +382,14 @@ unsafe fn record_proxy_sequence(
 pub(crate) unsafe fn record_corner_scene(
     ctx: &crate::vulkan::VulkanContext,
     pipes: &crate::vulkan::PipelineState,
-    cmd: vk::CommandBuffer,
+    cmd: ftypes::CommandBuffer,
     slot: usize,
     targets: SceneTargetPipelines,
     corner_params: Option<&corner::FrameParams>,
     shadowed: Option<&shadow_draw::ShadowFrameParams>,
     sky: Option<&sky_draw::SkyFrameParams>,
     proxy: Option<&crate::vulkan::proxy_draw::ProxyFrameUpload<'_>>,
-    proxy_sets: Option<[vk::DescriptorSet; 3]>,
+    proxy_sets: Option<[ftypes::DescriptorSet; 3]>,
     ground: GroundRedrawPass,
     visible: Option<&crate::scene_culling::SurvivingRanges<'_>>,
 ) -> Option<u32> {
@@ -372,17 +404,20 @@ pub(crate) unsafe fn record_corner_scene(
         unsafe {
             sky_state.write_frame(slot, params);
             let (set, layout) = sky_state.set_and_layout();
-            ctx.device
-                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
-            ctx.device.cmd_bind_descriptor_sets(
+            ctx.ffi_device()
+                .cmd_bind_pipeline(cmd, ftypes::PipelineBindPoint::GRAPHICS, pipeline);
+            ctx.ffi_device().cmd_bind_descriptor_sets(
                 cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                layout,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                // L3a seam (design §9): sky_draw.rs is un-migrated — its
+                // set/layout arrive ash-typed; the raw-value conversion
+                // collapses at sky_draw.rs's own landing.
+                ftypes::PipelineLayout::from_raw(layout.as_raw()),
                 0,
-                &[set],
+                &[ftypes::DescriptorSet::from_raw(set.as_raw())],
                 &[slot as u32 * sky_state.frame_stride()],
             );
-            ctx.device.cmd_draw(cmd, 3, 1, 0, 0);
+            ctx.ffi_device().cmd_draw(cmd, 3, 1, 0, 0);
         }
     }
 
@@ -415,14 +450,29 @@ pub(crate) unsafe fn record_corner_scene(
         (shadowed, &pipes.shadows, targets.shadowed)
     {
         let (_, layout, sets, frame_offset) = shadow_state.shadowed(slot);
-        // SAFETY: this slot's fence wait passed above (the extended
-        // FrameParams region is disjoint per slot); the pipeline matches
-        // the render pass the caller is recording inside.
-        unsafe {
-            ctx.device
-                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, shadowed_pipeline);
-            corner_resources.draw(ctx, cmd, layout, &sets, frame_offset, visible);
-        }
+        // The Vulkan contract the bind's internal unsafe call relies on
+        // (the wrapper carries the unsafe per the L2b method pattern):
+        // this slot's fence wait passed above (the extended FrameParams
+        // region is disjoint per slot); the pipeline matches the render
+        // pass the caller is recording inside.
+        ctx.ffi_device().cmd_bind_pipeline(
+            cmd,
+            ftypes::PipelineBindPoint::GRAPHICS,
+            shadowed_pipeline,
+        );
+        corner_resources.draw(
+            ctx,
+            // L3a seam (design §9): corner.rs is un-migrated — its
+            // draw takes the ash command-buffer handle (the layout
+            // and sets above are ALREADY ash-typed — shadow_draw.rs's
+            // own currency — so they ride unchanged); the conversion
+            // collapses at corner.rs's own landing.
+            vk::CommandBuffer::from_raw(cmd.as_raw()),
+            layout,
+            &sets,
+            frame_offset,
+            visible,
+        );
         // THE WET RECEIVER PLACEMENT (finding 14): the ground
         // re-draw slots between the scene's OPAQUE draws and the
         // depth-tested TRANSLUCENT rain kind — the reflection blends
@@ -511,11 +561,14 @@ pub(crate) unsafe fn record_corner_scene(
                     upload.rain_count == 0,
                     "a populated frame carries the validated corner sets"
                 );
-                vk::DescriptorSet::null()
+                ftypes::DescriptorSet::null()
             });
             let rain_bind = crate::vulkan::proxy_draw::PlainSetBind {
                 layout: pipes.proxy_layout,
-                set: rain_set,
+                // L3a seam (design §9): proxy_draw.rs is un-migrated —
+                // the bind struct stays ash-typed; the raw-value
+                // conversion collapses at proxy_draw.rs's own landing.
+                set: vk::DescriptorSet::from_raw(rain_set.as_raw()),
                 frame_offset: slot as u32 * corner_resources.dynamic_stride(),
             };
             // The rain pipeline for THIS pass (the unlit blended
@@ -530,12 +583,19 @@ pub(crate) unsafe fn record_corner_scene(
                     upload.rain_count == 0,
                     "a populated rain kind needs this pass's rain pipeline"
                 );
-                pipes.rain_pipeline
+                // L3a seam (design §9): PipelineState is un-migrated —
+                // the main-pass rain pipeline arrives ash-typed; the
+                // raw-value conversion collapses at pipelines.rs's own
+                // landing.
+                ftypes::Pipeline::from_raw(pipes.rain_pipeline.as_raw())
             });
             let pipelines = crate::vulkan::proxy_draw::ProxyPipelines {
-                vehicle: targets.shadowed_proxy_vehicle.unwrap(),
-                npc: targets.shadowed_proxy_skinned.unwrap(),
-                rain: rain_pipeline,
+                // L3a seams (design §9): proxy_draw.rs is un-migrated —
+                // the struct stays ash-typed; the raw-value conversions
+                // collapse at proxy_draw.rs's own landing.
+                vehicle: vk::Pipeline::from_raw(targets.shadowed_proxy_vehicle.unwrap().as_raw()),
+                npc: vk::Pipeline::from_raw(targets.shadowed_proxy_skinned.unwrap().as_raw()),
+                rain: vk::Pipeline::from_raw(rain_pipeline.as_raw()),
             };
             // The shared ordered sequence (S3): the opaque kinds, the
             // wet receiver between them and the rain kind, the rain
@@ -579,17 +639,23 @@ pub(crate) unsafe fn record_corner_scene(
     }
     if let (Some(_params), Some(lit_pipeline)) = (corner_params, targets.lit) {
         // Ordinary branch: bind the lit pipeline, draw the corner mesh.
-        // SAFETY: this slot's fence wait passed above; the coherent frame
-        // regions do not overlap other slots or the immutable material tail.
-        // The corner buffer was written above (the shadowed path now supplies
-        // the camera, so the ordinary branch no longer writes).
-        unsafe {
-            ctx.device
-                .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, lit_pipeline);
-        }
+        // The Vulkan contract the bind's internal unsafe call relies on
+        // (the wrapper carries the unsafe per the L2b method pattern):
+        // this slot's fence wait passed above; the coherent frame
+        // regions do not overlap other slots or the immutable material
+        // tail. The corner buffer was written above (the shadowed path
+        // now supplies the camera, so the ordinary branch no longer
+        // writes).
+        ctx.ffi_device()
+            .cmd_bind_pipeline(cmd, ftypes::PipelineBindPoint::GRAPHICS, lit_pipeline);
         corner_resources.draw(
             ctx,
-            cmd,
+            // L3a seam (design §9): corner.rs is un-migrated — its draw
+            // takes the ash command-buffer handle (the layout and sets
+            // are ALREADY ash-typed — PipelineState/corner.rs's own
+            // currency — so they ride unchanged); the conversion
+            // collapses at corner.rs's own landing.
+            vk::CommandBuffer::from_raw(cmd.as_raw()),
             pipes.lit_layout,
             corner_resources.sets(),
             slot as u32 * corner_resources.frame_stride(),
@@ -632,10 +698,20 @@ pub(crate) unsafe fn record_corner_scene(
                     upload.npc_count == 0,
                     "a populated npc kind needs this pass's skinned pipeline"
                 );
-                skinned_state.pipeline()
+                // L3a seam (design §9): skinned_draw.rs is un-migrated —
+                // the state's pipeline arrives ash-typed; the raw-value
+                // conversion collapses at skinned_draw.rs's own landing.
+                ftypes::Pipeline::from_raw(skinned_state.pipeline().as_raw())
             });
             let skinned_bind = crate::vulkan::proxy_draw::SkinnedSetBind {
                 layout: retained.pipeline_layout(),
+                // NO L3a seam here (recorded so the review does not read
+                // it as a missed switch): the retained state's accessor
+                // is un-migrated (ash-typed) AND the bind struct stays
+                // ash-typed — the value never crosses into the ffi
+                // chain, so an ash→ffi→ash round-trip would be pure
+                // noise. It collapses when skinned_draw.rs AND
+                // proxy_draw.rs both migrate.
                 set: retained
                     .set(upload.npc_material)
                     .unwrap_or(vk::DescriptorSet::null()),
@@ -644,7 +720,10 @@ pub(crate) unsafe fn record_corner_scene(
             };
             let vehicle_bind = crate::vulkan::proxy_draw::PlainSetBind {
                 layout: pipes.proxy_layout,
-                set: sets[1],
+                // L3a seam (design §9): proxy_draw.rs is un-migrated —
+                // the bind struct stays ash-typed; the raw-value
+                // conversion collapses at proxy_draw.rs's own landing.
+                set: vk::DescriptorSet::from_raw(sets[1].as_raw()),
                 frame_offset: slot as u32 * corner_resources.dynamic_stride(),
             };
             // The rain kind's bind (the Era-2 package C third kind):
@@ -654,7 +733,10 @@ pub(crate) unsafe fn record_corner_scene(
             // unlit particle shader's view_proj reads).
             let rain_bind = crate::vulkan::proxy_draw::PlainSetBind {
                 layout: pipes.proxy_layout,
-                set: sets[2],
+                // L3a seam (design §9): proxy_draw.rs is un-migrated —
+                // as the vehicle bind above; collapses at proxy_draw.rs's
+                // own landing.
+                set: vk::DescriptorSet::from_raw(sets[2].as_raw()),
                 frame_offset: slot as u32 * corner_resources.dynamic_stride(),
             };
             // The rain pipeline for THIS pass — the main pass's own
@@ -668,12 +750,19 @@ pub(crate) unsafe fn record_corner_scene(
                     upload.rain_count == 0,
                     "a populated rain kind needs this pass's rain pipeline"
                 );
-                pipes.rain_pipeline
+                // L3a seam (design §9): PipelineState is un-migrated —
+                // the main-pass rain pipeline arrives ash-typed; the
+                // raw-value conversion collapses at pipelines.rs's own
+                // landing.
+                ftypes::Pipeline::from_raw(pipes.rain_pipeline.as_raw())
             });
             let pipelines = crate::vulkan::proxy_draw::ProxyPipelines {
-                vehicle: proxy_pipeline,
-                npc: skinned_pipeline,
-                rain: rain_pipeline,
+                // L3a seams (design §9): proxy_draw.rs is un-migrated —
+                // the struct stays ash-typed; the raw-value conversions
+                // collapse at proxy_draw.rs's own landing.
+                vehicle: vk::Pipeline::from_raw(proxy_pipeline.as_raw()),
+                npc: vk::Pipeline::from_raw(skinned_pipeline.as_raw()),
+                rain: vk::Pipeline::from_raw(rain_pipeline.as_raw()),
             };
             // The shared ordered sequence (S3): the opaque kinds, the
             // wet receiver between them and the rain kind, the rain

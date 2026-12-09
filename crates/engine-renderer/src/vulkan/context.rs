@@ -23,7 +23,9 @@ use super::capture::{queue_environment_message, validation_callback};
 use super::corner;
 use super::descriptors::DescriptorFoundation;
 use super::ffi::types;
-use super::ffi::wrappers::{DebugUtilsLoader, Instance as FfiInstance, SurfaceLoader};
+use super::ffi::wrappers::{
+    DebugUtilsLoader, Device as FfiDevice, Instance as FfiInstance, SurfaceLoader,
+};
 use super::resources::advance_target_fault_plan;
 use super::skinned_draw;
 use super::staging::{StagingPool, UploadTicketAggregate};
@@ -99,6 +101,17 @@ pub(crate) struct VulkanContext {
     /// raw-handle seam — the device-level twin of `instance`: the
     /// closure rides our GDPA, ash's exact device-level fetch path).
     pub device: Device,
+    /// OUR device wrapper (design §9 — L3a's accessor surface): built
+    /// WITH the ash veneer from the SAME `create_device` call — the same
+    /// raw handle, the SAME [`super::ffi::tables::DeviceTable`] loaded
+    /// through the same GDPA (ONE load; the table is never loaded twice).
+    /// The veneer above serves the un-migrated callers; this field (via
+    /// [`Self::ffi_device`]) serves the migrated passes with our types —
+    /// zero per-call conversions. The two coexist until the last
+    /// consumer's landing, when BOTH the veneer and this accessor die
+    /// (the seam inventory: `docs/depelim-e5-l2-bootstrap.md` §3, folded
+    /// with L3a's record in the E-5 evidence).
+    pub(crate) ffi_device: FfiDevice,
     pub graphics_queue: vk::Queue,
     pub graphics_family: u32,
     pub surface: vk::SurfaceKHR,
@@ -966,6 +979,10 @@ impl VulkanContext {
             swapchain_ext,
             physical_device: vk::PhysicalDevice::from_raw(physical_device.as_raw()),
             device: device_veneer,
+            // The SAME creation's our-wrapper (the handle + the table
+            // `create_device` loaded — one load, no second GDPA walk;
+            // the field doc states the coexistence).
+            ffi_device: device,
             graphics_queue: vk::Queue::from_raw(graphics_queue.as_raw()),
             graphics_family,
             surface,
@@ -1030,6 +1047,18 @@ impl VulkanContext {
         // `Renderer::attach_scene` on the consumer's side of the
         // boundary.
         Ok((context, validation_active, sync_validation))
+    }
+
+    /// The hand-rolled device chain (design §9 — L3a's accessor): OUR
+    /// [`FfiDevice`] — the SAME raw handle + the SAME device table the
+    /// context's creation cluster loaded (constructed once, beside the
+    /// ash `device` veneer — one load, no second GDPA walk; the field's
+    /// doc states the coexistence). Migrated passes call
+    /// `ctx.ffi_device().method(...)` with our types — zero per-call
+    /// conversions; the veneer + this accessor BOTH die at the last
+    /// consumer's landing.
+    pub(crate) fn ffi_device(&self) -> &FfiDevice {
+        &self.ffi_device
     }
 
     /// Attaches the scene's device-lifetime resources (P4 S2 — the

@@ -44,7 +44,10 @@
 //!   their cross-file sites — textures.rs/resources.rs — until their
 //!   landings; the table fields load regardless.)
 //! - [`Device`] — `handle`, `get_device_queue`, `create_pipeline_cache`,
-//!   `destroy_device` (the pipeline-cache ladder rung). (`destroy_device`'s
+//!   `destroy_device` (the pipeline-cache ladder rung) + the L3a record
+//!   surface the scene_record migration grew (design §8's first consumer
+//!   landing — the module's measured 5-site set): `cmd_bind_pipeline`,
+//!   `cmd_bind_descriptor_sets`, `cmd_draw`. (`destroy_device`'s
 //!   manifest sibling `destroy_pipeline_cache` and `device_wait_idle` ride
 //!   the ash Device veneer at their sites — the table fields load
 //!   regardless.)
@@ -664,6 +667,101 @@ impl Device {
             return Err(result);
         }
         Ok(cache)
+    }
+
+    /// `vkCmdBindPipeline` — binds [`types::Pipeline`] to the recording
+    /// command buffer's bind point (L3a — the scene_record migration's
+    /// record surface). Vulkan contract (the caller's documented safety):
+    /// the command buffer is recording inside a render pass compatible
+    /// with the pipeline (the frame flow's pass-variant selection) and
+    /// the pipeline is live (created from this device, not destroyed).
+    pub fn cmd_bind_pipeline(
+        &self,
+        command_buffer: types::CommandBuffer,
+        pipeline_bind_point: types::PipelineBindPoint,
+        pipeline: types::Pipeline,
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the registry's vkCmdBindPipeline signature
+        // takes NO device argument (the command buffer carries the
+        // dispatch — vk.xml's own parameter list); `command_buffer` is
+        // recording inside the caller's render pass and compatible with
+        // `pipeline` (the caller's documented contract); the device is
+        // this context's own and live.
+        unsafe { (self.table.cmd_bind_pipeline)(command_buffer, pipeline_bind_point, pipeline) };
+    }
+
+    /// `vkCmdBindDescriptorSets` — binds descriptor sets to the command
+    /// buffer from `first_set` under `layout` (L3a — the scene_record
+    /// migration's record surface). The count/pointer pairs are derived
+    /// from the slices themselves — the L2b standing law: each count IS
+    /// the same slice's `len()` its pointer rides (the transcription
+    /// states what ash's builder sugar derived invisibly). Vulkan
+    /// contract (the caller's documented safety): `layout` is compatible
+    /// with the pipeline bound to the command buffer, and each set in
+    /// `descriptor_sets` matches the layout's bindings (the frame flow's
+    /// material validation precedes recording).
+    pub fn cmd_bind_descriptor_sets(
+        &self,
+        command_buffer: types::CommandBuffer,
+        pipeline_bind_point: types::PipelineBindPoint,
+        layout: types::PipelineLayout,
+        first_set: u32,
+        descriptor_sets: &[types::DescriptorSet],
+        dynamic_offsets: &[u32],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the registry's vkCmdBindDescriptorSets
+        // signature takes NO device argument (the command buffer
+        // carries the dispatch); `command_buffer` is recording (the
+        // caller's contract); `layout` is compatible with the bound
+        // pipeline and each set matches its bindings (the caller's
+        // documented contract); `descriptor_sets.len()` and
+        // `dynamic_offsets.len()` are the counts the pointers ride (the
+        // count/pointer-pair law); the device is this context's own and
+        // live.
+        unsafe {
+            (self.table.cmd_bind_descriptor_sets)(
+                command_buffer,
+                pipeline_bind_point,
+                layout,
+                first_set,
+                descriptor_sets.len() as u32,
+                descriptor_sets.as_ptr(),
+                dynamic_offsets.len() as u32,
+                dynamic_offsets.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkCmdDraw` — issues a non-indexed draw from the command
+    /// buffer's currently bound state (L3a — the scene_record
+    /// migration's record surface). Vulkan contract (the caller's
+    /// documented safety): the bound vertex state, pipeline, and
+    /// descriptor sets are valid and compatible with the draw.
+    pub fn cmd_draw(
+        &self,
+        command_buffer: types::CommandBuffer,
+        vertex_count: u32,
+        instance_count: u32,
+        first_vertex: u32,
+        first_instance: u32,
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the registry's vkCmdDraw signature takes NO
+        // device argument (the command buffer carries the dispatch);
+        // `command_buffer` is recording with bound state compatible
+        // with the draw (the caller's documented contract — the frame
+        // flow's bind order); the device is this context's own and live.
+        unsafe {
+            (self.table.cmd_draw)(
+                command_buffer,
+                vertex_count,
+                instance_count,
+                first_vertex,
+                first_instance,
+            )
+        };
     }
 
     /// `vkDestroyDevice` — the ONE device destruction (NO Drop on this
