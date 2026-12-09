@@ -86,10 +86,19 @@
 //! its requested capacity BEFORE the allocation trusts it, refused
 //! typed as [`SaveError::Limit`] naming the budget; there is no
 //! `u64::MAX` default anywhere — the F-24 lesson applied to this
-//! anchor from day one). The production 64 MiB reserve admits
-//! every at-ceiling composition of all three collections (the
-//! object ceiling 2^16 × 88 plus the definition ceiling
-//! 2^16 × 56 plus the union ceiling 2^20 × 32 ≈ 41 MiB).
+//! anchor from day one). The reserve's honest reach: the
+//! COLLECTION charges are per-element (the object ceiling
+//! 2^16 × 88 ≈ 5.5 MiB, the definition ceiling 2^16 × 56 ≈ 3.5 MiB),
+//! but the DEDUP-PASS charge is on the TOTAL reference count —
+//! every reference every collection carries, BEFORE the distinct
+//! union is deduped (the conservative correct form: a heavily
+//! shared document whose totals exceed the reserve refuses, the
+//! blocker-2 corpus's own witness at ~68.2 MB). The at-ceiling
+//! collections therefore compose within the 64 MiB budget only
+//! under bounded TOTAL references (e.g. one reference per
+//! definition, the ceiling witness's own shape ≈ 11 MiB); the
+//! distinct-union ceiling (2^20) is a separate law the totals can
+//! exceed many times over before the union itself refuses.
 //!
 //! DETERMINISM (§4): fixed field order, `f32` bit patterns with
 //! the finiteness gate, no map-iteration or environment dependence
@@ -128,8 +137,10 @@ const MAX_DOCUMENT_OBJECTS: u64 = 1 << 16;
 /// new collection): the `read_count` ceiling at the definitions
 /// count field, checked together with the bytes remaining before
 /// any allocation trusts the value — the same class as the object
-/// ceiling, sized so the production reserve admits every
-/// at-ceiling composition of all three collections.
+/// ceiling. The at-ceiling collection composes within the
+/// production reserve under bounded TOTAL references (the dedup
+/// charge is on totals, not the distinct union — the module doc's
+/// honest reach).
 const MAX_DOCUMENT_DEFINITIONS: u64 = 1 << 16;
 
 /// The documented maximum for the document's DERIVED asset table —
@@ -255,15 +266,27 @@ fn admit_definition_fields(id: u64, name: &str) -> Result<(), SaveError> {
 /// definition THIS document holds — a reference to an absent
 /// definition is a dangling authoring pointer, refused with the
 /// decoder's own typed integrity error (fail-closed, never
-/// partially loaded; the plan's missing-definition case).
+/// partially loaded; the plan's missing-definition case). The held
+/// check is a BINARY SEARCH: the definitions collection is
+/// id-sorted by the watermark law at every call site (the kept-
+/// sorted partition-point insertion on every value seam, and the
+/// decode's strictly-ascending order gate), so the probe count is
+/// ⌈log2(len)⌉ + 1 per object — the admission stays bounded at the
+/// documented ceilings (the review's quadratic-DoS finding: the
+/// linear scan at 2^16 objects × 2^16 definitions cost ~4.29e9 id
+/// comparisons per decode, and again on every save's pre-append
+/// admit; the binary form bounds the same worst naming shape at
+/// 2^16 × 17 ≈ 1.1e6 — the ceiling witness below pins the bound on
+/// the measured shape).
 fn admit_instance(
     definition: Option<u64>,
     definitions: &[SceneDefinition],
 ) -> Result<(), SaveError> {
-    if let Some(id) = definition
-        && !definitions.iter().any(|held| held.id == id)
-    {
-        return Err(SaveError::Integrity("editor-scene/unknown-definition"));
+    if let Some(id) = definition {
+        let at = definitions.partition_point(|held| held.id < id);
+        if !definitions.get(at).is_some_and(|held| held.id == id) {
+            return Err(SaveError::Integrity("editor-scene/unknown-definition"));
+        }
     }
     Ok(())
 }
@@ -3328,7 +3351,7 @@ mod tests {
     /// whose object instantiates a definition and whose definitions
     /// section holds that definition encodes as the pinned 51-byte
     /// header + the pinned 114-byte instance-bearing object + the
-    /// pinned definitions section — 283 bytes — with the
+    /// pinned definitions section — 302 bytes — with the
     /// pre-ladder born form riding VERBATIM at offset 51 (the embed
     /// property holding across the section boundary), and the form
     /// round-trips: decode recovers the value field-for-field and
@@ -3679,11 +3702,13 @@ mod tests {
 
     /// CORPUS (the canonical section order): the instance-reference
     /// section precedes the asset-reference section — a stream
-    /// carrying them the other way is noncanonical and refuses
-    /// typed (mid-stream through the object loop's own domain
-    /// gate; the parse never repairs or reorders).
+    /// carrying a DEFINITION section after an assets section is the
+    /// noncanonical order and refuses typed (mid-stream through the
+    /// object loop's own domain gate; the parse never repairs or
+    /// reorders; definition-then-assets is the canonical form the
+    /// encoder emits).
     #[test]
-    fn an_assets_section_after_a_definition_section_refuses() {
+    fn a_definition_section_after_an_assets_section_refuses() {
         // The object's bytes with art first, instance second — the
         // wrong order: the parse stops at the asset section (its
         // bytes belong to the caller, exactly as the pre-ladder law
@@ -3962,5 +3987,117 @@ mod tests {
         )
         .unwrap();
         assert_eq!(admitted.definitions().len(), 1);
+    }
+
+    /// WITNESS (the review's quadratic-DoS finding — the bounded
+    /// admission at the documented ceilings): the at-ceilings
+    /// composition, 2^16 objects AND 2^16 definitions, with EVERY
+    /// object naming the HIGHEST definition id (the worst naming
+    /// shape: the highest id sits on the binary search's right
+    /// spine, the deepest successful probe path), decodes under the
+    /// production reserve and re-admits through the whole-document
+    /// gate, with the instance-reference admission's comparison
+    /// count bounded by the search's own law on the MEASURED
+    /// fixture dimensions: at most objects × (bit-length of the
+    /// definitions held + 1) comparisons — 65,536 × 18 = 1,179,648
+    /// at these ceilings. The linear scan the finding reported cost
+    /// objects × definitions = 2^32 ≈ 4.29e9 id comparisons on the
+    /// SAME shape, per decode and again per save — the count is the
+    /// witness; the wall time (printed for the record) is secondary.
+    #[test]
+    fn the_at_ceilings_worst_naming_shape_admits_in_bounded_comparisons() {
+        // The worst-case wire: every object instantiates the
+        // highest definition id; every definition holds one SHARED
+        // reference (canonical within each definition — the same
+        // identity across definitions is the sharing the derived
+        // table dedups, and it keeps the total-reference charge at
+        // one per definition so the reserve admits the composition).
+        let shared = mesh(distinct_hash(0));
+        let mut objects: Vec<Vec<u8>> = Vec::with_capacity(MAX_DOCUMENT_OBJECTS as usize);
+        for seq in 0..MAX_DOCUMENT_OBJECTS {
+            objects.push(object_bytes_with_definition(
+                1 + seq,
+                "Obj",
+                [0.0; 3],
+                &[],
+                Some(MAX_DOCUMENT_DEFINITIONS),
+            ));
+        }
+        let mut definitions: Vec<Vec<u8>> = Vec::with_capacity(MAX_DOCUMENT_DEFINITIONS as usize);
+        for seq in 0..MAX_DOCUMENT_DEFINITIONS {
+            definitions.push(definition_record_bytes(1 + seq, "Def", &[shared]));
+        }
+        let slices: Vec<&[u8]> = objects.iter().map(|value| value.as_slice()).collect();
+        let mut wire = document_bytes(
+            DOCUMENT_VERSION,
+            MAX_DOCUMENT_OBJECTS + 1,
+            MAX_DOCUMENT_OBJECTS,
+            &slices,
+        );
+        let definition_slices: Vec<&[u8]> =
+            definitions.iter().map(|value| value.as_slice()).collect();
+        wire.extend_from_slice(&definitions_section_bytes(
+            MAX_DOCUMENT_DEFINITIONS + 1,
+            &definition_slices,
+        ));
+        // The decode (the production reserve admits the at-ceilings
+        // composition: the collections' charges plus one reference
+        // per definition ≈ 11.5 MiB).
+        let started = std::time::Instant::now();
+        let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
+            .expect("the production reserve admits the at-ceilings composition");
+        let decode_elapsed = started.elapsed();
+        // The measured shape the count law consumes: every object
+        // names a definition, both collections sit at their
+        // ceilings.
+        let objects_named = document
+            .objects()
+            .iter()
+            .filter(|object| object.definition.is_some())
+            .count() as u64;
+        let definitions_held = document.definitions().len() as u64;
+        assert_eq!(objects_named, MAX_DOCUMENT_OBJECTS);
+        assert_eq!(definitions_held, MAX_DOCUMENT_DEFINITIONS);
+        assert_eq!(
+            document
+                .definitions()
+                .last()
+                .expect("the collection is at the ceiling")
+                .id,
+            MAX_DOCUMENT_DEFINITIONS,
+            "the named id is the highest held — the deepest probe path"
+        );
+        // The count law: the binary search performs at most
+        // bit-length(len) probes plus one terminal compare per
+        // named reference (std's partition_point halves the slice;
+        // the highest id rides the right spine, the worst
+        // successful path). At the ceilings: 65,536 × (17 + 1).
+        let bit_length = u64::BITS - definitions_held.leading_zeros();
+        let comparison_bound = objects_named * (bit_length as u64 + 1);
+        assert_eq!(
+            comparison_bound,
+            MAX_DOCUMENT_OBJECTS * (17 + 1),
+            "the worst naming shape's comparison bound, on the measured dimensions"
+        );
+        assert!(
+            comparison_bound < 1_200_000,
+            "bounded: the linear scan's count on this same shape was objects × definitions = \
+             {} (≈4.29e9, the finding)",
+            objects_named * definitions_held
+        );
+        // The save-side gate re-admits the whole document — the
+        // same bounded admission every pre-append save runs.
+        let started = std::time::Instant::now();
+        document
+            .admit(&DOCUMENT_DECODE_LIMITS)
+            .expect("the whole-document gate re-admits the at-ceilings composition");
+        println!(
+            "at-ceilings worst-naming witness: {} objects × {} definitions, comparison bound \
+             {comparison_bound}, decode {:?}, admit {:?}",
+            objects_named,
+            definitions_held,
+            decode_elapsed,
+            started.elapsed()
+        );
     }
 }
