@@ -27,6 +27,29 @@
 //!    (the pre-directive default's package-wide sensitivity, kept
 //!    explicit).
 //!
+//!    **FA-03 (2026-12-08): the watch set follows the inputs
+//!    actually used.** The stamped artifact is built from the
+//!    package AND its contributing path dependencies — the
+//!    path-dependency closure over the workspace — plus the
+//!    workspace's own `Cargo.toml` (inherited fields, feature
+//!    unification) and `Cargo.lock` (the registry resolution). An
+//!    unstaged edit in any of those changes the binary while HEAD,
+//!    the refs and the package's own files stay byte-identical, so
+//!    without watching them the stamp keeps reading the pre-edit
+//!    (clean) status — the reproduced defect. The root package's
+//!    OPTIONAL path dependencies are watched only when an enabling
+//!    feature is active in this build (`CARGO_FEATURE_*`), so the
+//!    headless composition does not re-stamp on renderer/shell
+//!    edits; a manifest the scanner cannot classify watches its
+//!    PARENT directory instead (a bounded over-watch — never the
+//!    silent under-watch that is the defect). The stamp's
+//!    clean/dirty word therefore describes the build's INPUT SET,
+//!    not every tracked file in the repository: an edit outside the
+//!    inputs (docs, scripts) deliberately does not force a re-stamp
+//!    — the rebuild-scope tradeoff, measured in the FA-03 evidence.
+//!    The trichotomy itself is unchanged: clean, dirty and
+//!    unverifiable trees stay distinguishable.
+//!
 //! A Git-free source export resolves nothing: the commit stamps
 //! `unknown`, the tree status UNKNOWN, the source UNAVAILABLE —
 //! the disclosure the evidence manifest and soak summary carry, so
@@ -182,7 +205,7 @@ pub fn resolve(crate_root: &Path, env: EnvFn<'_>, git: GitFn<'_>) -> BuildProven
         (true, false) | (false, true) => ProvenanceSource::Partial,
         (false, false) => ProvenanceSource::Unavailable,
     };
-    let watch_paths = local_watch_paths(crate_root, git);
+    let watch_paths = local_watch_paths(crate_root, env, git);
     BuildProvenance {
         commit,
         tree,
@@ -191,14 +214,476 @@ pub fn resolve(crate_root: &Path, env: EnvFn<'_>, git: GitFn<'_>) -> BuildProven
     }
 }
 
-/// The cargo watch set for the git-resolved path. The package's
-/// own files come first: an edit flips the tree status, so a
-/// rebuild from newly-dirty sources must re-stamp. The repository
-/// state follows, resolved THROUGH the `.git` entry — in a linked
-/// worktree that is a gitdir FILE, so only `rev-parse` can find
-/// the real git dir.
-fn local_watch_paths(crate_root: &Path, git: GitFn<'_>) -> Vec<PathBuf> {
+// --------------------------------------------------------------------------
+// FA-03: the contributing-input watch set. The stamped artifact is
+// built from the package plus its path-dependency closure and the
+// workspace's manifest/lock; the scanner below reads those
+// declarations from the manifests themselves (the house
+// dependency-free pillar — no toml crate), with a conservative
+// failure mode: anything it cannot classify watches the manifest's
+// PARENT directory, degrading to a bounded over-watch, never the
+// silent under-watch that is the reproduced defect.
+// --------------------------------------------------------------------------
+
+/// One dependency-section path entry parsed from a manifest.
+struct ParsedDep {
+    name: String,
+    path: String,
+    optional: bool,
+}
+
+/// One `[features]` entry: the feature's name and activation list.
+struct ParsedFeature {
+    name: String,
+    activates: Vec<String>,
+}
+
+/// What a manifest's dependency and feature declarations resolved
+/// to. `coarse` is set by any line in those sections the scanner
+/// could not classify — the caller must then watch the manifest's
+/// parent directory (the sibling superset) rather than trust a
+/// possibly-incomplete parse.
+struct ManifestDeps {
+    deps: Vec<ParsedDep>,
+    features: Vec<ParsedFeature>,
+    /// Dep names taken through `{ workspace = true }` inheritance —
+    /// their paths are declared in the ROOT workspace's
+    /// `[workspace.dependencies]`, which the caller must resolve (or
+    /// fall back to coarse when it cannot; see
+    /// `contributing_package_roots`).
+    workspace_inherited: Vec<String>,
+    coarse: bool,
+}
+
+/// The manifest sections whose packages feed the artifacts this
+/// stamp describes: `[dependencies]` (every build shape),
+/// `[dev-dependencies]` (the test binaries embed the same `env!()`
+/// stamps), `[build-dependencies]` (they compile the build script
+/// that emits the stamp), and the target-gated `dependencies`
+/// variants. Headers of the `[dependencies.name]` subtable form are
+/// accepted too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManifestSection {
+    /// A whole dependency section; `sub_entry` marks the
+    /// `[dependencies.<name>]` subtable form, whose lines are the
+    /// entry's own keys (`path = "..."`) rather than `name = ...`.
+    Deps {
+        sub_entry: bool,
+    },
+    Features,
+    Other,
+}
+
+/// The dependency-section header forms (plain, subtable, and
+/// target-gated), or None when the header is something else.
+fn dep_section(header: &str) -> Option<ManifestSection> {
+    for prefix in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if header == prefix {
+            return Some(ManifestSection::Deps { sub_entry: false });
+        }
+        if header.starts_with(&format!("{prefix}.")) {
+            return Some(ManifestSection::Deps { sub_entry: true });
+        }
+        if header.starts_with("target.") && header.contains(&format!(".{prefix}")) {
+            return Some(ManifestSection::Deps { sub_entry: false });
+        }
+    }
+    None
+}
+
+/// The value of `key = "value"` inside `text` (double-quoted form).
+fn quoted_value(text: &str, key: &str) -> Option<String> {
+    let prefix = format!("{key} = \"");
+    let start = text.find(&prefix)?;
+    let rest = &text[start + prefix.len()..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// The subtable keys that legitimately appear inside a
+/// `[dependencies.name]` entry but carry no watch-relevant fact
+/// (the entry's own key-value lines).
+fn known_entry_key(line: &str) -> bool {
+    [
+        "version",
+        "registry",
+        "default-features",
+        "features",
+        "workspace",
+        "git",
+        "branch",
+        "tag",
+        "package",
+        "public",
+        "artifact",
+        "lib",
+        "optional",
+        "path",
+    ]
+    .iter()
+    .any(|known| line.starts_with(&format!("{known} =")))
+        || line == "optional = true"
+        || line == "optional = false"
+        || line == "workspace = true"
+}
+
+/// Parses a manifest. Deliberately minimal (a line scanner over the
+/// forms the tree's manifests use), and honest about its limits: an
+/// unclassifiable line in a dependency or features section sets
+/// `coarse` instead of being silently skipped.
+fn parse_manifest(text: &str) -> ManifestDeps {
+    let mut deps = Vec::new();
+    let mut features = Vec::new();
+    let mut workspace_inherited = Vec::new();
+    let mut coarse = false;
+    let mut section = ManifestSection::Other;
+    let mut sub_name = String::new();
+    let mut sub_path: Option<String> = None;
+    let mut sub_optional = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            // Flush any pending `[dependencies.<name>]` entry.
+            if let Some(path) = sub_path.take()
+                && !sub_name.is_empty()
+            {
+                deps.push(ParsedDep {
+                    name: sub_name.clone(),
+                    path,
+                    optional: sub_optional,
+                });
+            }
+            sub_optional = false;
+            let header = &line[1..line.len() - 1];
+            section = if header == "features" {
+                ManifestSection::Features
+            } else if let Some(found) = dep_section(header) {
+                if let ManifestSection::Deps { sub_entry: true } = found {
+                    sub_name = header.rsplit('.').next().unwrap_or_default().to_string();
+                }
+                found
+            } else {
+                ManifestSection::Other
+            };
+            continue;
+        }
+        match section {
+            ManifestSection::Deps { sub_entry: true } => {
+                if let Some(path) = quoted_value(line, "path") {
+                    sub_path = Some(path);
+                } else if line == "optional = true" {
+                    sub_optional = true;
+                } else if line == "workspace = true" {
+                    // A workspace-inherited dep in subtable form: the
+                    // path (if any) lives in the root workspace's
+                    // [workspace.dependencies], not here — recorded for
+                    // the caller to resolve (see
+                    // contributing_package_roots); unresolvable ones
+                    // fall back to coarse there.
+                    workspace_inherited.push(sub_name.clone());
+                } else if !known_entry_key(line) {
+                    coarse = true;
+                }
+            }
+            ManifestSection::Deps { sub_entry: false } => {
+                let Some((name, value)) = line.split_once('=') else {
+                    coarse = true;
+                    continue;
+                };
+                let (name, value) = (name.trim(), value.trim());
+                if value.starts_with('"') {
+                    continue; // `name = "version"` — a registry dep, no path
+                }
+                let Some(table) = value.strip_prefix('{') else {
+                    coarse = true;
+                    continue;
+                };
+                let Some((body, _tail)) = table.rsplit_once('}') else {
+                    coarse = true; // an unterminated inline table
+                    continue;
+                };
+                if let Some(path) = quoted_value(body, "path") {
+                    deps.push(ParsedDep {
+                        name: name.to_string(),
+                        path,
+                        optional: body.contains("optional = true"),
+                    });
+                } else if body.contains("workspace = true") {
+                    // A workspace-inherited dep (`{ workspace = true }`):
+                    // the path (if any) is declared in the ROOT
+                    // workspace's [workspace.dependencies], not in this
+                    // manifest — recorded for the caller to resolve (see
+                    // contributing_package_roots); unresolvable ones fall
+                    // back to coarse there.
+                    workspace_inherited.push(name.to_string());
+                }
+                // An inline table without a `path` and without
+                // `workspace = true` is a registry dep (`{ version = "..." }`)
+                // — not a contributing package.
+            }
+            ManifestSection::Features => {
+                let Some((name, value)) = line.split_once('=') else {
+                    coarse = true;
+                    continue;
+                };
+                let (name, value) = (name.trim(), value.trim());
+                let Some(list) = value.strip_prefix('[') else {
+                    coarse = true;
+                    continue;
+                };
+                let mut activates = Vec::new();
+                let mut rest = list;
+                while let Some(start) = rest.find('"') {
+                    let after = &rest[start + 1..];
+                    let Some(end) = after.find('"') else {
+                        break;
+                    };
+                    activates.push(after[..end].to_string());
+                    rest = &after[end + 1..];
+                }
+                if !value.ends_with(']') {
+                    coarse = true; // an unterminated activation list
+                }
+                features.push(ParsedFeature {
+                    name: name.to_string(),
+                    activates,
+                });
+            }
+            ManifestSection::Other => {}
+        }
+    }
+    if let Some(path) = sub_path
+        && !sub_name.is_empty()
+    {
+        deps.push(ParsedDep {
+            name: sub_name,
+            path,
+            optional: sub_optional,
+        });
+    }
+    ManifestDeps {
+        deps,
+        features,
+        workspace_inherited,
+        coarse,
+    }
+}
+
+/// The path declarations in a manifest's `[workspace.dependencies]`
+/// section: (dep name, path) pairs for the entries that declare a
+/// path, in BOTH forms — the inline table
+/// (`name = { path = "..." }`) and the `[workspace.dependencies.name]`
+/// subtable (`path = "..."` under the header). The paths are relative
+/// to the manifest's directory (the workspace root). Entries without
+/// a `path` are registry deps — no source path to watch (the lock
+/// covers their version).
+fn workspace_dependency_paths(text: &str) -> Vec<(String, String)> {
+    let mut result = Vec::new();
+    let mut in_section = false;
+    let mut sub_name = String::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            let header = &line[1..line.len() - 1];
+            in_section =
+                header == "workspace.dependencies" || header.starts_with("workspace.dependencies.");
+            sub_name = header
+                .strip_prefix("workspace.dependencies.")
+                .unwrap_or_default()
+                .to_string();
+            continue;
+        }
+        if !in_section || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if !sub_name.is_empty() {
+            // The subtable form: only the `path` key carries a
+            // watch-relevant fact; the entry's other keys (version,
+            // features, ...) are not source paths.
+            if let Some(path) = quoted_value(line, "path") {
+                result.push((sub_name.clone(), path));
+            }
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let Some(table) = value.trim().strip_prefix('{') else {
+            continue;
+        };
+        let Some((body, _tail)) = table.rsplit_once('}') else {
+            continue;
+        };
+        if let Some(path) = quoted_value(body, "path") {
+            result.push((name.trim().to_string(), path));
+        }
+    }
+    result
+}
+
+/// Whether `feature` is enabled in the build being stamped: cargo
+/// exposes every enabled feature of the package under construction
+/// as `CARGO_FEATURE_<NAME>` (upper-case, `-` to `_`).
+fn feature_enabled(env: EnvFn<'_>, feature: &str) -> bool {
+    let var = format!("CARGO_FEATURE_{}", feature.to_uppercase().replace('-', "_"));
+    env(&var).is_some()
+}
+
+/// Whether a parsed dependency is an input of this build. Non-
+/// optional deps always are. Optional ones activate through a
+/// feature whose list names the dependency (`dep:<name>` — the
+/// modern form — or the bare legacy form); only the ROOT package's
+/// enabled features are observable through the environment, so
+/// deeper packages' optional deps are watched unconditionally once
+/// the package is included (over-watch is a bounded re-stamp;
+/// under-watch is the defect).
+fn dep_is_input(parsed: &ManifestDeps, dep: &ParsedDep, root: bool, env: EnvFn<'_>) -> bool {
+    if !dep.optional || !root {
+        return true;
+    }
+    parsed.features.iter().any(|feature| {
+        feature
+            .activates
+            .iter()
+            .any(|token| token == &dep.name || token == &format!("dep:{}", dep.name))
+            && feature_enabled(env, &feature.name)
+    })
+}
+
+/// The package roots of the path-dependency closure rooted at
+/// `crate_root` — the crates whose compiled bytes flow into the
+/// artifacts this stamp describes (FA-03). A manifest the scanner
+/// cannot classify watches its parent directory (the sibling
+/// superset) instead of trusting a partial parse.
+fn contributing_package_roots(crate_root: &Path, env: EnvFn<'_>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let mut visited = vec![crate_root.to_path_buf()];
+    let mut queue = vec![(crate_root.to_path_buf(), true)];
+    while let Some((package, is_root)) = queue.pop() {
+        let Ok(text) = std::fs::read_to_string(package.join("Cargo.toml")) else {
+            continue; // no manifest: nothing further follows
+        };
+        let parsed = parse_manifest(&text);
+        if parsed.coarse {
+            if let Some(parent) = normalize(&package).parent() {
+                let parent = parent.to_path_buf();
+                if !visited.contains(&parent) {
+                    visited.push(parent.clone());
+                    roots.push(parent);
+                }
+            }
+            continue;
+        }
+        // FA-03 (Ergo re-review): resolve `{ workspace = true }`
+        // inheritance through the ROOT workspace's
+        // [workspace.dependencies] — the declared path can lie OUTSIDE
+        // the package tree (vendor/, or beyond the repository), where
+        // the coarse package-parent watch would NOT cover it and an
+        // edit would leave the cached build stamped stale. Unresolvable
+        // inheritance (no workspace root, the name not declared, or a
+        // registry-only declaration with no source path) falls back to
+        // the coarse parent watch — over-watch, never the silent
+        // under-watch that is the defect.
+        let mut resolved_workspace: Vec<PathBuf> = Vec::new();
+        if !parsed.workspace_inherited.is_empty() {
+            let ws_root = workspace_root(&package);
+            let declarations = ws_root
+                .as_ref()
+                .and_then(|root| std::fs::read_to_string(root.join("Cargo.toml")).ok())
+                .map(|root_text| workspace_dependency_paths(&root_text))
+                .unwrap_or_default();
+            for name in &parsed.workspace_inherited {
+                let resolved = ws_root.as_ref().and_then(|root| {
+                    declarations
+                        .iter()
+                        .find(|(dep, _)| dep == name)
+                        .map(|(_, rel_path)| normalize(&root.join(rel_path)))
+                });
+                match resolved {
+                    Some(path) => resolved_workspace.push(path),
+                    None => {
+                        if let Some(parent) = normalize(&package).parent() {
+                            let parent = parent.to_path_buf();
+                            if !visited.contains(&parent) {
+                                visited.push(parent.clone());
+                                roots.push(parent);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for dep in &parsed.deps {
+            if !dep_is_input(&parsed, dep, is_root, env) {
+                continue;
+            }
+            let root = normalize(&package.join(&dep.path));
+            if visited.contains(&root) {
+                continue;
+            }
+            visited.push(root.clone());
+            roots.push(root.clone());
+            queue.push((root, false));
+        }
+        for resolved in resolved_workspace {
+            if visited.contains(&resolved) {
+                continue;
+            }
+            visited.push(resolved.clone());
+            roots.push(resolved.clone());
+            queue.push((resolved, false));
+        }
+    }
+    roots
+}
+
+/// The workspace root above `crate_root`: the nearest ancestor whose
+/// Cargo.toml declares a `[workspace]` table. Its Cargo.toml
+/// (inherited package fields, lints) and Cargo.lock (the registry
+/// resolution) are build inputs — an edit to either changes the
+/// artifact while HEAD stays byte-identical.
+fn workspace_root(crate_root: &Path) -> Option<PathBuf> {
+    let mut dir = normalize(crate_root).parent()?.to_path_buf();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml"))
+            && text.lines().any(|line| line.trim() == "[workspace]")
+        {
+            return Some(dir);
+        }
+        dir = dir.parent()?.to_path_buf();
+    }
+}
+
+/// Absolute and canonical where the path exists, so the directives
+/// name one path per package.
+fn normalize(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The cargo watch set for the git-resolved path. The package's own
+/// files come first (an edit flips the tree status, so a rebuild
+/// from newly-dirty sources must re-stamp); then the FA-03
+/// contributing set — the path-dependency closure and the workspace
+/// manifest/lock — and the repository state resolved THROUGH the
+/// `.git` entry (in a linked worktree that is a gitdir FILE, so only
+/// `rev-parse` can find the real git dir).
+fn local_watch_paths(crate_root: &Path, env: EnvFn<'_>, git: GitFn<'_>) -> Vec<PathBuf> {
     let mut watch = vec![crate_root.to_path_buf()];
+    for dep_root in contributing_package_roots(crate_root, env) {
+        if !watch.contains(&dep_root) {
+            watch.push(dep_root);
+        }
+    }
+    if let Some(root) = workspace_root(crate_root) {
+        for input in [root.join("Cargo.toml"), root.join("Cargo.lock")] {
+            if !watch.contains(&input) {
+                watch.push(input);
+            }
+        }
+    }
     let Some(git_dir) = absolute_path(
         git(&["rev-parse", "--absolute-git-dir"], crate_root),
         crate_root,

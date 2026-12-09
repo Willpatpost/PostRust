@@ -5,12 +5,17 @@
 //! environment change tracking so a new revision forces a
 //! rebuild); local work resolves both from git with the honest
 //! clean/dirty/UNKNOWN trichotomy (a failed invocation is
-//! unavailable, never silently clean) and watches the repository
-//! state resolved through the `.git` entry — including linked
-//! worktrees, where `.git` is a file pointing into the main
-//! repository — so a branch-tip advance re-stamps the cached
-//! build instead of publishing an older commit. A Git-free source
-//! export stamps `unknown`/`unknown`/`unavailable` explicitly.
+//! unavailable, never silently clean). The cargo watch set follows
+//! the build's INPUTS (FA-03): the package's own files, its
+//! contributing path dependencies (the workspace path-dependency
+//! closure, feature-gated at the root), the workspace manifest and
+//! lock, and the repository state resolved through the `.git` entry
+//! — including linked worktrees, where `.git` is a file pointing
+//! into the main repository — so neither a branch-tip advance nor an
+//! edit in a contributing crate leaves the cached build stamped
+//! stale. A Git-free source export stamps `unknown`/`unknown`/
+//! `unavailable` explicitly. The full derivation lives in
+//! `build_provenance.rs`.
 //!
 //! This is the "built-from" record the soak summary and evidence
 //! manifest carry; the hardware runbooks verify the RUNTIME

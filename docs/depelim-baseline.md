@@ -17,6 +17,134 @@ integration checkout `/home/coder/PostRust` is read-only for this campaign).
 **Build dir:** `/tmp/opencode/depelim-e0-build` (fresh, lane-dedicated, never
 a pool dir — the cache-replay remedy is standing law).
 
+---
+
+## Current truth (remeasured 2026-12-08, the wave-2d measurement lane)
+
+**Status: IN FLIGHT — this section is the current-facing record; Parts A–D
+below are the E-0 historical snapshot (tree `bb80fe0`, labeled as such and
+never re-interpreted).** The campaign is NOT at its end state: E-1/E-2/E-3/E-4
+have landed; **E-5 (the ash elimination) is in flight and `ash` remains
+declared until it closes; E-6 (the hand-rolled WGSL shader compiler) begins
+only after E-5 + DE-4 and `naga` remains until it closes; the SDL3 carve
+(`sdl3`/`sdl3-sys`/`sdl3-src` + `bitflags`/`libc`/`windows-link` + the C build
+toolchain) is the sole sanctioned registry surface** (the 2026-12-07
+FUTURE-DEPS-AT-SCALE ruling).
+
+### The census, remeasured at this tree
+
+`bash scripts/dep-census.sh` at `983efa4` (the wave-2d branch head at Ergo
+review — a reachable commit; re-confirmed 2026-12-09 after the review
+fixes, none of which touch a manifest or lock, so the dependency graph is
+unchanged), clean tree; the workflow's Linux target configuration —
+x86_64-unknown-linux-gnu, the host resolution the pins describe — exit 0,
+all five green:
+
+| Shape | MEASURED (2026-12-08, ×1 run, gate exit 0) | E-0 snapshot (`bb80fe0`) |
+|---|---|---|
+| default (sqlite + presentation) | **7** | 30 |
+| presentation, no sqlite | **7** | 22 |
+| local-only (`--no-default-features`) | **0** | 15 |
+| default incl. build-deps | **45** | 62 |
+| Cargo.lock unique externals | **55** | 81 |
+
+The gate's own pins (`scripts/dep-census.sh` `expected_*`: 7/7/0/45/55) match
+the remeasurement — the E-4 re-pin held from `26498ea` through this tree.
+Evidence: `~/.local/state/opencode/wave-2d-evidence/fa01-census-rerun.log`
+and the Ergo-review re-run `fa01-ergo-census-rerun.log`.
+
+### The feature graph, audited against the manifests (2026-12-08)
+
+The seven default-shape externals and their referrers (`cargo tree -i`,
+default shape; the presentation-no-sqlite shape resolves the IDENTICAL set —
+E-4's "default equals the presentation tree" holds, the SQLite provider
+carries zero registry crates):
+
+| External | Referrer chain | Disposition |
+|---|---|---|
+| `ash` 0.38.0 | engine-renderer | **E-5's target — present until E-5 closes** |
+| `libloading` 0.8.9 | ash | leaves with E-5 (the raw-handle seam) |
+| `cfg-if` 1.0.5 | libloading, ash | leaves with E-5 (no other referrer in the graph) |
+| `bitflags` 2.13.2 | sdl3 | the SDL3 carve |
+| `libc` 0.2.191 | sdl3 (+ the C toolchain) | the SDL3 carve |
+| `sdl3` 0.20.0 | engine-renderer, engine-shell | the SDL3 carve |
+| `sdl3-sys` 0.7.2+SDL-3.4.18 | engine-renderer, engine-shell, sdl3 | the SDL3 carve |
+
+- **local-only = 0** — the campaign's named ZERO, re-confirmed: the
+  headless local-only product shape carries NO registry crates (the graph is
+  the four engine crates alone).
+- **build-deps delta over default = 38** — `naga` 29.0.4 + its tree (the
+  shader compiler: `indexmap`, `hashbrown` ×2 resolved, `syn` ×2, `half`,
+  `zerocopy`, ...) + the SDL3 C build tooling (`cmake`, `cc`, `pkg-config`,
+  `vcpkg`, `sdl3-src`, ...). **`naga` is build-graph-only and remains until
+  E-6 closes** (DE-6 reopened; sequenced after E-5 + DE-4).
+- **engine-persist carries ZERO registry dependencies** post-E-4 (the
+  vendored SQLite 3.54.1 amalgamation through its own zero-dependency FFI).
+- Manifest cross-check: `engine-slice` `default = ["sqlite", "presentation"]`,
+  `presentation = ["dep:engine-renderer", "dep:engine-shell"]` (the two
+  graphics edges resolve only through it); `engine-renderer` declares `ash`,
+  `sdl3`, `naga` (build) + `naga` (dev); `engine-shell` declares `sdl3`,
+  `sdl3-sys`. No manifest declares a dependency the census does not see.
+
+### Duplicate-version families, per removal (2026-12-08)
+
+`cargo tree -d` (default shape and the build-inclusive graph resolve
+identically) + the lock's multi-version name families, remeasured:
+
+| Family | Present versions | Referrer chain | Leaves with |
+|---|---|---|---|
+| `hashbrown` ×3 | 0.16.1, 0.17.1, 0.15.5 | 0.16.1 ← naga (direct build-dep); 0.17.1 ← indexmap ← naga; 0.15.5 ← petgraph ← naga's OPTIONAL analysis path (lock-only, unresolved on this host) | **E-6 (all three)** |
+| `foldhash` ×2 | 0.2.0, 0.1.5 | 0.2.0 ← hashbrown 0.16.1; 0.1.5 ← hashbrown 0.15.5 (the petgraph path, lock-only) | **E-6 (both)** |
+| `syn` ×2 | 2.0.119, 3.0.9 | 2.0.119 ← zerocopy-derive ← zerocopy ← half ← naga; 3.0.9 ← thiserror-impl ← thiserror ← naga | **E-6 (both)** |
+
+- **E-5 (ash) removes NO duplicate family** — ash's tree (`ash`,
+  `libloading`, `cfg-if`) carries no duplicated name.
+- **E-6 (naga) removes ALL THREE remaining families** — every referrer
+  chain roots at naga (direct, via indexmap, or via the optional petgraph
+  path). After E-6 the lock carries no multi-version family of these three.
+- The rusqlite-side duplicates left with **E-4 (LANDED, PR #202, `26498ea`)**
+  — confirmed: no rusqlite-side referrer remains in the lock (the wasm
+  sqlite-wasm-rs stack and its support crates are gone; the lock census
+  70→55 measured at that landing). The register's NOV29-SHELL-20 row
+  ("syn 2/3, hashbrown ×3, foldhash ×2") is therefore accurate for the
+  POST-E-4 tree, and its "most leave with E-4" half is complete: what
+  remains is entirely naga-side, and E-6 takes all of it.
+- `sdl3-sys` appears twice in the `cargo tree -d` output at the SAME version
+  (0.7.2+SDL-3.4.18, reached via engine-renderer / engine-shell / sdl3 and
+  sdl3's build-dep) — a multi-path listing, NOT a version duplicate; the
+  lock carries exactly one `sdl3-sys`.
+
+### The current-facing defect this section answers (FA-01)
+
+`docs/engineering-excellence/README.md`'s engagement paragraph (lines
+57-62 at this tree) still describes the campaign as "executed to its end
+state: all five registry targets (`ash`, `rusqlite`, `sha2`, `bytemuck`,
+`font8x8`) gone from the five engine crates" — while `ash` remains declared
+(E-5 in flight) and `naga` until E-6. **The README correction is
+orchestrator-owned** (README/register edits go through the orchestrator, per
+the wave-2d brief); the prepared text for that landing:
+
+> **GOVERNING ENGAGEMENT SINCE 2026-12-06 (depelim, at main `bb80fe0`):** the
+> **dependency-elimination campaign** — the owner-ratified D-EE-13 ladder
+> ([FUTURE-SCRIPTING-AND-DEPS.md](FUTURE-SCRIPTING-AND-DEPS.md)) — IN FLIGHT:
+> `font8x8`, `bytemuck`, `sha2` and `rusqlite` are gone (E-1/E-2/E-3/E-4
+> landed; the local-only product build is at ZERO external registry crates);
+> **`ash` remains until E-5 closes and `naga` (build-graph-only) until E-6
+> closes**; SDL3 is the one owner-carved exception. The measured census at
+> the current tree is 7/7/0/45/55 (default / presentation / local-only /
+> build-deps / lock — `scripts/dep-census.sh`, re-run 2026-12-08); the
+> historical E-0 baseline (30/22/15/62/81 at `bb80fe0`) is labeled by tree
+> in [depelim-baseline.md](../depelim-baseline.md). Owner brief of record:
+> `OWNER-BRIEF-2026-12-05-DEPELIM.md`.
+
+Every number in this section is a remeasured actual with its command, tree
+and exit status; nothing is inherited from the E-0 table or the brief's
+estimates. Evidence logs: `fa01-census-rerun.log`,
+`fa01-feature-graph-audit.log`, `fa01-duplicate-families.log` (all under
+`~/.local/state/opencode/wave-2d-evidence/`).
+
+---
+
 Every number below was MEASURED by this lane at this tree (the brief's §3
 re-measure law: "never inherit this brief's numbers unmeasured"). Where the
 brief's §2/§5 estimates diverge from the measurements, the divergence is
