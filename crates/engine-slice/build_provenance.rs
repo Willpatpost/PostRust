@@ -246,6 +246,12 @@ struct ParsedFeature {
 struct ManifestDeps {
     deps: Vec<ParsedDep>,
     features: Vec<ParsedFeature>,
+    /// Dep names taken through `{ workspace = true }` inheritance —
+    /// their paths are declared in the ROOT workspace's
+    /// `[workspace.dependencies]`, which the caller must resolve (or
+    /// fall back to coarse when it cannot; see
+    /// `contributing_package_roots`).
+    workspace_inherited: Vec<String>,
     coarse: bool,
 }
 
@@ -328,6 +334,7 @@ fn known_entry_key(line: &str) -> bool {
 fn parse_manifest(text: &str) -> ManifestDeps {
     let mut deps = Vec::new();
     let mut features = Vec::new();
+    let mut workspace_inherited = Vec::new();
     let mut coarse = false;
     let mut section = ManifestSection::Other;
     let mut sub_name = String::new();
@@ -370,12 +377,13 @@ fn parse_manifest(text: &str) -> ManifestDeps {
                 } else if line == "optional = true" {
                     sub_optional = true;
                 } else if line == "workspace = true" {
-                    // A workspace-inherited dep in subtable form: the path
-                    // (if any) lives in the root workspace's
-                    // [workspace.dependencies], not here — watch the sibling
-                    // superset rather than risk an unwatched contributor
-                    // (the FA-03 stale-clean defect class).
-                    coarse = true;
+                    // A workspace-inherited dep in subtable form: the
+                    // path (if any) lives in the root workspace's
+                    // [workspace.dependencies], not here — recorded for
+                    // the caller to resolve (see
+                    // contributing_package_roots); unresolvable ones
+                    // fall back to coarse there.
+                    workspace_inherited.push(sub_name.clone());
                 } else if !known_entry_key(line) {
                     coarse = true;
                 }
@@ -405,14 +413,12 @@ fn parse_manifest(text: &str) -> ManifestDeps {
                     });
                 } else if body.contains("workspace = true") {
                     // A workspace-inherited dep (`{ workspace = true }`):
-                    // the path (if any) is declared in the ROOT workspace's
-                    // [workspace.dependencies], not in this manifest, so the
-                    // scanner cannot resolve it locally. Watch the sibling
-                    // superset (coarse) rather than risk an unwatched
-                    // contributor — the FA-03 stale-clean defect class. A
-                    // registry dep inherited this way over-watches (bounded),
-                    // never under-watches.
-                    coarse = true;
+                    // the path (if any) is declared in the ROOT
+                    // workspace's [workspace.dependencies], not in this
+                    // manifest — recorded for the caller to resolve (see
+                    // contributing_package_roots); unresolvable ones fall
+                    // back to coarse there.
+                    workspace_inherited.push(name.to_string());
                 }
                 // An inline table without a `path` and without
                 // `workspace = true` is a registry dep (`{ version = "..." }`)
@@ -461,8 +467,42 @@ fn parse_manifest(text: &str) -> ManifestDeps {
     ManifestDeps {
         deps,
         features,
+        workspace_inherited,
         coarse,
     }
+}
+
+/// The path declarations in a manifest's `[workspace.dependencies]`
+/// section: (dep name, path) pairs for the entries that declare a
+/// path. The paths are relative to the manifest's directory (the
+/// workspace root). Entries without a `path` are registry deps — no
+/// source path to watch (the lock covers their version).
+fn workspace_dependency_paths(text: &str) -> Vec<(String, String)> {
+    let mut result = Vec::new();
+    let mut in_section = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_section = line == "[workspace.dependencies]";
+            continue;
+        }
+        if !in_section || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let Some(table) = value.trim().strip_prefix('{') else {
+            continue;
+        };
+        let Some((body, _tail)) = table.rsplit_once('}') else {
+            continue;
+        };
+        if let Some(path) = quoted_value(body, "path") {
+            result.push((name.trim().to_string(), path));
+        }
+    }
+    result
 }
 
 /// Whether `feature` is enabled in the build being stamped: cargo
@@ -518,6 +558,45 @@ fn contributing_package_roots(crate_root: &Path, env: EnvFn<'_>) -> Vec<PathBuf>
             }
             continue;
         }
+        // FA-03 (Ergo re-review): resolve `{ workspace = true }`
+        // inheritance through the ROOT workspace's
+        // [workspace.dependencies] — the declared path can lie OUTSIDE
+        // the package tree (vendor/, or beyond the repository), where
+        // the coarse package-parent watch would NOT cover it and an
+        // edit would leave the cached build stamped stale. Unresolvable
+        // inheritance (no workspace root, the name not declared, or a
+        // registry-only declaration with no source path) falls back to
+        // the coarse parent watch — over-watch, never the silent
+        // under-watch that is the defect.
+        let mut resolved_workspace: Vec<PathBuf> = Vec::new();
+        if !parsed.workspace_inherited.is_empty() {
+            let ws_root = workspace_root(&package);
+            let declarations = ws_root
+                .as_ref()
+                .and_then(|root| std::fs::read_to_string(root.join("Cargo.toml")).ok())
+                .map(|root_text| workspace_dependency_paths(&root_text))
+                .unwrap_or_default();
+            for name in &parsed.workspace_inherited {
+                let resolved = ws_root.as_ref().and_then(|root| {
+                    declarations
+                        .iter()
+                        .find(|(dep, _)| dep == name)
+                        .map(|(_, rel_path)| normalize(&root.join(rel_path)))
+                });
+                match resolved {
+                    Some(path) => resolved_workspace.push(path),
+                    None => {
+                        if let Some(parent) = normalize(&package).parent() {
+                            let parent = parent.to_path_buf();
+                            if !visited.contains(&parent) {
+                                visited.push(parent.clone());
+                                roots.push(parent);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for dep in &parsed.deps {
             if !dep_is_input(&parsed, dep, is_root, env) {
                 continue;
@@ -529,6 +608,14 @@ fn contributing_package_roots(crate_root: &Path, env: EnvFn<'_>) -> Vec<PathBuf>
             visited.push(root.clone());
             roots.push(root.clone());
             queue.push((root, false));
+        }
+        for resolved in resolved_workspace {
+            if visited.contains(&resolved) {
+                continue;
+            }
+            visited.push(resolved.clone());
+            roots.push(resolved.clone());
+            queue.push((resolved, false));
         }
     }
     roots

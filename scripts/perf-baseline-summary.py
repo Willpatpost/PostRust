@@ -36,14 +36,17 @@ actual route coverage and trial counts so a short or absent
 measurement is visible where the numbers are read.
 
 FA-02 Ergo review (2026-12-09): two more exit-0 absence paths closed.
-(a) PER-RUN METRIC-KEY ENFORCEMENT — every run must carry every
-metric key the union of runs observed; a metric missing from any run
-is a defect, never a silent smaller n (the zero-measured row render
-is only the display; this is the gate). (b) The two lavapipe soak
-routes (w12-real-soak / w12-soak-loop), exempt from the battery
-result-line check and carrying no correctness.txt, must still produce
-NON-EMPTY run output — an empty file with exit 0 is absence, never
-evidence.
+(a) PER-RUN METRIC COVERAGE AGAINST THE ROUTE SPECIFICATION — the
+expected metric set comes from the spec's metric declarations (the
+route's vocabulary), never from what the runs happened to parse: a
+family absent from every run is a defect, and a family missing from
+one run is a defect, never a silent smaller n (a supplementary
+(row,name)-level consistency gate keeps cross-run key sets honest;
+the zero-measured row render is only the display). (b) The two
+lavapipe soak routes (w12-real-soak / w12-soak-loop), exempt from the
+battery result-line check and carrying no correctness.txt, must still
+produce NON-EMPTY run output — an empty file with exit 0 is absence,
+never evidence.
 
 python3 stdlib only (the ci-* house discipline).
 """
@@ -1170,23 +1173,48 @@ def main():
             if not collected and per_run:
                 defects.append(f"{route}: the metric parser matched nothing "
                                f"(parser rot vs the route output)")
-            # FA-02 (Ergo review, BLOCKER): per-run metric-key enforcement.
-            # The route's output format is fixed per process, so every run
-            # must carry every metric key the union of runs observed — a
-            # metric missing from any run is parser rot or an output change,
-            # never a silent smaller n. Without this gate, a route whose
-            # measured outputs omit the metric lines certified green with
-            # every metric row unmeasured (the zero-measured render below is
-            # only the DISPLAY), and one run missing one metric passed with
-            # a silent n.
+            # FA-02 (Ergo re-review, BLOCKER): the expected metric set
+            # comes from the ROUTE SPECIFICATION, never from observation.
+            # An observation-derived expectation (the union of keys the
+            # runs happened to parse) lets a metric family absent from
+            # EVERY run pass silently — the declared family never enters
+            # the union, so no run is ever "missing" it. The spec's
+            # metric declarations are the route's vocabulary; every run
+            # must cover every declared name (row-keyed metrics are
+            # covered by any row instance; row-level divergence stays
+            # the logical-identity check's job). All timing-route specs
+            # declare fixed-structure families — no conditional metric
+            # exists in the definitions, so the declared set is enforced
+            # as-is (a future conditional metric must be marked in its
+            # spec, never silently exempted).
+            declared_metrics = set()
+            for names, _metric_re, _key_group in spec["metrics"]:
+                declared_metrics.update(names)
+            for run, metrics, _ in per_run:
+                produced = {name for (_row, name) in metrics}
+                missing = sorted(declared_metrics - produced)
+                if missing:
+                    defects.append(
+                        f"{route}/{run['file']}: missing DECLARED metric(s) "
+                        f"{missing} — the route spec declares them; a metric "
+                        f"absent from a run (or from every run) is a defect, "
+                        f"never a silent omission")
+            # FA-02 (Ergo review): cross-run metric-key consistency —
+            # the supplementary (row, name)-level gate. Every run must
+            # carry every key the runs COLLECTIVELY observed; this
+            # catches a run producing a name in a different row than
+            # the others (a partial-row omission the name-level gate
+            # above cannot see). Observation-derived by design — it is
+            # a consistency check, not the expected set (that is the
+            # declared-vocabulary gate above).
             for run, metrics, _ in per_run:
                 missing = sorted(set(collected) - set(metrics))
                 if missing:
                     defects.append(
                         f"{route}/{run['file']}: missing metric key(s) "
                         f"{[f'{k}/{n}' for k, n in missing]} — every run must "
-                        f"carry the route's full metric set (a missing metric "
-                        f"is a defect, never a smaller n)")
+                        f"carry the route's full metric-key set (a missing "
+                        f"key is a defect, never a smaller n)")
             summary_lines.append(
                 "## headline metrics across the measured processes "
                 "(median / min / max, n; the cold entry is listed separately and "
