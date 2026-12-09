@@ -395,45 +395,61 @@ mod tests {
 
     /// Opening a library that cannot exist must fail CLOSED with the
     /// captured system text — never a panic, never a null handle.
-    #[cfg(unix)]
+    /// (Runs on EVERY platform — the workflow's cross-platform count
+    /// inference requires zero cfg-gated tests in this crate; the
+    /// error TEXT differs by arm (dlerror vs GetLastError) but the
+    /// fail-closed contract is the same.)
     #[test]
     fn missing_library_fails_closed_with_error_text() {
         let err = LibraryHandle::open_by_name(c"no-such-library-name-e5-l2a.so.0")
             .expect_err("a nonexistent library must not open");
         let text = err.to_string();
-        assert!(!text.is_empty(), "the refusal must carry the dlerror text");
+        assert!(!text.is_empty(), "the refusal must carry the system text");
     }
 
-    /// The dlopen flags must be exactly libloading's pair for the target
-    /// (RTLD_LAZY | RTLD_LOCAL; Apple's RTLD_LOCAL is 4).
-    #[cfg(all(
-        unix,
-        not(any(
+    /// The platform's loading configuration must match what
+    /// ash-via-libloading ran under — the flags pair on the dlopen
+    /// family, the ANSI loader-name form on Windows (LoadLibraryA
+    /// takes no flags; its configuration invariant is the name it
+    /// opens). The per-arm assertions ride cfg STATEMENTS inside one
+    /// test so every platform runs the same count (the crate's
+    /// zero-cfg-gated-tests law).
+    #[test]
+    fn loading_configuration_matches_the_libloading_ash_pair() {
+        #[cfg(all(
+            unix,
+            not(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "tvos",
+                target_os = "watchos",
+                target_os = "visionos"
+            ))
+        ))]
+        {
+            // RTLD_LOCAL is 0 on this family (libloading's own
+            // constant table) — the default visibility, so OPEN_FLAGS
+            // carries only RTLD_LAZY; asserting against the named
+            // constant keeps the pin meaningful if either definition
+            // drifts.
+            assert_eq!(OPEN_FLAGS, RTLD_LAZY);
+        }
+        #[cfg(any(
             target_os = "macos",
             target_os = "ios",
             target_os = "tvos",
             target_os = "watchos",
             target_os = "visionos"
-        ))
-    ))]
-    #[test]
-    fn open_flags_match_libloading_linux_family() {
-        // RTLD_LOCAL is 0 on this family (libloading's own constant
-        // table) — the default visibility, so OPEN_FLAGS carries only
-        // RTLD_LAZY; asserting against the named constant keeps the
-        // pin meaningful if either definition drifts.
-        assert_eq!(OPEN_FLAGS, RTLD_LAZY);
-    }
-
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "tvos",
-        target_os = "watchos",
-        target_os = "visionos"
-    ))]
-    #[test]
-    fn open_flags_match_libloading_apple() {
-        assert_eq!(OPEN_FLAGS, 1 | 4);
+        ))]
+        {
+            // Apple's RTLD_LOCAL is 4 (libloading's table).
+            assert_eq!(OPEN_FLAGS, 1 | 4);
+        }
+        #[cfg(windows)]
+        {
+            // The flags-less arm's invariant: the ANSI entry opens
+            // the documented loader name.
+            assert_eq!(PLATFORM_LOADER_NAME, c"vulkan-1.dll");
+        }
     }
 }
