@@ -4199,6 +4199,27 @@ fn an_asset_bearing_campaign_backs_up_carries_and_restores_its_art() {
         b"pre-existing art",
         "the pre-existing file stands untouched"
     );
+
+    // A prior attempt or another writer may own the staging name too.
+    let assets = project.join("assets");
+    std::fs::remove_file(assets.join(shared.hex())).unwrap();
+    let staged = assets.join(format!("{}.staged", shared.hex()));
+    std::fs::write(&staged, b"another writer's bytes").unwrap();
+    let refusal = restore_backup(
+        &backup,
+        &project.join("store.db"),
+        &project.join("journal.t1"),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        refusal,
+        BackupError::Asset(AssetError::Io { source, .. })
+            if source.kind() == std::io::ErrorKind::AlreadyExists
+    ));
+    assert_eq!(std::fs::read(&staged).unwrap(), b"another writer's bytes");
+    assert_eq!(std::fs::read_dir(&assets).unwrap().count(), 1);
+    assert!(!project.join("store.db").exists());
+    assert!(!project.join("journal.t1").exists());
 }
 
 #[test]

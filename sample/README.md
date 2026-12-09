@@ -1,5 +1,7 @@
 # The alpha sample area
 
+To author a prop in Blender and import it into the editor, follow the [loading-ramp example](../examples/blender-loading-ramp/README.md).
+
 The portable alpha's sample content (the M4M5 directive §1e — the
 self-contained directory's first-run guide; see
 [`docs/engineering-excellence/ALPHA-PORTABLE.md`](../docs/engineering-excellence/ALPHA-PORTABLE.md)
