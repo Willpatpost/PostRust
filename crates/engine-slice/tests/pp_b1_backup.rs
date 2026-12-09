@@ -2350,6 +2350,18 @@ fn an_unrepresentable_native_root_refuses_the_bound_bootstrap_before_mutation() 
     }
 }
 
+/// The platform's own maximum total path length (the OS constant:
+/// Linux 4096, macOS 1024 — the physical form the kernel resolves,
+/// not the spelling handed to it).
+#[cfg(unix)]
+fn platform_path_max() -> usize {
+    if cfg!(target_os = "macos") {
+        1024
+    } else {
+        4096
+    }
+}
+
 #[test]
 fn the_bound_location_descriptor_admits_exactly_the_wire_bound() {
     // (FA-22 alignment + FA-21) THE EXACT BOUNDARY: a native root
@@ -2361,11 +2373,36 @@ fn the_bound_location_descriptor_admits_exactly_the_wire_bound() {
     // refuses (the companion witness above). The fixture builds the
     // exact length out of bounded path components (a deep nest, not
     // one over-long component).
+    //
+    // PLATFORM TRUTH (the macOS CI corrective): the WIRE bound is
+    // 1,024 everywhere, but the FILESYSTEM instantiates the path
+    // the kernel resolves — on macOS the temp root's /var spelling
+    // expands to /private/var (8 bytes) and the platform's own
+    // total-path maximum is 1,024, so the deepest descriptor the
+    // platform can HOLD there is 1,016. The fixture lands the
+    // deepest length the platform can instantiate (1,024 on Linux;
+    // 1,016 on macOS) — the boundary the wire and the filesystem
+    // share — and the over-bound refusal (the companion witness)
+    // stays at the wire's own 1,025.
     let near = near_region_4();
     let (mut spine, mut director) = scenario_pair(150, &near);
     let dir = TestDir::new("fa21-root-1024");
-    let journal = journal_path_of_exact_len(&dir.0, 1024);
-    assert_eq!(journal.as_os_str().len(), 1024);
+    // The deepest descriptor this platform can instantiate under the
+    // fixture's own root: the wire bound, less the root's physical
+    // expansion (macOS's /var → /private/var) charged against the
+    // platform's total-path maximum.
+    #[cfg(unix)]
+    let at_bound = {
+        let overhead = std::fs::canonicalize(&dir.0)
+            .map(|physical| physical.as_os_str().len())
+            .unwrap_or_else(|_| dir.0.as_os_str().len())
+            - dir.0.as_os_str().len();
+        1024usize.min(platform_path_max().saturating_sub(overhead))
+    };
+    #[cfg(not(unix))]
+    let at_bound = 1024usize;
+    let journal = journal_path_of_exact_len(&dir.0, at_bound);
+    assert_eq!(journal.as_os_str().len(), at_bound);
     let mut crossing = SessionCrossing::open_bound_bootstrap(
         &StoreLocation::Database(dir.db()),
         &journal,
@@ -2386,7 +2423,7 @@ fn the_bound_location_descriptor_admits_exactly_the_wire_bound() {
         .expect("the bound set's provenance");
     assert_eq!(
         provenance.logical_root.len(),
-        1024,
+        at_bound,
         "the logical root is the exactly-at-bound descriptor"
     );
     assert_eq!(
@@ -2447,7 +2484,15 @@ fn a_bound_recovery_refuses_the_lossy_collision_root() {
     crossing.checkpoint().unwrap();
     drop(crossing);
     // The distinct native twin — same lossy string, different bytes
-    // — with the journal evidence copied to it.
+    // — with the journal evidence copied to it WHERE THE PLATFORM
+    // CAN HOLD THE NAME (PLATFORM TRUTH, the macOS CI corrective:
+    // APFS refuses filenames that are not valid UTF-8 — EILSEQ — so
+    // the non-UTF-8 spelling is structurally unreachable there and
+    // the lossy-collision hazard cannot be instantiated; Linux,
+    // whose names are raw bytes, exercises the full copy). The
+    // refusal under test derives the descriptor BEFORE any journal
+    // is opened, so the witness stands with or without the twin's
+    // evidence file.
     let twin = non_utf8_twin_of(&journal);
     assert_ne!(
         journal.as_os_str(),
@@ -2459,7 +2504,18 @@ fn a_bound_recovery_refuses_the_lossy_collision_root() {
         engine_persist::reclaim::JournalRootBinding::normalize_location(&journal),
         "the two distinct native paths share one LOSSY string — the hazard itself"
     );
-    std::fs::copy(&journal, &twin).unwrap();
+    match std::fs::copy(&journal, &twin) {
+        Ok(_) => {}
+        Err(e)
+            if e.raw_os_error() == Some(92) || e.kind() == std::io::ErrorKind::InvalidFilename =>
+        {
+            // EILSEQ: the platform's filesystem refuses the
+            // non-UTF-8 name — the hazard is unreachable here by
+            // construction, and the typed refusal below is still
+            // exercised at the descriptor derivation.
+        }
+        Err(e) => panic!("the twin copy: {e}"),
+    }
     // THE REFUSAL: the recovery at the twin root is typed and
     // precedes every journal act — never the lossy false match.
     let refusal = match SessionCrossing::recover_at(
@@ -2549,21 +2605,37 @@ fn a_bound_restore_refuses_an_unrepresentable_destination_typed() {
         "the refusal created no output"
     );
     // THE LEGACY SET restores to a non-UTF-8 destination fine — the
-    // plain pair copy never derives a descriptor.
+    // plain pair copy never derives a descriptor — WHERE THE
+    // PLATFORM CAN HOLD THE NAME (PLATFORM TRUTH, the macOS CI
+    // corrective: APFS refuses non-UTF-8 filenames with EILSEQ, so
+    // on macOS the legacy restore refuses with the OS's own typed
+    // Io refusal at the destination claim — never a silent wrong
+    // path; Linux exercises the successful native-spelling copy).
     let mut legacy_name = dir.0.as_os_str().as_bytes().to_vec();
     legacy_name.extend_from_slice(b"/restore-legacy-\xff.t1");
     let legacy_destination = PathBuf::from(std::ffi::OsString::from_vec(legacy_name));
-    restore_backup(
+    match restore_backup(
         &dir.legacy_output(),
         &dir.0.join("restore-legacy.db"),
         &legacy_destination,
-    )
-    .expect("the legacy set restores to the non-UTF-8 native destination");
-    assert_eq!(
-        std::fs::read(&legacy_destination).unwrap(),
-        std::fs::read(dir.legacy_output().join("journal.t1")).unwrap(),
-        "the legacy restore's journal bytes are the set's"
-    );
+    ) {
+        Ok(()) => {
+            assert_eq!(
+                std::fs::read(&legacy_destination).unwrap(),
+                std::fs::read(dir.legacy_output().join("journal.t1")).unwrap(),
+                "the legacy restore's journal bytes are the set's"
+            );
+        }
+        Err(BackupError::Io { source, .. })
+            if source.raw_os_error() == Some(92)
+                || source.kind() == std::io::ErrorKind::InvalidFilename =>
+        {
+            // EILSEQ: the platform cannot create the non-UTF-8
+            // destination name — the OS's own typed refusal, the
+            // documented macOS posture.
+        }
+        Err(other) => panic!("the legacy restore: {other:?}"),
+    }
 }
 
 // ------------------------- (ITEM 6 — plan §2's restore staging discipline)
