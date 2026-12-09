@@ -3583,7 +3583,7 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     // code: both sides use the same argument; the traces prove it
     // on the next run).
     let header_id = engine_persist::journal::bound_header_bytes(&founding, &verbatim_root_id);
-    fa20_trace("legacy supplied root id", &verbatim_root_id);
+    fa20_trace("legacy supplied root id", verbatim_root_id);
     fa20_trace(
         "legacy header id (the written bytes)",
         format!("{header_id:02x?}"),
