@@ -13,11 +13,18 @@ branched, or scheduled by existing it.
 
 ## 1. The measured scope the design must cover (from the inventory)
 
-- **The wrapper surface**: Entry 2 methods / 4 sites; Instance 8 / 16;
-  Device 64 / 430. Plus the bootstrap: `loader_stack::open()` acquires
-  the entry by exactly two forms (`Entry::load()` — default search;
-  `Entry::load_from(&loader)` — explicit bundled path).
-- **The extension loaders**: khr::surface 4 fns / 9 sites;
+- **The wrapper surface** (RE-PINNED 2026-12-09 to the 99-command
+  re-census — the inventory §3's re-measurement note; the original
+  line-regex histograms undercounted multiline method chains):
+  Entry 2 methods / 4 sites; Instance 9 commands (+ `handle`) / 16+
+  sites; Device 74 / 430+ sites. Plus the bootstrap:
+  `loader_stack::open()` acquires the entry by exactly two forms
+  (the hand-rolled `Entry::open_by_name` / `Entry::open_by_path` —
+  the system + bundled arms the original `Entry::load()` /
+  `Entry::load_from(&loader)` formed).
+- **The extension loaders**: khr::surface 5 fns / 9+ sites (the
+  re-census added `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` ×2 —
+  swapchain.rs:149/456);
   ext::debug_utils 2 fns / 5 sites; khr::swapchain 5 fns / 8 sites
   (create_swapchain, get_swapchain_images, acquire_next_image ×2,
   queue_present ×3, destroy_swapchain).
@@ -81,26 +88,34 @@ One table struct per wrapper level, fields typed
 
 - **`EntryTable`** — the measured 2 entry commands + the proc-address
   bootstrap itself.
-- **`InstanceTable`** — the measured 8 instance commands
+- **`InstanceTable`** — the re-census's 9 instance commands
   (`vkCreateDevice`, `vkEnumeratePhysicalDevices`,
   `vkEnumerateDeviceExtensionProperties`,
   `vkGetPhysicalDeviceProperties`,
   `vkGetPhysicalDeviceImageFormatProperties`,
-  `vkGetPhysicalDeviceQueueFamilyProperties`, `vkDestroyInstance`, …).
-- **`DeviceTable`** — the measured 64 device commands (the mechanical
-  snake_case ↔ `vk*` mapping of the inventory's histogram:
+  `vkGetPhysicalDeviceQueueFamilyProperties`, `vkDestroyInstance`, …)
+  + the device-level fetch path (`vkGetDeviceProcAddr` — loaded via
+  GIPA with a valid instance: it is NOT one of the spec's four global
+  commands, so GIPA(NULL) is not the spec-legal fetch; ash's exact
+  chain).
+- **`DeviceTable`** — the re-census's 74 device commands (the
+  mechanical snake_case ↔ `vk*` mapping of the inventory's histogram:
   `free_memory` → `vkFreeMemory`, `cmd_pipeline_barrier` →
   `vkCmdPipelineBarrier`, `queue_submit` → `vkQueueSubmit`, …).
 - **The three extension tables** (§5).
 
-Total: **~85 unique commands** (2 + 8 + 64 + 11), derived from the
-inventory's measured surface — the lane enumerates the exact `vk*`
-names against the registry (ash's tables as the cross-check), loads
-each with a null-check, and refuses construction on any missing entry
-(fail-closed, never a null-deref). The derivation rule is the design's
-commitment: **a command enters the tables only if the inventory's call
-surface (or the bootstrap chain) requires it** — no speculative
-coverage of the Vulkan API.
+Total: **99 unique commands** (RE-PINNED 2026-12-09 to the re-census:
+entry 2 + bootstrap 2 + instance 9 + device 74 + surface 5 +
+debug_utils 2 + swapchain 5 — the original ~85 estimate (2 + 8 + 64 +
+11) was the line-regex undercount; the inventory §3's
+re-measurement note carries the methodology + the authoritative
+command list). The lane enumerated the exact `vk*` names against the
+registry (ash's tables as the cross-check), loads each with a
+null-check, and refuses construction on any missing entry (fail-closed,
+never a null-deref). The derivation rule is the design's commitment:
+**a command enters the tables only if the inventory's call surface (or
+the bootstrap chain) requires it** — no speculative coverage of the
+Vulkan API.
 
 ## 4. The `repr(C)` transcription plan
 
@@ -133,7 +148,9 @@ Three loader structs mirroring the measured shape (constructed at
 `context.rs:568/569/760`, held in the context fields at `:67-69`):
 
 - **`SurfaceLoader`** (khr::surface): `destroy_surface` (6 sites),
-  `get_physical_device_surface_support`, `…_present_modes`, `…_formats`.
+  `get_physical_device_surface_support`, `…_present_modes`, `…_formats`,
+  and (the re-census's 5th command — RE-PINNED 2026-12-09)
+  `…_capabilities_khr` ×2 (swapchain.rs:149/456).
 - **`DebugUtilsLoader`** (ext::debug_utils): `create_debug_utils_messenger`,
   `destroy_debug_utils_messenger` (4 sites).
 - **`SwapchainLoader`** (khr::swapchain): `create_swapchain`,

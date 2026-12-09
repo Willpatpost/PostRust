@@ -428,7 +428,15 @@ n=$(grep -c 'expected_results=' "$wf")
 # 2064 -> 2072 in step. Zero existing pin moved (the migration
 # rationale and the full base-vs-candidate bit-diff evidence live
 # in the lane's PR).
-aggregate_passed=2075
+# (E-5 depelim L2 review fixes, 2026-12-09, orchestrator merge
+# resolution) +6 renderer: the enumerate-semantics battery (the
+# ash-exact retry-on-INCOMPLETE and truncate-to-written-count)
+# and the scripted-GIPA failure-rungs battery — renderer 441 ->
+# 447, MEASURED double-run at a809f26. The composed shard sum at
+# this merge: 730 core (wave-2b) + 447 renderer (E-5) + 934
+# persist (wave-1b) = 2111; the CI run on this merge head is the
+# verifier of record.
+aggregate_passed=2111
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0

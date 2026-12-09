@@ -121,6 +121,7 @@
 // `super::<name>` path the crate used before S4 still resolves here.
 mod capture;
 mod context;
+mod ffi;
 mod frame;
 mod loader_stack;
 pub(crate) mod pipelines;

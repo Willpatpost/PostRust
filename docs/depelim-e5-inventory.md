@@ -109,6 +109,30 @@ the ash-genuine subset is identified by ash-0.38 API membership, with
 non-ash same-name locals excluded and named below. Per-site receiver
 typing is E-5.1 design work; these are the measured bounds.
 
+> **RE-MEASUREMENT NOTE (2026-12-09 — the 99-command re-census, E-5
+> L2a/L2b).** The histograms and lists below are the ORIGINAL
+> line-regex measurement: they grep `device\.[a-z_]*` per LINE and miss
+> every multi-line method chain (the receiver ends its line,
+> `.method(` starts the next). A receiver-typed multiline-aware
+> re-census (each hit inspected against ash-0.38 API membership) finds
+> **99 unique commands**: entry 2 + bootstrap 2 + instance 9 + device
+> 74 + surface 5 + debug_utils 2 + swapchain 5. The authoritative
+> command list + the closure enumeration live in the durable evidence
+> (`~/.local/state/opencode/wave-e5-evidence/l2a-tools/command-list.txt`
+> + `closure-report.txt`), including the per-command additions.
+> Confirmed example sites: `create_graphics_pipelines` ×14
+> (pipelines.rs ×5 + the pass families ×9), `wait_for_fences` ×8,
+> `map_memory` ×2 (resources.rs); the device additions also include
+> `free_command_buffers` ×5, `begin_command_buffer`/`end_command_buffer`
+> ×4 each, `create_semaphore` ×3, `reset_fences`/
+> `destroy_pipeline_cache`/`cmd_reset_query_pool` ×1. The
+> unique-command counts below are RE-PINNED to the re-census; the site
+> histograms remain the original measurement (the re-census also found
+> additional sites for several existing commands — e.g. `queue_submit`
+> 1→5, `cmd_bind_vertex_buffers` 8→17, `destroy_pipeline_layout`
+> 10→17 — same line-regex cause; only the unique-command set matters
+> for the tables).
+
 **The bootstrap (what the hand-rolled FFI replaces first):**
 `vulkan/loader_stack.rs::open() -> Result<Entry, RendererError>` (:364)
 acquires ash's `Entry` by exactly two forms — `Entry::load()` (:388, the
@@ -122,16 +146,23 @@ the loader open before the window's `vulkan_instance_extensions` query.
 `create_instance` ×2. (Excluded: `entry.is_finite` ×4 — float locals, not
 ash.)
 
-**Instance methods — 8 unique / 16 sites:** `create_device`,
+**Instance methods — 9 unique Vulkan commands (+ `handle`) / 16+ sites
+(RE-PINNED to the re-census — see the note above):** `create_device`,
 `enumerate_physical_devices`, `enumerate_device_extension_properties`,
 `get_physical_device_properties` ×2,
 `get_physical_device_image_format_properties` ×2,
-`get_physical_device_queue_family_properties`, `destroy_instance` ×7,
+`get_physical_device_queue_family_properties`,
+`get_physical_device_format_properties` ×3 (context.rs:2183-2200, the
+depth-format selection — added by the re-census),
+`get_physical_device_memory_properties` ×1 (resources.rs:36-37,
+memory-type selection — added by the re-census), `destroy_instance` ×7,
 `handle` ×1 (the raw-handle pass to SDL's surface creation,
 context.rs:575). (Excluded: `instance.validate` ×3, `instance.spans` ×1,
 `instance.is_dense` ×1 — scene locals.)
 
-**Device methods — 64 unique / 430 sites**, the full histogram:
+**Device methods — 74 unique (RE-PINNED to the re-census — the
+histogram below is the ORIGINAL 64-command line-regex measurement; see
+the note above) / 430+ sites**, the full histogram:
 
 | method | sites | method | sites |
 |---|---|---|---|
