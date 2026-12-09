@@ -58,6 +58,53 @@ const SCENE_DOCUMENT_DOMAIN: &str = "postrust/editor-scene/2";
 /// additionally bounded by the bytes remaining in the content.
 const MAX_SCENE_ASSETS: u64 = 4096;
 
+/// The documented maximum for an object name's byte length — the
+/// ONE bound both doors enforce (the stream parse's `read_str` cap
+/// and the value admission's `admit_name` check): single-sourced
+/// here so the wire door and the value door cannot drift.
+pub(super) const MAX_OBJECT_NAME_BYTES: u64 = 256;
+
+/// The reference-section pair rule — the ONE comparison core the
+/// stream parse and the value admission both consume (one rule per
+/// invariant, the review's SF1 completion): strictly ascending by
+/// identity, one comparison enforcing both the no-duplicate and
+/// the ascending law, the duplicate naming the offending sequence.
+pub(super) fn admit_reference_step(
+    previous: Option<Hash>,
+    hash: Hash,
+    seq: u64,
+) -> Result<(), SaveError> {
+    if previous == Some(hash) {
+        return Err(SaveError::Duplicate {
+            section: ASSETS_SECTION_DOMAIN,
+            seq,
+        });
+    }
+    if previous.is_some_and(|before| before > hash) {
+        return Err(SaveError::Order {
+            section: ASSETS_SECTION_DOMAIN,
+        });
+    }
+    Ok(())
+}
+
+/// The reference-section count rule — the ONE ceiling the value
+/// admission checks and the stream parse's `read_count` enforces
+/// before its allocation (the same constant, the same typed
+/// refusal; the read-count form is the wire door's inherent
+/// pre-allocation bound).
+pub(super) fn admit_reference_count(count: u64) -> Result<(), SaveError> {
+    if count > MAX_SCENE_ASSETS {
+        return Err(SaveError::Limit {
+            section: ASSETS_SECTION_DOMAIN,
+            kind: "asset-reference count",
+            value: count,
+            max: MAX_SCENE_ASSETS,
+        });
+    }
+    Ok(())
+}
+
 /// The admitted pipeline a scene asset reference names — the typed
 /// half of the reference (M5 §1c's ratified subset: static meshes
 /// onto the lit-textured pipeline). The wire form is a `u64`
@@ -230,7 +277,9 @@ impl SceneObject {
     /// are the v1 decoder's own, unchanged.
     fn parse_fields(decoder: &mut Decoder) -> Result<(Self, Option<String>), SaveError> {
         let id = decoder.read_u64()?;
-        let name = decoder.read_str(256, SCENE_DOMAIN)?.to_owned();
+        let name = decoder
+            .read_str(MAX_OBJECT_NAME_BYTES, SCENE_DOMAIN)?
+            .to_owned();
         let translation = [
             f32::from_bits(decoder.read_u32()?),
             f32::from_bits(decoder.read_u32()?),
@@ -264,17 +313,9 @@ impl SceneObject {
                 let identity = decoder.read_bytes(Hash::WIDTH, ASSETS_SECTION_DOMAIN)?;
                 let hash = Hash::from_bytes(identity)
                     .ok_or(SaveError::Integrity("editor-scene/invalid-asset-identity"))?;
-                if previous == Some(hash) {
-                    return Err(SaveError::Duplicate {
-                        section: ASSETS_SECTION_DOMAIN,
-                        seq,
-                    });
-                }
-                if previous.is_some_and(|before| before > hash) {
-                    return Err(SaveError::Order {
-                        section: ASSETS_SECTION_DOMAIN,
-                    });
-                }
+                // The ONE pair rule (SF1): the same comparison core
+                // the value admission's admit_references consumes.
+                admit_reference_step(previous, hash, seq)?;
                 previous = Some(hash);
                 assets.push(AssetRef { kind, hash });
             }

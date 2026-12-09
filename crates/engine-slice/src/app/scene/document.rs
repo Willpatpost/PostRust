@@ -17,13 +17,16 @@
 //!
 //! THE ADMISSION LAW (FA-05): the value-producing seams — `create`,
 //! `with_object`, `from_v1_object` — admit through the SAME
-//! per-invariant rule functions the decode enforces (the name
-//! bound, the field integrity gate, the per-object reference
-//! ceiling and canonical order, the document count and derived
-//! union ceilings), each returning the decoder's own typed error,
-//! so a document constructed through the public value ops always
-//! encodes to a payload this build's decode accepts: a legal
-//! identity never carries an unreadable payload.
+//! per-invariant rule functions the decode enforces (the field
+//! integrity gate; the reference-section count and pair rules —
+//! the parent module's single-sourced forms, consumed by the
+//! stream parse itself; the name bound — single-sourced as
+//! [`MAX_OBJECT_NAME_BYTES`](super::MAX_OBJECT_NAME_BYTES) with the
+//! parse's `read_str` form on the wire door; the document count,
+//! reserve, and derived-union ceilings), each returning the
+//! decoder's own typed error, so a document constructed through the
+//! public value ops always encodes to a payload this build's decode
+//! accepts: a legal identity never carries an unreadable payload.
 //!
 //! THE WIRE (§2.1): the `/2` domain tag, a `u32` schema version
 //! (the root-binding DUAL gate — the tag and the version must both
@@ -69,11 +72,12 @@
 use std::mem::size_of;
 
 use engine_core::{Decoder, Encoder, SaveError};
+use engine_persist::hash::Hash;
 
 use super::super::service::DOCUMENT_DECODE_LIMITS;
 use super::{
-    ASSETS_SECTION_DOMAIN, AssetRef, MAX_SCENE_ASSETS, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN,
-    SceneObject,
+    AssetRef, MAX_OBJECT_NAME_BYTES, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN, SceneObject,
+    admit_reference_count, admit_reference_step,
 };
 
 /// The v2 document's schema version (§2.1 row 2, OD-9's dual gate:
@@ -168,15 +172,18 @@ fn charge_reserve(
 // impl above and the value surface below are the two halves of one
 // contract.
 
-/// The name bound (§7 row 2): the v1 256-byte cap, refused with the
-/// wire's own `read_str` error — one rule with the shared parse.
+/// The name bound (§7 row 2): the ONE 256-byte cap both doors
+/// enforce — the stream parse's `read_str` form and this value
+/// form — single-sourced as the parent's
+/// [`MAX_OBJECT_NAME_BYTES`](super::MAX_OBJECT_NAME_BYTES), refused
+/// with the wire's own error shape.
 fn admit_name(name: &str) -> Result<(), SaveError> {
-    if name.len() > 256 {
+    if name.len() as u64 > MAX_OBJECT_NAME_BYTES {
         return Err(SaveError::Limit {
             section: SCENE_DOMAIN,
             kind: "byte-length",
             value: name.len() as u64,
-            max: 256,
+            max: MAX_OBJECT_NAME_BYTES,
         });
     }
     Ok(())
@@ -193,32 +200,17 @@ fn admit_fields(id: u64, name: &str, translation: &[f32; 3]) -> Result<(), SaveE
 }
 
 /// The per-object reference-section admission (§2.1 row 5e): the
-/// 4,096 ceiling, then the canonical strictly-ascending order —
-/// the shared parse's own rules and error order (the count bound
-/// at the section read, one comparison per adjacent pair enforcing
-/// both the no-duplicate and the ascending law), one rule set with
-/// the decoder.
+/// ONE count rule and the ONE pair rule the stream parse itself
+/// consumes (the parent's `admit_reference_count` /
+/// `admit_reference_step` — SF1's completion: no parallel copy of
+/// either rule remains; the sequence numbers are the offending
+/// element's index, the parse's own convention).
 fn admit_references(assets: &[AssetRef]) -> Result<(), SaveError> {
-    if assets.len() as u64 > MAX_SCENE_ASSETS {
-        return Err(SaveError::Limit {
-            section: ASSETS_SECTION_DOMAIN,
-            kind: "asset-reference count",
-            value: assets.len() as u64,
-            max: MAX_SCENE_ASSETS,
-        });
-    }
-    for (seq, pair) in assets.windows(2).enumerate() {
-        if pair[0].hash == pair[1].hash {
-            return Err(SaveError::Duplicate {
-                section: ASSETS_SECTION_DOMAIN,
-                seq: seq as u64 + 1,
-            });
-        }
-        if pair[0].hash > pair[1].hash {
-            return Err(SaveError::Order {
-                section: ASSETS_SECTION_DOMAIN,
-            });
-        }
+    admit_reference_count(assets.len() as u64)?;
+    let mut previous: Option<Hash> = None;
+    for (seq, reference) in assets.iter().enumerate() {
+        admit_reference_step(previous, reference.hash, seq as u64)?;
+        previous = Some(reference.hash);
     }
     Ok(())
 }
