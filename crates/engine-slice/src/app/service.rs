@@ -1760,7 +1760,11 @@ mod tests {
             let mut reopened = ProjectService::open(&dir).unwrap();
             assert_eq!(reopened.undo_depth(), 1, "the reopened walk agrees");
             let undone = reopened.undo().unwrap();
-            assert_eq!(undone.translation, Some(born), "the real move's before-value");
+            assert_eq!(
+                undone.translation,
+                Some(born),
+                "the real move's before-value"
+            );
             reopened.close().unwrap();
         }
         remove_scratch_root(&root);
