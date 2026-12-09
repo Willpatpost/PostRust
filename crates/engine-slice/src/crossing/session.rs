@@ -357,10 +357,24 @@ impl<S: MediumSource> SessionCrossing<S> {
                     // THE BOUND JOIN: the supplied journal must be the
                     // binding's pointer-resolved ACTIVE generation, its
                     // bound identities verified — never a foreign,
-                    // legacy, or stale journal.
+                    // legacy, or stale journal. (FA-20) The resolved
+                    // active path may carry the BINDING's stored
+                    // spelling while the supplied journal carries the
+                    // caller's — the two spellings of ONE location
+                    // compare through the descriptor equivalence, and
+                    // a genuinely foreign journal (a different file,
+                    // whatever spelling) still refuses: the pointer's
+                    // resolved target and the supplied path must be
+                    // equivalent descriptors, not merely both
+                    // well-formed.
                     let root = std::path::PathBuf::from(binding.location.clone());
                     let active = active_journal_path(&root)?;
-                    if journal.path() != active {
+                    if journal.path() != active
+                        && !JournalRootBinding::equivalent_location_descriptors(
+                            &journal.path().to_string_lossy(),
+                            &active.to_string_lossy(),
+                        )
+                    {
                         return Err(PipelineError::Medium(MediumError::Chain {
                             rule: "journal-root/foreign-journal",
                         }));

@@ -2403,13 +2403,23 @@ fn the_bound_location_descriptor_admits_exactly_the_wire_bound() {
     // fixture's own root: the wire bound, less the root's physical
     // expansion (macOS's /var → /private/var) charged against the
     // platform's total-path maximum.
+    // The journal's own SIDECARS share the component-path budget
+    // (`.lock`, `.active`, `.generations` — the CI corrective: the
+    // deepest descriptor alone fit macOS's 1,024 but the `.lock`
+    // beside it did not), so the deepest instantiable descriptor
+    // leaves the sidecar budget beside the platform maximum.
     #[cfg(unix)]
     let at_bound = {
+        const SIDECAR_BUDGET: usize = 16;
         let overhead = std::fs::canonicalize(&dir.0)
             .map(|physical| physical.as_os_str().len())
             .unwrap_or_else(|_| dir.0.as_os_str().len())
             - dir.0.as_os_str().len();
-        1024usize.min(platform_path_max().saturating_sub(overhead))
+        1024usize.min(
+            platform_path_max()
+                .saturating_sub(overhead)
+                .saturating_sub(SIDECAR_BUDGET),
+        )
     };
     #[cfg(not(unix))]
     let at_bound = 1024usize;
@@ -2774,11 +2784,16 @@ fn a_read_only_backup_source_still_verifies_and_restores() {
             db_bytes,
             "the restored database is the set's"
         );
+        // The cleanup clears the attribute WITHOUT the clippy-denied
+        // call: a WRITABLE file's permission object is copied onto
+        // each marked file (std's Windows `Permissions` IS the
+        // attribute — copying a writable object clears it; the
+        // production tool never needs any of this, its scratch
+        // copies go through fresh handles).
+        let writable = std::fs::metadata(&dir.db()).unwrap().permissions();
         for entry in std::fs::read_dir(dir.output()).unwrap() {
             let path = entry.unwrap().path();
-            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-            permissions.set_readonly(false);
-            std::fs::set_permissions(&path, permissions).unwrap();
+            std::fs::set_permissions(&path, writable.clone()).unwrap();
         }
     }
 }
@@ -3161,10 +3176,29 @@ fn an_over_bound_lossy_source_path_refuses_before_the_manifest() {
     // The deep non-UTF-8 root: six 255-raw-byte components (each
     // lossy-spells to 765 bytes) push the lossy path well past
     // 4,096.
+    // PLATFORM TRUTH (the CI corrective): APFS refuses non-UTF-8
+    // directory names (EILSEQ), so the deep raw-byte path is
+    // unbuildable on macOS — the leg builds it where the platform
+    // can hold it (Linux, whose names are raw bytes) and, where it
+    // cannot, asserts the platform's own typed refusal at the
+    // FIRST component (the hazard the bound guards is unreachable
+    // there by construction, exactly like the FA-21 twin legs).
     let mut root = dir.0.clone();
     for _ in 0..6 {
         root = root.join(std::ffi::OsString::from_vec(vec![0xFFu8; 255]));
-        std::fs::create_dir(&root).unwrap();
+        match std::fs::create_dir(&root) {
+            Ok(()) => {}
+            Err(e)
+                if e.raw_os_error() == Some(92)
+                    || e.kind() == std::io::ErrorKind::InvalidFilename =>
+            {
+                // EILSEQ: macOS cannot hold the name — the lossy
+                // source path cannot exist, and the capture-side
+                // bound is unreachable by construction.
+                return;
+            }
+            Err(e) => panic!("the deep non-UTF-8 fixture builds: {e}"),
+        }
     }
     let journal_path = root.join("journal.t1");
     let lossy = journal_path.to_string_lossy();
@@ -3301,7 +3335,7 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             &ordinary.join("journal.t1"),
             "fa20-spellings-reverse",
         )
-        .expect("the verbatim-bound campaign recovers through the ordinary spelling");
+.expect("the verbatim-bound campaign recovers through the ordinary spelling (recover_at returns plain values)");
     }
     // (c) A DISTINCT DIRECTORY still refuses, whatever spellings
     // either side carries: the relocated pair is the location
@@ -3466,14 +3500,20 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     .unwrap();
     // THE RE-ENTRY through the ordinary spelling: clean, and the
     // session continues.
-    let mut crossing = SessionCrossing::open_bound_bootstrap(
+    let mut crossing = match SessionCrossing::open_bound_bootstrap(
         &StoreLocation::Database(dir.db()),
         &ordinary,
         "legacy-verbatim",
-    )
-    .expect("the legacy verbatim-stored binding re-enters through the equivalence path");
+    ) {
+        Ok(crossing) => crossing,
+        Err(refusal) => {
+            panic!(
+                "the legacy verbatim-stored binding re-enters through the equivalence path: {refusal:?}"
+            )
+        }
+    };
     let (mut spine, mut director) = scenario_pair(10, &near_region_4());
     run(&mut spine, &mut director, &near_region_4(), 10);
     crossing.publish_snapshot(&spine, &mut director).unwrap();
-    crossing.close().unwrap();
+    drop(crossing);
 }

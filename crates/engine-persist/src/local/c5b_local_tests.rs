@@ -694,9 +694,13 @@ fn the_head_read_refuses_every_length_but_the_exact_wire_form() {
     std::fs::write(root.join(HEAD_FILE), &legal).unwrap();
     assert_eq!(read_head_at(&root).unwrap(), Some(id));
     // TRAILING and OVERSIZE: every byte past the wire form refuses
-    // — one, a few, and a very large sparse extension (the stat
-    // refusal never opens the file, so the sparse length is free).
-    for extra in [1u64, 3, 1 << 20, 1 << 40] {
+    // — one, a few, a megabyte, and the journal reader's own
+    // CI-proven 4 GiB extension (the stat refusal never opens the
+    // file; the extension must merely be holdable on the runner's
+    // disk — the 1 TiB form the leg first used refuses with
+    // StorageFull on the Windows runners, whose temp volumes are
+    // smaller than the extension).
+    for extra in [1u64, 3, 1 << 20, 1 << 32] {
         std::fs::write(root.join(HEAD_FILE), &legal).unwrap();
         let file = std::fs::File::options()
             .append(true)
@@ -716,25 +720,28 @@ fn the_head_read_refuses_every_length_but_the_exact_wire_form() {
 #[test]
 fn the_oversize_head_refuses_before_the_read_allocates() {
     // (FA-15) THE PEAK-RESERVATION WITNESS: a HEAD file far past any
-    // allocation the process could survive (a sparse 1 TiB — the
-    // retired `fs::read` would have tried to reserve it and died)
-    // refuses at the stat, TYPED, with the process alive and well.
-    // The survival IS the instrumentation: `Vec` reservation of a
-    // terabyte aborts the binary (capacity overflow), so a green
-    // run here proves no reservation proportional to the file
-    // length ever happened — the read's bound is the wire form's
-    // own fixed length, not the file's.
+    // allocation the process could survive (the journal reader's
+    // own CI-proven 4 GiB extension — the retired `fs::read` would
+    // have tried to reserve it and thrash) refuses at the stat,
+    // TYPED, with the process alive and well. The survival IS the
+    // instrumentation: a multi-gigabyte reservation on a bounded
+    // runner visibly degrades or dies, so a green run here proves
+    // no reservation proportional to the file length ever happened
+    // — the read's bound is the wire form's own fixed length, not
+    // the file's (the 1 TiB form the leg first used refuses with
+    // StorageFull on the Windows runners; 4 GiB is the journal
+    // battery's own proven-on-every-runner size).
     let root = a_root("fa15-head-sparse");
     let file = std::fs::File::create(root.join(HEAD_FILE)).unwrap();
-    file.set_len(1 << 40).unwrap();
+    file.set_len(1 << 32).unwrap();
     drop(file);
     let refusal = read_head_at(&root).unwrap_err();
     assert!(
         matches!(
             &refusal,
-            MediumError::CorruptHead { detail } if detail.contains(&format!("{} bytes", 1u64 << 40))
+            MediumError::CorruptHead { detail } if detail.contains(&format!("{} bytes", 1u64 << 32))
         ),
-        "the terabyte HEAD refuses typed at the stat: {refusal:?}"
+        "the multi-gigabyte HEAD refuses typed at the stat: {refusal:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
 }
