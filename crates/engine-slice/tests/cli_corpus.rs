@@ -622,6 +622,14 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
             String::from_utf8_lossy(&edit.stderr)
         );
     }
+    // (FA-24 through the CLI) An unchanged move is the honest no-op:
+    // exit 0, no revision appended — the reopened value is the same.
+    let unchanged = run_binary(&["--app", "move", path, "1", "3.5", "4", "-5"]);
+    assert!(
+        unchanged.status.success(),
+        "the unchanged move exits cleanly: {}",
+        String::from_utf8_lossy(&unchanged.stderr)
+    );
     let reopened = run_binary(&["--app", "open", path]);
     let stdout = String::from_utf8_lossy(&reopened.stdout);
     assert!(reopened.status.success() && stdout.contains("(tick 0)"));
@@ -650,6 +658,100 @@ fn app_creates_and_reopens_a_project_in_separate_processes() {
     assert_eq!(restored.object().translation, [3.5, 4.0, -5.0]);
     restored.close().unwrap();
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// (The wave-1a integration exit) Kill a disposable writer around
+/// the save's acknowledgment boundary and account every outcome:
+/// each child process performs one real `--app move`; the kill
+/// lands at swept delays around the append's acknowledgment
+/// (before it, during it, after it, after a clean exit). Whatever
+/// the outcome, the reopened project holds ONE of the two legal
+/// values — the old translation or the new one, never a third,
+/// never an unreadable state — and a further edit after any
+/// outcome succeeds (the journal's own recovery reconciles; the
+/// fail-closed decode refuses anything else).
+#[cfg(feature = "sqlite")]
+#[test]
+fn a_killed_writer_around_the_acknowledgment_leaves_a_reconcilable_project() {
+    use std::process::{Child, Command, Stdio};
+
+    let root = fresh_dir("kill-ack");
+    let project = root.join("Kill Project");
+    let path = project.to_str().unwrap();
+    let created = run_binary(&["--app", "new", path]);
+    assert!(created.status.success());
+
+    let spawn_writer = |target: (&str, &str, &str)| {
+        Command::new(env!("CARGO_BIN_EXE_engine-slice"))
+            .args(["--app", "move", path, "1", target.0, target.1, target.2])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn the disposable writer")
+    };
+    let reopen_value = || {
+        let output = run_binary(&["--app", "open", path]);
+        assert!(
+            output.status.success(),
+            "the project must reopen after the kill: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if stdout.contains("object 1 \"Crate\" at [0.0, 0.0, 0.0]") {
+            [0.0f32, 0.0, 0.0]
+        } else if stdout.contains("object 1 \"Crate\" at [7.0, 8.0, 9.0]") {
+            [7.0f32, 8.0, 9.0]
+        } else {
+            panic!("neither legal value after the kill:\n{stdout}");
+        }
+    };
+
+    // Alternate the target so every iteration is a REAL change (an
+    // unchanged move is the honest no-op and appends nothing — the
+    // kill window needs the append).
+    let mut accounted = std::collections::BTreeSet::new();
+    for (step, delay_ms) in [0u64, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144]
+        .into_iter()
+        .enumerate()
+    {
+        let target = if step % 2 == 0 {
+            ("7", "8", "9")
+        } else {
+            ("0", "0", "0")
+        };
+        let mut writer: Child = spawn_writer(target);
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        let _ = writer.kill();
+        let _ = writer.wait();
+        // The outcome is accounted: one of the two legal values,
+        // never a third.
+        let observed = reopen_value();
+        accounted.insert(format!("{observed:?}"));
+        assert!(
+            observed == [0.0, 0.0, 0.0] || observed == [7.0, 8.0, 9.0],
+            "the reopened value is one of the two legal states"
+        );
+    }
+    assert!(
+        !accounted.is_empty(),
+        "every killed writer's outcome was accounted: {accounted:?}"
+    );
+    // A further edit after any outcome succeeds — the project is
+    // usable, whatever the kill interrupted.
+    let edit = run_binary(&["--app", "move", path, "1", "3", "3", "3"]);
+    assert!(
+        edit.status.success(),
+        "the post-kill edit succeeds: {}",
+        String::from_utf8_lossy(&edit.stderr)
+    );
+    let output = run_binary(&["--app", "open", path]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success());
+    assert!(
+        stdout.contains("object 1 \"Crate\" at [3.0, 3.0, 3.0]"),
+        "{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

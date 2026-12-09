@@ -226,7 +226,8 @@ fn generate_sample_project(target: &Path, mesh: &Path) -> Result<AssetRef, Strin
     let mut project = ProjectService::create(target)?;
     let reference = project
         .register_asset(AssetKind::StaticMesh, envelope)
-        .map_err(|error| format!("Register the mesh. {error}"))?;
+        .map_err(|error| format!("Register the mesh. {error}"))?
+        .reference;
     project
         .attach_asset(reference)
         .map_err(|error| format!("Attach the mesh reference. {error}"))?;
