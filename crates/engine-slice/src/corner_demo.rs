@@ -941,6 +941,23 @@ pub fn run(
     audio: bool,
     capture_frames: Option<Vec<u64>>,
 ) -> Result<(), String> {
+    // THE ROUTE-MODE CONFLICT GUARD (the Ergo review's silent-skip
+    // finding — the parse-time rule's programmatic twin): the capture
+    // leg drives the SCRIPTED route's fixed frames, and the free-look
+    // branch below RETURNS before the leg is ever constructed — so a
+    // programmatic caller pairing the two would exit 0 with no digest
+    // (a silent skip; only parse_corner guarded the argv shape). The
+    // same typed refusal, same vocabulary, BEFORE any window or
+    // workload exists — the pattern FrameCaptureLeg::new already
+    // follows for the frame list itself.
+    if capture_frames.is_some() && free_look.is_some() {
+        return Err(
+            "--capture-frames requires the scripted route (the capture leg drives the \
+             scripted route's fixed frames; --free-look is the interactive camera and \
+             has no fixed frames)"
+                .into(),
+        );
+    }
     let mut app = ShellApp::new(ShellConfig {
         title: "One Corner of the City".into(),
         width: 1280,
@@ -1337,6 +1354,17 @@ pub fn run(
         // request the listed slot whose frame is this frame. The
         // digest/refusal rows print from the leg itself (the one
         // source of the output format, shared with the census side).
+        // SURFACE CONDITION (the Ergo review's ruling — do NOT opt
+        // into Unclipped): the swapchain surface stays the DEFAULT
+        // Clipped (D-G1-2), so the L-B digest is CONDITIONAL on an
+        // EXPOSED, UNOCCLUDED WINDOW — the capture copies the image
+        // the display receives, and a clipped or occluded surface is
+        // not the presented content. Unclipped is rejected: it needs
+        // the route to tolerate a one-time swapchain recreation (a
+        // behavior dependency this proof avoids); the rig protocol
+        // already controls window state and MUST record it in the
+        // environment manifest (rig-plan §3's manifest-first
+        // discipline).
         if let Some(leg) = capture_leg.as_mut() {
             leg.drive_frame(&mut renderer, i as u64)?;
         }
@@ -3285,5 +3313,89 @@ mod tests {
         assert!(FrameCaptureLeg::new(vec![61, 61]).is_err());
         assert!(FrameCaptureLeg::new(vec![301, 61]).is_err());
         assert!(FrameCaptureLeg::new(vec![61, 301, 601]).is_ok());
+    }
+
+    /// THE POLL-UNTIL-READY SHAPE (the Ergo review's test gap): the
+    /// first two polls after the request return None (the copy has
+    /// not published yet — the deferred-publication shape) and LATER
+    /// frames keep polling until the capture publishes. A
+    /// "poll once then give up" regression fails here, and so does a
+    /// drop-detector that fires on a mere None (the slot must stay
+    /// Requested across the empty polls, never Refused).
+    #[test]
+    fn capture_leg_polls_later_frames_until_the_capture_publishes() {
+        let mut leg = FrameCaptureLeg::new(vec![61]).expect("the frame list is valid");
+        let mut source = ScriptedCaptureSource::new();
+        source.request_outcomes.push_back(Ok(()));
+        // Two empty polls (no publication, no refusal), then the take.
+        source.take_outcomes.push_back(Ok(None));
+        source.take_outcomes.push_back(Ok(None));
+        source
+            .take_outcomes
+            .push_back(Ok(Some(ScriptedCaptureSource::frame(b"late".to_vec()))));
+        leg.drive_frame(&mut source, 61).expect("the drive");
+        // Frame 62: the first poll — nothing yet.
+        leg.drive_frame(&mut source, 62).expect("the drive");
+        assert_eq!(leg.states, vec![SlotState::Requested]);
+        // Frame 63: the second poll — still nothing.
+        leg.drive_frame(&mut source, 63).expect("the drive");
+        assert_eq!(leg.states, vec![SlotState::Requested]);
+        // Frame 64: the poll takes the late publication.
+        leg.drive_frame(&mut source, 64).expect("the drive");
+        assert_eq!(leg.states, vec![SlotState::Fulfilled]);
+        assert_eq!(
+            source.calls,
+            vec![
+                String::from("request"),
+                String::from("take"),
+                String::from("last_refusal"),
+                String::from("take"),
+                String::from("last_refusal"),
+                String::from("take"),
+            ]
+        );
+        assert!(leg.finish().is_ok());
+    }
+
+    /// THE ROUTE-MODE CONFLICT GUARD (the Ergo review's silent-skip
+    /// finding): a PROGRAMMATIC free-look + capture-frames pairing
+    /// must refuse typed at run()'s entry — the free-look branch
+    /// returns before the leg is ever constructed, so without the
+    /// guard the route would exit 0 with no digest. The guard runs
+    /// BEFORE any window or workload exists (the test needs no
+    /// device: the refusal is the route's first act).
+    #[test]
+    fn capture_leg_route_mode_conflict_is_refused_before_any_workload() {
+        let error = run(
+            false,
+            60,
+            PresentModePreference::Auto,
+            ValidationPreference::Auto,
+            false,
+            false,
+            false,
+            false,
+            Some(FreeLookOptions { frames: None }),
+            false,
+            None,
+            false,
+            false,
+            false,
+            None,
+            None,
+            false,
+            Some(vec![61]),
+        )
+        .expect_err("the free-look pairing must refuse typed");
+        assert!(
+            error.contains("--capture-frames requires the scripted route"),
+            "the refusal carries the parse-time rule's vocabulary: {error}"
+        );
+        // The positive shape (free_look=None + capture_frames=Some —
+        // the L-B pairing) is pinned at the argv level in main.rs's
+        // corner_capture_frames_refusals/lb_shape witnesses and by
+        // the leg witnesses driving FrameCaptureLeg directly;
+        // invoking the full route here would open a window (no
+        // device in the witness battery).
     }
 }
