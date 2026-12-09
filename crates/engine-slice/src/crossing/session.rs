@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use engine_core::{CompactionError, EventClass, LodLevel, SaveError, Spine, Tick};
 
 use engine_persist::journal::JournalFrontier;
+use engine_persist::reclaim::JournalRootBinding;
 use engine_persist::{
     AppendOutcome, AuthorityMode, AwardCheckpoint, CanonicalMedium, CaptureReceipt, ClassifiedSpan,
     CommitOutcome, CommitPipeline, ConsequenceEnvelope, ConsequenceId, CounterValues, Coverage,
@@ -146,6 +147,21 @@ enum JournalAuthority {
 }
 
 /// (PERSIST-02) The root policy a bound join or recovery runs under:
+/// (FA-21) The typed detail for a native root that cannot be
+/// represented as the binding's location descriptor — the one
+/// refusal vocabulary every descriptor-deriving site in the
+/// crossing shares (the bootstrap's creation refusal and the
+/// recovery's comparison refusal): the non-UTF-8 native spelling
+/// and the over-bound descriptor are distinct, actionable causes,
+/// never one opaque "unrepresentable".
+pub(crate) fn unrepresentable_root_detail(error: &SaveError) -> &'static str {
+    match error {
+        SaveError::Utf8 => "journal-root/location-not-utf8",
+        SaveError::Limit { .. } => "journal-root/location-overlong",
+        _ => "journal-root/location-unrepresentable",
+    }
+}
+
 /// which journal root a bound campaign's copy may be recovered from.
 /// The policy exists because the canonical journal-root binding is
 /// WRITE-ONCE per founding with an ABSOLUTE location descriptor — a
@@ -341,10 +357,45 @@ impl<S: MediumSource> SessionCrossing<S> {
                     // THE BOUND JOIN: the supplied journal must be the
                     // binding's pointer-resolved ACTIVE generation, its
                     // bound identities verified — never a foreign,
-                    // legacy, or stale journal.
+                    // legacy, or stale journal. (FA-20) The resolved
+                    // active path may carry the BINDING's stored
+                    // spelling while the supplied journal carries the
+                    // caller's — the two spellings of ONE location
+                    // compare through the descriptor equivalence, and
+                    // a genuinely foreign journal (a different file,
+                    // whatever spelling) still refuses: the pointer's
+                    // resolved target and the supplied path must be
+                    // equivalent descriptors, not merely both
+                    // well-formed.
                     let root = std::path::PathBuf::from(binding.location.clone());
                     let active = active_journal_path(&root)?;
-                    if journal.path() != active {
+                    // (The re-review's lossy-join corrective) The
+                    // spelling equivalence derives through the
+                    // REPRESENTABLE descriptors — a LOSSY comparison
+                    // here would admit the FA-21 collision class at
+                    // this site (a non-UTF-8 twin of a U+FFFD-bearing
+                    // active path compares equal, yet the join scans
+                    // the ACTIVE path and opens the SUPPLIED journal
+                    // — a legacy journal at the twin would join a
+                    // bound campaign). A non-UTF-8 native path
+                    // refuses TYPED at the derivation, never
+                    // compares.
+                    let supplied_descriptor =
+                        JournalRootBinding::location_descriptor(journal.path()).map_err(|_| {
+                            MediumError::Chain {
+                                rule: "journal-root/location-not-representable",
+                            }
+                        })?;
+                    let active_descriptor = JournalRootBinding::location_descriptor(&active)
+                        .map_err(|_| MediumError::Chain {
+                            rule: "journal-root/location-not-representable",
+                        })?;
+                    if journal.path() != active
+                        && !JournalRootBinding::equivalent_location_descriptors(
+                            &supplied_descriptor,
+                            &active_descriptor,
+                        )
+                    {
                         return Err(PipelineError::Medium(MediumError::Chain {
                             rule: "journal-root/foreign-journal",
                         }));
@@ -473,6 +524,26 @@ impl<S: MediumSource> SessionCrossing<S> {
         journal_path: &Path,
         campaign: &str,
     ) -> Result<Self, TransitionError> {
+        // (FA-21) THE REPRESENTABLE-ROOT REFUSAL — the FIRST thing
+        // the bootstrap does, before ANY mutation (the medium is
+        // not even opened): a native journal root that cannot be
+        // represented as the binding's location descriptor (a
+        // non-UTF-8 native spelling, or a descriptor over the
+        // binding's own wire bound) refuses TYPED here. The pre-fix
+        // shape created the journal and appended the founding at
+        // the native path first, then the binding publication read
+        // its bootstrap evidence at the LOSSY descriptor and
+        // failed — a refusal after mutation, and a lossy
+        // normalization that could false-match a DIFFERENT root's
+        // stored descriptor (two distinct native paths sharing one
+        // lossy string). One policy: the descriptor the bootstrap
+        // stores is the descriptor the binding's decode round-trips.
+        let location = JournalRootBinding::location_descriptor(journal_path).map_err(|error| {
+            TransitionError::InstallIncompatible {
+                region: 0,
+                detail: unrepresentable_root_detail(&error),
+            }
+        })?;
         let mut medium = source.open_medium().map_err(PipelineError::Medium)?;
         let fresh_campaign = medium.head()?.is_none();
         // (F4-R8/§7) THE JOURNAL-FIRST ORDERING: the founding record's
@@ -517,8 +588,6 @@ impl<S: MediumSource> SessionCrossing<S> {
             }
             founding
         };
-        let location =
-            engine_persist::reclaim::JournalRootBinding::normalize_location(journal_path);
         let root_id = engine_persist::reclaim::journal_root_id(&founding, &location);
         let installed_binding = if fresh_campaign {
             None
@@ -531,15 +600,33 @@ impl<S: MediumSource> SessionCrossing<S> {
             // resumes only on the EXACT bound root with the journal
             // present and COMPLETE (a torn or corrupt header is
             // damaged evidence, never repaired here — F4-R9).
-            if installed.root_id != root_id || installed.location != location {
+            // (FA-20 backward compatibility, the re-review's fix) A
+            // pre-equivalence Windows binding may store the VERBATIM
+            // spelling's location AND the root id derived from it —
+            // the location equivalence above accepts the spelling,
+            // and the session then ADOPTS the INSTALLED root id (the
+            // write-once binding is the authority for its own
+            // identities, exactly as the recovery does), with the
+            // re-derivation kept as the conflict check: the stored
+            // id must equal the id derived from EITHER equivalent
+            // spelling, never an arbitrary value.
+            let verbatim_root_id =
+                engine_persist::reclaim::journal_root_id(&founding, &installed.location);
+            if (installed.root_id != root_id && installed.root_id != verbatim_root_id)
+                || !JournalRootBinding::equivalent_location_descriptors(
+                    &installed.location,
+                    &location,
+                )
+            {
                 return Err(TransitionError::InstallIncompatible {
                     region: 0,
                     detail: "journal-root/binding-conflict",
                 });
             }
+            let bound_root_id = installed.root_id;
             let active = engine_persist::active_journal_path(journal_path)
                 .map_err(PipelineError::Journal)?;
-            engine_persist::journal::scan_bound_file(&active, &founding, &root_id).map_err(
+            engine_persist::journal::scan_bound_file(&active, &founding, &bound_root_id).map_err(
                 |error| TransitionError::InstallIncompatible {
                     region: 0,
                     detail: match &error {
@@ -552,7 +639,7 @@ impl<S: MediumSource> SessionCrossing<S> {
                     },
                 },
             )?;
-            let journal = T1Journal::open_bound(&active, &founding, &root_id)
+            let journal = T1Journal::open_bound(&active, &founding, &bound_root_id)
                 .map_err(PipelineError::Journal)?;
             return Self::finish_bound_open(source, medium, journal, journal_path);
         }
@@ -674,10 +761,22 @@ impl<S: MediumSource> SessionCrossing<S> {
         )
         .map_err(|error| match error {
             engine_persist::reclaim::BoundCreationError::Medium(error) => {
-                PipelineError::Medium(error)
+                PipelineError::Medium(error).into()
             }
             engine_persist::reclaim::BoundCreationError::Journal(error) => {
-                PipelineError::Journal(error)
+                PipelineError::Journal(error).into()
+            }
+            // (BLOCKER 3b) The unrepresentable root surfaces as the
+            // binding-incompatibility refusal the crossing's
+            // vocabulary carries for exactly this class (the
+            // bootstrap's own descriptor check normally precedes it;
+            // this arm keeps the direct creation API honest on its
+            // own).
+            engine_persist::reclaim::BoundCreationError::UnrepresentableRoot { .. } => {
+                TransitionError::InstallIncompatible {
+                    region: 0,
+                    detail: "journal-root/location-unrepresentable",
+                }
             }
         })?;
         // (1) The canonical founding append — the truly fresh

@@ -172,11 +172,41 @@ impl<S: MediumSource> SessionCrossing<S> {
             Some((_id, binding)) => {
                 match root_policy {
                     RootPolicy::AuthoritativeRoot => {
+                        // (FA-21) THE ONE COMPARISON POLICY: the
+                        // supplied root's descriptor derives through
+                        // the REPRESENTABLE form — a non-UTF-8 native
+                        // root (or an over-bound descriptor) refuses
+                        // TYPED here, never a lossy comparison. The
+                        // lossy form could FALSELY MATCH a stored
+                        // descriptor: two distinct native paths — a
+                        // real UTF-8 path containing U+FFFD and a
+                        // non-UTF-8 path whose invalid bytes replace
+                        // to it — share one lossy string, and the
+                        // guard's whole authority rests on the
+                        // equality refusing every root the binding
+                        // did not name. The comparison rule itself
+                        // is unchanged (string equality, no case
+                        // folding).
                         let location =
-                            engine_persist::reclaim::JournalRootBinding::normalize_location(
+                            engine_persist::reclaim::JournalRootBinding::location_descriptor(
                                 journal_path,
-                            );
-                        if binding.location != location {
+                            )
+                            .map_err(|error| {
+                                TransitionError::InstallIncompatible {
+                                    region: 0,
+                                    detail: super::unrepresentable_root_detail(&error),
+                                }
+                            })?;
+                        // (FA-20, owner-ruled) The comparison runs
+                        // through the verbatim-strip policy — the
+                        // ordinary and verbatim spellings of ONE
+                        // location verify, distinct locations stay
+                        // distinct, and the stored bytes are never
+                        // rewritten.
+                        if !engine_persist::reclaim::JournalRootBinding::equivalent_location_descriptors(
+                            &binding.location,
+                            &location,
+                        ) {
                             return Err(TransitionError::InstallIncompatible {
                                 region: 0,
                                 detail: "journal-root/location-mismatch",

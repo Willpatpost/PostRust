@@ -1871,7 +1871,16 @@ pub fn verify_bound_journal_authority(
             rule: "journal-root/not-bound",
         });
     };
-    if binding.location != JournalRootBinding::normalize_location(journal_root) {
+    // (BLOCKER 3c — the one-descriptor policy) The supplied root
+    // derives through the REPRESENTABLE descriptor: a non-UTF-8 or
+    // over-bound root refuses typed (never the lossy comparison
+    // that could false-match a stored descriptor against a distinct
+    // native root sharing its lossy spelling).
+    let location =
+        JournalRootBinding::location_descriptor(journal_root).map_err(|_| MediumError::Chain {
+            rule: "journal-root/location-not-representable",
+        })?;
+    if !JournalRootBinding::equivalent_location_descriptors(&binding.location, &location) {
         return Err(MediumError::Chain {
             rule: "journal-root/location-mismatch",
         });

@@ -30,6 +30,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
+use std::io::Read as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -296,7 +297,7 @@ pub fn read_journal_generations(root: &Path) -> Result<Vec<String>, JournalError
         ));
     }
     let manifest = generations_path(root);
-    match fs::metadata(&manifest) {
+    let stat_length = match fs::metadata(&manifest) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(io_err("stat journal generations", &manifest, e)),
         Ok(metadata) => {
@@ -313,10 +314,38 @@ pub fn read_journal_generations(root: &Path) -> Result<Vec<String>, JournalError
                     max: MAX_JOURNAL_GENERATIONS_FILE_BYTES,
                 }));
             }
+            metadata.len()
         }
+    };
+    // (NOTE 10, the review's growth-TOCTOU corrective) The read
+    // itself is BOUNDED — the same discipline the HEAD and manifest
+    // readers carry: the stat above refuses an over-bound file
+    // before it is opened, and the opened stream is capped at the
+    // bound with the one-byte growth probe, so a file that GREW
+    // past its stat refuses with the stat's own typed limit rather
+    // than an unbounded read of whatever the file held.
+    let read = |e: std::io::Error| io_err("read journal generations", &manifest, e);
+    let mut file = File::open(&manifest).map_err(read)?;
+    let mut bytes = Vec::new();
+    let capacity = usize::try_from(stat_length)
+        .map_err(|_| read(std::io::Error::from(std::io::ErrorKind::OutOfMemory)))?;
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(|_| read(std::io::Error::from(std::io::ErrorKind::OutOfMemory)))?;
+    (&mut file)
+        .take(MAX_JOURNAL_GENERATIONS_FILE_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(read)?;
+    if bytes.len() as u64 == MAX_JOURNAL_GENERATIONS_FILE_BYTES
+        && file.read(&mut [0]).map_err(read)? != 0
+    {
+        return Err(JournalError::Format(SaveError::Limit {
+            section: "journal-generations",
+            kind: "file-length",
+            value: MAX_JOURNAL_GENERATIONS_FILE_BYTES + 1,
+            max: MAX_JOURNAL_GENERATIONS_FILE_BYTES,
+        }));
     }
-    let bytes =
-        fs::read(&manifest).map_err(|e| io_err("read journal generations", &manifest, e))?;
     decode_generations(&bytes)
 }
 
@@ -394,8 +423,88 @@ fn decode_generations(bytes: &[u8]) -> Result<Vec<String>, JournalError> {
     Ok(names)
 }
 
+/// (FA-25) The pre-publication ownership-list validation: the list
+/// a write is about to publish must satisfy EVERY bound
+/// [`decode_generations`] and [`read_journal_generations`] enforce —
+/// the name count, the per-name byte length and plain-file rule,
+/// the duplicate rule, and the whole-file encoded bound. Checked
+/// BEFORE the record is encoded (the encoded-size check is pure
+/// arithmetic over the same field order `encode_generations`
+/// writes — no bytes materialized) and BEFORE the rotation's
+/// pointer flip: the publication ordering keeps every refusal a
+/// pre-flip failure with the authority unchanged. The reader's own
+/// bound refusals existed first; this closes the write side so the
+/// writer can never publish a record its reader rejects (the audit
+/// shape: 65,537th rotation name or the 1 MiB + 1 encoded byte
+/// would have published fine and refused every subsequent open).
+fn validate_ownership_list(names: &[String]) -> Result<(), JournalError> {
+    const SECTION: &str = "journal-generations";
+    let count = names.len() as u64;
+    if count > MAX_JOURNAL_GENERATIONS {
+        return Err(JournalError::Format(SaveError::Limit {
+            section: SECTION,
+            kind: "count",
+            value: count,
+            max: MAX_JOURNAL_GENERATIONS,
+        }));
+    }
+    let mut seen = BTreeSet::new();
+    // The encoded whole-file length, computed arithmetically in the
+    // encoder's own field order: the domain tag, the version, the
+    // count, then each length-prefixed name.
+    let mut encoded = 8 + JOURNAL_GENERATIONS_DOMAIN.len() as u64 + 4 + 8 + count * 8;
+    for name in names {
+        let length = name.len() as u64;
+        if length > MAX_GENERATION_NAME_BYTES {
+            return Err(JournalError::Format(SaveError::Limit {
+                section: SECTION,
+                // The reader's own kind for this bound (`read_str`'s
+                // length-prefix check) — the writer's refusal is
+                // indistinguishable from the reader's.
+                kind: "byte-length",
+                value: length,
+                max: MAX_GENERATION_NAME_BYTES,
+            }));
+        }
+        // The reader's own plain-file-name rule, verbatim.
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.contains('\\')
+        {
+            return Err(JournalError::Format(SaveError::Integrity(
+                "journal-generations/name",
+            )));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(JournalError::Format(SaveError::Integrity(
+                "journal-generations/duplicate",
+            )));
+        }
+        encoded += name.len() as u64;
+    }
+    if encoded > MAX_JOURNAL_GENERATIONS_FILE_BYTES {
+        return Err(JournalError::Format(SaveError::Limit {
+            section: SECTION,
+            kind: "file-length",
+            value: encoded,
+            max: MAX_JOURNAL_GENERATIONS_FILE_BYTES,
+        }));
+    }
+    Ok(())
+}
+
 /// Writes the ownership record atomically (tmp + fsync + rename +
-/// the directory sync — the pointer's discipline).
+/// the directory sync — the pointer's discipline). (FA-25) The
+/// POST-ADDITION list is validated against EVERY bound the
+/// reader enforces BEFORE any byte is encoded or published — the
+/// pre-flip failure the rotation's publication ordering requires:
+/// the refusal returns with the authority unchanged (the caller
+/// stays safely on the current journal; the record on disk keeps
+/// its old bytes), never a published record the rotation's own
+/// reader would refuse at the next open. Encode never writes what
+/// decode refuses.
 fn write_journal_generations(root: &Path, names: &[String]) -> Result<(), JournalError> {
     if GENERATIONS_IO_FAULT.load(Ordering::Relaxed) {
         return Err(io_err(
@@ -404,6 +513,7 @@ fn write_journal_generations(root: &Path, names: &[String]) -> Result<(), Journa
             std::io::Error::other("injected ownership-record I/O failure"),
         ));
     }
+    validate_ownership_list(names)?;
     let manifest = generations_path(root);
     let tmp = root.with_file_name(format!(
         "{}{JOURNAL_GENERATIONS_SUFFIX}.tmp",
@@ -505,8 +615,21 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
         // installed truth), and the pipeline's journal carries the
         // EXACT installed bound identities (the active is the bound
         // journal this binding names).
-        let location = crate::reclaim::JournalRootBinding::normalize_location(root);
-        if *installed_location != location {
+        // (BLOCKER 3c — the one-descriptor policy) The rotation's
+        // root derives through the REPRESENTABLE descriptor: a
+        // non-UTF-8 or over-bound root refuses typed (never the
+        // lossy comparison — the rotation must bind the ACTUAL
+        // root the binding named).
+        let location =
+            crate::reclaim::JournalRootBinding::location_descriptor(root).map_err(|_| {
+                SessionRotationError::Medium(crate::medium::MediumError::Chain {
+                    rule: "journal-root/location-not-representable",
+                })
+            })?;
+        if !crate::reclaim::JournalRootBinding::equivalent_location_descriptors(
+            installed_location,
+            &location,
+        ) {
             return Err(SessionRotationError::Medium(
                 crate::medium::MediumError::Chain {
                     rule: "journal-root/location-mismatch",

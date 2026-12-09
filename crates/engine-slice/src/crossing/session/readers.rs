@@ -1852,8 +1852,14 @@ mod a1r_reader_tests {
             .append(&founding, std::slice::from_ref(&shared), None)
             .unwrap();
         let founding_id = founding.id();
+        // (FA-21) The fixture derives its location through the SAME
+        // representable-descriptor policy the production bootstrap
+        // enforces (the one comparison/encoding policy at every
+        // creation writer; the fixture roots are UTF-8, so the
+        // derivation cannot refuse).
         let location =
-            engine_persist::reclaim::JournalRootBinding::normalize_location(journal_root);
+            engine_persist::reclaim::JournalRootBinding::location_descriptor(journal_root)
+                .expect("the fixture's journal root is representable");
         let root_id = engine_persist::reclaim::journal_root_id(&founding_id, &location);
         drop(
             engine_persist::reclaim::create_campaign_bound_journal(
