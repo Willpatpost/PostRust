@@ -70,6 +70,7 @@ use std::mem::size_of;
 
 use engine_core::{Decoder, Encoder, SaveError};
 
+use super::super::service::DOCUMENT_DECODE_LIMITS;
 use super::{
     ASSETS_SECTION_DOMAIN, AssetRef, MAX_SCENE_ASSETS, SCENE_DOCUMENT_DOMAIN, SCENE_DOMAIN,
     SceneObject,
@@ -222,25 +223,54 @@ fn admit_references(assets: &[AssetRef]) -> Result<(), SaveError> {
     Ok(())
 }
 
-/// The document-level collection admission (§7 rows 1 and 4): the
-/// object-count ceiling and the derived asset-union ceiling — the
-/// decoder's own two document-level caps. Every per-object section
-/// is already admitted ([`admit_references`]), so the TOTAL
-/// reference count upper-bounds the derived union: only when the
-/// total exceeds the union ceiling is the exact deduplicated union
-/// computed (the same sort-and-dedup pass the decode's second
-/// reserve charge runs) — an ordinary document never pays it, and
-/// a heavily-shared document whose total exceeds the ceiling while
-/// its union does not is admitted, exactly as decode admits it.
-fn admit_collection(objects: &[SceneObject]) -> Result<(), SaveError> {
-    if objects.len() as u64 > MAX_DOCUMENT_OBJECTS {
+/// The document-level budget admission (§7 rows 1, 4, and 5) under
+/// an explicit reserve: the object-count ceiling and the TWO T21
+/// reserve charges the decode's own ledger runs (the object
+/// collection and the asset-union dedup pass, each charged at its
+/// requested capacity) — the same arithmetic, one canonical form
+/// both the decode and the value seams consume. Pure arithmetic:
+/// no allocation. The dedup-pass charge is the review's blocker-2
+/// blind spot made good — a heavily-shared document whose UNION is
+/// small but whose TOTAL reference count exceeds the reserve is a
+/// payload the production decode refuses, so the admission refuses
+/// it too (FA-05: a legal identity never carries an unreadable
+/// payload).
+fn admit_collection_budgets(
+    object_count: u64,
+    total_references: u64,
+    limits: &DocumentDecodeLimits,
+) -> Result<(), SaveError> {
+    if object_count > MAX_DOCUMENT_OBJECTS {
         return Err(SaveError::Limit {
             section: SCENE_DOCUMENT_DOMAIN,
             kind: "document object count",
-            value: objects.len() as u64,
+            value: object_count,
             max: MAX_DOCUMENT_OBJECTS,
         });
     }
+    let mut reserved = 0;
+    charge_reserve(
+        object_count * size_of::<SceneObject>() as u64,
+        "object collection reservation",
+        limits,
+        &mut reserved,
+    )?;
+    charge_reserve(
+        total_references * size_of::<AssetRef>() as u64,
+        "asset union dedup pass reservation",
+        limits,
+        &mut reserved,
+    )?;
+    Ok(())
+}
+
+/// The derived-union ceiling (§7 row 4) — the exact dedup pass
+/// ONLY when the total reference count exceeds the ceiling (the
+/// union is then at most the total, so the exact pass is the only
+/// way to know; an ordinary document never pays it). The pass is
+/// the decode's own sort-and-dedup over the same (identity,
+/// pipeline) total order — one canonical form.
+fn admit_union_ceiling(objects: &[SceneObject]) -> Result<(), SaveError> {
     let total_references: u64 = objects
         .iter()
         .map(|object| object.assets.len() as u64)
@@ -403,16 +433,12 @@ impl SceneDocument {
                     });
                 }
             }
-            // The per-object admission: the v1 gate's own rules
-            // (positive id, non-blank name, finite translation),
-            // enforced at the document's admission — one rule set
-            // with the decoder, never two.
-            if object.id == 0
-                || object.name.trim().is_empty()
-                || !object.translation.iter().all(|v| v.is_finite())
-            {
-                return Err(SaveError::Integrity("editor-scene/invalid-object"));
-            }
+            // The per-object admission: the ONE shared rule
+            // (admit_fields — the v1 gate's own rules), consumed by
+            // the decoder like every value seam consumes it (the
+            // review's should-fix 1: one canonical form per
+            // invariant, never a parallel copy).
+            admit_fields(object.id, &object.name, &object.translation)?;
             objects.push(object);
             pending = trailing;
         }
@@ -427,16 +453,18 @@ impl SceneDocument {
             });
         }
         decoder.finish()?;
-        // The derived asset union (§2.2/§7): the dedup pass over
-        // every object's references — charged at its requested
-        // capacity before the reservation (T21 charge two), sorted
-        // and deduplicated under the same total order the accessor
-        // derives, and the RESULTING distinct-union size bound by
-        // the §7 ceiling. The per-object reference vectors are not
-        // document-level transients: each is bounded by the v1
-        // section's own 4096 ceiling inside the shared parse (the
-        // inherited gate), so the ledger charges exactly the two
-        // transients this decode itself creates.
+        // The derived asset union (§2.2/§7): the dedup pass charged
+        // at its requested capacity before any reservation trusts
+        // it (T21 charge two — the ledger is the decode's own), then
+        // the ONE shared union ceiling (admit_union_ceiling — the
+        // same canonical form every value seam consumes; the exact
+        // dedup pass runs only when the total exceeds the ceiling,
+        // so an ordinary decode allocates nothing here). The
+        // per-object reference vectors are not document-level
+        // transients: each is bounded by the v1 section's own 4096
+        // ceiling inside the shared parse (the inherited gate), so
+        // the ledger charges exactly the two transients this decode
+        // itself creates.
         let total_references: u64 = objects
             .iter()
             .map(|object| object.assets.len() as u64)
@@ -447,21 +475,7 @@ impl SceneDocument {
             limits,
             &mut reserved,
         )?;
-        let mut asset_union = Vec::with_capacity(total_references as usize);
-        for object in &objects {
-            asset_union.extend(object.assets.iter().copied());
-        }
-        asset_union
-            .sort_unstable_by_key(|reference| (reference.hash, reference.kind.discriminant()));
-        asset_union.dedup();
-        if asset_union.len() as u64 > MAX_DOCUMENT_ASSETS {
-            return Err(SaveError::Limit {
-                section: SCENE_DOCUMENT_DOMAIN,
-                kind: "document asset union",
-                value: asset_union.len() as u64,
-                max: MAX_DOCUMENT_ASSETS,
-            });
-        }
+        admit_union_ceiling(&objects)?;
         Ok(Self { next_id, objects })
     }
 
@@ -521,18 +535,21 @@ impl SceneDocument {
     /// ceiling the watermark can name no successor, so the mint
     /// refuses typed before any mutation.
     pub fn create(&mut self, name: String, translation: [f32; 3]) -> Result<u64, SaveError> {
-        // The collection ceiling (§7 row 1): the mint that would
-        // push the count past the ceiling refuses typed BEFORE any
-        // mutation — the decoder's own count error, at the seam
-        // where the count would grow.
-        if self.objects.len() as u64 >= MAX_DOCUMENT_OBJECTS {
-            return Err(SaveError::Limit {
-                section: SCENE_DOCUMENT_DOMAIN,
-                kind: "document object count",
-                value: self.objects.len() as u64 + 1,
-                max: MAX_DOCUMENT_OBJECTS,
-            });
-        }
+        // The collection budgets (§7 rows 1 and 5): the mint that
+        // would push the count past the ceiling — or the resulting
+        // collection past the production reserve — refuses typed
+        // BEFORE any mutation, the decoder's own errors at the seam
+        // where the collection would grow.
+        let total_references: u64 = self
+            .objects
+            .iter()
+            .map(|object| object.assets.len() as u64)
+            .sum();
+        admit_collection_budgets(
+            self.objects.len() as u64 + 1,
+            total_references,
+            &DOCUMENT_DECODE_LIMITS,
+        )?;
         // The field rules (the minted id is positive by construction
         // — the watermark starts at 1 and never lowers — so the
         // integrity gate's id clause is satisfied by the mint
@@ -601,7 +618,17 @@ impl SceneDocument {
         }
         let mut restored = self.clone();
         restored.objects.insert(at, object);
-        admit_collection(&restored.objects)?;
+        let total_references: u64 = restored
+            .objects
+            .iter()
+            .map(|object| object.assets.len() as u64)
+            .sum();
+        admit_collection_budgets(
+            restored.objects.len() as u64,
+            total_references,
+            &DOCUMENT_DECODE_LIMITS,
+        )?;
+        admit_union_ceiling(&restored.objects)?;
         Ok(restored)
     }
 
@@ -639,12 +666,23 @@ impl SceneDocument {
         }
         let mut edited = self.clone();
         edited.objects[at] = object;
-        // The document-level caps (§7 rows 1 and 4) admit the EDITED
-        // collection: the count is unchanged by a replacement, but
-        // the derived asset union can grow past its ceiling — the
-        // decoder's own union error, refused before the edited value
-        // is returned.
-        admit_collection(&edited.objects)?;
+        // The document-level budgets and the derived-union ceiling
+        // (§7 rows 1, 4, 5) admit the EDITED collection under the
+        // production reserve: the count is unchanged by a
+        // replacement, but the total reference count and the
+        // derived union can grow past their ceilings — the decoder's
+        // own errors, refused before the edited value is returned.
+        let total_references: u64 = edited
+            .objects
+            .iter()
+            .map(|object| object.assets.len() as u64)
+            .sum();
+        admit_collection_budgets(
+            edited.objects.len() as u64,
+            total_references,
+            &DOCUMENT_DECODE_LIMITS,
+        )?;
+        admit_union_ceiling(&edited.objects)?;
         Ok(edited)
     }
 
@@ -653,6 +691,28 @@ impl SceneDocument {
     /// authored document.
     pub fn objects(&self) -> &[SceneObject] {
         &self.objects
+    }
+
+    /// Admits the WHOLE document under an explicit reserve budget —
+    /// the service's pre-append validation (FA-05: every appended
+    /// revision is a payload the production decode accepts, so a
+    /// value decoded under larger caller limits cannot be appended
+    /// — the review's blocker-2 second half). Every per-object rule
+    /// and every document-level budget runs: the same canonical
+    /// forms the value seams and the decoder consume.
+    pub fn admit(&self, limits: &DocumentDecodeLimits) -> Result<(), SaveError> {
+        for object in &self.objects {
+            admit_name(&object.name)?;
+            admit_fields(object.id, &object.name, &object.translation)?;
+            admit_references(&object.assets)?;
+        }
+        let total_references: u64 = self
+            .objects
+            .iter()
+            .map(|object| object.assets.len() as u64)
+            .sum();
+        admit_collection_budgets(self.objects.len() as u64, total_references, limits)?;
+        admit_union_ceiling(&self.objects)
     }
 
     /// The derived asset table (§2.2, OD-2): the deduplicated union
@@ -1658,67 +1718,152 @@ mod tests {
         );
     }
 
-    /// CORPUS (FA-05, the accepted union boundary and the reserve as
-    /// a SEPARATE budget): the union-ceiling document (~40 MiB of
-    /// honest wire — the one corpus entry whose size is the point)
-    /// decodes under the service's PRODUCTION 64 MiB reserve (the
-    /// doc's own claim: the reserve admits both full ceilings),
-    /// saves once through the scene seam, and reopens normally
-    /// through the service. A SMALLER reserve refuses the same bytes
-    /// naming the dedup-pass reservation — the reserve is a caller
-    /// budget distinct from every §7 ceiling, never a second
-    /// enforcement of them.
+    /// CORPUS (FA-05, the accepted union boundary): the union-ceiling
+    /// document (~40 MiB of honest wire — the one corpus entry whose
+    /// size is the point) decodes under the service's PRODUCTION
+    /// 64 MiB reserve (the doc's own claim: the reserve admits the
+    /// full union ceiling) and re-encodes to the identity — ONE max
+    /// decode, per the review's should-fix 2 (the battery budget).
+    /// The journal round trip at this scale lives in the #[ignore]d
+    /// heavyweight witness below (the measured open cost is the
+    /// FA-07 class); the reserve-as-separate-budget case lives on
+    /// the compact shared-section fixture in the blocker-2 corpus
+    /// entry.
     #[test]
-    fn the_union_ceiling_document_fits_the_production_reserve_and_reopens() {
+    fn the_union_ceiling_document_fits_the_production_reserve() {
         let wire = union_ceiling_wire();
         let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
             .expect("the production reserve admits the full union ceiling");
         assert_eq!(document.asset_table().len() as u64, MAX_DOCUMENT_ASSETS);
         assert_eq!(document.encode(), wire);
-        // The reserve as its own budget: 20 MiB refuses the ~32 MiB
-        // dedup-pass charge while the union itself sits AT the
-        // ceiling — a reservation refusal, not a ceiling refusal.
-        let error = SceneDocument::decode(&wire, &DocumentDecodeLimits::new(20 << 20)).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                SaveError::Limit {
-                    kind: "asset union dedup pass reservation",
-                    ..
-                }
-            ),
-            "the reserve refusal names the dedup-pass reservation: {error:?}"
-        );
-        // Save → close → reopen through the scene seam's load walk —
-        // the same head→parent family walk the service's open
-        // performs internally. The full ProjectService::open leg is
-        // deliberately NOT driven at this fixture's scale: the
-        // service open performs several independent full
-        // verification passes over the head content (the campaign
-        // recovery, the document load, and the undo-recovery walk
-        // each open a fresh medium whose first head read cold-walks
-        // and stream-verifies the whole chain) — measured ~271 s in
-        // the debug battery for this 40 MiB document at this lane's
-        // tree (~1 s in release). That open cost scaling with the
-        // head document's size is the FA-07 class (the
-        // latest-document locator) and belongs to its owner; the
-        // save/close/reopen contract itself is witnessed end to end
-        // through the SERVICE boundary by the object-count and
-        // per-object ceiling corpus entries above.
+    }
+
+    /// WITNESS (FA-05's journal round trip at the union ceiling —
+    /// the heavyweight form, run explicitly): save through the scene
+    /// seam, close, and reopen through the FULL service boundary.
+    /// `#[ignore]`d because the measured cost is the FA-07 class:
+    /// `ProjectService::open` on this 40 MiB head performs several
+    /// independent full chain verification passes (the campaign
+    /// recovery alone ≈ 4.5 cold walks, each stream-verifying every
+    /// content object; then the document load and the undo walk,
+    /// each on a fresh medium) — ~271 s in the debug battery at this
+    /// lane's tree, ~1 s in release (MEASURED; the lane's
+    /// tmp-timing evidence). The in-battery service reopen is
+    /// witnessed at the object-count and per-object ceiling corpus
+    /// entries; this witness carries the union scale. Run:
+    /// `cargo test -p engine-slice --lib
+    /// the_union_ceiling_project_saves_closes_and_reopens -- --ignored`.
+    #[test]
+    #[ignore = "the FA-07-class service-open cost at the 40 MiB union ceiling (~271 s debug)"]
+    fn the_union_ceiling_project_saves_closes_and_reopens_through_the_service() {
+        let wire = union_ceiling_wire();
+        let document = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS)
+            .expect("the production reserve admits the full union ceiling");
         let root = scratch_root();
         let dir = root.join("project");
         ProjectService::create(&dir).unwrap().close().unwrap();
         let mut medium = SqliteMedium::open_existing(dir.join("store.db")).unwrap();
         save_document(&mut medium, &document, 9).unwrap();
         drop(medium);
-        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
-        let reopened = load_document(&mut audit, &DOCUMENT_DECODE_LIMITS).unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(
-            reopened, document,
-            "the at-ceiling revision reopens with its authored state"
+            reopened.document(),
+            &document,
+            "the at-ceiling project reopens through the service with its authored state"
         );
-        drop(audit);
+        reopened.close().unwrap();
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// CORPUS (FA-05, the review's blocker 2 — reproduced): the
+    /// admission was RESERVE-BLIND. 520 objects each referencing the
+    /// SAME 4,096 identities (derived union 4,096 — far under the
+    /// 2^20 ceiling; total references 520 × 4,096 = 2,129,920)
+    /// decode under a GENEROUS caller reserve, but the production
+    /// 64 MiB decode refuses the accumulated T21 ledger (the
+    /// object-collection charge 520 × 72 = 37,440 plus the
+    /// dedup-pass charge 2,129,920 × 32 = 68,157,440 — 68,194,880 >
+    /// 67,108,864; `AssetKind` is zero-sized, so an `AssetRef`
+    /// reserves 32 bytes) — and the value-op admission accepted it,
+    /// so a `with_object` edit could build a document whose encode
+    /// the project could not reopen. The admission now charges the
+    /// decode's own T21 arithmetic under the production budget (one
+    /// canonical form), and the service's pre-append gate re-admits
+    /// every successor under the same limits — each refusal
+    /// witnessed here, on the compact shared-section fixture (the
+    /// review's should-fix 2: the reserve case off the max fixture's
+    /// back; ~2^21 references is the floor at which the total
+    /// charge can exceed the production reserve at all).
+    #[test]
+    fn the_admission_enforces_the_production_reserve() {
+        // The fixture: 520 objects sharing one full section.
+        let shared: Vec<AssetRef> = (0..MAX_SCENE_ASSETS)
+            .map(|index| mesh(distinct_hash(index)))
+            .collect();
+        let mut objects: Vec<Vec<u8>> = Vec::with_capacity(520);
+        for index in 0..520u64 {
+            objects.push(object_bytes(1 + index, "Shared", [0.0; 3], &shared));
+        }
+        let slices: Vec<&[u8]> = objects.iter().map(|value| value.as_slice()).collect();
+        let wire = document_bytes(DOCUMENT_VERSION, 521, 520, &slices);
+
+        // A generous caller reserve decodes it (the premise: values
+        // can exist under larger caller limits).
+        let generous = DocumentDecodeLimits::new(128 << 20);
+        let document = SceneDocument::decode(&wire, &generous).unwrap();
+        assert_eq!(
+            document.asset_table().len() as u64,
+            MAX_SCENE_ASSETS,
+            "the derived union is one full section — far under the ceiling"
+        );
+
+        // The production decode refuses: the dedup-pass charge.
+        let refused = SceneDocument::decode(&wire, &DOCUMENT_DECODE_LIMITS).unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                SaveError::Limit {
+                    kind: "asset union dedup pass reservation",
+                    ..
+                }
+            ),
+            "the production reserve refuses the total-reference charge: {refused:?}"
+        );
+
+        // The value-op admission refuses the same document's edit —
+        // the decoder's own charge error, at the seam.
+        let mut object = document.objects()[0].clone();
+        object.translation = [1.0, 0.0, 0.0];
+        let refused = document.with_object(object).unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                SaveError::Limit {
+                    kind: "asset union dedup pass reservation",
+                    ..
+                }
+            ),
+            "the admission charges the production reserve: {refused:?}"
+        );
+
+        // And the service's pre-append gate (the whole-document
+        // admission under the production limits) refuses the
+        // generously decoded value — the layered law's outer door:
+        // through the service's own surfaces an inadmissible value
+        // cannot even load (open decodes under the production
+        // limits), so this gate guards the composition boundary
+        // against future seams; its check is witnessed directly.
+        let refused = document.admit(&DOCUMENT_DECODE_LIMITS).unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                SaveError::Limit {
+                    kind: "asset union dedup pass reservation",
+                    ..
+                }
+            ),
+            "the append gate admits under the production limits: {refused:?}"
+        );
     }
 
     /// CORPUS (FA-05, the migration constructor): `from_v1_object`

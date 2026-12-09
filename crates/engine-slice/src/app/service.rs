@@ -180,8 +180,12 @@ pub struct HistoryOutcome {
 /// for the caller to reconcile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SaveOutcome {
-    /// Whether this save appended a revision (`false` only for the
-    /// unchanged-document no-op).
+    /// Whether this save was the honest no-op (`false`) or a real
+    /// save attempt (`true` — including attempts whose outcome was
+    /// rejected or uncertain: a real attempt is not a no-op, and
+    /// `durability` carries the raw outcome for the caller to
+    /// reconcile; only an accepted append actually installs a
+    /// revision).
     pub changed: bool,
     /// The append outcome of a real save; `None` only for the
     /// no-op.
@@ -489,8 +493,18 @@ impl ProjectService {
 
     /// The shared append body under the session's authority: the
     /// one journal path every write takes (the CAS append, the
-    /// outcome absorption).
+    /// outcome absorption). FA-05's save-side gate: every successor
+    /// is admitted under the PRODUCTION decode limits before any
+    /// journal work — a value decoded under larger caller limits
+    /// (or forged through any future seam) cannot be appended as a
+    /// revision the project could not reopen (the review's
+    /// blocker-2 second half).
     fn append_under_authority(&mut self, document: &SceneDocument) -> ServiceResult<AppendOutcome> {
+        document.admit(&DOCUMENT_DECODE_LIMITS).map_err(|error| {
+            ServiceError::Refusal(format!(
+                "the save would produce a revision the project cannot reopen: {error}"
+            ))
+        })?;
         self.runtime
             .assert_authoritative()
             .map_err(ServiceError::Refusal)?;
@@ -1551,7 +1565,6 @@ mod tests {
         remove_scratch_root(&root);
     }
 
-
     /// FA-24 (b) on the REAL edit paths (the review's blocker 1,
     /// reproduced): the equality no-op in `apply_edit_inner` fired
     /// on translation equality ALONE, so on a v1 head a same-value
@@ -1619,7 +1632,9 @@ mod tests {
             let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
             let v1_head = audit.head().unwrap();
             drop(audit);
-            let durability = service.save_working_translation(id, [1.25, 0.0, -1.5]).unwrap();
+            let durability = service
+                .save_working_translation(id, [1.25, 0.0, -1.5])
+                .unwrap();
             assert!(
                 matches!(durability, Some(AppendOutcome::Accepted { .. })),
                 "the hub's unchanged save on a v1 head carries the upgrade's durability: {durability:?}"
@@ -1629,7 +1644,9 @@ mod tests {
             drop(audit);
             // The stored value now no-ops the gesture.
             assert_eq!(
-                service.save_working_translation(id, [1.25, 0.0, -1.5]).unwrap(),
+                service
+                    .save_working_translation(id, [1.25, 0.0, -1.5])
+                    .unwrap(),
                 None,
                 "the hub's unchanged save after the upgrade appends nothing"
             );
@@ -1652,7 +1669,12 @@ mod tests {
 
         // The equal-value edit on an unfounded chain: the first
         // durable scene event, a real revision.
-        let edited = service.apply_edit(EditOp::MoveObject { id, translation: born }).unwrap();
+        let edited = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: born,
+            })
+            .unwrap();
         assert!(edited.changed, "the first durable scene event is real");
         assert!(matches!(
             edited.durability,
@@ -1660,7 +1682,12 @@ mod tests {
         ));
         // And now the head stores the value: the identical edit is
         // the honest no-op.
-        let repeated = service.apply_edit(EditOp::MoveObject { id, translation: born }).unwrap();
+        let repeated = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: born,
+            })
+            .unwrap();
         assert!(!repeated.changed);
         assert_eq!(repeated.durability, None);
         service.close().unwrap();
@@ -2162,10 +2189,7 @@ mod tests {
         let inventory = super::scene::referenced_assets_root(&dir).unwrap();
         assert_eq!(inventory.head, Some(head));
         let super::scene::AssetInventoryScope::HeadAndRetainedUndo { revisions_walked } =
-            inventory.scope
-        else {
-            panic!("the ratified scope is the retained-undo window");
-        };
+            inventory.scope;
         let mut manifest = String::new();
         manifest.push_str("# wave-1a joint-acceptance fixture oracle\n");
         manifest.push_str(
