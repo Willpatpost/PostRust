@@ -870,30 +870,38 @@ impl World for AdversaryWorld {
 /// adversary on a circle of `waypoint_radius` around the spawn center
 /// (the phase offset seeded per adversary).
 ///
-/// The residual sin/cos libm site (F-27: the player module's
-/// documented carve-out, mirrored at the source — the module's other
-/// float paths are exactly-rounded arithmetic and `sqrt` only).
-/// Construction-time values: the spawn position (through
+/// Formerly the residual sin/cos libm site (F-27's carve-out, FA-04
+/// its live residual — CLOSED at the Wave-2b landing): the
+/// sine/cosine pair now comes from the engine's hand-rolled
+/// [`crate::trig::sin_cos`], so the construction values are
+/// bit-identical on every platform, in debug and release. The
+/// module's other float paths were already exactly-rounded
+/// arithmetic and `sqrt` only; this was the one libm step, and it
+/// is gone. Construction-time values: the spawn position (through
 /// `fresh_adversary`, shared verbatim by [`AdversaryWorld::new`] and
 /// [`AdversaryWorld::reset`], so a reset RECONSTRUCTS every position
-/// through these same `cos`/`sin` calls — no serialized position
-/// exists to drift, same-binary-same-platform reproducible) and the
-/// `waypoints` cache (computed once at construction; reset never
-/// touches it — the config is immutable, the values are pure
-/// functions of it). Cross-platform bit-identity is NOT claimed: the
-/// fingerprint domain hashes `position` through `to_bits`, and the
-/// spawn position IS this function's output (an active patrol then
-/// moves toward the cached targets), so a 1-ulp cross-platform libm
-/// difference would move the fingerprint; encounter state is
-/// transient, never persisted, and the save codecs are integer-only,
-/// so no save byte moves.
+/// through these same calls — no serialized position exists to
+/// drift) and the `waypoints` cache (computed once at construction;
+/// reset never touches it — the config is immutable, the values are
+/// pure functions of it). The fingerprint domain hashes `position`
+/// through `to_bits`, and the spawn position IS this function's
+/// output (an active patrol then moves toward the cached targets),
+/// so the world fingerprint is now byte-portable cross-platform for
+/// the first time; encounter state is transient, never persisted,
+/// and the save codecs are integer-only, so no save byte moves.
 fn circuit_waypoint(config: &AdversaryConfig, index: usize, waypoint: usize) -> [f32; 3] {
     let phase = mix64(config.seed ^ ((index as u64) << 32)) % 360;
     let angle = (phase + (waypoint as u64) * 180) as f32 * std::f32::consts::PI / 180.0;
+    // The engine's hand-rolled, bit-portable sine/cosine pair (the
+    // FA-04 landing — this site no longer rides host libm, so the
+    // spawn positions and waypoint cache are identical on every
+    // platform, in debug and release, and the world fingerprint
+    // below is byte-portable for the first time).
+    let (sin_angle, cos_angle) = crate::trig::sin_cos(angle);
     [
-        config.spawn_center[0] + config.waypoint_radius * angle.cos(),
+        config.spawn_center[0] + config.waypoint_radius * cos_angle,
         config.spawn_center[1],
-        config.spawn_center[2] + config.waypoint_radius * angle.sin(),
+        config.spawn_center[2] + config.waypoint_radius * sin_angle,
     ]
 }
 
@@ -1232,6 +1240,71 @@ mod tests {
         let (_spine2, trace2) =
             run_scenario(scenario_config(1), CollisionWorld::new(0.0), nowhere, 60);
         assert_eq!(trace, trace2, "the patrol double-runs identical");
+    }
+
+    /// The FA-04 route's spawn-position golden bits: the default
+    /// seed's full construction positions, MEASURED at the base (the
+    /// host-libm route, Linux glibc) AND at the candidate (the
+    /// hand-rolled [`crate::trig::sin_cos`]) — bit-identical on this
+    /// platform — and pinned here as CROSS-PLATFORM constants for the
+    /// first time (the construction positions feed the world
+    /// fingerprint through `to_bits`, so these pins are the patrol
+    /// domain's portable checkpoints). A divergence is an
+    /// investigation, never a silent re-pin.
+    #[test]
+    fn spawn_positions_golden_bits_pin_the_patrol_route() {
+        let world = AdversaryWorld::new(
+            AdversaryConfig {
+                count: 4,
+                ..AdversaryConfig::default()
+            },
+            CollisionWorld::new(0.0),
+        );
+        let goldens: &[[u32; 3]] = &[
+            [0xC0C0_0002, 0x0000_0000, 0x4126_46E1],
+            [0xC0A8_559F, 0x0000_0000, 0xC12C_9187],
+            [0xC060_8AA0, 0x0000_0000, 0x4137_9C4A],
+            [0x4133_3F5A, 0x0000_0000, 0xC089_9CF8],
+        ];
+        for (index, expected) in goldens.iter().enumerate() {
+            let position = world.adversary(index).position;
+            let actual = [
+                position[0].to_bits(),
+                position[1].to_bits(),
+                position[2].to_bits(),
+            ];
+            assert_eq!(
+                actual, *expected,
+                "adversary {index}'s spawn position bit image moved — the \
+                 patrol route pin"
+            );
+        }
+    }
+
+    /// The FA-04 route's world-fingerprint checkpoint: the default
+    /// seed's construction PLUS 20 logical ticks of scheduled patrol
+    /// wakes, hashed through the adversary domain — MEASURED at the
+    /// base (host libm) and the candidate (hand-rolled
+    /// [`crate::trig::sin_cos`]): bit-identical on this platform,
+    /// pinned as a cross-platform constant at the landing (the
+    /// patrol chain's portable checkpoint — the composition of the
+    /// spawn positions with the exactly-rounded patrol arithmetic).
+    #[test]
+    fn world_fingerprint_golden_pins_the_patrol_chain() {
+        const PINNED_WORLD_FINGERPRINT: u64 = 0x1343_58C1_BC96_0B12;
+        let world = AdversaryWorld::new(AdversaryConfig::default(), CollisionWorld::new(0.0));
+        let mut spine = Spine::new(world, 16);
+        install_adversary_schedules(&mut spine);
+        spine.run_to_completion(20);
+        let mut fp = Fingerprinter::new();
+        spine.world().fingerprint(&mut fp);
+        assert_eq!(
+            fp.finish(),
+            PINNED_WORLD_FINGERPRINT,
+            "the 20-tick patrol world fingerprint — the FA-04 landing's \
+             measured actual, identical to the former host-libm value on \
+             this platform"
+        );
     }
 
     /// Collide-what-you-stop-at: with a box between the adversary and

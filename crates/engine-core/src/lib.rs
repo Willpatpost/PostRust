@@ -73,6 +73,7 @@ pub mod player;
 pub mod ripple;
 pub mod spine;
 pub mod timing;
+mod trig;
 pub mod weapons;
 pub mod weather;
 pub mod wire;
