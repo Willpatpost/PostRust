@@ -136,6 +136,22 @@ pub(super) fn admit_reference_count(count: u64) -> Result<(), SaveError> {
     Ok(())
 }
 
+/// Bit-exact translation equality — the ONE "did the value
+/// change" law for authored f32 triples, every door's form (the
+/// #224 hotfix's `translations_bit_identical`, unified to this
+/// single app-visible seam by the wave-1a lane so the save paths,
+/// the edit machine, and the journal pair-diff consume one rule —
+/// the lane's edit.rs mirror and the hotfix's service.rs-local
+/// spelling both resolve here at merge). `f32 ==` equates −0.0
+/// and +0.0, but the wire writes `to_bits()`: a signed-zero flip
+/// is a REAL edit — the save bytes differ, the undo history must
+/// record it — never an honest "not moved".
+pub(in crate::app) fn translations_bit_identical(before: &[f32; 3], after: &[f32; 3]) -> bool {
+    before[0].to_bits() == after[0].to_bits()
+        && before[1].to_bits() == after[1].to_bits()
+        && before[2].to_bits() == after[2].to_bits()
+}
+
 /// The admitted pipeline a scene asset reference names — the typed
 /// half of the reference (M5 §1c's ratified subset: static meshes
 /// onto the lit-textured pipeline). The wire form is a `u64`

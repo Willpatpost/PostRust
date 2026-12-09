@@ -78,6 +78,7 @@ use std::path::Path;
 use engine_persist::SqliteMedium;
 
 use super::ops::{SceneField, SceneOp};
+use super::scene::translations_bit_identical;
 use super::scene::walk_scene_window;
 #[cfg(test)]
 use super::service::ProjectService;
@@ -172,7 +173,7 @@ impl JournalUndo {
             // step for an object that never moved. Structural undo
             // is D3 presentation (the restore primitive); the
             // translation history pairs only an object with itself.
-            if pair[0].0 != pair[1].0 || pair[0].1 == pair[1].1 {
+            if pair[0].0 != pair[1].0 || translations_bit_identical(&pair[0].1, &pair[1].1) {
                 continue;
             }
             tail.push(SceneOp {
@@ -264,6 +265,24 @@ mod tests {
     /// from the head through the normal load).
     fn reopened(dir: &Path) -> ProjectService {
         ProjectService::open(dir).unwrap()
+    }
+
+    /// A REAL pre-D2 project: runtime snapshot plus v1 scene
+    /// revisions through the frozen test-tier v1 seam (the document
+    /// battery's own shape) — the chain exists regardless of the
+    /// save doors' no-op laws, isolating the pair-diff's own defect.
+    fn create_v1_project(dir: &Path, moves: &[[f32; 3]]) {
+        let runtime = super::super::ProjectRuntime::create(dir).unwrap();
+        let mut medium = SqliteMedium::open_existing(runtime.root.join("store.db")).unwrap();
+        let mut object = super::super::scene::SceneObject::default();
+        super::super::scene::save(&mut medium, &object, runtime.spine.clock().as_u64()).unwrap();
+        for translation in moves {
+            object.translation = *translation;
+            super::super::scene::save(&mut medium, &object, runtime.spine.clock().as_u64())
+                .unwrap();
+        }
+        drop(medium);
+        runtime.close().unwrap();
     }
 
     /// Appends records from an unrelated family directly to a closed
@@ -589,6 +608,39 @@ mod tests {
              translation the chain held before it is the born one"
         );
         assert!(!history.has_tail(), "the tail drained exactly");
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (the pair-diff's own bit-exact law, the unified
+    /// seam's journal consumer): a revision pair differing ONLY in
+    /// a zero's sign is an undoable move — the pre-unification
+    /// `f32 ==` equated the zeros and SKIPPED the pair, a real undo
+    /// step lost. RED at base through the frozen v1 seam (the
+    /// revisions exist on the chain regardless of the save doors'
+    /// own no-op laws, isolating THIS site's defect).
+    #[test]
+    fn a_signed_zero_flip_between_revisions_is_an_undoable_move() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        create_v1_project(&dir, &[[-0.0, 0.0, 0.0]]);
+        let project = reopened(&dir);
+        let history = JournalUndo::recover(&project);
+        assert_eq!(
+            history.depth(),
+            1,
+            "the flip pair recovers as one undoable step — the == form skipped it"
+        );
+        assert_eq!(
+            history.next_tail(),
+            Some(SceneOp {
+                object: project.object().id,
+                field: SceneField::Translation,
+                before: [0.0, 0.0, 0.0],
+                after: [-0.0, 0.0, 0.0],
+            }),
+            "the pair spans the sign-only flip honestly"
+        );
         project.close().unwrap();
         fs::remove_dir_all(root).unwrap();
     }
