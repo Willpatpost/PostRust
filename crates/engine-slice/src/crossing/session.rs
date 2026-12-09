@@ -369,10 +369,31 @@ impl<S: MediumSource> SessionCrossing<S> {
                     // well-formed.
                     let root = std::path::PathBuf::from(binding.location.clone());
                     let active = active_journal_path(&root)?;
+                    // (The re-review's lossy-join corrective) The
+                    // spelling equivalence derives through the
+                    // REPRESENTABLE descriptors — a LOSSY comparison
+                    // here would admit the FA-21 collision class at
+                    // this site (a non-UTF-8 twin of a U+FFFD-bearing
+                    // active path compares equal, yet the join scans
+                    // the ACTIVE path and opens the SUPPLIED journal
+                    // — a legacy journal at the twin would join a
+                    // bound campaign). A non-UTF-8 native path
+                    // refuses TYPED at the derivation, never
+                    // compares.
+                    let supplied_descriptor =
+                        JournalRootBinding::location_descriptor(journal.path()).map_err(|_| {
+                            MediumError::Chain {
+                                rule: "journal-root/location-not-representable",
+                            }
+                        })?;
+                    let active_descriptor = JournalRootBinding::location_descriptor(&active)
+                        .map_err(|_| MediumError::Chain {
+                            rule: "journal-root/location-not-representable",
+                        })?;
                     if journal.path() != active
                         && !JournalRootBinding::equivalent_location_descriptors(
-                            &journal.path().to_string_lossy(),
-                            &active.to_string_lossy(),
+                            &supplied_descriptor,
+                            &active_descriptor,
                         )
                     {
                         return Err(PipelineError::Medium(MediumError::Chain {

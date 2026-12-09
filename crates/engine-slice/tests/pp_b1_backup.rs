@@ -3563,3 +3563,85 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     crossing.publish_snapshot(&spine, &director).unwrap();
     drop(crossing);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_twin_of_the_active_journal_refuses_the_bound_join() {
+    // (The re-review's lossy-join corrective, the twin witness) The
+    // bound join's spelling equivalence must derive through the
+    // REPRESENTABLE descriptors: a non-UTF-8 TWIN of the active
+    // journal's path (sharing its lossy spelling — the FA-21
+    // collision class) must REFUSE the join typed at the descriptor
+    // derivation, never lossy-compare its way in with a legacy
+    // journal over a bound campaign. The bound campaign's root
+    // carries a real U+FFFD (representable); the twin replaces its
+    // UTF-8 bytes with one raw invalid byte.
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    let near = near_region_4();
+    let (mut spine, mut director) = scenario_pair(150, &near);
+    let dir = TestDir::new("lossy-join-twin");
+    let journal = dir.0.join("journal-\u{FFFD}.t1");
+    let mut crossing = SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.db()),
+        &journal,
+        "lossy-join-twin",
+    )
+    .expect("the U+FFFD-bearing root is representable and binds");
+    run(&mut spine, &mut director, &near, 100);
+    crossing.publish_snapshot(&spine, &director).unwrap();
+    crossing.checkpoint().unwrap();
+    drop(crossing);
+    // The twin: the same lossy spelling, different native bytes —
+    // carrying a LEGACY journal (the exact hazard: without the
+    // corrective, the lossy comparison admitted it and the pipeline
+    // opened over THIS handle while the scan read the ACTIVE file).
+    let mut name = journal.as_os_str().as_bytes().to_vec();
+    let at = name
+        .windows(3)
+        .rposition(|window| window == [0xEF, 0xBF, 0xBD])
+        .expect("the fixture journal path carries the U+FFFD character");
+    name.splice(at..at + 3, [0xFF]);
+    let twin = PathBuf::from(std::ffi::OsString::from_vec(name));
+    assert_ne!(journal.as_os_str(), twin.as_os_str());
+    assert_eq!(
+        journal.to_string_lossy(),
+        twin.to_string_lossy(),
+        "the twin shares the lossy spelling — the hazard itself"
+    );
+    // PLATFORM TRUTH: where the filesystem cannot hold the raw byte
+    // (APFS refuses non-UTF-8 names with EILSEQ), the twin cannot
+    // exist and the hazard is unreachable by construction — the leg
+    // returns with the platform's own refusal standing in.
+    let legacy_journal = match T1Journal::open(&twin) {
+        Ok(journal) => journal,
+        Err(engine_persist::JournalError::Io { source, .. })
+            if source.raw_os_error() == Some(92)
+                || source.kind() == std::io::ErrorKind::InvalidFilename =>
+        {
+            // EILSEQ: the platform cannot hold the raw byte — the
+            // twin cannot exist and the hazard is unreachable here.
+            return;
+        }
+        Err(e) => panic!("the twin journal opens where the platform holds the name: {e}"),
+    };
+    let refusal = match SessionCrossing::open_at(
+        &StoreLocation::Database(dir.db()),
+        legacy_journal,
+        "lossy-join-twin",
+    ) {
+        Err(refusal) => refusal,
+        Ok(crossing) => {
+            drop(crossing);
+            panic!("the non-UTF-8 twin must refuse the bound join")
+        }
+    };
+    assert!(
+        matches!(
+            refusal,
+            PipelineError::Medium(MediumError::Chain {
+                ref rule
+            }) if rule == &"journal-root/location-not-representable"
+        ),
+        "the refusal is the typed descriptor derivation, never a lossy comparison: {refusal:?}"
+    );
+}
