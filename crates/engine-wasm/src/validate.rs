@@ -121,14 +121,22 @@ impl fmt::Display for ValidateError {
 impl Error for ValidateError {}
 
 /// A module that passed validation — the only shape instantiation
-/// accepts. Wraps the decoded module unchanged (branch targets were
-/// linked at decode; validation only checks).
-#[derive(Debug)]
+/// accepts. A cheap-clone shared handle (the decoded structure is
+/// immutable from here on; instances and the caller share it).
+#[derive(Debug, Clone)]
 pub struct ValidModule {
-    pub(crate) module: Module,
+    pub(crate) module: std::rc::Rc<Module>,
 }
 
 impl ValidModule {
+    /// Wraps an already-validated module structure (validation's
+    /// constructor).
+    pub(crate) fn wrap(module: Module) -> ValidModule {
+        ValidModule {
+            module: std::rc::Rc::new(module),
+        }
+    }
+
     /// The validated module structure, read-only: instantiation's
     /// contract, and the host's source for import resolution (the
     /// two-level names and expected kinds).
@@ -184,7 +192,7 @@ impl Module {
     /// validated shape instantiation accepts.
     pub fn validate(self) -> Result<ValidModule, ValidateError> {
         validate_module(&self)?;
-        Ok(ValidModule { module: self })
+        Ok(ValidModule::wrap(self))
     }
 }
 
