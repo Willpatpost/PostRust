@@ -3327,12 +3327,19 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
         // identity: the legs had passed their own labels).
         let campaign = project.file_name().unwrap().to_str().unwrap();
         fa20_trace("campaign (the directory name)", campaign);
-        let (_spine, _director, _crossing) = SessionCrossing::recover_at(
+        // The recovered crossing DROPS before the capture leg (the
+        // round-9 CI corrective: the crossing holds the journal's
+        // sidecar lock for its lifetime — `live_session_holding_
+        // the_journal_refuses_the_backup` proves the backup's
+        // Quiescence refusal is the design — so the verification
+        // leg must run on a CLOSED session).
+        let (_spine, _director, crossing) = SessionCrossing::recover_at(
             &StoreLocation::Database(ordinary.join("store.db")),
             &verbatim.join("journal.t1"),
             campaign,
         )
         .expect("the ordinary-bound campaign recovers through the verbatim spelling");
+        drop(crossing);
         let backup = dir.0.join("backup-ordinary");
         backup_campaign(
             &ordinary.join("store.db"),
@@ -3373,12 +3380,13 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
         fa20_trace("(b) ordinary spelling", ordinary.display());
         let campaign = project.file_name().unwrap().to_str().unwrap();
         fa20_trace("(b) campaign", campaign);
-        let (_spine, _director, _crossing) = SessionCrossing::recover_at(
+        let (_spine, _director, crossing) = SessionCrossing::recover_at(
             &StoreLocation::Database(ordinary.join("store.db")),
             &ordinary.join("journal.t1"),
             campaign,
         )
         .expect("the verbatim-bound campaign recovers through the ordinary spelling");
+        drop(crossing);
     }
     // (c) A DISTINCT DIRECTORY still refuses, whatever spellings
     // either side carries: the relocated pair is the location
@@ -3562,6 +3570,22 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     // derived from it (the installer's evidence check reads the
     // journal AT this spelling — the canonicalized form resolves).
     let verbatim_root_id = engine_persist::reclaim::journal_root_id(&founding, &verbatim_location);
+    // The bound journal is written BEFORE the installer (the
+    // round-9 CI corrective, confirmed by code reading: the
+    // installer's bootstrap-evidence check READS the journal at the
+    // supplied location — the file must exist when it runs; the
+    // previous order wrote it after, so the read refused
+    // bootstrap-evidence-missing with every path agreeing). The
+    // id-triple trace (the round-9 instrumentation): the supplied
+    // root id, the header id the write embeds, and the id the check
+    // pins to — one derivation, the installer's SUPPLIED id (the
+    // hypothesis of an id-spelling asymmetry is refuted by the
+    // code: both sides use the same argument; the traces prove it
+    // on the next run).
+    let header_id = engine_persist::journal::bound_header_bytes(&founding, &verbatim_root_id);
+    fa20_trace("legacy supplied root id", &verbatim_root_id);
+    fa20_trace("legacy header id (the written bytes)", &header_id);
+    std::fs::write(&verbatim_journal, &header_id).unwrap();
     fa20_trace("legacy installer location", &verbatim_location);
     let (_id, _outcome) = test_only_install_legacy_binding(
         &mut medium,
@@ -3572,14 +3596,6 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     )
     .unwrap();
     drop(medium);
-    // The bound journal at the ORDINARY spelling, its header
-    // carrying the verbatim-derived id (the same file the verbatim
-    // spelling names).
-    std::fs::write(
-        &verbatim_journal,
-        engine_persist::journal::bound_header_bytes(&founding, &verbatim_root_id),
-    )
-    .unwrap();
     // THE RE-ENTRY through the ordinary spelling: clean, and the
     // session continues.
     let mut crossing = match SessionCrossing::open_bound_bootstrap(
