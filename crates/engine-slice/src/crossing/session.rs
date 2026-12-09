@@ -708,10 +708,22 @@ impl<S: MediumSource> SessionCrossing<S> {
         )
         .map_err(|error| match error {
             engine_persist::reclaim::BoundCreationError::Medium(error) => {
-                PipelineError::Medium(error)
+                PipelineError::Medium(error).into()
             }
             engine_persist::reclaim::BoundCreationError::Journal(error) => {
-                PipelineError::Journal(error)
+                PipelineError::Journal(error).into()
+            }
+            // (BLOCKER 3b) The unrepresentable root surfaces as the
+            // binding-incompatibility refusal the crossing's
+            // vocabulary carries for exactly this class (the
+            // bootstrap's own descriptor check normally precedes it;
+            // this arm keeps the direct creation API honest on its
+            // own).
+            engine_persist::reclaim::BoundCreationError::UnrepresentableRoot { .. } => {
+                TransitionError::InstallIncompatible {
+                    region: 0,
+                    detail: "journal-root/location-unrepresentable",
+                }
             }
         })?;
         // (1) The canonical founding append — the truly fresh

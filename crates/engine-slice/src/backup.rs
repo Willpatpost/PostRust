@@ -161,9 +161,10 @@ pub const MANIFEST_V3_MAX_BYTES: u64 = manifest_v3_wire_length(MAX_CAMPAIGN_ID, 
 /// name and count bounds). The largest manifest any version admits:
 /// the file-level read bound.
 pub const MANIFEST_V4_MAX_BYTES: u64 = MANIFEST_V3_MAX_BYTES
+    + 4 // the version-4 bound flag
     + manifest_v4_section_length(
         MAX_BOUND_LOCATION,
-        MAX_GENERATION_NAME,
+        MAX_SELECTED_GENERATION,
         MAX_GENERATION_NAME,
         MAX_DEPENDENCY_GENERATIONS,
     );
@@ -204,18 +205,34 @@ const MAX_SOURCE_JOURNAL: u64 = 4096;
 /// name).
 use engine_persist::reclaim::JournalRootBinding;
 const MAX_BOUND_LOCATION: u64 = JournalRootBinding::MAX_LOCATION_BYTES;
-/// (PERSIST-02) The bound-provenance generation-name wire bound —
+/// (PERSIST-02) The bound-provenance DEPENDENCY-name wire bound —
 /// the rotation's OWN canonical name bound
 /// ([`engine_persist::rotation::MAX_GENERATION_NAME_BYTES`]): the
-/// manifest's selected generation and dependency names are the
-/// rotation's actual generation names, so the manifest admits
-/// exactly the names the pointer and the ownership record
-/// round-trip (the pre-alignment 256 admitted a name the rotation's
-/// own reader refuses).
+/// manifest's dependency names are the rotation's ownership record's
+/// actual generation names, so the manifest admits exactly the names
+/// the pointer and the ownership record round-trip (the pre-alignment
+/// 256 admitted a name the rotation's own reader refuses).
 const MAX_GENERATION_NAME: u64 = engine_persist::rotation::MAX_GENERATION_NAME_BYTES;
-/// (PERSIST-02) The recovery-dependency list's wire bound (the
-/// rotation's own ownership record is bounded at 2^16 names).
-const MAX_DEPENDENCY_GENERATIONS: u64 = 1 << 16;
+/// (PERSIST-02, the review's wire-compat corrective) The
+/// SELECTED-generation wire bound — the manifest's own HISTORICAL
+/// bound for the field, deliberately NOT narrowed to the rotation's
+/// 255: the selected generation is the active journal's FILE NAME
+/// (the caller-supplied legacy path pre-rotation, the pointer's
+/// rotated name after one), and a filename is NOT bounded by the
+/// rotation's generated-name contract — on NTFS a 255-UTF-16-unit
+/// name encodes to more than 255 UTF-8 bytes, and manifests written
+/// by the pre-alignment tool carry exactly such values (256 bytes
+/// decoded then and must decode now — no migration without owner
+/// authority). The capture VALIDATES the selected name against this
+/// bound before the manifest is written (encode never writes what
+/// decode refuses — a journal filename over the manifest's own wire
+/// bound refuses the capture typed, before any output).
+const MAX_SELECTED_GENERATION: u64 = 256;
+/// (PERSIST-02, the review's drift corrective) The
+/// recovery-dependency list's wire bound — DERIVED from the
+/// rotation's own ownership-record count bound (never a hand copy:
+/// the two are one contract).
+const MAX_DEPENDENCY_GENERATIONS: u64 = engine_persist::rotation::MAX_JOURNAL_GENERATIONS;
 /// The none-sentinel for the last-committed-transaction binding (a
 /// journal with no committed transactions): no real content hashes
 /// to the zero digest.
@@ -241,17 +258,22 @@ const fn manifest_v3_wire_length(campaign_id: u64, source_journal: u64) -> u64 {
         + 3 * 4 // the checkpoint, lock, and stability flags
 }
 
-/// (FA-22) The version-4 bound-provenance section's deterministic
-/// wire length at its bounds — the section [`manifest_bytes`] writes
-/// after the v3 field set.
+/// (FA-22, the round-trip-corrected form) The version-4
+/// bound-provenance SECTION BODY's deterministic wire length at its
+/// bounds — the fields [`manifest_bytes`] writes after the section's
+/// presence flag (the flag itself is counted at each version's
+/// maximum: version 4's `1` flag, version 5's presence word — the
+/// review's round-trip proof caught the double count). The selected
+/// generation's bound is the manifest's own historical 256 (the
+/// active journal's FILE NAME); the dependency names' bound is the
+/// rotation's 255.
 const fn manifest_v4_section_length(
     logical_root: u64,
     selected_generation: u64,
     dependency_name: u64,
     dependency_count: u64,
 ) -> u64 {
-    4 // the bound flag
-        + 2 * (8 + Hash::WIDTH) // the founding and root-identity hashes
+    2 * (8 + Hash::WIDTH) // the founding and root-identity hashes
         + (8 + logical_root) // the logical bound root
         + (8 + selected_generation) // the selected generation
         + 8 // the dependency count
@@ -764,7 +786,7 @@ fn decode_manifest(bytes: &[u8]) -> Result<Manifest, BackupError> {
             ));
         }
         let selected_generation = dec
-            .read_str(MAX_GENERATION_NAME, "backup-bound-generation")
+            .read_str(MAX_SELECTED_GENERATION, "backup-bound-generation")
             .map_err(|e| corrupt(e.to_string()))?
             .to_owned();
         if selected_generation.is_empty() {
@@ -1083,6 +1105,49 @@ pub fn backup_campaign(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| io_err("clock", journal_path, std::io::Error::other(e)))?
         .as_nanos() as u64;
+    // (BLOCKER 2, the wire-compat corrective) THE SELECTED
+    // GENERATION'S OWN BOUND: the active journal's file name must
+    // fit the manifest's historical wire bound BEFORE the manifest
+    // is written — encode never writes what decode refuses (the
+    // pre-corrective capture could write a 257-byte filename its
+    // own decoder refused, failing the set's self-verification
+    // after the bytes landed). A filename over the bound refuses
+    // the capture typed, before the manifest exists (the incomplete
+    // directory is the existing evidence discipline).
+    if let Some(selected) = journal_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|selected| selected.len() as u64 > MAX_SELECTED_GENERATION)
+    {
+        return Err(BackupError::Layout {
+            detail: format!(
+                "the active journal's file name is {} bytes — over the \
+                 manifest's {MAX_SELECTED_GENERATION}-byte selected-generation wire \
+                 bound (rename the journal, or rotate it, before capturing)",
+                selected.len()
+            ),
+        });
+    }
+    // (SHOULD-FIX 4) THE SOURCE-JOURNAL PROVENANCE'S OWN BOUND: the
+    // lossy spelling of the journal's native path must fit the
+    // manifest's wire bound BEFORE the manifest is written — the
+    // unbounded encode could write a provenance field its own
+    // decoder refused (a deep or non-UTF-8 native path whose lossy
+    // form exceeds the bound). Refused typed, before the manifest
+    // exists; the captured artifacts stand as the incomplete-set
+    // evidence the existing discipline prescribes.
+    let source_journal = journal_path.to_string_lossy().to_string();
+    if source_journal.len() as u64 > MAX_SOURCE_JOURNAL {
+        return Err(BackupError::Layout {
+            detail: format!(
+                "the journal's path spells to {} bytes — over the \
+                 manifest's {MAX_SOURCE_JOURNAL}-byte source-journal provenance bound \
+                 (the identity is provenance, never a restoration requirement; \
+                 capture from a shorter path)",
+                source_journal.len()
+            ),
+        });
+    }
     let manifest = Manifest {
         head: summary.head,
         journal_sha256,
@@ -1093,7 +1158,7 @@ pub fn backup_campaign(
         // ordinary legacy scan otherwise.
         last_committed_tx: scan_last_committed(&backup_journal, detected.as_ref())?,
         journal_bytes,
-        source_journal: journal_path.to_string_lossy().to_string(),
+        source_journal,
         captured_at_nanos,
         checkpointed: true,
         journal_locked: true,
@@ -1138,6 +1203,29 @@ pub fn test_force_next_scratch_collision() {
 /// The fixed name the forced-collision arm uses (test-only).
 #[doc(hidden)]
 pub const FORCED_SCRATCH_NAME: &str = "s7-pp-b1-backup-verify-collision-forced";
+
+// (NOTE 6, the review's injected-sync integration leg) Test-only
+// (the forced-collision arm's own thread-local, one-shot shape):
+// when armed, the calling thread's NEXT restore's
+// destination-directory publication fails with a real I/O refusal
+// — the deterministic seam that drives the PUBLIC
+// `restore_backup` path's accounted-cleanup discipline end to
+// end (every file the attempt created is removed, the refusal is
+// the typed durability classification, the source set stands).
+// Thread-local and one-shot: no parallel restore in the same
+// process can steal or observe the arm; engine code never arms it.
+thread_local! {
+    static FAIL_NEXT_RESTORE_SYNC: std::cell::Cell<bool> = const {
+        std::cell::Cell::new(false)
+    };
+}
+
+/// Arms the calling thread's next restore's destination-sync failure
+/// (test-only; see [`FAIL_NEXT_RESTORE_SYNC`]).
+#[doc(hidden)]
+pub fn test_fail_next_restore_sync() {
+    FAIL_NEXT_RESTORE_SYNC.with(|armed| armed.set(true));
+}
 
 thread_local! {
     static FORCED_SCRATCH_COLLISION: std::cell::Cell<bool> = const {
@@ -1653,8 +1741,25 @@ pub fn restore_backup(
     // never left behind for a retry to trip over), and a removal
     // that itself fails is NAMED in the refusal, never silently
     // swallowed (the caller learns exactly what remains on disk).
-    publish_restore_destinations(db_destination, journal_destination, sync_directory)?;
+    // (NOTE 6) The publication routes through the platform's real
+    // arm fronted by the test-only one-shot injected-failure seam —
+    // the deterministic leg that drives this accounted path through
+    // the PUBLIC restore_backup.
+    publish_restore_destinations(db_destination, journal_destination, restore_sync)?;
     Ok(())
+}
+
+/// The restore publication's directory-sync arm — the platform's
+/// real arm, fronted by the test-only one-shot injected failure (the
+/// NOTE 6 seam; the production path is `sync_directory` unchanged
+/// whenever no arm is live, which is always in engine code).
+fn restore_sync(path: &Path) -> Result<DirectorySyncMethod, std::io::Error> {
+    if FAIL_NEXT_RESTORE_SYNC.with(|armed| armed.replace(false)) {
+        return Err(std::io::Error::other(
+            "injected restore destination-sync failure (the NOTE 6 seam)",
+        ));
+    }
+    sync_directory(path)
 }
 
 /// (ITEM 6 — plan §2's restore staging discipline) The accounted
@@ -1666,6 +1771,19 @@ pub fn restore_backup(
 /// itself refuses folded into the typed [`BackupError::Durability`]
 /// detail so the caller knows precisely what to clean up before a
 /// retry.
+///
+/// SCOPE (the review's precision note): the cleanup removes by PATH,
+/// not identity — the destinations are this attempt's exclusively
+/// claimed paths, so a path that aliased another's file (the
+/// filesystem arbitrated the claims; the matrix battery proves the
+/// alias refuses) would remove its own claim; the `Err(other)`
+/// bypass arm is unreachable today (the seam's only failure
+/// classifies as Durability) and kept explicit rather than
+/// unwrapped; and the refusal-path cleanup does NOT directory-sync
+/// its own removals (a crash may resurrect a removed file — the
+/// refusal is the truth, the leftover is the operator's to see,
+/// never a silent success). The injected-sync integration leg
+/// drives this whole path through the PUBLIC [`restore_backup`].
 fn publish_restore_destinations(
     db_destination: &Path,
     journal_destination: &Path,
@@ -2125,7 +2243,8 @@ mod tests {
         let journal_destination = dir.0.join("nested").join("restored.t1");
         std::fs::create_dir_all(journal_destination.parent().unwrap()).unwrap();
         let mut attempts = Vec::new();
-        sync_restore_destinations(&db_destination, &journal_destination, |path| {
+        let created = [&db_destination as &Path, &journal_destination];
+        sync_restore_destinations(&created, None, |path| {
             attempts.push(path.to_path_buf());
             Ok(DirectorySyncMethod::UnixDirectoryFsync)
         })
@@ -2141,7 +2260,7 @@ mod tests {
         // A failure at the SECOND parent (the journal's — the Unix
         // parent-sync leg) classifies as the typed restore-boundary
         // durability refusal.
-        let failure = sync_restore_destinations(&db_destination, &journal_destination, |path| {
+        let failure = sync_restore_destinations(&created, None, |path| {
             if path == containing_directory(&journal_destination) {
                 return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
             }
@@ -2169,9 +2288,10 @@ mod tests {
         let journal_destination = dir.0.join("restored.t1");
         std::fs::write(&db_destination, b"database bytes").unwrap();
         std::fs::write(&journal_destination, b"journal bytes").unwrap();
+        let created = [&db_destination as &Path, &journal_destination];
         let failure = publish_restore_destinations(
-            &db_destination,
-            &journal_destination,
+            &created,
+            None,
             |_| -> Result<DirectorySyncMethod, std::io::Error> {
                 Err(std::io::Error::other("injected destination-sync failure"))
             },
@@ -2202,9 +2322,10 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt as _;
             std::fs::set_permissions(&stubborn, std::fs::Permissions::from_mode(0o500)).unwrap();
+            let stubborn_created = [&stubborn_db as &Path, &stubborn_journal];
             let failure = publish_restore_destinations(
-                &stubborn_db,
-                &stubborn_journal,
+                &stubborn_created,
+                None,
                 |_| -> Result<DirectorySyncMethod, std::io::Error> {
                     Err(std::io::Error::other("injected destination-sync failure"))
                 },
@@ -2225,5 +2346,75 @@ mod tests {
             assert!(stubborn_db.is_file(), "the named file genuinely remains");
             std::fs::set_permissions(&stubborn, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
+    }
+
+    /// (SHOULD-FIX 5b, the review's round-trip proof) The derived
+    /// per-version maxima are EXACTLY the byte lengths the encoder
+    /// produces with every field at its documented bound — the
+    /// hand-written wire-length arithmetic and the encoder's field
+    /// order cannot have drifted apart (a delta here is a format
+    /// defect, never a documentation nit).
+    #[test]
+    fn the_derived_manifest_maxima_equal_the_max_field_encodings() {
+        let head = Hash::from_bytes(&[1u8; 32]).unwrap();
+        let zero = Hash::from_bytes(&[0u8; 32]).unwrap();
+        let v3_max = Manifest {
+            head,
+            journal_sha256: head,
+            records: 1,
+            campaign_id: "c".repeat(MAX_CAMPAIGN_ID as usize),
+            last_committed_tx: zero,
+            journal_bytes: 1,
+            source_journal: "j".repeat(MAX_SOURCE_JOURNAL as usize),
+            captured_at_nanos: 1,
+            checkpointed: true,
+            journal_locked: true,
+            head_stable: true,
+            bound: None,
+            assets: None,
+        };
+        assert_eq!(
+            manifest_bytes(&v3_max).len() as u64,
+            MANIFEST_V3_MAX_BYTES,
+            "the v3 maximum is the max-field encoding's own length"
+        );
+        let v4_max = Manifest {
+            bound: Some(BoundSetProvenance {
+                founding: head,
+                root_id: head,
+                logical_root: "r".repeat(MAX_BOUND_LOCATION as usize),
+                selected_generation: "g".repeat(MAX_SELECTED_GENERATION as usize),
+                dependency_generations: vec![
+                    "d".repeat(MAX_GENERATION_NAME as usize);
+                    MAX_DEPENDENCY_GENERATIONS as usize
+                ],
+            }),
+            ..v3_max
+        };
+        assert_eq!(
+            manifest_bytes(&v4_max).len() as u64,
+            MANIFEST_V4_MAX_BYTES,
+            "the v4 maximum is the max-field encoding's own length"
+        );
+        let v5_max = Manifest {
+            assets: Some(AssetSection {
+                references: (0..MAX_MANIFEST_ASSETS)
+                    .map(|index| ManifestAsset {
+                        identity: Hash::from_bytes(&[index as u8; 32]).unwrap(),
+                        kind: crate::app::AssetKind::StaticMesh,
+                        length: u64::MAX,
+                    })
+                    .collect(),
+                scope: crate::app::AssetInventoryScope::HeadAndRetainedUndo {
+                    revisions_walked: u64::MAX,
+                },
+            }),
+            ..v4_max
+        };
+        assert_eq!(
+            manifest_bytes(&v5_max).len() as u64,
+            MANIFEST_V5_MAX_BYTES,
+            "the v5 maximum is the max-field encoding's own length"
+        );
     }
 }

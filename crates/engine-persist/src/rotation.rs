@@ -30,6 +30,7 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
+use std::io::Read as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -296,7 +297,7 @@ pub fn read_journal_generations(root: &Path) -> Result<Vec<String>, JournalError
         ));
     }
     let manifest = generations_path(root);
-    match fs::metadata(&manifest) {
+    let stat_length = match fs::metadata(&manifest) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(io_err("stat journal generations", &manifest, e)),
         Ok(metadata) => {
@@ -313,10 +314,38 @@ pub fn read_journal_generations(root: &Path) -> Result<Vec<String>, JournalError
                     max: MAX_JOURNAL_GENERATIONS_FILE_BYTES,
                 }));
             }
+            metadata.len()
         }
+    };
+    // (NOTE 10, the review's growth-TOCTOU corrective) The read
+    // itself is BOUNDED — the same discipline the HEAD and manifest
+    // readers carry: the stat above refuses an over-bound file
+    // before it is opened, and the opened stream is capped at the
+    // bound with the one-byte growth probe, so a file that GREW
+    // past its stat refuses with the stat's own typed limit rather
+    // than an unbounded read of whatever the file held.
+    let read = |e: std::io::Error| io_err("read journal generations", &manifest, e);
+    let mut file = File::open(&manifest).map_err(read)?;
+    let mut bytes = Vec::new();
+    let capacity = usize::try_from(stat_length)
+        .map_err(|_| read(std::io::Error::from(std::io::ErrorKind::OutOfMemory)))?;
+    bytes
+        .try_reserve_exact(capacity)
+        .map_err(|_| read(std::io::Error::from(std::io::ErrorKind::OutOfMemory)))?;
+    (&mut file)
+        .take(MAX_JOURNAL_GENERATIONS_FILE_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(read)?;
+    if bytes.len() as u64 == MAX_JOURNAL_GENERATIONS_FILE_BYTES
+        && file.read(&mut [0]).map_err(read)? != 0
+    {
+        return Err(JournalError::Format(SaveError::Limit {
+            section: "journal-generations",
+            kind: "file-length",
+            value: MAX_JOURNAL_GENERATIONS_FILE_BYTES + 1,
+            max: MAX_JOURNAL_GENERATIONS_FILE_BYTES,
+        }));
     }
-    let bytes =
-        fs::read(&manifest).map_err(|e| io_err("read journal generations", &manifest, e))?;
     decode_generations(&bytes)
 }
 
@@ -586,7 +615,17 @@ pub fn rotate_session_journal<M: crate::medium::CanonicalMedium>(
         // installed truth), and the pipeline's journal carries the
         // EXACT installed bound identities (the active is the bound
         // journal this binding names).
-        let location = crate::reclaim::JournalRootBinding::normalize_location(root);
+        // (BLOCKER 3c — the one-descriptor policy) The rotation's
+        // root derives through the REPRESENTABLE descriptor: a
+        // non-UTF-8 or over-bound root refuses typed (never the
+        // lossy comparison — the rotation must bind the ACTUAL
+        // root the binding named).
+        let location =
+            crate::reclaim::JournalRootBinding::location_descriptor(root).map_err(|_| {
+                SessionRotationError::Medium(crate::medium::MediumError::Chain {
+                    rule: "journal-root/location-not-representable",
+                })
+            })?;
         if *installed_location != location {
             return Err(SessionRotationError::Medium(
                 crate::medium::MediumError::Chain {

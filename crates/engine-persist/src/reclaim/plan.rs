@@ -154,16 +154,28 @@ pub fn publish_journal_root_binding(
             rule: "journal-root/binding-invalid",
         });
     }
-    // (F4-R13) THE CANONICAL LOCATION DESCRIPTOR: the supplied
-    // location must BE the exact normalized absolute form required
-    // by the accepted contract — a relative, malformed, or
-    // noncanonical descriptor (anything that is not a fixed point
-    // of the approved normalization rule) refuses BEFORE any
-    // publication work, so the permanent key is never installed
-    // over a descriptor the verifications could not round-trip. The
-    // root ID's derivation check downstream then verifies the ID
-    // against THIS canonical representation.
-    let canonical_location = JournalRootBinding::normalize_location(std::path::Path::new(location));
+    // (F4-R13, BLOCKER 3a — the one-descriptor policy) THE CANONICAL
+    // LOCATION DESCRIPTOR: the supplied location must BE the exact
+    // normalized absolute form required by the accepted contract —
+    // a relative, malformed, or noncanonical descriptor (anything
+    // that is not a fixed point of the approved normalization rule)
+    // refuses BEFORE any publication work, so the permanent key is
+    // never installed over a descriptor the verifications could not
+    // round-trip. The check derives through the REPRESENTABLE
+    // descriptor (the same policy every creation/open/backup/restore
+    // site uses), so a descriptor over the binding's own wire bound
+    // — a location the binding's decode would refuse — ALSO refuses
+    // here, before the append: encode never writes what decode
+    // refuses, and no 1,025-byte location can install a binding no
+    // reader could read back. The root ID's derivation check
+    // downstream then verifies the ID against THIS canonical
+    // representation.
+    let canonical_location =
+        JournalRootBinding::location_descriptor(std::path::Path::new(location)).map_err(|_| {
+            MediumError::Chain {
+                rule: "journal-root/location-not-representable",
+            }
+        })?;
     if location != canonical_location.as_str() {
         return Err(MediumError::Chain {
             rule: "journal-root/location-not-canonical",
@@ -456,7 +468,18 @@ pub fn create_campaign_bound_journal(
             }
         }
     }
-    let location = JournalRootBinding::normalize_location(journal_root);
+    // (BLOCKER 3b — the one-descriptor policy) The location derives
+    // through the REPRESENTABLE descriptor BEFORE anything is
+    // created: a non-UTF-8 or over-bound native root refuses TYPED
+    // here — never the lossy normalization that used to derive a
+    // descriptor the journal's own header could not round-trip, and
+    // never after directories or files exist (the pre-corrective
+    // shape mutated first and refused later).
+    let location = JournalRootBinding::location_descriptor(journal_root).map_err(|error| {
+        BoundCreationError::UnrepresentableRoot {
+            detail: error.to_string(),
+        }
+    })?;
     let root_id = journal_root_id(founding, &location);
     crate::journal::T1Journal::open_bound_creating_at(journal_root, founding, &root_id)
         .map_err(BoundCreationError::Journal)
@@ -493,9 +516,23 @@ pub fn publish_reclamation_plan_authorized(
     // production rotation honors (the same root lock across its
     // flip), so a correctly permitted publication cannot race the
     // rotation interval.
-    if JournalRootBinding::normalize_location(permit.locked_root())
-        != JournalRootBinding::normalize_location(journal_root)
-    {
+    // (BLOCKER 3c — the one-descriptor policy) Both roots derive
+    // through the REPRESENTABLE descriptor: a non-UTF-8 or
+    // over-bound root refuses typed here (never a lossy comparison
+    // that could equate two distinct native roots sharing one lossy
+    // spelling — the permit's authorization must bind the ACTUAL
+    // root).
+    let locked_root =
+        JournalRootBinding::location_descriptor(permit.locked_root()).map_err(|_| {
+            MediumError::Chain {
+                rule: "journal-root/location-not-representable",
+            }
+        })?;
+    let publication_root =
+        JournalRootBinding::location_descriptor(journal_root).map_err(|_| MediumError::Chain {
+            rule: "journal-root/location-not-representable",
+        })?;
+    if locked_root != publication_root {
         return Err(MediumError::Chain {
             rule: "reclamation-plan/permit-root-mismatch",
         });

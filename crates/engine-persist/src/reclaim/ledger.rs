@@ -1592,6 +1592,14 @@ pub struct BoundJournalAuthority {
 pub enum BoundCreationError {
     Medium(MediumError),
     Journal(crate::journal::JournalError),
+    /// (BLOCKER 3b, the one-descriptor policy) The requested bound
+    /// root's native spelling cannot be represented as the binding's
+    /// location descriptor (no UTF-8 form, or over the binding's own
+    /// wire bound) — refused BEFORE anything is created: no journal
+    /// file, no directories, nothing.
+    UnrepresentableRoot {
+        detail: String,
+    },
 }
 
 impl From<MediumError> for BoundCreationError {
