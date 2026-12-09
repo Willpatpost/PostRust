@@ -408,7 +408,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # folded tree is 2064 (2062 + this lane's +2 animation — the three
 # workflow pins 722 core + 411 renderer + 931 persist, summed by
 # this control below).
-aggregate_passed=2094
+aggregate_passed=2100
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
