@@ -15,18 +15,27 @@
 //! platforms at any nonzero angle. The player module therefore
 //! claimed bit-stability only for the libm-free zero-angle scripted
 //! class, and the adversary/collision modules carried the F-27
-//! carve-out. This module closes that: [`sin_cos`] is pure IEEE
-//! `+`/`−`/`×`/`÷`, exact-remainder `%`, and exactly-specified
-//! integral rounding in `f64` — every operation correctly rounded
-//! and bit-defined by IEEE 754 — so its output bits are identical
-//! on every platform, in debug and release, with no libm anywhere
-//! on the path. (The alternatives were rejected on the record:
+//! carve-out. This module closes that: [`sin_cos`] is fixed-order
+//! IEEE `f64` arithmetic — correctly rounded `+`/`−`/`×`/`÷`, the
+//! exact-remainder `%` (`fmod`), and exactly-specified integral
+//! rounding — every operation on the path is bit-defined by IEEE
+//! 754 with a single mandated result, so the output bits are
+//! identical on every platform, in debug and release. No
+//! platform-VARIANT trig libm remains on the path: the two
+//! libm-lowered operations some hosts carry (`fmod` and `round`
+//! where no SSE4.1/ARM rounding instruction is guaranteed) are
+//! exactly-specified integral functions whose results do not vary
+//! between libms — the property `sin`/`cos` lack, and the reason
+//! they had to go. (The alternatives were rejected on the record:
 //! the `libm` crate pins one implementation everywhere but is a
 //! new engine-core dependency — an owner decision under priority
 //! 10, not a lane's convenience; an `f32`-precision polynomial
 //! accumulates several ulps of error and would move more pins; the
-//! chosen `f64` pipeline rounds once at the end, so the `f32`
-//! result is the correctly rounded value of the reduced angle.)
+//! chosen `f64` pipeline ends in a single correctly rounded
+//! `f64 → f32` narrowing of the computed `f64` value — which
+//! itself carries the kernels' ≤ 2⁻⁵⁸ polynomial error, so this is
+//! a correctly-rounded narrowing, not a correct-rounding guarantee
+//! for the exact mathematical sine.)
 //!
 //! ## The specified behavior (the contract the battery pins)
 //!
@@ -58,7 +67,8 @@
 //! 4. **Kernels.** `r` (magnitude ≤ π/4 + rounding slack) feeds the
 //!    FDLIBM minimax kernels — the published, battle-tested
 //!    coefficients (provenance below) evaluated in fixed Horner
-//!    order, total polynomial error < 2⁻⁵⁶ on the interval.
+//!    order, published error bound |error| ≤ 2⁻⁵⁸ on the interval
+//!    for both kernels.
 //! 5. **Combination.** The quadrant class `q mod 4` selects
 //!    sign/axis; the pair rounds once to `f32`.
 //!
@@ -286,19 +296,33 @@ mod tests {
     /// The golden known-answer table: the exact f32 bit images at
     /// the specified boundary and consumer inputs, measured once at
     /// the landing and frozen (any divergence is an investigation,
-    /// never a silent re-pin). These pins ARE the cross-platform
-    /// checkpoint comparison: the same constants hold on Linux,
-    /// Windows and macOS ARM64, debug and release, because nothing
-    /// on the path is libm.
+    /// never a silent re-pin). DERIVATION (the review's corroboration
+    /// discipline): 12 of the 13 rows are bit-identical to an
+    /// independent oracle — the host libm's f64 `sin`/`cos`
+    /// (correctly rounded to f64) narrowed once to f32 — while the
+    /// `f32::MAX` row is route-intrinsic BY DESIGN: the oracle's
+    /// Payne–Hanek-true reduction and this route's exact-`fmod`
+    /// reduction against the f64 2π constant differ at that
+    /// magnitude (the banner's large-permitted-angles clause), so no
+    /// external libm can corroborate it — the pin IS the spec there.
+    /// The derivation artifact (runtime-libm, both build flavors,
+    /// plus the two old-route divergence angles where the host
+    /// runtime `cosf` is 1 ulp off the oracle and this route took
+    /// the oracle side) is retained with the lane's evidence.
+    /// These pins ARE the cross-platform checkpoint comparison: the
+    /// same constants hold on Linux, Windows and macOS ARM64, debug
+    /// and release, because nothing platform-variant is on the path.
     #[test]
     fn golden_bit_table_pins_the_specified_route() {
         // (input bits, expected sin bits, expected cos bits) — the
         // quadrant boundaries, the consumers' angle classes, the
         // degree-derived patrol angles' representatives, and the
         // large-angle tail. MEASURED once at the landing (Linux
-        // debug, this binary) and frozen: the same constants hold
-        // on every platform because nothing on the path is libm —
-        // any divergence is an investigation, never a silent re-pin.
+        // debug, this binary; 12 of 13 rows corroborated by the f64
+        // runtime-libm oracle — see the derivation note above) and
+        // frozen: the same constants hold on every platform because
+        // nothing platform-variant is on the path — any divergence
+        // is an investigation, never a silent re-pin.
         let cases: &[(u32, u32, u32)] = &[
             // 0.2 (the encounter-frame look delta class).
             (0x3E4C_CCCD, 0x3E4B_6FF9, 0x3F7A_E5A5),
