@@ -717,7 +717,7 @@ done
 # g1 686 -> 700 and the heavy sum 1047 -> 1061, MEASURED at this
 # tree with the CI's exact command pair incl. the --doc leg, exit 0,
 # zero failures (ignored 69 and result lines 93 unmoved).
-[ "$heavy_sum_p" -eq 1138 ] && note "the three heavy-group passed pins sum to the current aggregate (1138)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1138"
+[ "$heavy_sum_p" -eq 1156 ] && note "the three heavy-group passed pins sum to the current aggregate (1156)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1156"
 [ "$heavy_sum_i" -eq 72 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (72)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 72"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 

@@ -41,7 +41,9 @@ pub use scene::{
     AssetInventoryScope, ReferencedAssetInventory, referenced_assets_in_captured_db,
     referenced_assets_root,
 };
-pub use scene::{AssetKind, AssetRef, DocumentDecodeLimits, SceneDocument, SceneObject};
+pub use scene::{
+    AssetKind, AssetRef, DocumentDecodeLimits, SceneDefinition, SceneDocument, SceneObject,
+};
 #[cfg(feature = "presentation")]
 mod edit;
 // The M5 glTF subset importer (the M4M5 chain §1c): pure CPU over
