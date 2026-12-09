@@ -606,7 +606,14 @@ impl ProjectService {
         else {
             return Err(format!("the scene has no object with ID {id}").into());
         };
-        if current.translation == translation {
+        // The honest no-op (FA-24's law, the review's blocker 1):
+        // an equal translation may append NOTHING only when the
+        // journal head already stores the document — on a v1 head
+        // the in-memory value is the migration and the head content
+        // is the v1 form, so the equal-value edit is the REQUIRED
+        // first v1→v2 upgrade: a real revision, never suppressed.
+        // Only already-stored VALUES may no-op.
+        if current.translation == translation && self.head_stores_document {
             return Ok(EditOutcome {
                 object: id,
                 translation,
@@ -1007,6 +1014,29 @@ mod tests {
             self.absorb_outcome(document, &outcome);
             Ok(outcome)
         }
+    }
+
+    /// The authored-scene head's content bytes from a project's
+    /// store — the same read-only head-to-parent family walk the
+    /// service's load performs (the document battery's
+    /// `scene_content` shape).
+    fn scene_content_bytes(medium: &mut SqliteMedium) -> Vec<u8> {
+        let mut next = medium.head().unwrap();
+        while let Some(id) = next {
+            let record = medium.read_record(&id).unwrap();
+            if record
+                .idempotency_key
+                .as_deref()
+                .is_some_and(|key| key.starts_with(b"postrust/editor-scene/"))
+            {
+                let [hash] = record.content_refs.as_slice() else {
+                    panic!("the authored scene revision references one object");
+                };
+                return medium.read_object(hash).unwrap();
+            }
+            next = record.parent;
+        }
+        panic!("no authored scene revision");
     }
 
     fn admitted_asset(domain: &str, payload: &[u8]) -> Vec<u8> {
@@ -1518,6 +1548,122 @@ mod tests {
         #[cfg(feature = "presentation")]
         assert_eq!(reopened.undo_depth(), 7, "only real edits are history");
         reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+
+    /// FA-24 (b) on the REAL edit paths (the review's blocker 1,
+    /// reproduced): the equality no-op in `apply_edit_inner` fired
+    /// on translation equality ALONE, so on a v1 head a same-value
+    /// edit through `move_object` (the CLI's route) or the hub's
+    /// save gesture (`save_working_translation`) appended nothing —
+    /// the v1→v2 upgrade never landed. The no-op now requires the
+    /// head to already store the document: on a v1 head the
+    /// equal-value edit appends the REQUIRED upgrade revision (the
+    /// head content becomes the v2 form), and only the saves after
+    /// it are no-ops.
+    #[test]
+    fn the_first_v1_upgrade_lands_through_the_edit_paths() {
+        let root = scratch_root();
+        // The CLI's route: move_object to the SAME translation.
+        let dir = root.join("cli-route");
+        create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
+        let mut service = ProjectService::open(&dir).unwrap();
+        let id = service.object().id;
+        let migrated = service.document().clone();
+
+        // Before: the head content is the v1 form.
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let v1_head = audit.head().unwrap();
+        let v1_bytes = scene_content_bytes(&mut audit);
+        drop(audit);
+        assert_ne!(v1_bytes, migrated.encode());
+
+        // The same-value move: the upgrade revision lands.
+        service.move_object(id, [1.25, 0.0, -1.5]).unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_ne!(
+            audit.head().unwrap(),
+            v1_head,
+            "the equal-value edit on a v1 head appended the upgrade revision"
+        );
+        assert_eq!(
+            scene_content_bytes(&mut audit),
+            migrated.encode(),
+            "the head content is now the v2 form"
+        );
+        drop(audit);
+        // And the head now stores the value: the identical move is
+        // the honest no-op (the head identity stands).
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        let upgraded_head = audit.head().unwrap();
+        drop(audit);
+        service.move_object(id, [1.25, 0.0, -1.5]).unwrap();
+        let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+        assert_eq!(
+            audit.head().unwrap(),
+            upgraded_head,
+            "the identical move after the upgrade appends nothing"
+        );
+        drop(audit);
+        service.close().unwrap();
+
+        // The hub's save gesture (the presentation route): the same
+        // v1 shape through save_working_translation.
+        #[cfg(feature = "presentation")]
+        {
+            let dir = root.join("hub-route");
+            create_v1_project(&dir, &[[1.25, 0.0, -1.5]]);
+            let mut service = ProjectService::open(&dir).unwrap();
+            let id = service.object().id;
+            let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+            let v1_head = audit.head().unwrap();
+            drop(audit);
+            let durability = service.save_working_translation(id, [1.25, 0.0, -1.5]).unwrap();
+            assert!(
+                matches!(durability, Some(AppendOutcome::Accepted { .. })),
+                "the hub's unchanged save on a v1 head carries the upgrade's durability: {durability:?}"
+            );
+            let mut audit = SqliteMedium::open_read_only(dir.join("store.db")).unwrap();
+            assert_ne!(audit.head().unwrap(), v1_head);
+            drop(audit);
+            // The stored value now no-ops the gesture.
+            assert_eq!(
+                service.save_working_translation(id, [1.25, 0.0, -1.5]).unwrap(),
+                None,
+                "the hub's unchanged save after the upgrade appends nothing"
+            );
+            service.close().unwrap();
+        }
+        remove_scratch_root(&root);
+    }
+
+    /// FA-24 (b), the direct-save leg's twin through the edit door
+    /// (kept from the original corpus): the scaffold-era project's
+    /// first scene event through apply_edit is real too.
+    #[test]
+    fn a_scaffold_era_projects_first_edit_is_a_real_revision() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        ProjectRuntime::create(&dir).unwrap().close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        let id = service.object().id;
+        let born = service.object().translation;
+
+        // The equal-value edit on an unfounded chain: the first
+        // durable scene event, a real revision.
+        let edited = service.apply_edit(EditOp::MoveObject { id, translation: born }).unwrap();
+        assert!(edited.changed, "the first durable scene event is real");
+        assert!(matches!(
+            edited.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        // And now the head stores the value: the identical edit is
+        // the honest no-op.
+        let repeated = service.apply_edit(EditOp::MoveObject { id, translation: born }).unwrap();
+        assert!(!repeated.changed);
+        assert_eq!(repeated.durability, None);
+        service.close().unwrap();
         remove_scratch_root(&root);
     }
 
