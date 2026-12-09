@@ -3584,7 +3584,7 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     // on the next run).
     let header_id = engine_persist::journal::bound_header_bytes(&founding, &verbatim_root_id);
     fa20_trace("legacy supplied root id", &verbatim_root_id);
-    fa20_trace("legacy header id (the written bytes)", &header_id);
+    fa20_trace("legacy header id (the written bytes)", format!("{header_id:02x?}"));
     std::fs::write(&verbatim_journal, &header_id).unwrap();
     fa20_trace("legacy installer location", &verbatim_location);
     let (_id, _outcome) = test_only_install_legacy_binding(
