@@ -38,17 +38,18 @@ pub enum ValidateError {
     /// A global index beyond the module's import+own globals (or a
     /// constant expression reading a non-imported global).
     UnknownGlobal,
-    /// A function index beyond the module's import+own functions.
-    UnknownFunction,
+    /// A function index beyond the module's import+own functions
+    /// (the corpus's message names the index).
+    UnknownFunction(u32),
     /// A type index beyond the type section (or `call_indirect` on a
     /// missing type).
     UnknownType,
     /// A memory-referencing instruction or data segment with no
-    /// memory in the module.
-    UnknownMemory,
+    /// memory in the module (the corpus's message names the index).
+    UnknownMemory(u32),
     /// A `call_indirect` or element segment with no table in the
-    /// module.
-    UnknownTable,
+    /// module (the corpus's message names the index).
+    UnknownTable(u32),
     /// A memarg alignment above the access's natural alignment.
     AlignmentTooLarge,
     /// Two exports sharing a name.
@@ -84,10 +85,10 @@ impl fmt::Display for ValidateError {
             ValidateError::UnknownLabel => f.write_str("unknown label"),
             ValidateError::UnknownLocal => f.write_str("unknown local"),
             ValidateError::UnknownGlobal => f.write_str("unknown global"),
-            ValidateError::UnknownFunction => f.write_str("unknown function"),
+            ValidateError::UnknownFunction(index) => write!(f, "unknown function {index}"),
             ValidateError::UnknownType => f.write_str("unknown type"),
-            ValidateError::UnknownMemory => f.write_str("unknown memory"),
-            ValidateError::UnknownTable => f.write_str("unknown table"),
+            ValidateError::UnknownMemory(index) => write!(f, "unknown memory {index}"),
+            ValidateError::UnknownTable(index) => write!(f, "unknown table {index}"),
             ValidateError::AlignmentTooLarge => {
                 f.write_str("alignment must not be larger than natural")
             }
@@ -288,7 +289,7 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
                 check_index(memories.len(), *index, ValidateError::UnknownMemory)?
             }
             ExportDesc::Global(index) => {
-                check_index(globals.len(), *index, ValidateError::UnknownGlobal)?
+                check_index(globals.len(), *index, |_| ValidateError::UnknownGlobal)?
             }
         }
     }
@@ -297,7 +298,7 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
     if let Some(start) = module.start {
         let index = start as usize;
         if index >= funcs.len() {
-            return Err(ValidateError::UnknownFunction);
+            return Err(ValidateError::UnknownFunction(start));
         }
         let ty = &module.types[funcs[index] as usize];
         if !ty.params.is_empty() || !ty.results.is_empty() {
@@ -305,24 +306,32 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
         }
     }
 
-    // Element segments: an i32 offset constant expression, in-range
-    // function indices, and a table to receive them.
+    // Element segments: the table index (0 in the dialect — nonzero
+    // is the multi-table surface), an i32 offset constant expression,
+    // in-range function indices, and a table to receive them.
     for elem in &module.elems {
+        if elem.table != 0 {
+            return Err(ValidateError::UnknownTable(elem.table));
+        }
         check_const_expr(module, imported_globals, &elem.offset, ValType::I32)?;
         if tables.is_empty() {
-            return Err(ValidateError::UnknownTable);
+            return Err(ValidateError::UnknownTable(0));
         }
         for &func in &elem.funcs {
             check_index(funcs.len(), func, ValidateError::UnknownFunction)?;
         }
     }
 
-    // Data segments: an i32 offset constant expression, and a memory
-    // to receive them.
+    // Data segments: the memory index (0 in the dialect — nonzero is
+    // the multi-memory surface), an i32 offset constant expression,
+    // and a memory to receive them.
     for data in &module.datas {
+        if data.memory != 0 {
+            return Err(ValidateError::UnknownMemory(data.memory));
+        }
         check_const_expr(module, imported_globals, &data.offset, ValType::I32)?;
         if memories.is_empty() {
-            return Err(ValidateError::UnknownMemory);
+            return Err(ValidateError::UnknownMemory(0));
         }
     }
 
@@ -351,14 +360,18 @@ fn validate_module(module: &Module) -> Result<(), ValidateError> {
 }
 
 fn check_type_index(module: &Module, index: u32) -> Result<(), ValidateError> {
-    check_index(module.types.len(), index, ValidateError::UnknownType)
+    check_index(module.types.len(), index, |_| ValidateError::UnknownType)
 }
 
-fn check_index(len: usize, index: u32, error: ValidateError) -> Result<(), ValidateError> {
+fn check_index(
+    len: usize,
+    index: u32,
+    error: impl FnOnce(u32) -> ValidateError,
+) -> Result<(), ValidateError> {
     if (index as usize) < len {
         Ok(())
     } else {
-        Err(error)
+        Err(error(index))
     }
 }
 
@@ -388,12 +401,35 @@ fn check_const_expr(
     expr: &[Instruction],
     expected: ValType,
 ) -> Result<(), ValidateError> {
-    let [instr, end] = expr else {
-        return Err(ValidateError::ConstantExpressionRequired);
+    let Some((last, body)) = expr.split_last() else {
+        return Err(ValidateError::TypeMismatch);
     };
-    if *end != Instruction::End {
+    if *last != Instruction::End {
+        return Err(ValidateError::TypeMismatch);
+    }
+    // The sequence's SHAPE carries the corpus's message classes: an
+    // empty sequence or a run of constants leaves the wrong arity
+    // ("type mismatch"); a non-constant instruction is the constness
+    // refusal ("constant expression required").
+    if body.is_empty() {
+        return Err(ValidateError::TypeMismatch);
+    }
+    let all_const = body.iter().all(|instr| {
+        matches!(
+            instr,
+            Instruction::I32Const(_)
+                | Instruction::I64Const(_)
+                | Instruction::F32Const(_)
+                | Instruction::F64Const(_)
+                | Instruction::GlobalGet(_)
+        )
+    });
+    if !all_const {
         return Err(ValidateError::ConstantExpressionRequired);
     }
+    let [instr] = body else {
+        return Err(ValidateError::TypeMismatch);
+    };
     match *instr {
         Instruction::I32Const(value) => {
             let _ = value;
@@ -516,7 +552,7 @@ impl<'a> Checker<'a> {
 
     fn memory_op(&self) -> Result<(), ValidateError> {
         if self.context.memories.is_empty() {
-            Err(ValidateError::UnknownMemory)
+            Err(ValidateError::UnknownMemory(0))
         } else {
             Ok(())
         }
@@ -531,11 +567,11 @@ impl<'a> Checker<'a> {
     }
 
     fn func_type(&self, index: u32) -> Result<&'a FuncType, ValidateError> {
-        let index = index as usize;
-        if index >= self.context.funcs.len() {
-            return Err(ValidateError::UnknownFunction);
+        let index_usize = index as usize;
+        if index_usize >= self.context.funcs.len() {
+            return Err(ValidateError::UnknownFunction(index));
         }
-        let type_index = self.context.funcs[index] as usize;
+        let type_index = self.context.funcs[index_usize] as usize;
         Ok(&self.context.types[type_index])
     }
 }
@@ -689,7 +725,7 @@ fn validate_function(
                     return Err(ValidateError::UnknownType);
                 }
                 if context.tables.is_empty() {
-                    return Err(ValidateError::UnknownTable);
+                    return Err(ValidateError::UnknownTable(0));
                 }
                 checker.pop_expect(ValType::I32)?;
                 let ty = &context.types[*type_index as usize];
@@ -1094,7 +1130,7 @@ mod tests {
             .expect("decodes")
             .validate()
             .unwrap_err();
-        assert_eq!(err, ValidateError::UnknownFunction);
+        assert_eq!(err, ValidateError::UnknownFunction(0));
         assert!(err.to_string().contains("unknown function"));
     }
 
@@ -1181,18 +1217,20 @@ mod tests {
         assert_eq!(err, ValidateError::UnknownGlobal);
 
         // An unknown function (call 1: only function 0 exists, so 0
-        // would be a valid self-call).
+        // would be a valid self-call). The corpus's message names
+        // the index.
         let err = validate_body(&[0x10, 0x01, 0x0B]).unwrap_err();
-        assert_eq!(err, ValidateError::UnknownFunction);
+        assert_eq!(err, ValidateError::UnknownFunction(1));
+        assert!(err.to_string().contains("unknown function 1"));
 
         // A load without a memory.
         let err = validate_body(&[0x41, 0x00, 0x28, 0x02, 0x00, 0x1A, 0x0B]).unwrap_err();
-        assert_eq!(err, ValidateError::UnknownMemory);
+        assert_eq!(err, ValidateError::UnknownMemory(0));
         assert!(err.to_string().contains("unknown memory"));
 
         // call_indirect without a table.
         let err = validate_body(&[0x41, 0x00, 0x11, 0x00, 0x00, 0x0B]).unwrap_err();
-        assert_eq!(err, ValidateError::UnknownTable);
+        assert_eq!(err, ValidateError::UnknownTable(0));
         assert!(err.to_string().contains("unknown table"));
 
         // Alignment above natural: i32.load8_s align=1 (2 bytes).

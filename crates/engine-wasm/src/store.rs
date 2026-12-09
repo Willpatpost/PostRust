@@ -143,6 +143,34 @@ impl Store {
         Extern::Func(handle)
     }
 
+    /// Creates a host global entity.
+    pub fn define_global(&mut self, ty: GlobalType, value: Val) -> Global {
+        let handle = Global(self.globals.len() as u32);
+        self.globals.push(GlobalInst { value, ty });
+        handle
+    }
+
+    /// Creates a host table entity (uninitialized slots).
+    pub fn define_table(&mut self, min: u32, max: Option<u32>) -> Table {
+        let handle = Table(self.tables.len() as u32);
+        self.tables.push(TableInst {
+            elements: vec![None; min as usize],
+            max,
+        });
+        handle
+    }
+
+    /// Creates a host memory entity (zero-filled).
+    pub fn define_memory(&mut self, min_pages: u32, max: Option<u32>) -> Memory {
+        let handle = Memory(self.memories.len() as u32);
+        self.memories.push(MemoryInst {
+            data: vec![0; min_pages as usize * WASM_PAGE_SIZE],
+            max,
+        });
+        self.total_pages += min_pages;
+        handle
+    }
+
     /// The signature of a function entity.
     pub(crate) fn func_type(&self, func: Func) -> &FuncType {
         match &self.funcs[func.0 as usize] {

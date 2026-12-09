@@ -187,8 +187,13 @@ impl Instance {
             exports,
         });
 
-        // 4. Element segments (bounds-checked — the corpus's
-        // "elements segment does not fit").
+        // 4. + 5. Active segments, TWO-PHASE (the spec's
+        // transactional instantiation — the corpus's linking battery
+        // pins it: when any segment does not fit, NO segment effect
+        // lands, not even the earlier ones'). Phase one evaluates
+        // every offset and bounds-checks every segment; phase two
+        // applies.
+        let mut elem_plans = Vec::with_capacity(m.elems.len());
         for elem in &m.elems {
             let offset = match eval_i32(&elem.offset, &store.instances[instance.0 as usize], store)?
             {
@@ -202,14 +207,9 @@ impl Instance {
             if offset + elem.funcs.len() as u64 > table_len {
                 return Err(InstantiateError::ElementSegmentDoesNotFit);
             }
-            for (i, &func) in elem.funcs.iter().enumerate() {
-                let handle = Func(store.instances[instance.0 as usize].func_addrs[func as usize]);
-                store.set_table_element(table, offset as u32 + i as u32, handle);
-            }
+            elem_plans.push((table, offset));
         }
-
-        // 5. Data segments (bounds-checked — "data segment does not
-        // fit").
+        let mut data_plans = Vec::with_capacity(m.datas.len());
         for segment in &m.datas {
             let offset = match eval_i32(
                 &segment.offset,
@@ -222,9 +222,20 @@ impl Instance {
                 }
             };
             let memory = Memory(store.instances[instance.0 as usize].memory_addrs[0]);
-            if !store.memory_write(memory, offset as usize, &segment.bytes) {
+            if offset + segment.bytes.len() as u64 > u64::from(store.memory_pages(memory)) * 65536 {
                 return Err(InstantiateError::DataSegmentDoesNotFit);
             }
+            data_plans.push((memory, offset));
+        }
+        for (elem, (table, offset)) in m.elems.iter().zip(elem_plans) {
+            for (i, &func) in elem.funcs.iter().enumerate() {
+                let handle = Func(store.instances[instance.0 as usize].func_addrs[func as usize]);
+                store.set_table_element(table, offset as u32 + i as u32, handle);
+            }
+        }
+        for (segment, (memory, offset)) in m.datas.iter().zip(data_plans) {
+            let wrote = store.memory_write(memory, offset as usize, &segment.bytes);
+            debug_assert!(wrote, "phase one bounds-checked this write");
         }
 
         // 6. The start function (a trap is the instantiation trap).

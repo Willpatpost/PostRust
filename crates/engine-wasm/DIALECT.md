@@ -37,8 +37,8 @@ format is the release's own appendix). Admitted surface:
 | Imports | func / table / memory / global descriptors | resolved positionally at instantiation |
 | Exports | func / table / memory / global, unique names | names are well-formed UTF-8 |
 | Start function | optional, type `[] → []` | runs after segment initialization |
-| Element segments | active, table 0, `i32` offset constant expression, function indices | the 1.0 encoding (no flags byte, no table index) |
-| Data segments | active, memory 0, `i32` offset constant expression, bytes | the 1.0 encoding |
+| Element segments | active, table 0, `i32` offset constant expression, function indices | the suite's grammar: a u32 table-index LEB first (canonical LEB forms of 0 admitted — the corpus's `binary-leb128` battery), which must be 0; nonzero refuses at validation (the multi-table surface) |
+| Data segments | active, memory 0, `i32` offset constant expression, bytes | the suite's grammar: a u32 memory-index LEB first (canonical LEB forms of 0 admitted), which must be 0; nonzero refuses at validation (the multi-memory surface — the 2.0 passive shapes land in the same typed refusal) |
 | Sections | custom (`0`) anywhere; `1..11` each at most once, in order | `1` type `2` import `3` function `4` table `5` memory `6` global `7` export `8` start `9` element `10` code `11` data |
 | Integers | canonical LEB128 only | over-long encodings and set unused bits refuse typed (the spec's "integer representation too long" / "integer too large") |
 | Names | well-formed UTF-8, unbounded length bounded by the section size | malformed UTF-8 refuses typed |

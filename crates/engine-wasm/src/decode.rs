@@ -134,18 +134,28 @@ pub enum ExportDesc {
     Global(u32),
 }
 
-/// An element segment (the 1.0 active-only form).
+/// An element segment (the active-only form): the table index (the
+/// MVP dialect admits 0 — the single table), the `i32` offset
+/// expression, and the function indices.
 #[derive(Debug)]
 pub struct ElemSegment {
+    /// The target table index (0 in the admitted dialect; nonzero
+    /// refuses at validation — the multi-table surface).
+    pub table: u32,
     /// The `i32` offset expression.
     pub offset: Vec<Instruction>,
     /// The function indices placed at the offset.
     pub funcs: Vec<u32>,
 }
 
-/// A data segment (the 1.0 active-only form).
+/// A data segment (the active-only form): the memory index (the MVP
+/// dialect admits 0 — the single memory), the `i32` offset
+/// expression, and the bytes.
 #[derive(Debug)]
 pub struct DataSegment {
+    /// The target memory index (0 in the admitted dialect; nonzero
+    /// refuses at validation — the multi-memory surface).
+    pub memory: u32,
     /// The `i32` offset expression.
     pub offset: Vec<Instruction>,
     /// The bytes placed at the offset.
@@ -293,20 +303,27 @@ impl Module {
         let mut last_section: Option<u8> = None;
         while !r.is_empty() {
             let id = r.read_u8()?;
+            // The section size carries the reference's `len32` bound:
+            // a size beyond the TOTAL buffer length is the length
+            // refusal (the corpus's concatenated-module case).
             let size = r.read_u32()? as usize;
-            if size > r.remaining() {
-                // A declared size past the input is the length refusal,
-                // distinct from a mid-field truncation (the corpus's
-                // concatenated-module case).
+            if size > r.bytes.len() {
                 return Err(DecodeError::LengthOutOfBounds);
             }
-            let content = r.read_bytes(size)?;
+            let start = r.pos;
             if id == SEC_CUSTOM {
                 // Custom sections are skipped everywhere; their names
                 // must still be well-formed UTF-8 per the 1.0 spec
-                // (the corpus's utf8-custom-section-id battery).
-                let mut cr = Reader::new(content);
-                let _name = cr.read_name()?;
+                // (the corpus's utf8-custom-section-id battery). The
+                // payload skip targets the section's declared end: a
+                // name that over-consumes it, or an end beyond the
+                // buffer, is the truncation refusal.
+                let _name = r.read_name()?;
+                let end = start + size;
+                if r.pos > end || end > r.bytes.len() {
+                    return Err(DecodeError::UnexpectedEnd);
+                }
+                r.pos = end;
                 continue;
             }
             if id == 12 {
@@ -323,96 +340,15 @@ impl Module {
                 return Err(DecodeError::SectionOutOfOrder(id));
             }
             last_section = Some(id);
-            let mut cr = Reader::new(content);
-            match id {
-                SEC_TYPE => decode_type_section(&mut cr, &mut module)?,
-                SEC_IMPORT => decode_import_section(&mut cr, &mut module)?,
-                SEC_FUNCTION => {
-                    let n = cr.read_count()?;
-                    module.func_types = Vec::with_capacity(cr.bounded(n));
-                    for _ in 0..n {
-                        module.func_types.push(cr.read_u32()?);
-                    }
-                }
-                SEC_TABLE => {
-                    let n = cr.read_count()?;
-                    module.tables = Vec::with_capacity(cr.bounded(n));
-                    for _ in 0..n {
-                        module.tables.push(cr.read_table_type()?);
-                    }
-                }
-                SEC_MEMORY => {
-                    let n = cr.read_count()?;
-                    module.memories = Vec::with_capacity(cr.bounded(n));
-                    for _ in 0..n {
-                        module.memories.push(cr.read_memory_type()?);
-                    }
-                }
-                SEC_GLOBAL => {
-                    let n = cr.read_count()?;
-                    module.globals = Vec::with_capacity(cr.bounded(n));
-                    for _ in 0..n {
-                        let ty = cr.read_global_type()?;
-                        let init = decode_expr(&mut cr)?;
-                        module.globals.push(Global { ty, init });
-                    }
-                }
-                SEC_EXPORT => {
-                    let n = cr.read_count()?;
-                    module.exports = Vec::with_capacity(cr.bounded(n));
-                    for _ in 0..n {
-                        let name = cr.read_name()?;
-                        let kind = cr.read_u8()?;
-                        let index = cr.read_u32()?;
-                        let desc = match kind {
-                            0x00 => ExportDesc::Func(index),
-                            0x01 => ExportDesc::Table(index),
-                            0x02 => ExportDesc::Memory(index),
-                            0x03 => ExportDesc::Global(index),
-                            _ => return Err(DecodeError::UnknownOpcode(kind)),
-                        };
-                        module.exports.push(Export { name, desc });
-                    }
-                }
-                SEC_START => module.start = Some(cr.read_u32()?),
-                SEC_ELEMENT => {
-                    let n = cr.read_count()?;
-                    module.elems = Vec::with_capacity(cr.bounded(n));
-                    for _ in 0..n {
-                        let offset = decode_expr(&mut cr)?;
-                        let m = cr.read_count()?;
-                        let mut funcs = Vec::with_capacity(cr.bounded(m));
-                        for _ in 0..m {
-                            funcs.push(cr.read_u32()?);
-                        }
-                        module.elems.push(ElemSegment { offset, funcs });
-                    }
-                }
-                SEC_CODE => {
-                    let n = cr.read_count()?;
-                    module.code = Vec::with_capacity(cr.bounded(n));
-                    for _ in 0..n {
-                        let body_size = cr.read_u32()? as usize;
-                        let body_bytes = cr.read_bytes(body_size)?;
-                        module.code.push(decode_func_body(body_bytes)?);
-                    }
-                }
-                SEC_DATA => {
-                    let n = cr.read_count()?;
-                    module.datas = Vec::with_capacity(cr.bounded(n));
-                    for _ in 0..n {
-                        let offset = decode_expr(&mut cr)?;
-                        let m = cr.read_u32()? as usize;
-                        let bytes = cr.read_bytes(m)?;
-                        module.datas.push(DataSegment {
-                            offset,
-                            bytes: bytes.to_vec(),
-                        });
-                    }
-                }
-                _ => unreachable!("ids <= SEC_DATA and != SEC_CUSTOM are matched above"),
-            }
-            if !cr.is_empty() {
+            // Known sections parse their fields against the WHOLE
+            // input: the corpus's LEB battery reads immediates that
+            // cross their section's declared end and refuses them on
+            // the integer canon, not on a truncation — the declared
+            // end is checked after the fields parse (the reference's
+            // `sized` post-check).
+            let end = start + size;
+            decode_known_section(id, &mut r, &mut module)?;
+            if r.pos != end {
                 return Err(DecodeError::SectionSizeMismatch);
             }
         }
@@ -422,6 +358,112 @@ impl Module {
         }
         Ok(module)
     }
+}
+
+/// Decodes one known section's fields against the whole-input
+/// reader (the section-end discipline is the caller's — DIALECT.md
+/// §1). Vector counts are bounded-reserved against the reader.
+fn decode_known_section(
+    id: u8,
+    r: &mut Reader<'_>,
+    module: &mut Module,
+) -> Result<(), DecodeError> {
+    match id {
+        SEC_TYPE => decode_type_section(r, module)?,
+        SEC_IMPORT => decode_import_section(r, module)?,
+        SEC_FUNCTION => {
+            let n = r.read_count()?;
+            module.func_types = Vec::with_capacity(r.bounded(n));
+            for _ in 0..n {
+                module.func_types.push(r.read_u32()?);
+            }
+        }
+        SEC_TABLE => {
+            let n = r.read_count()?;
+            module.tables = Vec::with_capacity(r.bounded(n));
+            for _ in 0..n {
+                module.tables.push(r.read_table_type()?);
+            }
+        }
+        SEC_MEMORY => {
+            let n = r.read_count()?;
+            module.memories = Vec::with_capacity(r.bounded(n));
+            for _ in 0..n {
+                module.memories.push(r.read_memory_type()?);
+            }
+        }
+        SEC_GLOBAL => {
+            let n = r.read_count()?;
+            module.globals = Vec::with_capacity(r.bounded(n));
+            for _ in 0..n {
+                let ty = r.read_global_type()?;
+                let init = decode_expr(r)?;
+                module.globals.push(Global { ty, init });
+            }
+        }
+        SEC_EXPORT => {
+            let n = r.read_count()?;
+            module.exports = Vec::with_capacity(r.bounded(n));
+            for _ in 0..n {
+                let name = r.read_name()?;
+                let kind = r.read_u8()?;
+                let index = r.read_u32()?;
+                let desc = match kind {
+                    0x00 => ExportDesc::Func(index),
+                    0x01 => ExportDesc::Table(index),
+                    0x02 => ExportDesc::Memory(index),
+                    0x03 => ExportDesc::Global(index),
+                    _ => return Err(DecodeError::UnknownOpcode(kind)),
+                };
+                module.exports.push(Export { name, desc });
+            }
+        }
+        SEC_START => module.start = Some(r.read_u32()?),
+        SEC_ELEMENT => {
+            let n = r.read_count()?;
+            module.elems = Vec::with_capacity(r.bounded(n));
+            for _ in 0..n {
+                let table = r.read_u32()?;
+                let offset = decode_expr(r)?;
+                let m = r.read_count()?;
+                let mut funcs = Vec::with_capacity(r.bounded(m));
+                for _ in 0..m {
+                    funcs.push(r.read_u32()?);
+                }
+                module.elems.push(ElemSegment {
+                    table,
+                    offset,
+                    funcs,
+                });
+            }
+        }
+        SEC_CODE => {
+            let n = r.read_count()?;
+            module.code = Vec::with_capacity(r.bounded(n));
+            for _ in 0..n {
+                let body_size = r.read_count()?;
+                let body_bytes = r.read_bytes(body_size)?;
+                module.code.push(decode_func_body(body_bytes)?);
+            }
+        }
+        SEC_DATA => {
+            let n = r.read_count()?;
+            module.datas = Vec::with_capacity(r.bounded(n));
+            for _ in 0..n {
+                let memory = r.read_u32()?;
+                let offset = decode_expr(r)?;
+                let m = r.read_count()?;
+                let bytes = r.read_bytes(m)?;
+                module.datas.push(DataSegment {
+                    memory,
+                    offset,
+                    bytes: bytes.to_vec(),
+                });
+            }
+        }
+        _ => unreachable!("ids <= SEC_DATA and != SEC_CUSTOM are matched by the caller"),
+    }
+    Ok(())
 }
 
 fn decode_type_section(cr: &mut Reader<'_>, module: &mut Module) -> Result<(), DecodeError> {
@@ -875,10 +917,17 @@ impl<'a> Reader<'a> {
         Ok([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
     }
 
-    /// A vector count (a u32). Never trusted for preallocation: see
-    /// [`Reader::bounded`].
+    /// A vector count (the reference's `len32`: a u32 bounded by the
+    /// TOTAL buffer length — a count beyond it is the length
+    /// refusal; a count within it but past the remaining bytes
+    /// truncates in the item reads). Never trusted for
+    /// preallocation: see [`Reader::bounded`].
     fn read_count(&mut self) -> Result<usize, DecodeError> {
-        Ok(self.read_u32()? as usize)
+        let n = self.read_u32()? as usize;
+        if n > self.bytes.len() {
+            return Err(DecodeError::LengthOutOfBounds);
+        }
+        Ok(n)
     }
 
     /// A safe reservation hint for a decoded vector of `n` elements:
@@ -991,7 +1040,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A well-formed-UTF-8 name (length-prefixed).
+    /// A well-formed-UTF-8 name (length-prefixed, the length bounded
+    /// by the total buffer per the reference's `len32`).
     fn read_name(&mut self) -> Result<String, DecodeError> {
         let n = self.read_count()?;
         let bytes = self.read_bytes(n)?;
