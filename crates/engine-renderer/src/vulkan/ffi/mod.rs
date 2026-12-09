@@ -30,6 +30,7 @@
 #![allow(dead_code)]
 
 pub(crate) mod platform;
+pub(crate) mod signatures;
 pub(crate) mod tables;
 pub(crate) mod types;
 pub(crate) mod wrappers;

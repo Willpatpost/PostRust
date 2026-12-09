@@ -6829,13 +6829,20 @@ pub type PFN_vkInternalFreeNotification = Option<
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml type category="funcpointer" name="PFN_vkReallocationFunction" — signature transcribed from the
 /// registry's own argument list (VKAPI_PTR = extern "system").
 pub type PFN_vkReallocationFunction = Option<
-    unsafe extern "system" fn(*mut c_void, *mut c_void, usize, usize, SystemAllocationScope) -> (),
+    unsafe extern "system" fn(
+        *mut c_void,
+        *mut c_void,
+        usize,
+        usize,
+        SystemAllocationScope,
+    ) -> *mut c_void,
 >;
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml type category="funcpointer" name="PFN_vkAllocationFunction" — signature transcribed from the
 /// registry's own argument list (VKAPI_PTR = extern "system").
-pub type PFN_vkAllocationFunction =
-    Option<unsafe extern "system" fn(*mut c_void, usize, usize, SystemAllocationScope) -> ()>;
+pub type PFN_vkAllocationFunction = Option<
+    unsafe extern "system" fn(*mut c_void, usize, usize, SystemAllocationScope) -> *mut c_void,
+>;
 
 /// VK 1.0 · Khronos Vulkan registry, tag v1.3.281 (Apache-2.0 OR MIT) · vk.xml type category="funcpointer" name="PFN_vkFreeFunction" — signature transcribed from the
 /// registry's own argument list (VKAPI_PTR = extern "system").
@@ -7206,7 +7213,6 @@ pub type PFN_vkCreateShaderModule = unsafe extern "system" fn(
 /// (PFN naming per the vulkan_core.h convention; extern "system" = VKAPI_PTR).
 pub type PFN_vkCreateSwapchainKHR = unsafe extern "system" fn(
     Device,
-    *const SwapchainCreateInfoKHR,
     *const SwapchainCreateInfoKHR,
     *const AllocationCallbacks,
     *mut SwapchainKHR,

@@ -125,11 +125,13 @@ state (line numbers from the current tree):
 | # | Failure point | Objects alive at the rung | Destroyed (in order) | Owners |
 |---|---|---|---|---|
 | 1 | SDL surface creation fails (`context.rs:648`) | instance | instance | `Instance::destroy_instance` (our chain) |
+| 1a | **`InstanceTable::load` refuses after `vkCreateInstance` succeeded** (the Ergo review round's finding 3 — a loader present but missing one instance-level entry; `wrappers.rs`'s create rung) | instance | instance | `Instance::destroy_instance` resolved through the bootstrap's GIPA and called INSIDE the constructor (the wrapper created the handle and cannot return it — it is the one owner on this path; the handle never leaves the scope, so no caller can double-destroy). Witness: `failure_rungs::instance_table_failure_destroys_the_created_instance_exactly_once` (the scripted-GIPA battery). |
 | 1b | `SurfaceLoader::new` refuses (the pathological arm — a spec-violating loader returning NULL for enabled extension functions; unreachable with a conforming loader: a live surface implies VK_KHR_surface implies all five pointers) | surface, instance | surface, instance | surface: the ash `surface_ext` loader (the ONLY `vkDestroySurfaceKHR` available on this arm — the named seam, §3 seam 3); instance: `Instance::destroy_instance` (our chain) |
 | 2 | messenger creation fails (`context.rs:728-729`) | surface, instance | surface, instance | `SurfaceLoader::destroy_surface` + `Instance::destroy_instance` (our chain) |
 | 3 | `pick_physical_device` errors (`context.rs:753-756`) | messenger?, surface, instance | messenger (if non-null), surface, instance | `DebugUtilsLoader::destroy_debug_utils_messenger` + surface/instance owners (our chain) |
 | 4 | no qualifying device (`context.rs:766-769`) | messenger?, surface, instance | same as rung 3 | same as rung 3 |
 | 5 | `create_device` errors (`context.rs:858-861`) | messenger?, surface, instance | same as rung 3 (the device does not exist — the failure is pre-construction) | same as rung 3 |
+| 5a | **`DeviceTable::load` refuses after `vkCreateDevice` succeeded** (the Ergo review round's finding 3 — the device EXISTS but the table cannot load; without this rung the caller's ladder would destroy the INSTANCE with a live device attached — the spec's object-model violation the review named) | messenger?, surface, instance, DEVICE | messenger (if non-null), surface, instance + the DEVICE FIRST | `Device::destroy_device` resolved through the instance's GIPA (`vkDestroyDevice` is device-level but GIPA(instance) resolves any dispatchable command) and called INSIDE `create_device` — then the normal ladder rung for the caller's objects. Witness: `failure_rungs::device_table_failure_destroys_the_created_device_exactly_once`. |
 | 6 | pipeline-cache creation fails (`context.rs:921-925`) | messenger?, device, surface, instance | messenger (if non-null), device, surface, instance | `DebugUtilsLoader` + `Device::destroy_device` (our chain) + surface/instance owners |
 | 7 | the teardown manifest (`destroy()`, `context.rs:1791+`) | messenger?, pipeline_cache, device, surface, instance | messenger (if non-null) → pipeline_cache → device → surface → instance | messenger: our `DebugUtilsLoader`; surface: our `SurfaceLoader`; pipeline_cache/device/instance: the ash veneers (the same raw handles, the same loader pointers — each object still destroyed exactly once by its manifest rung) |
 
@@ -405,3 +407,64 @@ tests.**
 - The seam inventory is the L2b state's seams — L3's landings add/close
   seams as neighbors migrate; the final landing removes ash AND every
   remaining seam atomically (design §9).
+---
+
+## 5. The Ergo review round (2026-12-09) — the four findings and their fixes
+
+The review of PR #216 returned REQUEST-CHANGES with three code defects and
+one doc/impl mismatch; all four are fixed at the review-round commits, each
+with the discipline the review asked the landing to bank:
+
+1. **BLOCKER — wrong PFN signatures** (types.rs): `PFN_vkCreateSwapchainKHR`
+   carried FIVE parameters (the duplicated create-info traces to the
+   REGISTRY'S OWN DATA at tag v1.3.281 — vk.xml declares `pCreateInfo`
+   twice, the second with `api="vulkansc"`, the Vulkan-SC profile variant
+   the transcription's naming law drops; the L2a PFN missed the filter
+   there); `PFN_vkAllocationFunction`/`PFN_vkReallocationFunction`
+   returned `()` instead of `*mut c_void` (ash definitions.rs:527-544 and
+   the registry both say `void*`). **The discipline that makes the class
+   impossible to recur: `ffi/signatures.rs` — 99 compile-time signature
+   probes generated FROM vk.xml by an independent fail-closed generator
+   (`~/.local/state/opencode/wave-e5-evidence/gen-signatures.py`), each
+   assigning a registry-derived expected shape to the transcription's PFN
+   alias. A wrong param count, duplication, order, or return type is a
+   COMPILE ERROR — the class the size/align battery is blind to (any two
+   fn pointers are pointer-sized). RED doctor: re-breaking the swapchain
+   PFN fails compilation with a self-describing error
+   (`l2b-red-doctor-signatures.txt`). The probe generation itself caught
+   the vulkansc duplication BEFORE the doctor did.
+2. **HIGH — enumeration not ash-equivalent** (wrappers.rs's `enumerate`):
+   one fill + `Err(INCOMPLETE)` where ash retries, and the original-length
+   vector kept phantom default-filled entries when the driver writes a
+   smaller final count. Fixed to ash's exact `read_into_defaulted_vector`
+   loop (prelude.rs): the count/fill pair repeats on INCOMPLETE; on
+   SUCCESS the vector truncates to the WRITTEN count. Witnesses: the four
+   `enumeration_*` tests (retry-until-complete, truncate-on-shrink,
+   count-query error, empty list).
+3. **HIGH — create-success + table-load-failure leaked live handles**
+   (wrappers.rs): `create_instance`/`create_device` returned the typed
+   refusal via `?` AFTER the Vulkan object existed — the instance leaked,
+   and the device path let the caller's ladder destroy the instance with
+   a live device attached. Fixed with the two rungs 1a/5a above (the
+   constructor destroys its own just-created handle through the GIPA
+   chain before the refusal escapes) + the scripted-GIPA failure-rungs
+   battery proving exactly-once by the correct owner. The seam:
+   `create_instance_with_gipa` (the battery's injection point; production
+   passes the bootstrap's real GIPA).
+4. **LOW — loader diagnostics overclaim** (platform.rs): the docs claimed
+   post-dlsym dlerror capture/disambiguation; `symbol()` only clears
+   dlerror and merges the two NULL arms. The DOC is corrected to the
+   merged-None semantics — ash's own exact behavior
+   (`StaticFn::load_checked` maps both the lookup error and the null
+   symbol value to the same null pointer; entry.rs:330-340) — with the
+   open-failure path's capture (which IS implemented) distinguished.
+
+Also fixed in the round (found by the lead while landing the rung battery):
+`LibraryHandle`'s Drop now skips a NULL inner handle — only the battery's
+unopened handle ever holds one (production opens fail before
+construction), and `dlclose(NULL)` is not a POSIX contract; without the
+guard a panicking test's unwind-drop segfaulted.
+
+**The count pin moves once more with this round:** the renderer suite is
+**447/0/0** (441 + 4 enumerate-semantics tests + 2 failure-rung tests;
+every existing test untouched).

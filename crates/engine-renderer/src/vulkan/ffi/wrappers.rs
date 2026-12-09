@@ -164,31 +164,49 @@ fn gdpa_resolver(
 }
 
 /// The two-call enumeration protocol (count, then fill) shared by every
-/// list-returning command — the shape ash's own `read_into_uninitialized_vector`
-/// helpers implement, with the buffer default-filled instead of
-/// MaybeUninit (the values are overwritten by the fill call on success; a
-/// failed fill returns before any read). `null_value` seeds the buffer
-/// (handles seed null; data structs seed their `Default`).
+/// list-returning command — ash's exact `read_into_defaulted_vector`
+/// semantics (prelude.rs): the count/fill pair REPEATS while the driver
+/// returns INCOMPLETE (the count grew between calls), and on success the
+/// vector's length is set to the count the driver WROTE — a driver
+/// writing fewer items than requested truncates the default-filled tail
+/// (phantom entries are never returned). `null_value` seeds the buffer
+/// (handles seed null; data structs seed their `Default`); a failed
+/// count query or a non-INCOMPLETE fill error returns before any read.
 fn enumerate<T: Copy>(
     null_value: T,
     mut call: impl FnMut(*mut u32, *mut T) -> types::Result,
 ) -> Result<Vec<T>, types::Result> {
-    let mut count: u32 = 0;
-    // SAFETY (the caller's block names the command): the count query writes
-    // only `count`; a null data pointer is the registry's documented
-    // count-only form.
-    let result = call(&mut count, null_mut());
-    if result != types::Result::SUCCESS {
-        return Err(result);
-    }
-    let mut items = vec![null_value; count as usize];
-    if count > 0 {
-        let result = call(&mut count, items.as_mut_ptr());
+    loop {
+        let mut count: u32 = 0;
+        // SAFETY (the caller's block names the command): the count query
+        // writes only `count`; a null data pointer is the registry's
+        // documented count-only form.
+        let result = call(&mut count, null_mut());
         if result != types::Result::SUCCESS {
             return Err(result);
         }
+        let mut items = vec![null_value; count as usize];
+        if count == 0 {
+            return Ok(items);
+        }
+        // SAFETY: `items` holds `count` default-filled values; the fill
+        // call overwrites a prefix of them and updates `count` to the
+        // number actually written.
+        let result = call(&mut count, items.as_mut_ptr());
+        if result == types::Result::INCOMPLETE {
+            // The count grew between the two calls — retry the pair at
+            // the fresh count (ash's loop; the buffer is re-seeded).
+            continue;
+        }
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        // The driver may have written FEWER than requested — truncate to
+        // the written count (ash's `set_vec_len_on_success`; the
+        // default-filled tail never escapes as phantom entries).
+        items.truncate(count as usize);
+        return Ok(items);
     }
-    Ok(items)
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +326,21 @@ impl Entry {
         &self,
         create_info: &types::InstanceCreateInfo,
     ) -> Result<Instance, RendererError> {
+        self.create_instance_with_gipa(create_info, self.table.get_instance_proc_addr)
+    }
+
+    /// The GIPA-injectable create seam — the battery's vehicle for the
+    /// create-succeeded/table-failed rung (a scripted GIPA serves the
+    /// create + the destroy-name fetch, omits one table entry, and
+    /// records the destroy call). The production `create_instance` is
+    /// this seam with the bootstrap's real GIPA; the destroy rung below
+    /// resolves `vkDestroyInstance` through the SAME gipa (the created
+    /// handle's own resolution path).
+    pub(crate) fn create_instance_with_gipa(
+        &self,
+        create_info: &types::InstanceCreateInfo,
+        gipa: types::PFN_vkGetInstanceProcAddr,
+    ) -> Result<Instance, RendererError> {
         let mut handle = types::Instance::null();
         // SAFETY: the live loader's entry command; `create_info` and its
         // pNext chain reference caller-owned locals alive for the call;
@@ -322,10 +355,38 @@ impl Entry {
                 "create_instance: {result:?}"
             )));
         }
-        let table = InstanceTable::load(&mut gipa_resolver(
-            self.table.get_instance_proc_addr,
-            handle,
-        ))?;
+        let table = match InstanceTable::load(&mut gipa_resolver(gipa, handle)) {
+            Ok(table) => table,
+            Err(error) => {
+                // The create-succeeded/table-failed rung (the Ergo
+                // review's finding 3): the instance EXISTS but cannot be
+                // returned — this constructor is its ONE owner on this
+                // path, so it destroys it through the bootstrap's GIPA
+                // (vkDestroyInstance is instance-level; the fetch needs
+                // no table) BEFORE the typed refusal escapes. No path
+                // leaks; no caller can double-destroy (the handle never
+                // left this scope).
+                // SAFETY: GIPA on the just-created valid instance for the
+                // registry's destroy name — a non-null return is the
+                // loader's vkDestroyInstance; the instance handle is this
+                // scope's own, alive; allocation callbacks null.
+                let destroy = unsafe { gipa(handle, c"vkDestroyInstance".as_ptr()) };
+                if let Some(destroy) = destroy {
+                    // SAFETY: the transmute reinterprets the loader's
+                    // void-function pointer as the transcribed PFN shape —
+                    // the ABI-identical registry signature (the signature
+                    // probes pin the PFN shape; ash's own extension
+                    // loaders use the same reinterpretation).
+                    let destroy: types::PFN_vkDestroyInstance =
+                        unsafe { core::mem::transmute(destroy) };
+                    // SAFETY: the instance is this scope's own created
+                    // handle, alive; allocation callbacks null; the
+                    // destroy call is the rung's exactly-once owner.
+                    unsafe { destroy(handle, null()) };
+                }
+                return Err(error);
+            }
+        };
         Ok(Instance {
             handle,
             table,
@@ -498,7 +559,40 @@ impl Instance {
         if result != types::Result::SUCCESS {
             return Err(RendererError::Vulkan(format!("create_device: {result:?}")));
         }
-        let table = DeviceTable::load(&mut gdpa_resolver(self.table.get_device_proc_addr, handle))?;
+        let table =
+            match DeviceTable::load(&mut gdpa_resolver(self.table.get_device_proc_addr, handle)) {
+                Ok(table) => table,
+                Err(error) => {
+                    // The create-succeeded/table-failed rung (the Ergo review's
+                    // finding 3): the device EXISTS but cannot be returned —
+                    // this constructor is its ONE owner on this path, so it
+                    // destroys it BEFORE the typed refusal escapes (through
+                    // the instance's GIPA: vkDestroyDevice is device-level but
+                    // GIPA(instance) resolves any dispatchable command — the
+                    // spec-legal fetch, tables.rs's module doc). Without this
+                    // rung the caller's ladder would destroy the INSTANCE with
+                    // a live device attached — the spec's object-model
+                    // violation the review named.
+                    // SAFETY: GIPA on the live instance (this wrapper's own)
+                    // for the registry's destroy name; the device handle is
+                    // this scope's own, alive; allocation callbacks null.
+                    let destroy = unsafe { (self.gipa)(self.handle, c"vkDestroyDevice".as_ptr()) };
+                    if let Some(destroy) = destroy {
+                        // SAFETY: the transmute reinterprets the loader's
+                        // void-function pointer as the transcribed PFN shape —
+                        // the ABI-identical registry signature (the signature
+                        // probes pin the PFN shape; ash's extension loaders
+                        // use the same reinterpretation).
+                        let destroy: types::PFN_vkDestroyDevice =
+                            unsafe { core::mem::transmute(destroy) };
+                        // SAFETY: the device is this scope's own created
+                        // handle, alive; allocation callbacks null; the
+                        // destroy call is the rung's exactly-once owner.
+                        unsafe { destroy(handle, null()) };
+                    }
+                    return Err(error);
+                }
+            };
         Ok(Device { handle, table })
     }
 
@@ -749,5 +843,358 @@ impl DebugUtilsLoader {
         // messenger is destroyed before the instance on every path (the
         // manifest's destruction ladder).
         unsafe { (self.table.destroy_debug_utils_messenger_ext)(self.instance, messenger, null()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::enumerate;
+    use crate::vulkan::ffi::types;
+
+    /// A scripted two-call driver: the count query (null data pointer)
+    /// reports the next queued count; the fill call (non-null pointer)
+    /// writes `written` values, updates the count param to `written`,
+    /// and returns the queued result.
+    struct ScriptedDriver {
+        count_query_result: types::Result,
+        counts: Vec<u32>,
+        fill_results: Vec<types::Result>,
+        written: u32,
+        fill_calls: usize,
+    }
+
+    impl ScriptedDriver {
+        fn call(&mut self, count: *mut u32, data: *mut u64) -> types::Result {
+            if data.is_null() {
+                // SAFETY: the count query's out-pointer is the wrapper's
+                // own local (the two-call protocol's first arm).
+                unsafe { *count = self.counts[0] };
+                self.counts.remove(0);
+                self.count_query_result
+            } else {
+                self.fill_calls += 1;
+                for i in 0..self.written as usize {
+                    // SAFETY: the fill's data pointer is the vector the
+                    // enumerate helper allocated at the queued count; the
+                    // written prefix stays within it.
+                    unsafe { *data.add(i) = (i + 1) as u64 };
+                }
+                // SAFETY: as the count arm — the fill updates the count.
+                unsafe { *count = self.written };
+                self.fill_results.remove(0)
+            }
+        }
+    }
+
+    /// ash's retry law: an INCOMPLETE fill (the count grew between the
+    /// two calls) repeats the count/fill pair — never surfaces INCOMPLETE
+    /// to the caller, never reads the stale buffer.
+    #[test]
+    fn enumeration_retries_until_the_driver_completes() {
+        let mut driver = ScriptedDriver {
+            count_query_result: types::Result::SUCCESS,
+            counts: vec![2, 3],
+            fill_results: vec![types::Result::INCOMPLETE, types::Result::SUCCESS],
+            written: 3,
+            fill_calls: 0,
+        };
+        let items = enumerate(0u64, |count, data| driver.call(count, data))
+            .expect("the retried enumeration completes");
+        assert_eq!(items, vec![1, 2, 3], "the fresh count's fill is returned");
+        assert_eq!(driver.fill_calls, 2, "the INCOMPLETE fill retried once");
+    }
+
+    /// The count-shrink law: a driver writing FEWER items than requested
+    /// (a SUCCESS fill with a smaller final count) truncates the
+    /// default-filled tail — phantom seed entries never escape.
+    #[test]
+    fn enumeration_truncates_when_the_driver_writes_fewer_than_requested() {
+        let mut driver = ScriptedDriver {
+            count_query_result: types::Result::SUCCESS,
+            counts: vec![5],
+            fill_results: vec![types::Result::SUCCESS],
+            written: 2,
+            fill_calls: 0,
+        };
+        let items = enumerate(0u64, |count, data| driver.call(count, data))
+            .expect("the shrunk fill still succeeds");
+        assert_eq!(
+            items,
+            vec![1, 2],
+            "exactly the written items — no phantom tail"
+        );
+    }
+
+    /// A failed count query returns the typed error before any buffer
+    /// exists (the caller's fail-closed path).
+    #[test]
+    fn enumeration_propagates_count_query_errors() {
+        let mut driver = ScriptedDriver {
+            count_query_result: types::Result::ERROR_INITIALIZATION_FAILED,
+            counts: vec![4],
+            fill_results: vec![],
+            written: 0,
+            fill_calls: 0,
+        };
+        let err = enumerate(0u64, |count, data| driver.call(count, data))
+            .expect_err("the count query's error propagates");
+        assert_eq!(err, types::Result::ERROR_INITIALIZATION_FAILED);
+        assert_eq!(driver.fill_calls, 0, "no fill call was made");
+    }
+
+    /// A zero count short-circuits to the empty vector (the registry's
+    /// empty-list form).
+    #[test]
+    fn enumeration_returns_empty_for_a_zero_count() {
+        let mut driver = ScriptedDriver {
+            count_query_result: types::Result::SUCCESS,
+            counts: vec![0],
+            fill_results: vec![],
+            written: 0,
+            fill_calls: 0,
+        };
+        let items = enumerate(0u64, |count, data| driver.call(count, data))
+            .expect("an empty enumeration succeeds");
+        assert!(items.is_empty());
+        assert_eq!(driver.fill_calls, 0);
+    }
+}
+
+/// The create-succeeded/table-failed rungs' battery (the Ergo review's
+/// finding 3): a scripted GIPA serves the creates and the destroy-name
+/// fetches, omits exactly one table entry to trip the fail-closed load,
+/// and records the destroy calls — the exactly-once, correct-owner
+/// witness the gate artifact's rung table claims.
+#[cfg(test)]
+mod failure_rungs {
+    use super::*;
+    use crate::vulkan::ffi::platform::LibraryHandle;
+    use crate::vulkan::ffi::tables::EntryTable;
+    use crate::vulkan::ffi::types;
+    use core::ffi::c_char;
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+    static DESTROY_COUNT: AtomicU32 = AtomicU32::new(0);
+    static LAST_DESTROYED: AtomicU64 = AtomicU64::new(0);
+
+    fn reset() {
+        DESTROY_COUNT.store(0, Ordering::SeqCst);
+        LAST_DESTROYED.store(0, Ordering::SeqCst);
+    }
+
+    /// The recorded `vkDestroyInstance` fake — the rung's witness.
+    unsafe extern "system" fn fake_destroy_instance(
+        instance: types::Instance,
+        _allocator: *const types::AllocationCallbacks,
+    ) {
+        DESTROY_COUNT.fetch_add(1, Ordering::SeqCst);
+        LAST_DESTROYED.store(instance.as_raw(), Ordering::SeqCst);
+    }
+
+    /// The recorded `vkDestroyDevice` fake — the device rung's witness.
+    unsafe extern "system" fn fake_destroy_device(
+        device: types::Device,
+        _allocator: *const types::AllocationCallbacks,
+    ) {
+        DESTROY_COUNT.fetch_add(1, Ordering::SeqCst);
+        LAST_DESTROYED.store(device.as_raw(), Ordering::SeqCst);
+    }
+
+    /// The generic never-called stub every other table slot receives
+    /// (the fail-closed loaders only null-check; the shapes are pinned
+    /// by the signature probes, the values never fire in these tests).
+    unsafe extern "system" fn stub() {}
+
+    /// The scripted GIPA: serves the destroy fns, omits ONE configurable
+    /// instance-level name (the omitted entry trips the table load), and
+    /// stubs everything else.
+    unsafe extern "system" fn fake_gipa(
+        instance: types::Instance,
+        name: *const c_char,
+    ) -> types::PFN_vkVoidFunction {
+        // SAFETY: the name is one of this module's own NUL-terminated
+        // literals (the tables' load names or the rung's destroy fetch).
+        let name = unsafe { CStr::from_ptr(name) };
+        let omitted = OMITTED_INSTANCE_ENTRY.load(Ordering::SeqCst);
+        let omitted_name: &CStr = match omitted {
+            1 => c"vkEnumeratePhysicalDevices",
+            _ => c"\u{1}never-a-name",
+        };
+        if name == omitted_name {
+            return None;
+        }
+        if name == c"vkDestroyInstance" {
+            // SAFETY: the fake's pointer reinterpreted as the void-fn PFN the
+            // GIPA contract returns — pointer-sized, called only through the
+            // matching transmute at the consumer.
+            return unsafe {
+                core::mem::transmute::<types::PFN_vkDestroyInstance, types::PFN_vkVoidFunction>(
+                    fake_destroy_instance,
+                )
+            };
+        }
+        if name == c"vkDestroyDevice" {
+            // SAFETY: the fake's pointer reinterpreted as the void-fn PFN the
+            // GIPA contract returns — pointer-sized, called only through the
+            // matching transmute at the consumer.
+            return unsafe {
+                core::mem::transmute::<types::PFN_vkDestroyDevice, types::PFN_vkVoidFunction>(
+                    fake_destroy_device,
+                )
+            };
+        }
+        if name == c"vkGetDeviceProcAddr" {
+            // SAFETY: the fake's pointer reinterpreted as the void-fn PFN the
+            // GIPA contract returns — pointer-sized, called only through the
+            // matching transmute at the consumer.
+            return unsafe {
+                core::mem::transmute::<types::PFN_vkGetDeviceProcAddr, types::PFN_vkVoidFunction>(
+                    fake_gdpa,
+                )
+            };
+        }
+        if name == c"vkCreateDevice" {
+            // SAFETY: the fake's pointer reinterpreted as the void-fn PFN the
+            // GIPA contract returns — pointer-sized, called only through the
+            // matching transmute at the consumer.
+            return unsafe {
+                core::mem::transmute::<types::PFN_vkCreateDevice, types::PFN_vkVoidFunction>(
+                    fake_create_device,
+                )
+            };
+        }
+        let _ = instance;
+        Some(stub)
+    }
+
+    static OMITTED_INSTANCE_ENTRY: AtomicU32 = AtomicU32::new(0);
+
+    /// The scripted GDPA (fetched through the fake GIPA — the spec-legal
+    /// chain): omits ONE device-level name; stubs everything else.
+    unsafe extern "system" fn fake_gdpa(
+        _device: types::Device,
+        name: *const c_char,
+    ) -> types::PFN_vkVoidFunction {
+        // SAFETY: as `fake_gipa`.
+        let name = unsafe { CStr::from_ptr(name) };
+        if name == c"vkFreeMemory" {
+            return None;
+        }
+        Some(stub)
+    }
+
+    /// The scripted `vkCreateInstance` — writes the marker handle.
+    unsafe extern "system" fn fake_create_instance(
+        _create_info: *const types::InstanceCreateInfo,
+        _allocator: *const types::AllocationCallbacks,
+        out_instance: *mut types::Instance,
+    ) -> types::Result {
+        // SAFETY: the out-pointer is the wrapper's own local.
+        unsafe { *out_instance = types::Instance::from_raw(0x_C0FF_EE01) };
+        types::Result::SUCCESS
+    }
+
+    /// The scripted `vkCreateDevice` — writes the marker handle.
+    unsafe extern "system" fn fake_create_device(
+        _physical_device: types::PhysicalDevice,
+        _create_info: *const types::DeviceCreateInfo,
+        _allocator: *const types::AllocationCallbacks,
+        out_device: *mut types::Device,
+    ) -> types::Result {
+        // SAFETY: the out-pointer is the wrapper's own local.
+        unsafe { *out_device = types::Device::from_raw(0x_C0FF_EE02) };
+        types::Result::SUCCESS
+    }
+
+    fn battery_entry() -> Entry {
+        Entry {
+            library: LibraryHandle::unopened_for_battery(),
+            table: EntryTable {
+                get_instance_proc_addr: fake_gipa,
+                enumerate_instance_extension_properties: unsafe {
+                    // SAFETY: the stub pointer reinterpreted as the slot's
+                    // PFN shape — never called in these tests (the load
+                    // only null-checks).
+                    core::mem::transmute::<
+                        unsafe extern "system" fn(),
+                        types::PFN_vkEnumerateInstanceExtensionProperties,
+                    >(stub)
+                },
+                create_instance: fake_create_instance,
+            },
+        }
+    }
+
+    /// THE INSTANCE RUNG: create succeeds, the instance table's load
+    /// refuses (the omitted `vkEnumeratePhysicalDevices`) — the rung
+    /// destroys the JUST-CREATED instance exactly once, by the correct
+    /// owner (this constructor), through the same GIPA chain.
+    #[test]
+    fn instance_table_failure_destroys_the_created_instance_exactly_once() {
+        reset();
+        OMITTED_INSTANCE_ENTRY.store(1, Ordering::SeqCst);
+        let entry = battery_entry();
+        let info = types::InstanceCreateInfo::default();
+        let error = match entry.create_instance_with_gipa(&info, fake_gipa) {
+            Err(error) => error,
+            Ok(_) => panic!("the omitted table entry must refuse construction"),
+        };
+        assert!(
+            matches!(error, crate::RendererError::Vulkan(_)),
+            "the refusal is the typed missing-entry error (the Vulkan arm — \
+             missing_command's documented law)"
+        );
+        assert_eq!(
+            DESTROY_COUNT.load(Ordering::SeqCst),
+            1,
+            "exactly one destroy call"
+        );
+        assert_eq!(
+            LAST_DESTROYED.load(Ordering::SeqCst),
+            0x_C0FF_EE01,
+            "the destroyed handle is the created one"
+        );
+        // The battery Entry drops normally — the null-guarded Drop
+        // (platform.rs) skips the never-opened handle safely.
+        drop(entry);
+    }
+
+    /// THE DEVICE RUNG: create succeeds, the device table's load refuses
+    /// (the omitted `vkFreeMemory`) — the rung destroys the JUST-CREATED
+    /// device exactly once, BEFORE the typed refusal escapes (so no
+    /// caller ladder can destroy the instance with a live device
+    /// attached).
+    #[test]
+    fn device_table_failure_destroys_the_created_device_exactly_once() {
+        reset();
+        OMITTED_INSTANCE_ENTRY.store(0, Ordering::SeqCst);
+        let entry = battery_entry();
+        let info = types::InstanceCreateInfo::default();
+        let instance = entry
+            .create_instance_with_gipa(&info, fake_gipa)
+            .expect("the fully-served instance table loads");
+        // BISECT MARKER
+        let device_info = types::DeviceCreateInfo::default();
+        let error = match instance.create_device(types::PhysicalDevice::from_raw(1), &device_info) {
+            Err(error) => error,
+            Ok(_) => panic!("the omitted device entry must refuse construction"),
+        };
+        println!("bisect: error is {:?}", std::mem::discriminant(&error));
+        assert!(
+            matches!(error, crate::RendererError::Vulkan(_)),
+            "the refusal is the typed missing-entry error (the Vulkan arm — \
+             missing_command's documented law)"
+        );
+        assert_eq!(
+            DESTROY_COUNT.load(Ordering::SeqCst),
+            1,
+            "exactly one destroy call — the device, never anything else"
+        );
+        assert_eq!(
+            LAST_DESTROYED.load(Ordering::SeqCst),
+            0x_C0FF_EE02,
+            "the destroyed handle is the created device"
+        );
+        core::mem::forget(entry);
     }
 }

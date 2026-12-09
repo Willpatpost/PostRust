@@ -26,15 +26,20 @@
 //!   resolution for SDL's process-global loader handle).
 //! - The **dlerror discipline** (libloading's `with_dlerror`, os/unix/
 //!   mod.rs): `dlerror()` is called to CLEAR the thread-local error
-//!   state immediately before `dlsym`, and any failure text is captured
-//!   immediately after the failing call — the only way to distinguish
-//!   "symbol not found" from "symbol's value is NULL" (POSIX leaves the
-//!   NULL return ambiguous; libloading calls the double-check pattern
-//!   "sadly, a little bit racy" — the renderer constructs its Vulkan
-//!   context single-threaded before any loader use, so the race window
-//!   is unreachable in practice). A `dlsym` NULL with a CLEARED dlerror
-//!   means the symbol's value is genuinely NULL — unusable as a
-//!   function pointer, so `symbol()` reports it as missing (fail-closed).
+//!   state immediately before `dlsym` — the documented hygiene for the
+//!   ambiguous NULL return (POSIX leaves "symbol not found" and "the
+//!   symbol's value is NULL" indistinguishable without the double
+//!   check; libloading calls the pattern "sadly, a little bit racy" —
+//!   the renderer constructs its Vulkan context single-threaded before
+//!   any loader use, so the race window is unreachable in practice).
+//!   `symbol()` itself does NOT perform the post-dlsym capture: the two
+//!   arms are MERGED into `None` — exactly ash's own semantic
+//!   (`StaticFn::load_checked` maps both the lookup error and the null
+//!   symbol value to the same null pointer and refuses on null;
+//!   entry.rs:330-340) — and every consumer fail-closes on `None`, so
+//!   the distinction never changes behavior. The OPEN-failure path
+//!   (`LibraryHandle::open`) DOES capture the dlerror text (the refusal
+//!   message carries it).
 //! - The platform sonames mirror ash 0.38.0+1.3.281's `Entry::load`
 //!   table (entry.rs:62-81): `libvulkan.so.1` (Linux/BSD), `libvulkan.
 //!   so` (Android/Fuchsia), `libvulkan.dylib` (macOS/iOS), `vulkan-1.dll`
@@ -263,6 +268,18 @@ unsafe impl Send for LibraryHandle {}
 unsafe impl Sync for LibraryHandle {}
 
 impl LibraryHandle {
+    /// The battery's unopened handle — a null inner reference for test
+    /// Entry constructions whose fake GIPA never touches a real library.
+    /// NEVER dropped through the normal path (the test leaks its Entry
+    /// via `mem::forget` — `dlclose(NULL)` is not a contract this
+    /// wrapper makes), so no close call ever runs on it.
+    #[cfg(test)]
+    pub(crate) fn unopened_for_battery() -> Self {
+        Self {
+            inner: core::ptr::null_mut(),
+        }
+    }
+
     /// Opens the platform's default Vulkan loader by soname (the system
     /// arm — `PLATFORM_LOADER_NAME`). Fail-closed: a null return from
     /// `dlopen`/`LoadLibraryA` becomes a `LoadError` carrying the
@@ -310,11 +327,16 @@ impl LibraryHandle {
     }
 
     /// Looks up a symbol in the library. `None` means the symbol is not
-    /// usable — not found, or (dlerror-cleared null) a symbol whose value
-    /// is genuinely NULL, which no Vulkan entry point can be consumed as.
-    /// The dlerror-disambiguation discipline (clear before, capture after)
-    /// is applied per the module docs; a found symbol is returned as a
-    /// non-null pointer the caller transmutes to a known PFN shape.
+    /// usable for a Vulkan entry point — the two dlsym outcomes (not
+    /// found, or found with a genuinely NULL value) are MERGED here,
+    /// which is exactly ash's own semantic (its `StaticFn::load_checked`
+    /// maps both the `Library::get` error arm and the null symbol value
+    /// to the same null pointer, then refuses on null — entry.rs:330-340;
+    /// no Vulkan entry point can be consumed as a null pointer). The
+    /// pre-call `dlerror()` below clears the thread-local state so a
+    /// later capture by other tooling starts clean; this function does
+    /// NOT itself capture the post-dlsym error text (the distinction
+    /// never changes behavior — both arms fail closed on `None`).
     pub fn symbol(&self, name: &CStr) -> Option<NonNull<c_void>> {
         #[cfg(unix)]
         {
@@ -366,6 +388,13 @@ impl Drop for LibraryHandle {
         // library) is not an error for the owner: the OS keeps the
         // library mapped and the other owner closes it in turn, which is
         // exactly ash's Drop behavior (it ignores dlclose's return too).
+        // A NULL inner never closes: only the battery's unopened handle
+        // holds one (production opens fail before construction — a null
+        // handle cannot exist there), and dlclose(NULL) is not a POSIX
+        // contract; skipping keeps a test Entry's unwind-drop safe.
+        if self.inner.is_null() {
+            return;
+        }
         #[cfg(unix)]
         {
             // SAFETY: as above.
