@@ -259,6 +259,42 @@ the spec table + ash's source.
 
 ## 4. The landing's gate numbers (the record)
 
+### 4a. The CI fix round (2026-12-09, post-push — the lavapipe + windows teeth doing their work)
+
+The first CI run on PR #216 caught three defects the local pod could not
+see (no lavapipe device locally; the sdl3-sys MSVC build script walls off
+local windows-target checks):
+
+1. **`queueCount = 0` in the migrated `DeviceQueueCreateInfo`** — the
+   lavapipe validation layer refused device creation
+   (`VUID-VkDeviceQueueCreateInfo-queueCount-arraylength` +
+   the follow-on `vkGetDeviceQueue` queueIndex error — exactly 2
+   validation errors, both this root cause). ash's `queue_priorities(&[1.0])`
+   builder derived the count from the slice; our manual construction
+   stated the pointer but not the count. **The standing law this sets for
+   EVERY later consumer landing: a manual `*CreateInfo` construction must
+   state each count/pointer pair explicitly (count = the same slice's
+   `len()` as the pointer rides) — ash's builder sugar enforced this
+   invisibly, the transcription does not.** The fix names the pair at the
+   site; every other count/pointer pair in the migrated cluster was
+   audited correct (`enabled_extension_count`/`pp_enabled_extension_names`,
+   `enabled_layer_count`/`pp_enabled_layer_names`,
+   `enabled_validation_feature_count`/`p_enabled_validation_features`,
+   `queue_create_info_count`/`p_queue_create_infos` — all `.len()`-derived
+   from the same slice the pointer reads).
+2. **The windows arm's `c_int` import was unused** (the unix externs use
+   it; the windows arm typed `FreeLibrary`'s BOOL return as bare `i32`) —
+   fixed by typing it `c_int` (the C truth; keeps the shared import live
+   on both arms). Caught by windows clippy, which compiles the cfg arm
+   the Linux pod never sees.
+3. **A doc comment on the windows extern block** (the same defect class
+   as the unix one fixed pre-landing) — converted to a regular comment.
+
+The validation-enabled smoke leg catching a real construction defect at
+the FIRST real-device execution of the hand-rolled chain is the paired
+protocol working as designed: CI/lavapipe is correctness-only, and it
+earned its keep before any rig time was spent.
+
 - **Test suite:** 432/0/0 at base `e412f88` (the L2a landing's measured
   baseline — `l2b-baseline-tests.txt`) → **441/0/0 at the L2b state**
   (`l2b-tests-final.txt`). The +9, itemized (every added test named):

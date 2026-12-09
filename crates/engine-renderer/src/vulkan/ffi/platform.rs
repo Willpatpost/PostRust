@@ -92,16 +92,18 @@ unsafe extern "C" {
     fn dlerror() -> *mut c_char;
 }
 
-/// Win32 `LoadLibraryA`/`GetProcAddress`/`FreeLibrary`/`GetLastError`
-/// (kernel32.dll; Microsoft Win32 API documentation, "Dynamic-Link
-/// Library Functions"). The ANSI forms take the loader's documented
-/// ASCII names; the `A`-suffix limitation on non-ASCII bundled paths is
-/// recorded above (the bundled arm is macOS-only today).
+// Win32 `LoadLibraryA`/`GetProcAddress`/`FreeLibrary`/`GetLastError`
+// (kernel32.dll; Microsoft Win32 API documentation, "Dynamic-Link
+// Library Functions"). The ANSI forms take the loader's documented
+// ASCII names; the `A`-suffix limitation on non-ASCII bundled paths is
+// recorded above (the bundled arm is macOS-only today).
 #[cfg(windows)]
 unsafe extern "system" {
     fn LoadLibraryA(lplibfilename: *const c_char) -> *mut c_void;
     fn GetProcAddress(hmodule: *mut c_void, lpprocname: *const c_char) -> *mut c_void;
-    fn FreeLibrary(hmodule: *mut c_void) -> i32;
+    // FreeLibrary's BOOL is a C int (core::ffi truth; also keeps the
+    // shared `c_int` import live on the windows arm).
+    fn FreeLibrary(hmodule: *mut c_void) -> c_int;
     fn GetLastError() -> u32;
 }
 

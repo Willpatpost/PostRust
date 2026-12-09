@@ -852,6 +852,11 @@ impl VulkanContext {
         let queue_priorities = [1.0f32];
         let queue_info = types::DeviceQueueCreateInfo {
             queue_family_index: graphics_family,
+            // The count/pointer pair ash's builder derived from the
+            // slice — our manual construction states it explicitly
+            // (the lavapipe validation layer caught the missing count:
+            // VUID-VkDeviceQueueCreateInfo-queueCount-arraylength).
+            queue_count: queue_priorities.len() as u32,
             p_queue_priorities: queue_priorities.as_ptr(),
             ..Default::default()
         };
