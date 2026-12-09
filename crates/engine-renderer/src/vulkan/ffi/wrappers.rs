@@ -47,10 +47,17 @@
 //!   `destroy_device` (the pipeline-cache ladder rung) + the L3a record
 //!   surface the scene_record migration grew (design §8's first consumer
 //!   landing — the module's measured 5-site set): `cmd_bind_pipeline`,
-//!   `cmd_bind_descriptor_sets`, `cmd_draw`. (`destroy_device`'s
-//!   manifest sibling `destroy_pipeline_cache` and `device_wait_idle` ride
-//!   the ash Device veneer at their sites — the table fields load
-//!   regardless.)
+//!   `cmd_bind_descriptor_sets`, `cmd_draw` + the L3b lifecycle surface
+//!   the sky_draw migration grew (design §8's second consumer landing —
+//!   the module's measured receiver-typed set, two members of which the
+//!   survey's line grep missed as multiline chains — the census's duty):
+//!   `create_pipeline_layout`, `create_graphics_pipelines`,
+//!   `destroy_shader_module`, `update_descriptor_sets`, `unmap_memory`,
+//!   `destroy_pipeline`, `destroy_pipeline_layout`, `destroy_descriptor_pool`,
+//!   `destroy_descriptor_set_layout`, `destroy_buffer`, `free_memory`.
+//!   (`destroy_device`'s manifest sibling `destroy_pipeline_cache` and
+//!   `device_wait_idle` ride the ash Device veneer at their sites — the
+//!   table fields load regardless.)
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -762,6 +769,254 @@ impl Device {
                 first_instance,
             )
         };
+    }
+
+    /// `vkCreatePipelineLayout` — creates the pipeline layout (L3b — the
+    /// sky_draw migration's build surface). The Vulkan result rides to
+    /// the caller UNMAPPED (the creation cluster's `RendererError::vk`
+    /// choke point keeps the device-loss typing — no drift; the
+    /// `create_pipeline_cache` shape). Vulkan contract (the caller's
+    /// documented safety): every set layout named by the create info is
+    /// live (the sky state owns its layout immediately below the call);
+    /// allocation callbacks are null (the renderer never customizes
+    /// allocation — ash parity).
+    pub fn create_pipeline_layout(
+        &self,
+        create_info: &types::PipelineLayoutCreateInfo,
+    ) -> Result<types::PipelineLayout, types::Result> {
+        let mut layout = types::PipelineLayout::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` and its set-layout slice reference
+        // caller-owned locals alive across the call (the caller's
+        // contract — every count stated from the same slice its pointer
+        // rides, the L2b count/pointer-pair law); allocation callbacks
+        // null; the layout is owned by the caller from installation and
+        // destroyed exactly once by its one owner (the sky state's
+        // release).
+        let result = unsafe {
+            (self.table.create_pipeline_layout)(self.handle, create_info, null(), &mut layout)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(layout)
+    }
+
+    /// `vkCreateGraphicsPipelines` — creates ONE graphics pipeline
+    /// (L3b — the sky_draw migration's build surface; the measured
+    /// consumer requests a single pipeline — the module's fullscreen
+    /// triangle). The transcribed PFN's output parameter is the
+    /// registry's single-pointer form, so the contract is one pipeline
+    /// per call: `create_info` is the single info, and the registry's
+    /// `createInfoCount` is the one the lone pointer rides (the
+    /// count/pointer-pair symmetry by construction). The Vulkan result
+    /// rides to the caller UNMAPPED (the `RendererError::vk` choke
+    /// point); on failure the single requested creation produces no
+    /// valid handle, so nothing leaks (the ash-era caller's discarded
+    /// error-vector was empty on this path). Allocator null (ash
+    /// parity).
+    pub fn create_graphics_pipelines(
+        &self,
+        pipeline_cache: types::PipelineCache,
+        create_info: &types::GraphicsPipelineCreateInfo,
+    ) -> Result<types::Pipeline, types::Result> {
+        let mut pipeline = types::Pipeline::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `pipeline_cache` is the context's live
+        // device-lifetime cache (the field's own contract);
+        // `create_info` and its stage/slice pointers reference
+        // caller-owned locals alive across the call (the caller's
+        // contract — every count stated from the same slice its pointer
+        // rides, the L2b count/pointer-pair law); allocation callbacks
+        // null; the pipeline is owned by the caller from installation
+        // and destroyed exactly once by its one owner (the sky state's
+        // release).
+        let result = unsafe {
+            (self.table.create_graphics_pipelines)(
+                self.handle,
+                pipeline_cache,
+                1,
+                create_info,
+                null(),
+                &mut pipeline,
+            )
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(pipeline)
+    }
+
+    /// `vkUpdateDescriptorSets` — records the descriptor writes (L3b —
+    /// the sky_draw migration's build surface: the sky set's dynamic
+    /// uniform binding). The count/pointer pairs are derived from the
+    /// slices themselves — the L2b standing law: each count IS the same
+    /// slice's `len()` its pointer rides (the transcription states what
+    /// ash's builder sugar derived invisibly). Vulkan contract (the
+    /// caller's documented safety): each destination set is live and
+    /// matches its writes (a fresh pool's set), and the buffers the
+    /// writes reference are live (the sky state's mapped uniform
+    /// outlives the pool).
+    pub fn update_descriptor_sets(
+        &self,
+        descriptor_writes: &[types::WriteDescriptorSet],
+        descriptor_copies: &[types::CopyDescriptorSet],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the registry's vkUpdateDescriptorSets takes no
+        // allocator; `descriptor_writes.len()`/`descriptor_copies.len()`
+        // are the counts the pointers ride (the count/pointer-pair law);
+        // the sets and buffers the writes reference are live (the
+        // caller's documented contract); the device is this context's
+        // own and live.
+        unsafe {
+            (self.table.update_descriptor_sets)(
+                self.handle,
+                descriptor_writes.len() as u32,
+                descriptor_writes.as_ptr(),
+                descriptor_copies.len() as u32,
+                descriptor_copies.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkDestroyShaderModule` — the shader module's ONE destruction
+    /// (L3b — the sky_draw migration's teardown surface: the module is
+    /// consumed by the pipeline builds and destroyed exactly once, by
+    /// this module's state — the exactly-once discipline, the L2
+    /// artifact §2). Vulkan contract (the caller's documented safety):
+    /// the module is no longer in use by any command (the device is
+    /// idle — the caller's teardown/ladder ordering); allocator null
+    /// (ash parity).
+    pub fn destroy_shader_module(&self, shader_module: types::ShaderModule) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `shader_module` was created from this device
+        // and is the caller's to destroy exactly once (the caller's
+        // documented contract — the sky state's build/release owns it);
+        // allocator null; the module must not be in use (the caller's
+        // idle-discipline).
+        unsafe { (self.table.destroy_shader_module)(self.handle, shader_module, null()) };
+    }
+
+    /// `vkDestroyPipeline` — the pipeline's ONE destruction (L3b — the
+    /// sky_draw migration's teardown surface; the sky state's own
+    /// pipeline, destroyed exactly once by its state — the exactly-once
+    /// discipline). Vulkan contract (the caller's documented safety):
+    /// the pipeline is no longer in use by any command (the device is
+    /// idle — the caller's teardown/replacement ordering); null handles
+    /// from the partial state are valid spec no-ops; allocator null (ash
+    /// parity).
+    pub fn destroy_pipeline(&self, pipeline: types::Pipeline) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `pipeline` was created from this device and is
+        // the caller's to destroy exactly once (the caller's documented
+        // contract — the sky state's release owns it); allocator null;
+        // the pipeline must not be in use (the caller's idle-discipline).
+        unsafe { (self.table.destroy_pipeline)(self.handle, pipeline, null()) };
+    }
+
+    /// `vkDestroyPipelineLayout` — the pipeline layout's ONE destruction
+    /// (L3b — the sky_draw migration's teardown surface; the sky state's
+    /// own layout, destroyed exactly once by its state — the
+    /// exactly-once discipline). Vulkan contract (the caller's
+    /// documented safety): no pipeline referencing the layout is in use
+    /// (the device is idle — the caller destroys the layout only after
+    /// the pipeline that reads it); null handles from the partial state
+    /// are valid spec no-ops; allocator null (ash parity).
+    pub fn destroy_pipeline_layout(&self, pipeline_layout: types::PipelineLayout) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `pipeline_layout` was created from this device
+        // and is the caller's to destroy exactly once (the caller's
+        // documented contract — the sky state's release owns it);
+        // allocator null; the layout must not be referenced by any live
+        // pipeline (the caller's ordering).
+        unsafe { (self.table.destroy_pipeline_layout)(self.handle, pipeline_layout, null()) };
+    }
+
+    /// `vkDestroyDescriptorPool` — the descriptor pool's ONE destruction
+    /// (L3b — the sky_draw migration's teardown surface; the pool owns
+    /// its sets — destroying it releases the sky set with it, the exact
+    /// ash-era shape). Vulkan contract (the caller's documented
+    /// safety): no descriptor set allocated from the pool is in use (the
+    /// device is idle); null handles from the partial state are valid
+    /// spec no-ops; allocator null (ash parity).
+    pub fn destroy_descriptor_pool(&self, descriptor_pool: types::DescriptorPool) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `descriptor_pool` was created from this device
+        // and is the caller's to destroy exactly once (the caller's
+        // documented contract — the sky state's release owns it);
+        // allocator null; the pool's sets must not be in use (the
+        // caller's idle-discipline).
+        unsafe { (self.table.destroy_descriptor_pool)(self.handle, descriptor_pool, null()) };
+    }
+
+    /// `vkDestroyDescriptorSetLayout` — the descriptor set layout's ONE
+    /// destruction (L3b — the sky_draw migration's teardown surface; the
+    /// sky state's own layout, destroyed exactly once by its state — the
+    /// exactly-once discipline; the pool is destroyed before this, so no
+    /// set from it can outlive the layout). Vulkan contract (the caller's
+    /// documented safety): no descriptor set or pipeline layout
+    /// referencing the layout is in use (the device is idle); null
+    /// handles from the partial state are valid spec no-ops; allocator
+    /// null (ash parity).
+    pub fn destroy_descriptor_set_layout(&self, descriptor_set_layout: types::DescriptorSetLayout) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `descriptor_set_layout` was created from this
+        // device and is the caller's to destroy exactly once (the
+        // caller's documented contract — the sky state's release owns
+        // it); allocator null; the layout must not be referenced (the
+        // caller's ordering — the pool's destruction precedes this).
+        unsafe {
+            (self.table.destroy_descriptor_set_layout)(self.handle, descriptor_set_layout, null())
+        };
+    }
+
+    /// `vkDestroyBuffer` — the buffer's ONE destruction (L3b — the
+    /// sky_draw migration's teardown surface; the frame buffer,
+    /// unmapped + its memory freed by the state's release in the asset
+    /// order below — buffer, then memory). Vulkan contract (the caller's
+    /// documented safety): the buffer is no longer bound or in use (the
+    /// device is idle; the state unmaps first); null handles from the
+    /// partial state are valid spec no-ops; allocator null (ash parity).
+    pub fn destroy_buffer(&self, buffer: types::Buffer) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `buffer` was created from this device and is
+        // the caller's to destroy exactly once (the caller's documented
+        // contract — the sky state's release owns it); allocator null;
+        // the buffer must not be in use (the caller's idle-discipline).
+        unsafe { (self.table.destroy_buffer)(self.handle, buffer, null()) };
+    }
+
+    /// `vkUnmapMemory` — unmaps the mapped memory region (L3b — the
+    /// sky_draw migration's teardown surface: the frame region's mapped
+    /// pointer is invalidated BEFORE the memory dies — the state's
+    /// release order). The registry signature takes no allocator.
+    /// Vulkan contract (the caller's documented safety): no host access
+    /// to the region is in flight (the caller's slot contract).
+    pub fn unmap_memory(&self, memory: types::DeviceMemory) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `memory` is this device's allocation and is
+        // mapped (the caller's documented contract — the state tracks
+        // the mapped flag and clears it here); no host access is in
+        // flight (the caller's slot contract).
+        unsafe { (self.table.unmap_memory)(self.handle, memory) };
+    }
+
+    /// `vkFreeMemory` — the allocation's ONE release (L3b — the sky_draw
+    /// migration's teardown surface; the frame memory, unmapped and its
+    /// buffer destroyed before it — the state's release order). The
+    /// allocation's creator (the helper's allocate path) hands ownership
+    /// to the caller at return; this is the state's one disposer. Vulkan
+    /// contract (the caller's documented safety): nothing references the
+    /// allocation (the buffer is destroyed first); allocator null (ash
+    /// parity).
+    pub fn free_memory(&self, memory: types::DeviceMemory) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `memory` is this device's allocation and the
+        // caller's to free exactly once (the caller's documented
+        // contract — the sky state's release owns it); allocator null;
+        // nothing references the allocation (the caller's ordering).
+        unsafe { (self.table.free_memory)(self.handle, memory, null()) };
     }
 
     /// `vkDestroyDevice` — the ONE device destruction (NO Drop on this

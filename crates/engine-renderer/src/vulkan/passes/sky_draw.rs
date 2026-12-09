@@ -24,10 +24,15 @@
 //! which is what the known-answer gate pins against, independent of
 //! the reconstruction).
 
+use super::ffi::types as ftypes;
 use super::{RendererError, VulkanContext, create_mapped_buffer, descriptors::create_sets};
 use crate::config::FRAMES_IN_FLIGHT;
 use crate::sky::SkyPalette;
 use ash::vk;
+// The ash Handle trait — the interior seams' ash→ffi conversions read the
+// ash handles' `as_raw` through it (the ffi side's `from_raw` is inherent
+// on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 
 /// The sky pass's per-frame parameters — `shaders/sky.wgsl`'s
 /// SkyParams block, byte-identical (mat4 + four vec4s; the alpha
@@ -93,15 +98,15 @@ impl SkyFrameParams {
 pub(crate) struct SkyResources {
     /// The mapped per-slot SkyParams uniform (one dynamic set; the
     /// dynamic offset selects the slot's region).
-    frame_buffer: vk::Buffer,
-    frame_memory: vk::DeviceMemory,
+    frame_buffer: ftypes::Buffer,
+    frame_memory: ftypes::DeviceMemory,
     frame_mapped: *mut core::ffi::c_void,
     frame_stride: u32,
-    sky_pipeline: vk::Pipeline,
-    sky_layout: vk::PipelineLayout,
-    sky_pool: vk::DescriptorPool,
-    sky_set_layout: vk::DescriptorSetLayout,
-    sky_set: vk::DescriptorSet,
+    sky_pipeline: ftypes::Pipeline,
+    sky_layout: ftypes::PipelineLayout,
+    sky_pool: ftypes::DescriptorPool,
+    sky_set_layout: ftypes::DescriptorSetLayout,
+    sky_set: ftypes::DescriptorSet,
 }
 
 impl SkyResources {
@@ -110,18 +115,18 @@ impl SkyResources {
     /// `release` frees exactly what exists.
     pub(super) fn new(
         ctx: &VulkanContext,
-        main_render_pass: vk::RenderPass,
+        main_render_pass: ftypes::RenderPass,
     ) -> Result<Self, RendererError> {
         let mut partial = SkyResources {
-            frame_buffer: vk::Buffer::null(),
-            frame_memory: vk::DeviceMemory::null(),
+            frame_buffer: ftypes::Buffer::null(),
+            frame_memory: ftypes::DeviceMemory::null(),
             frame_mapped: core::ptr::null_mut(),
             frame_stride: 0,
-            sky_pipeline: vk::Pipeline::null(),
-            sky_layout: vk::PipelineLayout::null(),
-            sky_pool: vk::DescriptorPool::null(),
-            sky_set_layout: vk::DescriptorSetLayout::null(),
-            sky_set: vk::DescriptorSet::null(),
+            sky_pipeline: ftypes::Pipeline::null(),
+            sky_layout: ftypes::PipelineLayout::null(),
+            sky_pool: ftypes::DescriptorPool::null(),
+            sky_set_layout: ftypes::DescriptorSetLayout::null(),
+            sky_set: ftypes::DescriptorSet::null(),
         };
         if let Err(error) = partial.build(ctx, main_render_pass) {
             partial.release(ctx);
@@ -133,12 +138,21 @@ impl SkyResources {
     fn build(
         &mut self,
         ctx: &VulkanContext,
-        main_render_pass: vk::RenderPass,
+        main_render_pass: ftypes::RenderPass,
     ) -> Result<(), RendererError> {
         let slots = FRAMES_IN_FLIGHT as usize;
         // --- the mapped per-slot SkyParams uniform (binding 2, the
         // scaffold shader's own layout choice; one dynamic set).
-        // SAFETY: the same live device that owns the mapped UBO.
+        // Interior seam (design §9 — the L2 artifact §3 seam 1): the
+        // instance-level property query rides the ash Instance veneer —
+        // the context carries no hand-rolled Instance accessor on this
+        // landing; the veneer's closure rides our GIPA, so the query is
+        // the same loader pointer ash would load. Collapses at the
+        // context-residue landing (the design §8 band that owns the
+        // context's field types).
+        // SAFETY: ash FFI — an instance-level query on the context's own
+        // live handles (the manifest's Lifetime invariant); the limits
+        // are a plain copy this build reads.
         let limits = unsafe {
             ctx.instance
                 .get_physical_device_properties(ctx.physical_device)
@@ -148,12 +162,21 @@ impl SkyResources {
         let block = size_of::<SkyFrameParams>() as u64;
         let frame_stride = block.max(align).next_multiple_of(align) as u32;
         let total = u64::from(frame_stride) * slots as u64;
+        // Interior seam (design §9): create_mapped_buffer (resources.rs)
+        // is un-migrated — the ash-typed usage flag + the ash-typed
+        // handles ride its signature; the ownership transfer below is a
+        // value-identical raw round-trip. Collapses at resources.rs's
+        // own landing.
         let (frame_buffer, frame_memory, frame_mapped) =
             create_mapped_buffer(ctx, vk::BufferUsageFlags::UNIFORM_BUFFER, total)?;
-        self.frame_buffer = frame_buffer;
-        self.frame_memory = frame_memory;
+        self.frame_buffer = ftypes::Buffer::from_raw(frame_buffer.as_raw());
+        self.frame_memory = ftypes::DeviceMemory::from_raw(frame_memory.as_raw());
         self.frame_mapped = frame_mapped;
         self.frame_stride = frame_stride;
+        // The binding + pool-size arrays feed the un-migrated
+        // descriptors::create_sets (design §9 interior seam: ash-typed
+        // construction + ash-typed results; collapses at descriptors.rs's
+        // own landing).
         let dynamic = vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
         let bindings = [vk::DescriptorSetLayoutBinding::default()
             .binding(2)
@@ -165,103 +188,159 @@ impl SkyResources {
             descriptor_count: 1,
         }];
         let (sky_pool, sky_set_layout, [sky_set]) = create_sets(ctx, &bindings, &sizes, 1)?;
-        self.sky_pool = sky_pool;
-        self.sky_set_layout = sky_set_layout;
-        self.sky_set = sky_set;
-        let buffer = [vk::DescriptorBufferInfo::default()
-            .buffer(frame_buffer)
-            .range(block)];
-        let writes = [vk::WriteDescriptorSet::default()
-            .dst_set(sky_set)
-            .dst_binding(2)
-            .descriptor_type(dynamic)
-            .buffer_info(&buffer)];
-        // SAFETY: fresh set from a live pool; the buffer outlives the
-        // pool (released after it below).
-        unsafe { ctx.device.update_descriptor_sets(&writes, &[]) };
+        self.sky_pool = ftypes::DescriptorPool::from_raw(sky_pool.as_raw());
+        self.sky_set_layout = ftypes::DescriptorSetLayout::from_raw(sky_set_layout.as_raw());
+        self.sky_set = ftypes::DescriptorSet::from_raw(sky_set.as_raw());
+        let buffer = [ftypes::DescriptorBufferInfo {
+            buffer: self.frame_buffer,
+            offset: 0,
+            range: block,
+        }];
+        let writes = [ftypes::WriteDescriptorSet {
+            dst_set: self.sky_set,
+            dst_binding: 2,
+            descriptor_type: ftypes::DescriptorType::from_raw(dynamic.as_raw()),
+            // The count/pointer-pair law: descriptor_count IS the same
+            // slice's len() its pointer rides.
+            descriptor_count: buffer.len() as u32,
+            p_buffer_info: buffer.as_ptr(),
+            ..Default::default()
+        }];
+        // Fresh set from a live pool; the buffer outlives the pool
+        // (released after it below — the wrapper carries the unsafe
+        // inside; the Vulkan contract is the caller's).
+        ctx.ffi_device().update_descriptor_sets(&writes, &[]);
 
         // --- the fullscreen-triangle pipeline (no vertex input; NO
         // depth test and NO depth write — drawn FIRST, the scene's
         // own depth-tested fragments then draw over it exactly as
         // they drew over the clear).
+        // Interior seam (design §9): create_shader_module (resources.rs)
+        // is un-migrated — it returns the ash-typed module; the round-
+        // trip below is value-identical. Collapses at resources.rs's own
+        // landing. The module is destroyed exactly once below.
         let module =
             super::create_shader_module(ctx, include_bytes!(concat!(env!("OUT_DIR"), "/sky.spv")))?;
-        let sky_result: Result<vk::Pipeline, RendererError> = (|| {
-            // SAFETY: the module is destroyed exactly once below.
+        let module = ftypes::ShaderModule::from_raw(module.as_raw());
+        let sky_result: Result<ftypes::Pipeline, RendererError> = (|| {
             let stages = [
-                vk::PipelineShaderStageCreateInfo::default()
-                    .stage(vk::ShaderStageFlags::VERTEX)
-                    .module(module)
-                    .name(c"vs_main"),
-                vk::PipelineShaderStageCreateInfo::default()
-                    .stage(vk::ShaderStageFlags::FRAGMENT)
-                    .module(module)
-                    .name(c"fs_main"),
+                ftypes::PipelineShaderStageCreateInfo {
+                    stage: ftypes::ShaderStageFlags::VERTEX,
+                    module,
+                    p_name: c"vs_main".as_ptr(),
+                    ..Default::default()
+                },
+                ftypes::PipelineShaderStageCreateInfo {
+                    stage: ftypes::ShaderStageFlags::FRAGMENT,
+                    module,
+                    p_name: c"fs_main".as_ptr(),
+                    ..Default::default()
+                },
             ];
             // No vertex buffers: the triangle is vertex_index-driven.
-            let inputs = vk::PipelineVertexInputStateCreateInfo::default();
-            let assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-                .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-            let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-                .viewport_count(1)
-                .scissor_count(1);
-            let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-                .polygon_mode(vk::PolygonMode::FILL)
+            let inputs = ftypes::PipelineVertexInputStateCreateInfo::default();
+            let assembly = ftypes::PipelineInputAssemblyStateCreateInfo {
+                topology: ftypes::PrimitiveTopology::TRIANGLE_LIST,
+                ..Default::default()
+            };
+            // The frame's viewport/scissor ride the dynamic states —
+            // the counts state what the ash-era builder stated (its
+            // scalar setters left the pointers null; the bytes are
+            // reproduced exactly).
+            let viewport_state = ftypes::PipelineViewportStateCreateInfo {
+                viewport_count: 1,
+                scissor_count: 1,
+                ..Default::default()
+            };
+            let rasterizer = ftypes::PipelineRasterizationStateCreateInfo {
+                polygon_mode: ftypes::PolygonMode::FILL,
                 // The fullscreen triangle needs no culling.
-                .cull_mode(vk::CullModeFlags::NONE)
-                .line_width(1.0);
-            let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-                .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+                cull_mode: ftypes::CullModeFlags::NONE,
+                line_width: 1.0,
+                ..Default::default()
+            };
+            let multisampling = ftypes::PipelineMultisampleStateCreateInfo {
+                rasterization_samples: ftypes::SampleCountFlags::TYPE_1,
+                ..Default::default()
+            };
             // THE SKY'S DEPTH CONTRACT: no test, no write — the sky
             // never touches the depth attachment, so the scene's
             // LESS-tested draws see the cleared 1.0 exactly as they
             // did before the sky existed (the unchanged-path proof).
-            let depth = vk::PipelineDepthStencilStateCreateInfo::default()
-                .depth_test_enable(false)
-                .depth_write_enable(false);
-            let blend_attachments = [vk::PipelineColorBlendAttachmentState::default()
-                .color_write_mask(vk::ColorComponentFlags::RGBA)];
-            let blend =
-                vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend_attachments);
-            let dynamic_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-            let dynamic_state =
-                vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic_states);
-            let layouts = [sky_set_layout];
-            // SAFETY: the set layout is owned above; the partial state
-            // owns the pipeline layout immediately.
-            let layout = unsafe {
-                ctx.device.create_pipeline_layout(
-                    &vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts),
-                    None,
-                )
-            }
-            .map_err(|e| RendererError::vk(e, "sky layout"))?;
+            let depth = ftypes::PipelineDepthStencilStateCreateInfo {
+                depth_test_enable: 0,
+                depth_write_enable: 0,
+                ..Default::default()
+            };
+            let blend_attachments = [ftypes::PipelineColorBlendAttachmentState {
+                color_write_mask: ftypes::ColorComponentFlags::RGBA,
+                ..Default::default()
+            }];
+            // The count/pointer-pair law: attachment_count IS the same
+            // slice's len() its pointer rides.
+            let blend = ftypes::PipelineColorBlendStateCreateInfo {
+                attachment_count: blend_attachments.len() as u32,
+                p_attachments: blend_attachments.as_ptr(),
+                ..Default::default()
+            };
+            let dynamic_states = [
+                ftypes::DynamicState::VIEWPORT,
+                ftypes::DynamicState::SCISSOR,
+            ];
+            // The count/pointer-pair law: dynamic_state_count IS the same
+            // slice's len() its pointer rides.
+            let dynamic_state = ftypes::PipelineDynamicStateCreateInfo {
+                dynamic_state_count: dynamic_states.len() as u32,
+                p_dynamic_states: dynamic_states.as_ptr(),
+                ..Default::default()
+            };
+            let layouts = [self.sky_set_layout];
+            // The set layout is owned above; the partial state owns the
+            // pipeline layout immediately (the wrapper carries the unsafe
+            // inside). The count/pointer-pair law: set_layout_count IS
+            // the same slice's len() its pointer rides.
+            let layout = ctx
+                .ffi_device()
+                .create_pipeline_layout(&ftypes::PipelineLayoutCreateInfo {
+                    set_layout_count: layouts.len() as u32,
+                    p_set_layouts: layouts.as_ptr(),
+                    ..Default::default()
+                })
+                .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "sky layout"))?;
             self.sky_layout = layout;
-            let info = vk::GraphicsPipelineCreateInfo::default()
-                .stages(&stages)
-                .vertex_input_state(&inputs)
-                .input_assembly_state(&assembly)
-                .viewport_state(&viewport_state)
-                .rasterization_state(&rasterizer)
-                .multisample_state(&multisampling)
-                .depth_stencil_state(&depth)
-                .color_blend_state(&blend)
-                .dynamic_state(&dynamic_state)
-                .layout(layout)
-                .render_pass(main_render_pass)
-                .subpass(0);
-            // SAFETY: the caller's main render pass owns the
-            // compatibility; the partial state owns the pipeline.
-            unsafe {
-                ctx.device
-                    .create_graphics_pipelines(ctx.pipeline_cache, &[info], None)
-            }
-            .map_err(|(_, e)| RendererError::vk(e, "sky pipeline"))
-            .map(|pipelines| pipelines[0])
+            // The count/pointer-pair law: stage_count IS the same slice's
+            // len() its p_stages pointer rides; the remaining pointers
+            // carry the stack locals above.
+            let info = ftypes::GraphicsPipelineCreateInfo {
+                stage_count: stages.len() as u32,
+                p_stages: stages.as_ptr(),
+                p_vertex_input_state: &inputs,
+                p_input_assembly_state: &assembly,
+                p_viewport_state: &viewport_state,
+                p_rasterization_state: &rasterizer,
+                p_multisample_state: &multisampling,
+                p_depth_stencil_state: &depth,
+                p_color_blend_state: &blend,
+                p_dynamic_state: &dynamic_state,
+                layout,
+                render_pass: main_render_pass,
+                subpass: 0,
+                ..Default::default()
+            };
+            // The caller's main render pass owns the compatibility; the
+            // partial state owns the pipeline (the wrapper carries the
+            // unsafe inside). Interior seam (design §9): the context's
+            // pipeline_cache field is ash-typed — the raw round-trip
+            // collapses at the context-residue landing that owns the
+            // field type.
+            let cache = ftypes::PipelineCache::from_raw(ctx.pipeline_cache.as_raw());
+            ctx.ffi_device()
+                .create_graphics_pipelines(cache, &info)
+                .map_err(|e| RendererError::vk(vk::Result::from_raw(e.as_raw()), "sky pipeline"))
         })();
-        // SAFETY: consumed by the pipelines above (or failed with
-        // none alive); destroyed exactly once.
-        unsafe { ctx.device.destroy_shader_module(module, None) };
+        // Consumed by the pipelines above (or failed with none alive);
+        // destroyed exactly once.
+        ctx.ffi_device().destroy_shader_module(module);
         self.sky_pipeline = sky_result?;
         Ok(())
     }
@@ -286,7 +365,7 @@ impl SkyResources {
     /// Era-1 post chain's HDR sky pass binds ITS OWN pipeline
     /// against the same set — the state, uniform, and layout are
     /// shared, only the render pass differs).
-    pub(super) fn set_and_layout(&self) -> (vk::DescriptorSet, vk::PipelineLayout) {
+    pub(super) fn set_and_layout(&self) -> (ftypes::DescriptorSet, ftypes::PipelineLayout) {
         (self.sky_set, self.sky_layout)
     }
 
@@ -299,7 +378,7 @@ impl SkyResources {
     /// The target-compatible pipeline handle for the unified scene
     /// recorder — the main pass's own; the HDR arm passes the state's
     /// `sky_hdr` instead.
-    pub(super) fn pipeline(&self) -> vk::Pipeline {
+    pub(super) fn pipeline(&self) -> ftypes::Pipeline {
         self.sky_pipeline
     }
 
@@ -316,22 +395,29 @@ impl SkyResources {
     /// Releases every handle exactly once; valid for both the
     /// fully-built and the partial state.
     fn release(&mut self, ctx: &VulkanContext) {
-        // SAFETY: owned by this state; destroyed only while the
-        // device is idle (replacement waits; teardown waits), after
-        // the pipeline that references these objects.
-        unsafe {
-            if !self.frame_mapped.is_null() {
-                ctx.device.unmap_memory(self.frame_memory);
-                self.frame_mapped = core::ptr::null_mut();
-            }
-            ctx.device.destroy_pipeline(self.sky_pipeline, None);
-            ctx.device.destroy_pipeline_layout(self.sky_layout, None);
-            ctx.device.destroy_descriptor_pool(self.sky_pool, None);
-            ctx.device
-                .destroy_descriptor_set_layout(self.sky_set_layout, None);
-            ctx.device.destroy_buffer(self.frame_buffer, None);
-            ctx.device.free_memory(self.frame_memory, None);
+        // Owned by this state — each object's ONE destruction owner
+        // within the module's state (the L2 artifact §2's exactly-once
+        // discipline): destroyed only while the device is idle
+        // (replacement waits; teardown waits), after the pipeline that
+        // references these objects. Null handles from the partial state
+        // are valid spec no-ops. The ORDER is the ash-era order exactly
+        // (unmap → pipeline → layout → pool → set layout → buffer →
+        // memory); the destroy calls ride this context's own live device
+        // through the same table pointers the ash veneer loaded (the
+        // veneer's closures ride our GDPA — design §9; the ffi Device
+        // wrapper carries the unsafe inside, the Vulkan contract above
+        // is its precondition).
+        if !self.frame_mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.frame_memory);
+            self.frame_mapped = core::ptr::null_mut();
         }
+        ctx.ffi_device().destroy_pipeline(self.sky_pipeline);
+        ctx.ffi_device().destroy_pipeline_layout(self.sky_layout);
+        ctx.ffi_device().destroy_descriptor_pool(self.sky_pool);
+        ctx.ffi_device()
+            .destroy_descriptor_set_layout(self.sky_set_layout);
+        ctx.ffi_device().destroy_buffer(self.frame_buffer);
+        ctx.ffi_device().free_memory(self.frame_memory);
     }
 }
 

@@ -13,10 +13,15 @@
 use std::ffi::CStr;
 
 use ash::vk;
+// The ash Handle trait — the L3b seam sites' ash-side conversions read
+// the handles' `as_raw` through it (the ffi side's `from_raw` is inherent
+// on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 
 use super::RendererError;
 use super::context::VulkanContext;
 use super::corner;
+use super::ffi::types as ftypes;
 use super::frame_plan::FramePlan;
 use super::resources::{
     ScopedMappedBuffer, create_device_local_buffer_staged, create_device_local_buffer_with_data,
@@ -999,7 +1004,16 @@ impl PipelineState {
         if self.sky.is_some() {
             return Ok(());
         }
-        self.sky = Some(sky_draw::SkyResources::new(ctx, self.render_pass)?);
+        // L3b seam (design §9 — the raw-handle conversion at the
+        // UN-MIGRATED CALLER's edge): sky_draw is migrated — its state
+        // takes the ffi-typed render pass; PipelineState still creates
+        // its render pass as ash-typed through the veneer and remains
+        // its ONE owner (unchanged). The raw-value conversion collapses
+        // at pipelines.rs's own migration.
+        self.sky = Some(sky_draw::SkyResources::new(
+            ctx,
+            ftypes::RenderPass::from_raw(self.render_pass.as_raw()),
+        )?);
         Ok(())
     }
 
@@ -1278,8 +1292,14 @@ impl PipelineState {
             if uses.sky
                 && let (Some(post_state), Some(sky_state)) = (&mut self.post, &self.sky)
             {
+                // L3b seam (design §9 — the raw-handle conversion at the
+                // UN-MIGRATED CALLER's edge): sky_draw's set_and_layout
+                // hands back the ffi-typed layout; post_draw.rs is
+                // un-migrated — ensure_sky_hdr takes the ash-typed
+                // layout. The raw-value conversion collapses at
+                // pipelines.rs's own migration (design §8's mid band).
                 let layout = sky_state.set_and_layout().1;
-                post_state.ensure_sky_hdr(ctx, layout)?;
+                post_state.ensure_sky_hdr(ctx, vk::PipelineLayout::from_raw(layout.as_raw()))?;
             }
         }
 
