@@ -281,9 +281,9 @@ enum PublicationFault {
     /// The atomic rename to the identity name refuses.
     Publication = 4,
     /// The project-root sync after the publication refuses — the
-    /// file IS published, but the newly created assets directory's
-    /// entry cannot be proven durable. TEST-ONLY construction (no
-    /// production path builds this fault).
+    /// file IS published, but the assets directory's entry in the
+    /// project root cannot be proven durable. TEST-ONLY
+    /// construction (no production path builds this fault).
     #[cfg(test)]
     RootSync = 5,
 }
@@ -434,11 +434,14 @@ fn read_asset_verified(path: &Path, hash: &Hash) -> Result<Vec<u8>, AssetError> 
 /// flush, VERIFY the staged bytes (canonical length, domain, hash
 /// — what is on the disk is what gets published), publish by
 /// atomic rename, then sync the assets directory through the
-/// platform's real arm. On any failure this attempt's temp is
-/// removed best-effort (a removal failure never masks the original
-/// refusal) and the identity name was never touched. When this
-/// call created the assets directory, the project root is synced
-/// too so the directory's own entry is durable.
+/// platform's real arm — and the PROJECT ROOT too, on every
+/// successful publication, so the assets directory's own entry is
+/// proven durable before the reference is acknowledged (a
+/// directory standing from an earlier refused attempt was never
+/// proven; the reuse path pays the same sync). On any failure this
+/// attempt's temp is removed best-effort (a removal failure never
+/// masks the original refusal) and the identity name was never
+/// touched.
 fn publish_asset(
     dir: &Path,
     root: &Path,
@@ -500,31 +503,37 @@ fn publish_asset(
     })();
     match published {
         Ok(directory_sync) => {
-            if created_dir {
-                // The publication itself succeeded; the newly
-                // created directory's own entry in the project
-                // root must still be proven flushed — the honest
-                // refusal, never a silent durability claim (the
-                // review's should-fix 3: the file IS published, and
-                // the refusal leaves an UNACKNOWLEDGED reference
-                // whose directory entry was never proven durable —
-                // the reuse path below completes the obligation).
-                // The fault trip is the test seam's arm (statement-
-                // gated: the variant exists only in test builds).
-                #[cfg(test)]
-                trip_publication_fault(PublicationFault::RootSync).map_err(|source| {
-                    AssetError::Io {
-                        op: "sync the project root after creating the assets directory",
-                        path: root.display().to_string(),
-                        source,
-                    }
-                })?;
-                sync_assets_directory(root).map_err(|source| AssetError::Io {
-                    op: "sync the project root after creating the assets directory",
+            // (P1-2, the external review's finding) The parent's
+            // proof BEFORE the acknowledgment, on EVERY successful
+            // publication: the assets directory's entry in the
+            // project root is synced whether or not THIS attempt
+            // created the directory. The per-attempt `created_dir`
+            // probe was the incomplete part — a directory left
+            // standing by an earlier REFUSED publication (whose
+            // refusal arm's root flush is best-effort shape
+            // protection, never a proof) made the next attempt's
+            // probe false and let it acknowledge a reference whose
+            // directory entry was never proven durable. The reuse
+            // path in `register_asset` already pays this sync on
+            // every registration; the publication path now matches
+            // it — one root fsync per registration, the honest
+            // price of the acknowledgment never preceding the
+            // proof. The fault trip is the test seam's arm
+            // (statement-gated: the variant exists only in test
+            // builds).
+            #[cfg(test)]
+            trip_publication_fault(PublicationFault::RootSync).map_err(|source| {
+                AssetError::Io {
+                    op: "sync the project root",
                     path: root.display().to_string(),
                     source,
-                })?;
-            }
+                }
+            })?;
+            sync_assets_directory(root).map_err(|source| AssetError::Io {
+                op: "sync the project root",
+                path: root.display().to_string(),
+                source,
+            })?;
             Ok(AssetDurability::Published { directory_sync })
         }
         Err(error) => {
