@@ -3263,6 +3263,18 @@ fn an_over_bound_lossy_source_path_refuses_before_the_manifest() {
     assert!(verify_backup(&output).is_ok());
 }
 
+/// (Round 8's diagnostic instrumentation) Intentional CI evidence:
+/// prints the raw path, the derived spellings, and the campaign
+/// identity at each step of the FA-20 Windows legs, so a failure's
+/// captured output pinpoints the divergent value exactly. Inert on
+/// passing runs (the harness captures and only prints on failure).
+/// Windows-leg-only callers: dead on the Linux compositions, where
+/// the legs are compiled out.
+#[cfg(windows)]
+fn fa20_trace(step: &str, value: impl std::fmt::Display) {
+    eprintln!("[fa20] {step}: {value}");
+}
+
 #[cfg(windows)]
 #[test]
 fn the_bound_root_verifies_through_both_windows_spellings() {
@@ -3293,6 +3305,7 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
     {
         let dir = TestDir::new("fa20-spellings");
         let project = dir.0.join("project");
+        fa20_trace("raw project path", project.display());
         let mut service = engine_slice::app::ProjectService::create(&project).unwrap();
         service
             .apply_edit(engine_slice::app::EditOp::MoveObject {
@@ -3303,11 +3316,21 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
         service.close().unwrap();
         let ordinary = ordinary_of(&project);
         let verbatim = project.canonicalize().unwrap();
+        fa20_trace("ordinary spelling", ordinary.display());
+        fa20_trace("verbatim spelling", verbatim.display());
         assert_ne!(ordinary, verbatim, "the two spellings differ as strings");
+        // The campaign identity is the project DIRECTORY'S NAME
+        // (`ProjectRuntime::create` mints the campaign id from the
+        // root's file name — path-independent, stored in the
+        // founding record; the round-8 CI failure's
+        // campaign-mismatch was this ARGUMENT, not a path-derived
+        // identity: the legs had passed their own labels).
+        let campaign = project.file_name().unwrap().to_str().unwrap();
+        fa20_trace("campaign (the directory name)", campaign);
         let (_spine, _director, _crossing) = SessionCrossing::recover_at(
             &StoreLocation::Database(ordinary.join("store.db")),
             &verbatim.join("journal.t1"),
-            "fa20-spellings",
+            campaign,
         )
         .expect("the ordinary-bound campaign recovers through the verbatim spelling");
         let backup = dir.0.join("backup-ordinary");
@@ -3347,10 +3370,13 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             .unwrap();
         service.close().unwrap();
         let ordinary = ordinary_of(&project);
+        fa20_trace("(b) ordinary spelling", ordinary.display());
+        let campaign = project.file_name().unwrap().to_str().unwrap();
+        fa20_trace("(b) campaign", campaign);
         let (_spine, _director, _crossing) = SessionCrossing::recover_at(
             &StoreLocation::Database(ordinary.join("store.db")),
             &ordinary.join("journal.t1"),
-            "fa20-spellings-reverse",
+            campaign,
         )
         .expect("the verbatim-bound campaign recovers through the ordinary spelling");
     }
@@ -3373,10 +3399,11 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
         std::fs::copy(project.join("store.db"), elsewhere.join("store.db")).unwrap();
         std::fs::copy(project.join("journal.t1"), elsewhere.join("journal.t1")).unwrap();
         let elsewhere_verbatim = elsewhere.canonicalize().unwrap();
+        let campaign = project.file_name().unwrap().to_str().unwrap();
         let refusal = match SessionCrossing::recover_at(
             &StoreLocation::Database(elsewhere.join("store.db")),
             &elsewhere_verbatim.join("journal.t1"),
-            "fa20-spellings-distinct",
+            campaign,
         ) {
             Err(refusal) => refusal,
             Ok((_spine, _director, crossing)) => {
@@ -3511,9 +3538,18 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     // The TRUE physical spellings, both from canonicalize: the
     // verbatim form the pre-equivalence binding stored, and the
     // ordinary form the re-entry derives.
-    let ordinary = project.join("journal.t1");
-    let verbatim_journal = ordinary.canonicalize().unwrap();
+    // The canonical spellings derive from the PROJECT DIRECTORY
+    // (which exists) with the journal FILE NAME joined — the
+    // round-8 CI failure's NotFound was the canonicalize of the
+    // journal file BEFORE it was written; the directory's canonical
+    // form is the same physical spelling the file will hold.
+    let canonical_project = project.canonicalize().unwrap();
+    let verbatim_journal = canonical_project.join("journal.t1");
     let verbatim_location = verbatim_journal.to_string_lossy().into_owned();
+    fa20_trace(
+        "legacy canonical (verbatim) journal",
+        verbatim_journal.display(),
+    );
     let ordinary_path = {
         let text = verbatim_location
             .strip_prefix(r"\\?\")
@@ -3521,10 +3557,12 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
             .unwrap_or_else(|| verbatim_location.clone());
         std::path::PathBuf::from(text)
     };
+    fa20_trace("legacy ordinary journal", ordinary_path.display());
     // The PRE-EQUIVALENCE binding: the verbatim location and the id
     // derived from it (the installer's evidence check reads the
     // journal AT this spelling — the canonicalized form resolves).
     let verbatim_root_id = engine_persist::reclaim::journal_root_id(&founding, &verbatim_location);
+    fa20_trace("legacy installer location", &verbatim_location);
     let (_id, _outcome) = test_only_install_legacy_binding(
         &mut medium,
         &founding,
@@ -3538,7 +3576,7 @@ fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
     // carrying the verbatim-derived id (the same file the verbatim
     // spelling names).
     std::fs::write(
-        &ordinary_path,
+        &verbatim_journal,
         engine_persist::journal::bound_header_bytes(&founding, &verbatim_root_id),
     )
     .unwrap();
