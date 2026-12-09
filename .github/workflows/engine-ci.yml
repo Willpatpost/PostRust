@@ -282,6 +282,20 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/dep-census.sh
+      # (wave-2a, 2026-12-09, the interpreter landing) The engine-wasm
+      # retained corpus in CI — the plan §5 Wave-2a's closing
+      # obligation ("run the retained corpus in CI"): the spec-suite
+      # replay (73 fixtures, the pinned manifest drift-enforced) plus
+      # the seeded differential corpus and the unit battery, ~4s,
+      # three binaries. No new check name (a step inside the existing
+      # Linux job — the branch-protection set is unchanged); the
+      # count-gate selftest's census moved in step by the orchestrator.
+      - name: Tests (engine-wasm — the interpreter's retained corpus)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p engine-wasm 2>&1 | tee engine-wasm-tests.log
       - name: Build
         run: cargo build --workspace
       # R16 (the K2-C1 final-review activation-isolation check): the
