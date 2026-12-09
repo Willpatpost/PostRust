@@ -77,6 +77,7 @@
 //! documented tolerance).
 
 use super::corner::FrameParams;
+use super::ffi::types as ftypes;
 use super::proxy_draw::ProxyFrameUpload;
 use super::shadow_draw::ShadowFrameParams;
 use super::sky_draw::SkyFrameParams;
@@ -87,6 +88,9 @@ use super::{
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::post::BLOOM_STRENGTH;
 use ash::vk;
+// The ash Handle trait — the L3a post_draw.rs seam's ash→ffi
+// conversions read the ash handles' `as_raw` through it.
+use ash::vk::Handle;
 
 /// The HDR scene target's color format: 16-bit float per channel —
 /// the headroom above 1.0 the tonemap exists to resolve (the sun
@@ -1569,23 +1573,39 @@ impl PostResources {
             // from the HDR pass. Returns Some(proxy_calls) when corner-family
             // (shadowed or ordinary) was recorded, None when neither occurred
             // (the recorder's belt-check style guards skip un-ensured variants).
+            // L3a seam (design §9 — the raw-handle conversion at the
+            // UN-MIGRATED CALLER's edge): scene_record's
+            // SceneTargetPipelines is ffi-typed (L3a migrated it wholly);
+            // the HDR pipelines below are still ash-CREATED — this file
+            // and pipelines.rs are un-migrated and remain their ONE
+            // create/destroy owner through the veneer (unchanged). The
+            // raw-value conversions collapse at post_draw.rs's own
+            // migration (the design's band order places it last).
             let targets = scene_record::SceneTargetPipelines {
-                sky: self.sky_hdr,
-                lit: Some(self.lit_hdr),
-                shadowed: self.shadowed_hdr,
-                proxy: Some(self.proxy_hdr),
+                sky: self.sky_hdr.map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
+                lit: Some(ftypes::Pipeline::from_raw(self.lit_hdr.as_raw())),
+                shadowed: self
+                    .shadowed_hdr
+                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
+                proxy: Some(ftypes::Pipeline::from_raw(self.proxy_hdr.as_raw())),
                 // The rain kind's HDR variant — ensured at the first
                 // populated post frame (the frame flow's
                 // family-growth block); the belt-check guard below
                 // stays as the not-yet-ensured safety net (the
                 // sky_hdr shape).
-                proxy_rain: self.rain_hdr,
+                proxy_rain: self
+                    .rain_hdr
+                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
                 // The npc kind's HDR skinned variant — ensured at the
                 // first populated post frame (the frame flow's
                 // family-growth block); a postless populated frame
                 // never reaches this pass, and an unpopulated one
                 // never draws proxies (the belt-check guard below).
-                proxy_skinned: pipes.skinned.as_ref().and_then(|s| s.skinned_hdr()),
+                proxy_skinned: pipes
+                    .skinned
+                    .as_ref()
+                    .and_then(|s| s.skinned_hdr())
+                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
                 // The shadowed arm's HDR variant — ensured at the first
                 // populated SHADOWED POST frame (the frame flow's
                 // family-growth block); the belt-check below stays as the
@@ -1593,11 +1613,13 @@ impl PostResources {
                 shadowed_proxy_skinned: pipes
                     .shadowed_proxy
                     .as_ref()
-                    .and_then(|s| s.skinned_shadowed_hdr()),
+                    .and_then(|s| s.skinned_shadowed_hdr())
+                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
                 shadowed_proxy_vehicle: pipes
                     .shadowed_proxy
                     .as_ref()
-                    .and_then(|s| s.plain_shadowed_hdr()),
+                    .and_then(|s| s.plain_shadowed_hdr())
+                    .map(|p| ftypes::Pipeline::from_raw(p.as_raw())),
             };
             // The wet receiver's placement (finding 14): the ground
             // re-draw moved INSIDE the scene recorder, between the
@@ -1611,14 +1633,20 @@ impl PostResources {
             match scene_record::record_corner_scene(
                 ctx,
                 pipes,
-                cmd,
+                // L3a seam (design §9 — as the construction above):
+                // post_draw.rs is un-migrated, so the command buffer and
+                // the proxy sets arrive ash-typed; the raw-value
+                // conversions collapse at post_draw.rs's own migration.
+                ftypes::CommandBuffer::from_raw(cmd.as_raw()),
                 slot,
                 targets,
                 inputs.corner_params,
                 inputs.shadowed,
                 inputs.sky,
                 inputs.proxy,
-                inputs.proxy_sets,
+                inputs
+                    .proxy_sets
+                    .map(|sets| sets.map(|set| ftypes::DescriptorSet::from_raw(set.as_raw()))),
                 ground,
                 inputs.visible,
             ) {
