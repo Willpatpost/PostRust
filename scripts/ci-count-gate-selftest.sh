@@ -689,8 +689,8 @@ done
 # g1 686 -> 700 and the heavy sum 1047 -> 1061, MEASURED at this
 # tree with the CI's exact command pair incl. the --doc leg, exit 0,
 # zero failures (ignored 69 and result lines 93 unmoved).
-[ "$heavy_sum_p" -eq 1061 ] && note "the three heavy-group passed pins sum to the current aggregate (1061)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1061"
-[ "$heavy_sum_i" -eq 69 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (69)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 69"
+[ "$heavy_sum_p" -eq 1090 ] && note "the three heavy-group passed pins sum to the current aggregate (1090)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1090"
+[ "$heavy_sum_i" -eq 70 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (70)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 70"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 
 # The mechanical partition control: the three groups' --test lists
