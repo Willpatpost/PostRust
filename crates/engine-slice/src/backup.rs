@@ -1417,21 +1417,24 @@ fn verify_set(backup_dir: &Path) -> Result<(ChainSummary, Manifest), BackupError
     let restoration = (|| -> Result<(), BackupError> {
         let scratch_db = scratch.join(BACKUP_DB);
         let scratch_journal = scratch.join(BACKUP_JOURNAL);
-        fs::copy(&backup_db, &scratch_db)
+        // (ITEM 6, the Windows CI corrective) The scratch copies are
+        // the verification's OWN disposable environment, created
+        // FRESH and written through the restore path's own streamed
+        // copy — never `fs::copy`, which preserves the source's
+        // posture: a read-only source set (the archived, RO-mounted,
+        // or optical copy — a set the tool must still verify) would
+        // hand the recovery a database it cannot write, and the
+        // Windows read-only attribute has no clearing form clippy
+        // admits. A fresh handle inherits nothing; reading a
+        // read-only source needs no write; the copy flushes.
+        let mut scratch_database = File::create_new(&scratch_db)
+            .map_err(|e| io_err("claim the scratch database", &scratch_db, e))?;
+        copy_into_synced(&backup_db, &mut scratch_database)
             .map_err(|e| io_err("restore the database into the scratch", &scratch_db, e))?;
-        fs::copy(&backup_journal, &scratch_journal)
+        let mut scratch_journal_file = File::create_new(&scratch_journal)
+            .map_err(|e| io_err("claim the scratch journal", &scratch_journal, e))?;
+        copy_into_synced(&backup_journal, &mut scratch_journal_file)
             .map_err(|e| io_err("restore the journal into the scratch", &scratch_journal, e))?;
-        // (ITEM 6) The scratch copies are the verification's OWN
-        // disposable environment, and the real recovery below WRITES
-        // into them — but `fs::copy` preserves the source's
-        // permissions, so a read-only source (the archived,
-        // RO-mounted, or optical set — a set the tool must still
-        // verify) would hand the recovery a database it cannot
-        // write. The copied file's read-only flag is the SOURCE's
-        // storage posture, never evidence about the set: cleared
-        // here through std's cross-platform permission bit.
-        clear_readonly(&scratch_db)?;
-        clear_readonly(&scratch_journal)?;
         // (PERSIST-02) The recovery posture the detected binding
         // selected: a LEGACY set through the ordinary recovery
         // (unchanged — the scratch pair is exactly the shape it
@@ -1792,35 +1795,6 @@ fn sync_manifest_directories(
             .map_err(|e| classify_durability_failure("backup parent-directory sync", parent, e))?;
     }
     Ok(directory_sync)
-}
-
-/// (ITEM 6) Clears a copied scratch file's inherited read-only
-/// flag so the verification's own recovery can write into its
-/// disposable copy regardless of the source set's storage posture —
-/// the platform's precise form (Unix: the OWNER-write mode bit
-/// alone, never a world-widening `set_readonly(false)`; Windows:
-/// clearing the read-only attribute, std's only surface for it).
-fn clear_readonly(path: &Path) -> Result<(), BackupError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(path)
-            .map_err(|e| io_err("stat the scratch copy", path, e))?
-            .permissions()
-            .mode();
-        fs::set_permissions(path, std::fs::Permissions::from_mode(mode | 0o200))
-            .map_err(|e| io_err("writable the scratch copy", path, e))?;
-    }
-    #[cfg(not(unix))]
-    {
-        let mut permissions = fs::metadata(path)
-            .map_err(|e| io_err("stat the scratch copy", path, e))?
-            .permissions();
-        permissions.set_readonly(false);
-        fs::set_permissions(path, permissions)
-            .map_err(|e| io_err("writable the scratch copy", path, e))?;
-    }
-    Ok(())
 }
 
 fn io_err(op: &'static str, path: &Path, source: std::io::Error) -> BackupError {
