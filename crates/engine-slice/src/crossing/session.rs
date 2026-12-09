@@ -565,7 +565,19 @@ impl<S: MediumSource> SessionCrossing<S> {
             // resumes only on the EXACT bound root with the journal
             // present and COMPLETE (a torn or corrupt header is
             // damaged evidence, never repaired here — F4-R9).
-            if installed.root_id != root_id
+            // (FA-20 backward compatibility, the re-review's fix) A
+            // pre-equivalence Windows binding may store the VERBATIM
+            // spelling's location AND the root id derived from it —
+            // the location equivalence above accepts the spelling,
+            // and the session then ADOPTS the INSTALLED root id (the
+            // write-once binding is the authority for its own
+            // identities, exactly as the recovery does), with the
+            // re-derivation kept as the conflict check: the stored
+            // id must equal the id derived from EITHER equivalent
+            // spelling, never an arbitrary value.
+            let verbatim_root_id =
+                engine_persist::reclaim::journal_root_id(&founding, &installed.location);
+            if (installed.root_id != root_id && installed.root_id != verbatim_root_id)
                 || !JournalRootBinding::equivalent_location_descriptors(
                     &installed.location,
                     &location,
@@ -576,9 +588,10 @@ impl<S: MediumSource> SessionCrossing<S> {
                     detail: "journal-root/binding-conflict",
                 });
             }
+            let bound_root_id = installed.root_id;
             let active = engine_persist::active_journal_path(journal_path)
                 .map_err(PipelineError::Journal)?;
-            engine_persist::journal::scan_bound_file(&active, &founding, &root_id).map_err(
+            engine_persist::journal::scan_bound_file(&active, &founding, &bound_root_id).map_err(
                 |error| TransitionError::InstallIncompatible {
                     region: 0,
                     detail: match &error {
@@ -591,7 +604,7 @@ impl<S: MediumSource> SessionCrossing<S> {
                     },
                 },
             )?;
-            let journal = T1Journal::open_bound(&active, &founding, &root_id)
+            let journal = T1Journal::open_bound(&active, &founding, &bound_root_id)
                 .map_err(PipelineError::Journal)?;
             return Self::finish_bound_open(source, medium, journal, journal_path);
         }

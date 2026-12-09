@@ -82,21 +82,24 @@ impl Drop for HostAllocScope {
 /// thread-attribution discipline as [`HostAllocScope`] (parallel
 /// tests in this binary never contaminate the row).
 ///
-/// ACCOUNTING LIMITS (the review's documentation note, stated at the
-/// site): the scopes share the allocator's single MEASURING flag,
-/// so they DO NOT NEST — a second scope created inside another
-/// resets both counters and the outer scope observes nothing after
-/// the inner drops (one scope per measured region, the batteries'
-/// only usage); `realloc` charges the NEW size before the System
-/// call (a failed or in-place realloc can momentarily overcount the
-/// live bytes — the peak stays an upper bound, which is the fail-
-/// visible direction for a reservation witness); and `dealloc` of a
-/// thread-local allocation made BEFORE the scope clamps live bytes
-/// at zero (foreign deallocations never drive the count negative).
-/// Separating the measuring flags would buy nesting no current
-/// battery needs — documented instead (the measured-actuals
-/// discipline: state the instrument's limits, don't complicate it
-/// speculatively).
+/// ACCOUNTING LIMITS (the review's documentation note, stated at
+/// the site, corrected to the exact truth): the scopes share the
+/// allocator's single MEASURING flag, so they DO NOT NEST — a
+/// second scope created inside another resets both counters and
+/// the outer scope observes nothing after the inner drops (one
+/// scope per measured region, the batteries' only usage). A MOVING
+/// `realloc` discharges the old size and charges the new one
+/// AROUND the System call, so the transient old+new overlap is
+/// MISSED (the count can momentarily understate a move's live
+/// bytes); a realloc that FAILS inside the allocator leaves the
+/// charge already applied (the failure path corrupts the count —
+/// the batteries' measured regions contain no failing reallocs).
+/// `dealloc` of a thread-local allocation made BEFORE the scope
+/// clamps live bytes at zero (foreign deallocations never drive
+/// the count negative). Separating the measuring flags would buy
+/// nesting no current battery needs — documented instead (the
+/// measured-actuals discipline: state the instrument's limits,
+/// don't complicate it speculatively).
 pub struct PeakBytesScope;
 
 impl PeakBytesScope {

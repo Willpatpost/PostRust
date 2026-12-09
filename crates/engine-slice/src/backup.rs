@@ -1105,19 +1105,22 @@ pub fn backup_campaign(
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| io_err("clock", journal_path, std::io::Error::other(e)))?
         .as_nanos() as u64;
-    // (BLOCKER 2, the wire-compat corrective) THE SELECTED
-    // GENERATION'S OWN BOUND: the active journal's file name must
-    // fit the manifest's historical wire bound BEFORE the manifest
-    // is written — encode never writes what decode refuses (the
-    // pre-corrective capture could write a 257-byte filename its
-    // own decoder refused, failing the set's self-verification
-    // after the bytes landed). A filename over the bound refuses
-    // the capture typed, before the manifest exists (the incomplete
-    // directory is the existing evidence discipline).
-    if let Some(selected) = journal_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|selected| selected.len() as u64 > MAX_SELECTED_GENERATION)
+    // (BLOCKER 2, the wire-compat corrective; the re-review's
+    // legacy-regression fix) THE SELECTED GENERATION'S OWN BOUND —
+    // BOUND campaigns only: the selected generation is the manifest
+    // field a BOUND set's version-4/5 provenance carries, so the
+    // capture validates the active journal's file name against the
+    // manifest's historical wire bound exactly when the manifest
+    // will carry it (encode never writes what decode refuses). A
+    // LEGACY campaign's version-3 manifest carries no selected
+    // generation — its journal's file name is not manifest data,
+    // and any length the platform holds captures (the non-ASCII
+    // legacy round-trip is the battery's witness).
+    if bound.as_ref().is_some()
+        && let Some(selected) = journal_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|selected| selected.len() as u64 > MAX_SELECTED_GENERATION)
     {
         return Err(BackupError::Layout {
             detail: format!(

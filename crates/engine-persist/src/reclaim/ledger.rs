@@ -1708,67 +1708,68 @@ mod fa20_verbatim_equivalence_tests {
     /// never rewritten.
     #[test]
     fn the_verbatim_prefix_strips_to_the_ordinary_forms_only() {
-        assert_eq!(
+        assert!(
             JournalRootBinding::equivalent_location_descriptors(
                 r"\\?\C:\proj\journal.t1",
                 r"C:\proj\journal.t1",
             ),
-            true,
             "the drive form's two spellings are ONE location"
         );
-        assert_eq!(
+        assert!(
             JournalRootBinding::equivalent_location_descriptors(
                 r"\\?\UNC\server\share\proj\journal.t1",
                 r"\\server\share\proj\journal.t1",
             ),
-            true,
             "the UNC form's two spellings are ONE location"
         );
-        assert_eq!(
+        assert!(
             JournalRootBinding::equivalent_location_descriptors(
                 r"C:\proj\journal.t1",
                 r"\\?\C:\proj\journal.t1",
             ),
-            true,
             "the equivalence is symmetric (either side may carry the prefix)"
         );
-        assert_eq!(
-            JournalRootBinding::equivalent_location_descriptors(
+        assert!(
+            !JournalRootBinding::equivalent_location_descriptors(
                 r"\\?\C:\proj\journal.t1",
                 r"C:\other\journal.t1",
             ),
-            false,
             "different paths stay distinct"
         );
-        assert_eq!(
-            JournalRootBinding::equivalent_location_descriptors(
+        assert!(
+            !JournalRootBinding::equivalent_location_descriptors(
                 r"\\?\C:\proj\journal.t1",
                 r"\\?\D:\proj\journal.t1",
             ),
-            false,
             "different drives stay distinct (both verbatim)"
         );
-        assert_eq!(
-            JournalRootBinding::equivalent_location_descriptors(
+        assert!(
+            !JournalRootBinding::equivalent_location_descriptors(
                 r"C:\Proj\journal.t1",
                 r"C:\proj\journal.t1",
             ),
-            false,
             "NO case folding: case-different spellings stay distinct"
         );
         // The prefix without a drive or UNC body is not a location
         // form the rule names — unchanged (fail-visible, never a
         // silent reinterpretation).
-        assert_eq!(
-            JournalRootBinding::equivalent_location_descriptors(
-                r"\\?\PIPE\thing",
-                r"\\?\PIPE\thing",
-            ),
-            true,
-        );
-        assert_eq!(
-            JournalRootBinding::equivalent_location_descriptors(r"\\?\PIPE\thing", r"PIPE\thing",),
-            false,
+        //
+        // OPEN QUESTION (reported to the orchestrator, unverifiable
+        // without a Windows rig): whether the object manager's
+        // case-insensitive symbolic-link lookup accepts the
+        // lowercase `\\?\unc\server\x` spelling as the UNC
+        // device. The ruled mechanism names the two documented
+        // forms; this stripper matches the exact `UNC\\` body, so
+        // a lowercase spelling stays UNSTRIPPED — fail-visible (a
+        // refusal), never a wrong equivalence. If the rig confirms
+        // the lowercase form resolves, the stripper grows the case
+        // arm under the same ruling.
+        assert!(JournalRootBinding::equivalent_location_descriptors(
+            r"\\?\PIPE\thing",
+            r"\\?\PIPE\thing",
+        ),);
+        assert!(
+            !JournalRootBinding::equivalent_location_descriptors(r"\\?\PIPE\thing", r"PIPE\thing",),
             "the unmapped verbatim body is not stripped"
         );
     }

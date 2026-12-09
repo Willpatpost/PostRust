@@ -2413,8 +2413,20 @@ fn the_bound_location_descriptor_admits_exactly_the_wire_bound() {
     };
     #[cfg(not(unix))]
     let at_bound = 1024usize;
-    let journal = journal_path_of_exact_len(&dir.0, at_bound);
-    assert_eq!(journal.as_os_str().len(), at_bound);
+    // (The re-review's fixture fix) On Windows the helper builds
+    // under the VERBATIM spelling, which the descriptor strips (4
+    // bytes) — so the PHYSICAL target is `at_bound + 4` there, and
+    // every assertion anchors on the descriptor the code actually
+    // derives (the wire bound's own length), never on the path's
+    // spelling.
+    #[cfg(windows)]
+    let physical_target = at_bound + 4;
+    #[cfg(not(windows))]
+    let physical_target = at_bound;
+    let journal = journal_path_of_exact_len(&dir.0, physical_target);
+    let derived_descriptor =
+        engine_persist::reclaim::JournalRootBinding::location_descriptor(&journal).unwrap();
+    assert_eq!(derived_descriptor.len(), at_bound);
     let mut crossing = SessionCrossing::open_bound_bootstrap(
         &StoreLocation::Database(dir.db()),
         &journal,
@@ -2439,9 +2451,8 @@ fn the_bound_location_descriptor_admits_exactly_the_wire_bound() {
         "the logical root is the exactly-at-bound descriptor"
     );
     assert_eq!(
-        provenance.logical_root,
-        journal.to_str().unwrap(),
-        "the descriptor is the journal path's own absolute spelling"
+        provenance.logical_root, derived_descriptor,
+        "the descriptor is the one the code actually derives (the platform's own          spelling for that length)"
     );
     verify_backup(&dir.output()).expect("the set re-verifies");
     // THE ORDINARY RECOVERY accepts the campaign at its bound root
@@ -2952,13 +2963,14 @@ fn the_selected_generation_bound_keeps_its_historical_wire_contract() {
             Err(BackupError::ManifestCorrupt { .. })
         ));
     }
-    // THE NON-ASCII ROOT FILE NAME round-trip: a legacy journal
-    // whose file name is 255 UTF-8 bytes of multi-byte characters —
-    // the deepest component every Unix filesystem holds (Linux caps
-    // components at 255 BYTES; the wire's 256 acceptance is proven
-    // wire-side above, and the NTFS-shaped 256+-byte names live only
-    // where 255 UTF-16-unit components exist, the Windows leg below)
-    // — captures and verifies through the real path.
+    // THE NON-ASCII ROOT FILE NAME round-trip — the LEGACY shape
+    // (the re-review's fix): a version-3 manifest carries NO
+    // selected generation, so a legacy campaign's journal file name
+    // is not manifest data and any length the platform holds
+    // captures. The deepest component every Unix filesystem holds
+    // is 255 bytes (less the journal's own sidecars: 240); the
+    // bound-campaign over-bound REFUSAL is the Windows leg below,
+    // where >256-byte names exist.
     {
         let dir = TestDir::new("review-nonascii-filename");
         // The journal's own sidecars share the component's byte
@@ -2986,12 +2998,17 @@ fn the_selected_generation_bound_keeps_its_historical_wire_contract() {
         verify_backup(&dir.output()).expect("the set re-verifies");
         // The capture REFUSES a file name over its own wire bound
         // BEFORE the manifest exists (encode never writes what
-        // decode refuses). The over-bound NAME exists only where
+        // decode refuses) — for a BOUND campaign, whose manifest
+        // carries the selected generation (the re-review's fix: a
+        // LEGACY campaign's version-3 manifest carries no such
+        // field, so its journal's file name is not manifest data —
+        // the over-bound LEGACY leg below proves the distinction on
+        // the same name). The over-bound NAME exists only where
         // 255-UTF-16-unit components do (NTFS: 129 two-byte
         // characters = 258 UTF-8 bytes, 129 UTF-16 units — legal
         // there, impossible on Linux whose own 255-byte component
         // cap refuses the name at creation, which is the same
-        // guarantee holding trivially): the leg runs on Windows,
+        // guarantee holding trivially): both legs run on Windows,
         // where the input is instantiable.
         #[cfg(windows)]
         {
@@ -3000,19 +3017,20 @@ fn the_selected_generation_bound_keeps_its_historical_wire_contract() {
             assert_eq!(journal_name.len(), 258);
             let journal_path = dir.0.join(&journal_name);
             let (mut spine, mut director) = scenario_pair(150, &near);
-            let journal = T1Journal::open(&journal_path).unwrap();
-            let mut crossing = SessionCrossing::open_at(
+            // The BOUND campaign: the bootstrap binds (a fresh
+            // store), then the over-bound name refuses the capture.
+            let mut crossing = SessionCrossing::open_bound_bootstrap(
                 &StoreLocation::Database(dir.db()),
-                journal,
+                &journal_path,
                 "overlong-filename",
             )
-            .unwrap();
+            .expect("the bound bootstrap opens (the name is platform-legal)");
             run(&mut spine, &mut director, &near, 100);
             crossing.publish_snapshot(&spine, &director).unwrap();
             crossing.checkpoint().unwrap();
             drop(crossing);
             let refusal = backup_campaign(&dir.db(), &journal_path, &dir.output())
-                .expect_err("a file name over the manifest's wire bound refuses the capture");
+                .expect_err("a file name over the manifest's wire bound refuses the bound capture");
             assert!(
                 matches!(refusal, BackupError::Layout { ref detail } if detail.contains("file name")),
                 "the refusal names the selected-generation bound: {refusal:?}"
@@ -3021,6 +3039,29 @@ fn the_selected_generation_bound_keeps_its_historical_wire_contract() {
                 !dir.output().join("MANIFEST").is_file(),
                 "the refusal precedes the manifest (the incomplete-set evidence discipline)"
             );
+            // The LEGACY campaign on the SAME over-bound name: its
+            // version-3 manifest carries no selected generation, so
+            // the capture is legal (the reviewer's regression case,
+            // green).
+            let legacy_dir = TestDir::new("review-overlong-filename-legacy");
+            let legacy_journal = legacy_dir.0.join(&journal_name);
+            let (mut spine, mut director) = scenario_pair(150, &near);
+            let journal = T1Journal::open(&legacy_journal).unwrap();
+            let mut crossing = SessionCrossing::open_at(
+                &StoreLocation::Database(legacy_dir.db()),
+                journal,
+                "overlong-filename-legacy",
+            )
+            .unwrap();
+            run(&mut spine, &mut director, &near, 100);
+            crossing.publish_snapshot(&spine, &director).unwrap();
+            crossing.checkpoint().unwrap();
+            drop(crossing);
+            backup_campaign(&legacy_dir.db(), &legacy_journal, &legacy_dir.output()).expect(
+                "the legacy campaign captures — its manifest carries no selected \
+                         generation, so the file name is not manifest data",
+            );
+            assert!(verify_backup(&legacy_dir.output()).is_ok());
         }
     }
 }
@@ -3300,4 +3341,139 @@ fn the_bound_root_verifies_through_both_windows_spellings() {
             "the distinct-directory refusal is the unchanged guard: {refusal:?}"
         );
     }
+}
+
+// --------------- (the re-review's FA-20 backward-compat fixtures)
+
+#[test]
+fn a_stored_binding_with_an_undenivable_root_id_still_refuses_the_reentry() {
+    // (FA-20 backward compat, the guard half — every platform) The
+    // re-entry's root-id ADOPTION (the installed binding is the
+    // authority for its own identities once the location
+    // equivalence holds) must never accept an ARBITRARY stored id:
+    // a hand-installed binding whose root id matches NEITHER the
+    // descriptor-derived id NOR the stored-location-derived id
+    // refuses the binding-first re-entry, exactly as before. The
+    // fixture builds the bootstrap's own founding-only shape
+    // directly (the medium's founding append, the seam's binding
+    // install, the bound journal's creation) so the re-entry runs
+    // the real path.
+    use engine_persist::reclaim::test_only_install_legacy_binding;
+    let dir = TestDir::new("fa20-wrong-root-id");
+    // The founding-only chain (the bootstrap's own intermediate
+    // state — no journal, no session work).
+    let mut medium = SqliteMedium::open(dir.db()).unwrap();
+    let founding_record = RevisionRecord::founding(
+        engine_persist::AuthorityMode::Standalone,
+        "wrong-root-id",
+        0,
+    );
+    let AppendOutcome::Accepted { .. } = medium.append(&founding_record, &[], None).unwrap() else {
+        panic!("the founding appends");
+    };
+    let founding = founding_record.id();
+    // The bound journal at the campaign root, its header carrying
+    // the id the WRONG binding will claim is not its own.
+    let wrong =
+        engine_persist::reclaim::journal_root_id(&founding, "/a/location/the/binding/never/named");
+    // The bound journal's header bytes, written directly (the
+    // public `bound_header_bytes` — a clean empty bound journal,
+    // exactly the fresh bootstrap's own creation shape).
+    std::fs::write(
+        dir.journal(),
+        engine_persist::journal::bound_header_bytes(&founding, &wrong),
+    )
+    .unwrap();
+    // The legacy-shaped binding: the CORRECT location, an id
+    // derived from neither spelling.
+    let location =
+        engine_persist::reclaim::JournalRootBinding::location_descriptor(&dir.journal()).unwrap();
+    let (_id, _outcome) =
+        test_only_install_legacy_binding(&mut medium, &founding, &wrong, &location, 1).unwrap();
+    drop(medium);
+    let refusal = match SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.db()),
+        &dir.journal(),
+        "wrong-root-id",
+    ) {
+        Err(refusal) => refusal,
+        Ok(crossing) => {
+            drop(crossing);
+            panic!("a stored root id from neither spelling must refuse the re-entry")
+        }
+    };
+    assert!(
+        matches!(
+            refusal,
+            TransitionError::InstallIncompatible {
+                detail: "journal-root/binding-conflict",
+                ..
+            }
+        ),
+        "the adoption keeps the conflict discipline: {refusal:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_legacy_verbatim_stored_binding_reenters_through_the_equivalence_path() {
+    // (FA-20 backward compat, the reviewer's fixture) A PRE-
+    // equivalence Windows binding holds the VERBATIM spelling's
+    // location and the root id derived from it; the journal's bound
+    // header carries that same id. The re-entry through the
+    // ORDINARY spelling must proceed cleanly: the location
+    // equivalence accepts the spelling, and the session ADOPTS the
+    // installed root id (never the freshly derived one) for the
+    // journal open. Runs only on Windows, where the verbatim
+    // spelling is a real path form.
+    use engine_persist::reclaim::test_only_install_legacy_binding;
+    let dir = TestDir::new("fa20-legacy-verbatim-binding");
+    let project = dir.0.join("project");
+    std::fs::create_dir(&project).unwrap();
+    let ordinary = project.join("journal.t1");
+    // The founding-only chain.
+    let mut medium = SqliteMedium::open(dir.db()).unwrap();
+    let founding_record = RevisionRecord::founding(
+        engine_persist::AuthorityMode::Standalone,
+        "legacy-verbatim",
+        0,
+    );
+    let AppendOutcome::Accepted { .. } = medium.append(&founding_record, &[], None).unwrap() else {
+        panic!("the founding appends");
+    };
+    let founding = founding_record.id();
+    // The PRE-EQUIVALENCE binding: the verbatim location and the id
+    // derived from it.
+    let ordinary_descriptor =
+        engine_persist::reclaim::JournalRootBinding::location_descriptor(&ordinary).unwrap();
+    let verbatim_location = format!(r"\\?\{}", ordinary_descriptor);
+    let verbatim_root_id = engine_persist::reclaim::journal_root_id(&founding, &verbatim_location);
+    let (_id, _outcome) = test_only_install_legacy_binding(
+        &mut medium,
+        &founding,
+        &verbatim_root_id,
+        &verbatim_location,
+        1,
+    )
+    .unwrap();
+    drop(medium);
+    // The bound journal at the ORDINARY path, its header carrying
+    // the verbatim-derived id.
+    std::fs::write(
+        &ordinary,
+        engine_persist::journal::bound_header_bytes(&founding, &verbatim_root_id),
+    )
+    .unwrap();
+    // THE RE-ENTRY through the ordinary spelling: clean, and the
+    // session continues.
+    let mut crossing = SessionCrossing::open_bound_bootstrap(
+        &StoreLocation::Database(dir.db()),
+        &ordinary,
+        "legacy-verbatim",
+    )
+    .expect("the legacy verbatim-stored binding re-enters through the equivalence path");
+    let (mut spine, mut director) = scenario_pair(10, &near_region_4());
+    run(&mut spine, &mut director, &near_region_4(), 10);
+    crossing.publish_snapshot(&spine, &mut director).unwrap();
+    crossing.close().unwrap();
 }
