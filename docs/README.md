@@ -36,4 +36,3 @@ control plane), and `EDITOR-ROADMAP.md`.
 
 - [Blender loading ramp](../examples/blender-loading-ramp/) — the original export→prepare→import walkthrough (the provenance-hash precedent).
 - [Modular stair kit](../examples/blender-modular-stairs/) — three- and five-step stair GLBs through the same workflow.
-- [Stair landings](../examples/blender-stair-landings/) — quarter-turn landings snapped to exact rotations (lands with its PR).
