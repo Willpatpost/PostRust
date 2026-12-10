@@ -86,6 +86,10 @@ use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::lit_scene::LightParams;
 use crate::planar::{mirrored_eye, mirrored_view_projection};
 use ash::vk;
+// The ash Handle trait — the L3c seam's ffi→ash conversions read the
+// ffi handles' `as_raw` through it (the ffi side's `from_raw` is
+// inherent on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 
 use std::ops::Range;
 
@@ -411,7 +415,12 @@ impl ReflectionResources {
         let uniform = vk::DescriptorType::UNIFORM_BUFFER;
         let frag = vk::ShaderStageFlags::FRAGMENT;
         let both = frag | vk::ShaderStageFlags::VERTEX;
-        let samplers = [corner.repeat_sampler()];
+        // L3c seam (design §9 — the raw-handle conversion at the
+        // un-migrated caller's edge): corner.rs is migrated — the
+        // sampler is ffi-typed; this file is still ash-currency
+        // (unchanged). Collapses at reflection_draw.rs's own landing
+        // (design §8's LAST band).
+        let samplers = [vk::Sampler::from_raw(corner.repeat_sampler().as_raw())];
         let reflected_bindings = [
             vk::DescriptorSetLayoutBinding::default()
                 .binding(0)
@@ -984,14 +993,26 @@ impl ReflectionResources {
             ctx.device.cmd_set_scissor(cmd, 0, &[scissor]);
             ctx.device
                 .cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.lit_reflected);
-            ctx.device
-                .cmd_bind_vertex_buffers(cmd, 0, &[vertices], &[0]);
+            // L3c seam (design §9 — the caller's edge): the ffi vertex
+            // handle + index pair round-trip to this file's ash
+            // currency (the samplers' seam above — the same class).
+            // Collapses at reflection_draw.rs's own landing.
+            ctx.device.cmd_bind_vertex_buffers(
+                cmd,
+                0,
+                &[vk::Buffer::from_raw(vertices.as_raw())],
+                &[0],
+            );
             // R11: an indexed scene fetches through its index buffer
             // (the roles' spans or their surviving intersections —
             // the same winding-flipped TRIANGLE_LIST pipeline).
             if let Some((index_buffer, index_type)) = corner.index_binding() {
-                ctx.device
-                    .cmd_bind_index_buffer(cmd, index_buffer, 0, index_type);
+                ctx.device.cmd_bind_index_buffer(
+                    cmd,
+                    vk::Buffer::from_raw(index_buffer.as_raw()),
+                    0,
+                    vk::IndexType::from_raw(index_type.as_raw()),
+                );
             }
             // The building ranges only (the masses the mirror
             // reflects — the ground is the mirror's glass, never
@@ -1250,13 +1271,24 @@ impl ReflectionResources {
                     slot as u32 * self.ripple_stride,
                 ],
             );
-            ctx.device
-                .cmd_bind_vertex_buffers(cmd, 0, &[vertices], &[0]);
+            // L3c seam (design §9 — the caller's edge): the same
+            // round-trip as the lit pass's bind above. Collapses at
+            // reflection_draw.rs's own landing.
+            ctx.device.cmd_bind_vertex_buffers(
+                cmd,
+                0,
+                &[vk::Buffer::from_raw(vertices.as_raw())],
+                &[0],
+            );
             // R11: an indexed scene's receiver draw fetches through
             // the bound index buffer (the same stream positions).
             if let Some((index_buffer, index_type)) = corner.index_binding() {
-                ctx.device
-                    .cmd_bind_index_buffer(cmd, index_buffer, 0, index_type);
+                ctx.device.cmd_bind_index_buffer(
+                    cmd,
+                    vk::Buffer::from_raw(index_buffer.as_raw()),
+                    0,
+                    vk::IndexType::from_raw(index_type.as_raw()),
+                );
             }
             // CA-15 (F15): the receiver is a validated
             // triangle-list boundary pair (the admission's
@@ -1602,9 +1634,13 @@ impl ReflectionTargets {
         self.reflected_pool = reflected_pool;
         self.reflected_sets = reflected_sets;
         for material in 0..material_count {
-            let view = corner
+            let albedo = corner
                 .albedo_view(material as u32)
                 .ok_or_else(|| RendererError::Vulkan("corner material out of table".into()))?;
+            // L3c seam (design §9 — the caller's edge): the ffi view
+            // round-trips to this file's ash currency (the samplers'
+            // seam above). Collapses at reflection_draw.rs's own landing.
+            let view = vk::ImageView::from_raw(albedo.as_raw());
             let tail_offset =
                 slots as u64 * u64::from(params_stride) + material as u64 * u64::from(tail_stride);
             for slot in 0..slots {
@@ -1667,8 +1703,12 @@ impl ReflectionTargets {
                 .image_view(color_view)
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
             let sampler_info = [vk::DescriptorImageInfo::default().sampler(linear_sampler)];
+            // L3c seam (design §9 — the caller's edge): the ffi buffer
+            // handle round-trips to this file's ash currency (the
+            // samplers' seam above). Collapses at reflection_draw.rs's
+            // own landing.
             let buffer = [vk::DescriptorBufferInfo::default()
-                .buffer(corner.frame_buffer())
+                .buffer(vk::Buffer::from_raw(corner.frame_buffer().as_raw()))
                 .range(size_of::<FrameParams>() as u64)];
             // The ripple region's base write: binding 4 points at
             // THIS state's params buffer at ripple_base (the

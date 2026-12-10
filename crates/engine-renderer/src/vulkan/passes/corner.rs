@@ -15,6 +15,7 @@
 //! culling consumes — every one of them EMPTY/`None` on the landed
 //! nonindexed shape, so every existing attach is byte-identical.
 use super::descriptors::create_sets_sized;
+use super::ffi::types as ftypes;
 use super::staging::{
     FlushDisposition, FlushMode, STAGING_CHUNK_BUDGET_BYTES, STAGING_REGION_ALIGN,
     UploadTicketAggregate,
@@ -32,6 +33,10 @@ use crate::resource_growth::{
 };
 use crate::scene_description::{GroundPlan, GroundRole, PrimitiveGroup, SceneProgram};
 use ash::vk;
+// The ash Handle trait — the interior seams' ash→ffi conversions read the
+// ash handles' `as_raw` through it (the ffi side's `from_raw` is inherent
+// on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 use engine_animation::pod::{Pod, Zeroable};
 use std::mem::offset_of;
 use std::ops::Range;
@@ -117,27 +122,27 @@ enum ChunkTarget {
 
 #[derive(Default)]
 pub(crate) struct CornerResources {
-    pub layout: vk::DescriptorSetLayout,
-    pool: vk::DescriptorPool,
+    pub layout: ftypes::DescriptorSetLayout,
+    pool: ftypes::DescriptorPool,
     /// One descriptor set per attached material (the description's
     /// table length — validated at attach; the pass families'
     /// compile-time shape pins it at three today).
-    sets: Vec<vk::DescriptorSet>,
+    sets: Vec<ftypes::DescriptorSet>,
     /// The attached albedo set's uploads, in texture-index order.
     textures: Vec<Texture>,
     sampler: SamplerPool,
-    uniforms: vk::Buffer,
-    uniform_memory: vk::DeviceMemory,
+    uniforms: ftypes::Buffer,
+    uniform_memory: ftypes::DeviceMemory,
     mapped: *mut std::ffi::c_void,
     stride: u32,
-    vertices: vk::Buffer,
-    vertex_memory: vk::DeviceMemory,
+    vertices: ftypes::Buffer,
+    vertex_memory: ftypes::DeviceMemory,
     /// R11: the OPTIONAL index buffer — the uploaded
     /// [`crate::scene_description::IndexStream`] with its Vulkan
     /// index type (`None` on the landed nonindexed shape; the lit,
     /// depth and reflection draws bind it and issue
     /// `cmd_draw_indexed` when present).
-    indices: Option<(vk::Buffer, vk::DeviceMemory, vk::IndexType)>,
+    indices: Option<(ftypes::Buffer, ftypes::DeviceMemory, ftypes::IndexType)>,
     /// R11: the LIVE draw stream's per-material table — the vertex
     /// ranges on the landed nonindexed shape (IDENTICAL to
     /// `draws.ranges()`, the additive byte-identity) and the INDEX
@@ -221,8 +226,8 @@ impl CornerResources {
         // R11: the stream's Vulkan index type (None on the flat
         // default — no buffer, no type).
         let index_type = admitted.indices.as_ref().map(|stream| match stream {
-            crate::scene_description::IndexStream::U16(_) => vk::IndexType::UINT16,
-            crate::scene_description::IndexStream::U32(_) => vk::IndexType::UINT32,
+            crate::scene_description::IndexStream::U16(_) => ftypes::IndexType::UINT16,
+            crate::scene_description::IndexStream::U32(_) => ftypes::IndexType::UINT32,
         });
         self.stream_table = admitted
             .primitives
@@ -466,36 +471,54 @@ impl CornerResources {
                             if !mesh_created {
                                 // The pair at the mesh's FULL size;
                                 // the slices copy into their own
-                                // destination offsets.
-                                (self.vertices, self.vertex_memory) =
-                                    create_device_local_buffer_pair(
-                                        batch.ctx(),
-                                        vk::BufferUsageFlags::VERTEX_BUFFER,
-                                        mesh_bytes.len() as vk::DeviceSize,
-                                    )?;
+                                // destination offsets. Interior seam
+                                // (design §9): create_device_local_buffer_pair
+                                // (resources.rs) is un-migrated — the ash
+                                // usage flag + size ride its signature; the
+                                // ash handles round-trip to ffi at the
+                                // assignments. Collapses at resources.rs's
+                                // own landing.
+                                let (vertices, vertex_memory) = create_device_local_buffer_pair(
+                                    batch.ctx(),
+                                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                                    mesh_bytes.len() as vk::DeviceSize,
+                                )?;
+                                self.vertices = ftypes::Buffer::from_raw(vertices.as_raw());
+                                self.vertex_memory =
+                                    ftypes::DeviceMemory::from_raw(vertex_memory.as_raw());
                                 mesh_created = true;
                                 chunk_mesh = true;
+                                // Interior seam (design §9): the staged
+                                // destination enum is ash-typed
+                                // (staging.rs) — the ffi handles
+                                // round-trip at the edge. Collapses at
+                                // staging.rs's own landing.
                                 batch.register_destination(
                                     super::staging::StagingDestination::Buffer {
-                                        buffer: self.vertices,
-                                        memory: self.vertex_memory,
+                                        buffer: vk::Buffer::from_raw(self.vertices.as_raw()),
+                                        memory: vk::DeviceMemory::from_raw(
+                                            self.vertex_memory.as_raw(),
+                                        ),
                                     },
                                 );
                             } else {
                                 // A later chunk's mesh slice: the pair
                                 // registers with EVERY chunk that
                                 // copies into it (the stuck-chunk
-                                // quarantine's ownership).
+                                // quarantine's ownership). The interior
+                                // seam is the one above.
                                 batch.register_destination(
                                     super::staging::StagingDestination::Buffer {
-                                        buffer: self.vertices,
-                                        memory: self.vertex_memory,
+                                        buffer: vk::Buffer::from_raw(self.vertices.as_raw()),
+                                        memory: vk::DeviceMemory::from_raw(
+                                            self.vertex_memory.as_raw(),
+                                        ),
                                     },
                                 );
                             }
                             let region = batch.stage(&mesh_bytes[start..end])?;
                             batch.record_buffer_copy(
-                                self.vertices,
+                                vk::Buffer::from_raw(self.vertices.as_raw()),
                                 slice.byte_range.start as vk::DeviceSize,
                                 region,
                             );
@@ -511,9 +534,18 @@ impl CornerResources {
                             // size; later chunks only register and copy
                             // into their own offsets (the stuck-chunk
                             // quarantine's ownership, the mesh's own
-                            // discipline).
+                            // discipline). Interior seams (design §9):
+                            // the helper and the staged destination/
+                            // copy are ash-typed — the ffi pair
+                            // round-trips in at the assignment and back
+                            // out at the destructure (the staging edges
+                            // keep their ash-era form). Collapses at
+                            // resources.rs + staging.rs's own landings.
                             let (buffer, memory) = match self.indices {
-                                Some((buffer, memory, _)) => (buffer, memory),
+                                Some((buffer, memory, _)) => (
+                                    vk::Buffer::from_raw(buffer.as_raw()),
+                                    vk::DeviceMemory::from_raw(memory.as_raw()),
+                                ),
                                 None => {
                                     let created = create_device_local_buffer_pair(
                                         batch.ctx(),
@@ -522,7 +554,11 @@ impl CornerResources {
                                     )?;
                                     let index_type =
                                         index_type.expect("the staged stream implies the type");
-                                    self.indices = Some((created.0, created.1, index_type));
+                                    self.indices = Some((
+                                        ftypes::Buffer::from_raw(created.0.as_raw()),
+                                        ftypes::DeviceMemory::from_raw(created.1.as_raw()),
+                                        index_type,
+                                    ));
 
                                     chunk_indices = true;
                                     created
@@ -623,8 +659,8 @@ impl CornerResources {
                     FlushDisposition::SubmittedUnwaited { error, ticket } => {
                         aggregate.push(ticket);
                         if chunk_mesh {
-                            self.vertices = vk::Buffer::null();
-                            self.vertex_memory = vk::DeviceMemory::null();
+                            self.vertices = ftypes::Buffer::null();
+                            self.vertex_memory = ftypes::DeviceMemory::null();
                         }
                         if chunk_indices {
                             self.indices = None;
@@ -651,7 +687,11 @@ impl CornerResources {
             if let Some(batch) = staging_batch.as_mut() {
                 batch.reserve(pooled_total)?;
             }
-            (self.vertices, self.vertex_memory) = match &mut staging_batch {
+            // Interior seam (design §9): the same un-migrated helpers as
+            // the chunked arm (resources.rs) — the ash handles
+            // round-trip to ffi at the assignments. Collapses at
+            // resources.rs's own landing.
+            let (vertices, vertex_memory) = match &mut staging_batch {
                 Some(batch) => create_device_local_buffer_staged(
                     batch,
                     vk::BufferUsageFlags::VERTEX_BUFFER,
@@ -663,6 +703,8 @@ impl CornerResources {
                     mesh_bytes,
                 ),
             }?;
+            self.vertices = ftypes::Buffer::from_raw(vertices.as_raw());
+            self.vertex_memory = ftypes::DeviceMemory::from_raw(vertex_memory.as_raw());
             // CA-01 fault knob: the vertex pair exists — a plan armed
             // here fires with it created, exercising this build's own
             // partial-failure release below.
@@ -685,7 +727,13 @@ impl CornerResources {
                     ),
                 }?;
                 let index_type = index_type.expect("the staged stream implies the type");
-                self.indices = Some((buffer, memory, index_type));
+                // Interior seam (design §9): the helper's ash handles
+                // round-trip into the ffi tuple at the assignment.
+                self.indices = Some((
+                    ftypes::Buffer::from_raw(buffer.as_raw()),
+                    ftypes::DeviceMemory::from_raw(memory.as_raw()),
+                    index_type,
+                ));
                 // CA-01 fault knob: the scene's vertex-data site (the
                 // index pair exists beside the mesh pair).
                 ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
@@ -744,7 +792,19 @@ impl CornerResources {
                 }),
         )?;
 
-        // SAFETY: query the same live device that owns the mapped UBO.
+        // Interior seam (design §9 — the L2 artifact §3 seam 1; the
+        // lead's L3c ruling): the instance-level property query rides
+        // the ash Instance veneer — our Instance wrapper ALREADY carries
+        // get_physical_device_properties (wrappers.rs), but the context
+        // exposes no hand-rolled Instance face (no field, no accessor:
+        // the FfiInstance is a new() local) — so the query stays on the
+        // veneer, whose closure rides our GIPA (the same loader pointer
+        // ash would load). Identical to sky_draw's query — BOTH collapse
+        // at the context-residue landing (the design §8 band that owns
+        // the context's field types), in one stroke.
+        // SAFETY: ash FFI — an instance-level query on the context's own
+        // live handles (the manifest's Lifetime invariant); the limits
+        // are a plain copy this build reads.
         let limits = unsafe {
             ctx.instance
                 .get_physical_device_properties(ctx.physical_device)
@@ -754,11 +814,18 @@ impl CornerResources {
             .next_multiple_of(limits.min_uniform_buffer_offset_alignment.max(1));
         self.stride = u32::try_from(stride)
             .map_err(|_| RendererError::Vulkan("dynamic UBO offset exceeds u32".into()))?;
-        (self.uniforms, self.uniform_memory, self.mapped) = create_mapped_buffer(
+        // Interior seam (design §9): create_mapped_buffer (resources.rs)
+        // is un-migrated — the ash usage flag rides its signature; the
+        // returned handles round-trip value-identically (the sky_draw
+        // seam #2's exact form). Collapses at resources.rs's own landing.
+        let (uniforms, uniform_memory, mapped) = create_mapped_buffer(
             ctx,
             vk::BufferUsageFlags::UNIFORM_BUFFER,
             stride * (u64::from(FRAMES_IN_FLIGHT) + materials.len() as u64),
         )?;
+        self.uniforms = ftypes::Buffer::from_raw(uniforms.as_raw());
+        self.uniform_memory = ftypes::DeviceMemory::from_raw(uniform_memory.as_raw());
+        self.mapped = mapped;
         // CA-01 fault knob: the mapped uniform pair exists.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneUniforms)?;
         let combined = vk::DescriptorType::COMBINED_IMAGE_SAMPLER;
@@ -790,22 +857,48 @@ impl CornerResources {
         // release what `self` owns — the battery's validator
         // caught exactly this ordering (the set group leaked when
         // the knob sat between the creation and the assignment).
-        self.pool = pool;
-        self.layout = layout;
-        self.sets = sets;
+        // Interior seam (design §9): create_sets_sized (descriptors.rs)
+        // is un-migrated — the ash-typed bindings/sizes construction
+        // above feeds its signature; the returned handles round-trip
+        // to ffi at the assignments (the sky_draw seam #3's form).
+        // Collapses at descriptors.rs's own landing.
+        self.pool = ftypes::DescriptorPool::from_raw(pool.as_raw());
+        self.layout = ftypes::DescriptorSetLayout::from_raw(layout.as_raw());
+        self.sets = sets
+            .iter()
+            .map(|set| ftypes::DescriptorSet::from_raw(set.as_raw()))
+            .collect();
         // CA-01 fault knob: the descriptor set group exists.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneDescriptors)?;
         for (i, mat) in materials.iter().enumerate() {
             let offset = (u64::from(FRAMES_IN_FLIGHT) + i as u64) * stride;
             let [r, g, b] = mat.specular;
             let params = [r, g, b, mat.shininess as f32];
-            let image = [vk::DescriptorImageInfo::default()
-                .image_view(self.textures[mat.texture as usize].view)
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-            let buffer = vk::DescriptorBufferInfo::default().buffer(self.uniforms);
-            let frame = [buffer.range(size_of::<FrameParams>() as u64)];
-            let material = [buffer.offset(offset).range(size_of_val(&params) as u64)];
-            let write = vk::WriteDescriptorSet::default().dst_set(self.sets[i]);
+            // Interior seam (design §9): the attached albedo view rides
+            // the un-migrated Texture struct (textures.rs) — the ash
+            // view round-trips to ffi at the construction. Collapses at
+            // textures.rs's own landing.
+            let image = [ftypes::DescriptorImageInfo {
+                image_view: ftypes::ImageView::from_raw(
+                    self.textures[mat.texture as usize].view.as_raw(),
+                ),
+                image_layout: ftypes::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                ..Default::default()
+            }];
+            let frame = [ftypes::DescriptorBufferInfo {
+                buffer: self.uniforms,
+                offset: 0,
+                range: size_of::<FrameParams>() as u64,
+            }];
+            let material = [ftypes::DescriptorBufferInfo {
+                buffer: self.uniforms,
+                offset,
+                range: size_of_val(&params) as u64,
+            }];
+            let write = ftypes::WriteDescriptorSet {
+                dst_set: self.sets[i],
+                ..Default::default()
+            };
             // SAFETY: disjoint aligned material tail in coherent memory, written
             // once before submission. All three descriptors stay valid until idle teardown.
             unsafe {
@@ -813,24 +906,39 @@ impl CornerResources {
                     .byte_add(offset as usize)
                     .cast::<[f32; 4]>()
                     .write(params);
-                ctx.device.update_descriptor_sets(
-                    &[
-                        write
-                            .dst_binding(0)
-                            .descriptor_type(combined)
-                            .image_info(&image),
-                        write
-                            .dst_binding(2)
-                            .descriptor_type(dynamic)
-                            .buffer_info(&frame),
-                        write
-                            .dst_binding(3)
-                            .descriptor_type(uniform)
-                            .buffer_info(&material),
-                    ],
-                    &[],
-                );
             }
+            // Fresh set from a live pool; the uniform outlives the pool
+            // (the wrapper carries the unsafe inside; the Vulkan
+            // contract is the caller's — the same recording the
+            // unmigrated block ran, now on the same table pointers).
+            ctx.ffi_device().update_descriptor_sets(
+                &[
+                    ftypes::WriteDescriptorSet {
+                        dst_binding: 0,
+                        descriptor_type: ftypes::DescriptorType::from_raw(combined.as_raw()),
+                        // The count/pointer-pair law: descriptor_count
+                        // IS the same slice's len() its pointer rides.
+                        descriptor_count: image.len() as u32,
+                        p_image_info: image.as_ptr(),
+                        ..write
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_binding: 2,
+                        descriptor_type: ftypes::DescriptorType::from_raw(dynamic.as_raw()),
+                        descriptor_count: frame.len() as u32,
+                        p_buffer_info: frame.as_ptr(),
+                        ..write
+                    },
+                    ftypes::WriteDescriptorSet {
+                        dst_binding: 3,
+                        descriptor_type: ftypes::DescriptorType::from_raw(uniform.as_raw()),
+                        descriptor_count: material.len() as u32,
+                        p_buffer_info: material.as_ptr(),
+                        ..write
+                    },
+                ],
+                &[],
+            );
         }
         // THE BATCH'S ONE SUBMIT — deferred, and the build's LAST
         // fallible-adjacent statement by design (see the batch's
@@ -874,7 +982,7 @@ impl CornerResources {
 
     /// The material set for a material table index, or `None` outside
     /// the table (the proxy frame flow validates before recording).
-    pub(crate) fn material_set(&self, material: u32) -> Option<vk::DescriptorSet> {
+    pub(crate) fn material_set(&self, material: u32) -> Option<ftypes::DescriptorSet> {
         self.sets.get(material as usize).copied()
     }
 
@@ -912,9 +1020,9 @@ impl CornerResources {
     pub fn draw(
         &self,
         ctx: &VulkanContext,
-        cmd: vk::CommandBuffer,
-        layout: vk::PipelineLayout,
-        sets: &[vk::DescriptorSet],
+        cmd: ftypes::CommandBuffer,
+        layout: ftypes::PipelineLayout,
+        sets: &[ftypes::DescriptorSet],
         frame_offset: u32,
         visible: Option<&crate::scene_culling::SurvivingRanges<'_>>,
     ) {
@@ -928,44 +1036,50 @@ impl CornerResources {
         // through the culling planner's whole-span intersections).
         // The sets' frame regions were written after the slot's
         // fence wait (the caller's write, the coherent-buffer
-        // discipline).
-        unsafe {
-            ctx.device
-                .cmd_bind_vertex_buffers(cmd, 0, &[self.vertices], &[0]);
-            if let Some(index_type) = self.index_type() {
-                let (buffer, _) = self.index_binding().expect("the type implies the pair");
-                ctx.device.cmd_bind_index_buffer(cmd, buffer, 0, index_type);
-            }
-            let lit: &[(u32, Range<u32>)] = match visible {
-                Some(plan) => plan.lit,
-                None => &self.default_lit,
+        // discipline). The wrapper methods carry the unsafe inside
+        // (L2b posture) — the contract above is their precondition.
+        ctx.ffi_device()
+            .cmd_bind_vertex_buffers(cmd, 0, &[self.vertices], &[0]);
+        if let Some(index_type) = self.index_type() {
+            let (buffer, _) = self.index_binding().expect("the type implies the pair");
+            ctx.ffi_device()
+                .cmd_bind_index_buffer(cmd, buffer, 0, index_type);
+        }
+        let lit: &[(u32, Range<u32>)] = match visible {
+            Some(plan) => plan.lit,
+            None => &self.default_lit,
+        };
+        for &(material, ref range) in lit {
+            let Some(set) = sets.get(material as usize) else {
+                continue;
             };
-            for &(material, ref range) in lit {
-                let Some(set) = sets.get(material as usize) else {
-                    continue;
-                };
-                ctx.device.cmd_bind_descriptor_sets(
+            ctx.ffi_device().cmd_bind_descriptor_sets(
+                cmd,
+                ftypes::PipelineBindPoint::GRAPHICS,
+                layout,
+                0,
+                &[*set],
+                &[frame_offset],
+            );
+            if self.index_type().is_some() {
+                ctx.ffi_device().cmd_draw_indexed(
                     cmd,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    layout,
+                    range.end - range.start,
+                    1,
+                    range.start,
                     0,
-                    &[*set],
-                    &[frame_offset],
+                    0,
                 );
-                if self.index_type().is_some() {
-                    ctx.device
-                        .cmd_draw_indexed(cmd, range.end - range.start, 1, range.start, 0, 0);
-                } else {
-                    ctx.device
-                        .cmd_draw(cmd, range.end - range.start, 1, range.start, 0);
-                }
+            } else {
+                ctx.ffi_device()
+                    .cmd_draw(cmd, range.end - range.start, 1, range.start, 0);
             }
         }
     }
 
     /// The scene's own per-material descriptor sets (the unshadowed
     /// path's `draw` binding).
-    pub(crate) fn sets(&self) -> &[vk::DescriptorSet] {
+    pub(crate) fn sets(&self) -> &[ftypes::DescriptorSet] {
         &self.sets
     }
 
@@ -974,7 +1088,7 @@ impl CornerResources {
     /// resources — the accessors skinned_draw's set writes need).
     /// The uniform buffer handle (FrameParams regions + the material
     /// tail).
-    pub(crate) fn uniform_buffer(&self) -> vk::Buffer {
+    pub(crate) fn uniform_buffer(&self) -> ftypes::Buffer {
         self.uniforms
     }
     /// The plain FrameParams block's byte size (binding 2's range).
@@ -991,8 +1105,15 @@ impl CornerResources {
     /// attached table — the material's OWN texture index, which the
     /// corner authoring happens to make equal to the material
     /// index).
-    pub(crate) fn texture_view(&self, material: usize) -> vk::ImageView {
-        self.textures[self.materials[material].texture as usize].view
+    pub(crate) fn texture_view(&self, material: usize) -> ftypes::ImageView {
+        // Interior seam (design §9): the attached texture table is
+        // un-migrated (textures.rs) — the ash view round-trips to ffi
+        // at the accessor edge. Collapses at textures.rs's own landing.
+        ftypes::ImageView::from_raw(
+            self.textures[self.materials[material].texture as usize]
+                .view
+                .as_raw(),
+        )
     }
     /// The nearest-addressing sampler (binding 0's immutable
     /// sampler — the scene sets' own choice). G5: the attached set's
@@ -1000,8 +1121,11 @@ impl CornerResources {
     /// (the proxy companions match the scene set's sampling exactly; a
     /// role-bearing description routes this through the policy when
     /// G4 lands its per-texture roles).
-    pub(crate) fn nearest_sampler(&self) -> vk::Sampler {
-        self.sampler.nearest()
+    pub(crate) fn nearest_sampler(&self) -> ftypes::Sampler {
+        // Interior seam (design §9): the sampler pool is un-migrated
+        // (textures.rs) — the ash sampler round-trips to ffi at the
+        // accessor edge. Collapses at textures.rs's own landing.
+        ftypes::Sampler::from_raw(self.sampler.nearest().as_raw())
     }
 
     /// The FrameParams dynamic-uniform stride (the unshadowed path's
@@ -1032,7 +1156,7 @@ impl CornerResources {
     /// reflection's ground re-draw binds THE TRUE camera's regions
     /// — the same buffer the scene mesh draws read — at its own
     /// binding 3).
-    pub(crate) fn frame_buffer(&self) -> vk::Buffer {
+    pub(crate) fn frame_buffer(&self) -> ftypes::Buffer {
         self.uniforms
     }
 
@@ -1042,21 +1166,21 @@ impl CornerResources {
     /// fact; the INDEX ranges on an indexed scene). The shadow
     /// state's depth-only pass, the reflection's receiver/redraws
     /// and the mirror pass's material resolution draw through them.
-    pub(crate) fn mesh(&self) -> (vk::Buffer, &[Range<u32>]) {
+    pub(crate) fn mesh(&self) -> (ftypes::Buffer, &[Range<u32>]) {
         (self.vertices, &self.stream_table)
     }
 
     /// R11: the optional index binding — the uploaded stream's
     /// buffer and its Vulkan index type (U16/U32), `None` on the
     /// landed nonindexed shape.
-    pub(crate) fn index_binding(&self) -> Option<(vk::Buffer, vk::IndexType)> {
+    pub(crate) fn index_binding(&self) -> Option<(ftypes::Buffer, ftypes::IndexType)> {
         let (buffer, _, index_type) = self.indices?;
         Some((buffer, index_type))
     }
 
     /// R11: the index TYPE alone (the draw arms that already hold
     /// the buffer).
-    fn index_type(&self) -> Option<vk::IndexType> {
+    fn index_type(&self) -> Option<ftypes::IndexType> {
         self.index_binding().map(|(_, index_type)| index_type)
     }
 
@@ -1120,9 +1244,13 @@ impl CornerResources {
     /// The albedo texture view for a material index (the shadowed
     /// sets bind the same textures the scene's own sets do — mapped
     /// through the attached table).
-    pub(crate) fn albedo_view(&self, material: u32) -> Option<vk::ImageView> {
+    pub(crate) fn albedo_view(&self, material: u32) -> Option<ftypes::ImageView> {
         let mat = self.materials.get(material as usize)?;
-        Some(self.textures[mat.texture as usize].view)
+        // Interior seam (design §9): the ash view round-trips to ffi at
+        // the edge (textures.rs un-migrated — the texture_view note).
+        Some(ftypes::ImageView::from_raw(
+            self.textures[mat.texture as usize].view.as_raw(),
+        ))
     }
 
     /// The scene's REPEAT-addressed sampler (the shadowed sets'
@@ -1131,33 +1259,47 @@ impl CornerResources {
     /// the grandfathered procedural role's own (today, and until G4's
     /// role-bearing descriptions, every scene set samples nearest, so
     /// the shadowed and reflection sets match the scene set exactly).
-    pub(crate) fn repeat_sampler(&self) -> vk::Sampler {
-        self.sampler.nearest()
+    pub(crate) fn repeat_sampler(&self) -> ftypes::Sampler {
+        // Interior seam (design §9): the sampler pool is un-migrated
+        // (textures.rs) — the ash sampler round-trips to ffi at the
+        // accessor edge (the nearest_sampler note).
+        ftypes::Sampler::from_raw(self.sampler.nearest().as_raw())
     }
 
     pub fn destroy(mut self, ctx: &VulkanContext) {
-        // SAFETY: init failure or idle device with referencing pipelines gone.
-        // Pool owns all the sets. Null handles denote partial construction.
-        unsafe {
-            ctx.device.destroy_descriptor_pool(self.pool, None);
-            ctx.device.destroy_descriptor_set_layout(self.layout, None);
-            if !self.mapped.is_null() {
-                ctx.device.unmap_memory(self.uniform_memory);
+        // Owned by this state — each object's ONE destruction owner
+        // within the module's state (the L2 artifact §2's exactly-once
+        // discipline): destroyed only while the device is idle (the
+        // attach's drain / the replacement's wait precede this), after
+        // the pipelines that reference these objects. Null handles from
+        // the partial state are valid spec no-ops; the pool owns all
+        // the sets (destroying it releases them — the exact ash-era
+        // shape). The ORDER is the ash-era order exactly (pool → set
+        // layout → unmap → uniform buffer → uniform memory → vertex
+        // buffer → vertex memory → the index pair → sampler →
+        // textures); the destroy calls ride this context's own live
+        // device through the same table pointers the ash veneer loaded
+        // (the veneer's closures ride our GDPA — design §9; the ffi
+        // Device wrapper carries the unsafe inside, the Vulkan contract
+        // above is its precondition).
+        ctx.ffi_device().destroy_descriptor_pool(self.pool);
+        ctx.ffi_device().destroy_descriptor_set_layout(self.layout);
+        if !self.mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.uniform_memory);
+        }
+        ctx.ffi_device().destroy_buffer(self.uniforms);
+        ctx.ffi_device().free_memory(self.uniform_memory);
+        ctx.ffi_device().destroy_buffer(self.vertices);
+        ctx.ffi_device().free_memory(self.vertex_memory);
+        // R11: the index pair, when the scene carried one (the
+        // quarantine arms null/detach it — the same partial-
+        // construction discipline the mesh pair carries).
+        if let Some((index_buffer, index_memory, _)) = self.indices.take() {
+            if index_buffer != ftypes::Buffer::null() {
+                ctx.ffi_device().destroy_buffer(index_buffer);
             }
-            ctx.device.destroy_buffer(self.uniforms, None);
-            ctx.device.free_memory(self.uniform_memory, None);
-            ctx.device.destroy_buffer(self.vertices, None);
-            ctx.device.free_memory(self.vertex_memory, None);
-            // R11: the index pair, when the scene carried one (the
-            // quarantine arms null/detach it — the same partial-
-            // construction discipline the mesh pair carries).
-            if let Some((index_buffer, index_memory, _)) = self.indices.take() {
-                if index_buffer != vk::Buffer::null() {
-                    ctx.device.destroy_buffer(index_buffer, None);
-                }
-                if index_memory != vk::DeviceMemory::null() {
-                    ctx.device.free_memory(index_memory, None);
-                }
+            if index_memory != ftypes::DeviceMemory::null() {
+                ctx.ffi_device().free_memory(index_memory);
             }
         }
         self.sampler.destroy(ctx);

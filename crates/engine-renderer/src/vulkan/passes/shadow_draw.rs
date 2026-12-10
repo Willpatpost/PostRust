@@ -46,6 +46,10 @@ use super::{RendererError, VulkanContext, create_mapped_buffer, descriptors::cre
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::shadows::SHADOW_MAP_EXTENT;
 use ash::vk;
+// The ash Handle trait — the L3c seam's ffi→ash conversions read the
+// ffi handles' `as_raw` through it (the ffi side's `from_raw` is
+// inherent on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 use std::mem::offset_of;
 
 // Sibling modules (same `vulkan` parent)
@@ -442,7 +446,12 @@ impl ShadowResources {
         // material × slot (binding 4 differs per slot).
         let frag = vk::ShaderStageFlags::FRAGMENT;
         let both = frag | vk::ShaderStageFlags::VERTEX;
-        let samplers = [corner.repeat_sampler()];
+        // L3c seam (design §9 — the raw-handle conversion at the
+        // un-migrated caller's edge): corner.rs is migrated — the
+        // sampler is ffi-typed; this file is still ash-currency
+        // (unchanged). Collapses at shadow_draw.rs's own landing
+        // (design §8's LAST band).
+        let samplers = [vk::Sampler::from_raw(corner.repeat_sampler().as_raw())];
         let binding = |index: u32, ty: vk::DescriptorType, stages: vk::ShaderStageFlags| {
             vk::DescriptorSetLayoutBinding::default()
                 .binding(index)
@@ -477,9 +486,14 @@ impl ShadowResources {
         self.shadowed_pool = shadowed_pool;
         self.shadowed_set_layout = shadowed_set_layout;
         for material in 0..material_count as usize {
-            let view = corner
+            let albedo = corner
                 .albedo_view(material as u32)
                 .ok_or_else(|| RendererError::Vulkan("corner material out of table".into()))?;
+            // L3c seam (design §9 — the caller's edge; the samplers'
+            // seam above): the ffi view round-trips to this file's ash
+            // currency at the construction. Collapses at shadow_draw's
+            // own landing.
+            let view = vk::ImageView::from_raw(albedo.as_raw());
             let tail_offset =
                 slots as u64 * u64::from(frame_stride) + material as u64 * tail_stride;
             for slot in 0..slots {
@@ -878,14 +892,30 @@ impl ShadowResources {
             };
             ctx.device.cmd_set_viewport(cmd, 0, &[viewport]);
             ctx.device.cmd_set_scissor(cmd, 0, &[render_area]);
-            ctx.device
-                .cmd_bind_vertex_buffers(cmd, 0, &[vertices], &[0]);
+            // L3c seam (design §9 — the caller's edge): the ffi vertex
+            // handle round-trips to this file's ash currency (the same
+            // seam as the sampler site above). Collapses at
+            // shadow_draw.rs's own landing.
+            ctx.device.cmd_bind_vertex_buffers(
+                cmd,
+                0,
+                &[vk::Buffer::from_raw(vertices.as_raw())],
+                &[0],
+            );
             // R11: an indexed scene fetches through its index buffer
             // (the whole stream or the surviving spans — the same
             // TRIANGLE_LIST input assembly, the same primitive set).
             if let Some((index_buffer, index_type)) = corner.index_binding() {
-                ctx.device
-                    .cmd_bind_index_buffer(cmd, index_buffer, 0, index_type);
+                // L3c seam (design §9 — the caller's edge): the ffi pair
+                // round-trips to this file's ash currency (the same seam
+                // as the sites above). Collapses at shadow_draw.rs's own
+                // landing.
+                ctx.device.cmd_bind_index_buffer(
+                    cmd,
+                    vk::Buffer::from_raw(index_buffer.as_raw()),
+                    0,
+                    vk::IndexType::from_raw(index_type.as_raw()),
+                );
             }
             match visible {
                 // The flat default: the LANDED single whole-stream

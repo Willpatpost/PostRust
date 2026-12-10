@@ -91,6 +91,10 @@ use crate::config::FRAMES_IN_FLIGHT;
 use crate::proxy_instances::INSTANCE_STRIDE;
 use crate::proxy_mesh::ProxyVertex;
 use ash::vk;
+// The ash Handle trait — the L3c seam's ffi→ash conversions read the
+// ffi handles' `as_raw` through it (the ffi side's `from_raw` is
+// inherent on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 
 // The FULL-CAP pose stride (the default cap's —
 // `crate::animation::MAX_POSE_BLOCKS * POSE_STRIDE`) is the
@@ -400,7 +404,12 @@ impl SkinnedRetained {
         let uniform_dynamic = vk::DescriptorType::UNIFORM_BUFFER_DYNAMIC;
         let uniform = vk::DescriptorType::UNIFORM_BUFFER;
         let storage_dynamic = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
-        let samplers = [corner.nearest_sampler()];
+        // L3c seam (design §9 — the raw-handle conversion at the
+        // un-migrated caller's edge): corner.rs is migrated — the
+        // sampler is ffi-typed; this file is still ash-currency
+        // (unchanged). Collapses at skinned_draw.rs's own landing
+        // (design §8's LAST band).
+        let samplers = [vk::Sampler::from_raw(corner.nearest_sampler().as_raw())];
         let binding = |index, ty, stages| {
             vk::DescriptorSetLayoutBinding::default()
                 .binding(index)
@@ -429,14 +438,20 @@ impl SkinnedRetained {
         // submission (the corner set writes' discipline).
         let frame_range = CornerResources::frame_params_size();
         for (material, set) in sets.iter().enumerate() {
+            // L3c seam (design §9 — the caller's edge): the ffi view +
+            // uniform handles round-trip to this file's ash currency at
+            // each construction (the samplers' seam above — the same
+            // class). Collapses at skinned_draw.rs's own landing.
             let image = [vk::DescriptorImageInfo::default()
-                .image_view(corner.texture_view(material))
+                .image_view(vk::ImageView::from_raw(
+                    corner.texture_view(material).as_raw(),
+                ))
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
             let frame = [vk::DescriptorBufferInfo::default()
-                .buffer(corner.uniform_buffer())
+                .buffer(vk::Buffer::from_raw(corner.uniform_buffer().as_raw()))
                 .range(frame_range)];
             let material_info = [vk::DescriptorBufferInfo::default()
-                .buffer(corner.uniform_buffer())
+                .buffer(vk::Buffer::from_raw(corner.uniform_buffer().as_raw()))
                 .offset(corner.material_offset(material))
                 .range(std::mem::size_of::<[f32; 4]>() as u64)];
             // The pose binding's range is the CONCRETE per-slot
@@ -1239,7 +1254,10 @@ impl ShadowedProxyResources {
         // the pose buffer's per-slot region. The shaders' OWN
         // declarations (instanced_proxy_skinned_shadowed.wgsl) are
         // the layout's source of truth.
-        let samplers = [corner.nearest_sampler()];
+        // L3c seam (design §9 — the caller's edge): the same class as
+        // the first set-build's sites above. Collapses at skinned_draw's
+        // own landing.
+        let samplers = [vk::Sampler::from_raw(corner.nearest_sampler().as_raw())];
         let skinned_bindings = [
             binding(0, combined, frag).immutable_samplers(&samplers),
             binding(2, uniform_dynamic, both),
@@ -1264,9 +1282,13 @@ impl ShadowedProxyResources {
                 set_count,
             )?;
         for material in 0..MATERIAL_COUNT {
-            let view = corner.texture_view(material);
+            // L3c seam (design §9 — the caller's edge): the ffi view +
+            // uniform handles round-trip to this file's ash currency at
+            // each construction (the first set-build's sites — the same
+            // class). Collapses at skinned_draw.rs's own landing.
+            let view = vk::ImageView::from_raw(corner.texture_view(material).as_raw());
             let material_info = [vk::DescriptorBufferInfo::default()
-                .buffer(corner.uniform_buffer())
+                .buffer(vk::Buffer::from_raw(corner.uniform_buffer().as_raw()))
                 .offset(corner.material_offset(material))
                 .range(std::mem::size_of::<[f32; 4]>() as u64)];
             for slot in 0..slots {
@@ -1363,9 +1385,12 @@ impl ShadowedProxyResources {
                 set_count,
             )?;
         for material in 0..MATERIAL_COUNT {
-            let view = corner.texture_view(material);
+            // L3c seam (design §9 — the caller's edge): the same class
+            // as the set-build sites above. Collapses at skinned_draw's
+            // own landing.
+            let view = vk::ImageView::from_raw(corner.texture_view(material).as_raw());
             let material_info = [vk::DescriptorBufferInfo::default()
-                .buffer(corner.uniform_buffer())
+                .buffer(vk::Buffer::from_raw(corner.uniform_buffer().as_raw()))
                 .offset(corner.material_offset(material))
                 .range(std::mem::size_of::<[f32; 4]>() as u64)];
             for slot in 0..slots {

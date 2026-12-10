@@ -54,7 +54,14 @@
 //!   `create_pipeline_layout`, `create_graphics_pipelines`,
 //!   `destroy_shader_module`, `update_descriptor_sets`, `unmap_memory`,
 //!   `destroy_pipeline`, `destroy_pipeline_layout`, `destroy_descriptor_pool`,
-//!   `destroy_descriptor_set_layout`, `destroy_buffer`, `free_memory`.
+//!   `destroy_descriptor_set_layout`, `destroy_buffer`, `free_memory` +
+//!   the L3c record surface the corner migration grew (design §8's third
+//!   consumer landing — the module's measured receiver-typed set, THREE
+//!   members of which the survey's line grep missed as `ctx.device`⏎`.method(…)`
+//!   multiline chains — the L2a/L3b class, the census's duty again):
+//!   `cmd_bind_vertex_buffers`, `cmd_bind_index_buffer`, `cmd_draw_indexed`
+//!   (`cmd_bind_descriptor_sets`/`cmd_draw`/`update_descriptor_sets` and the
+//!   destroy/memory members were already on the surface from L3a/L3b).
 //!   (`destroy_device`'s manifest sibling `destroy_pipeline_cache` and
 //!   `device_wait_idle` ride the ash Device veneer at their sites — the
 //!   table fields load regardless.)
@@ -741,6 +748,79 @@ impl Device {
         };
     }
 
+    /// `vkCmdBindVertexBuffers` — binds vertex buffers to the recording
+    /// command buffer from `first_binding` (L3c — the corner migration's
+    /// record surface). The count is derived from the buffer slice —
+    /// the L2b standing law: the count IS the same slice's `len()` its
+    /// pointer rides (the transcription states what ash's builder sugar
+    /// derived invisibly). The registry's signature carries ONE count —
+    /// `bindingCount`; `pOffsets` rides it implicitly (its length MUST
+    /// equal `buffers`' length — the caller's contract: the two slices
+    /// are parallel by construction; the gathered draw binds pass one
+    /// offset per buffer, the VUID-arraylength law). Vulkan contract
+    /// (the caller's documented safety): the command buffer is recording;
+    /// every bound buffer is live (created from this device, not
+    /// destroyed; the offset state's binding range covers each buffer's
+    /// whole extent for the recorded draws); the device is this context's
+    /// own and live.
+    pub fn cmd_bind_vertex_buffers(
+        &self,
+        command_buffer: types::CommandBuffer,
+        first_binding: u32,
+        buffers: &[types::Buffer],
+        offsets: &[types::DeviceSize],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the registry's vkCmdBindVertexBuffers takes
+        // FIVE arguments (commandBuffer, firstBinding, bindingCount,
+        // pBuffers, pOffsets — no separate offsets count; pOffsets
+        // rides bindingCount, equal length by the caller's contract);
+        // `command_buffer` is recording (the caller's contract);
+        // `buffers`/`offsets` are caller-owned live slices alive across
+        // the call and `buffers`' length is the count its pointer rides
+        // (the count/pointer-pair law); the device is this context's own
+        // and live.
+        unsafe {
+            (self.table.cmd_bind_vertex_buffers)(
+                command_buffer,
+                first_binding,
+                buffers.len() as u32,
+                buffers.as_ptr(),
+                offsets.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkCmdBindIndexBuffer` — binds the index buffer to the recording
+    /// command buffer (L3c — the corner migration's record surface:
+    /// the OPTIONAL R11 index stream's pair). Vulkan contract (the
+    /// caller's documented safety): the command buffer is recording;
+    /// `buffer` is live (created from this device, not destroyed);
+    /// `memory_offset` sits inside the buffer's bound range (the
+    /// caller's contract — the index stream's own offset, 0 on the
+    /// whole-buffer binding the built paths issue); the device is this
+    /// context's own and live.
+    pub fn cmd_bind_index_buffer(
+        &self,
+        command_buffer: types::CommandBuffer,
+        buffer: types::Buffer,
+        memory_offset: types::DeviceSize,
+        index_type: types::IndexType,
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the registry's vkCmdBindIndexBuffer signature
+        // takes NO device argument (the command buffer carries the
+        // dispatch); `command_buffer` is recording (the caller's
+        // contract); `buffer`/`memory_offset`/`index_type` are the
+        // caller's live values (the registry's own parameter list —
+        // `DeviceSize` is the u64 alias, `IndexType` the i32 enum, both
+        // transcribed at the registry's widths); the device is this
+        // context's own and live.
+        unsafe {
+            (self.table.cmd_bind_index_buffer)(command_buffer, buffer, memory_offset, index_type)
+        };
+    }
+
     /// `vkCmdDraw` — issues a non-indexed draw from the command
     /// buffer's currently bound state (L3a — the scene_record
     /// migration's record surface). Vulkan contract (the caller's
@@ -766,6 +846,42 @@ impl Device {
                 vertex_count,
                 instance_count,
                 first_vertex,
+                first_instance,
+            )
+        };
+    }
+
+    /// `vkCmdDrawIndexed` — issues an indexed draw from the command
+    /// buffer's currently bound state (L3c — the corner migration's
+    /// record surface: the OPTIONAL R11 index stream's draw arm). The
+    /// counts are plain scalars (the registry's parameter list). Vulkan
+    /// contract (the caller's documented safety): the bound vertex
+    /// state, index buffer, pipeline, and descriptor sets are valid and
+    /// compatible with the draw (the frame flow's bind order — one
+    /// bind, then the per-range draws).
+    pub fn cmd_draw_indexed(
+        &self,
+        command_buffer: types::CommandBuffer,
+        index_count: u32,
+        instance_count: u32,
+        first_index: u32,
+        vertex_offset: i32,
+        first_instance: u32,
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the registry's vkCmdDrawIndexed signature
+        // takes NO device argument (the command buffer carries the
+        // dispatch); `command_buffer` is recording with bound state
+        // compatible with the draw (the caller's documented contract —
+        // the frame flow's bind order); the device is this context's
+        // own and live.
+        unsafe {
+            (self.table.cmd_draw_indexed)(
+                command_buffer,
+                index_count,
+                instance_count,
+                first_index,
+                vertex_offset,
                 first_instance,
             )
         };
@@ -812,9 +928,17 @@ impl Device {
     /// count/pointer-pair symmetry by construction). The Vulkan result
     /// rides to the caller UNMAPPED (the `RendererError::vk` choke
     /// point); on failure the single requested creation produces no
-    /// valid handle, so nothing leaks (the ash-era caller's discarded
-    /// error-vector was empty on this path). Allocator null (ash
-    /// parity).
+    /// valid handle, so nothing leaks. The ash-era caller discarded
+    /// ash's error payload wholesale — measured truth: it was NOT an
+    /// empty vector; ash's method sets the output vector's length to
+    /// `create_infos.len()` BEFORE the result match and returns it on
+    /// the error arm too (ash 0.38's `device.rs:2165-2168`:
+    /// `pipelines.set_len(create_infos.len());` before `match err_code`
+    /// — a LENGTH-N vector of the failed creation's driver-written
+    /// non-handles, N=1 at the sky-era single-info call, whose
+    /// `.map_err(|(_, e)| …)` threw it away). Our single-pointer form
+    /// has no vector to carry — same leak-freedom, no discarded buffer.
+    /// Allocator null (ash parity).
     pub fn create_graphics_pipelines(
         &self,
         pipeline_cache: types::PipelineCache,
