@@ -861,14 +861,20 @@ fn encode_inventory_scope(enc: &mut Encoder, scope: AssetInventoryScope) {
 }
 
 /// (FA-11) The asset pipeline kind's wire discriminant — the scene's
-/// own `AssetKind` discriminant contract (StaticMesh is 0). Local
-/// and EXHAUSTIVE over the enum: a second admitted kind breaks this
+/// own `AssetKind` discriminant contract (StaticMesh is 0,
+/// SkinnedMesh is 1 — the R4-1b skin pipeline's kind). Local
+/// and EXHAUSTIVE over the enum: a future admitted kind breaks this
 /// match at compile time, so the manifest's form cannot drift from
 /// the scene's (a pub export on `AssetKind` is queued with the
-/// document lane for the single-source form).
+/// document lane for the single-source form). The SkinnedMesh arm
+/// is the R4-1b skin-admission lane's compile-forced completion —
+/// the kind's discriminant rides the manifest unchanged in form,
+/// and no backup behavior moves (the existing StaticMesh pins and
+/// batteries are byte-untouched).
 fn asset_kind_discriminant(kind: AssetKind) -> u64 {
     match kind {
         AssetKind::StaticMesh => 0,
+        AssetKind::SkinnedMesh => 1,
     }
 }
 
@@ -877,6 +883,7 @@ fn asset_kind_discriminant(kind: AssetKind) -> u64 {
 fn asset_kind_from_discriminant(value: u64) -> Option<AssetKind> {
     match value {
         0 => Some(AssetKind::StaticMesh),
+        1 => Some(AssetKind::SkinnedMesh),
         _ => None,
     }
 }

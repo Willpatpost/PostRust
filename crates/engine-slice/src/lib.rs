@@ -12,6 +12,7 @@
 //! door; `--app` remains the explicit hub route). All logic lives here
 //! so tests drive the same code paths without spawning a process.
 
+pub mod admitted_skin;
 #[cfg(feature = "sqlite")]
 pub mod app;
 
