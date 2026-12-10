@@ -82,6 +82,7 @@
 //! current carve, is the boundary since P5 §1.3).
 
 use super::corner::CornerResources;
+use super::ffi::types as ftypes;
 use super::{
     RendererError, ScopedMappedBuffer, VulkanContext, create_mapped_buffer, create_shader_module,
     descriptors::create_sets,
@@ -1745,7 +1746,18 @@ impl ShadowedProxyResources {
                     &[frame_offset, pose_offset],
                 );
             }
-            proxy.bind_kind_buffers(ctx, cmd, super::proxy_draw::ProxyKind::Npc, slot, upload);
+            // L3d seam (design §9 — the caller's edge): proxy_draw.rs is
+            // on the ffi chain — its bind entry point takes the ffi
+            // command-buffer handle; this file stays un-migrated (design
+            // §8's LAST band), so the cmd round-trips value-identically
+            // at this edge. Collapses at skinned_draw.rs's own landing.
+            proxy.bind_kind_buffers(
+                ctx,
+                ftypes::CommandBuffer::from_raw(cmd.as_raw()),
+                super::proxy_draw::ProxyKind::Npc,
+                slot,
+                upload,
+            );
             match upload.mode {
                 crate::ProxyDrawMode::PerInstance => {
                     let range = super::proxy_draw::kind_instance_range(
@@ -1767,7 +1779,14 @@ impl ShadowedProxyResources {
                             ctx.device.cmd_bind_vertex_buffers(
                                 cmd,
                                 1,
-                                &[proxy.instances()],
+                                // L3d seam (design §9 — the caller's edge):
+                                // the instance carve's handle is ffi-typed
+                                // (proxy_draw migrated); this engine-renderer
+                                // file stays ash-typed, so the handle
+                                // round-trips value-identically into this
+                                // file's ash bind currency. Collapses at
+                                // skinned_draw.rs's own landing.
+                                &[vk::Buffer::from_raw(proxy.instances().as_raw())],
                                 &[base + index * INSTANCE_STRIDE as u64],
                             );
                         }
@@ -1803,7 +1822,14 @@ impl ShadowedProxyResources {
                     unsafe {
                         ctx.device.cmd_draw_indirect(
                             cmd,
-                            indirect.buffer(),
+                            // L3d seam (design §9 — the caller's edge): the
+                            // indirect buffer's handle is ffi-typed
+                            // (proxy_draw migrated); this file stays
+                            // ash-typed, so the handle round-trips
+                            // value-identically into this file's ash draw
+                            // currency. Collapses at skinned_draw.rs's own
+                            // landing.
+                            vk::Buffer::from_raw(indirect.buffer().as_raw()),
                             offset,
                             1,
                             crate::proxy_indirect::INDIRECT_COMMAND_BYTES as u32,
@@ -1838,9 +1864,11 @@ impl ShadowedProxyResources {
                     &[frame_offset],
                 );
             }
+            // L3d seam (design §9 — the caller's edge): as the npc kind's
+            // bind above; collapses at skinned_draw.rs's own landing.
             proxy.bind_kind_buffers(
                 ctx,
-                cmd,
+                ftypes::CommandBuffer::from_raw(cmd.as_raw()),
                 super::proxy_draw::ProxyKind::Vehicle,
                 slot,
                 upload,
@@ -1865,7 +1893,14 @@ impl ShadowedProxyResources {
                             ctx.device.cmd_bind_vertex_buffers(
                                 cmd,
                                 1,
-                                &[proxy.instances()],
+                                // L3d seam (design §9 — the caller's edge):
+                                // the instance carve's handle is ffi-typed
+                                // (proxy_draw migrated); this engine-renderer
+                                // file stays ash-typed, so the handle
+                                // round-trips value-identically into this
+                                // file's ash bind currency. Collapses at
+                                // skinned_draw.rs's own landing.
+                                &[vk::Buffer::from_raw(proxy.instances().as_raw())],
                                 &[base + index * INSTANCE_STRIDE as u64],
                             );
                         }
@@ -1908,7 +1943,10 @@ impl ShadowedProxyResources {
                     unsafe {
                         ctx.device.cmd_draw_indirect(
                             cmd,
-                            indirect.buffer(),
+                            // L3d seam (design §9 — the caller's edge): as
+                            // the npc kind's indirect draw above; collapses
+                            // at skinned_draw.rs's own landing.
+                            vk::Buffer::from_raw(indirect.buffer().as_raw()),
                             offset,
                             1,
                             crate::proxy_indirect::INDIRECT_COMMAND_BYTES as u32,
