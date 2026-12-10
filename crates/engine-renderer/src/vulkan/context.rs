@@ -1125,11 +1125,23 @@ impl VulkanContext {
         let bytes = engine_animation::pod::cast_slice(admitted.vertices());
         let (buffer, memory) = match self.begin_staging_batch()? {
             Some(mut batch) => {
-                let pair = super::resources::create_device_local_buffer_staged(
+                // L3g seam (design §9): resources.rs is migrated — its
+                // usage-flag face is ffi; this file keeps its ash
+                // currency, so the request converts at the call and the
+                // returned handles round-trip at this edge (the local
+                // state below — the flush's destroy arm + the install —
+                // stays ash-typed until the context-residue landing;
+                // value-identical). Collapses at the context-residue
+                // landing.
+                let (raw_buffer, raw_memory) = super::resources::create_device_local_buffer_staged(
                     &mut batch,
-                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    types::BufferUsageFlags::VERTEX_BUFFER,
                     bytes,
                 )?;
+                let pair = (
+                    vk::Buffer::from_raw(raw_buffer.as_raw()),
+                    vk::DeviceMemory::from_raw(raw_memory.as_raw()),
+                );
                 // T16/T03's typed dispositions, the corner chunk arm's
                 // own ownership rules: `Completed` proves the copy
                 // (the inline wait returned); `NotSubmitted` means
@@ -1168,11 +1180,19 @@ impl VulkanContext {
                 }
                 pair
             }
-            None => super::resources::create_device_local_buffer_with_data(
-                self,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
-                bytes,
-            )?,
+            None => {
+                // L3g seam: as above (the retained helper's arm).
+                let (raw_buffer, raw_memory) =
+                    super::resources::create_device_local_buffer_with_data(
+                        self,
+                        types::BufferUsageFlags::VERTEX_BUFFER,
+                        bytes,
+                    )?;
+                (
+                    vk::Buffer::from_raw(raw_buffer.as_raw()),
+                    vk::DeviceMemory::from_raw(raw_memory.as_raw()),
+                )
+            }
         };
         if let Some(old) = self.region_statics.take() {
             old.release(self);

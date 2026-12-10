@@ -381,10 +381,14 @@ impl SwapchainState {
             let depth_memory_index = find_memory_type(
                 ctx,
                 memory_requirements.memory_type_bits,
-                // Interior seam (design §9): find_memory_type (resources.rs)
-                // keeps its ash-typed flags face until resources.rs's own
-                // landing — the request rides unchanged.
-                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                // resources.rs is migrated (L3g) — its flags face is ffi;
+                // this module's currency is still ash (the L3f-1's field
+                // hold), so the request converts at this edge (the
+                // value-identical raw round-trip). Collapses when the
+                // field-currency lands (frame.rs's migration's band).
+                ftypes::MemoryPropertyFlags::from_raw(
+                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
+                ),
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory type".into()))?;
             let allocate_info = vk::MemoryAllocateInfo::default()

@@ -84,11 +84,6 @@ use crate::populated_meshes::{rain_streak_mesh, sedan_mesh};
 use crate::proxy_indirect::{INDIRECT_COMMAND_BYTES, INDIRECT_SLOT_BYTES, indirect_kind_offset};
 use crate::proxy_instances::INSTANCE_STRIDE;
 use crate::proxy_mesh::ProxyVertex;
-use ash::vk;
-// The ash Handle trait — the interior seams' ash→ffi conversions read the
-// ash handles' `as_raw` through it (the ffi side's `from_raw` is inherent
-// on the transcriptions; no conflict — the L3a pattern).
-use ash::vk::Handle;
 use core::ops::Range;
 
 /// Which proxy kind a draw addresses (its mesh and instance range).
@@ -305,24 +300,24 @@ impl IndirectResources {
         vehicle_vertices: u32,
         rain_vertices: u32,
     ) -> Result<Self, RendererError> {
-        // Interior seam (design §9): create_mapped_buffer (resources.rs)
-        // is un-migrated — the ash usage flag rides its signature; the
-        // returned handles round-trip value-identically to ffi at the
-        // construction (the sky_draw seam #2's exact form). Collapses at
-        // resources.rs's own landing.
+        // resources.rs is migrated (L3g) — the usage flag and the
+        // returned handles are this module's currency: the construction
+        // below is a same-typed handoff (the seam collapsed at
+        // resources.rs's own landing — the L3d-1 row's designated
+        // collapse point, the L3b truth-up law).
         let (buffer, memory, mapped) = create_mapped_buffer(
             ctx,
             // The draw reads the commands from GPU memory — the
             // INDIRECT_BUFFER usage the validation layer demands
             // (VUID-vkCmdDrawIndirect-buffer-02709).
-            vk::BufferUsageFlags::INDIRECT_BUFFER,
+            ftypes::BufferUsageFlags::INDIRECT_BUFFER,
             // One disjoint 48-byte region per frame slot — the
             // fence-before-write discipline needs no smaller carve.
             INDIRECT_SLOT_BYTES as u64 * FRAMES_IN_FLIGHT as u64,
         )?;
         Ok(IndirectResources {
-            buffer: ftypes::Buffer::from_raw(buffer.as_raw()),
-            memory: ftypes::DeviceMemory::from_raw(memory.as_raw()),
+            buffer,
+            memory,
             mapped,
             npc_vertices,
             vehicle_vertices,
@@ -526,56 +521,56 @@ impl ProxyResources {
         // census: 3 per-object submits → 1. The pool-unavailable arm
         // keeps the per-object helper.
         let mut staging_batch = ctx.begin_staging_batch()?;
-        // Interior seam (design §9): the creation helpers (resources.rs)
-        // are un-migrated — the ash usage flags ride their signatures;
-        // the returned handles round-trip value-identically to ffi at
-        // the assignments (the sky_draw seam #2's exact form). Collapses
-        // at resources.rs's own landing.
+        // resources.rs is migrated (L3g) — the creation helpers' usage
+        // flags and returned handles are this module's currency: the
+        // assignments below are same-typed handoffs (the seams collapsed
+        // at resources.rs's own landing — the L3d-1 row's designated
+        // collapse points, the L3b truth-up law).
         let npc_bytes = engine_animation::pod::cast_slice(npc);
         let (npc_vbo, npc_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
+                ftypes::BufferUsageFlags::VERTEX_BUFFER,
                 npc_bytes,
             ),
             None => create_device_local_buffer_with_data(
                 ctx,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
+                ftypes::BufferUsageFlags::VERTEX_BUFFER,
                 npc_bytes,
             ),
         }?;
-        self.npc_vbo = ftypes::Buffer::from_raw(npc_vbo.as_raw());
-        self.npc_memory = ftypes::DeviceMemory::from_raw(npc_memory.as_raw());
+        self.npc_vbo = npc_vbo;
+        self.npc_memory = npc_memory;
         let vehicle_bytes = engine_animation::pod::cast_slice(vehicle);
         let (vehicle_vbo, vehicle_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
+                ftypes::BufferUsageFlags::VERTEX_BUFFER,
                 vehicle_bytes,
             ),
             None => create_device_local_buffer_with_data(
                 ctx,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
+                ftypes::BufferUsageFlags::VERTEX_BUFFER,
                 vehicle_bytes,
             ),
         }?;
-        self.vehicle_vbo = ftypes::Buffer::from_raw(vehicle_vbo.as_raw());
-        self.vehicle_memory = ftypes::DeviceMemory::from_raw(vehicle_memory.as_raw());
+        self.vehicle_vbo = vehicle_vbo;
+        self.vehicle_memory = vehicle_memory;
         let rain_bytes = engine_animation::pod::cast_slice(rain);
         let (rain_vbo, rain_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
+                ftypes::BufferUsageFlags::VERTEX_BUFFER,
                 rain_bytes,
             ),
             None => create_device_local_buffer_with_data(
                 ctx,
-                vk::BufferUsageFlags::VERTEX_BUFFER,
+                ftypes::BufferUsageFlags::VERTEX_BUFFER,
                 rain_bytes,
             ),
         }?;
-        self.rain_vbo = ftypes::Buffer::from_raw(rain_vbo.as_raw());
-        self.rain_memory = ftypes::DeviceMemory::from_raw(rain_memory.as_raw());
+        self.rain_vbo = rain_vbo;
+        self.rain_memory = rain_memory;
         if let Some(batch) = staging_batch.as_mut() {
             // T16/T03: the flush's TYPED disposition. On
             // `SubmittedUnwaited` the three mesh-VBO destinations are
@@ -599,21 +594,20 @@ impl ProxyResources {
                 }
             }
         }
-        // Interior seam (design §9): the mapped-buffer helper (resources.rs)
-        // is un-migrated — the ash usage flag rides its signature; the
-        // returned handles round-trip value-identically to ffi at the
-        // assignments (the sky_draw seam #2's exact form). Collapses at
-        // resources.rs's own landing.
+        // resources.rs is migrated (L3g) — the usage flag and the
+        // returned handles are this module's currency: the assignments
+        // below are same-typed handoffs (the seam collapsed at
+        // resources.rs's own landing — the L3b truth-up law).
         let (instances, instances_memory, instances_mapped) = create_mapped_buffer(
             ctx,
-            vk::BufferUsageFlags::VERTEX_BUFFER,
+            ftypes::BufferUsageFlags::VERTEX_BUFFER,
             // One disjoint region per frame slot, each holding a full
             // bounded population — the fence-before-write discipline
             // needs no smaller carve.
             self.slot_bytes * FRAMES_IN_FLIGHT as u64,
         )?;
-        self.instances = ftypes::Buffer::from_raw(instances.as_raw());
-        self.instances_memory = ftypes::DeviceMemory::from_raw(instances_memory.as_raw());
+        self.instances = instances;
+        self.instances_memory = instances_memory;
         self.instances_mapped = instances_mapped;
         Ok(())
     }
@@ -681,14 +675,14 @@ impl ProxyResources {
         // the floor as the pre-fix tuple did. The staging/release
         // events land on the census pair
         // (`arena_replacements`/`arena_replacement_frees`).
-        // Interior seam (design §9): the guard + its helper (resources.rs)
-        // are un-migrated — the ash usage flag + size ride `create`, the
-        // committed handles ride back ash-typed at `commit`; they
-        // round-trip value-identically to ffi at the assignments.
-        // Collapses at resources.rs's own landing.
+        // resources.rs is migrated (L3g) — the guard's `create` takes
+        // the ffi usage flag + size and `commit` hands back the ffi
+        // handles: the assignments below are same-typed handoffs (the
+        // seams collapsed at resources.rs's own landing — the L3b
+        // truth-up law).
         let replacement = ScopedMappedBuffer::create(
             ctx,
-            vk::BufferUsageFlags::VERTEX_BUFFER,
+            ftypes::BufferUsageFlags::VERTEX_BUFFER,
             // One disjoint region per frame slot, each holding a
             // full bounded population — the fence-before-write
             // discipline needs no smaller carve.
@@ -714,8 +708,8 @@ impl ProxyResources {
                 crate::config::FRAMES_IN_FLIGHT as usize,
             ),
         });
-        self.instances = ftypes::Buffer::from_raw(instances.as_raw());
-        self.instances_memory = ftypes::DeviceMemory::from_raw(instances_memory.as_raw());
+        self.instances = instances;
+        self.instances_memory = instances_memory;
         self.instances_mapped = instances_mapped;
         self.capacity = target;
         self.slot_bytes = slot_bytes;

@@ -37,12 +37,17 @@
 //!    encode); linear data boxes directly. Fixed operation order,
 //!    deterministic.
 
+use super::ffi::types;
 use super::staging::{FlushDisposition, FlushMode, StagingBatch};
 use super::{RendererError, VulkanContext, find_memory_type, with_upload_commands};
 // The contract's pure functions speak Vulkan format/color-space enums;
 // re-export `vk` so consumers (and the color-contract witnesses) can
 // name them without a direct ash dependency.
 pub use ash::vk;
+// The ash Handle trait — the L3g seam's ffi→ash handle conversions read
+// through it (the ffi side's `from_raw` is inherent on the
+// transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 
 // ═════════════════ the contract's types and pure functions ═════════════════
 // (no Vulkan state — every item here is CPU-verifiable; the tests in
@@ -724,7 +729,14 @@ impl Texture {
             let memory_type = find_memory_type(
                 ctx,
                 image_req.memory_type_bits,
-                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                // L3g seam (design §9): resources.rs is migrated —
+                // its flags face is ffi; this file keeps its ash
+                // currency, so the request converts at this edge
+                // (value-identical). Collapses at textures.rs's
+                // own landing.
+                types::MemoryPropertyFlags::from_raw(
+                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
+                ),
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL texture memory".into()))?;
             let alloc = vk::MemoryAllocateInfo::default()
@@ -888,12 +900,26 @@ impl Texture {
             let mapped_type = find_memory_type(
                 ctx,
                 compatible,
-                local
-                    | vk::MemoryPropertyFlags::HOST_VISIBLE
-                    | vk::MemoryPropertyFlags::HOST_COHERENT,
+                // L3g seam (design §9): resources.rs is migrated —
+                // its flags face is ffi; this file keeps its ash
+                // currency, so the request converts at this edge
+                // (value-identical). Collapses at textures.rs's
+                // own landing.
+                types::MemoryPropertyFlags::from_raw(
+                    (local
+                        | vk::MemoryPropertyFlags::HOST_VISIBLE
+                        | vk::MemoryPropertyFlags::HOST_COHERENT)
+                        .as_raw(),
+                ),
             );
             let memory_type = mapped_type
-                .or_else(|| find_memory_type(ctx, compatible, local))
+                .or_else(|| {
+                    find_memory_type(
+                        ctx,
+                        compatible,
+                        types::MemoryPropertyFlags::from_raw(local.as_raw()),
+                    )
+                })
                 .ok_or_else(|| {
                     RendererError::NoDevice("no compatible DEVICE_LOCAL texture memory".into())
                 })?;
@@ -937,6 +963,13 @@ impl Texture {
                 ctx.device.unmap_memory(texture.memory);
             }
             with_upload_commands(ctx, |cmd| {
+                // L3g seam (design §9): with_upload_commands
+                // hands its ffi command buffer; this file
+                // still records through the ash veneer — the
+                // handle converts at this edge (value-
+                // identical). Collapses at textures.rs's own
+                // landing.
+                let cmd = vk::CommandBuffer::from_raw(cmd.as_raw());
                 if mapped_type.is_none() {
                     // On devices with unmappable VRAM, UpdateBuffer stages host
                     // bytes in command storage. Vulkan requires word alignment
@@ -1161,12 +1194,26 @@ impl Texture {
             let mapped_type = find_memory_type(
                 ctx,
                 compatible,
-                local
-                    | vk::MemoryPropertyFlags::HOST_VISIBLE
-                    | vk::MemoryPropertyFlags::HOST_COHERENT,
+                // L3g seam (design §9): resources.rs is migrated —
+                // its flags face is ffi; this file keeps its ash
+                // currency, so the request converts at this edge
+                // (value-identical). Collapses at textures.rs's
+                // own landing.
+                types::MemoryPropertyFlags::from_raw(
+                    (local
+                        | vk::MemoryPropertyFlags::HOST_VISIBLE
+                        | vk::MemoryPropertyFlags::HOST_COHERENT)
+                        .as_raw(),
+                ),
             );
             let memory_type = mapped_type
-                .or_else(|| find_memory_type(ctx, compatible, local))
+                .or_else(|| {
+                    find_memory_type(
+                        ctx,
+                        compatible,
+                        types::MemoryPropertyFlags::from_raw(local.as_raw()),
+                    )
+                })
                 .ok_or_else(|| {
                     RendererError::NoDevice("no compatible DEVICE_LOCAL texture memory".into())
                 })?;
@@ -1213,6 +1260,13 @@ impl Texture {
                 ctx.device.unmap_memory(texture.memory);
             }
             with_upload_commands(ctx, |cmd| {
+                // L3g seam (design §9): with_upload_commands
+                // hands its ffi command buffer; this file
+                // still records through the ash veneer — the
+                // handle converts at this edge (value-
+                // identical). Collapses at textures.rs's own
+                // landing.
+                let cmd = vk::CommandBuffer::from_raw(cmd.as_raw());
                 if mapped_type.is_none() {
                     // On devices with unmappable VRAM, UpdateBuffer stages
                     // host bytes in command storage (word-aligned, 64 KiB
