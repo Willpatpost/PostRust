@@ -7,8 +7,8 @@ Import [loading-ramp.glb](loading-ramp.glb) to try the finished prop, or open [l
 ## Try the finished ramp
 
 1. Launch the desktop editor. From a source checkout, run `cargo run --locked -p engine-slice -- --app` at the repository root.
-2. Choose **New Project**, enter a fresh folder under an existing directory, and press **Enter**.
-3. Press **I**, enter the absolute path to `loading-ramp.glb`, and press **Enter**. The orange wedge appears in the crate's place. The outliner still calls the object **Crate**. The **Imported mesh** readout shows the asset identity.
+2. Choose **New Project**, use **Browse (F3)** to select a parent folder, type a new project name, and press **Enter**.
+3. Press **I**, choose **Browse (F3)**, select `loading-ramp.glb`, and press **Enter**. The orange wedge appears in the crate's place. The outliner still calls the object **Crate**. The **Imported mesh** readout shows the asset identity.
 4. Press **S** to save, then **C** to close. Open the project from **Recent Projects**. Look for the same slope, orange material, and mesh identity. You can import from a disposable copy and move that copy aside while the project is closed to verify the editor uses its stored asset.
 
 ## Edit and export your own version
@@ -36,4 +36,4 @@ Get-FileHash loading-ramp.glb, ramp-for-editor.glb
 
 On Windows, the Blender export and preparation commands both exited 0. The prepared file was 1,824 bytes, with SHA-256 `828aeab62f84569b5d214904bbee8b5d586613ef79c1520a736e9fb5753eeda5`. Its 840-byte binary payload matched the stock export, including all 24 vertices and 36 indices. The vertices at Z = −1.5 reach Y = 0.875 and those at Z = +1.5 reach Y = 0.125.
 
-The Windows desktop build from `29bf37d1` (source tree `ff7fd8f3ceaa51c2ca6e9194fa285ed35f25b81f`) passed the import, save, close and reopen steps above with the input file moved aside. The editor showed mesh identity prefix `b0ed22b7beb0095f` both times. Importing the stock export surfaced the unsupported `generator` field and left the placed ramp intact. The editor exited 0.
+The Windows desktop build from `29bf37d1` (source tree `ff7fd8f3ceaa51c2ca6e9194fa285ed35f25b81f`) passed the import, save, close and reopen steps above with the input file moved aside. The editor showed mesh identity prefix `b0ed22b7beb0095f` both times. Importing the stock export surfaced the unsupported `generator` field and left the placed ramp intact. The editor exited 0. **Qualification (F3, review 2026-12-10):** that build predates the native Browse (F3) picker — its evidence covers the import/save/reopen flow through the pre-picker file-entry path, not the Browse steps now written above; the Browse-driven flow is re-evidenced on the current head by CI and the owner's walkthrough.

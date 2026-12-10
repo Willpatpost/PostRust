@@ -85,6 +85,13 @@ const BACK: Button = Button {
     shortcut: "Esc",
     rect: [234.0, 282.0, 140.0, 44.0],
 };
+const BROWSE: Button = Button {
+    action: Action::Browse,
+    key: Keycode::F3,
+    label: "Browse",
+    shortcut: "F3",
+    rect: [548.0, 282.0, 194.0, 44.0],
+};
 const NEW_BUTTONS: &[Button] = &[
     Button {
         action: Action::Confirm,
@@ -94,6 +101,7 @@ const NEW_BUTTONS: &[Button] = &[
         rect: [38.0, 282.0, 182.0, 44.0],
     },
     BACK,
+    BROWSE,
 ];
 const OPEN_BUTTONS: &[Button] = &[
     Button {
@@ -104,6 +112,7 @@ const OPEN_BUTTONS: &[Button] = &[
         rect: [38.0, 282.0, 182.0, 44.0],
     },
     BACK,
+    BROWSE,
 ];
 const SETTINGS_BUTTONS: &[Button] = &[
     Button {
@@ -124,6 +133,7 @@ const SETTINGS_BUTTONS: &[Button] = &[
         rect: [388.0, 282.0, 140.0, 44.0],
         ..BACK
     },
+    BROWSE,
 ];
 const GUIDE_BUTTONS: &[Button] = &[Button {
     rect: [38.0, 323.0, 140.0, 44.0],
@@ -277,6 +287,10 @@ const IMPORT_BUTTONS: &[Button] = &[
         label: "Cancel",
         shortcut: "Esc",
         rect: [234.0, 336.0, 160.0, 44.0],
+    },
+    Button {
+        rect: [548.0, 336.0, 194.0, 44.0],
+        ..BROWSE
     },
 ];
 /// M4: the playing surface's buttons — the editor shortcuts (Save,
@@ -539,11 +553,11 @@ impl HubView {
                     }
                     ProjectChoice::New => (
                         "New Project",
-                        "Enter a new folder inside an existing parent folder.",
+                        "Browse for a parent folder, then name your project.",
                     ),
                     ProjectChoice::Open => (
                         "Open Project",
-                        "Enter the folder containing the PostRust project.",
+                        "Choose the folder containing the PostRust project.",
                     ),
                 };
                 self.text(layout, [38.0, 79.0], 3.0, title, PAPER);
@@ -560,7 +574,7 @@ impl HubView {
                     layout,
                     [38.0, 249.0],
                     1.0,
-                    "Type a path or paste with Ctrl+V / Cmd+V.",
+                    "Browse (F3), type a path, or paste it here.",
                     MUTED,
                 );
             }
@@ -599,7 +613,7 @@ impl HubView {
                     layout,
                     [38.0, 249.0],
                     1.0,
-                    "Type or paste an existing folder.",
+                    "Browse (F3) or enter an existing folder.",
                     MUTED,
                 );
             }
@@ -750,7 +764,7 @@ impl HubView {
             layout,
             [38.0, 127.0],
             1.25,
-            "Enter a glTF file's path (one static mesh, the M5 subset).",
+            "Choose a glTF or GLB file containing one static mesh.",
             MUTED,
         );
         self.text(layout, [38.0, 170.0], 1.0, "Asset file", PAPER);
@@ -759,7 +773,7 @@ impl HubView {
             layout,
             [38.0, 249.0],
             1.0,
-            "Type a path or paste with Ctrl+V / Cmd+V.",
+            "Browse (F3), type a path, or paste it here.",
             MUTED,
         );
     }
