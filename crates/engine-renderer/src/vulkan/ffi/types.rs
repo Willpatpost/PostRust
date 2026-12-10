@@ -1513,19 +1513,11 @@ impl core::ops::Not for DescriptorSetLayoutCreateFlags {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct InstanceCreateFlags(u32);
 impl InstanceCreateFlags {
-    pub const fn from_raw(x: u32) -> Self {
-        Self(x)
-    }
     pub const fn as_raw(self) -> u32 {
         self.0
     }
     pub const fn empty() -> Self {
         Self(0)
-    }
-    /// True when `other`'s bits are a subset of `self`'s (ash's `contains`.
-    /// Justified consumer: capture.rs's validation callback severity check.
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
     }
 }
 impl InstanceCreateFlags {
