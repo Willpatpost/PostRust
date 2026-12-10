@@ -143,7 +143,22 @@
 //!   clause above), while `VulkanContext::allocate_memory`'s vk-typed
 //!   info face stays a named seam (its un-migrated callers —
 //!   textures.rs ×3 + swapchain.rs — constrain the signature; the
-//!   DeviceTable.allocate_memory field stays masked until then).
+//!   DeviceTable.allocate_memory field stays masked until then) + the
+//!   L3i record surface the staging migration grew (design §8's MID
+//!   BAND — the largest remaining mid-band module; the module's
+//!   measured receiver-typed set: TWENTY methods across 45 device-call
+//!   sites — the pool's retire/drain/destroy/teardown chains, the
+//!   flush's pool/record/submit sequence, and the replay executor's
+//!   barrier/copy commands; SIXTEEN were already on the surface from
+//!   L3b/L3e/L3f/L3g; the survey's line grep missed the five
+//!   `ctx.device`⏎`.method(…)` / `self.ctx`⏎`.device`⏎`.method(…)`
+//!   multiline chains — the L2a..L3g class, caught once more):
+//!   `get_fence_status` (the classified-poll surface — ash's exact
+//!   SUCCESS/NOT_READY mapping verified at source),
+//!   `free_command_buffers`, `cmd_pipeline_barrier`,
+//!   `cmd_copy_buffer_to_image` — every table field + signature probe +
+//!   roundtrip witness pre-existed as L2 material; the four wrapper
+//!   methods were the only missing piece.
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -1268,6 +1283,31 @@ impl Device {
         unsafe { (self.table.free_memory)(self.handle, memory, null()) };
     }
 
+    /// `vkGetFenceStatus` — polls a fence's signal state WITHOUT
+    /// blocking (L3i — the staging migration's readiness-tracking
+    /// poll: the retire sweep's classified prefix, the drain's and the
+    /// flush's timeout classifications, and the ticket-completion check
+    /// all ride it). ash's exact mapping, verified at source
+    /// (`device.rs`'s measured posture): SUCCESS → `Ok(true)`
+    /// (signaled), NOT_READY → `Ok(false)` (pending); every other
+    /// result rides to the caller UNMAPPED (the classifier's
+    /// device-loss typing — no drift, the `wait_for_fences` shape).
+    /// Vulkan contract (the caller's documented safety): `fence` is a
+    /// live fence of this device, owned exactly once by the caller
+    /// (the staging pool's own in-flight entries / tickets).
+    pub fn get_fence_status(&self, fence: types::Fence) -> Result<bool, types::Result> {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `fence` is the caller's live fence (the
+        // caller's documented contract — the staging pool owns its
+        // fences exactly once each until the retire/destroy).
+        let result = unsafe { (self.table.get_fence_status)(self.handle, fence) };
+        match result {
+            types::Result::SUCCESS => Ok(true),
+            types::Result::NOT_READY => Ok(false),
+            other => Err(other),
+        }
+    }
+
     /// `vkWaitForFences` — blocks until the fences signal (L3e — the
     /// capture migration's take-path fence wait: the take waits the
     /// recording slot's submission fence, proving the recorded copy
@@ -1742,6 +1782,40 @@ impl Device {
         unsafe { (self.table.destroy_command_pool)(self.handle, command_pool, null()) };
     }
 
+    /// `vkFreeCommandBuffers` — frees the command buffers allocated
+    /// from the pool WITHOUT destroying the pool (L3i — the staging
+    /// migration's retire surface: a retired in-flight entry's command
+    /// buffer is freed as its fence signals, while the pool persists
+    /// for the next batch). The count/pointer pair is derived from the
+    /// slice itself — the L2b standing law: `commandBufferCount` IS the
+    /// same slice's `len()` its pointer rides. Vulkan contract (the
+    /// caller's documented safety): every buffer in the slice was
+    /// allocated from `command_pool` and is not pending (the caller's
+    /// retire/destroy discipline — the fence signaled or the device
+    /// idled before the free); the pool stays live for later
+    /// allocations.
+    pub fn free_command_buffers(
+        &self,
+        command_pool: types::CommandPool,
+        command_buffers: &[types::CommandBuffer],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffers` is a caller-owned live
+        // slice whose length is the count its pointer rides (the
+        // count/pointer-pair law); every buffer was allocated from the
+        // live pool and is not pending (the caller's documented
+        // retire discipline); the device is this context's own and
+        // live.
+        unsafe {
+            (self.table.free_command_buffers)(
+                self.handle,
+                command_pool,
+                command_buffers.len() as u32,
+                command_buffers.as_ptr(),
+            )
+        };
+    }
+
     /// `vkCreateBuffer` — creates the buffer (L3g — the resources
     /// migration's core surface: every device-local pair and mapped
     /// buffer this module creates). The Vulkan result rides to the caller
@@ -1885,6 +1959,101 @@ impl Device {
                 dst_buffer,
                 regions.len() as u32,
                 regions.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkCmdCopyBufferToImage` — copies from a buffer into an image
+    /// (L3i — the staging migration's replay-executor surface: the
+    /// batch's replay log's texture copies execute through it — the
+    /// single-level texture, the per-level mip chain (ONE record, one
+    /// region per level), and the tiled texture's row runs). The
+    /// registry signature takes NO device argument (the command buffer
+    /// carries the dispatch — vk.xml's own parameter list). The region
+    /// count/pointer pair rides the slice itself — the L2b standing
+    /// law: `regionCount` IS the same slice's `len()` its pointer
+    /// rides. Vulkan contract (the caller's documented safety): the
+    /// command buffer is recording; the source buffer is live across
+    /// the stated offsets (the staging pool's own backing); the
+    /// destination image is live in the stated layout (the record's
+    /// barrier pair establishes it); the device is this context's own
+    /// and live.
+    pub fn cmd_copy_buffer_to_image(
+        &self,
+        command_buffer: types::CommandBuffer,
+        src_buffer: types::Buffer,
+        dst_image: types::Image,
+        dst_image_layout: types::ImageLayout,
+        regions: &[types::BufferImageCopy],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording (the caller's
+        // documented contract); `regions` is a caller-owned live slice,
+        // its length the count its pointer rides (the count/pointer-pair
+        // law); the buffer/image are live with the stated offsets and
+        // layouts (the caller's documented contract); the device is
+        // this context's own and live.
+        unsafe {
+            (self.table.cmd_copy_buffer_to_image)(
+                command_buffer,
+                src_buffer,
+                dst_image,
+                dst_image_layout,
+                regions.len() as u32,
+                regions.as_ptr(),
+            )
+        };
+    }
+
+    /// `vkCmdPipelineBarrier` — the execution/memory dependency
+    /// barrier of a recording (L3i — the staging migration's
+    /// replay-executor surface: the replay log's barrier pairs execute
+    /// through it — the coherent host-write visibility dependency and
+    /// the image layout transitions, byte-identical to the per-object
+    /// sequence's own). The registry signature takes NO device
+    /// argument (the command buffer carries the dispatch). The THREE
+    /// count/pointer pairs each ride their own slice — the L2b
+    /// standing law (each count IS the same slice's `len()` its
+    /// pointer rides); an empty slice rides its zero count (the
+    /// registry's documented form — the pointer is unread). Vulkan
+    /// contract (the caller's documented safety): the command buffer is
+    /// recording; the barriers reference live objects of this device
+    /// (the caller's record discipline); the stage masks and dependency
+    /// flags are the caller's recorded values.
+    // The registry's OWN parameter list (vkCmdPipelineBarrier's vk.xml
+    // signature — the PFN alias in types.rs carries the identical
+    // shape; the transcription's 1:1 law). Splitting the three barrier
+    // groups would obscure the registry's shape for the lint's count.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cmd_pipeline_barrier(
+        &self,
+        command_buffer: types::CommandBuffer,
+        src_stage_mask: types::PipelineStageFlags,
+        dst_stage_mask: types::PipelineStageFlags,
+        dependency_flags: types::DependencyFlags,
+        memory_barriers: &[types::MemoryBarrier],
+        buffer_memory_barriers: &[types::BufferMemoryBarrier],
+        image_memory_barriers: &[types::ImageMemoryBarrier],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording (the caller's
+        // documented contract); each of the three barrier slices is a
+        // caller-owned live slice whose length IS its own pointer's
+        // count (the count/pointer-pair law ×3); the barriers reference
+        // live objects of this device (the caller's record discipline);
+        // the device is this context's own and live.
+        unsafe {
+            (self.table.cmd_pipeline_barrier)(
+                command_buffer,
+                src_stage_mask,
+                dst_stage_mask,
+                dependency_flags,
+                memory_barriers.len() as u32,
+                memory_barriers.as_ptr(),
+                buffer_memory_barriers.len() as u32,
+                buffer_memory_barriers.as_ptr(),
+                image_memory_barriers.len() as u32,
+                image_memory_barriers.as_ptr(),
             )
         };
     }

@@ -488,38 +488,36 @@ impl CornerResources {
                                 self.vertex_memory = vertex_memory;
                                 mesh_created = true;
                                 chunk_mesh = true;
-                                // Interior seam (design §9): the staged
-                                // destination enum is ash-typed
-                                // (staging.rs) — the ffi handles
-                                // round-trip at the edge. Collapses at
-                                // staging.rs's own landing.
+                                // L3i (the staging migration — the seam
+                                // this site's own comment named as
+                                // collapsing here): staging.rs is this
+                                // module's same currency now — the pair
+                                // is a same-typed handoff (the L3b
+                                // truth-up law).
                                 batch.register_destination(
                                     super::staging::StagingDestination::Buffer {
-                                        buffer: vk::Buffer::from_raw(self.vertices.as_raw()),
-                                        memory: vk::DeviceMemory::from_raw(
-                                            self.vertex_memory.as_raw(),
-                                        ),
+                                        buffer: self.vertices,
+                                        memory: self.vertex_memory,
                                     },
                                 );
                             } else {
                                 // A later chunk's mesh slice: the pair
                                 // registers with EVERY chunk that
                                 // copies into it (the stuck-chunk
-                                // quarantine's ownership). The interior
-                                // seam is the one above.
+                                // quarantine's ownership). The seam
+                                // above is COLLAPSED for this site too
+                                // (the same-typed handoff).
                                 batch.register_destination(
                                     super::staging::StagingDestination::Buffer {
-                                        buffer: vk::Buffer::from_raw(self.vertices.as_raw()),
-                                        memory: vk::DeviceMemory::from_raw(
-                                            self.vertex_memory.as_raw(),
-                                        ),
+                                        buffer: self.vertices,
+                                        memory: self.vertex_memory,
                                     },
                                 );
                             }
                             let region = batch.stage(&mesh_bytes[start..end])?;
                             batch.record_buffer_copy(
-                                vk::Buffer::from_raw(self.vertices.as_raw()),
-                                slice.byte_range.start as vk::DeviceSize,
+                                self.vertices,
+                                slice.byte_range.start as ftypes::DeviceSize,
                                 region,
                             );
                             // CA-01 fault knob: the vertex pair exists.
@@ -537,9 +535,11 @@ impl CornerResources {
                             // discipline). resources.rs is migrated
                             // (L3g) — the helper's handles are this
                             // module's currency (the seam collapsed at
-                            // its own landing); the staged destination
-                            // below keeps its named interior seam
-                            // (staging.rs).
+                            // its own landing); L3i (the staging
+                            // migration): the staged destination below
+                            // COLLAPSED too — staging.rs is this
+                            // module's same currency now (the same-typed
+                            // handoff, the L3b truth-up law).
                             let (buffer, memory) = match self.indices {
                                 Some((buffer, memory, _)) => (buffer, memory),
                                 None => {
@@ -556,21 +556,13 @@ impl CornerResources {
                                     created
                                 }
                             };
-                            // Interior seam (design §9): the staged
-                            // destination enum is ash-typed (staging.rs
-                            // — un-migrated) — the ffi handles
-                            // round-trip at the edge. Collapses at
-                            // staging.rs's own landing.
                             batch.register_destination(
-                                super::staging::StagingDestination::Buffer {
-                                    buffer: vk::Buffer::from_raw(buffer.as_raw()),
-                                    memory: vk::DeviceMemory::from_raw(memory.as_raw()),
-                                },
+                                super::staging::StagingDestination::Buffer { buffer, memory },
                             );
                             let region = batch.stage(&index_bytes[start..end])?;
                             batch.record_buffer_copy(
-                                vk::Buffer::from_raw(buffer.as_raw()),
-                                slice.byte_range.start as vk::DeviceSize,
+                                buffer,
+                                slice.byte_range.start as ftypes::DeviceSize,
                                 region,
                             );
                             // CA-01 fault knob: the scene's vertex-data
@@ -599,23 +591,48 @@ impl CornerResources {
                                     texture_lens[index],
                                 )?);
                                 chunk_textures.push(index);
+                                // Interior seam (design §9): the destination's handles ride the
+                                // un-migrated `Texture` struct's ash face (textures.rs) — staging.rs
+                                // is ffi now, so the handles convert at this edge (value-identical
+                                // raw seams). Collapses at textures.rs's own landing.
                                 batch.register_destination(
                                     super::staging::StagingDestination::Image {
-                                        image: staged[index].as_ref().expect("just created").image,
-                                        memory: staged[index]
-                                            .as_ref()
-                                            .expect("just created")
-                                            .memory,
-                                        view: staged[index].as_ref().expect("just created").view,
+                                        image: ftypes::Image::from_raw(
+                                            staged[index]
+                                                .as_ref()
+                                                .expect("just created")
+                                                .image
+                                                .as_raw(),
+                                        ),
+                                        memory: ftypes::DeviceMemory::from_raw(
+                                            staged[index]
+                                                .as_ref()
+                                                .expect("just created")
+                                                .memory
+                                                .as_raw(),
+                                        ),
+                                        view: ftypes::ImageView::from_raw(
+                                            staged[index]
+                                                .as_ref()
+                                                .expect("just created")
+                                                .view
+                                                .as_raw(),
+                                        ),
                                     },
                                 );
                             } else {
                                 let texture = staged[index].as_ref().expect("created above");
+                                // Interior seam (design §9): as above —
+                                // the Texture's ash face converts at
+                                // this edge (value-identical). Collapses
+                                // at textures.rs's own landing.
                                 batch.register_destination(
                                     super::staging::StagingDestination::Image {
-                                        image: texture.image,
-                                        memory: texture.memory,
-                                        view: texture.view,
+                                        image: ftypes::Image::from_raw(texture.image.as_raw()),
+                                        memory: ftypes::DeviceMemory::from_raw(
+                                            texture.memory.as_raw(),
+                                        ),
+                                        view: ftypes::ImageView::from_raw(texture.view.as_raw()),
                                     },
                                 );
                             }
@@ -628,8 +645,11 @@ impl CornerResources {
                             let first = slice.byte_range.start == 0;
                             let last = slice.byte_range.end == texture_lens[index];
                             batch.record_tiled_texture_copy(super::staging::TiledTextureCopySpec {
-                                image: texture.image,
-                                extent: vk::Extent3D {
+                                // Interior seam (design §9): the texture's ash image face converts
+                                // at this edge (value-identical); collapses at textures.rs's own
+                                // landing.
+                                image: ftypes::Image::from_raw(texture.image.as_raw()),
+                                extent: ftypes::Extent3D {
                                     width: asset.extent.width,
                                     height: asset.extent.height,
                                     depth: 1,

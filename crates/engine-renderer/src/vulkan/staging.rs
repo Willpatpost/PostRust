@@ -63,17 +63,48 @@
 //! permanent silent disable: a transient allocation failure degrades
 //! ONE call to the fallback and the next begin retries the backing;
 //! a loss propagates typed (T16: never masked into a fallback).
+//!
+//! L3i (the staging migration — design §8's MID BAND, the largest
+//! remaining mid-band module): the module's Vulkan surface rides the
+//! hand-rolled chain end to end — every device call through
+//! `ctx.ffi_device()` (the four wrapper methods this landing grew:
+//! `get_fence_status`/`free_command_buffers`/`cmd_pipeline_barrier`/
+//! `cmd_copy_buffer_to_image`; the sixteen the earlier landings
+//! carried), the replay executor's barrier/copy commands constructed
+//! manually on the transcriptions (the L2b count/pointer-pair law),
+//! and the pub faces flipped to the ffi transcriptions — every
+//! consumer edge named (corner.rs's + resources.rs's seams COLLAPSED
+//! here — they are this module's same currency now; textures.rs's
+//! stays a named seam until ITS landing). The behavior-pinned
+//! machinery is byte-identical: the arena/carve + bump discipline,
+//! the 16 MiB chunk budget, the stuck-fence protocol (the classified
+//! polls + the timeout arms), the availability typing, and the
+//! UploadTicket identity scheme — the gates are the CI/lavapipe legs
+//! (the census routes + the smoke routes). The named interior seams
+//! that remain: the fence classifiers' + RendererError::vk's vk::Result
+//! currency (the classifiers' signatures are shared with the
+//! un-migrated frame/pipelines bands — the error surface's own
+//! migration is the final landing's), and the context's ash-typed
+//! `graphics_queue` field (converted at the flush's ONE edge — the
+//! frame band owns the field's flip).
 
+// The ash error code — the RendererError::vk choke point + the fence
+// classifiers' vk::Result currency (the error surface's own migration is
+// the final landing's — L3h's seam-9 name; every staging error site
+// converts the ffi result at its edge, value-identical raw codes).
 use ash::vk;
-// The ash Handle trait — the L3g interior seam's ffi→ash handle
-// conversions read through it (the ffi side's `from_raw` is inherent
-// on the transcriptions; no conflict — the L3a pattern).
+// The ash Handle trait — the queue-field edge's ash→ffi conversion reads
+// the ash handle's `as_raw` through it (the ffi side's `from_raw` is
+// inherent on the transcriptions; no conflict — the L3a pattern; the
+// context's `graphics_queue` field keeps its vk face until the frame
+// band, named at the flush's ONE conversion).
 use ash::vk::Handle;
 use std::collections::VecDeque;
 
 use super::RendererError;
 use super::context::VulkanContext;
 use super::ffi::types;
+use super::ffi::wrappers::Device as FfiDevice;
 use super::resources::create_mapped_buffer;
 use super::{FencePoll, FenceTimeoutClass, classify_fence_status, classify_fence_timeout};
 
@@ -82,14 +113,14 @@ use super::{FencePoll, FenceTimeoutClass, classify_fence_status, classify_fence_
 /// quantum with this floor, so the pool exists at a sane size even
 /// for a tiny first batch (the construction atlas). Revisitable
 /// with rig evidence, never silently.
-pub(crate) const STAGING_POOL_FLOOR_BYTES: vk::DeviceSize = 64 * 1024;
+pub(crate) const STAGING_POOL_FLOOR_BYTES: types::DeviceSize = 64 * 1024;
 
 /// The backing's configured ceiling (bytes) — the bounded
 /// backpressure boundary: a single batch whose live bytes exceed it
 /// refuses typed (never a partial upload). 64 MiB is far above every
 /// shipped attach batch (~1 MiB) while bounding a streaming loader's
 /// chunk; revisitable with rig evidence, never silently.
-pub(crate) const STAGING_POOL_MAX_BYTES: vk::DeviceSize = 64 * 1024 * 1024;
+pub(crate) const STAGING_POOL_MAX_BYTES: types::DeviceSize = 64 * 1024 * 1024;
 
 /// R10 (the project-review rendering audit): the per-CHUNK budget —
 /// the bound one chunk of a jointly-oversized attach set stages
@@ -105,13 +136,13 @@ pub(crate) const STAGING_POOL_MAX_BYTES: vk::DeviceSize = 64 * 1024 * 1024;
 /// tickets aggregate — publication only after EVERY chunk succeeds
 /// (the model's [`ChunkTickets`] oracle). Revisitable with rig
 /// evidence, never silently.
-pub(crate) const STAGING_CHUNK_BUDGET_BYTES: vk::DeviceSize = 16 * 1024 * 1024;
+pub(crate) const STAGING_CHUNK_BUDGET_BYTES: types::DeviceSize = 16 * 1024 * 1024;
 
 /// Every staged region's start offset alignment. Buffer→image copies
 /// require the source offset to be a multiple of the texel size and
 /// of 4 (VUID-VkBufferImageCopy-bufferOffset-00195); 16 covers every
 /// shipped format (R8, RGBA8) with margin.
-pub(crate) const STAGING_REGION_ALIGN: vk::DeviceSize = 16;
+pub(crate) const STAGING_REGION_ALIGN: types::DeviceSize = 16;
 
 /// The pure capacity quantum (the overlay's `capacity_for` on
 /// bytes): the smallest backing that serves `required` bytes — the
@@ -155,16 +186,16 @@ pub(crate) fn retire_leading_signaled(signaled: &[bool]) -> usize {
 /// offsets the caller's recorded copies read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StagedRegion {
-    pub(crate) offset: vk::DeviceSize,
-    pub(crate) len: vk::DeviceSize,
+    pub(crate) offset: types::DeviceSize,
+    pub(crate) len: types::DeviceSize,
 }
 
 /// IDEA-BOARD §3.2 — one planned mip level's copy facts: the level's
 /// extent under Vulkan's floor rule and its byte range inside the
 /// chain's packed staging region.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PlannedMipLevel {
-    pub(crate) extent: vk::Extent3D,
+    pub(crate) extent: types::Extent3D,
     /// The level's bytes' offset inside the chain's packed region
     /// (RELATIVE to the region's base).
     pub(crate) offset: u64,
@@ -183,14 +214,14 @@ pub(crate) struct PlannedMipLevel {
 /// the single source the pooled stage side, the replay executor, and
 /// the differential oracle all run (the mock-free seam discipline).
 pub(crate) fn plan_mip_levels(
-    base: vk::Extent2D,
+    base: types::Extent2D,
     levels: u32,
     texel_bytes: u64,
 ) -> Vec<PlannedMipLevel> {
     let mut offset = 0_u64;
     (0..levels)
         .map(|level| {
-            let extent = vk::Extent3D {
+            let extent = types::Extent3D {
                 width: (base.width >> level).max(1),
                 height: (base.height >> level).max(1),
                 depth: 1,
@@ -211,10 +242,10 @@ pub(crate) fn plan_mip_levels(
 /// the tile's row run, the staged region, and the chunk plan's
 /// barrier flags (the first tile's pre-barrier, the last tile's
 /// post-barrier).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct TiledTextureCopySpec {
-    pub(crate) image: vk::Image,
-    pub(crate) extent: vk::Extent3D,
+    pub(crate) image: types::Image,
+    pub(crate) extent: types::Extent3D,
     pub(crate) row_start: u32,
     pub(crate) rows: u32,
     pub(crate) region: StagedRegion,
@@ -226,25 +257,25 @@ pub(crate) struct TiledTextureCopySpec {
 /// DESTINATION handles and pool offsets only — never the pool's own
 /// buffer handle — so the log survives mid-batch backing growth
 /// (see the module doc).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) enum StagingRecord {
     /// `cmd_copy_buffer`: one whole staged region into a
     /// device-local buffer — the per-object helper's single copy,
     /// byte-identical (the VBO/IBO/proxy-mesh shape).
     BufferCopy {
-        dst: vk::Buffer,
-        dst_offset: vk::DeviceSize,
-        src_offset: vk::DeviceSize,
-        size: vk::DeviceSize,
+        dst: types::Buffer,
+        dst_offset: types::DeviceSize,
+        src_offset: types::DeviceSize,
+        size: types::DeviceSize,
     },
     /// The texture shape: the pre-copy barrier pair, the tightly
     /// packed buffer→image copy, the post-copy barrier — the
     /// per-object texture upload's exact command sequence
     /// (textures.rs's, verbatim).
     TextureCopy {
-        image: vk::Image,
-        extent: vk::Extent3D,
-        src_offset: vk::DeviceSize,
+        image: types::Image,
+        extent: types::Extent3D,
+        src_offset: types::DeviceSize,
     },
     /// IDEA-BOARD §3.2 — the pooled mip-chain shape: ONE record
     /// covering a whole offline chain (the G5 world-material role),
@@ -259,11 +290,11 @@ pub(crate) enum StagingRecord {
     /// region per level (each at its own staged offset and
     /// `mip_level`), the post-copy barrier.
     TextureCopyMips {
-        image: vk::Image,
-        base: vk::Extent2D,
+        image: types::Image,
+        base: types::Extent2D,
         levels: u32,
         texel_bytes: u64,
-        src_offset: vk::DeviceSize,
+        src_offset: types::DeviceSize,
     },
     /// R10: the TILED texture shape — one chunk's CONTIGUOUS run of
     /// whole rows of a texture larger than a staging chunk (the
@@ -281,11 +312,11 @@ pub(crate) enum StagingRecord {
     /// (`bufferRowLength` defaults to the image width — the tile's
     /// rows are contiguous in the region).
     TiledTexture {
-        image: vk::Image,
-        extent: vk::Extent3D,
+        image: types::Image,
+        extent: types::Extent3D,
         row_start: u32,
         rows: u32,
-        src_offset: vk::DeviceSize,
+        src_offset: types::DeviceSize,
         pre_barrier: bool,
         post_barrier: bool,
     },
@@ -345,10 +376,10 @@ pub(crate) fn classify_backing_failure(error: &RendererError) -> StagingAvailabi
 /// The pool's current backing. Created lazily with the first batch;
 /// replaced (grown) only after the in-flight list drains.
 struct Backing {
-    buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    buffer: types::Buffer,
+    memory: types::DeviceMemory,
     mapped: *mut core::ffi::c_void,
-    capacity: vk::DeviceSize,
+    capacity: types::DeviceSize,
 }
 
 /// One flushed-not-yet-retired batch: its fence, its command buffer
@@ -356,10 +387,10 @@ struct Backing {
 /// (the [`UploadTicket`] identity — T16 §5.3). In SUBMISSION order.
 #[derive(Clone, Copy)]
 struct InFlight {
-    fence: vk::Fence,
-    command: vk::CommandBuffer,
-    start: vk::DeviceSize,
-    end: vk::DeviceSize,
+    fence: types::Fence,
+    command: types::CommandBuffer,
+    start: types::DeviceSize,
+    end: types::DeviceSize,
     /// The pool-minted monotonic batch id — the ticket's identity
     /// half (unique per flush, never reused: the id, not the fence
     /// handle, is what a quarantined upload tracks).
@@ -374,12 +405,12 @@ struct InFlight {
 /// the ticket's quarantine instead of destroying them — and so a
 /// DEFERRED batch's caller (the attach transaction) can track
 /// readiness before publishing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UploadTicket {
     /// The pool-minted monotonic batch id.
     pub(crate) batch: u64,
     /// The batch's fence handle.
-    pub(crate) fence: vk::Fence,
+    pub(crate) fence: types::Fence,
 }
 
 /// R10 (the project-review rendering audit): the AGGREGATED ticket
@@ -393,7 +424,7 @@ pub(crate) struct UploadTicket {
 /// then re-drains exactly these tickets before any retry. The
 /// single-batch attach's aggregate holds at most the one deferred
 /// ticket (the monolithic path's identity, unchanged in shape).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct UploadTicketAggregate {
     tickets: Vec<UploadTicket>,
 }
@@ -441,7 +472,7 @@ impl UploadTicketAggregate {
 ///   `ticket`: a timeout is NOT completion; the caller must NOT
 ///   destroy destinations created beside the batch (T03's
 ///   in-flight-destination rule — the quarantine owns them).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum FlushDisposition {
     Completed,
     Deferred {
@@ -463,16 +494,16 @@ pub(crate) enum FlushDisposition {
 /// then FORBIDDEN to destroy it — the textures.rs:41–48 hazard's
 /// rule); released when the ticket completes (the drain's sweep) or
 /// at the teardown's classified idle.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) enum StagingDestination {
     Buffer {
-        buffer: vk::Buffer,
-        memory: vk::DeviceMemory,
+        buffer: types::Buffer,
+        memory: types::DeviceMemory,
     },
     Image {
-        image: vk::Image,
-        memory: vk::DeviceMemory,
-        view: vk::ImageView,
+        image: types::Image,
+        memory: types::DeviceMemory,
+        view: types::ImageView,
     },
 }
 
@@ -484,25 +515,23 @@ impl StagingDestination {
     /// Null handles (a caller's partial state) are no-ops per the
     /// spec's destroy semantics.
     fn release(self, ctx: &VulkanContext) {
-        // SAFETY: the fn doc's legality contract above — the owning
-        // ticket's fence signaled or the teardown's classified idle
-        // completed, so no pending submission reads these handles;
-        // null entries are no-ops.
-        unsafe {
-            match self {
-                Self::Buffer { buffer, memory } => {
-                    ctx.device.destroy_buffer(buffer, None);
-                    ctx.device.free_memory(memory, None);
-                }
-                Self::Image {
-                    image,
-                    memory,
-                    view,
-                } => {
-                    ctx.device.destroy_image_view(view, None);
-                    ctx.device.destroy_image(image, None);
-                    ctx.device.free_memory(memory, None);
-                }
+        // The wrappers carry the unsafe inside; the legality contract
+        // above is the caller's: the owning ticket's fence signaled or
+        // the teardown's classified idle completed, so no pending
+        // submission reads these handles; null entries are no-ops.
+        match self {
+            Self::Buffer { buffer, memory } => {
+                ctx.ffi_device().destroy_buffer(buffer);
+                ctx.ffi_device().free_memory(memory);
+            }
+            Self::Image {
+                image,
+                memory,
+                view,
+            } => {
+                ctx.ffi_device().destroy_image_view(view);
+                ctx.ffi_device().destroy_image(image);
+                ctx.ffi_device().free_memory(memory);
             }
         }
     }
@@ -534,12 +563,12 @@ pub(crate) struct StagingPool {
     /// next begin retries the backing). The pre-fix sticky `bool`
     /// disabled the pool after ANY first-backing failure.
     availability: StagingAvailability,
-    command_pool: vk::CommandPool,
+    command_pool: types::CommandPool,
     /// The bump frontier: regions [watermark, committed) are bound
     /// (staged and/or submitted, not yet retired).
-    committed: vk::DeviceSize,
+    committed: types::DeviceSize,
     /// The retirement frontier: bytes before it are free for reuse.
-    watermark: vk::DeviceSize,
+    watermark: types::DeviceSize,
     in_flight: VecDeque<InFlight>,
     /// The pool-minted monotonic batch id source (the
     /// [`UploadTicket`] identity).
@@ -558,9 +587,10 @@ pub(crate) struct StagingPool {
     /// §5.4: the teardown idle's classification, recorded — the
     /// destroy path cannot propagate, but the audit's "don't assert
     /// device_idle succeeded when result was ignored" is answered
-    /// with a typed record instead of a discarded `.ok()`. Readable
-    /// through [`VulkanContext::staging_destroy_idle_failure`] for
-    /// diagnosis (the teardown-diagnostics surface).
+    /// with a typed record instead of a discarded `.ok()`. The
+    /// classification persists on this field; no diagnostic reader
+    /// exists yet — it lands with the teardown-diagnostics surface
+    /// that consumes it.
     last_destroy_idle: std::cell::Cell<Option<RendererError>>,
 }
 
@@ -569,7 +599,7 @@ impl StagingPool {
         Self {
             backing: None,
             availability: StagingAvailability::Available,
-            command_pool: vk::CommandPool::null(),
+            command_pool: types::CommandPool::null(),
             committed: 0,
             watermark: 0,
             in_flight: VecDeque::new(),
@@ -626,9 +656,16 @@ impl StagingPool {
         // classification (never by a raw `.is_ok()`).
         let mut signaled: Vec<bool> = Vec::new();
         for entry in &self.in_flight {
-            // SAFETY: the fence is owned by the in-flight entry; the
-            // status poll is non-blocking.
-            let status = unsafe { ctx.device.get_fence_status(entry.fence) };
+            // The poll rides our chain (the wrapper carries the unsafe
+            // inside); the error converts at the classifier's edge —
+            // seam 9's shape (both shapes are the registry's own
+            // codes; the classifier's vk::Result currency is shared
+            // with the un-migrated frame/pipelines bands — the error
+            // surface's own migration is the final landing's).
+            let status = ctx
+                .ffi_device()
+                .get_fence_status(entry.fence)
+                .map_err(|error| vk::Result::from_raw(error.as_raw()));
             match classify_fence_status(status) {
                 FencePoll::Signaled => signaled.push(true),
                 FencePoll::Pending => {
@@ -660,14 +697,12 @@ impl StagingPool {
                     entry.start, self.watermark,
                     "the in-flight regions retire in bump order"
                 );
-                // SAFETY: the fence has signaled — the command buffer
-                // is no longer pending — and each handle is owned
-                // exactly once by this entry.
-                unsafe {
-                    ctx.device.destroy_fence(entry.fence, None);
-                    ctx.device
-                        .free_command_buffers(self.command_pool, &[entry.command]);
-                }
+                // The wrappers carry the unsafe inside: the fence has
+                // signaled — the command buffer is no longer pending —
+                // and each handle is owned exactly once by this entry.
+                ctx.ffi_device().destroy_fence(entry.fence);
+                ctx.ffi_device()
+                    .free_command_buffers(self.command_pool, &[entry.command]);
                 self.watermark = entry.end;
             }
         }
@@ -691,11 +726,11 @@ impl StagingPool {
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::StagingDrainTimeout)?;
         while let Some(entry) = self.in_flight.front().cloned() {
             let wait_started = std::time::Instant::now();
-            // SAFETY: the fence is owned by the in-flight entry.
-            let waited = unsafe {
-                ctx.device
-                    .wait_for_fences(&[entry.fence], true, super::WAIT_TIMEOUT_NS)
-            };
+            // The wrapper carries the unsafe inside (the fence is owned
+            // by the in-flight entry — the caller's documented contract).
+            let waited =
+                ctx.ffi_device()
+                    .wait_for_fences(&[entry.fence], true, super::WAIT_TIMEOUT_NS);
             match waited {
                 Ok(()) => {
                     ctx.record_upload_wait(wait_started.elapsed());
@@ -704,16 +739,15 @@ impl StagingPool {
                         entry.start, self.watermark,
                         "the drain retires in bump order"
                     );
-                    // SAFETY: signaled — the command buffer is not
-                    // pending; each handle owned exactly once.
-                    unsafe {
-                        ctx.device.destroy_fence(entry.fence, None);
-                        ctx.device
-                            .free_command_buffers(self.command_pool, &[entry.command]);
-                    }
+                    // The wrappers carry the unsafe inside: signaled —
+                    // the command buffer is not pending; each handle
+                    // owned exactly once.
+                    ctx.ffi_device().destroy_fence(entry.fence);
+                    ctx.ffi_device()
+                        .free_command_buffers(self.command_pool, &[entry.command]);
                     self.watermark = entry.end;
                 }
-                Err(vk::Result::TIMEOUT) => {
+                Err(types::Result::TIMEOUT) => {
                     // T06 §4.3 (the pool class): the timeout is
                     // classified through ONE `get_fence_status`
                     // before the submission is called stuck — a loss
@@ -724,8 +758,14 @@ impl StagingPool {
                     // report). The genuinely-stuck arm keeps the
                     // typed staging-timeout shape (§5.4: the honest
                     // state — the regions stay bound), unchanged.
-                    // SAFETY: the fence is owned by the entry.
-                    let polled = unsafe { ctx.device.get_fence_status(entry.fence) };
+                    // The poll rides our chain (the wrapper carries
+                    // the unsafe inside; the fence is owned by the
+                    // entry); the error converts at the classifier's
+                    // edge (seam 9's shape — the registry's own codes).
+                    let polled = ctx
+                        .ffi_device()
+                        .get_fence_status(entry.fence)
+                        .map_err(|error| vk::Result::from_raw(error.as_raw()));
                     match classify_fence_timeout(polled) {
                         FenceTimeoutClass::Signaled => {
                             ctx.record_upload_wait(wait_started.elapsed());
@@ -734,14 +774,13 @@ impl StagingPool {
                                 entry.start, self.watermark,
                                 "the drain retires in bump order"
                             );
-                            // SAFETY: the poll proved the fence
-                            // signaled — the command buffer is not
-                            // pending; each handle owned exactly once.
-                            unsafe {
-                                ctx.device.destroy_fence(entry.fence, None);
-                                ctx.device
-                                    .free_command_buffers(self.command_pool, &[entry.command]);
-                            }
+                            // The wrappers carry the unsafe inside: the
+                            // poll proved the fence signaled — the
+                            // command buffer is not pending; each handle
+                            // owned exactly once.
+                            ctx.ffi_device().destroy_fence(entry.fence);
+                            ctx.ffi_device()
+                                .free_command_buffers(self.command_pool, &[entry.command]);
                             self.watermark = entry.end;
                         }
                         FenceTimeoutClass::Stuck => {
@@ -768,7 +807,12 @@ impl StagingPool {
                         }
                     };
                 }
-                Err(error) => return Err(RendererError::vk(error, "staging drain")),
+                Err(error) => {
+                    return Err(RendererError::vk(
+                        vk::Result::from_raw(error.as_raw()),
+                        "staging drain",
+                    ));
+                }
             }
         }
         // T03 §3.3: the drain completed EVERY in-flight ticket — the
@@ -793,7 +837,7 @@ impl StagingPool {
     fn ensure_space(
         &mut self,
         ctx: &VulkanContext,
-        needed_end: vk::DeviceSize,
+        needed_end: types::DeviceSize,
     ) -> Result<(), RendererError> {
         if self
             .backing
@@ -819,10 +863,11 @@ impl StagingPool {
         // pool's own census): the new pair is owned from creation, so
         // a failure below drops it cleanly; the commit installs it
         // and retires the old.
-        // L3g seam (design §9): resources.rs is migrated — this file
-        // keeps its ash currency, so the usage flag converts at the
-        // call and the handles round-trip at the install below
-        // (value-identical). Collapses at staging.rs's own landing.
+        // L3i (this landing — the seam this file's L3g-era comment
+        // named): resources.rs is this module's same currency now —
+        // the usage flag, the returned pair, and the install below
+        // are same-typed (the L3g edge conversions are deleted, not
+        // accumulated — the L3b truth-up law).
         let (ffi_buffer, ffi_memory, mapped) =
             create_mapped_buffer(ctx, types::BufferUsageFlags::TRANSFER_SRC, target)?;
         // Copy the bound bytes forward at the same offsets (the
@@ -839,17 +884,16 @@ impl StagingPool {
                     self.committed as usize,
                 );
             }
-            // SAFETY: the in-flight drain above completed every
-            // submission that read the old backing.
-            unsafe {
-                ctx.device.unmap_memory(old.memory);
-                ctx.device.destroy_buffer(old.buffer, None);
-                ctx.device.free_memory(old.memory, None);
-            }
+            // The wrappers carry the unsafe inside: the in-flight
+            // drain above completed every submission that read the
+            // old backing (the retirement's legality contract).
+            ctx.ffi_device().unmap_memory(old.memory);
+            ctx.ffi_device().destroy_buffer(old.buffer);
+            ctx.ffi_device().free_memory(old.memory);
         }
         self.backing = Some(Backing {
-            buffer: vk::Buffer::from_raw(ffi_buffer.as_raw()),
-            memory: vk::DeviceMemory::from_raw(ffi_memory.as_raw()),
+            buffer: ffi_buffer,
+            memory: ffi_memory,
             mapped,
             capacity: target,
         });
@@ -874,26 +918,29 @@ impl StagingPool {
     /// every destroy legal.
     pub(crate) fn destroy(&mut self, ctx: &VulkanContext) {
         if !self.in_flight.is_empty() {
-            // SAFETY: the renderer's owning drop path — the device is
-            // live and every other owner is already released.
-            match unsafe { ctx.device.device_wait_idle() } {
+            // The wrapper carries the unsafe inside (the renderer's
+            // owning drop path — the device is live and every other
+            // owner is already released; the context's own
+            // `device_wait_idle` flip's exact shape, L3h). The error
+            // converts at the choke point (value-identical raw seam —
+            // both shapes are the registry's own codes).
+            match ctx.ffi_device().device_wait_idle() {
                 Ok(()) => {}
-                Err(error) => {
+                Err(idle_result) => {
                     self.last_destroy_idle.set(Some(RendererError::vk(
-                        error,
+                        vk::Result::from_raw(idle_result.as_raw()),
                         "device_wait_idle (staging teardown)",
                     )));
                 }
             }
         }
         for entry in self.in_flight.drain(..) {
-            // SAFETY: the idle wait above completed every submission;
-            // each handle owned exactly once.
-            unsafe {
-                ctx.device.destroy_fence(entry.fence, None);
-                ctx.device
-                    .free_command_buffers(self.command_pool, &[entry.command]);
-            }
+            // The wrappers carry the unsafe inside: the idle wait
+            // above completed every submission; each handle owned
+            // exactly once.
+            ctx.ffi_device().destroy_fence(entry.fence);
+            ctx.ffi_device()
+                .free_command_buffers(self.command_pool, &[entry.command]);
         }
         // T03 §3.3: the quarantined destinations release under the
         // same legality proof (the idle above completed every
@@ -904,19 +951,19 @@ impl StagingPool {
             }
         }
         if let Some(backing) = self.backing.take() {
-            // SAFETY: the mapping and the objects are the pool's own;
-            // no submission reads them (idled above or never created).
-            unsafe {
-                ctx.device.unmap_memory(backing.memory);
-                ctx.device.destroy_buffer(backing.buffer, None);
-                ctx.device.free_memory(backing.memory, None);
-            }
+            // The wrappers carry the unsafe inside: the mapping and
+            // the objects are the pool's own; no submission reads
+            // them (idled above or never created).
+            ctx.ffi_device().unmap_memory(backing.memory);
+            ctx.ffi_device().destroy_buffer(backing.buffer);
+            ctx.ffi_device().free_memory(backing.memory);
         }
-        if self.command_pool != vk::CommandPool::null() {
-            // SAFETY: the pool's own command pool; every command
-            // buffer it allocated was freed above.
-            unsafe { ctx.device.destroy_command_pool(self.command_pool, None) };
-            self.command_pool = vk::CommandPool::null();
+        if self.command_pool != types::CommandPool::null() {
+            // The wrapper carries the unsafe inside: the pool's own
+            // command pool; every command buffer it allocated was
+            // freed above.
+            ctx.ffi_device().destroy_command_pool(self.command_pool);
+            self.command_pool = types::CommandPool::null();
         }
         self.committed = 0;
         self.watermark = 0;
@@ -944,7 +991,7 @@ impl Default for StagingPool {
 pub(crate) struct StagingBatch<'a> {
     ctx: &'a VulkanContext,
     /// The bump frontier at begin — the abort rollback point.
-    start: vk::DeviceSize,
+    start: types::DeviceSize,
     records: Vec<StagingRecord>,
     /// T03 §3.3: the destinations created beside this batch (the
     /// pooled helpers register them as they create) — moved to the
@@ -982,7 +1029,7 @@ impl<'a> StagingBatch<'a> {
     /// (power-of-two, after the in-flight drain) or refuses typed at
     /// the ceiling.
     pub(crate) fn stage(&mut self, bytes: &[u8]) -> Result<StagedRegion, RendererError> {
-        let len = bytes.len() as vk::DeviceSize;
+        let len = bytes.len() as types::DeviceSize;
         let mut pool = self.ctx.staging.borrow_mut();
         if matches!(
             pool.availability,
@@ -1029,8 +1076,8 @@ impl<'a> StagingBatch<'a> {
     /// single `cmd_copy_buffer`, byte-identical).
     pub(crate) fn record_buffer_copy(
         &mut self,
-        dst: vk::Buffer,
-        dst_offset: vk::DeviceSize,
+        dst: types::Buffer,
+        dst_offset: types::DeviceSize,
         region: StagedRegion,
     ) {
         self.records.push(StagingRecord::BufferCopy {
@@ -1047,8 +1094,8 @@ impl<'a> StagingBatch<'a> {
     /// sequence).
     pub(crate) fn record_texture_copy(
         &mut self,
-        image: vk::Image,
-        extent: vk::Extent3D,
+        image: types::Image,
+        extent: types::Extent3D,
         region: StagedRegion,
     ) {
         self.records.push(StagingRecord::TextureCopy {
@@ -1073,7 +1120,7 @@ impl<'a> StagingBatch<'a> {
     pub(crate) fn stage_mip_chain(
         &mut self,
         texel_bytes: u64,
-        base: vk::Extent2D,
+        base: types::Extent2D,
         level_bytes: &[&[u8]],
     ) -> Result<StagedRegion, RendererError> {
         let planned = plan_mip_levels(base, level_bytes.len() as u32, texel_bytes);
@@ -1132,8 +1179,8 @@ impl<'a> StagingBatch<'a> {
     /// [`StagingRecord::TextureCopyMips`]).
     pub(crate) fn record_texture_mip_chain(
         &mut self,
-        image: vk::Image,
-        base: vk::Extent2D,
+        image: types::Image,
+        base: types::Extent2D,
         levels: u32,
         texel_bytes: u64,
         region: StagedRegion,
@@ -1177,7 +1224,7 @@ impl<'a> StagingBatch<'a> {
     /// three — the owner-rig census note in the lane report).
     pub(crate) fn reserve(&mut self, total_bytes: u64) -> Result<(), RendererError> {
         let mut pool = self.ctx.staging.borrow_mut();
-        let needed_end = self.start + total_bytes as vk::DeviceSize;
+        let needed_end = self.start + total_bytes as types::DeviceSize;
         pool.ensure_space(self.ctx, needed_end)
     }
 
@@ -1204,37 +1251,51 @@ impl<'a> StagingBatch<'a> {
         }
         let mut pool = self.ctx.staging.borrow_mut();
         // The command pool is created with the first real flush.
-        if pool.command_pool == vk::CommandPool::null() {
-            let info =
-                vk::CommandPoolCreateInfo::default().queue_family_index(self.ctx.graphics_family);
-            // SAFETY: fresh object; the pool owns it until teardown.
-            // T16 §5.3: the flush's PRE-SUBMIT allocations are the
-            // queue-entry publications — on their failure nothing is
-            // pending, so the disposition is `NotSubmitted` (today's
-            // caller cleanup is correct; the batch's Drop aborts the
-            // staged regions).
-            pool.command_pool = match unsafe { self.ctx.device.create_command_pool(&info, None) } {
+        if pool.command_pool == types::CommandPool::null() {
+            // The create-info construction is MANUAL (the L2b standing
+            // law — this info's only count rides a scalar: the context's
+            // own graphics family).
+            let info = types::CommandPoolCreateInfo {
+                queue_family_index: self.ctx.graphics_family,
+                ..Default::default()
+            };
+            // The wrapper carries the unsafe inside (fresh object; the
+            // pool owns it until teardown). T16 §5.3: the flush's
+            // PRE-SUBMIT allocations are the queue-entry publications —
+            // on their failure nothing is pending, so the disposition is
+            // `NotSubmitted` (today's caller cleanup is correct; the
+            // batch's Drop aborts the staged regions). The error
+            // converts at the choke point (seam 9's shape — the
+            // registry's own codes).
+            pool.command_pool = match self.ctx.ffi_device().create_command_pool(&info) {
                 Ok(created) => created,
                 Err(error) => {
                     return FlushDisposition::NotSubmitted(RendererError::vk(
-                        error,
+                        vk::Result::from_raw(error.as_raw()),
                         "staging command pool",
                     ));
                 }
             };
         }
-        let allocate = vk::CommandBufferAllocateInfo::default()
-            .command_pool(pool.command_pool)
-            .level(vk::CommandBufferLevel::PRIMARY)
-            .command_buffer_count(1);
-        // SAFETY: the pool owns the command pool; the buffer is freed
-        // at retire, at teardown, or on every error path below
-        // (nothing pending can exist before a successful submit).
-        let command = match unsafe { self.ctx.device.allocate_command_buffers(&allocate) } {
+        // The create-info construction is MANUAL (the L2b standing law):
+        // exactly one primary buffer — the count stated; the `[0]` read
+        // below is in bounds (the wrapper returns exactly the info's
+        // count handles).
+        let allocate = types::CommandBufferAllocateInfo {
+            command_pool: pool.command_pool,
+            level: types::CommandBufferLevel::PRIMARY,
+            command_buffer_count: 1,
+            ..Default::default()
+        };
+        // The wrapper carries the unsafe inside: the pool owns the
+        // command pool; the buffer is freed at retire, at teardown, or
+        // on every error path below (nothing pending can exist before
+        // a successful submit).
+        let command = match self.ctx.ffi_device().allocate_command_buffers(&allocate) {
             Ok(buffers) => buffers[0],
             Err(error) => {
                 return FlushDisposition::NotSubmitted(RendererError::vk(
-                    error,
+                    vk::Result::from_raw(error.as_raw()),
                     "staging command buffer",
                 ));
             }
@@ -1248,35 +1309,43 @@ impl<'a> StagingBatch<'a> {
         // tracked so every error path releases exactly what exists
         // (the corrective-finding-G discipline at batch scale: a
         // failed flush leaks nothing and leaves nothing pending).
-        let mut fence = vk::Fence::null();
-        // SAFETY: the batch's flush sequence — the command buffer is
-        // freshly allocated from the pool's own command pool
-        // (initial state, legal to begin; freed on every error path
-        // below, and nothing pending can exist before a successful
-        // submit), the records reference the pool's live backing
-        // and destinations registered with this batch (the ticket's
-        // quarantine owns their release until the fence signals),
-        // and the submit signals the fresh fence tracked for the
-        // cleanup below.
-        let submitted = (|| unsafe {
+        let mut fence = types::Fence::null();
+        // The flush sequence's contract — the wrappers carry the unsafe
+        // inside: the command buffer is freshly allocated from the
+        // pool's own command pool (initial state, legal to begin; freed
+        // on every error path below, and nothing pending can exist
+        // before a successful submit), the records reference the pool's
+        // live backing and destinations registered with this batch
+        // (the ticket's quarantine owns their release until the fence
+        // signals), and the submit signals the fresh fence tracked for
+        // the cleanup below.
+        let submitted = (|| {
             self.ctx
-                .device
+                .ffi_device()
                 .begin_command_buffer(
                     command,
-                    &vk::CommandBufferBeginInfo::default()
-                        .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+                    &types::CommandBufferBeginInfo {
+                        flags: types::CommandBufferUsageFlags::ONE_TIME_SUBMIT,
+                        ..Default::default()
+                    },
                 )
-                .map_err(|error| RendererError::vk(error, "begin staging batch"))?;
-            execute_records(&self.ctx.device, command, src, &self.records);
+                .map_err(|error| {
+                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "begin staging batch")
+                })?;
+            execute_records(self.ctx.ffi_device(), command, src, &self.records);
             self.ctx
-                .device
+                .ffi_device()
                 .end_command_buffer(command)
-                .map_err(|error| RendererError::vk(error, "end staging batch"))?;
+                .map_err(|error| {
+                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "end staging batch")
+                })?;
             fence = self
                 .ctx
-                .device
-                .create_fence(&vk::FenceCreateInfo::default(), None)
-                .map_err(|error| RendererError::vk(error, "staging fence"))?;
+                .ffi_device()
+                .create_fence(&types::FenceCreateInfo::default())
+                .map_err(|error| {
+                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging fence")
+                })?;
             // The §4.5 in-flight safety fault seam: when the plan
             // fires, the submission carries NO fence — a structurally
             // real never-signaling fence (not a status lie) — so the
@@ -1290,18 +1359,42 @@ impl<'a> StagingBatch<'a> {
                 .check_lifecycle_fault(crate::LifecycleFaultSite::StagingFenceNeverSignals)
                 .is_err();
             let submit_fence = if never_signals {
-                vk::Fence::null()
+                types::Fence::null()
             } else {
                 fence
             };
             let submits_commands = [command];
-            let submits = [vk::SubmitInfo::default().command_buffers(&submits_commands)];
-            // SAFETY: the command buffer was just recorded and ended;
+            // The create-info construction is MANUAL (the L2b standing
+            // law): the command-buffer count/pointer pair rides the
+            // one-element slice (the count IS its `len()` its pointer
+            // rides); the two semaphore pairs are the stated zeros (no
+            // waits, no signals — the pair stays stated: the driver
+            // reads both together).
+            let submits = [types::SubmitInfo {
+                wait_semaphore_count: 0,
+                p_wait_semaphores: core::ptr::null(),
+                command_buffer_count: submits_commands.len() as u32,
+                p_command_buffers: submits_commands.as_ptr(),
+                signal_semaphore_count: 0,
+                p_signal_semaphores: core::ptr::null(),
+                ..Default::default()
+            }];
+            // The queue handle is the context's own (the ash-typed
+            // field — the interior seam; the raw value round-trips
+            // identically — resources.rs's `with_upload_commands`
+            // queue edge's exact shape). The wrapper carries the unsafe
+            // inside: the command buffer was just recorded and ended;
             // the fence is fresh (or deliberately null).
             self.ctx
-                .device
-                .queue_submit(self.ctx.graphics_queue, &submits, submit_fence)
-                .map_err(|error| RendererError::vk(error, "staging batch submit"))?;
+                .ffi_device()
+                .queue_submit(
+                    types::Queue::from_raw(self.ctx.graphics_queue.as_raw()),
+                    &submits,
+                    submit_fence,
+                )
+                .map_err(|error| {
+                    RendererError::vk(vk::Result::from_raw(error.as_raw()), "staging batch submit")
+                })?;
             Ok(())
         })();
         if let Err(error) = submitted {
@@ -1309,16 +1402,15 @@ impl<'a> StagingBatch<'a> {
             // failed queue_submit attaches nothing): release the
             // one-shot objects and propagate. The batch's Drop then
             // aborts the staged regions (nothing pending).
-            // SAFETY: the command buffer is not pending; the fence
-            // was never attached to a successful submit.
-            unsafe {
-                if fence != vk::Fence::null() {
-                    self.ctx.device.destroy_fence(fence, None);
-                }
-                self.ctx
-                    .device
-                    .free_command_buffers(pool.command_pool, &[command]);
+            // The wrappers carry the unsafe inside: the command buffer
+            // is not pending; the fence was never attached to a
+            // successful submit.
+            if fence != types::Fence::null() {
+                self.ctx.ffi_device().destroy_fence(fence);
             }
+            self.ctx
+                .ffi_device()
+                .free_command_buffers(pool.command_pool, &[command]);
             return FlushDisposition::NotSubmitted(error);
         }
         let start = self.start;
@@ -1343,12 +1435,13 @@ impl<'a> StagingBatch<'a> {
         match mode {
             FlushMode::InlineWait => {
                 let wait_started = std::time::Instant::now();
-                // SAFETY: the fence was just attached to the submit.
-                let waited = unsafe {
+                // The wrapper carries the unsafe inside (the fence was
+                // just attached to the submit — the caller's documented
+                // contract).
+                let waited =
                     self.ctx
-                        .device
-                        .wait_for_fences(&[fence], true, super::WAIT_TIMEOUT_NS)
-                };
+                        .ffi_device()
+                        .wait_for_fences(&[fence], true, super::WAIT_TIMEOUT_NS);
                 match waited {
                     Ok(()) => {
                         self.ctx.record_upload_submit(wait_started.elapsed());
@@ -1367,7 +1460,7 @@ impl<'a> StagingBatch<'a> {
                             Err(error) => FlushDisposition::NotSubmitted(error),
                         }
                     }
-                    Err(vk::Result::TIMEOUT) => {
+                    Err(types::Result::TIMEOUT) => {
                         // T06 §4.3 (the pool class, the InlineWait
                         // site): ONE `get_fence_status` classifies
                         // the timeout before the submission is
@@ -1380,8 +1473,16 @@ impl<'a> StagingBatch<'a> {
                         // by the caller on this error — a timeout is
                         // not completion. The typed staging-timeout
                         // shape is unchanged (§5.4).
-                        // SAFETY: the fence is owned by the entry.
-                        let polled = unsafe { self.ctx.device.get_fence_status(fence) };
+                        // The poll rides our chain (the wrapper carries
+                        // the unsafe inside; the fence is owned by the
+                        // entry); the error converts at the classifier's
+                        // edge (seam 9's shape — the registry's own
+                        // codes).
+                        let polled = self
+                            .ctx
+                            .ffi_device()
+                            .get_fence_status(fence)
+                            .map_err(|error| vk::Result::from_raw(error.as_raw()));
                         match classify_fence_timeout(polled) {
                             FenceTimeoutClass::Signaled => {
                                 self.ctx.record_upload_submit(wait_started.elapsed());
@@ -1437,7 +1538,7 @@ impl<'a> StagingBatch<'a> {
                         }
                     }
                     Err(error) => FlushDisposition::NotSubmitted(RendererError::vk(
-                        error,
+                        vk::Result::from_raw(error.as_raw()),
                         "staging upload wait",
                     )),
                 }
@@ -1458,14 +1559,17 @@ impl<'a> StagingBatch<'a> {
 /// per-object command sequences concatenated verbatim, in staging
 /// order.
 ///
-/// SAFETY: `command` is in the recording state; every handle in
+/// Contract: `command` is in the recording state; every handle in
 /// `records` is valid and owned by the caller (destinations) or the
 /// pool (the backing); the staged regions were written before the
-/// flush.
-unsafe fn execute_records(
-    device: &ash::Device,
-    command: vk::CommandBuffer,
-    src: vk::Buffer,
+/// flush. The wrappers carry the unsafe inside — the replay
+/// executor's own Vulkan contracts are the record's facts above and
+/// the batch's flush sequencing (L3i; the per-barrier contracts ride
+/// as the arms' comments).
+fn execute_records(
+    device: &FfiDevice,
+    command: types::CommandBuffer,
+    src: types::Buffer,
     records: &[StagingRecord],
 ) {
     for record in records {
@@ -1476,89 +1580,97 @@ unsafe fn execute_records(
                 src_offset,
                 size,
             } => {
-                // SAFETY: the caller's destination buffer allows
+                // Contract: the caller's destination buffer allows
                 // TRANSFER_DST (the pooled helper's creation
                 // contract — the VUID the CI validation smoke
                 // surfaced on the per-object path).
-                unsafe {
-                    device.cmd_copy_buffer(
-                        command,
-                        src,
-                        dst,
-                        &[vk::BufferCopy {
-                            src_offset,
-                            dst_offset,
-                            size,
-                        }],
-                    );
-                }
+                device.cmd_copy_buffer(
+                    command,
+                    src,
+                    dst,
+                    &[types::BufferCopy {
+                        src_offset,
+                        dst_offset,
+                        size,
+                    }],
+                );
             }
             StagingRecord::TextureCopy {
                 image,
                 extent,
                 src_offset,
             } => {
-                let range = vk::ImageSubresourceRange::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .level_count(1)
-                    .layer_count(1);
-                let barrier = vk::ImageMemoryBarrier::default()
-                    .image(image)
-                    .subresource_range(range)
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                let range = types::ImageSubresourceRange {
+                    aspect_mask: types::ImageAspectFlags::COLOR,
+                    level_count: 1,
+                    layer_count: 1,
+                    ..Default::default()
+                };
+                let barrier = types::ImageMemoryBarrier {
+                    image,
+                    subresource_range: range,
+                    src_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    dst_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    ..Default::default()
+                };
                 // Queue submission makes the coherent host writes
                 // visible; the transfer dependency covers the
                 // UpdateBuffer fallback path as well (the per-object
                 // sequence's own comment, retained).
-                let staging_ready = vk::MemoryBarrier::default()
-                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-                // SAFETY: the image is the caller's TRANSFER_DST |
+                let staging_ready = types::MemoryBarrier {
+                    src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                    dst_access_mask: types::AccessFlags::TRANSFER_READ,
+                    ..Default::default()
+                };
+                // Contract: the image is the caller's TRANSFER_DST |
                 // SAMPLED texture, freshly created (UNDEFINED is the
                 // valid first layout).
-                unsafe {
-                    device.cmd_pipeline_barrier(
-                        command,
-                        vk::PipelineStageFlags::TRANSFER,
-                        vk::PipelineStageFlags::TRANSFER,
-                        vk::DependencyFlags::empty(),
-                        &[staging_ready],
-                        &[],
-                        &[barrier
-                            .old_layout(vk::ImageLayout::UNDEFINED)
-                            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)],
-                    );
-                    let copy = vk::BufferImageCopy::default()
-                        .buffer_offset(src_offset)
-                        .image_extent(extent)
-                        .image_subresource(
-                            vk::ImageSubresourceLayers::default()
-                                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                                .layer_count(1),
-                        );
-                    device.cmd_copy_buffer_to_image(
-                        command,
-                        src,
-                        image,
-                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                        &[copy],
-                    );
-                    device.cmd_pipeline_barrier(
-                        command,
-                        vk::PipelineStageFlags::TRANSFER,
-                        vk::PipelineStageFlags::FRAGMENT_SHADER,
-                        vk::DependencyFlags::empty(),
-                        &[],
-                        &[],
-                        &[barrier
-                            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                            .dst_access_mask(vk::AccessFlags::SHADER_READ)],
-                    );
-                }
+                device.cmd_pipeline_barrier(
+                    command,
+                    types::PipelineStageFlags::TRANSFER,
+                    types::PipelineStageFlags::TRANSFER,
+                    types::DependencyFlags::empty(),
+                    &[staging_ready],
+                    &[],
+                    &[types::ImageMemoryBarrier {
+                        old_layout: types::ImageLayout::UNDEFINED,
+                        new_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        dst_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                        ..barrier
+                    }],
+                );
+                let copy = types::BufferImageCopy {
+                    buffer_offset: src_offset,
+                    image_extent: extent,
+                    image_subresource: types::ImageSubresourceLayers {
+                        aspect_mask: types::ImageAspectFlags::COLOR,
+                        layer_count: 1,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                device.cmd_copy_buffer_to_image(
+                    command,
+                    src,
+                    image,
+                    types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &[copy],
+                );
+                device.cmd_pipeline_barrier(
+                    command,
+                    types::PipelineStageFlags::TRANSFER,
+                    types::PipelineStageFlags::FRAGMENT_SHADER,
+                    types::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[types::ImageMemoryBarrier {
+                        old_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        new_layout: types::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                        dst_access_mask: types::AccessFlags::SHADER_READ,
+                        ..barrier
+                    }],
+                );
             }
             StagingRecord::TextureCopyMips {
                 image,
@@ -1574,77 +1686,85 @@ unsafe fn execute_records(
                 // the bytes at staging time (the mock-free seam
                 // discipline — no second arithmetic).
                 let planned = plan_mip_levels(base, levels, texel_bytes);
-                let range = vk::ImageSubresourceRange::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .level_count(levels)
-                    .layer_count(1);
-                let barrier = vk::ImageMemoryBarrier::default()
-                    .image(image)
-                    .subresource_range(range)
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
+                let range = types::ImageSubresourceRange {
+                    aspect_mask: types::ImageAspectFlags::COLOR,
+                    level_count: levels,
+                    layer_count: 1,
+                    ..Default::default()
+                };
+                let barrier = types::ImageMemoryBarrier {
+                    image,
+                    subresource_range: range,
+                    src_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    dst_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    ..Default::default()
+                };
                 // Queue submission makes the coherent host writes
                 // visible; the transfer dependency covers the
                 // UpdateBuffer fallback path as well (the per-object
                 // sequence's own comment, retained).
-                let staging_ready = vk::MemoryBarrier::default()
-                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-                // SAFETY: the image is the caller's TRANSFER_DST |
+                let staging_ready = types::MemoryBarrier {
+                    src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                    dst_access_mask: types::AccessFlags::TRANSFER_READ,
+                    ..Default::default()
+                };
+                // Contract: the image is the caller's TRANSFER_DST |
                 // SAMPLED texture, freshly created with `levels` mip
                 // levels (UNDEFINED is the valid first layout); each
                 // region reads exactly its level's staged bytes (the
                 // planner's offsets are the ones the staging side
                 // wrote at).
-                unsafe {
-                    device.cmd_pipeline_barrier(
-                        command,
-                        vk::PipelineStageFlags::TRANSFER,
-                        vk::PipelineStageFlags::TRANSFER,
-                        vk::DependencyFlags::empty(),
-                        &[staging_ready],
-                        &[],
-                        &[barrier
-                            .old_layout(vk::ImageLayout::UNDEFINED)
-                            .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                            .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)],
-                    );
-                    let regions: Vec<vk::BufferImageCopy> = planned
-                        .iter()
-                        .enumerate()
-                        .map(|(level, plan)| {
-                            vk::BufferImageCopy::default()
-                                .buffer_offset(src_offset + plan.offset as vk::DeviceSize)
-                                .image_extent(plan.extent)
-                                .image_subresource(
-                                    vk::ImageSubresourceLayers::default()
-                                        .aspect_mask(vk::ImageAspectFlags::COLOR)
-                                        .mip_level(level as u32)
-                                        .layer_count(1),
-                                )
-                        })
-                        .collect();
-                    device.cmd_copy_buffer_to_image(
-                        command,
-                        src,
-                        image,
-                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                        &regions,
-                    );
-                    device.cmd_pipeline_barrier(
-                        command,
-                        vk::PipelineStageFlags::TRANSFER,
-                        vk::PipelineStageFlags::FRAGMENT_SHADER,
-                        vk::DependencyFlags::empty(),
-                        &[],
-                        &[],
-                        &[barrier
-                            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                            .dst_access_mask(vk::AccessFlags::SHADER_READ)],
-                    );
-                }
+                device.cmd_pipeline_barrier(
+                    command,
+                    types::PipelineStageFlags::TRANSFER,
+                    types::PipelineStageFlags::TRANSFER,
+                    types::DependencyFlags::empty(),
+                    &[staging_ready],
+                    &[],
+                    &[types::ImageMemoryBarrier {
+                        old_layout: types::ImageLayout::UNDEFINED,
+                        new_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        dst_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                        ..barrier
+                    }],
+                );
+                let regions: Vec<types::BufferImageCopy> = planned
+                    .iter()
+                    .enumerate()
+                    .map(|(level, plan)| types::BufferImageCopy {
+                        buffer_offset: src_offset + plan.offset as types::DeviceSize,
+                        image_extent: plan.extent,
+                        image_subresource: types::ImageSubresourceLayers {
+                            aspect_mask: types::ImageAspectFlags::COLOR,
+                            mip_level: level as u32,
+                            layer_count: 1,
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    })
+                    .collect();
+                device.cmd_copy_buffer_to_image(
+                    command,
+                    src,
+                    image,
+                    types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &regions,
+                );
+                device.cmd_pipeline_barrier(
+                    command,
+                    types::PipelineStageFlags::TRANSFER,
+                    types::PipelineStageFlags::FRAGMENT_SHADER,
+                    types::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[types::ImageMemoryBarrier {
+                        old_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                        new_layout: types::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                        src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                        dst_access_mask: types::AccessFlags::SHADER_READ,
+                        ..barrier
+                    }],
+                );
             }
             StagingRecord::TiledTexture {
                 image,
@@ -1655,19 +1775,25 @@ unsafe fn execute_records(
                 pre_barrier,
                 post_barrier,
             } => {
-                let range = vk::ImageSubresourceRange::default()
-                    .aspect_mask(vk::ImageAspectFlags::COLOR)
-                    .level_count(1)
-                    .layer_count(1);
-                let barrier = vk::ImageMemoryBarrier::default()
-                    .image(image)
-                    .subresource_range(range)
-                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED);
-                let staging_ready = vk::MemoryBarrier::default()
-                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-                // SAFETY: the image is the caller's TRANSFER_DST |
+                let range = types::ImageSubresourceRange {
+                    aspect_mask: types::ImageAspectFlags::COLOR,
+                    level_count: 1,
+                    layer_count: 1,
+                    ..Default::default()
+                };
+                let barrier = types::ImageMemoryBarrier {
+                    image,
+                    subresource_range: range,
+                    src_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    dst_queue_family_index: types::QUEUE_FAMILY_IGNORED,
+                    ..Default::default()
+                };
+                let staging_ready = types::MemoryBarrier {
+                    src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                    dst_access_mask: types::AccessFlags::TRANSFER_READ,
+                    ..Default::default()
+                };
+                // Contract: the image is the caller's TRANSFER_DST |
                 // SAMPLED texture, freshly created; the tile's rows
                 // are whole (the pure planner's row-boundary
                 // discipline), and the barrier flags carry the
@@ -1677,60 +1803,64 @@ unsafe fn execute_records(
                 // TRANSFER_DST across the intermediate chunks (each
                 // chunk's inline fence wait ordered its tiles after
                 // the previous chunk's copies).
-                unsafe {
-                    if pre_barrier {
-                        device.cmd_pipeline_barrier(
-                            command,
-                            vk::PipelineStageFlags::TRANSFER,
-                            vk::PipelineStageFlags::TRANSFER,
-                            vk::DependencyFlags::empty(),
-                            &[staging_ready],
-                            &[],
-                            &[barrier
-                                .old_layout(vk::ImageLayout::UNDEFINED)
-                                .new_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                                .dst_access_mask(vk::AccessFlags::TRANSFER_WRITE)],
-                        );
-                    }
-                    let copy = vk::BufferImageCopy::default()
-                        .buffer_offset(src_offset)
-                        .image_offset(vk::Offset3D {
-                            x: 0,
-                            y: row_start as i32,
-                            z: 0,
-                        })
-                        .image_extent(vk::Extent3D {
-                            width: extent.width,
-                            height: rows,
-                            depth: 1,
-                        })
-                        .image_subresource(
-                            vk::ImageSubresourceLayers::default()
-                                .aspect_mask(vk::ImageAspectFlags::COLOR)
-                                .layer_count(1),
-                        );
-                    device.cmd_copy_buffer_to_image(
+                if pre_barrier {
+                    device.cmd_pipeline_barrier(
                         command,
-                        src,
-                        image,
-                        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                        &[copy],
+                        types::PipelineStageFlags::TRANSFER,
+                        types::PipelineStageFlags::TRANSFER,
+                        types::DependencyFlags::empty(),
+                        &[staging_ready],
+                        &[],
+                        &[types::ImageMemoryBarrier {
+                            old_layout: types::ImageLayout::UNDEFINED,
+                            new_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                            dst_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                            ..barrier
+                        }],
                     );
-                    if post_barrier {
-                        device.cmd_pipeline_barrier(
-                            command,
-                            vk::PipelineStageFlags::TRANSFER,
-                            vk::PipelineStageFlags::FRAGMENT_SHADER,
-                            vk::DependencyFlags::empty(),
-                            &[],
-                            &[],
-                            &[barrier
-                                .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                                .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                                .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                                .dst_access_mask(vk::AccessFlags::SHADER_READ)],
-                        );
-                    }
+                }
+                let copy = types::BufferImageCopy {
+                    buffer_offset: src_offset,
+                    image_offset: types::Offset3D {
+                        x: 0,
+                        y: row_start as i32,
+                        z: 0,
+                    },
+                    image_extent: types::Extent3D {
+                        width: extent.width,
+                        height: rows,
+                        depth: 1,
+                    },
+                    image_subresource: types::ImageSubresourceLayers {
+                        aspect_mask: types::ImageAspectFlags::COLOR,
+                        layer_count: 1,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                device.cmd_copy_buffer_to_image(
+                    command,
+                    src,
+                    image,
+                    types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &[copy],
+                );
+                if post_barrier {
+                    device.cmd_pipeline_barrier(
+                        command,
+                        types::PipelineStageFlags::TRANSFER,
+                        types::PipelineStageFlags::FRAGMENT_SHADER,
+                        types::DependencyFlags::empty(),
+                        &[],
+                        &[],
+                        &[types::ImageMemoryBarrier {
+                            old_layout: types::ImageLayout::TRANSFER_DST_OPTIMAL,
+                            new_layout: types::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+                            src_access_mask: types::AccessFlags::TRANSFER_WRITE,
+                            dst_access_mask: types::AccessFlags::SHADER_READ,
+                            ..barrier
+                        }],
+                    );
                 }
             }
         }
@@ -1768,8 +1898,10 @@ impl VulkanContext {
             // The lazy first backing (the overlay/region lazy
             // discipline): created with the first batch, at the
             // floor — the demand's growth lands with the batch that
-            // needs it.
-            // L3g seam: as above (the lazy first backing's arm).
+            // needs it. L3i (this landing — the seam the L3g-era
+            // comment named): the helper's pair is this module's same
+            // currency — the install is a same-typed handoff (the L3g
+            // round-trips are deleted, not accumulated).
             let (ffi_buffer, ffi_memory, mapped) = match create_mapped_buffer(
                 self,
                 types::BufferUsageFlags::TRANSFER_SRC,
@@ -1801,8 +1933,8 @@ impl VulkanContext {
                 }
             };
             pool.backing = Some(Backing {
-                buffer: vk::Buffer::from_raw(ffi_buffer.as_raw()),
-                memory: vk::DeviceMemory::from_raw(ffi_memory.as_raw()),
+                buffer: ffi_buffer,
+                memory: ffi_memory,
                 mapped,
                 capacity: STAGING_POOL_FLOOR_BYTES,
             });
@@ -1871,8 +2003,14 @@ impl VulkanContext {
             }
             return Ok(true);
         };
-        // SAFETY: the fence is owned by the in-flight entry.
-        let status = unsafe { self.device.get_fence_status(entry.fence) };
+        // The poll rides our chain (the wrapper carries the unsafe
+        // inside; the fence is owned by the in-flight entry); the error
+        // converts at the classifier's edge (seam 9's shape — the
+        // registry's own codes).
+        let status = self
+            .ffi_device()
+            .get_fence_status(entry.fence)
+            .map_err(|error| vk::Result::from_raw(error.as_raw()));
         match classify_fence_status(status) {
             FencePoll::Signaled => Ok(true),
             FencePoll::Pending => Ok(false),
@@ -2150,6 +2288,13 @@ mod mip_chain_pool_oracle {
     //! Vulkan ICD — the s31/m3r precedent).
     use super::{PlannedMipLevel, StagedRegion, StagingRecord, plan_mip_levels};
     use crate::textures::{ColorSemantics, MipLevel, generate_mip_chain};
+    // The staging faces' own currency (the L3i flip): the planner's
+    // base + the replay log's literal handles/offsets.
+    use crate::vulkan::ffi::types;
+    // The remaining `vk::` reads are `generate_mip_chain`'s OWN face —
+    // textures.rs keeps its ash currency until ITS landing (the named
+    // interior-seam class; this module's tests ride the producer's
+    // currency exactly as it stands).
     use ash::vk;
 
     /// The generator's REAL 256² procedural chain (the realistic
@@ -2179,7 +2324,7 @@ mod mip_chain_pool_oracle {
     #[test]
     fn the_pooled_chain_plan_matches_the_retained_forms_packing() {
         let planned = plan_mip_levels(
-            vk::Extent2D {
+            types::Extent2D {
                 width: 300,
                 height: 256,
             },
@@ -2239,7 +2384,7 @@ mod mip_chain_pool_oracle {
         // 4-alignment between levels (9 → offset 12; 1 → offset 16) —
         // the retained form's own "R8 tails round up" comment.
         let planned = plan_mip_levels(
-            vk::Extent2D {
+            types::Extent2D {
                 width: 3,
                 height: 3,
             },
@@ -2272,7 +2417,7 @@ mod mip_chain_pool_oracle {
     fn the_staged_chain_bytes_bit_compare_per_level() {
         let chain = procedural_chain();
         let planned = plan_mip_levels(
-            vk::Extent2D {
+            types::Extent2D {
                 width: 256,
                 height: 256,
             },
@@ -2342,7 +2487,7 @@ mod mip_chain_pool_oracle {
     #[test]
     fn a_mip_chain_is_one_staging_record_not_one_per_level() {
         let chain = procedural_chain();
-        let base = vk::Extent2D {
+        let base = types::Extent2D {
             width: 256,
             height: 256,
         };
@@ -2351,23 +2496,23 @@ mod mip_chain_pool_oracle {
         // single-level TextureCopies, and the chain's ONE record.
         let pooled_log: Vec<StagingRecord> = vec![
             StagingRecord::BufferCopy {
-                dst: vk::Buffer::null(),
+                dst: types::Buffer::null(),
                 dst_offset: 0,
                 src_offset: 0,
                 size: 4_608,
             },
             StagingRecord::TextureCopy {
-                image: vk::Image::null(),
+                image: types::Image::null(),
                 extent: planned[0].extent,
                 src_offset: 4_608,
             },
             StagingRecord::TextureCopy {
-                image: vk::Image::null(),
+                image: types::Image::null(),
                 extent: planned[0].extent,
                 src_offset: 266_752,
             },
             StagingRecord::TextureCopyMips {
-                image: vk::Image::null(),
+                image: types::Image::null(),
                 base,
                 levels: chain.len() as u32,
                 texel_bytes: 4,
@@ -2390,9 +2535,9 @@ mod mip_chain_pool_oracle {
             .filter(|record| !matches!(record, StagingRecord::TextureCopyMips { .. }))
             .cloned()
             .chain(planned.iter().map(|plan| StagingRecord::TextureCopy {
-                image: vk::Image::null(),
+                image: types::Image::null(),
                 extent: plan.extent,
-                src_offset: 529_280 + plan.offset as vk::DeviceSize,
+                src_offset: 529_280 + plan.offset as types::DeviceSize,
             }))
             .collect();
         assert_eq!(

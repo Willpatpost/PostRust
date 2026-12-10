@@ -787,7 +787,13 @@ impl Texture {
         texels: &[u8],
     ) -> Result<Self, RendererError> {
         let mut texture = Self::create_pooled_image(ctx, format, extent, texels.len() as u64)?;
-        let image_extent = vk::Extent3D {
+        // L3i seam (design §9): staging.rs migrated — its record face
+        // is ffi; this file keeps its ash currency (the Texture's own
+        // handles), so the extent's local + the handles convert at
+        // these edges (value-identical raw seams). Collapses at
+        // textures.rs's own landing (its Texture/MipLevel fields flip
+        // with it).
+        let image_extent = types::Extent3D {
             width: extent.width,
             height: extent.height,
             depth: 1,
@@ -797,17 +803,23 @@ impl Texture {
         // log — executed at the batch's one submit).
         let result = (|| {
             let region = batch.stage(texels)?;
-            batch.record_texture_copy(texture.image, image_extent, region);
+            batch.record_texture_copy(
+                types::Image::from_raw(texture.image.as_raw()),
+                image_extent,
+                region,
+            );
             // T03 §3.3: the destination registers with the open
             // batch — on a `SubmittedUnwaited` flush the registration
             // moves to the ticket's quarantine (the caller is then
             // forbidden to destroy the texture: a submitted copy may
             // still reference the image); on every other disposition
             // the registration is discarded (the caller owns it).
+            // The handles are the seam above's (named at the extent's
+            // local).
             batch.register_destination(super::staging::StagingDestination::Image {
-                image: texture.image,
-                memory: texture.memory,
-                view: texture.view,
+                image: types::Image::from_raw(texture.image.as_raw()),
+                memory: types::DeviceMemory::from_raw(texture.memory.as_raw()),
+                view: types::ImageView::from_raw(texture.view.as_raw()),
             });
             Ok(())
         })();
@@ -1414,8 +1426,20 @@ impl Texture {
         // the SHARED planner (the retained form's own contract — a
         // malformed chain refuses typed, device-free, before anything
         // is built).
+        // L3i seam (design §9): staging.rs migrated — the planner's
+        // and the batch's extent faces are ffi; this file keeps its
+        // ash currency (MipLevel's own extent), so the base extent
+        // converts ONCE here (value-identical — the identical u32
+        // fields) and rides every staging call below; the chain's own
+        // extents stay this file's (create_image_levels' face).
+        // Collapses at textures.rs's own landing (MipLevel's extent
+        // flips with it).
+        let base_extent = types::Extent2D {
+            width: base.extent.width,
+            height: base.extent.height,
+        };
         let planned =
-            super::staging::plan_mip_levels(base.extent, chain.len() as u32, bytes_per_pixel);
+            super::staging::plan_mip_levels(base_extent, chain.len() as u32, bytes_per_pixel);
         for (mip, plan) in chain.iter().zip(&planned) {
             if mip.extent.width != plan.extent.width
                 || mip.extent.height != plan.extent.height
@@ -1429,10 +1453,14 @@ impl Texture {
         let mut texture = Self::create_image_levels(ctx, format, base.extent, chain.len() as u32)?;
         let result = (|| {
             let slices: Vec<&[u8]> = chain.iter().map(|mip| mip.texels.as_slice()).collect();
-            let region = batch.stage_mip_chain(bytes_per_pixel, base.extent, &slices)?;
+            let region = batch.stage_mip_chain(bytes_per_pixel, base_extent, &slices)?;
+            // L3i seam (design §9): the record's handles convert at
+            // this edge (value-identical raw seams) — the seam named
+            // at the base extent's local above; collapses at
+            // textures.rs's own landing.
             batch.record_texture_mip_chain(
-                texture.image,
-                base.extent,
+                types::Image::from_raw(texture.image.as_raw()),
+                base_extent,
                 chain.len() as u32,
                 bytes_per_pixel,
                 region,
@@ -1442,9 +1470,9 @@ impl Texture {
             // moves to the ticket's quarantine (the single-level
             // pooled form's own discipline).
             batch.register_destination(super::staging::StagingDestination::Image {
-                image: texture.image,
-                memory: texture.memory,
-                view: texture.view,
+                image: types::Image::from_raw(texture.image.as_raw()),
+                memory: types::DeviceMemory::from_raw(texture.memory.as_raw()),
+                view: types::ImageView::from_raw(texture.view.as_raw()),
             });
             Ok(())
         })();
@@ -1493,11 +1521,19 @@ pub(crate) fn mip_chain_staged_bytes(
             "expected a nonempty mip chain".into(),
         ));
     };
-    Ok(
-        super::staging::plan_mip_levels(base.extent, chain.len() as u32, bytes_per_pixel)
-            .last()
-            .map_or(0, |level| level.offset + level.len),
+    // L3i seam (design §9): the planner's extent face is ffi — the
+    // base extent converts here (value-identical; the seam upload_mip_chain_in
+    // names, same collapse landing).
+    Ok(super::staging::plan_mip_levels(
+        types::Extent2D {
+            width: base.extent.width,
+            height: base.extent.height,
+        },
+        chain.len() as u32,
+        bytes_per_pixel,
     )
+    .last()
+    .map_or(0, |level| level.offset + level.len))
 }
 
 /// The scene's sampler pool (G5: the ASSET SAMPLER POLICY's serving
