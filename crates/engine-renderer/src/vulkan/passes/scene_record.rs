@@ -409,12 +409,14 @@ pub(crate) unsafe fn record_corner_scene(
             ctx.ffi_device().cmd_bind_descriptor_sets(
                 cmd,
                 ftypes::PipelineBindPoint::GRAPHICS,
-                // L3a seam (design §9): sky_draw.rs is un-migrated — its
-                // set/layout arrive ash-typed; the raw-value conversion
-                // collapses at sky_draw.rs's own landing.
-                ftypes::PipelineLayout::from_raw(layout.as_raw()),
+                // The L3a seam (design §9) COLLAPSED at sky_draw's L3b
+                // landing: sky_draw's set_and_layout hands the ffi pair
+                // back directly — a same-typed handoff, no conversion
+                // (the landing that made a seam stale owns its
+                // truth-up — the lead's L3b ruling).
+                layout,
                 0,
-                &[ftypes::DescriptorSet::from_raw(set.as_raw())],
+                &[set],
                 &[slot as u32 * sky_state.frame_stride()],
             );
             ctx.ffi_device().cmd_draw(cmd, 3, 1, 0, 0);
