@@ -81,6 +81,7 @@
 //! labeled, never a correctness hole.
 
 use super::corner::{CornerResources, FrameParams};
+use super::ffi::types;
 use super::{RendererError, VulkanContext, create_mapped_buffer, find_memory_type};
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
 use crate::lit_scene::LightParams;
@@ -335,8 +336,14 @@ impl ReflectionResources {
         let total = u64::from(params_stride) * slots as u64
             + u64::from(tail_stride) * material_count as u64
             + u64::from(ripple_stride) * slots as u64;
-        let (params_buffer, params_memory, params_mapped) =
-            create_mapped_buffer(ctx, vk::BufferUsageFlags::UNIFORM_BUFFER, total)?;
+        // L3g seam (design §9): resources.rs is migrated — this file
+        // keeps its ash currency, so the usage flag converts at the call
+        // and the handles round-trip at the binding below (value-
+        // identical). Collapses at reflection_draw.rs's own migration.
+        let (ffi_params_buffer, ffi_params_memory, params_mapped) =
+            create_mapped_buffer(ctx, types::BufferUsageFlags::UNIFORM_BUFFER, total)?;
+        let params_buffer = vk::Buffer::from_raw(ffi_params_buffer.as_raw());
+        let params_memory = vk::DeviceMemory::from_raw(ffi_params_memory.as_raw());
         self.params_buffer = params_buffer;
         self.params_memory = params_memory;
         self.params_mapped = params_mapped;
@@ -516,10 +523,18 @@ impl ReflectionResources {
         .map_err(|error| RendererError::vk(error, "ground pipeline layout"))?;
 
         // --- the pipelines.
-        let lit_module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
-        )?;
+        // L3g seam (design §9): resources.rs is migrated — the
+        // returned module is ffi-typed; the round-trip sits at
+        // the creation edge so the pipeline builders + the
+        // exactly-once drains below ride the ash value.
+        // Collapses at reflection_draw.rs's own migration.
+        let lit_module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
+            )?
+            .as_raw(),
+        );
         let lit_result = Self::lit_pipeline(
             ctx,
             lit_module,
@@ -533,10 +548,14 @@ impl ReflectionResources {
         unsafe { ctx.device.destroy_shader_module(lit_module, None) };
         self.lit_reflected = lit_result?;
 
-        let ground_module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/ground_reflect.spv")),
-        )?;
+        // L3g seam: as above.
+        let ground_module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/ground_reflect.spv")),
+            )?
+            .as_raw(),
+        );
         let ground_result = Self::ground_pipeline(
             ctx,
             ground_module,
@@ -547,10 +566,14 @@ impl ReflectionResources {
         // SAFETY: as above.
         unsafe { ctx.device.destroy_shader_module(ground_module, None) };
         self.ground_hdr = ground_result?;
-        let ground_module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/ground_reflect.spv")),
-        )?;
+        // L3g seam: as above.
+        let ground_module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/ground_reflect.spv")),
+            )?
+            .as_raw(),
+        );
         let ground_result = Self::ground_pipeline(
             ctx,
             ground_module,
@@ -1496,10 +1519,16 @@ impl ReflectionTargets {
             let requirements = unsafe { ctx.device.get_image_memory_requirements(image) };
             // Fault check before memory type lookup (site: Wet, stage: MemoryLookup)
             ctx.check_target_fault(TargetFaultSite::Wet, TargetFaultStage::MemoryLookup)?;
+            // L3g seam (design §9): resources.rs is migrated — this
+            // file keeps its ash currency, so the flags request converts
+            // at this edge (value-identical). Collapses at
+            // reflection_draw.rs's own migration.
             let memory_index = find_memory_type(
                 ctx,
                 requirements.memory_type_bits,
-                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                types::MemoryPropertyFlags::from_raw(
+                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
+                ),
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
             let memory_info = vk::MemoryAllocateInfo::default()

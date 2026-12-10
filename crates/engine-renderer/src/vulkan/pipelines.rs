@@ -522,35 +522,41 @@ impl PipelineState {
             // The pool-unavailable arm keeps the per-object helper.
             let mut staging_batch = ctx.begin_staging_batch()?;
             let vertex_bytes = engine_animation::pod::cast_slice(&vertices);
+            // L3g seam (design §9): resources.rs is migrated —
+            // its usage-flag face is ffi; this file keeps its
+            // ash currency, so the request converts at the
+            // call and handles round-trip at the assignments
+            // (value-identical). Collapses at pipelines.rs's
+            // own migration (design §8's mid band).
             let (scene_vbo, scene_vbo_memory) = match &mut staging_batch {
                 Some(batch) => create_device_local_buffer_staged(
                     batch,
-                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    ftypes::BufferUsageFlags::VERTEX_BUFFER,
                     vertex_bytes,
                 ),
                 None => create_device_local_buffer_with_data(
                     ctx,
-                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    ftypes::BufferUsageFlags::VERTEX_BUFFER,
                     vertex_bytes,
                 ),
             }?;
-            self.scene_vbo = scene_vbo;
-            self.scene_vbo_memory = scene_vbo_memory;
+            self.scene_vbo = vk::Buffer::from_raw(scene_vbo.as_raw());
+            self.scene_vbo_memory = vk::DeviceMemory::from_raw(scene_vbo_memory.as_raw());
             let index_bytes = engine_animation::pod::cast_slice(&indices);
             let (scene_ibo, scene_ibo_memory) = match &mut staging_batch {
                 Some(batch) => create_device_local_buffer_staged(
                     batch,
-                    vk::BufferUsageFlags::INDEX_BUFFER,
+                    ftypes::BufferUsageFlags::INDEX_BUFFER,
                     index_bytes,
                 ),
                 None => create_device_local_buffer_with_data(
                     ctx,
-                    vk::BufferUsageFlags::INDEX_BUFFER,
+                    ftypes::BufferUsageFlags::INDEX_BUFFER,
                     index_bytes,
                 ),
             }?;
-            self.scene_ibo = scene_ibo;
-            self.scene_ibo_memory = scene_ibo_memory;
+            self.scene_ibo = vk::Buffer::from_raw(scene_ibo.as_raw());
+            self.scene_ibo_memory = vk::DeviceMemory::from_raw(scene_ibo_memory.as_raw());
             if let Some(batch) = staging_batch.as_mut() {
                 // T16/T03: the flush's TYPED disposition. On
                 // `SubmittedUnwaited` the scene VBO/IBO destinations
@@ -659,8 +665,16 @@ impl PipelineState {
             // NEW buffer and memory (the old bindings intact). The
             // staging/release events land on the census pair
             // (`arena_replacements`/`arena_replacement_frees`).
-            let replacement =
-                ScopedMappedBuffer::create(ctx, vk::BufferUsageFlags::VERTEX_BUFFER, region_size)?;
+            // L3g seam (design §9): resources.rs is migrated — the
+            // guard's usage-flag face is ffi (the size rides as the
+            // same u64); the committed handles round-trip into the
+            // state's ash currency below (value-identical). Collapses
+            // at pipelines.rs's own migration.
+            let replacement = ScopedMappedBuffer::create(
+                ctx,
+                ftypes::BufferUsageFlags::VERTEX_BUFFER,
+                region_size,
+            )?;
             // The replacement point: the new buffer exists before
             // the old one dies (a failure above leaves the prior
             // state fully intact), and the event is counted. The
@@ -680,8 +694,8 @@ impl PipelineState {
                 slot_bytes: self.region_slot_bytes,
                 gate: RetirementGate::new(FRAMES_IN_FLIGHT as usize),
             });
-            self.region_vbo = region_vbo;
-            self.region_vbo_memory = region_vbo_memory;
+            self.region_vbo = vk::Buffer::from_raw(region_vbo.as_raw());
+            self.region_vbo_memory = vk::DeviceMemory::from_raw(region_vbo_memory.as_raw());
             self.region_mapped = region_mapped;
             self.region_capacity = region_capacity;
             self.region_slot_bytes = region_slot_bytes;
@@ -701,10 +715,11 @@ impl PipelineState {
         self.region_slot_bytes = self.region_capacity as vk::DeviceSize
             * std::mem::size_of::<SceneVertex>() as vk::DeviceSize;
         let region_size = self.region_slot_bytes * FRAMES_IN_FLIGHT as vk::DeviceSize;
+        // L3g seam (design §9): as above (the initial carve's arm).
         let (region_vbo, region_vbo_memory, region_mapped) =
-            create_mapped_buffer(ctx, vk::BufferUsageFlags::VERTEX_BUFFER, region_size)?;
-        self.region_vbo = region_vbo;
-        self.region_vbo_memory = region_vbo_memory;
+            create_mapped_buffer(ctx, ftypes::BufferUsageFlags::VERTEX_BUFFER, region_size)?;
+        self.region_vbo = vk::Buffer::from_raw(region_vbo.as_raw());
+        self.region_vbo_memory = vk::DeviceMemory::from_raw(region_vbo_memory.as_raw());
         self.region_mapped = region_mapped;
         // T02 §2.3: the initial carve's publication mints its epoch.
         self.region_allocation_epoch = ctx.mint_resource_epoch();
@@ -1426,13 +1441,37 @@ impl PipelineState {
         let scene_frag = include_bytes!(concat!(env!("OUT_DIR"), "/scene.frag.spv"));
         let atlas_spv = include_bytes!(concat!(env!("OUT_DIR"), "/overlay_atlas.spv"));
 
-        let scene_vert_module = create_shader_module(ctx, scene_vert)?;
+        // L3g seam (design §9): resources.rs is migrated — the
+        // returned module is ffi-typed; this file keeps its ash
+        // currency, so the handle round-trips at this edge (the
+        // module-drain + stage reads below ride the ash value).
+        // Collapses at pipelines.rs's own migration.
+        let scene_vert_module =
+            vk::ShaderModule::from_raw(create_shader_module(ctx, scene_vert)?.as_raw());
         modules.push(scene_vert_module);
-        let scene_frag_module = create_shader_module(ctx, scene_frag)?;
+        // L3g seam (design §9): resources.rs is migrated — the
+        // returned module is ffi-typed; this file keeps its ash
+        // currency, so the handle round-trips at this edge (the
+        // module-drain + stage reads below ride the ash value).
+        // Collapses at pipelines.rs's own migration.
+        let scene_frag_module =
+            vk::ShaderModule::from_raw(create_shader_module(ctx, scene_frag)?.as_raw());
         modules.push(scene_frag_module);
-        let overlay_vert_module = create_shader_module(ctx, atlas_spv)?;
+        // L3g seam (design §9): resources.rs is migrated — the
+        // returned module is ffi-typed; this file keeps its ash
+        // currency, so the handle round-trips at this edge (the
+        // module-drain + stage reads below ride the ash value).
+        // Collapses at pipelines.rs's own migration.
+        let overlay_vert_module =
+            vk::ShaderModule::from_raw(create_shader_module(ctx, atlas_spv)?.as_raw());
         modules.push(overlay_vert_module);
-        let overlay_frag_module = create_shader_module(ctx, atlas_spv)?;
+        // L3g seam (design §9): resources.rs is migrated — the
+        // returned module is ffi-typed; this file keeps its ash
+        // currency, so the handle round-trips at this edge (the
+        // module-drain + stage reads below ride the ash value).
+        // Collapses at pipelines.rs's own migration.
+        let overlay_frag_module =
+            vk::ShaderModule::from_raw(create_shader_module(ctx, atlas_spv)?.as_raw());
         modules.push(overlay_frag_module);
 
         let push_range = vk::PushConstantRange::default()
@@ -1809,10 +1848,16 @@ impl PipelineState {
         modules: &mut Vec<vk::ShaderModule>,
     ) -> Result<(), RendererError> {
         use crate::lit_mesh::LitVertex;
-        let module = create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
-        )?;
+        // L3g seam (design §9): as above (the lit modules' arm) —
+        // the round-trip sits at the creation edge so the
+        // module-drain + stage reads below ride the ash value.
+        let module = vk::ShaderModule::from_raw(
+            create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
+            )?
+            .as_raw(),
+        );
         modules.push(module);
         // CA-01 fault knob: the step succeeded — a plan armed here
         // fires with the module created, exercising the caller's
@@ -1897,10 +1942,16 @@ impl PipelineState {
         // as R32G32B32A32_SFLOAT: the four column-major matrix
         // columns then the tint vec4 — the
         // proxy_instances::pack layout, byte-pinned by tests).
-        let module = create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv")),
-        )?;
+        // L3g seam (design §9): as above (the proxy modules' arm) —
+        // the round-trip sits at the creation edge so the
+        // module-drain + stage reads below ride the ash value.
+        let module = vk::ShaderModule::from_raw(
+            create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv")),
+            )?
+            .as_raw(),
+        );
         modules.push(module);
         // CA-01 fault knob: the proxy module exists — the drain below
         // releases it when a later step's plan fires.
@@ -2014,10 +2065,16 @@ impl PipelineState {
         // alpha ONE/ZERO, ADD). The layout is the SAME corner
         // proxy layout, so the rain material's corner sets bind
         // unchanged.
-        let rain_module = create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/particle.spv")),
-        )?;
+        // L3g seam (design §9): as above (the rain module's arm) —
+        // the round-trip sits at the creation edge so the
+        // module-drain + stage reads below ride the ash value.
+        let rain_module = vk::ShaderModule::from_raw(
+            create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/particle.spv")),
+            )?
+            .as_raw(),
+        );
         modules.push(rain_module);
         // CA-01 fault knob: the rain module exists — the drain below
         // releases it when the rain pipeline's plan fires.

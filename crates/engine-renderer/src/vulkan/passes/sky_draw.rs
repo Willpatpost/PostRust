@@ -162,15 +162,15 @@ impl SkyResources {
         let block = size_of::<SkyFrameParams>() as u64;
         let frame_stride = block.max(align).next_multiple_of(align) as u32;
         let total = u64::from(frame_stride) * slots as u64;
-        // Interior seam (design §9): create_mapped_buffer (resources.rs)
-        // is un-migrated — the ash-typed usage flag + the ash-typed
-        // handles ride its signature; the ownership transfer below is a
-        // value-identical raw round-trip. Collapses at resources.rs's
-        // own landing.
+        // resources.rs is migrated (L3g) — the usage flag is ffi-typed
+        // like this module's own currency, and the returned handles are
+        // this module's currency too: the ownership transfer below is a
+        // same-typed handoff (the seam collapsed at resources.rs's own
+        // landing — the L3b truth-up law).
         let (frame_buffer, frame_memory, frame_mapped) =
-            create_mapped_buffer(ctx, vk::BufferUsageFlags::UNIFORM_BUFFER, total)?;
-        self.frame_buffer = ftypes::Buffer::from_raw(frame_buffer.as_raw());
-        self.frame_memory = ftypes::DeviceMemory::from_raw(frame_memory.as_raw());
+            create_mapped_buffer(ctx, ftypes::BufferUsageFlags::UNIFORM_BUFFER, total)?;
+        self.frame_buffer = frame_buffer;
+        self.frame_memory = frame_memory;
         self.frame_mapped = frame_mapped;
         self.frame_stride = frame_stride;
         // The binding + pool-size arrays feed the un-migrated
@@ -215,13 +215,12 @@ impl SkyResources {
         // depth test and NO depth write — drawn FIRST, the scene's
         // own depth-tested fragments then draw over it exactly as
         // they drew over the clear).
-        // Interior seam (design §9): create_shader_module (resources.rs)
-        // is un-migrated — it returns the ash-typed module; the round-
-        // trip below is value-identical. Collapses at resources.rs's own
-        // landing. The module is destroyed exactly once below.
+        // resources.rs is migrated (L3g) — the module it returns IS this
+        // module's currency: a same-typed handoff (the seam collapsed at
+        // resources.rs's own landing — the L3b truth-up law). The module
+        // is destroyed exactly once below.
         let module =
             super::create_shader_module(ctx, include_bytes!(concat!(env!("OUT_DIR"), "/sky.spv")))?;
-        let module = ftypes::ShaderModule::from_raw(module.as_raw());
         let sky_result: Result<ftypes::Pipeline, RendererError> = (|| {
             let stages = [
                 ftypes::PipelineShaderStageCreateInfo {

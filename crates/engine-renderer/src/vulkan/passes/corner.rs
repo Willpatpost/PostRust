@@ -471,21 +471,21 @@ impl CornerResources {
                             if !mesh_created {
                                 // The pair at the mesh's FULL size;
                                 // the slices copy into their own
-                                // destination offsets. Interior seam
-                                // (design §9): create_device_local_buffer_pair
-                                // (resources.rs) is un-migrated — the ash
-                                // usage flag + size ride its signature; the
-                                // ash handles round-trip to ffi at the
-                                // assignments. Collapses at resources.rs's
-                                // own landing.
+                                // destination offsets. resources.rs
+                                // is migrated (L3g) — the usage flag
+                                // and the returned handles are this
+                                // module's currency: the assignments
+                                // below are same-typed handoffs (the
+                                // seam collapsed at resources.rs's
+                                // own landing — the L3b truth-up
+                                // law).
                                 let (vertices, vertex_memory) = create_device_local_buffer_pair(
                                     batch.ctx(),
-                                    vk::BufferUsageFlags::VERTEX_BUFFER,
-                                    mesh_bytes.len() as vk::DeviceSize,
+                                    ftypes::BufferUsageFlags::VERTEX_BUFFER,
+                                    mesh_bytes.len() as ftypes::DeviceSize,
                                 )?;
-                                self.vertices = ftypes::Buffer::from_raw(vertices.as_raw());
-                                self.vertex_memory =
-                                    ftypes::DeviceMemory::from_raw(vertex_memory.as_raw());
+                                self.vertices = vertices;
+                                self.vertex_memory = vertex_memory;
                                 mesh_created = true;
                                 chunk_mesh = true;
                                 // Interior seam (design §9): the staged
@@ -534,42 +534,42 @@ impl CornerResources {
                             // size; later chunks only register and copy
                             // into their own offsets (the stuck-chunk
                             // quarantine's ownership, the mesh's own
-                            // discipline). Interior seams (design §9):
-                            // the helper and the staged destination/
-                            // copy are ash-typed — the ffi pair
-                            // round-trips in at the assignment and back
-                            // out at the destructure (the staging edges
-                            // keep their ash-era form). Collapses at
-                            // resources.rs + staging.rs's own landings.
+                            // discipline). resources.rs is migrated
+                            // (L3g) — the helper's handles are this
+                            // module's currency (the seam collapsed at
+                            // its own landing); the staged destination
+                            // below keeps its named interior seam
+                            // (staging.rs).
                             let (buffer, memory) = match self.indices {
-                                Some((buffer, memory, _)) => (
-                                    vk::Buffer::from_raw(buffer.as_raw()),
-                                    vk::DeviceMemory::from_raw(memory.as_raw()),
-                                ),
+                                Some((buffer, memory, _)) => (buffer, memory),
                                 None => {
                                     let created = create_device_local_buffer_pair(
                                         batch.ctx(),
-                                        vk::BufferUsageFlags::INDEX_BUFFER,
-                                        index_bytes.len() as vk::DeviceSize,
+                                        ftypes::BufferUsageFlags::INDEX_BUFFER,
+                                        index_bytes.len() as ftypes::DeviceSize,
                                     )?;
                                     let index_type =
                                         index_type.expect("the staged stream implies the type");
-                                    self.indices = Some((
-                                        ftypes::Buffer::from_raw(created.0.as_raw()),
-                                        ftypes::DeviceMemory::from_raw(created.1.as_raw()),
-                                        index_type,
-                                    ));
+                                    self.indices = Some((created.0, created.1, index_type));
 
                                     chunk_indices = true;
                                     created
                                 }
                             };
+                            // Interior seam (design §9): the staged
+                            // destination enum is ash-typed (staging.rs
+                            // — un-migrated) — the ffi handles
+                            // round-trip at the edge. Collapses at
+                            // staging.rs's own landing.
                             batch.register_destination(
-                                super::staging::StagingDestination::Buffer { buffer, memory },
+                                super::staging::StagingDestination::Buffer {
+                                    buffer: vk::Buffer::from_raw(buffer.as_raw()),
+                                    memory: vk::DeviceMemory::from_raw(memory.as_raw()),
+                                },
                             );
                             let region = batch.stage(&index_bytes[start..end])?;
                             batch.record_buffer_copy(
-                                buffer,
+                                vk::Buffer::from_raw(buffer.as_raw()),
                                 slice.byte_range.start as vk::DeviceSize,
                                 region,
                             );
@@ -687,24 +687,25 @@ impl CornerResources {
             if let Some(batch) = staging_batch.as_mut() {
                 batch.reserve(pooled_total)?;
             }
-            // Interior seam (design §9): the same un-migrated helpers as
-            // the chunked arm (resources.rs) — the ash handles
-            // round-trip to ffi at the assignments. Collapses at
-            // resources.rs's own landing.
+            // resources.rs is migrated (L3g) — the same helpers as the
+            // chunked arm; the usage flags and the returned handles are
+            // this module's currency: the assignments below are
+            // same-typed handoffs (the seam collapsed at resources.rs's
+            // own landing — the L3b truth-up law).
             let (vertices, vertex_memory) = match &mut staging_batch {
                 Some(batch) => create_device_local_buffer_staged(
                     batch,
-                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    ftypes::BufferUsageFlags::VERTEX_BUFFER,
                     mesh_bytes,
                 ),
                 None => create_device_local_buffer_with_data(
                     ctx,
-                    vk::BufferUsageFlags::VERTEX_BUFFER,
+                    ftypes::BufferUsageFlags::VERTEX_BUFFER,
                     mesh_bytes,
                 ),
             }?;
-            self.vertices = ftypes::Buffer::from_raw(vertices.as_raw());
-            self.vertex_memory = ftypes::DeviceMemory::from_raw(vertex_memory.as_raw());
+            self.vertices = vertices;
+            self.vertex_memory = vertex_memory;
             // CA-01 fault knob: the vertex pair exists — a plan armed
             // here fires with it created, exercising this build's own
             // partial-failure release below.
@@ -717,23 +718,21 @@ impl CornerResources {
                 let (buffer, memory) = match &mut staging_batch {
                     Some(batch) => create_device_local_buffer_staged(
                         batch,
-                        vk::BufferUsageFlags::INDEX_BUFFER,
+                        ftypes::BufferUsageFlags::INDEX_BUFFER,
                         index_bytes,
                     ),
                     None => create_device_local_buffer_with_data(
                         ctx,
-                        vk::BufferUsageFlags::INDEX_BUFFER,
+                        ftypes::BufferUsageFlags::INDEX_BUFFER,
                         index_bytes,
                     ),
                 }?;
                 let index_type = index_type.expect("the staged stream implies the type");
-                // Interior seam (design §9): the helper's ash handles
-                // round-trip into the ffi tuple at the assignment.
-                self.indices = Some((
-                    ftypes::Buffer::from_raw(buffer.as_raw()),
-                    ftypes::DeviceMemory::from_raw(memory.as_raw()),
-                    index_type,
-                ));
+                // resources.rs is migrated (L3g) — the helper's handles
+                // are this module's currency: a same-typed handoff at
+                // the assignment (the seam collapsed at resources.rs's
+                // own landing).
+                self.indices = Some((buffer, memory, index_type));
                 // CA-01 fault knob: the scene's vertex-data site (the
                 // index pair exists beside the mesh pair).
                 ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneVertices)?;
@@ -814,17 +813,18 @@ impl CornerResources {
             .next_multiple_of(limits.min_uniform_buffer_offset_alignment.max(1));
         self.stride = u32::try_from(stride)
             .map_err(|_| RendererError::Vulkan("dynamic UBO offset exceeds u32".into()))?;
-        // Interior seam (design §9): create_mapped_buffer (resources.rs)
-        // is un-migrated — the ash usage flag rides its signature; the
-        // returned handles round-trip value-identically (the sky_draw
-        // seam #2's exact form). Collapses at resources.rs's own landing.
+        // resources.rs is migrated (L3g) — the usage flag and the
+        // returned handles are this module's currency: the assignments
+        // below are same-typed handoffs (the seam collapsed at
+        // resources.rs's own landing — the sky_draw seam #2's
+        // designated collapse point, the L3b truth-up law).
         let (uniforms, uniform_memory, mapped) = create_mapped_buffer(
             ctx,
-            vk::BufferUsageFlags::UNIFORM_BUFFER,
+            ftypes::BufferUsageFlags::UNIFORM_BUFFER,
             stride * (u64::from(FRAMES_IN_FLIGHT) + materials.len() as u64),
         )?;
-        self.uniforms = ftypes::Buffer::from_raw(uniforms.as_raw());
-        self.uniform_memory = ftypes::DeviceMemory::from_raw(uniform_memory.as_raw());
+        self.uniforms = uniforms;
+        self.uniform_memory = uniform_memory;
         self.mapped = mapped;
         // CA-01 fault knob: the mapped uniform pair exists.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::SceneUniforms)?;

@@ -65,10 +65,15 @@
 //! a loss propagates typed (T16: never masked into a fallback).
 
 use ash::vk;
+// The ash Handle trait — the L3g interior seam's ffi→ash handle
+// conversions read through it (the ffi side's `from_raw` is inherent
+// on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 use std::collections::VecDeque;
 
 use super::RendererError;
 use super::context::VulkanContext;
+use super::ffi::types;
 use super::resources::create_mapped_buffer;
 use super::{FencePoll, FenceTimeoutClass, classify_fence_status, classify_fence_timeout};
 
@@ -814,8 +819,12 @@ impl StagingPool {
         // pool's own census): the new pair is owned from creation, so
         // a failure below drops it cleanly; the commit installs it
         // and retires the old.
-        let (buffer, memory, mapped) =
-            create_mapped_buffer(ctx, vk::BufferUsageFlags::TRANSFER_SRC, target)?;
+        // L3g seam (design §9): resources.rs is migrated — this file
+        // keeps its ash currency, so the usage flag converts at the
+        // call and the handles round-trip at the install below
+        // (value-identical). Collapses at staging.rs's own landing.
+        let (ffi_buffer, ffi_memory, mapped) =
+            create_mapped_buffer(ctx, types::BufferUsageFlags::TRANSFER_SRC, target)?;
         // Copy the bound bytes forward at the same offsets (the
         // superset preserves them; the open batch's staged regions
         // and replay-log offsets stay valid).
@@ -839,8 +848,8 @@ impl StagingPool {
             }
         }
         self.backing = Some(Backing {
-            buffer,
-            memory,
+            buffer: vk::Buffer::from_raw(ffi_buffer.as_raw()),
+            memory: vk::DeviceMemory::from_raw(ffi_memory.as_raw()),
             mapped,
             capacity: target,
         });
@@ -1760,9 +1769,10 @@ impl VulkanContext {
             // discipline): created with the first batch, at the
             // floor — the demand's growth lands with the batch that
             // needs it.
-            let (buffer, memory, mapped) = match create_mapped_buffer(
+            // L3g seam: as above (the lazy first backing's arm).
+            let (ffi_buffer, ffi_memory, mapped) = match create_mapped_buffer(
                 self,
-                vk::BufferUsageFlags::TRANSFER_SRC,
+                types::BufferUsageFlags::TRANSFER_SRC,
                 STAGING_POOL_FLOOR_BYTES,
             ) {
                 Ok(created) => created,
@@ -1791,8 +1801,8 @@ impl VulkanContext {
                 }
             };
             pool.backing = Some(Backing {
-                buffer,
-                memory,
+                buffer: vk::Buffer::from_raw(ffi_buffer.as_raw()),
+                memory: vk::DeviceMemory::from_raw(ffi_memory.as_raw()),
                 mapped,
                 capacity: STAGING_POOL_FLOOR_BYTES,
             });

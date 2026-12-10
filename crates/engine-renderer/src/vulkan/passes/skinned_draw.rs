@@ -285,9 +285,14 @@ impl SkinnedRetained {
         // dropping the bare handles on the floor as the pre-fix
         // tuple did. The staging/release events land on the census
         // pair (`arena_replacements`/`arena_replacement_frees`).
+        // L3g seam (design §9): resources.rs is migrated — the guard's
+        // usage-flag face is ffi; this file keeps its ash currency, so
+        // the committed handles round-trip at the binding below
+        // (value-identical). Collapses at skinned_draw.rs's own
+        // migration.
         let replacement = ScopedMappedBuffer::create(
             ctx,
-            vk::BufferUsageFlags::STORAGE_BUFFER,
+            ftypes::BufferUsageFlags::STORAGE_BUFFER,
             slot_stride * FRAMES_IN_FLIGHT as u64,
         )?;
         // R10: the replacement point — everything above can fail with
@@ -309,7 +314,9 @@ impl SkinnedRetained {
         // falsified).
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::PoseGrowthIdle)?;
         window.drain_all(ctx)?;
-        let (buffer, memory, mapped) = replacement.commit();
+        let (ffi_buffer, ffi_memory, mapped) = replacement.commit();
+        let buffer = vk::Buffer::from_raw(ffi_buffer.as_raw());
+        let memory = vk::DeviceMemory::from_raw(ffi_memory.as_raw());
         let storage_dynamic = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
         for set in self.sets {
             let poses = [vk::DescriptorBufferInfo::default()
@@ -388,11 +395,21 @@ impl SkinnedRetained {
         // The mapped pose storage: one disjoint region per frame
         // slot, each holding a full bounded pose population (the
         // instance buffer's carve).
-        (self.buffer, self.memory, self.mapped) = create_mapped_buffer(
+        // L3g seam (design §9): resources.rs is migrated — as above
+        // (the initial carve's arm): the usage flag converts at the call
+        // and the handles round-trip into the state's ash currency
+        // (value-identical). Collapses at skinned_draw.rs's own
+        // migration.
+        let (ffi_buffer, ffi_memory, mapped) = create_mapped_buffer(
             ctx,
-            vk::BufferUsageFlags::STORAGE_BUFFER,
+            ftypes::BufferUsageFlags::STORAGE_BUFFER,
             self.slot_stride * FRAMES_IN_FLIGHT as u64,
         )?;
+        (self.buffer, self.memory, self.mapped) = (
+            vk::Buffer::from_raw(ffi_buffer.as_raw()),
+            vk::DeviceMemory::from_raw(ffi_memory.as_raw()),
+            mapped,
+        );
 
         // The skinned set layout: the corner's own binding set (0
         // albedo + immutable sampler, 2 FrameParams dynamic, 3
@@ -532,10 +549,18 @@ impl SkinnedRetained {
         render_pass: vk::RenderPass,
         what: &str,
     ) -> Result<vk::Pipeline, RendererError> {
-        let module = create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy_skinned.spv")),
-        )?;
+        // L3g seam (design §9): resources.rs is migrated — the
+        // returned module is ffi-typed; the round-trip sits at the
+        // creation edge so the pipeline builder + the exactly-once
+        // drain below ride the ash value. Collapses at
+        // skinned_draw.rs's own migration.
+        let module = vk::ShaderModule::from_raw(
+            create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy_skinned.spv")),
+            )?
+            .as_raw(),
+        );
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -809,7 +834,8 @@ impl SkinnedRetained {
         layout: vk::PipelineLayout,
         what: &str,
     ) -> Result<vk::Pipeline, RendererError> {
-        let module = create_shader_module(ctx, spv)?;
+        // L3g seam: as above.
+        let module = vk::ShaderModule::from_raw(create_shader_module(ctx, spv)?.as_raw());
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -840,7 +866,8 @@ impl SkinnedRetained {
         layout: vk::PipelineLayout,
         what: &str,
     ) -> Result<vk::Pipeline, RendererError> {
-        let module = create_shader_module(ctx, spv)?;
+        // L3g seam: as above.
+        let module = vk::ShaderModule::from_raw(create_shader_module(ctx, spv)?.as_raw());
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -871,7 +898,8 @@ impl SkinnedRetained {
         layout: vk::PipelineLayout,
         what: &str,
     ) -> Result<vk::Pipeline, RendererError> {
-        let module = create_shader_module(ctx, spv)?;
+        // L3g seam: as above.
+        let module = vk::ShaderModule::from_raw(create_shader_module(ctx, spv)?.as_raw());
         let result = self.pipeline_from_module(
             ctx,
             module,
@@ -901,7 +929,8 @@ impl SkinnedRetained {
         layout: vk::PipelineLayout,
         what: &str,
     ) -> Result<vk::Pipeline, RendererError> {
-        let module = create_shader_module(ctx, spv)?;
+        // L3g seam: as above.
+        let module = vk::ShaderModule::from_raw(create_shader_module(ctx, spv)?.as_raw());
         let result = self.pipeline_from_module(
             ctx,
             module,

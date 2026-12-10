@@ -41,6 +41,7 @@
 //! `shadow_ray_hit`.
 
 use super::corner::CornerResources;
+use super::ffi::types;
 use super::shader_layout_pins;
 use super::{RendererError, VulkanContext, create_mapped_buffer, descriptors::create_sets};
 use crate::config::{FRAMES_IN_FLIGHT, TargetFaultSite, TargetFaultStage};
@@ -330,10 +331,16 @@ impl ShadowResources {
             let requirements = unsafe { ctx.device.get_image_memory_requirements(image) };
             // Fault check before memory type lookup (site: Shadow, stage: MemoryLookup)
             ctx.check_target_fault(TargetFaultSite::Shadow, TargetFaultStage::MemoryLookup)?;
+            // L3g seam (design §9): resources.rs is migrated —
+            // this file keeps its ash currency, so the request/handle
+            // conversions sit at this edge (value-identical).
+            // Collapses at shadow_draw.rs's own migration.
             let memory_index = super::find_memory_type(
                 ctx,
                 requirements.memory_type_bits,
-                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                types::MemoryPropertyFlags::from_raw(
+                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
+                ),
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
             let memory_info = vk::MemoryAllocateInfo::default()
@@ -413,8 +420,14 @@ impl ShadowResources {
         let tail_stride = (size_of::<[f32; 4]>() as u64).max(align);
         let total =
             u64::from(frame_stride) * slots as u64 + tail_stride * corner.materials().len() as u64;
-        let (frame_buffer, frame_memory, frame_mapped) =
-            create_mapped_buffer(ctx, vk::BufferUsageFlags::UNIFORM_BUFFER, total)?;
+        // L3g seam (design §9): resources.rs is migrated —
+        // this file keeps its ash currency, so the request/handle
+        // conversions sit at this edge (value-identical).
+        // Collapses at shadow_draw.rs's own migration.
+        let (ffi_frame_buffer, ffi_frame_memory, frame_mapped) =
+            create_mapped_buffer(ctx, types::BufferUsageFlags::UNIFORM_BUFFER, total)?;
+        let frame_buffer = vk::Buffer::from_raw(ffi_frame_buffer.as_raw());
+        let frame_memory = vk::DeviceMemory::from_raw(ffi_frame_memory.as_raw());
         self.frame_buffer = frame_buffer;
         self.frame_memory = frame_memory;
         self.frame_mapped = frame_mapped;
@@ -563,10 +576,18 @@ impl ShadowResources {
 
         // --- the depth-only pipeline (the corner mesh's vertex
         // format, no color attachments, depth write on).
-        let module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth.spv")),
-        )?;
+        // L3g seam (design §9): resources.rs is migrated — the
+        // returned module is ffi-typed; the round-trip sits at the
+        // creation edge so the stage builder + the exactly-once drain
+        // below ride the ash value. Collapses at shadow_draw.rs's own
+        // migration.
+        let module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/shadow_depth.spv")),
+            )?
+            .as_raw(),
+        );
         let depth_result: Result<vk::Pipeline, RendererError> = (|| {
             // SAFETY: the module is destroyed exactly once below.
             let stages = [vk::PipelineShaderStageCreateInfo::default()
@@ -661,10 +682,15 @@ impl ShadowResources {
         // --- the shadowed lit pipeline (lit_scene's vertex input,
         // rasterizer, depth, and blend; the shadowed shader's
         // bindings).
-        let module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene_shadowed.spv")),
-        )?;
+        // L3g seam (design §9): as above (the shadowed lit module's
+        // arm).
+        let module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene_shadowed.spv")),
+            )?
+            .as_raw(),
+        );
         let shadowed_result: Result<vk::Pipeline, RendererError> = (|| {
             // SAFETY: the module is destroyed exactly once below.
             let stages = [
@@ -769,8 +795,15 @@ impl ShadowResources {
         // --- the known-answer readback buffer (one f32 per texel).
         let readback_bytes =
             u64::from(self.extent) * u64::from(self.extent) * size_of::<f32>() as u64;
-        let (readback, readback_memory, readback_mapped) =
-            create_mapped_buffer(ctx, vk::BufferUsageFlags::TRANSFER_DST, readback_bytes)?;
+        // L3g seam (design §9): resources.rs is migrated — as above
+        // (the shadow state's mapped-buffer arms): the usage flag
+        // converts at the call and the handles round-trip at the
+        // binding below (value-identical). Collapses at shadow_draw.rs's
+        // own migration.
+        let (ffi_readback, ffi_readback_memory, readback_mapped) =
+            create_mapped_buffer(ctx, types::BufferUsageFlags::TRANSFER_DST, readback_bytes)?;
+        let readback = vk::Buffer::from_raw(ffi_readback.as_raw());
+        let readback_memory = vk::DeviceMemory::from_raw(ffi_readback_memory.as_raw());
         self.readback = readback;
         self.readback_memory = readback_memory;
         self.readback_mapped = readback_mapped;

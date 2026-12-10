@@ -350,21 +350,21 @@ impl CaptureState {
             return Ok(());
         }
         self.destroy(ctx);
-        // Interior seam (design §9): create_mapped_buffer (resources.rs)
-        // is un-migrated — the ash usage flag rides its signature; the
-        // returned handles round-trip value-identically to ffi at the
-        // construction (the sky_draw seam #2's exact form). Collapses
-        // at resources.rs's own landing (the L3d-1 row's exact shape).
+        // resources.rs is migrated (L3g) — the usage flag and the
+        // returned handles are this module's currency: the assignment
+        // below is a same-typed handoff (the seam collapsed at
+        // resources.rs's own landing — the L3d-1 row's designated
+        // collapse point, the L3b truth-up law).
         let (buffer, memory, mapped) = create_mapped_buffer(
             ctx,
             // The destination only ever holds the HOST copy the take
             // reads back — TRANSFER_DST is what the copy-into command
             // demands of it (the validation layer's bind contract).
-            vk::BufferUsageFlags::TRANSFER_DST,
-            needed as vk::DeviceSize,
+            types::BufferUsageFlags::TRANSFER_DST,
+            needed as types::DeviceSize,
         )?;
-        self.buffer = types::Buffer::from_raw(buffer.as_raw());
-        self.memory = types::DeviceMemory::from_raw(memory.as_raw());
+        self.buffer = buffer;
+        self.memory = memory;
         self.mapped = mapped;
         self.byte_len = needed;
         self.width = width;

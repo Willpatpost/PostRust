@@ -732,11 +732,17 @@ impl PostResources {
         // --- the PostParams uniform (written once per extent at
         // target build; NO per-frame writes — the chain's only
         // uniform is extent-static).
-        let (params_buffer, params_memory, params_mapped) = create_mapped_buffer(
+        // L3g seam (design §9): resources.rs is migrated — this file
+        // keeps its ash currency, so the usage flag converts at the
+        // call and the handles round-trip at the binding below
+        // (value-identical). Collapses at post_draw.rs's own migration.
+        let (ffi_params_buffer, ffi_params_memory, params_mapped) = create_mapped_buffer(
             ctx,
-            vk::BufferUsageFlags::UNIFORM_BUFFER,
+            ftypes::BufferUsageFlags::UNIFORM_BUFFER,
             size_of::<PostParams>() as u64,
         )?;
+        let params_buffer = vk::Buffer::from_raw(ffi_params_buffer.as_raw());
+        let params_memory = vk::DeviceMemory::from_raw(ffi_params_memory.as_raw());
         self.params_buffer = params_buffer;
         self.params_memory = params_memory;
         self.params_mapped = params_mapped;
@@ -829,10 +835,18 @@ impl PostResources {
         // rasterizers, depth, and blend — only the bound render
         // pass and layout owner differ, which is the whole
         // compatibility boundary).
-        let lit_module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
-        )?;
+        // L3g seam (design §9): resources.rs is migrated — the
+        // returned module is ffi-typed; the round-trip sits at
+        // the creation edge so the stage/pipeline builders + the
+        // exactly-once drain below ride the ash value.
+        // Collapses at post_draw.rs's own migration.
+        let lit_module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene.spv")),
+            )?
+            .as_raw(),
+        );
         let lit_result = Self::scene_pipeline(
             ctx,
             lit_module,
@@ -846,10 +860,14 @@ impl PostResources {
         unsafe { ctx.device.destroy_shader_module(lit_module, None) };
         self.lit_hdr = lit_result?;
 
-        let proxy_module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv")),
-        )?;
+        // L3g seam: as above.
+        let proxy_module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/instanced_proxy.spv")),
+            )?
+            .as_raw(),
+        );
         let proxy_result = Self::scene_pipeline(
             ctx,
             proxy_module,
@@ -865,10 +883,14 @@ impl PostResources {
         // --- the bloom and post pipelines (the fullscreen-
         // triangle form — no vertex input, no depth, no culling,
         // dynamic viewport/scissor; the sky pipeline's own shape).
-        let bloom_module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/bloom.spv")),
-        )?;
+        // L3g seam: as above.
+        let bloom_module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/bloom.spv")),
+            )?
+            .as_raw(),
+        );
         let bloom_result: Result<(), RendererError> = (|| {
             for (entry, which) in [(c"fs_bright", 0usize), (c"fs_blur_h", 1), (c"fs_blur_v", 2)] {
                 let pipeline = Self::fullscreen_pipeline(
@@ -922,7 +944,9 @@ impl PostResources {
                 include_bytes!(concat!(env!("OUT_DIR"), "/post.spv"))
             }
         };
-        let post_module = super::create_shader_module(ctx, post_spv)?;
+        // L3g seam: as above.
+        let post_module =
+            vk::ShaderModule::from_raw(super::create_shader_module(ctx, post_spv)?.as_raw());
         let post_result = Self::fullscreen_pipeline(
             ctx,
             post_module,
@@ -1093,10 +1117,14 @@ impl PostResources {
         if self.shadowed_hdr.is_some() {
             return Ok(());
         }
-        let module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene_shadowed.spv")),
-        )?;
+        // L3g seam: as above.
+        let module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/lit_scene_shadowed.spv")),
+            )?
+            .as_raw(),
+        );
         let result = Self::scene_pipeline(
             ctx,
             module,
@@ -1122,8 +1150,11 @@ impl PostResources {
         if self.sky_hdr.is_some() {
             return Ok(());
         }
-        let module =
-            super::create_shader_module(ctx, include_bytes!(concat!(env!("OUT_DIR"), "/sky.spv")))?;
+        // L3g seam: as above.
+        let module = vk::ShaderModule::from_raw(
+            super::create_shader_module(ctx, include_bytes!(concat!(env!("OUT_DIR"), "/sky.spv")))?
+                .as_raw(),
+        );
         // The sky pipeline's own shape: no vertex input, NO depth
         // test and NO write, no culling (the fullscreen triangle).
         let result = Self::fullscreen_pipeline(
@@ -1155,10 +1186,14 @@ impl PostResources {
         if self.rain_hdr.is_some() {
             return Ok(());
         }
-        let module = super::create_shader_module(
-            ctx,
-            include_bytes!(concat!(env!("OUT_DIR"), "/particle.spv")),
-        )?;
+        // L3g seam: as above.
+        let module = vk::ShaderModule::from_raw(
+            super::create_shader_module(
+                ctx,
+                include_bytes!(concat!(env!("OUT_DIR"), "/particle.spv")),
+            )?
+            .as_raw(),
+        );
         let result = Self::rain_hdr_pipeline(
             ctx,
             module,
@@ -1992,10 +2027,16 @@ impl PostTargets {
             let requirements = unsafe { ctx.device.get_image_memory_requirements(image) };
             // Fault check before memory type lookup (site: Post, stage: MemoryLookup)
             ctx.check_target_fault(TargetFaultSite::Post, TargetFaultStage::MemoryLookup)?;
+            // L3g seam (design §9): resources.rs is migrated — this
+            // file keeps its ash currency, so the flags request converts
+            // at this edge (value-identical). Collapses at post_draw.rs's
+            // own migration.
             let memory_index = find_memory_type(
                 ctx,
                 requirements.memory_type_bits,
-                vk::MemoryPropertyFlags::DEVICE_LOCAL,
+                ftypes::MemoryPropertyFlags::from_raw(
+                    vk::MemoryPropertyFlags::DEVICE_LOCAL.as_raw(),
+                ),
             )
             .ok_or_else(|| RendererError::NoDevice("no DEVICE_LOCAL memory".into()))?;
             let memory_info = vk::MemoryAllocateInfo::default()

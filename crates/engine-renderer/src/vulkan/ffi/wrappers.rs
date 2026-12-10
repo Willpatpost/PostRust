@@ -44,7 +44,17 @@
 //!   (`get_physical_device_image_format_properties` ×2 and
 //!   `get_physical_device_memory_properties` ×1 ride the ash veneer at
 //!   their cross-file sites — textures.rs/resources.rs — until their
-//!   landings; the table fields load regardless.)
+//!   landings; the table fields load regardless. L3g record: the
+//!   resources.rs site (@ `find_memory_type`) is an INTERIOR seam under
+//!   the lead's L3c ruling — our Instance wrapper carries no
+//!   memory-properties method and the context exposes no hand-rolled
+//!   Instance face (no field, no accessor — the FfiInstance is a `new()`
+//!   local), so an accessor for ONE site would be the coexistence
+//!   machinery that ruling rejected; the query rides the veneer exactly
+//!   as sky_draw's/corner.rs's identical property queries do, and the
+//!   memory-properties pair collapses at the context-residue landing
+//!   (the design §8 band that owns the context's field types), in one
+//!   stroke.)
 //! - [`Device`] — `handle`, `get_device_queue`, `create_pipeline_cache`,
 //!   `destroy_device` (the pipeline-cache ladder rung) + the L3a record
 //!   surface the scene_record migration grew (design §8's first consumer
@@ -92,7 +102,26 @@
 //!   `create_framebuffer`, `destroy_framebuffer`, `destroy_image`,
 //!   `destroy_image_view`, `device_wait_idle` (the recreation's own
 //!   wait rode the ash veneer at the L3e era; this growth retires that
-//!   ride — the note's `destroy_pipeline_cache` half stays).
+//!   ride — the note's `destroy_pipeline_cache` half stays) + the L3g
+//!   record surface the resources migration grew (design §8's MID BAND
+//!   THIRD MODULE — the module's measured receiver-typed set: EIGHTEEN
+//!   methods across 38 device call sites — the one-shot staging
+//!   machinery's pool/command-buffer/fence/submit/recording chain, the
+//!   buffer-create/size/bind/map/copy/destroy ladder, and the module's
+//!   shader-module creation; FOUR were already on the surface from
+//!   earlier landings (`unmap_memory`/`destroy_buffer`/`free_memory` —
+//!   L3b; `wait_for_fences` — L3e); every table field + signature probe
+//!   pre-existed as L2 material — the 99-command surface — the fourteen
+//!   wrapper methods were the only missing piece):
+//!   `create_shader_module`, `create_command_pool`,
+//!   `allocate_command_buffers`, `begin_command_buffer`,
+//!   `end_command_buffer`, `create_fence`, `queue_submit`,
+//!   `destroy_fence`, `destroy_command_pool`, `create_buffer`,
+//!   `get_buffer_memory_requirements`, `bind_buffer_memory`,
+//!   `map_memory`, `cmd_copy_buffer` — plus the interior instance query
+//!   and `VulkanContext::allocate_memory`'s vk-typed info face, which
+//!   stay named seams (the L3c ruling's form / the un-migrated callers
+//!   constraining the signature).
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -1437,6 +1466,381 @@ impl Device {
             return Err(result);
         }
         Ok(())
+    }
+
+    /// `vkCreateShaderModule` — creates the shader module (L3g — the
+    /// resources migration's module-creation surface: every pipeline
+    /// builder's stage modules). The Vulkan result rides to the caller
+    /// UNMAPPED (the caller's `RendererError::vk` choke point keeps the
+    /// device-loss typing — no drift; the `create_pipeline_cache` shape).
+    /// Vulkan contract (the caller's documented safety): `create_info`'s
+    /// `p_code`/`code_size` pair describes caller-owned SPIR-V words kept
+    /// alive across the call (the resources helper's owned words vec);
+    /// allocation callbacks null (ash parity); the module is owned by the
+    /// caller from creation and destroyed exactly once by its one owner
+    /// (the pipeline builders' module vecs / local scopes).
+    pub fn create_shader_module(
+        &self,
+        create_info: &types::ShaderModuleCreateInfo,
+    ) -> Result<types::ShaderModule, types::Result> {
+        let mut shader_module = types::ShaderModule::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references caller-owned locals
+        // alive across the call (the code words vector outlives it);
+        // allocation callbacks null; the module is the caller's own from
+        // creation (the caller's documented contract).
+        let result = unsafe {
+            (self.table.create_shader_module)(self.handle, create_info, null(), &mut shader_module)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(shader_module)
+    }
+
+    /// `vkCreateCommandPool` — creates the command pool (L3g — the
+    /// resources migration's one-shot staging machinery: the upload
+    /// command pools). The Vulkan result rides to the caller UNMAPPED
+    /// (the caller's choke point keeps the device-loss typing — no
+    /// drift). Vulkan contract (the caller's documented safety):
+    /// `create_info`'s queue family is one of the device's creation
+    /// families (the context's own graphics family); allocation callbacks
+    /// null; the pool is owned by the caller from creation and destroyed
+    /// exactly once by its one owner (the helper's cleanup releasing the
+    /// pool releases its command buffers with it).
+    pub fn create_command_pool(
+        &self,
+        create_info: &types::CommandPoolCreateInfo,
+    ) -> Result<types::CommandPool, types::Result> {
+        let mut command_pool = types::CommandPool::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references a caller-owned local
+        // (the queue family rides the context's own graphics family);
+        // allocation callbacks null; the pool is the caller's own from
+        // creation (the helper's cleanup owns the exactly-once release).
+        let result = unsafe {
+            (self.table.create_command_pool)(self.handle, create_info, null(), &mut command_pool)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(command_pool)
+    }
+
+    /// `vkAllocateCommandBuffers` — allocates command buffers from the
+    /// pool (L3g — the resources migration's one-shot staging machinery).
+    /// The registry's count rides `allocate_info`'s own
+    /// `command_buffer_count` (the caller states it as the same slice's
+    /// `len()` its pointer rides — the L2b standing law applied at the
+    /// caller's create-info construction); the returned vector holds
+    /// exactly that many handles. The Vulkan result rides to the caller
+    /// UNMAPPED (the caller's choke point keeps the device-loss typing —
+    /// no drift). Vulkan contract (the caller's documented safety): the
+    /// pool is live and belongs to this device; the buffers are owned by
+    /// the caller from allocation and die with the pool's destroy (never
+    /// freed individually by this surface).
+    pub fn allocate_command_buffers(
+        &self,
+        allocate_info: &types::CommandBufferAllocateInfo,
+    ) -> Result<Vec<types::CommandBuffer>, types::Result> {
+        let count = allocate_info.command_buffer_count as usize;
+        // Null-seeded slots: the PFN overwrites every one on success (the
+        // registry's contract — it writes all `command_buffer_count`
+        // handles); on failure the Err arm drops the vector unobserved.
+        let mut buffers = vec![types::CommandBuffer::null(); count];
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `allocate_info` references a caller-owned local
+        // (its count IS the caller's declared allocation — the vector
+        // holds exactly that many initialized slots for the call to
+        // write); the device is this context's own and live.
+        let result = unsafe {
+            (self.table.allocate_command_buffers)(self.handle, allocate_info, buffers.as_mut_ptr())
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(buffers)
+    }
+
+    /// `vkBeginCommandBuffer` — begins recording into the command
+    /// buffer (L3g — the resources migration's one-shot staging
+    /// machinery: the recording's first call). The registry signature
+    /// takes NO device argument (the command buffer carries the
+    /// dispatch — vk.xml's own parameter list). The Vulkan result rides
+    /// to the caller UNMAPPED (the caller's choke point keeps the
+    /// device-loss typing — no drift). Vulkan contract (the caller's
+    /// documented safety): the command buffer is freshly allocated
+    /// (initial state, legal to begin) of a live pool of this device.
+    pub fn begin_command_buffer(
+        &self,
+        command_buffer: types::CommandBuffer,
+        begin_info: &types::CommandBufferBeginInfo,
+    ) -> Result<(), types::Result> {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording-eligible (the
+        // caller's documented contract — the freshly allocated staging
+        // buffer); `begin_info` references a caller-owned local; the
+        // device is this context's own and live.
+        let result = unsafe { (self.table.begin_command_buffer)(command_buffer, begin_info) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
+    /// `vkEndCommandBuffer` — ends recording (L3g — the resources
+    /// migration's one-shot staging machinery: the recording's last
+    /// call). The registry signature takes NO device argument. The
+    /// Vulkan result rides to the caller UNMAPPED (the caller's choke
+    /// point keeps the device-loss typing — no drift). Vulkan contract
+    /// (the caller's documented safety): the command buffer is currently
+    /// recording (begun above and not yet ended/submitted).
+    pub fn end_command_buffer(
+        &self,
+        command_buffer: types::CommandBuffer,
+    ) -> Result<(), types::Result> {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording (the caller's
+        // documented contract — begun above, not yet ended).
+        let result = unsafe { (self.table.end_command_buffer)(command_buffer) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
+    /// `vkCreateFence` — creates the fence (L3g — the resources
+    /// migration's one-shot staging machinery: the upload submission's
+    /// completion proof). The Vulkan result rides to the caller UNMAPPED
+    /// (the caller's choke point keeps the device-loss typing — no
+    /// drift). Vulkan contract (the caller's documented safety):
+    /// allocation callbacks null; the fence is owned by the caller from
+    /// creation and destroyed exactly once by its one owner (the helper's
+    /// cleanup after the blocking wait).
+    pub fn create_fence(
+        &self,
+        create_info: &types::FenceCreateInfo,
+    ) -> Result<types::Fence, types::Result> {
+        let mut fence = types::Fence::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references a caller-owned local;
+        // allocation callbacks null; the fence is the caller's own from
+        // creation (the helper's cleanup owns the exactly-once release).
+        let result =
+            unsafe { (self.table.create_fence)(self.handle, create_info, null(), &mut fence) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(fence)
+    }
+
+    /// `vkQueueSubmit` — submits the recordings to the queue (L3g — the
+    /// resources migration's one-shot staging machinery: the upload
+    /// submission). The count/pointer pair is derived from the submit
+    /// slice itself — the L2b standing law: `submitCount` IS the same
+    /// slice's `len()` its pointer rides. The Vulkan result rides to the
+    /// caller UNMAPPED (the caller's choke point keeps the device-loss
+    /// typing — no drift). Vulkan contract (the caller's documented
+    /// safety): `queue` is a live queue of this device (the context's own
+    /// graphics queue); every command buffer in every submit was begun
+    /// and ended; the optional `fence` is live (the helper's fresh staging
+    /// fence).
+    pub fn queue_submit(
+        &self,
+        queue: types::Queue,
+        submits: &[types::SubmitInfo],
+        fence: types::Fence,
+    ) -> Result<(), types::Result> {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA — the queue's dispatch rides the queue handle);
+        // `submits` is a caller-owned live slice, its length the count its
+        // pointer rides (the count/pointer-pair law); `fence` is the
+        // caller's fresh one (null is the registry's own "no signal" form
+        // — valid, and the helper always passes its own); the device is
+        // this context's own and live.
+        let result = unsafe {
+            (self.table.queue_submit)(queue, submits.len() as u32, submits.as_ptr(), fence)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
+    /// `vkDestroyFence` — the fence's ONE release (L3g — the resources
+    /// migration's one-shot staging machinery: released after the
+    /// blocking wait proves the submission complete). Vulkan contract
+    /// (the caller's documented safety): the fence is no longer in use
+    /// (the wait completed); allocator null (ash parity); null handles
+    /// from the partial state are valid spec no-ops.
+    pub fn destroy_fence(&self, fence: types::Fence) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `fence` was created from this device and the
+        // caller's wait completed (the caller's documented contract);
+        // allocator null.
+        unsafe { (self.table.destroy_fence)(self.handle, fence, null()) };
+    }
+
+    /// `vkDestroyCommandPool` — the pool's ONE release (L3g — the
+    /// resources migration's one-shot staging machinery: releasing the
+    /// pool releases its single command buffer with it). Vulkan contract
+    /// (the caller's documented safety): nothing references the pool's
+    /// command buffers (the helper's blocking wait completed the
+    /// submission); allocator null; null handles from the partial state
+    /// are valid spec no-ops.
+    pub fn destroy_command_pool(&self, command_pool: types::CommandPool) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_pool` was created from this device and
+        // its recording is complete (the caller's documented contract —
+        // the one-shot wait above); allocator null.
+        unsafe { (self.table.destroy_command_pool)(self.handle, command_pool, null()) };
+    }
+
+    /// `vkCreateBuffer` — creates the buffer (L3g — the resources
+    /// migration's core surface: every device-local pair and mapped
+    /// buffer this module creates). The Vulkan result rides to the caller
+    /// UNMAPPED (the caller's choke point keeps the device-loss typing —
+    /// no drift). Vulkan contract (the caller's documented safety):
+    /// `create_info` references caller-owned locals alive across the call
+    /// (every count/pointer pair stated from the same slice its pointer
+    /// rides — the L2b standing law); allocation callbacks null (ash
+    /// parity); the buffer is owned by the caller from creation and
+    /// destroyed exactly once by its one owner (the helper's finding-G
+    /// cleanup or the installed state's release).
+    pub fn create_buffer(
+        &self,
+        create_info: &types::BufferCreateInfo,
+    ) -> Result<types::Buffer, types::Result> {
+        let mut buffer = types::Buffer::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references caller-owned locals
+        // alive across the call; allocation callbacks null; the buffer is
+        // the caller's own from creation (the caller's documented
+        // contract — tracked for exactly once release).
+        let result =
+            unsafe { (self.table.create_buffer)(self.handle, create_info, null(), &mut buffer) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(buffer)
+    }
+
+    /// `vkGetBufferMemoryRequirements` — the plain copy (L3g — the
+    /// resources migration's sizing input to every memory-type pick).
+    /// The registry command is void-result (`signatures.rs`'s probe pins
+    /// the shape); the copy feeds the pure pick. Vulkan contract (the
+    /// caller's documented safety): the buffer was created from this
+    /// device and is live (the caller's helpers own it from creation).
+    pub fn get_buffer_memory_requirements(
+        &self,
+        buffer: types::Buffer,
+    ) -> types::MemoryRequirements {
+        let mut requirements = types::MemoryRequirements::default();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `buffer` is this device's live one (the caller's
+        // documented contract); the call writes the caller's plain copy.
+        unsafe {
+            (self.table.get_buffer_memory_requirements)(self.handle, buffer, &mut requirements)
+        };
+        requirements
+    }
+
+    /// `vkBindBufferMemory` — binds the buffer's allocation (L3g — the
+    /// resources migration's pairing step: every buffer/memory pair this
+    /// module creates binds exactly once). Vulkan contract (the caller's
+    /// documented safety): `memory_offset` is the caller's stated offset
+    /// (zero for the whole-allocation binds; the staging-tail's offset
+    /// rides the combined-allocation path), the buffer has never been
+    /// bound before (Vulkan allows exactly one binding), and the
+    /// allocation was sized by this buffer's own requirements; allocation
+    /// callbacks null (the registry takes none).
+    pub fn bind_buffer_memory(
+        &self,
+        buffer: types::Buffer,
+        memory: types::DeviceMemory,
+        memory_offset: types::DeviceSize,
+    ) -> Result<(), types::Result> {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the buffer/memory pair is this iteration's own
+        // fresh pair (the caller's documented contract — created and
+        // tracked above each, never bound before, sized by the
+        // requirements pair produced); the device is this context's own
+        // and live.
+        let result =
+            unsafe { (self.table.bind_buffer_memory)(self.handle, buffer, memory, memory_offset) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
+    /// `vkMapMemory` — maps the memory region for host access (L3g — the
+    /// resources migration's mapped-buffer surface: the staging copy's
+    /// window and the persistently mapped buffers). The returned pointer
+    /// is the driver's host view — owned by the caller's contract (the
+    /// caller unmaps before the memory dies; every caller of the
+    /// resources helpers does so in its own destroy/release). The Vulkan
+    /// result rides to the caller UNMAPPED (the caller's choke point
+    /// keeps the device-loss typing — no drift). Vulkan contract (the
+    /// caller's documented safety): `memory` is this device's live
+    /// HOST_VISIBLE mapping-capable allocation, `[offset, offset + size)`
+    /// lies within it, and no host access outside this mapping is in
+    /// flight.
+    pub fn map_memory(
+        &self,
+        memory: types::DeviceMemory,
+        memory_offset: types::DeviceSize,
+        size: types::DeviceSize,
+        flags: types::MemoryMapFlags,
+    ) -> Result<*mut c_void, types::Result> {
+        let mut mapped: *mut c_void = null_mut();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the caller-owned region within the allocation
+        // (the caller's documented contract — the mapped-buffer helpers
+        // size it from the requirements just produced); the call writes
+        // the caller's pointer slot only on success.
+        let result = unsafe {
+            (self.table.map_memory)(self.handle, memory, memory_offset, size, flags, &mut mapped)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(mapped)
+    }
+
+    /// `vkCmdCopyBuffer` — records the buffer-to-buffer copy (L3g — the
+    /// resources migration's staging copy: the throwaway pair's upload
+    /// and the pooled batch's recorded copy). The count/pointer pair is
+    /// derived from the region slice itself — the L2b standing law:
+    /// `regionCount` IS the same slice's `len()` its pointer rides. The
+    /// registry signature takes NO device argument (the command buffer
+    /// carries the dispatch — vk.xml's own parameter list). Vulkan
+    /// contract (the caller's documented safety): the command buffer is
+    /// recording; the source and destination buffers are live with the
+    /// stated extent (the caller's pair discipline — same size, both
+    /// bound).
+    pub fn cmd_copy_buffer(
+        &self,
+        command_buffer: types::CommandBuffer,
+        src_buffer: types::Buffer,
+        dst_buffer: types::Buffer,
+        regions: &[types::BufferCopy],
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `command_buffer` is recording (the caller's
+        // documented contract); `regions` is a caller-owned live slice,
+        // its length the count its pointer rides (the count/pointer-pair
+        // law); the buffers are this device's live pair with the stated
+        // extent; the device is this context's own and live.
+        unsafe {
+            (self.table.cmd_copy_buffer)(
+                command_buffer,
+                src_buffer,
+                dst_buffer,
+                regions.len() as u32,
+                regions.as_ptr(),
+            )
+        };
     }
 
     /// `vkDestroyDevice` — the ONE device destruction (NO Drop on this

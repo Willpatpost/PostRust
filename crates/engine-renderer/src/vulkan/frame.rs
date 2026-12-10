@@ -100,12 +100,17 @@ impl OverlaySlot {
         let capacity = Self::capacity_for(self.capacity, required);
         if capacity != self.capacity {
             let bytes = u64::from(capacity) * size_of::<OverlayVertex>() as u64;
+            // L3g seam (design §9): resources.rs is migrated — the
+            // usage flag converts at the call and the returned handles
+            // round-trip into this slot's ash currency below (the file
+            // keeps its ash currency until its own migration;
+            // value-identical).
             let (buffer, memory, mapped) =
-                create_mapped_buffer(ctx, vk::BufferUsageFlags::VERTEX_BUFFER, bytes)?;
+                create_mapped_buffer(ctx, ftypes::BufferUsageFlags::VERTEX_BUFFER, bytes)?;
             self.destroy(ctx);
             *self = Self {
-                buffer,
-                memory,
+                buffer: vk::Buffer::from_raw(buffer.as_raw()),
+                memory: vk::DeviceMemory::from_raw(memory.as_raw()),
                 mapped,
                 capacity,
             };
