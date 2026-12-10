@@ -460,7 +460,7 @@ impl EditMachine {
                 pre_drag[2] + (point[2] - anchor[2]),
             ];
             if candidate.iter().all(|coordinate| coordinate.is_finite())
-                && self.translation != candidate
+                && !translations_bit_identical(&self.translation, &candidate)
             {
                 self.translation = candidate;
                 outcome.translation_moved = true;
