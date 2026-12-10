@@ -428,6 +428,12 @@ impl ClipAsset {
 pub struct SkeletonAsset {
     joints: Vec<Joint>,
     inv_bind: Vec<[[f32; 4]; 4]>,
+    /// Whether the retained binds were IMPORTED (the DCC-authored
+    /// case) rather than computed from the rest chain — the
+    /// provenance a canonical source form encodes so an
+    /// imported-bind asset round-trips to the SAME matrices (R4-1b's
+    /// skin source form is the first consumer).
+    binds_imported: bool,
 }
 
 impl SkeletonAsset {
@@ -444,6 +450,7 @@ impl SkeletonAsset {
         Ok(Self {
             joints: joints.to_vec(),
             inv_bind: computed_inverse_binds(joints),
+            binds_imported: false,
         })
     }
 
@@ -477,6 +484,7 @@ impl SkeletonAsset {
         Ok(Self {
             joints: joints.to_vec(),
             inv_bind: inv_bind.to_vec(),
+            binds_imported: true,
         })
     }
 
@@ -561,6 +569,7 @@ impl SkeletonAsset {
             Self {
                 joints: sorted,
                 inv_bind,
+                binds_imported: false,
             },
             order,
         ))
@@ -581,6 +590,15 @@ impl SkeletonAsset {
     /// this asset (R8: "admit once and retain the bind data").
     pub fn inverse_binds(&self) -> &[[[f32; 4]; 4]] {
         &self.inv_bind
+    }
+
+    /// Whether the retained binds were IMPORTED (the DCC-authored
+    /// case) rather than computed from the rest chain — the
+    /// provenance a canonical source form encodes so an
+    /// imported-bind asset round-trips to the SAME matrices (the
+    /// R4-1b skin source form is the first consumer).
+    pub fn binds_imported(&self) -> bool {
+        self.binds_imported
     }
 
     /// This skeleton's pose-block byte stride:

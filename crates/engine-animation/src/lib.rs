@@ -127,6 +127,14 @@ pub fn skin_matrix_evaluation_count() -> u64 {
 /// admitted humanoid rig the live corner path borrows.
 pub mod asset;
 
+/// The glTF skin + animation clip's typed admission boundary
+/// (R4-1b): the bound between the R8/#220 admitted parts and the
+/// mesh — the GPU palette representability rule, the track/joint
+/// shape match, the vertex index/finiteness/weight sweep, and the
+/// pre-upload finiteness gate over the evaluated pose block (the
+/// #220 disclosed stacked-extreme compose boundary, made typed).
+pub mod gltf_skin;
+
 /// The byte-boundary Pod module (depelim E-2): the in-tree
 /// `Pod`/`Zeroable` traits and `cast_slice`/`bytes_of` helpers
 /// that replace the former bytemuck dependency — the crate's one
