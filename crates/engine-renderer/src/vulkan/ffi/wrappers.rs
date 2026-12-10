@@ -1,4 +1,4 @@
-//! The Entry/Instance/Device wrappers + the two extension loaders (design
+//! The Entry/Instance/Device wrappers + the three extension loaders (design
 //! `depelim-e5-design.md` §5-§6, ruling DE-3) — the thin owned surfaces the
 //! renderer's creation path rides.
 //!
@@ -78,18 +78,35 @@
 //!   missed its fourth member riding the multiline chain
 //!   `ctx.device`⏎`.wait_for_fences(…)` — the L2a/L3b/L3c/L3d class,
 //!   caught once more): `wait_for_fences`
-//!   (`destroy_device`'s manifest sibling `destroy_pipeline_cache` and
-//!   `device_wait_idle` ride the ash Device veneer at their sites — the
-//!   table fields load regardless.)
+//!   (`destroy_device`'s manifest sibling `destroy_pipeline_cache` rides
+//!   the ash Device veneer at its site — the table field loads regardless) +
+//!   the L3f record surface the swapchain migration grew (design §8's
+//!   seam-collapse landing — the module's measured receiver-typed set:
+//!   nine methods across swapchain.rs's build/destroy/recreate flow;
+//!   every table field + signature probe pre-existed as L2 material —
+//!   the 99-command surface — the wrapper methods were the only missing
+//!   piece): `create_image`, `create_image_view`,
+//!   `get_image_memory_requirements`, `bind_image_memory`,
+//!   `create_framebuffer`, `destroy_framebuffer`, `destroy_image`,
+//!   `destroy_image_view`, `device_wait_idle` (the recreation's own
+//!   wait rode the ash veneer at the L3e era; this growth retires that
+//!   ride — the note's `destroy_pipeline_cache` half stays).
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
 //!   `get_physical_device_surface_present_modes` (the creation cluster's
-//!   three surface queries). The capabilities method does NOT land this
-//!   phase — swapchain.rs's two call sites ride the ash loader until
-//!   swapchain.rs's own landing (the table field loads regardless).
+//!   three surface queries), `get_physical_device_surface_capabilities`
+//!   (L3f — the swapchain migration's two probes: build + the
+//!   availability probe; the ash `surface_ext` loader's last cross-file
+//!   consumers, collapsed here).
 //! - [`DebugUtilsLoader`] — `create_debug_utils_messenger`,
 //!   `destroy_debug_utils_messenger` (all four sites are context-internal).
+//! - [`SwapchainLoader`] — `create_swapchain`, `get_swapchain_images`,
+//!   `acquire_next_image`, `queue_present`, `destroy_swapchain` (L3f —
+//!   the swapchain migration; construction resolves the table through the
+//!   instance's `vkGetDeviceProcAddr` — ash's exact device-level fetch
+//!   path; the queue rides as an argument per design §1 — no receiver
+//!   methods on queues).
 //!
 //! **The unsafe contract (every call below):** the handles are the
 //! context's own live ones (the manifest's Lifetime invariant); allocation
@@ -104,7 +121,9 @@ use core::fmt;
 use core::ptr::{NonNull, null, null_mut};
 
 use super::platform::{LibraryHandle, LoadError};
-use super::tables::{DebugUtilsTable, DeviceTable, EntryTable, InstanceTable, SurfaceTable};
+use super::tables::{
+    DebugUtilsTable, DeviceTable, EntryTable, InstanceTable, SurfaceTable, SwapchainTable,
+};
 use super::types;
 use crate::vulkan::RendererError;
 
@@ -314,20 +333,6 @@ impl Entry {
         // `instance` is a valid handle or NULL; `name` is NUL-terminated.
         pfn_to_ptr(unsafe { (self.table.get_instance_proc_addr)(instance, name.as_ptr()) })
             .map_or(null_mut(), core::ptr::NonNull::as_ptr)
-    }
-
-    /// The bootstrap symbol's raw pointer — the dlsym'd
-    /// `vkGetInstanceProcAddr` itself. The seam's ash-veneer
-    /// reconstruction rides it (design §9): ash's `StaticFn` carries
-    /// exactly this symbol, so the ash surface loader rebuilt on this
-    /// pointer loads the SAME table entries ash would dlsym — no second
-    /// dlopen, no pointer divergence.
-    pub fn bootstrap_gipa(&self) -> *mut c_void {
-        // The dlsym'd fn pointer reinterpreted as a raw pointer — a safe
-        // pointer cast (both pointer-sized); the value is the live loader's
-        // entry point, valid while the library handle lives
-        // (platform.rs's law).
-        self.table.get_instance_proc_addr as *mut c_void
     }
 
     /// `vkEnumerateInstanceExtensionProperties` — the loader-advertised
@@ -1240,6 +1245,209 @@ impl Device {
         Ok(())
     }
 
+    /// `vkCreateImage` — creates the image (L3f — the swapchain
+    /// migration's build surface: the per-image depth attachment, one per
+    /// swapchain image — corrective finding A). The Vulkan result rides
+    /// to the caller UNMAPPED (the creation cluster's `RendererError::vk`
+    /// choke point keeps the device-loss typing — no drift; the
+    /// `create_pipeline_layout` shape). Vulkan contract (the caller's
+    /// documented safety): `create_info` references caller-owned locals
+    /// alive across the call (every count/pointer pair stated from the
+    /// same slice its pointer rides — the L2b standing law); allocation
+    /// callbacks null (ash parity); the image is owned by the caller from
+    /// creation and destroyed exactly once by its one owner (the swapchain
+    /// state's destroy).
+    pub fn create_image(
+        &self,
+        create_info: &types::ImageCreateInfo,
+    ) -> Result<types::Image, types::Result> {
+        let mut image = types::Image::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references caller-owned locals
+        // alive across the call; allocation callbacks null; the image is
+        // the caller's own from creation (the swapchain state's destroy
+        // owns the exactly-once release).
+        let result =
+            unsafe { (self.table.create_image)(self.handle, create_info, null(), &mut image) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(image)
+    }
+
+    /// `vkCreateImageView` — creates the image view (L3f — the swapchain
+    /// migration's build surface: the per-image color view and the
+    /// per-image depth view). The result rides UNMAPPED (the caller's
+    /// choke point keeps the device-loss typing — no drift). Vulkan
+    /// contract (the caller's documented safety): the image is live and
+    /// owned by the caller's device (the swapchain state's own); allocation
+    /// callbacks null; the view is owned by the caller from creation and
+    /// destroyed exactly once by its one owner (the state's destroy).
+    pub fn create_image_view(
+        &self,
+        create_info: &types::ImageViewCreateInfo,
+    ) -> Result<types::ImageView, types::Result> {
+        let mut view = types::ImageView::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` references caller-owned locals
+        // alive across the call; the image is this device's live one
+        // (the caller's documented contract); allocation callbacks null;
+        // the view is the caller's own from creation (the state's destroy
+        // owns the exactly-once release).
+        let result =
+            unsafe { (self.table.create_image_view)(self.handle, create_info, null(), &mut view) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(view)
+    }
+
+    /// `vkGetImageMemoryRequirements` — the plain copy (L3f — the swapchain
+    /// migration's build surface: the depth attachment's sizing input to
+    /// the memory-type pick). The registry command is void-result
+    /// (`signatures.rs`'s probe pins the shape); the copy feeds the pure
+    /// pick. Vulkan contract (the caller's documented safety): the image
+    /// was created from this device and is live (the caller's build owns
+    /// it from creation).
+    pub fn get_image_memory_requirements(&self, image: types::Image) -> types::MemoryRequirements {
+        let mut requirements = types::MemoryRequirements::default();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `image` is this device's live one (the caller's
+        // documented contract); the call writes the caller's plain copy.
+        unsafe {
+            (self.table.get_image_memory_requirements)(self.handle, image, &mut requirements)
+        };
+        requirements
+    }
+
+    /// `vkBindImageMemory` — binds the image's allocation (L3f — the
+    /// swapchain migration's build surface: the depth attachment's
+    /// memory, sized by the requirements above and owned by the caller's
+    /// state from the bind). Vulkan contract (the caller's documented
+    /// safety): `memory_offset` is zero (the full allocation), the image
+    /// has never been bound before (Vulkan allows exactly one binding),
+    /// and the allocation was sized by this image's own requirements;
+    /// allocation callbacks null (the registry takes none).
+    pub fn bind_image_memory(
+        &self,
+        image: types::Image,
+        memory: types::DeviceMemory,
+        memory_offset: types::DeviceSize,
+    ) -> Result<(), types::Result> {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the image/memory pair is this iteration's own
+        // fresh pair (the caller's documented contract — created and
+        // pushed above each, never bound before, sized by the
+        // requirements pair produced); the device is this context's own
+        // and live.
+        let result =
+            unsafe { (self.table.bind_image_memory)(self.handle, image, memory, memory_offset) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
+    /// `vkCreateFramebuffer` — creates the framebuffer (L3f — the
+    /// swapchain migration's build surface: the per-view framebuffers,
+    /// index-aligned with the swapchain images). The result rides
+    /// UNMAPPED (the caller's choke point keeps the device-loss typing —
+    /// no drift). Vulkan contract (the caller's documented safety):
+    /// `create_info`'s attachment slice is live-state-owned views and the
+    /// count IS the same slice's `len()` the pointer rides (the L2b
+    /// count/pointer-pair law); `render_pass` is the one the caller's
+    /// pipeline discipline guarantees compatible; allocation callbacks
+    /// null; the framebuffer is owned by the caller from creation and
+    /// destroyed exactly once by its one owner (the swapchain state's
+    /// destroy).
+    pub fn create_framebuffer(
+        &self,
+        create_info: &types::FramebufferCreateInfo,
+    ) -> Result<types::Framebuffer, types::Result> {
+        let mut framebuffer = types::Framebuffer::null();
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `create_info` and its attachment slice reference
+        // caller-owned locals alive across the call; allocation callbacks
+        // null; the framebuffer is the caller's own from creation (the
+        // state's destroy owns the exactly-once release).
+        let result = unsafe {
+            (self.table.create_framebuffer)(self.handle, create_info, null(), &mut framebuffer)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(framebuffer)
+    }
+
+    /// `vkDestroyFramebuffer` — the framebuffer's ONE destruction (L3f —
+    /// the swapchain migration's teardown surface; the framebuffers are
+    /// the swapchain state's own, released before the views they
+    /// reference — the state's destroy order). Vulkan contract (the
+    /// caller's documented safety): no pending submission or outstanding
+    /// present wait references the framebuffer (the caller idled the
+    /// device first — the manifest's ladder); allocator null (ash parity).
+    pub fn destroy_framebuffer(&self, framebuffer: types::Framebuffer) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `framebuffer` was created from this device and
+        // is the caller's to destroy exactly once (the caller's documented
+        // contract — the swapchain state's destroy owns it); allocator
+        // null; the device is idle (the caller's manifest discipline).
+        unsafe { (self.table.destroy_framebuffer)(self.handle, framebuffer, null()) };
+    }
+
+    /// `vkDestroyImage` — the image's ONE destruction (L3f — the swapchain
+    /// migration's teardown surface; the per-image depth attachments are
+    /// the swapchain state's own, released after their views and before
+    /// their memories — the state's destroy order). Vulkan contract (the
+    /// caller's documented safety): the image is no longer bound or in use
+    /// (the device is idle — the caller's manifest discipline); its memory
+    /// is released by the caller immediately after (the state's order);
+    /// allocator null (ash parity).
+    pub fn destroy_image(&self, image: types::Image) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `image` was created from this device and is the
+        // caller's to destroy exactly once (the caller's documented
+        // contract — the swapchain state's destroy owns it); allocator
+        // null; the image is not in use (the caller's idle-discipline).
+        unsafe { (self.table.destroy_image)(self.handle, image, null()) };
+    }
+
+    /// `vkDestroyImageView` — the image view's ONE destruction (L3f — the
+    /// swapchain migration's teardown surface; the color views and the
+    /// per-image depth views are the swapchain state's own — the state's
+    /// destroy order releases each before the swapchain and the images
+    /// behind them). Vulkan contract (the caller's documented safety): the
+    /// image is still live (the state destroys the views before the
+    /// images); the device is idle; allocator null (ash parity).
+    pub fn destroy_image_view(&self, image_view: types::ImageView) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); `image_view` was created from this device and is
+        // the caller's to destroy exactly once (the caller's documented
+        // contract — the swapchain state's destroy owns it); allocator
+        // null; the device is idle (the caller's manifest discipline).
+        unsafe { (self.table.destroy_image_view)(self.handle, image_view, null()) };
+    }
+
+    /// `vkDeviceWaitIdle` — blocks until the device is idle (L3f — the
+    /// swapchain migration's recreation drain: the manifest's rule that
+    /// every destroy/recreate runs after device idle, outstanding presents
+    /// drained — the present semaphores' never-removed entries stay valid).
+    /// The Vulkan result rides to the caller UNMAPPED (the caller's choke
+    /// point keeps the device-loss typing — no drift). Vulkan contract (the
+    /// caller's documented safety): the device is this context's own and
+    /// live; nothing below is destroyed concurrently (the caller's
+    /// recreation ladder owns that ordering).
+    pub fn device_wait_idle(&self) -> Result<(), types::Result> {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the wait touches nothing but the device's own
+        // completion state; the device is this context's own and live.
+        let result = unsafe { (self.table.device_wait_idle)(self.handle) };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(())
+    }
+
     /// `vkDestroyDevice` — the ONE device destruction (NO Drop on this
     /// wrapper — ash's exact posture; the pipeline-cache ladder rung is
     /// this phase's caller; the teardown manifest rides the ash Device
@@ -1354,6 +1562,36 @@ impl SurfaceLoader {
             unsafe { f(physical_device, surface, count, data) }
         })
     }
+
+    /// `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` — the capabilities copy
+    /// (L3f — the swapchain migration's two probes: the creation build's
+    /// extent/usage/composite-alpha inputs and the frame path's
+    /// availability probe). The plain copy feeds the pure clamping/
+    /// availability policy; the failure is typed at the caller's map.
+    /// Vulkan contract (the caller's documented safety): the handles are
+    /// this context's own live ones (the manifest's Lifetime invariant).
+    pub fn get_physical_device_surface_capabilities(
+        &self,
+        physical_device: types::PhysicalDevice,
+        surface: types::SurfaceKHR,
+    ) -> Result<types::SurfaceCapabilitiesKHR, types::Result> {
+        let mut capabilities = types::SurfaceCapabilitiesKHR::default();
+        // SAFETY: the live instance's table command (loaded through the
+        // instance's GIPA); `physical_device` is this instance's
+        // enumerated device; `surface` is this context's live surface; the
+        // call writes the caller's plain copy.
+        let result = unsafe {
+            (self.table.get_physical_device_surface_capabilities_khr)(
+                physical_device,
+                surface,
+                &mut capabilities,
+            )
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(capabilities)
+    }
 }
 
 /// The VK_EXT_debug_utils loader (design §5) — the parent instance handle +
@@ -1417,6 +1655,198 @@ impl DebugUtilsLoader {
         // messenger is destroyed before the instance on every path (the
         // manifest's destruction ladder).
         unsafe { (self.table.destroy_debug_utils_messenger_ext)(self.instance, messenger, null()) };
+    }
+}
+
+/// The VK_KHR_swapchain loader (design §5 — LANDED at L3f, the swapchain
+/// migration) — the DEVICE handle + the swapchain table (all five commands
+/// are device-level; ash's `khr::swapchain::Device` rides its methods on
+/// the device handle the same way — `self.handle` at each call site,
+/// verified at source). Constructed at the context's creation cluster from
+/// the (instance, device) pair, resolving the table through the instance's
+/// `vkGetDeviceProcAddr` — ash's exact device-level fetch path for its
+/// generated extension loaders (its `Device::new` rides
+/// `instance.get_device_proc_addr`; verified at source). Fail-closed: a
+/// missing KHR_swapchain entry refuses typed, naming the command — VK_KHR_
+/// swapchain is enabled unconditionally by the device extension plan, so a
+/// served surface implies all five pointers.
+pub(crate) struct SwapchainLoader {
+    /// The device handle — the first argument of every command (the
+    /// registry's own dispatch handle; the queue rides as an argument of
+    /// `queue_present` per design §1 — queues carry no receiver methods).
+    device: types::Device,
+    table: SwapchainTable,
+}
+
+impl SwapchainLoader {
+    /// Constructs from our [`Instance`] (the GDPA path — the
+    /// instance-level `vkGetDeviceProcAddr` resolution chain) + our
+    /// [`Device`] (the dispatch handle). Fail-closed: a missing
+    /// KHR_swapchain entry refuses with the typed refusal naming the
+    /// command (design §3).
+    pub fn new(instance: &Instance, device: &Device) -> Result<Self, RendererError> {
+        let device_handle = device.handle();
+        let table = SwapchainTable::load(&mut |name| {
+            // The instance's gdpa seam resolves device-level names against
+            // `device_handle` — the same fetch ash's generated extension
+            // loader rides (its `Device::new`); a missing entry surfaces as
+            // None and the table load refuses.
+            NonNull::new(instance.get_device_proc_addr(device_handle, name))
+        })?;
+        Ok(Self {
+            device: device_handle,
+            table,
+        })
+    }
+
+    /// `vkCreateSwapchainKHR` — creates the swapchain (L3f — the swapchain
+    /// migration's creation path: the state owns it from installation and
+    /// releases it exactly once in its destroy — the creation's `old_swapchain`
+    /// field retires the previous chain through the documented linkage).
+    /// The Vulkan result rides to the caller UNMAPPED (the caller's choke
+    /// point keeps the device-loss typing — no drift; the
+    /// `create_pipeline_cache` shape). Vulkan contract (the caller's
+    /// documented safety): `create_info` references caller-owned locals
+    /// alive across the call (every count stated from the same slice its
+    /// pointer rides — the L2b standing law); allocation callbacks null
+    /// (ash parity).
+    pub fn create_swapchain(
+        &self,
+        create_info: &types::SwapchainCreateInfoKHR,
+    ) -> Result<types::SwapchainKHR, types::Result> {
+        let mut swapchain = types::SwapchainKHR::null();
+        // SAFETY: the live device's table command (loaded through the
+        // instance's GDPA); `create_info` and its pNext chain reference
+        // caller-owned locals alive across the call; allocation callbacks
+        // null; the swapchain is the caller's own from installation (the
+        // recreation linkage's `old_swapchain` is the caller's live handle
+        // or null — both legal, the fn body's documented contract).
+        let result = unsafe {
+            (self.table.create_swapchain_khr)(self.device, create_info, null(), &mut swapchain)
+        };
+        if result != types::Result::SUCCESS {
+            return Err(result);
+        }
+        Ok(swapchain)
+    }
+
+    /// `vkGetSwapchainImagesKHR` — the swapchain's raw images (the handles
+    /// only — the images' lifetime is the swapchain's own; the caller keeps
+    /// handles for framebuffer/capture reads, never destroying them). The
+    /// two-call protocol rides the shared [`enumerate`] helper — ash's
+    /// `read_into_uninitialized_vector` contract's observable shape (the
+    /// count/fill pair repeats on INCOMPLETE; the written count truncates
+    /// the buffer on SUCCESS — a seeded null never escapes as a phantom
+    /// entry; handles are Copy, so the defaulted seed is value-equivalent
+    /// to the uninitialized seed read-after-write).
+    pub fn get_swapchain_images(
+        &self,
+        swapchain: types::SwapchainKHR,
+    ) -> Result<Vec<types::Image>, types::Result> {
+        let f = self.table.get_swapchain_images_khr;
+        let device = self.device;
+        // SAFETY: the live device's table command (loaded through the
+        // instance's GDPA); `device`/`swapchain` are this device's own
+        // live handles (the caller's contract — the state owns the
+        // swapchain from installation); the two-call protocol; the fill
+        // writes caller-owned storage.
+        enumerate(types::Image::null(), |count, data| {
+            // SAFETY: as above — the per-call contract.
+            unsafe { f(device, swapchain, count, data) }
+        })
+    }
+
+    /// `vkAcquireNextImageKHR` — acquires the next image (L3f — the frame
+    /// path's acquire). On success returns the image index and whether the
+    /// swapchain is suboptimal — ash's exact result mapping (SUCCESS →
+    /// (index, false); SUBOPTIMAL_KHR → (index, true) — the image is
+    /// valid, the surface configuration differs from the request); any
+    /// other code rides the error arm UNMAPPED (OUT_OF_DATE — no image,
+    /// the semaphore untouched; TIMEOUT — the caller's typed message;
+    /// DEVICE_LOST — the loss classification): verified against ash
+    /// 0.38's `khr::swapchain::Device::acquire_next_image` (its match arms
+    /// are the registry's own result codes, not an out-of-band flag).
+    /// Vulkan contract (the caller's documented safety): `swapchain` and
+    /// `semaphore` are live handles of this device (the acquire semaphore
+    /// unsignaled at the call); `fence` null means no signal (the caller's
+    /// slot discipline); the registry takes no allocator.
+    pub fn acquire_next_image(
+        &self,
+        swapchain: types::SwapchainKHR,
+        timeout: u64,
+        semaphore: types::Semaphore,
+        fence: types::Fence,
+    ) -> Result<(u32, bool), types::Result> {
+        let mut image_index = 0u32;
+        // SAFETY: the live device's table command (loaded through the
+        // instance's GDPA); `swapchain`/`semaphore` are the caller's live
+        // handles (the caller's documented contract); the index slot is a
+        // caller local read only on the SUCCESS/SUBOPTIMAL arms (the
+        // zero seed is value-equivalent to ash's MaybeUninit seed for
+        // read-after-write).
+        let result = unsafe {
+            (self.table.acquire_next_image_khr)(
+                self.device,
+                swapchain,
+                timeout,
+                semaphore,
+                fence,
+                &mut image_index,
+            )
+        };
+        match result {
+            types::Result::SUCCESS => Ok((image_index, false)),
+            types::Result::SUBOPTIMAL_KHR => Ok((image_index, true)),
+            _ => Err(result),
+        }
+    }
+
+    /// `vkQueuePresentKHR` — submits the presentation to the queue (L3f —
+    /// the frame path's present; the queue rides as an argument per design
+    /// §1 — queues carry no receiver methods). On success returns whether
+    /// the swapchain is suboptimal — ash's exact result mapping (SUCCESS →
+    /// false; SUBOPTIMAL_KHR → true; any other code rides the error arm
+    /// UNMAPPED — OUT_OF_DATE: the presentation is gone; the SURFACE_LOST
+    /// family: the hard-failure arms), verified against ash 0.38's
+    /// `khr::swapchain::Device::queue_present`. Vulkan contract (the
+    /// caller's documented safety): `queue` is the device's presentation
+    /// queue (the context's graphics queue); `present_info` references
+    /// caller-owned locals alive across the call (every count stated from
+    /// the same slice its pointer rides — the L2b count/pointer-pair law);
+    /// `p_results` is null (no per-swapchain result demanded — ash
+    /// parity); the registry takes no allocator.
+    pub fn queue_present(
+        &self,
+        queue: types::Queue,
+        present_info: &types::PresentInfoKHR,
+    ) -> Result<bool, types::Result> {
+        // SAFETY: the live device's table command (loaded through the
+        // instance's GDPA); `queue` is this device's live queue (the
+        // caller's contract — the context's graphics queue); `present_info`
+        // references caller-owned locals alive across the call.
+        let result = unsafe { (self.table.queue_present_khr)(queue, present_info) };
+        match result {
+            types::Result::SUCCESS => Ok(false),
+            types::Result::SUBOPTIMAL_KHR => Ok(true),
+            _ => Err(result),
+        }
+    }
+
+    /// `vkDestroySwapchainKHR` — the swapchain's ONE destruction (L3f —
+    /// the swapchain state's destroy is its one owner; the raw swapchain
+    /// images die with the chain — only the caller's handle slots are
+    /// dropped, the field's own doc's contract). The retirement linkage is
+    /// the creation's `old_swapchain` field (the caller's contract — the
+    /// state passes the retiring handle there); this destroy releases the
+    /// chain the handles belong to. Allocation callbacks null (ash parity).
+    pub fn destroy_swapchain(&self, swapchain: types::SwapchainKHR) {
+        // SAFETY: the live device's table command (loaded through the
+        // instance's GDPA); `swapchain` was created from this device and
+        // is the caller's to destroy exactly once (the caller's documented
+        // contract — the swapchain state's destroy owns it); allocation
+        // callbacks null; the caller's manifest ladder idled the device
+        // first.
+        unsafe { (self.table.destroy_swapchain_khr)(self.device, swapchain, null()) };
     }
 }
 
