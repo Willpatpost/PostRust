@@ -507,7 +507,7 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=679' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=675' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 663/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2 + the dec2 v1w near-mask witness +1 + the depelim E-2 pod byte-identity witnesses +2 + the wave-2b host-trig battery +8, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"

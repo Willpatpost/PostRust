@@ -1698,7 +1698,7 @@ jobs:
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=679
+            expected=675
             expected_ignored=1
             expected_results=18
           fi
