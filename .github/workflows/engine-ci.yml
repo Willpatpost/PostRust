@@ -1693,11 +1693,11 @@ jobs:
           # 2064 -> 2072 in step. Zero existing pin moved (the
           # migration rationale and the full base-vs-candidate
           # bit-diff evidence live in the lane's PR).
-          expected=730
+          expected=732
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=663
+            expected=665
             expected_ignored=1
             expected_results=18
           fi
@@ -2926,13 +2926,13 @@ jobs:
           # workflow's own awk); no new binaries, the census stays
           # 81, ignored/result lines unmoved; the heavy sum control
           # moves 1047 -> 1061 in step.
-          expected=802
+          expected=806
           # (wave-1b, 2026-12-09) Windows runs 2 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=799 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=803 ;;
           esac
           expected_ignored=51
           expected_results=59
