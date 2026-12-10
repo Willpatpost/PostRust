@@ -97,7 +97,7 @@ First run
    Open, Recent, Settings, Guides, Quit.
 
 2. Choose New and create a project folder (anywhere you like),
-   press I (Import), and give it the path to `crate-mesh.glb` (the
+   press I (Import), choose Browse (F3), and select `crate-mesh.glb` (the
    "Importing the mesh yourself" section below walks this in full).
    The editor room appears: a concrete room with a timber crate —
    the crate is the imported mesh, standing exactly where the
@@ -134,7 +134,7 @@ Importing the mesh yourself
 ---------------------------
 
 This is the first-run path (step 2 above): choose New, create a
-project folder, press I (Import), type the path to `crate-mesh.glb`,
+project folder, press I (Import), choose Browse (F3), select `crate-mesh.glb`,
 press Enter. The mesh is placed where the built-in crate was.
 Importing the same file again changes nothing (it is recognized as
 the same asset). One caveat, stated upfront: the project you create

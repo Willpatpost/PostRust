@@ -7,8 +7,8 @@ Import [loading-ramp.glb](loading-ramp.glb) to try the finished prop, or open [l
 ## Try the finished ramp
 
 1. Launch the desktop editor. From a source checkout, run `cargo run --locked -p engine-slice -- --app` at the repository root.
-2. Choose **New Project**, enter a fresh folder under an existing directory, and press **Enter**.
-3. Press **I**, enter the absolute path to `loading-ramp.glb`, and press **Enter**. The orange wedge appears in the crate's place. The outliner still calls the object **Crate**. The **Imported mesh** readout shows the asset identity.
+2. Choose **New Project**, use **Browse (F3)** to select a parent folder, type a new project name, and press **Enter**.
+3. Press **I**, choose **Browse (F3)**, select `loading-ramp.glb`, and press **Enter**. The orange wedge appears in the crate's place. The outliner still calls the object **Crate**. The **Imported mesh** readout shows the asset identity.
 4. Press **S** to save, then **C** to close. Open the project from **Recent Projects**. Look for the same slope, orange material, and mesh identity. You can import from a disposable copy and move that copy aside while the project is closed to verify the editor uses its stored asset.
 
 ## Edit and export your own version

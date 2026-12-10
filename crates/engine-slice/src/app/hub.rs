@@ -112,6 +112,7 @@ enum Action {
     PreviousRecentPage,
     NextRecentPage,
     ResetProjectDirectory,
+    Browse,
     Confirm,
     Back,
     Close,
@@ -591,6 +592,7 @@ struct Hub {
     preferences: Preferences,
     preferences_error: Option<String>,
     pressed: Option<Action>,
+    browse_requested: bool,
     quit: bool,
 }
 
@@ -603,6 +605,7 @@ impl Hub {
             preferences: Preferences::default(),
             preferences_error: None,
             pressed: None,
+            browse_requested: false,
             quit: false,
         };
         hub.update_preferences(PreferencesStore::load);
@@ -636,6 +639,7 @@ impl Hub {
                 self.error = None;
                 self.screen = Screen::Guides;
             }
+            (_, Action::Browse) => self.browse_requested = true,
             (Screen::Path { .. }, Action::Confirm) => self.confirm_path(),
             (Screen::Recent { .. }, Action::OpenRecent(slot)) => {
                 if let Some(path) = self.visible_recents().get(slot) {
@@ -668,6 +672,70 @@ impl Hub {
             (Screen::Project(_), Action::CancelImport) => self.cancel_import(),
             (Screen::Home | Screen::Project(_), Action::Quit) => self.quit = true,
             _ => {}
+        }
+    }
+
+    fn browse_dialog(&self) -> Option<(engine_shell::dialog::PathDialog, Option<&Path>)> {
+        use engine_shell::dialog::PathDialog;
+        match &self.screen {
+            Screen::Project(state) if state.import.is_some() => Some((
+                PathDialog::File {
+                    label: c"glTF meshes",
+                    extensions: c"glb;gltf",
+                },
+                Some(state.service.root()),
+            )),
+            Screen::Path { .. } | Screen::Settings(_) => {
+                Some((PathDialog::Folder, self.preferences.project_directory()))
+            }
+            _ => None,
+        }
+    }
+
+    fn finish_browse(&mut self, selection: engine_shell::dialog::PathSelection) {
+        let mut path = match selection {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => {
+                self.error = Some(format!("Open file browser. {error}"));
+                return;
+            }
+        };
+        let field = match &mut self.screen {
+            Screen::Path {
+                choice: ProjectChoice::New,
+                field,
+            } => {
+                // New projects require a fresh directory. The picker supplies
+                // the parent and the field keeps any name already entered.
+                let leaf = if field.value.ends_with(std::path::is_separator) {
+                    None
+                } else {
+                    Path::new(&field.value).file_name()
+                };
+                path.push(leaf.unwrap_or_default());
+                field
+            }
+            Screen::Path { field, .. } | Screen::Settings(field) => field,
+            Screen::Project(state) => {
+                let Some(field) = state.import.as_mut() else {
+                    return;
+                };
+                field
+            }
+            _ => return,
+        };
+        let mut replacement = PathField::default();
+        match path
+            .to_str()
+            .ok_or("The path cannot be displayed as UTF-8.")
+            .and_then(|value| replacement.insert(value))
+        {
+            Ok(()) => {
+                *field = replacement;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error.to_owned()),
         }
     }
 
@@ -1103,6 +1171,7 @@ impl Hub {
                 (Keycode::Return | Keycode::KpEnter, _) if !repeat => {
                     KeyRoute::Action(Action::ConfirmImport)
                 }
+                (Keycode::F3, _) if !repeat => KeyRoute::Action(Action::Browse),
                 (Keycode::Escape, _) => KeyRoute::Action(Action::CancelImport),
                 (Keycode::V, true) if !repeat => KeyRoute::PastePath,
                 (Keycode::Backspace | Keycode::Delete, _) => {

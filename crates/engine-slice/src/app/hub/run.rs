@@ -4,6 +4,7 @@
 //! template); the parent re-exports `run_hub`, so every historical
 //! `app::hub::run_hub` consumer path is unchanged.
 
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use engine_renderer::scene::SceneVertex;
@@ -168,6 +169,8 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     let text_input = app.window().subsystem().text_input();
     let window = app.window_id();
     let frame_interval = Duration::from_secs_f64(1.0 / f64::from(FRAME_RATE));
+    let mut picker: Option<Receiver<engine_shell::dialog::PathSelection>> = None;
+    let mut quit_requested = false;
     while !hub.quit {
         let target = Instant::now() + frame_interval;
         let frame_start = Instant::now();
@@ -194,7 +197,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         // one-poll and split-poll streams agree even for presses the
         // hub will ignore.
         let mut probe = match &hub.screen {
-            Screen::Project(state) => {
+            Screen::Project(state) if picker.is_none() => {
                 let mut probe = state.edit.clone();
                 probe.begin_probe_frame();
                 Some(probe)
@@ -256,7 +259,29 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                 probe_seen = new_len;
             }
         });
-        if snapshot.quit_requested {
+        quit_requested |= snapshot.quit_requested;
+        // Keep pumping SDL (including portal callbacks) while the native
+        // window owns input. Its closing click or Enter must not confirm
+        // the underlying form. Keep the parent alive through completion.
+        let picker_finished = if let Some(receiver) = picker.as_ref() {
+            events.clear();
+            let selection = match receiver.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Disconnected) => {
+                    Err("The file browser closed unexpectedly.".to_owned())
+                }
+                Err(TryRecvError::Empty) => {
+                    pace_until(target);
+                    continue;
+                }
+            };
+            picker = None;
+            hub.finish_browse(selection);
+            true
+        } else {
+            false
+        };
+        if quit_requested {
             break;
         }
         // The live geometry for this frame's replay and rendering
@@ -264,7 +289,7 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         let extent = app.window().size_in_pixels();
         let logical = app.window_size();
         let layout = Layout::new(extent);
-        let redraw = !events.is_empty() || view.extent != extent;
+        let redraw = picker_finished || !events.is_empty() || view.extent != extent;
         // M3: the probe above records which press edges were
         // HUD-consumed (button, outliner row, inspector field or
         // panel) — those edges are dropped from the machine's view
@@ -330,6 +355,12 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     }
                 }
             }
+            if std::mem::take(&mut hub.browse_requested)
+                && let Some((kind, directory)) = hub.browse_dialog()
+            {
+                picker = Some(app.show_path_dialog(kind, directory));
+                break;
+            }
             if hub.quit {
                 break;
             }
@@ -347,6 +378,10 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         }
         if hub.quit {
             break;
+        }
+        if picker.is_some() {
+            // Keep the parent alive and pumping events until the dialog replies.
+            continue;
         }
         // M2 stage C + M3: on the project screen the viewport owns
         // keyboard/text focus — but the re-assert now respects the

@@ -76,6 +76,23 @@ mod tests {
         hub.apply(Action::Back);
         assert!(!project.exists());
 
+        // The OS gives New Project an existing parent. A selected parent alone
+        // leaves the caret ready for the project name; browsing again keeps it.
+        hub.apply(Action::Choose(ProjectChoice::New));
+        assert_eq!(
+            hub.key_route(Keycode::F3, false, false),
+            KeyRoute::Action(Action::Browse)
+        );
+        hub.finish_browse(Ok(Some(root.clone())));
+        hub.text("Café Project");
+        hub.finish_browse(Ok(Some(root.clone())));
+        hub.finish_browse(Err("picker unavailable".to_owned()));
+        assert!(hub.error.as_deref().unwrap().contains("picker unavailable"));
+        hub.finish_browse(Ok(None));
+        assert!(
+            matches!(&hub.screen, Screen::Path { field, .. } if Path::new(&field.value) == project)
+        );
+        hub.apply(Action::Back);
         hub.apply(Action::Choose(ProjectChoice::New));
         hub.text(project.to_str().unwrap());
         hub.apply(Action::Confirm);
@@ -86,7 +103,9 @@ mod tests {
         assert_eq!(active.service.name(), "Café Project");
         let mut competing = test_hub(&root);
         competing.apply(Action::Choose(ProjectChoice::Open));
-        competing.text(project.to_str().unwrap());
+        competing.text("earlier draft");
+        competing.finish_browse(Ok(Some(project.clone())));
+        competing.finish_browse(Ok(None));
         competing.apply(Action::Confirm);
         assert!(matches!(competing.screen, Screen::Path { .. }));
         assert!(
@@ -124,7 +143,7 @@ mod tests {
 
         let mut hub = test_hub(&root);
         hub.apply(Action::ShowSettings);
-        hub.text(directory.to_str().unwrap());
+        hub.finish_browse(Ok(Some(directory.clone())));
         hub.apply(Action::Confirm);
         let canonical_directory = directory.canonicalize().unwrap();
         assert_eq!(
@@ -2216,7 +2235,15 @@ mod tests {
         // the same source), the attach is the pipeline's own
         // no-op, and the composition offers the same program (the
         // hub loop's dedup base — no re-attach).
-        import_through_the_hub(&mut hub, &mesh_path);
+        hub.apply(Action::Import);
+        assert_eq!(
+            hub.key_route(Keycode::F3, false, false),
+            KeyRoute::Action(Action::Browse)
+        );
+        hub.finish_browse(Ok(Some(mesh_path.clone())));
+        hub.finish_browse(Ok(None));
+        hub.apply(Action::ConfirmImport);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
         {
             let Screen::Project(state) = &mut hub.screen else {
                 panic!("the reimport left the project screen");
