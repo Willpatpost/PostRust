@@ -464,14 +464,19 @@ pub(crate) unsafe fn record_corner_scene(
         );
         corner_resources.draw(
             ctx,
-            // L3a seam (design §9): corner.rs is un-migrated — its
-            // draw takes the ash command-buffer handle (the layout
-            // and sets above are ALREADY ash-typed — shadow_draw.rs's
-            // own currency — so they ride unchanged); the conversion
-            // collapses at corner.rs's own landing.
-            vk::CommandBuffer::from_raw(cmd.as_raw()),
-            layout,
-            &sets,
+            // The L3a seam's corner-half (design §9) COLLAPSED at
+            // corner.rs's L3c landing: corner's draw is ffi-typed — cmd
+            // is the same-typed value above (both sides ffi) — a direct
+            // handoff, no conversion (the truth-up law: the landing that
+            // makes a seam stale owns the collapse — the lead's L3b
+            // ruling). The layout and sets below are the REST of the
+            // L3a-4 crossings — still ash-typed (shadow_draw.rs is
+            // un-migrated) — new named conversions at this edge,
+            // collapsing at shadow_draw.rs's own landing (design §8's
+            // LAST band).
+            cmd,
+            ftypes::PipelineLayout::from_raw(layout.as_raw()),
+            &sets.map(|set| ftypes::DescriptorSet::from_raw(set.as_raw())),
             frame_offset,
             visible,
         );
@@ -652,13 +657,15 @@ pub(crate) unsafe fn record_corner_scene(
             .cmd_bind_pipeline(cmd, ftypes::PipelineBindPoint::GRAPHICS, lit_pipeline);
         corner_resources.draw(
             ctx,
-            // L3a seam (design §9): corner.rs is un-migrated — its draw
-            // takes the ash command-buffer handle (the layout and sets
-            // are ALREADY ash-typed — PipelineState/corner.rs's own
-            // currency — so they ride unchanged); the conversion
-            // collapses at corner.rs's own landing.
-            vk::CommandBuffer::from_raw(cmd.as_raw()),
-            pipes.lit_layout,
+            // The L3a seam's corner-half (design §9) COLLAPSED at
+            // corner.rs's L3c landing — cmd is the same-typed value
+            // above (both sides ffi), a direct handoff (the truth-up
+            // law: the lead's L3b ruling). pipes.lit_layout stays
+            // ash-typed (pipelines.rs is un-migrated) — a new named
+            // conversion at this edge, collapsing at pipelines.rs's
+            // own landing (design §8's mid band).
+            cmd,
+            ftypes::PipelineLayout::from_raw(pipes.lit_layout.as_raw()),
             corner_resources.sets(),
             slot as u32 * corner_resources.frame_stride(),
             visible,

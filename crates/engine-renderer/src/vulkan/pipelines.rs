@@ -1818,7 +1818,13 @@ impl PipelineState {
         // fires with the module created, exercising the caller's
         // module-drain release.
         ctx.check_lifecycle_fault(crate::LifecycleFaultSite::LitModule)?;
-        let layouts = [corner.layout];
+        // L3c seam (design §9 — the raw-handle conversion at the
+        // un-migrated caller's edge): corner.rs is migrated — the
+        // layout field is ffi-typed; this file remains un-migrated and
+        // creates the lit layout ash-typed through the veneer (the
+        // group's scoped owner, unchanged). The conversion collapses at
+        // pipelines.rs's own migration (design §8's mid band).
+        let layouts = [vk::DescriptorSetLayout::from_raw(corner.layout.as_raw())];
         // SAFETY: corner owns its descriptor layout across pipeline replacements;
         // the group's scoped owner owns the pipeline layout immediately.
         group.lit_layout = unsafe {

@@ -1080,9 +1080,23 @@ fn validate_proxy_materials(
 ) -> Result<Option<[vk::DescriptorSet; 3]>, RendererError> {
     let proxy_sets = match (ctx.corner.as_ref(), proxy) {
         (Some(corner), Some(upload)) => {
-            let npc_set = corner.material_set(upload.npc_material);
-            let vehicle_set = corner.material_set(upload.vehicle_material);
-            let rain_set = corner.material_set(upload.rain_material);
+            // L3c seam (design §9 — the raw-handle conversion at the
+            // un-migrated caller's edge): corner.rs is migrated —
+            // material_set hands back the ffi-typed set; the proxy
+            // draw's binder (proxy_draw.rs) is still ash-typed, and
+            // the `[vk::DescriptorSet; 3]` return below stays ITS
+            // currency (unchanged). The conversion collapses at
+            // proxy_draw.rs's own landing (design §8's small-pass
+            // band — the next consumer).
+            let npc_set = corner
+                .material_set(upload.npc_material)
+                .map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
+            let vehicle_set = corner
+                .material_set(upload.vehicle_material)
+                .map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
+            let rain_set = corner
+                .material_set(upload.rain_material)
+                .map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
             if (upload.npc_count > 0 && npc_set.is_none())
                 || (upload.vehicle_count > 0 && vehicle_set.is_none())
                 || (upload.rain_count > 0 && rain_set.is_none())
