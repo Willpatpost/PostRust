@@ -1567,6 +1567,71 @@ mod tests {
         }
     }
 
+    /// FA-17 (review round): α reaches EXACTLY 1.0 inside a bracket
+    /// of an ADMITTED timeline too, under f32 rounding — but only
+    /// through the WRAP bracket, via a double tie: duration 3.0,
+    /// last key `0.5 − 2^−23`, sampled at the representable below
+    /// the duration, where `t − t_last` and `duration − t_last` land
+    /// on the ties below and above 2.5 and BOTH round to 2.5
+    /// (ties-to-even), so the sampler's α is exactly `2.5/2.5 =
+    /// 1.0`. The interior bracket cannot do this (admission pins the
+    /// first key at exactly 0.0, making both subtractions exact, so
+    /// the quotient rounds strictly below 1) — and the reviewer's
+    /// positive-time equal-rounded-subtractions construction
+    /// (t0=0.001, t1=0.003) is refused at admission
+    /// (`FirstTimeNotZero`), riding the compatibility surface
+    /// instead (pinned in lib.rs). Here the final-add overflow
+    /// family (`p0 = 2^126 − 2^103` with `p1 = f32::MAX`, whose
+    /// ordinary expression rounds to +inf at α=1) returns the wrap
+    /// target — the FIRST key's authored value — bit-exactly through
+    /// the fallback, on the admitted sampler: the honest reachability
+    /// for R4-1b's boundary.
+    #[test]
+    fn admitted_alpha_one_returns_the_exact_next_key_finitely() {
+        let duration = 3.0f32;
+        let t_last = 0.5f32 - 2.0f32.powi(-23);
+        let t = next_time_down(duration);
+        // The construction, verified through the sampler's own wrap
+        // arithmetic: both subtractions land on the ties around 2.5
+        // and round to it, so α is exactly 1.0.
+        assert_eq!(t - t_last, 2.5f32);
+        assert_eq!(duration - t_last, 2.5f32);
+        assert_eq!((t - t_last) / (duration - t_last), 1.0);
+        let max = f32::MAX;
+        let tie_low = f32::from_bits(0x7e7ffffe); // 2^126 − 2^103
+        // The wrap pair at α=1 interpolates last → first: p0 is the
+        // LAST key's value, p1 the FIRST key's.
+        for (last_value, first_value) in [(max, -max), (-max, max), (tie_low, max)] {
+            let clip = ClipAsset::new(
+                duration,
+                vec![
+                    AssetKeyframe {
+                        time: 0.0,
+                        pose: vec![JointPose {
+                            delta_pos: [first_value, 0.0, 0.0],
+                            delta_turns: [0; 3],
+                        }],
+                    },
+                    AssetKeyframe {
+                        time: t_last,
+                        pose: vec![JointPose {
+                            delta_pos: [last_value, 0.0, 0.0],
+                            delta_turns: [0; 3],
+                        }],
+                    },
+                ],
+            )
+            .expect("finite keys at representable times admit");
+            let mut pose = Vec::new();
+            clip.sample_into(t, &mut pose);
+            assert_eq!(
+                pose[0].delta_pos[0].to_bits(),
+                first_value.to_bits(),
+                "last={last_value:e}: α=1 returns the wrap target (the first key) exactly"
+            );
+        }
+    }
+
     /// FA-17's proof chain (the finite-output claim R4-1b's skinning
     /// work leans on): the finite extreme poses actually SURVIVE pose
     /// packing and the CPU skinning oracle — sample → joint worlds →

@@ -2226,10 +2226,13 @@ mod tests {
 
     /// FA-17's wrapping family: opposite-sign extremes that meet
     /// ONLY across the wrap seam (the last key to the first key
-    /// over the duration's remainder) — the wrap midpoint, the seam
-    /// itself and the adjacent representable times around the last
-    /// key and the duration all sample finite, with the authored
-    /// keys exact where the bracket lands on them.
+    /// over the duration's remainder) — the seam's difference
+    /// `f32::MAX − (−f32::MAX)` overflows to +inf, so the fallback
+    /// GENUINELY engages on the wrap side (the midpoint, the seam's
+    /// α=0 and α→1 edges), while the INTERIOR intervals keep the
+    /// ordinary arithmetic (their differences round to finite
+    /// ±f32::MAX) — both sides pinned. The authored keys return
+    /// bit-exactly where the bracket lands on them.
     #[test]
     fn extreme_keys_stay_finite_through_the_wrap_interval() {
         let max = f32::MAX;
@@ -2239,9 +2242,10 @@ mod tests {
             Keyframe { time, pose }
         };
         // Interior keys ordinary; the extremes sit at the seam the
-        // wrap interpolates across (last −2.5 → first +MAX).
+        // wrap interpolates across (last −MAX → first +MAX, the
+        // overflowing difference).
         let keyframes: &'static [Keyframe] = Box::leak(
-            [kf(0.0, max), kf(0.4, 1.5), kf(0.6, -2.5)]
+            [kf(0.0, max), kf(0.4, 1.5), kf(0.6, -max)]
                 .to_vec()
                 .into_boxed_slice(),
         );
@@ -2249,25 +2253,38 @@ mod tests {
             duration: 1.0,
             keyframes,
         };
-        // The wrap midpoint: α=0.5 → the two-product form, finite.
+        // The wrap midpoint: α=0.5 → the two-product form, finite
+        // (the fallback engages: the seam difference is +inf).
         let got = sample_pose(&clip, 0.8)[7].delta_pos[1];
         assert!(got.is_finite(), "the wrap midpoint is finite");
         assert_eq!(
             got.to_bits(),
-            ((1.0 - 0.5) * -2.5 + 0.5 * max).to_bits(),
+            ((1.0 - 0.5) * -max + 0.5 * max).to_bits(),
             "the wrap midpoint is the fallback's convex combination"
         );
-        // Just inside the duration: α→1, still finite.
+        // Just inside the duration: α→1 on the wrap side, still
+        // finite through the fallback.
         assert!(sample_pose(&clip, next_time_down(1.0))[7].delta_pos[1].is_finite());
-        // Adjacent representable times around the last key: the wrap
-        // seam's α=0 side and the interior's side.
-        assert!(sample_pose(&clip, next_time_down(0.6))[7].delta_pos[1].is_finite());
+        // The interior side of the last key: the [0.4, 0.6) bracket's
+        // difference rounds to finite −MAX — the ORDINARY expression,
+        // bit for bit (the fallback does not engage here).
+        let t_interior = next_time_down(0.6);
+        let got = sample_pose(&clip, t_interior)[7].delta_pos[1];
+        let alpha = (t_interior - 0.4) / (0.6 - 0.4);
+        assert_eq!(
+            got.to_bits(),
+            (1.5 + (-max - 1.5) * alpha).to_bits(),
+            "the interior side keeps the ordinary bits"
+        );
+        // The wrap seam's α=0 side: the fallback engages (difference
+        // +inf), finite.
         let seam = sample_pose(&clip, next_time_up(0.6))[7].delta_pos[1];
         assert!(seam.is_finite(), "the first wrap-adjacent time is finite");
-        // The last key itself is exact (the bracket holds it).
+        // The last key itself is exact (the bracket holds it at α=0 —
+        // the fallback returns the authored value).
         assert_eq!(
             sample_pose(&clip, 0.6)[7].delta_pos[1].to_bits(),
-            (-2.5f32).to_bits()
+            (-max).to_bits()
         );
         // t=duration wraps to the first key exactly; the first key's
         // authored extreme returns bit-exactly.
@@ -2281,21 +2298,30 @@ mod tests {
         assert!(sample_pose(&clip, -0.2)[7].delta_pos[1].is_finite());
     }
 
-    /// FA-17: α can reach EXACTLY 1.0 inside a bracket when the
-    /// subtraction `t − t0` rounds up to the bracket's denominator —
-    /// hand-built `Clip`s carry pub fields, so key times may be
-    /// negative (admitted timelines cannot produce this; the
-    /// compatibility surface must stay total anyway). The exact
+    /// FA-17: α can reach EXACTLY 1.0 inside a bracket under f32
+    /// rounding, by two constructions on this surface (hand-built
+    /// `Clip`s carry pub fields, so key times are unconstrained):
+    /// negative key times, where `t − t0` rounds UP to the bracket's
+    /// denominator, and POSITIVE key times (t0=0.001, t1=0.003,
+    /// t = the representable below t1), where both bracket
+    /// subtractions round to the SAME f32 — the reviewer's
+    /// equal-rounded-subtractions construction (that one is refused
+    /// at admission by `FirstTimeNotZero`). Admitted timelines reach
+    /// α=1 as well, but ONLY through the wrap bracket's double-tie
+    /// construction — the admitted twin test in asset.rs pins it
+    /// (the interior bracket cannot: admission pins the first key at
+    /// exactly 0.0, making both subtractions exact and the quotient
+    /// strictly below 1). The exact
     /// next key then returns its authored value bit-exactly,
     /// including the final-add overflow family (`p0 = 2^126 − 2^103`
     /// with `p1 = f32::MAX`, whose ordinary expression rounds to
     /// +inf at α=1) and the opposite-sign overflow family.
     #[test]
     fn alpha_one_returns_the_exact_next_key_finitely() {
-        // The construction: t0 = −32, t1 = 8, t = the representable
-        // below 8 — t − t0 = 40 − 2^−20 rounds to exactly 40 = t1 −
-        // t0, so the sampler's α is exactly 1.0 with t strictly
-        // inside the bracket.
+        // Construction 1 (negative times): t0 = −32, t1 = 8, t = the
+        // representable below 8 — t − t0 = 40 − 2^−20 rounds to
+        // exactly 40 = t1 − t0, so the sampler's α is exactly 1.0
+        // with t strictly inside the bracket.
         let t = next_time_down(8.0);
         assert_eq!(((t - (-32.0)) / (8.0 - (-32.0))), 1.0);
         let max = f32::MAX;
@@ -2321,11 +2347,38 @@ mod tests {
                 "first={first:e}: α=1 returns the exact next key"
             );
         }
+        // Construction 2 (the reviewer's positive times): t0=0.001,
+        // t1=0.003, t = the representable below t1 — both bracket
+        // subtractions round to 0x3b03126e, so α is exactly 1.0
+        // with t strictly inside the bracket.
+        let (t0, t1) = (0.001f32, 0.003f32);
+        let t_pos = next_time_down(t1);
+        assert_eq!((t_pos - t0).to_bits(), (t1 - t0).to_bits());
+        assert_eq!((t_pos - t0) / (t1 - t0), 1.0);
+        for (first, second) in [(max, -max), (-max, max), (tie_low, max)] {
+            let kf = |time: f32, value: f32| {
+                let mut pose = rest_pose();
+                pose[7].delta_pos[1] = value;
+                Keyframe { time, pose }
+            };
+            let keyframes: &'static [Keyframe] =
+                Box::leak([kf(t0, first), kf(t1, second)].to_vec().into_boxed_slice());
+            let clip = Clip {
+                duration: 0.5,
+                keyframes,
+            };
+            assert_eq!(
+                sample_pose(&clip, t_pos)[7].delta_pos[1].to_bits(),
+                second.to_bits(),
+                "first={first:e}: α=1 (positive times) returns the exact next key"
+            );
+        }
     }
 
     /// FA-17's every-component survey, turns side: extreme i16 turn
     /// keys (±32767) lerp finitely — the i16 operand bound keeps
-    /// `v1 − v0` three orders below f32::MAX — with the authored
+    /// `v1 − v0` at most 65536, a factor of 2^112 below f32::MAX —
+    /// with the authored
     /// keys exact and the sign crossing through zero the short way.
     #[test]
     fn extreme_turn_keys_stay_finite_and_exact() {
