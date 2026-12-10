@@ -786,7 +786,7 @@ impl Renderer {
         // supporting none of the three probed formats refuses typed
         // (RENDER-03) — never the pre-fix unchecked D16_UNORM.
         let depth_format =
-            match pick_depth_format(&ctx.instance, ctx.physical_device, config.depth_format) {
+            match pick_depth_format(ctx.ffi_instance(), ctx.physical_device, config.depth_format) {
                 Ok(format) => format,
                 Err(error) => {
                     ctx.destroy();

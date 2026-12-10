@@ -13,8 +13,10 @@
 //! - [`Instance`] and [`Device`] are the raw handle + table, with **NO
 //!   Drop** — ash's exact posture (ash 0.38's Instance/Device implement no
 //!   Drop; destruction is only via the explicit destroy methods, which the
-//!   renderer calls at its 7 `destroy_instance` + 2 `destroy_device`
-//!   sites). [`Instance::destroy_instance`] / [`Device::destroy_device`]
+//!   renderer's creation ladders + the teardown manifest call — every site
+//!   exactly once per path; the inventory's historical tally (7
+//!   `destroy_instance` + 2 `destroy_device`) is the ash-era measurement).
+//!   [`Instance::destroy_instance`] / [`Device::destroy_device`]
 //!   are the ONE destruction owners each — never a second one.
 //! - [`SurfaceLoader`] / [`DebugUtilsLoader`] hold the parent instance
 //!   handle + their table (constructed at the context's creation cluster).
@@ -37,30 +39,34 @@
 //!   creation), `get_proc_addr` (the ash Instance veneer),
 //!   `get_device_proc_addr` (the DeviceTable loader + the ash Device
 //!   veneer), `enumerate_physical_devices`, `get_physical_device_properties`
-//!   (×2), `get_physical_device_queue_family_properties` (×2),
+//!   (the creation cluster ×2 + the L3h flips: the context's own
+//!   `pose_binding_limits`, sky_draw's and corner.rs's identical queries —
+//!   the last band's identical queries ride their own landings),
+//!   `get_physical_device_queue_family_properties` (×2),
 //!   `enumerate_device_extension_properties`, `create_device`,
-//!   `destroy_instance` (the 6 partial-init ladder rungs).
-//!   (`get_physical_device_format_properties` ×3 — the depth-format
-//!   pick's probes — ride the ash veneer TOO: pick_depth_format takes an
-//!   `&ash::Instance` (renderer.rs:789 passes `&ctx.instance`) — the
-//!   L3g audit's finding, folded: the wrapper's zero-caller method
-//!   deleted per the cleanliness law; the table field loads regardless.
-//!   `get_physical_device_image_format_properties` ×2 (textures.rs —
-//!   until its landing) and `get_physical_device_memory_properties` ×1
-//!   (the resources.rs site, landed at L3g as an INTERIOR seam — the
-//!   query rides the veneer until the CONTEXT-RESIDUE landing, the
-//!   L3g record's named collapse point) ride the ash veneer; the table
-//!   fields load regardless. L3g record: the
-//!   resources.rs site (@ `find_memory_type`) is an INTERIOR seam under
-//!   the lead's L3c ruling — our Instance wrapper carries no
-//!   memory-properties method and the context exposes no hand-rolled
-//!   Instance face (no field, no accessor — the FfiInstance is a `new()`
-//!   local), so an accessor for ONE site would be the coexistence
-//!   machinery that ruling rejected; the query rides the veneer exactly
-//!   as sky_draw's/corner.rs's identical property queries do, and the
-//!   memory-properties pair collapses at the context-residue landing
-//!   (the design §8 band that owns the context's field types), in one
-//!   stroke.)
+//!   `destroy_instance` (the partial-init ladder rungs + the teardown
+//!   manifest).
+//!   L3h clause (the context-residue landing — the instance-query trio
+//!   COLLAPSED + the format-properties regrow): the context's
+//!   `ffi_instance` field + `ffi_instance()` accessor landed (the L3c
+//!   ruling's deferred shape — the `create_instance` local BECOMES the
+//!   field: one construction, no re-resolution; the mirror of the
+//!   `ffi_device` twin), and `get_physical_device_format_properties` +
+//!   `get_physical_device_memory_properties` REGREW — both consumed the
+//!   moment they landed: the depth pick flipped onto the `&FfiInstance`
+//!   face (the three probes ride the wrapper — the L3g audit fold's
+//!   named regrow condition met), and sky_draw's/corner.rs's property
+//!   queries + resources.rs `find_memory_type`'s memory-properties query
+//!   flipped from the veneer onto the accessor (the identical trio the
+//!   L3g record flagged to collapse here, in one stroke; both table
+//!   fields' roundtrip batteries + signature probes pre-existed). The
+//!   one remaining instance-table property field WITHOUT a wrapper
+//!   method — `get_physical_device_image_format_properties` ×2
+//!   (textures.rs — until its landing) — rides the ash veneer; the table
+//!   field loads regardless. The ash `instance` veneer field itself
+//!   survives this landing (its remaining cross-file riders: textures.rs
+//!   ×2 + the last band's identical property queries — their own
+//!   landings).
 //! - [`Device`] — `handle`, `get_device_queue`, `create_pipeline_cache`,
 //!   `destroy_device` (the pipeline-cache ladder rung) + the L3a record
 //!   surface the scene_record migration grew (design §8's first consumer
@@ -96,8 +102,9 @@
 //!   missed its fourth member riding the multiline chain
 //!   `ctx.device`⏎`.wait_for_fences(…)` — the L2a/L3b/L3c/L3d class,
 //!   caught once more): `wait_for_fences`
-//!   (`destroy_device`'s manifest sibling `destroy_pipeline_cache` rides
-//!   the ash Device veneer at its site — the table field loads regardless) +
+//!   (`destroy_device`'s manifest sibling `destroy_pipeline_cache` rode
+//!   the ash Device veneer at its site back then — retired at L3h; the
+//!   L3h clause below enumerates the growth) +
 //!   the L3f record surface the swapchain migration grew (design §8's
 //!   seam-collapse landing — the module's measured receiver-typed set:
 //!   nine methods across swapchain.rs's build/destroy/recreate flow;
@@ -108,7 +115,8 @@
 //!   `create_framebuffer`, `destroy_framebuffer`, `destroy_image`,
 //!   `destroy_image_view`, `device_wait_idle` (the recreation's own
 //!   wait rode the ash veneer at the L3e era; this growth retires that
-//!   ride — the note's `destroy_pipeline_cache` half stays) + the L3g
+//!   ride; the L3e-era note's pending `destroy_pipeline_cache` half
+//!   stayed until the L3h clause retired it) + the L3g
 //!   record surface the resources migration grew (design §8's MID BAND
 //!   THIRD MODULE — the module's measured receiver-typed set: EIGHTEEN
 //!   methods across 38 device call sites — the one-shot staging
@@ -124,10 +132,18 @@
 //!   `end_command_buffer`, `create_fence`, `queue_submit`,
 //!   `destroy_fence`, `destroy_command_pool`, `create_buffer`,
 //!   `get_buffer_memory_requirements`, `bind_buffer_memory`,
-//!   `map_memory`, `cmd_copy_buffer` — plus the interior instance query
-//!   and `VulkanContext::allocate_memory`'s vk-typed info face, which
-//!   stay named seams (the L3c ruling's form / the un-migrated callers
-//!   constraining the signature).
+//!   `map_memory`, `cmd_copy_buffer` — PLUS the L3h clause (the
+//!   context-residue band — design §8's slice owning the context's own
+//!   field types): `destroy_pipeline_cache` (the ONE Device method
+//!   grown here — the teardown manifest's cache rung flipped off the
+//!   ash veneer; the two creation-ladder rungs + the manifest are
+//!   `destroy_device`'s callers now), with the module's remaining
+//!   interior rides taking their verdicts: the interior instance query
+//!   COLLAPSED (the sky_draw/corner/resources trio — the L3h instance
+//!   clause above), while `VulkanContext::allocate_memory`'s vk-typed
+//!   info face stays a named seam (its un-migrated callers —
+//!   textures.rs ×3 + swapchain.rs — constrain the signature; the
+//!   DeviceTable.allocate_memory field stays masked until then).
 //! - [`SurfaceLoader`] — `destroy_surface` (the ladders + the teardown
 //!   manifest), `get_physical_device_surface_support`,
 //!   `get_physical_device_surface_formats`,
@@ -561,6 +577,51 @@ impl Instance {
             types::Result::SUCCESS
         })
         .unwrap_or_default()
+    }
+
+    /// `vkGetPhysicalDeviceFormatProperties` — the depth-format pick's
+    /// three probes (the plain copy feeds the pure negotiation). L3h:
+    /// REGROWN and consumed — the depth pick flipped onto the
+    /// `&FfiInstance` face (the L3g audit fold's named regrow
+    /// condition: it returns THE MOMENT the context-residue landing
+    /// consumes the wrapper; the probes formerly rode the ash veneer
+    /// via `pick_depth_format`'s `&ash::Instance`).
+    pub fn get_physical_device_format_properties(
+        &self,
+        physical_device: types::PhysicalDevice,
+        format: types::Format,
+    ) -> types::FormatProperties {
+        let mut properties = types::FormatProperties::default();
+        // SAFETY: the live instance's table command; `physical_device` is
+        // this instance's enumerated device; `format` is a registry value;
+        // the call writes the caller's plain copy.
+        unsafe {
+            (self.table.get_physical_device_format_properties)(
+                physical_device,
+                format,
+                &mut properties,
+            )
+        };
+        properties
+    }
+
+    /// `vkGetPhysicalDeviceMemoryProperties` — the memory-type scan's
+    /// query (`find_memory_type`'s per-choice loop, L3h: the interior
+    /// instance seam COLLAPSED — the context's `ffi_instance` face
+    /// landed at the same landing, so the query has its one caller
+    /// here instead of riding the ash veneer).
+    pub fn get_physical_device_memory_properties(
+        &self,
+        physical_device: types::PhysicalDevice,
+    ) -> types::PhysicalDeviceMemoryProperties {
+        let mut properties = types::PhysicalDeviceMemoryProperties::default();
+        // SAFETY: the live instance's table command; `physical_device` is
+        // this instance's enumerated device; the call writes the caller's
+        // plain copy.
+        unsafe {
+            (self.table.get_physical_device_memory_properties)(physical_device, &mut properties)
+        };
+        properties
     }
 
     /// `vkEnumerateDeviceExtensionProperties` — the candidate device's
@@ -1828,10 +1889,25 @@ impl Device {
         };
     }
 
+    /// `vkDestroyPipelineCache` — the pipeline cache's ONE destruction
+    /// (L3h: the teardown manifest's rung — retired its ash-veneer ride;
+    /// `destroy_device`'s manifest sibling. The cache is a device object,
+    /// released BEFORE the device, after every pipeline state that used
+    /// it — the manifest's order; allocation callbacks null, the renderer's
+    /// standing choice).
+    pub fn destroy_pipeline_cache(&self, pipeline_cache: types::PipelineCache) {
+        // SAFETY: the device is this context's own and live (the caller
+        // owns the exactly-once discipline); allocation callbacks null;
+        // every pipeline state that used the cache was already destroyed
+        // (the manifest's order — the Renderer's drop ladder precedes
+        // teardown).
+        unsafe { (self.table.destroy_pipeline_cache)(self.handle, pipeline_cache, null()) };
+    }
+
     /// `vkDestroyDevice` — the ONE device destruction (NO Drop on this
-    /// wrapper — ash's exact posture; the pipeline-cache ladder rung is
-    /// this phase's caller; the teardown manifest rides the ash Device
-    /// veneer — same raw handle, same exactly-once discipline).
+    /// wrapper — ash's exact posture; the pipeline-cache ladder rung AND
+    /// the teardown manifest are its callers — each path exactly once,
+    /// the two rungs mutually exclusive by construction).
     pub fn destroy_device(&self) {
         // SAFETY: the device is this context's own and live (the caller
         // owns the exactly-once discipline); allocation callbacks null;

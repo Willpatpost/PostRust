@@ -49,32 +49,25 @@ pub(super) fn find_memory_type(
     type_bits: u32,
     properties: types::MemoryPropertyFlags,
 ) -> Option<u32> {
-    // Interior seam (design §9 — the L2 artifact §3 seam 1; the lead's
-    // L3c ruling): the instance-level memory-properties query rides the
-    // ash Instance veneer — our Instance wrapper carries no
-    // memory-properties method and the context exposes no hand-rolled
-    // Instance face (no field, no accessor: the FfiInstance is a `new()`
-    // local — an accessor for ONE site would be the coexistence
-    // machinery the ruling rejected), so the query rides the veneer,
-    // whose closure rides our GIPA (the same loader pointer ash would
-    // load). Identical to sky_draw's/corner.rs's property queries — ALL
-    // collapse at the context-residue landing (the design §8 band that
-    // owns the context's field types), in one stroke.
-    // SAFETY: ash FFI — an instance-level query on the context's
-    // own live handles (the manifest's Lifetime invariant); the
-    // memory properties are a plain copy this scan reads.
-    let memory_properties = unsafe {
-        ctx.instance
-            .get_physical_device_memory_properties(ctx.physical_device)
-    };
+    // COLLAPSED at the context-residue landing (L3h — the L3g record's
+    // named collapse point, the L3c ruling's form): the context's
+    // `ffi_instance` face landed (the `create_instance` local BECAME
+    // the field), so this instance-level memory-properties query rides
+    // our instance chain — the wrapper carries the unsafe inside; the
+    // manifest's Lifetime invariant (the context's own live handles) is
+    // unchanged, and the memory properties are a plain copy this scan
+    // reads. The field's ash handle converts at the edge (value-
+    // identical raw seam); the queried flags are this module's own
+    // currency now — the L3g edge round-trip is deleted, not
+    // accumulated (`contains` is the registry's own subset check — the
+    // identical formula).
+    let memory_properties =
+        ctx.ffi_instance()
+            .get_physical_device_memory_properties(types::PhysicalDevice::from_raw(
+                ctx.physical_device.as_raw(),
+            ));
     for (index, memory_type) in memory_properties.memory_types.iter().enumerate() {
-        // The queried flags convert ash→ffi at this seam's edge; the
-        // ffi transcription's `contains` is the registry's own subset
-        // check (the identical formula — the value-identical round-trip).
-        if type_bits & (1 << index) != 0
-            && types::MemoryPropertyFlags::from_raw(memory_type.property_flags.as_raw())
-                .contains(properties)
-        {
+        if type_bits & (1 << index) != 0 && memory_type.property_flags.contains(properties) {
             return Some(index as u32);
         }
     }
