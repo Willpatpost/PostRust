@@ -252,9 +252,17 @@ pub struct ProjectService {
     ops: OpStack,
     #[cfg(feature = "presentation")]
     history: JournalUndo,
-    /// The recovery default for the D2 single-object compatibility
-    /// view when the authored document is empty (the same born
-    /// object the v1 walk returns for an unfounded scene chain).
+    /// The D2 single-object compatibility view's stand-in for the
+    /// EXPLICITLY-EMPTIED document (OD-1's owner-ruled product
+    /// state — deletion-to-empty): the born default, the same value
+    /// the v1 walk returned for an unfounded chain. The v2 walk's
+    /// unfounded chain holds that object for real (a one-object
+    /// document), so this stand-in serves only the emptied shape —
+    /// a READ-ONLY presentation convenience. Every write door is
+    /// explicit about the empty scene and refuses by name (the
+    /// edit channel, the raw save's structure law, the asset
+    /// attach), so nothing the stand-in presents can reach the
+    /// journal. D3's stable selection replaces the view.
     empty_object: SceneObject,
     /// Set when an append's outcome is `Unknown`: the honest state
     /// is "reopen to reconcile", never a guessed success/failure.
@@ -378,9 +386,18 @@ impl ProjectService {
         &self.runtime.director
     }
 
-    /// The D2 single-object compatibility view. D3 replaces this
-    /// with stable selection over [`Self::document`]'s collection;
-    /// the service never hands out a mutable object.
+    /// The D2 single-object compatibility view: the first held
+    /// object, or — for the explicitly-emptied document (OD-1's
+    /// deletion-to-empty product state) — the born-default
+    /// stand-in, the v1 unfounded-chain presentation precedent.
+    /// The stand-in is READ-ONLY presentation: every write door
+    /// (the edit channel, the raw save, the asset attach) refuses
+    /// on the empty scene by name, so the emptied state is never
+    /// fabricated back into the journal, and the document's own
+    /// collection views ([`Self::objects`], [`Self::object_with`])
+    /// carry the explicit truth. D3 replaces this view with stable
+    /// selection over [`Self::document`]'s collection; the service
+    /// never hands out a mutable object.
     pub fn object(&self) -> &SceneObject {
         self.document
             .objects()
@@ -2063,6 +2080,101 @@ mod tests {
         let reopened = ProjectService::open(&dir).unwrap();
         assert_eq!(reopened.document(), &document);
         reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (P2-2, the external review's finding): the empty
+    /// scene is EXPLICIT at every door that consumes the D2
+    /// single-object compatibility view. Deletion-to-empty is
+    /// OD-1's owner-ruled product state (a real count-0 revision on
+    /// the journal), and the boundary must not alias it onto the
+    /// born default: `object()`'s stand-in is the documented
+    /// read-only D2 presentation shape (D3's stable selection
+    /// replaces it), while every WRITE door refuses on the empty
+    /// document BY NAME — the edit channel names the missing id,
+    /// the raw save refuses the structural change, and the asset
+    /// attach names the empty scene itself (never the fabricated
+    /// stand-in's unknown-id confusion the base tree produced).
+    /// No door fabricates data: nothing an emptied scene presents
+    /// ever reaches the journal.
+    #[test]
+    fn the_empty_scene_is_explicit_at_every_door() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let born = service.object().clone();
+
+        // Deletion-to-empty: OD-1's product state, a real revision.
+        service.remove_object(1).unwrap();
+        assert!(service.document().objects().is_empty());
+        service.close().unwrap();
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        assert!(
+            reopened.document().objects().is_empty(),
+            "the count-0 revision reopens as the empty scene"
+        );
+
+        // The D2 compatibility view's DOCUMENTED shape: the born
+        // default stands in for the empty scene (read-only; the
+        // v1-unfounded-chain presentation precedent) — pinned here
+        // as the contract D3's stable-selection rework replaces.
+        assert_eq!(reopened.object(), &born);
+        // The document's own collection views carry the explicit
+        // truth.
+        assert!(reopened.objects().is_empty());
+        assert!(reopened.object_with(1).is_none());
+        assert!(reopened.asset_references().is_empty());
+
+        // THE EDIT DOOR names the missing object.
+        let edit = reopened
+            .apply_edit(EditOp::MoveObject {
+                id: 1,
+                translation: [1.0, 0.0, 0.0],
+            })
+            .unwrap_err();
+        assert_eq!(
+            edit,
+            ServiceError::Refusal("the scene has no object with ID 1".to_owned())
+        );
+        // THE RAW-SAVE DOOR refuses the structural change.
+        let mut phantom = born.clone();
+        phantom.translation = [9.0, 0.0, 0.0];
+        let one_object = SceneDocument::from_v1_object(&phantom).unwrap();
+        let structural = reopened.save_document(&one_object).unwrap_err();
+        assert_eq!(
+            structural,
+            ServiceError::Refusal(
+                "the authored scene save changes the document structure outside the \
+                 service's edit operations"
+                    .to_owned()
+            )
+        );
+        // THE ASSET-ATTACH DOOR names the empty scene itself — at
+        // the base tree it cloned the compatibility stand-in and
+        // refused with the fabricated object's unknown-id (the
+        // review's indistinguishability: the emptied scene read as
+        // a born crate that then was not there).
+        let bytes = admitted_asset("postrust/test-asset/1", b"mesh-bytes");
+        let reference = reopened
+            .register_asset(AssetKind::StaticMesh, bytes)
+            .unwrap()
+            .reference;
+        let attach = reopened.attach_asset(reference).unwrap_err();
+        assert_eq!(
+            attach,
+            ServiceError::Refusal(
+                "the empty scene holds no object to reference assets on — create an \
+                 object first"
+                    .to_owned()
+            )
+        );
+
+        // Nothing was fabricated: the head still stores the empty
+        // document after the refusal storm.
+        reopened.close().unwrap();
+        let rechecked = ProjectService::open(&dir).unwrap();
+        assert!(rechecked.document().objects().is_empty());
+        rechecked.close().unwrap();
         remove_scratch_root(&root);
     }
 
