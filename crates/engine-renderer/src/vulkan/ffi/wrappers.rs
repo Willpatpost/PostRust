@@ -38,10 +38,14 @@
 //!   `get_device_proc_addr` (the DeviceTable loader + the ash Device
 //!   veneer), `enumerate_physical_devices`, `get_physical_device_properties`
 //!   (×2), `get_physical_device_queue_family_properties` (×2),
-//!   `get_physical_device_format_properties` (×3 — the depth-format pick),
 //!   `enumerate_device_extension_properties`, `create_device`,
 //!   `destroy_instance` (the 6 partial-init ladder rungs).
-//!   (`get_physical_device_image_format_properties` ×2 and
+//!   (`get_physical_device_format_properties` ×3 — the depth-format
+//!   pick's probes — ride the ash veneer TOO: pick_depth_format takes an
+//!   `&ash::Instance` (renderer.rs:789 passes `&ctx.instance`) — the
+//!   L3g audit's finding, folded: the wrapper's zero-caller method
+//!   deleted per the cleanliness law; the table field loads regardless.
+//!   `get_physical_device_image_format_properties` ×2 and
 //!   `get_physical_device_memory_properties` ×1 ride the ash veneer at
 //!   their cross-file sites — textures.rs/resources.rs — until their
 //!   landings; the table fields load regardless. L3g record: the
