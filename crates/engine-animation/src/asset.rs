@@ -424,7 +424,16 @@ impl ClipAsset {
 /// or IMPORTED as finite full matrices (a rotated bind pose). One
 /// admitted skeleton serves every instance and every evaluation
 /// batch: the bind data is constructed exactly once, here.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// VALUE EQUALITY (the round-2 review's LOW, restored to the base
+/// semantics): two skeletons are equal when their JOINTS and their
+/// RETAINED MATRICES are equal — a computed bind and an imported
+/// copy of the same matrices are the same VALUE. The bind
+/// PROVENANCE ([`Self::binds_imported`]) is deliberately excluded
+/// from equality: it is canonical-form metadata (what the source
+/// encode writes), not value identity, and the base tree's derived
+/// equality never saw it.
+#[derive(Debug, Clone)]
 pub struct SkeletonAsset {
     joints: Vec<Joint>,
     inv_bind: Vec<[[f32; 4]; 4]>,
@@ -432,8 +441,17 @@ pub struct SkeletonAsset {
     /// case) rather than computed from the rest chain — the
     /// provenance a canonical source form encodes so an
     /// imported-bind asset round-trips to the SAME matrices (R4-1b's
-    /// skin source form is the first consumer).
+    /// skin source form is the first consumer). Excluded from
+    /// [`PartialEq`] (see the struct doc).
     binds_imported: bool,
+}
+
+/// The base semantics, spelled: joints and matrices — the
+/// provenance excluded (see the struct doc).
+impl PartialEq for SkeletonAsset {
+    fn eq(&self, other: &Self) -> bool {
+        self.joints == other.joints && self.inv_bind == other.inv_bind
+    }
 }
 
 impl SkeletonAsset {
@@ -2192,6 +2210,32 @@ mod tests {
         // The fixture passed its own admission gate (a regression
         // here would have panicked at rig construction instead).
         assert_eq!(a.skeleton, crate::humanoid_skeleton());
+    }
+
+    /// The VALUE-EQUALITY semantics (the R4-1b round-2 review's LOW,
+    /// pinned so it cannot drift again): a computed bind and an
+    /// IMPORTED copy of the same matrices are the same VALUE — the
+    /// provenance flag is canonical-form metadata, excluded from
+    /// equality. (RED at the round-1 head, where the derived
+    /// PartialEq included the flag and these compared unequal.)
+    #[test]
+    fn computed_and_imported_copies_of_the_same_binds_are_equal_values() {
+        let joints = [Joint {
+            parent: None,
+            pivot: [0.0, 1.0, 0.0],
+        }];
+        let computed = SkeletonAsset::new(&joints).expect("the single joint admits");
+        let imported = SkeletonAsset::with_inverse_binds(&joints, computed.inverse_binds())
+            .expect("the same matrices admit as imported");
+        assert_ne!(
+            computed.binds_imported(),
+            imported.binds_imported(),
+            "the provenance accessor still distinguishes the two forms"
+        );
+        assert_eq!(
+            computed, imported,
+            "value equality is the joints and the matrices, not the provenance"
+        );
     }
 
     #[test]

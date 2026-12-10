@@ -86,12 +86,32 @@
 
 use crate::asset::{ClipAsset, SkeletonAsset};
 use crate::{HUMANOID_JOINTS, JointPose, SkinnedVertex};
+
 /// One pose block in the renderer's palette shape: 11 column-major
 /// skin matrices (the compatibility stride — the admitted joint
 /// count, by this boundary's palette rule). The same type
 /// engine-slice's population evaluators emit and
 /// `engine_renderer`'s `repack_poses` packs.
 pub type PoseBlock = [[[f32; 4]; 4]; HUMANOID_JOINTS];
+
+/// The admitted skin's mesh vertex-count ceiling (FA-05, the
+/// round-2 review's encode/decode asymmetry closure): the boundary
+/// refuses a mesh above this count, so an asset constructed through
+/// the public value ops ALWAYS encodes to a payload the canonical
+/// source form's decode accepts (the wire's `read_count` consumes
+/// this same constant — one bound, both doors, never divergent).
+/// The fixture's mesh is 396 vertices; the ceiling is the source
+/// form's documented budget.
+pub const MAX_SKIN_MESH_VERTICES: usize = 65_536;
+
+/// The admitted skin's clip keyframe-count ceiling (FA-05, the same
+/// closure on the timeline half): the boundary refuses a track above
+/// this count. The animation CORE's [`crate::asset::ClipAsset`]
+/// deliberately stays unbounded (its own long-track domain — the
+/// 4096-key binary-search tests); this bound belongs to the SKIN
+/// asset form whose canonical bytes must decode, and the layering
+/// keeps the core free of the source form's budget.
+pub const MAX_SKIN_CLIP_KEYFRAMES: usize = 4096;
 
 /// The typed skin-admission refusal (R4-1b: the whole asset —
 /// skeleton, mesh, clip — refuses at the boundary, never at
@@ -101,6 +121,19 @@ pub type PoseBlock = [[[f32; 4]; 4]; HUMANOID_JOINTS];
 pub enum SkinAdmissionError {
     /// A mesh with no vertices — a skin that binds nothing.
     EmptyMesh,
+    /// The mesh's vertex count is above the boundary's documented
+    /// ceiling ([`MAX_SKIN_MESH_VERTICES`]) — the FA-05 closure: an
+    /// admitted asset must always encode to bytes the canonical
+    /// source form's decode accepts, and the source form's vertex
+    /// count is bounded, so the boundary refuses above it (the
+    /// wire's `read_count` consumes the same constant — one bound,
+    /// both doors).
+    TooManyVertices {
+        /// The mesh's vertex count.
+        count: usize,
+        /// The ceiling ([`MAX_SKIN_MESH_VERTICES`]).
+        bound: usize,
+    },
     /// The skeleton's joint count is not the shipped GPU palette's
     /// fixed stride (11): a pose block for it cannot be represented
     /// in the palette the skinned shader indexes. The CPU oracles
@@ -121,6 +154,19 @@ pub enum SkinAdmissionError {
         skeleton: usize,
         /// The clip's track joint count.
         clip: usize,
+    },
+    /// The clip's keyframe count is above the boundary's documented
+    /// ceiling ([`MAX_SKIN_CLIP_KEYFRAMES`]) — the FA-05 closure on
+    /// the timeline half (the same one-bound-both-doors law as
+    /// [`SkinAdmissionError::TooManyVertices`]). The animation
+    /// core's own clip admission deliberately stays unbounded; this
+    /// bound belongs to the skin asset form whose canonical bytes
+    /// must decode.
+    TooManyKeyframes {
+        /// The clip's keyframe count.
+        keyframes: usize,
+        /// The ceiling ([`MAX_SKIN_CLIP_KEYFRAMES`]).
+        bound: usize,
     },
     /// A weighted vertex joint index outside the skeleton — the
     /// plan's invalid-index class. Zero-weight slots are not
@@ -179,6 +225,12 @@ impl std::fmt::Display for SkinAdmissionError {
             SkinAdmissionError::EmptyMesh => {
                 write!(f, "the skin admits no mesh: a vertex list is required")
             }
+            SkinAdmissionError::TooManyVertices { count, bound } => write!(
+                f,
+                "the mesh carries {count} vertices, above the boundary's documented \
+                 {bound}-vertex ceiling — an admitted skin must encode to bytes the \
+                 source form's decode accepts"
+            ),
             SkinAdmissionError::PaletteUnrepresentable {
                 joint_count,
                 gpu_joint_count,
@@ -192,6 +244,12 @@ impl std::fmt::Display for SkinAdmissionError {
                 f,
                 "the clip poses {clip} joints but the skeleton admits {skeleton} — the \
                  track and the rig must name the same joint count"
+            ),
+            SkinAdmissionError::TooManyKeyframes { keyframes, bound } => write!(
+                f,
+                "the clip carries {keyframes} keyframes, above the boundary's documented \
+                 {bound}-keyframe ceiling — an admitted skin must encode to bytes the \
+                 source form's decode accepts"
             ),
             SkinAdmissionError::JointIndexOutOfBounds {
                 vertex,
@@ -305,10 +363,12 @@ impl SkinAsset {
     /// Admits the assembled asset. The parts are ALREADY admitted
     /// (constructed through their own fallible admissions — the
     /// #220 forms, consumed); this gate owns the BOUND between them
-    /// and the mesh: the palette representability, the track/joint
-    /// count match, and the per-vertex index/finiteness/weight
-    /// sweep, in that documented order, refusing typed before any
-    /// part is retained.
+    /// and the mesh: the mesh and timeline count ceilings (the FA-05
+    /// closure — see [`MAX_SKIN_MESH_VERTICES`] /
+    /// [`MAX_SKIN_CLIP_KEYFRAMES`]), the palette representability,
+    /// the track/joint count match, and the per-vertex
+    /// index/finiteness/weight sweep, in that documented order,
+    /// refusing typed before any part is retained.
     pub fn admit(
         skeleton: SkeletonAsset,
         mesh: Vec<SkinnedVertex>,
@@ -316,6 +376,19 @@ impl SkinAsset {
     ) -> Result<Self, SkinAdmissionError> {
         if mesh.is_empty() {
             return Err(SkinAdmissionError::EmptyMesh);
+        }
+        // THE FA-05 CEILINGS (the round-2 review's asymmetry
+        // closure): the mesh and timeline counts are bounded at the
+        // boundary by the SAME constants the canonical source form's
+        // decode enforces, so an admitted asset always encodes to
+        // bytes its own decoder accepts — the encode never writes
+        // what the decode refuses, structurally (no dead defensive
+        // check on the encode side: its input is an admitted asset).
+        if mesh.len() > MAX_SKIN_MESH_VERTICES {
+            return Err(SkinAdmissionError::TooManyVertices {
+                count: mesh.len(),
+                bound: MAX_SKIN_MESH_VERTICES,
+            });
         }
         let joint_count = skeleton.joint_count();
         if joint_count != HUMANOID_JOINTS {
@@ -328,6 +401,12 @@ impl SkinAsset {
             return Err(SkinAdmissionError::TrackJointCountMismatch {
                 skeleton: joint_count,
                 clip: clip.joint_count(),
+            });
+        }
+        if clip.keyframes().len() > MAX_SKIN_CLIP_KEYFRAMES {
+            return Err(SkinAdmissionError::TooManyKeyframes {
+                keyframes: clip.keyframes().len(),
+                bound: MAX_SKIN_CLIP_KEYFRAMES,
             });
         }
         for (vertex, v) in mesh.iter().enumerate() {
@@ -704,6 +783,66 @@ mod tests {
         assert_eq!(
             SkinAsset::admit(skeleton, weighted, clip),
             Err(SkinAdmissionError::NegativeWeight { vertex: 0, slot: 1 })
+        );
+    }
+
+    /// THE FA-05 CEILING BOUNDARY SHAPES (the round-2 review's RED
+    /// tests): the mesh at exactly 65,536 vertices ADMITS and one
+    /// past refuses typed; the clip at exactly 4,096 keyframes
+    /// ADMITS and one past refuses typed — the boundary and the
+    /// canonical source form's decode share the one bound, so an
+    /// admitted asset never encodes to bytes its own decoder
+    /// refuses.
+    #[test]
+    fn the_mesh_and_timeline_ceilings_admit_at_and_refuse_past() {
+        let skeleton = SkeletonAsset::new(&crate::humanoid_skeleton()).unwrap();
+        let clip = ClipAsset::from_compat(&crate::walk_clip()).unwrap();
+        let vertex = || SkinnedVertex {
+            pos: [0.0, 1.0, 0.0],
+            normal: [0.0, 1.0, 0.0],
+            uv: [0.0, 0.0],
+            joints: [0, 0, 0, 0],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        // The mesh at the ceiling admits.
+        let at_ceiling: Vec<SkinnedVertex> =
+            (0..MAX_SKIN_MESH_VERTICES).map(|_| vertex()).collect();
+        assert_eq!(at_ceiling.len(), MAX_SKIN_MESH_VERTICES);
+        assert!(SkinAsset::admit(skeleton.clone(), at_ceiling, clip.clone()).is_ok());
+        // One past refuses typed.
+        let mut over = Vec::with_capacity(MAX_SKIN_MESH_VERTICES + 1);
+        over.extend((0..MAX_SKIN_MESH_VERTICES).map(|_| vertex()));
+        over.push(vertex());
+        assert_eq!(
+            SkinAsset::admit(skeleton.clone(), over, clip.clone()),
+            Err(SkinAdmissionError::TooManyVertices {
+                count: MAX_SKIN_MESH_VERTICES + 1,
+                bound: MAX_SKIN_MESH_VERTICES,
+            })
+        );
+
+        // The timeline at the ceiling admits (the animation core's
+        // own 4096-key long-track domain rides the boundary's bound
+        // exactly); one past refuses typed.
+        let keyframe = |i: usize| {
+            humanoid_keyframe(i as f32 / (MAX_SKIN_CLIP_KEYFRAMES as f32 + 1.0), |_| {
+                rest_joint()
+            })
+        };
+        let at_ceiling: Vec<_> = (0..MAX_SKIN_CLIP_KEYFRAMES).map(keyframe).collect();
+        assert_eq!(at_ceiling.len(), MAX_SKIN_CLIP_KEYFRAMES);
+        let at_ceiling =
+            ClipAsset::new(1.0, at_ceiling).expect("the core admits the at-ceiling track");
+        assert!(SkinAsset::admit(skeleton.clone(), vec![vertex()], at_ceiling.clone()).is_ok());
+        let mut over: Vec<_> = (0..MAX_SKIN_CLIP_KEYFRAMES).map(keyframe).collect();
+        over.push(keyframe(MAX_SKIN_CLIP_KEYFRAMES));
+        let over = ClipAsset::new(1.0, over).expect("the core itself stays unbounded");
+        assert_eq!(
+            SkinAsset::admit(skeleton, vec![vertex()], over),
+            Err(SkinAdmissionError::TooManyKeyframes {
+                keyframes: MAX_SKIN_CLIP_KEYFRAMES + 1,
+                bound: MAX_SKIN_CLIP_KEYFRAMES,
+            })
         );
     }
 

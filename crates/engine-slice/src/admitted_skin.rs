@@ -81,17 +81,17 @@ const SKIN_SOURCE_VERSION: u32 = 1;
 /// admit cannot ride the source form either).
 const MAX_SOURCE_JOINTS: u64 = engine_animation::asset::MAX_PALETTE_JOINTS as u64;
 
-/// The source form's vertex-count ceiling (documented, checked
-/// before any allocation trusts the count — the wire discipline).
-/// The fixture's mesh is 396 vertices; real imported skins sit far
-/// below this bound.
-pub const MAX_SOURCE_VERTICES: u64 = 65_536;
+/// The source form's vertex-count ceiling — the typed boundary's own
+/// bound, single-sourced there ([`MAX_SKIN_MESH_VERTICES`]) and
+/// consumed here (the FA-05 one-bound-both-doors law: the boundary
+/// refuses an asset whose mesh exceeds it, so the wire never carries
+/// a count the decode would refuse).
+pub const MAX_SOURCE_VERTICES: u64 = engine_animation::gltf_skin::MAX_SKIN_MESH_VERTICES as u64;
 
-/// The source form's keyframe-count ceiling (documented, checked
-/// before any allocation trusts the count). The fixture's clip is 4
-/// keyframes; the core's binary-search sampler serves long tracks,
-/// and this bound keeps the source form's footprint honest.
-const MAX_SOURCE_KEYFRAMES: u64 = 4096;
+/// The source form's keyframe-count ceiling — the typed boundary's
+/// own bound, single-sourced there ([`MAX_SKIN_CLIP_KEYFRAMES`]) and
+/// consumed here (the same one-bound law on the timeline half).
+const MAX_SOURCE_KEYFRAMES: u64 = engine_animation::gltf_skin::MAX_SKIN_CLIP_KEYFRAMES as u64;
 
 /// The typed skin-source refusal: a wire refusal (domain, version,
 /// count ceiling, truncation — the house `Decoder`'s own errors), a
@@ -438,6 +438,9 @@ pub fn encode_skin_source(skin: &SkinAsset) -> Vec<u8> {
             for component in pose.delta_pos {
                 encoder.write_u32(component.to_bits());
             }
+            // The turn words: the u16 range only (the CANONICAL form
+            // — the decode refuses a nonzero high half, so the
+            // encode's output is always the decodable spelling).
             for turns in pose.delta_turns {
                 encoder.write_u32(u32::from(turns as u16));
             }
@@ -564,9 +567,9 @@ pub fn decode_skin_source(bytes: &[u8]) -> Result<SkinAsset, SkinSourceError> {
                 f32::from_bits(decoder.read_u32()?),
             ];
             let delta_turns = [
-                decoder.read_u32()? as u16 as i16,
-                decoder.read_u32()? as u16 as i16,
-                decoder.read_u32()? as u16 as i16,
+                read_turn_word(&mut decoder)?,
+                read_turn_word(&mut decoder)?,
+                read_turn_word(&mut decoder)?,
             ];
             pose.push(JointPose {
                 delta_pos,
@@ -578,6 +581,26 @@ pub fn decode_skin_source(bytes: &[u8]) -> Result<SkinAsset, SkinSourceError> {
     decoder.finish()?;
     let clip = ClipAsset::new(duration, keyframes)?;
     Ok(SkinAsset::admit(skeleton, mesh, clip)?)
+}
+
+/// Reads one turn word — the wire form of an i16 turn fraction.
+///
+/// CANONICAL FORM (the round-2 review's aliasing closure): the word
+/// is `u32`-wide (the house `Encoder` has no `u16` write) but
+/// carries only the `u16` range — the high half MUST be zero. A
+/// word with high bits set would truncate to the SAME i16 (the
+/// decode succeeding) while hashing differently and re-encoding
+/// differently — a noncanonical alias of one semantic asset under
+/// many content identities, exactly what the canonical-wire law
+/// refuses. Refused typed, never repaired (the scene form's own
+/// law for noncanonical collections).
+fn read_turn_word(decoder: &mut Decoder) -> Result<i16, SaveError> {
+    let word = decoder.read_u32()?;
+    let low = word as u16;
+    if u32::from(low) != word {
+        return Err(SaveError::Integrity("skin-source/noncanonical-turn-word"));
+    }
+    Ok(low as i16)
 }
 
 /// The fixture's canonical source bytes (the asset's file form).

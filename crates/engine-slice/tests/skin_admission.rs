@@ -359,6 +359,90 @@ fn the_skin_source_round_trips_through_the_canonical_form() {
         refusal.to_string().contains("not finite"),
         "the boundary's finiteness refusal carries through: {refusal}"
     );
+
+    // THE NONCANONICAL TURN WORD (the round-2 review's aliasing
+    // closure, RED at the round-1 head): setting the high half of a
+    // turn word used to truncate to the SAME i16 — one semantic
+    // asset aliased under many content identities, re-encoding
+    // differently. The canonical-wire law refuses it typed, never
+    // repairs it.
+    let mut noncanonical = bytes.clone();
+    let turn_at = first_turn_word_offset(&noncanonical);
+    let word = u32::from_le_bytes(noncanonical[turn_at..turn_at + 4].try_into().unwrap());
+    let doctored_word = word | 0x0001_0000;
+    assert_ne!(
+        doctored_word, word,
+        "the doctoring sets a high bit the canonical form never carries"
+    );
+    noncanonical[turn_at..turn_at + 4].copy_from_slice(&doctored_word.to_le_bytes());
+    let refusal = decode_skin_source(&noncanonical).unwrap_err();
+    assert!(
+        refusal.to_string().contains("noncanonical-turn-word"),
+        "the noncanonical turn word refuses typed: {refusal}"
+    );
+}
+
+/// Locates the first keyframe's first turn word inside the canonical
+/// bytes (the probe form the noncanonical-word witness uses — the
+/// layout is fixed, so the offset is derived by parsing the header
+/// the same way the decode does, then walking the mesh and the clip
+/// header).
+fn first_turn_word_offset(bytes: &[u8]) -> usize {
+    let mesh_start = mesh_vertex_field_offset(bytes);
+    // The vertex count word (u64 LE) sits immediately before the
+    // first vertex's fields (the mesh_vertex_field_offset helper
+    // returns the position AFTER it).
+    let vertices = u64::from_le_bytes(bytes[mesh_start - 8..mesh_start].try_into().unwrap());
+    // Past the mesh (16 u32 words per vertex: 3 pos + 3 normal + 2
+    // uv + 4 joint indices + 4 weights): the duration word, the
+    // keyframe count (u64 — 2 words), keyframe 0's time, then joint
+    // 0's three delta_pos words — the next word is the first turn
+    // word.
+    let words_after_mesh = 16 * vertices as usize + 7;
+    mesh_start + 4 * words_after_mesh
+}
+
+/// THE FA-05 CEILING CLOSURE at the source form's boundary shapes
+/// (the round-2 review's encode/decode asymmetry): the at-ceiling
+/// asset — 65,536 vertices and 4,096 keyframes, the largest the
+/// boundary admits — encodes to bytes its own decode accepts and
+/// round-trips to the SAME asset. The encode never writes what the
+/// decode refuses, at any admitted shape.
+#[test]
+fn the_at_ceiling_asset_round_trips_through_the_source_form() {
+    use engine_animation::gltf_skin::{MAX_SKIN_CLIP_KEYFRAMES, MAX_SKIN_MESH_VERTICES, SkinAsset};
+    use engine_animation::{JointPose, SkinnedVertex};
+
+    let vertex = SkinnedVertex {
+        pos: [0.0, 1.0, 0.0],
+        normal: [0.0, 1.0, 0.0],
+        uv: [0.0, 0.0],
+        joints: [0, 0, 0, 0],
+        weights: [1.0, 0.0, 0.0, 0.0],
+    };
+    let mesh: Vec<SkinnedVertex> = (0..MAX_SKIN_MESH_VERTICES).map(|_| vertex).collect();
+    let keyframes: Vec<_> = (0..MAX_SKIN_CLIP_KEYFRAMES)
+        .map(|i| engine_animation::asset::AssetKeyframe {
+            time: i as f32 / (MAX_SKIN_CLIP_KEYFRAMES as f32 + 1.0),
+            pose: vec![
+                JointPose {
+                    delta_pos: [0.0, i as f32, 0.0],
+                    delta_turns: [0; 3],
+                };
+                engine_animation::HUMANOID_JOINTS
+            ],
+        })
+        .collect();
+    let clip =
+        engine_animation::asset::ClipAsset::new(1.0, keyframes).expect("the core admits the track");
+    let skeleton = engine_slice::admitted_skin::pusher_skeleton();
+    let skin = SkinAsset::admit(skeleton, mesh, clip)
+        .expect("the at-ceiling asset admits through the boundary");
+    let bytes = encode_skin_source(&skin);
+    let decoded = decode_skin_source(&bytes)
+        .expect("the at-ceiling bytes decode — the encode never writes what the decode refuses");
+    assert_eq!(decoded, skin);
+    assert_eq!(encode_skin_source(&decoded), bytes);
 }
 
 /// Locates the mesh section's first vertex position field inside
