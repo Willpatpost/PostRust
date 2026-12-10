@@ -8,9 +8,11 @@
 //!   registry tag v1.3.281, cross-checked against ash 0.38.0+1.3.281
 //!   (never transcribed from it).
 //! - [`tables`] — the function-pointer tables (§3): Entry/Instance/Device/
-//!   Surface/DebugUtils, fail-closed loaders over the resolver seam.
-//! - [`wrappers`] — the Entry/Instance/Device wrappers + the two extension
-//!   loaders (§5-§6): the thin owned surfaces the creation path rides.
+//!   Surface/Swapchain/DebugUtils, fail-closed loaders over the resolver
+//!   seam (the SwapchainTable landed at L3f — design §5's deferred loader).
+//! - [`wrappers`] — the Entry/Instance/Device wrappers + the three extension
+//!   loaders (§5-§6: Surface, Swapchain, DebugUtils): the thin owned
+//!   surfaces the creation path and the migrated consumers ride.
 //!
 //! The ABI parity battery lives in the `abi` test module. This tree sits
 //! under `vulkan.rs`'s scoped `#![allow(unsafe_code)]` — the crate's only

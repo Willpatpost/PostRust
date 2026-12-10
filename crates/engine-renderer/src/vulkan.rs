@@ -15,9 +15,11 @@
 //!
 //! **Lifetime** — every Vulkan call happens while its owning context is
 //! alive. The SDL-created surface outlives the instance teardown by being
-//! destroyed (via `khr::surface::Instance::destroy_surface`) **before**
-//! `destroy_instance`. No borrowed Vulkan reference escapes this module;
-//! the safe API exposes only copies, counts, and strings.
+//! destroyed (via the context's `surface_loader.destroy_surface` — the
+//! hand-rolled SurfaceLoader, L2's chain; the ash `khr::surface` loader
+//! died at the L3f seam collapse) **before** `destroy_instance`. No
+//! borrowed Vulkan reference escapes this module; the safe API exposes
+//! only copies, counts, and strings.
 //!
 //! **Synchronization** — classic frames-in-flight (2 slots): each slot owns
 //! one command buffer, one `image_available` semaphore, and one
