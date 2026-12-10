@@ -43,6 +43,16 @@ pub fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
 /// the world upside down (the owner-reported 2026-11-17 defect — a
 /// world point above the camera landed at the BOTTOM of the screen).
 pub fn perspective(fov_y_radians: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    // Host `tan`, deliberately: engine-core's bit-portable route
+    // exposes `sin`/`cos` only, and an `s/c` quotient is not
+    // bit-identical to libm `tan` — swapping it would move the
+    // projection (and the pick ray's shared half-fov) by a
+    // documented-but-unrequired amount. `pointer_ray` computes the
+    // same half-angle: `(deg/2).to_radians()` and
+    // `deg.to_radians()/2` are bit-identical for f32, so both sites
+    // call the same host `tan` on the same bits and the
+    // projection/pick identity is the shared host call; the residual
+    // is recorded for a future bit-portable-tan decision.
     let focal = 1.0 / (fov_y_radians / 2.0).tan();
     let mut matrix = [[0.0; 4]; 4];
     matrix[0][0] = focal / aspect;
@@ -54,7 +64,11 @@ pub fn perspective(fov_y_radians: f32, aspect: f32, near: f32, far: f32) -> Mat4
 }
 
 fn rotation_x(radians: f32) -> Mat4 {
-    let (cos, sin) = (radians.cos(), radians.sin());
+    // The engine's bit-portable pair (residual-trig): the same
+    // (sin, cos) bits on every platform, so the camera basis — and
+    // the editor pick ray built from it — no longer inherits libm
+    // ulps. Zero angles stay exact (sin_cos's signed-zero contract).
+    let (sin, cos) = engine_core::sin_cos(radians);
     [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, cos, sin, 0.0],
@@ -64,7 +78,7 @@ fn rotation_x(radians: f32) -> Mat4 {
 }
 
 fn rotation_y(radians: f32) -> Mat4 {
-    let (cos, sin) = (radians.cos(), radians.sin());
+    let (sin, cos) = engine_core::sin_cos(radians);
     [
         [cos, 0.0, -sin, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -74,7 +88,7 @@ fn rotation_y(radians: f32) -> Mat4 {
 }
 
 fn rotation_z(radians: f32) -> Mat4 {
-    let (cos, sin) = (radians.cos(), radians.sin());
+    let (sin, cos) = engine_core::sin_cos(radians);
     [
         [cos, sin, 0.0, 0.0],
         [-sin, cos, 0.0, 0.0],
@@ -632,5 +646,76 @@ mod tests {
             1,
             "one observation over the full window"
         );
+    }
+
+    /// The camera rotations' golden bit table: the exact `cos`/`sin`
+    /// images the bit-portable route produces at the consumer angle
+    /// classes, and the matrix entries built from them. The values
+    /// are the `engine_core::sin_cos` route's, measured once at the
+    /// residual-trig landing and frozen — the same constants on every
+    /// platform because nothing platform-variant is on the path. The
+    /// pre-landing host-libm route agreed at every one of these angles
+    /// (the retained before/after probe), so this is a route pin, not
+    /// a value migration. `perspective` is deliberately absent: its
+    /// `tan` stays host libm (see the function's note).
+    #[test]
+    fn camera_rotations_pin_the_bit_portable_pair() {
+        let cases: &[(u32, u32, u32)] = &[
+            (0x0000_0000, 0x3F80_0000, 0x0000_0000), // 0
+            (0x3F06_0A92, 0x3F5D_B3D7, 0x3F00_0000), // FRAC_PI_6
+            (0x3F49_0FDB, 0x3F35_04F3, 0x3F35_04F3), // FRAC_PI_4
+            (0x3F86_0A92, 0x3EFF_FFFF, 0x3F5D_B3D8), // FRAC_PI_3
+            (0x3FC9_0FDB, 0xB33B_BD2E, 0x3F80_0000), // FRAC_PI_2
+            (0x3F19_999A, 0x3F53_4932, 0x3F10_8C69), // 0.6
+            (0x3F33_3333, 0x3F43_CCB3, 0x3F24_EB73), // 0.7
+            (0x3F48_F5C3, 0x3F35_1765, 0x3F34_F27F), // 0.785
+            (0x3F80_0000, 0x3F0A_5140, 0x3F57_6AA4), // 1.0
+            (0xBF4C_CCCD, 0x3F32_5B5F, 0xBF37_A4A6), // -0.8
+            (0x400C_CCCD, 0xBF16_A803, 0x3F4E_F99E), // 2.2
+        ];
+        for &(angle_bits, cos_bits, sin_bits) in cases {
+            let angle = f32::from_bits(angle_bits);
+            let (sin, cos) = engine_core::sin_cos(angle);
+            assert_eq!(cos.to_bits(), cos_bits, "cos({angle}) moved");
+            assert_eq!(sin.to_bits(), sin_bits, "sin({angle}) moved");
+            let neg_sin_bits = (-f32::from_bits(sin_bits)).to_bits();
+
+            let x = rotation_x(angle);
+            assert_eq!(
+                (
+                    x[1][1].to_bits(),
+                    x[1][2].to_bits(),
+                    x[2][1].to_bits(),
+                    x[2][2].to_bits()
+                ),
+                (cos_bits, sin_bits, neg_sin_bits, cos_bits),
+                "rotation_x({angle}) moved"
+            );
+            let y = rotation_y(angle);
+            assert_eq!(
+                (
+                    y[0][0].to_bits(),
+                    y[0][2].to_bits(),
+                    y[2][0].to_bits(),
+                    y[2][2].to_bits()
+                ),
+                (cos_bits, neg_sin_bits, sin_bits, cos_bits),
+                "rotation_y({angle}) moved"
+            );
+            let z = rotation_z(angle);
+            assert_eq!(
+                (
+                    z[0][0].to_bits(),
+                    z[0][1].to_bits(),
+                    z[1][0].to_bits(),
+                    z[1][1].to_bits()
+                ),
+                (cos_bits, sin_bits, neg_sin_bits, cos_bits),
+                "rotation_z({angle}) moved"
+            );
+            // The composed camera path at zero pitch/roll is exactly
+            // the yaw rotation (the identity factors are exact).
+            assert_eq!(camera_rotation(angle, 0.0, 0.0), y);
+        }
     }
 }
