@@ -320,6 +320,22 @@ fn the_skin_source_round_trips_through_the_canonical_form() {
     let decoded_imported =
         decode_skin_source(&imported_bytes).expect("the imported-provenance form decodes");
     assert_eq!(decoded_imported, imported_skin);
+    // PROVENANCE PRESERVATION (the approval's tracked LOW, folded):
+    // with the provenance excluded from value equality, the
+    // equality above would pass even if the decode DROPPED it (the
+    // imported matrices are the computed ones, bit for bit) — so
+    // the provenance is pinned directly, and the encode-stability
+    // check on the imported bytes carries it transitively (a
+    // dropped provenance would re-encode to the computed form).
+    assert!(
+        decoded_imported.skeleton().binds_imported(),
+        "the imported provenance survives the round trip"
+    );
+    assert_eq!(
+        encode_skin_source(&decoded_imported),
+        imported_bytes,
+        "re-encoding the decoded imported asset is the identity on the imported bytes"
+    );
     assert_eq!(
         decoded_imported.skeleton().inverse_binds(),
         pusher_skin_asset().skeleton().inverse_binds(),
