@@ -301,13 +301,16 @@ pub struct InputState {
     /// The focus owner's one pending interaction; carried across
     /// polls, cleared by commit or cancellation.
     pending_interaction: Option<FocusOwner>,
-    /// A left press seen since the last poll that the editor may
-    /// turn into a drag when it replays the ordered edges. The
-    /// shell's `pending_interaction` slot is armed only AFTER the
-    /// poll (the hub applies the edit machine's drive), so a cancel
-    /// cause in the SAME poll must still be able to abort this
-    /// prospective interaction. Cleared by the poll, a release, a
-    /// cancel, or a successful `begin_interaction`.
+    /// Whether the embedding editor's per-event draggability replay
+    /// determined that the latest press would begin a drag (the
+    /// hub sets it through [`Self::set_prospective_drag`]; the
+    /// shell itself never infers it — it has no scene or camera).
+    /// The shell's `pending_interaction` slot is armed only AFTER
+    /// the poll (the hub applies the edit machine's drive), so a
+    /// cancel cause in the SAME poll must still be able to abort
+    /// this prospective interaction. Cleared by the poll, a
+    /// release, a cancel, a successful `begin_interaction`, or the
+    /// editor's next per-event update.
     prospective_interaction: bool,
     /// A pending interaction was aborted this poll — an edge,
     /// cleared at poll.
