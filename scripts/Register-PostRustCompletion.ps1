@@ -1,75 +1,25 @@
-# Dot-source for the current session. The tables mirror the default-feature
-# engine-slice parser, and Test-PostRustCompletion.ps1 checks them for drift.
+# Dot-source for the current session. Bash and PowerShell share
+# postrust-completion.txt, which the tests check against the engine-slice parser.
 & {
-    $graphics = @('--fps', '--frames', '--no-overlay', '--present', '--validation')
-    $modes = [ordered]@{
-        '--app' = @()
-        '--benchmark-behavior' = @()
-        '--benchmark-encounter' = @()
-        '--benchmark-entity-scale' = @()
-        '--benchmark-instrumentation' = @()
-        '--benchmark-locomotion' = @()
-        '--benchmark-perf-sweep' = @()
-        '--benchmark-persistence' = @()
-        '--benchmark-render' = @()
-        '--benchmark-ripple-visibility' = @()
-        '--benchmark-sustained-load' = @()
-        '--combat' = $graphics
-        '--combat-failure-headless' = @()
-        '--combat-headless' = @()
-        '--corner' = @(
-            '--audio', '--behavior', '--capture-frames', '--day-night', '--fps', '--frames',
-            '--free-look', '--night', '--populated', '--post', '--present', '--proxy-instanced',
-            '--proxy-reference', '--ripple-decimation', '--shadows', '--sky', '--validation',
-            '--weather', '--wet'
-        )
-        '--demo-persist' = $graphics + @(
-            '--abort-after-tick', '--action-at', '--evidence-dir', '--headless',
-            '--park-publication-at-tick', '--scenario', '--scenario-seed', '--soak-wall-seconds',
-            '--stabilization-deadline-secs', '--ticks'
-        )
-        '--encounter' = $graphics + @('--hud-scale')
-        '--encounter-failure-headless' = @()
-        '--encounter-headless' = @()
-        '--encounter-wave-failure-headless' = @()
-        '--encounter-wave-headless' = @()
-        '--fingerprint-selftest' = @()
-        '--playable' = $graphics
-        '--playable-headless' = @()
-        '--player' = $graphics
-        '--player-headless' = @('--script', '--ticks')
-        '--render' = $graphics + @(
-            '--regions', '--replace-pipelines', '--sim-budget', '--sim-near-reserve', '--simulate-resize'
-        )
-        '--save-selftest' = @()
-        '--scene' = @('--frames', '--present', '--validation', '--wet')
-        '--sim' = @('--budget', '--cadence', '--near-reserve', '--presence', '--rate', '--seed', '--ticks')
-        '--soak' = @('--real')
-        '--stdin' = @()
-        '--sustained-load-capacity-envelope' = @()
-        '--sustained-load-full-matrix' = @()
-        '--window' = @('--dummy', '--frames')
+    $modes = @{}
+    $choices = @{}
+    $directories = @()
+    $help = @()
+    $table = Join-Path $PSScriptRoot 'postrust-completion.txt'
+    foreach ($row in (Get-Content -LiteralPath $table -ErrorAction Stop)) {
+        $row = $row.Trim()
+        if (!$row -or $row.StartsWith('#')) { continue }
+        $fields = $row -split '\s+'
+        switch -CaseSensitive ($fields[0]) {
+            'help' { $help = @($fields | Select-Object -Skip 1) }
+            'mode' { $modes[$fields[1]] = @($fields | Select-Object -Skip 2) }
+            'arg' {
+                if ($fields[2] -ceq 'directory') { $directories += $fields[1] }
+                $choices[$fields[1]] = @($fields | Select-Object -Skip 3)
+            }
+            default { throw "Unknown completion table entry: $row" }
+        }
     }
-    $choices = @{
-        '--app' = @('new', 'open', 'move')
-        '--cadence' = @('irregular')
-        '--fps' = @('uncapped')
-        '--presence' = @('stationary', 'tour', 'walk')
-        '--present' = @('auto', 'fifo', 'immediate', 'mailbox')
-        '--scenario' = @('stage6-v1', 'stage6-v1-short')
-        '--scene' = @('garage')
-        '--script' = @('jump', 'settle', 'tour', 'walk')
-        '--validation' = @('auto', 'off', 'on')
-        '--weather' = @('rain')
-    }
-    $arguments = @(
-        '--abort-after-tick', '--action-at', '--benchmark-perf-sweep', '--budget', '--capture-frames',
-        '--day-night', '--demo-persist', '--evidence-dir', '--frames', '--hud-scale', '--near-reserve',
-        '--park-publication-at-tick', '--rate', '--ripple-decimation', '--scenario-seed', '--seed',
-        '--sim-budget', '--sim-near-reserve', '--soak', '--soak-wall-seconds',
-        '--stabilization-deadline-secs', '--ticks'
-    ) + @($choices.Keys)
-    $help = @('--help', '-h')
 
     $complete = {
         param($wordToComplete, $commandAst, $cursorPosition)
@@ -112,10 +62,10 @@
             $pending = $null
             foreach ($token in $before) {
                 if ($pending) { $pending = $null }
-                elseif ($arguments -ccontains $token) { $pending = $token }
+                elseif ($choices.Keys -ccontains $token) { $pending = $token }
             }
             if ($pending) {
-                $expectsDirectory = $pending -cin @('--demo-persist', '--evidence-dir')
+                $expectsDirectory = $directories -ccontains $pending
                 $candidates = $choices[$pending]
             } else {
                 $candidates += $modes[$mode]
