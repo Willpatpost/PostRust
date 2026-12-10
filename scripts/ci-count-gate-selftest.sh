@@ -507,7 +507,7 @@ else
 fi
 mac_pins=0
 
-for lit in 'expected=675' 'expected_ignored=1' 'expected_results=18'; do
+for lit in 'expected=683' 'expected_ignored=1' 'expected_results=18'; do
   if printf '%s\n' "$blk" | grep -qF "$lit"; then mac_pins=$((mac_pins + 1)); fi
 done
 [ "$mac_pins" -eq 3 ] && note "core Darwin pins 663/1/18 present (the measured core+animation battery, na19 +3 + the m3e pitch witnesses +2 + the dec2 CD-03 audio_mix refusals +3 + the R4-1a behavior-seam witnesses +2 + the dec2 v1w near-mask witness +1 + the depelim E-2 pod byte-identity witnesses +2 + the wave-2b host-trig battery +8, platform-uniform)" || failed "core Darwin pin literals incomplete ($mac_pins/3)"
@@ -721,7 +721,7 @@ done
 # zero failures (ignored 69 and result lines 93 unmoved).
 [ "$heavy_sum_p" -eq 1201 ] && note "the three heavy-group passed pins sum to the current aggregate (1201)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1201"
 [ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
-[ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
+[ "$heavy_sum_r" -eq 95 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (95)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 95"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one

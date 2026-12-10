@@ -1698,7 +1698,7 @@ jobs:
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=675
+            expected=683
             expected_ignored=1
             expected_results=18
           fi
@@ -2936,7 +2936,7 @@ jobs:
             MINGW*|MSYS*|CYGWIN*) expected=835 ;;
           esac
           expected_ignored=53
-          expected_results=59
+          expected_results=61
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           results=$(grep -o 'test result:' tests-heavy-g1.log | wc -l)
