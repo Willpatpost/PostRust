@@ -468,14 +468,13 @@ pub(super) fn create_device_local_buffer_staged(
     // them); on every other disposition the registration is
     // discarded (the caller owns the pair).
     let region = batch.stage(data)?;
-    // Interior seam (design §9): staging.rs is un-migrated — the
-    // destination's `dst` handle + the enum's pair round-trip at these
-    // edges (value-identical). Collapses at staging.rs's own landing.
-    batch.record_buffer_copy(vk::Buffer::from_raw(buffer.as_raw()), 0, region);
-    batch.register_destination(super::staging::StagingDestination::Buffer {
-        buffer: vk::Buffer::from_raw(buffer.as_raw()),
-        memory: vk::DeviceMemory::from_raw(memory.as_raw()),
-    });
+    // L3i (the staging migration — the seam this file's own comment
+    // named as collapsing here): staging.rs is this module's same
+    // currency now — the destination's `dst` handle + the enum's pair
+    // are same-typed handoffs (the L3g edge conversions are deleted,
+    // not accumulated — the L3b truth-up law).
+    batch.record_buffer_copy(buffer, 0, region);
+    batch.register_destination(super::staging::StagingDestination::Buffer { buffer, memory });
     Ok((buffer, memory))
 }
 
