@@ -791,24 +791,23 @@ impl CornerResources {
                 }),
         )?;
 
-        // Interior seam (design §9 — the L2 artifact §3 seam 1; the
-        // lead's L3c ruling): the instance-level property query rides
-        // the ash Instance veneer — our Instance wrapper ALREADY carries
-        // get_physical_device_properties (wrappers.rs), but the context
-        // exposes no hand-rolled Instance face (no field, no accessor:
-        // the FfiInstance is a new() local) — so the query stays on the
-        // veneer, whose closure rides our GIPA (the same loader pointer
-        // ash would load). Identical to sky_draw's query — BOTH collapse
-        // at the context-residue landing (the design §8 band that owns
-        // the context's field types), in one stroke.
-        // SAFETY: ash FFI — an instance-level query on the context's own
-        // live handles (the manifest's Lifetime invariant); the limits
-        // are a plain copy this build reads.
-        let limits = unsafe {
-            ctx.instance
-                .get_physical_device_properties(ctx.physical_device)
-        }
-        .limits;
+        // COLLAPSED at the context-residue landing (L3h — the L3c
+        // ruling's designated collapse point, the lead's one-stroke
+        // trio): the context's `ffi_instance` face landed (the
+        // `create_instance` local BECAME the field), so this
+        // instance-level property query rides our instance chain — the
+        // wrapper carries the unsafe inside; the manifest's Lifetime
+        // invariant (the context's own live handles) is unchanged, and
+        // the limits are a plain copy this build reads. The field's ash
+        // handle converts at the edge (value-identical raw seam).
+        // Identical to sky_draw's query — both collapsed in the same
+        // stroke.
+        let limits = ctx
+            .ffi_instance()
+            .get_physical_device_properties(ftypes::PhysicalDevice::from_raw(
+                ctx.physical_device.as_raw(),
+            ))
+            .limits;
         let stride = (size_of::<FrameParams>() as u64)
             .next_multiple_of(limits.min_uniform_buffer_offset_alignment.max(1));
         self.stride = u32::try_from(stride)

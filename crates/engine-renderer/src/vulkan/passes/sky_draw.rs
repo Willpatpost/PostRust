@@ -143,21 +143,21 @@ impl SkyResources {
         let slots = FRAMES_IN_FLIGHT as usize;
         // --- the mapped per-slot SkyParams uniform (binding 2, the
         // scaffold shader's own layout choice; one dynamic set).
-        // Interior seam (design §9 — the L2 artifact §3 seam 1): the
-        // instance-level property query rides the ash Instance veneer —
-        // the context carries no hand-rolled Instance accessor on this
-        // landing; the veneer's closure rides our GIPA, so the query is
-        // the same loader pointer ash would load. Collapses at the
-        // context-residue landing (the design §8 band that owns the
-        // context's field types).
-        // SAFETY: ash FFI — an instance-level query on the context's own
-        // live handles (the manifest's Lifetime invariant); the limits
-        // are a plain copy this build reads.
-        let limits = unsafe {
-            ctx.instance
-                .get_physical_device_properties(ctx.physical_device)
-        }
-        .limits;
+        // COLLAPSED at the context-residue landing (L3h — the L3c
+        // ruling's designated collapse point): the context's
+        // `ffi_instance` face landed (the `create_instance` local
+        // BECAME the field), so this instance-level property query rides
+        // our instance chain — the wrapper carries the unsafe inside;
+        // the manifest's Lifetime invariant (the context's own live
+        // handles) is unchanged, and the limits are a plain copy this
+        // build reads. The field's ash handle converts at the edge
+        // (value-identical raw seam).
+        let limits = ctx
+            .ffi_instance()
+            .get_physical_device_properties(ftypes::PhysicalDevice::from_raw(
+                ctx.physical_device.as_raw(),
+            ))
+            .limits;
         let align = limits.min_uniform_buffer_offset_alignment.max(1);
         let block = size_of::<SkyFrameParams>() as u64;
         let frame_stride = block.max(align).next_multiple_of(align) as u32;
