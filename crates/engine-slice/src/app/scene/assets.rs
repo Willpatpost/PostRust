@@ -281,9 +281,9 @@ enum PublicationFault {
     /// The atomic rename to the identity name refuses.
     Publication = 4,
     /// The project-root sync after the publication refuses — the
-    /// file IS published, but the newly created assets directory's
-    /// entry cannot be proven durable. TEST-ONLY construction (no
-    /// production path builds this fault).
+    /// file IS published, but the assets directory's entry in the
+    /// project root cannot be proven durable. TEST-ONLY
+    /// construction (no production path builds this fault).
     #[cfg(test)]
     RootSync = 5,
 }
@@ -434,11 +434,14 @@ fn read_asset_verified(path: &Path, hash: &Hash) -> Result<Vec<u8>, AssetError> 
 /// flush, VERIFY the staged bytes (canonical length, domain, hash
 /// — what is on the disk is what gets published), publish by
 /// atomic rename, then sync the assets directory through the
-/// platform's real arm. On any failure this attempt's temp is
-/// removed best-effort (a removal failure never masks the original
-/// refusal) and the identity name was never touched. When this
-/// call created the assets directory, the project root is synced
-/// too so the directory's own entry is durable.
+/// platform's real arm — and the PROJECT ROOT too, on every
+/// successful publication, so the assets directory's own entry is
+/// proven durable before the reference is acknowledged (a
+/// directory standing from an earlier refused attempt was never
+/// proven; the reuse path pays the same sync). On any failure this
+/// attempt's temp is removed best-effort (a removal failure never
+/// masks the original refusal) and the identity name was never
+/// touched.
 fn publish_asset(
     dir: &Path,
     root: &Path,
@@ -500,31 +503,37 @@ fn publish_asset(
     })();
     match published {
         Ok(directory_sync) => {
-            if created_dir {
-                // The publication itself succeeded; the newly
-                // created directory's own entry in the project
-                // root must still be proven flushed — the honest
-                // refusal, never a silent durability claim (the
-                // review's should-fix 3: the file IS published, and
-                // the refusal leaves an UNACKNOWLEDGED reference
-                // whose directory entry was never proven durable —
-                // the reuse path below completes the obligation).
-                // The fault trip is the test seam's arm (statement-
-                // gated: the variant exists only in test builds).
-                #[cfg(test)]
-                trip_publication_fault(PublicationFault::RootSync).map_err(|source| {
-                    AssetError::Io {
-                        op: "sync the project root after creating the assets directory",
-                        path: root.display().to_string(),
-                        source,
-                    }
-                })?;
-                sync_assets_directory(root).map_err(|source| AssetError::Io {
-                    op: "sync the project root after creating the assets directory",
+            // (P1-2, the external review's finding) The parent's
+            // proof BEFORE the acknowledgment, on EVERY successful
+            // publication: the assets directory's entry in the
+            // project root is synced whether or not THIS attempt
+            // created the directory. The per-attempt `created_dir`
+            // probe was the incomplete part — a directory left
+            // standing by an earlier REFUSED publication (whose
+            // refusal arm's root flush is best-effort shape
+            // protection, never a proof) made the next attempt's
+            // probe false and let it acknowledge a reference whose
+            // directory entry was never proven durable. The reuse
+            // path in `register_asset` already pays this sync on
+            // every registration; the publication path now matches
+            // it — one root fsync per registration, the honest
+            // price of the acknowledgment never preceding the
+            // proof. The fault trip is the test seam's arm
+            // (statement-gated: the variant exists only in test
+            // builds).
+            #[cfg(test)]
+            trip_publication_fault(PublicationFault::RootSync).map_err(|source| {
+                AssetError::Io {
+                    op: "sync the project root",
                     path: root.display().to_string(),
                     source,
-                })?;
-            }
+                }
+            })?;
+            sync_assets_directory(root).map_err(|source| AssetError::Io {
+                op: "sync the project root",
+                path: root.display().to_string(),
+                source,
+            })?;
             Ok(AssetDurability::Published { directory_sync })
         }
         Err(error) => {
@@ -661,10 +670,24 @@ impl ProjectService {
     /// identity); re-attaching a recorded reference is a no-op
     /// (the pipeline's own no-op rule), and the same identity
     /// under a different kind refuses — the reference's kind is
-    /// the recorded naming, never silently reinterpreted.
+    /// the recorded naming, never silently reinterpreted. The
+    /// EMPTY scene refuses at the door by name (P2-2: the edit
+    /// channel addresses one HELD object, and the emptied document
+    /// holds none — never the compatibility view's stand-in).
     pub fn attach_asset(&mut self, reference: AssetRef) -> ServiceResult<()> {
         self.ensure_writable()?;
-        let mut object = self.object().clone();
+        // (P2-2) The empty scene is EXPLICIT at this door: the
+        // refusal names the empty scene itself, never a fabricated
+        // born default the view would hand out and then refuse as
+        // unknown (the review's indistinguishability: an emptied
+        // scene read as a born crate that then was not there).
+        let Some(mut object) = self.document().objects().first().cloned() else {
+            return Err(ServiceError::Refusal(
+                "the empty scene holds no object to reference assets on — create an \
+                 object first"
+                    .to_owned(),
+            ));
+        };
         if let Some(existing) = object
             .assets
             .iter()
@@ -706,9 +729,16 @@ impl ProjectService {
         }
     }
 
-    /// The scene's recorded asset references (canonical order).
+    /// The scene's recorded asset references (canonical order) —
+    /// the D2 view's first held object's section, with the empty
+    /// scene explicit (no object holds references; the
+    /// compatibility stand-in is never the source).
     pub fn asset_references(&self) -> &[AssetRef] {
-        &self.object().assets
+        self.document()
+            .objects()
+            .first()
+            .map(|object| object.assets.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Reads an asset's bytes back from the store, verifying them
@@ -1876,6 +1906,71 @@ mod tests {
         // The reuse completes the obligation and acknowledges.
         let reused = project
             .register_asset(AssetKind::StaticMesh, bytes.clone())
+            .unwrap();
+        assert_eq!(reused.reference.hash, identity);
+        assert_eq!(reused.durability, AssetDurability::Reused);
+        project.close().unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// WITNESS (P1-2, the external review's finding): a standing
+    /// assets directory still earns its project-root sync BEFORE
+    /// the acknowledgment. A refused publication that created the
+    /// directory leaves it standing with the root entry UNPROVEN
+    /// (the refusal arm's best-effort flush is shape protection,
+    /// never a proof) — the next publication into that standing
+    /// directory must still prove the root flush before it
+    /// acknowledges the reference. The armed RootSync fault trips
+    /// only if the publication attempts the sync; at the base tree
+    /// the reuse of the standing directory SKIPPED it and the
+    /// acknowledgment escaped ahead of the proof.
+    #[test]
+    fn a_standing_assets_directory_still_earns_its_root_sync_before_acknowledgment() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let project = ProjectService::create(&dir).unwrap();
+
+        // Publication 1 creates the assets directory and refuses at
+        // the staged flush: the directory stands, nothing is
+        // published, nothing is acknowledged.
+        {
+            let _fault = ArmedPublicationFault::new(PublicationFault::Flush);
+            let refused = project
+                .register_asset(
+                    AssetKind::StaticMesh,
+                    admitted_bytes(b"p12-flush-refusal", 512),
+                )
+                .unwrap_err();
+            assert!(
+                matches!(refused, AssetError::Io { .. }),
+                "the staged flush refuses: {refused:?}"
+            );
+        }
+        assert!(
+            dir.join(ASSET_DIR).exists(),
+            "the refused attempt's directory stands for reuse"
+        );
+
+        // Publication 2 — a DIFFERENT identity into the standing
+        // directory: the acknowledgment must not precede the root
+        // proof. The armed RootSync fault trips only if this
+        // publication attempts the project-root sync.
+        let _fault = ArmedPublicationFault::new(PublicationFault::RootSync);
+        let second = project
+            .register_asset(AssetKind::StaticMesh, admitted_bytes(b"p12-root-sync", 512))
+            .unwrap_err();
+        assert!(
+            matches!(&second, AssetError::Io { op, .. } if *op == "sync the project root"),
+            "the standing directory's publication still owes (and attempts) the root \
+             proof: {second:?}"
+        );
+        // The payload itself IS published (the refusal is honest
+        // about exactly what is not proven) — and the reuse of a
+        // PUBLISHED identity completes the obligation and
+        // acknowledges, exactly as the FA-06 witness above holds.
+        let identity = hash_object(&admitted_bytes(b"p12-root-sync", 512));
+        let reused = project
+            .register_asset(AssetKind::StaticMesh, admitted_bytes(b"p12-root-sync", 512))
             .unwrap();
         assert_eq!(reused.reference.hash, identity);
         assert_eq!(reused.durability, AssetDurability::Reused);
