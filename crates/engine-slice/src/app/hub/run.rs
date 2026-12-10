@@ -263,6 +263,10 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
         // Keep pumping SDL (including portal callbacks) while the native
         // window owns input. Its closing click or Enter must not confirm
         // the underlying form. Keep the parent alive through completion.
+        // (F2, review 2026-12-10) Quit wins over the wait: check BEFORE
+        // pacing so a hidden or stuck native dialog can never make the
+        // app unexitable — dropping the receiver is safe (the callback's
+        // send then fails harmlessly into a closed channel).
         let picker_finished = if let Some(receiver) = picker.as_ref() {
             events.clear();
             let selection = match receiver.try_recv() {
@@ -271,6 +275,9 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
                     Err("The file browser closed unexpectedly.".to_owned())
                 }
                 Err(TryRecvError::Empty) => {
+                    if quit_requested {
+                        break;
+                    }
                     pace_until(target);
                     continue;
                 }

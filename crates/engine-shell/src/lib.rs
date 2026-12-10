@@ -43,9 +43,12 @@
 //! Corrective-pass notes (Stage 1 review): driver selection uses SDL3's
 //! safe hint interface (`SDL_HINT_VIDEO_DRIVER` / `SDL_HINT_AUDIO_DRIVER`,
 //! renamed from the SDL2-era concatenated names) — the crate's `src/`
-//! contains **zero project-owned unsafe code** (the integration suites'
-//! test-only counting allocator under `tests/common/host_alloc.rs` is
-//! the documented exception, never shipped; SHELL-25, nov29audit) — and
+//! contains **zero project-owned unsafe code outside the dialog FFI
+//! seam** (the integration suites' test-only counting allocator under
+//! `tests/common/host_alloc.rs` is the documented exception, never
+//! shipped; SHELL-25, nov29audit; the dialog module's SDL ABI surface
+//! is the second documented exception — F1, review 2026-12-10, the
+//! callback-owned filters/userdata lifetime documented at the site) — and
 //! focus loss/regain are recorded through engine-core's Diagnostics
 //! subsystem (shared L0 logger, no second diagnostics implementation).
 
