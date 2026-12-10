@@ -17,11 +17,11 @@ front edge. Uphill is Blender +Y and PostRust −Z.
 ## Try a flight in PostRust
 
 1. From the repository root, run `cargo run --locked -p engine-slice -- --app`.
-2. Press **N**, enter a new project folder within an existing parent folder,
-   and press **Enter**.
-3. Press **I**, enter the full path to either GLB, and press **Enter**.
+2. Press **N**, use **Browse (F3)** to select a parent folder, type a new
+   project name, and press **Enter**. (Typed paths also work.)
+3. Press **I**, use **Browse (F3)** to select either GLB, and press **Enter**.
    The stairs appear in place of the crate. The project header shows the
-   imported mesh identity.
+   imported mesh identity. (Typed paths also work.)
 4. Press **S** to save and **C** to close. Press **R** and select the project
    to reopen it. For a persistence check, import from a disposable copy and
    move that copy aside before reopening.
