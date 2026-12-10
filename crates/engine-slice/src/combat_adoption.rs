@@ -272,6 +272,9 @@ impl<'a> FireRoster<'a> {
     }
 }
 
+#[cfg(all(test, feature = "presentation"))]
+pub(crate) use self::tests::measure as measure_test_allocations;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,7 +621,7 @@ mod tests {
     /// repetition-side. The closure's return value is discarded
     /// (the resolve arms return their `HitResolution`; only the
     /// window's counts and timing are observed).
-    fn measure<T>(reps: u32, mut run: impl FnMut() -> T) -> (u64, u64, f64) {
+    pub(crate) fn measure<T>(reps: u32, mut run: impl FnMut() -> T) -> (u64, u64, f64) {
         WINDOW_EVENTS.with(|events| events.set(0));
         WINDOW_BYTES.with(|bytes| bytes.set(0));
         IN_WINDOW.with(|measured| measured.set(true));

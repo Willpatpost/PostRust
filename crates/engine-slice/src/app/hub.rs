@@ -9,6 +9,7 @@
 //! `app::hub::run_hub` path is unchanged) and the 19-test battery
 //! to `battery`.)
 
+mod focus;
 mod view;
 
 mod run;
@@ -27,14 +28,15 @@ use engine_renderer::scene::SceneVertex;
 use engine_renderer::{
     DynamicLayers, FrameCamera, FrameSubmission, OutputTarget, SceneFrame, SceneProgram,
 };
-use engine_shell::{Keycode, ShellApp};
+use engine_shell::{InputState, Keycode};
+use focus::FocusTarget;
 
 use super::ProjectService;
 use super::edit::{self, EditMachine, EditOutcome};
 use super::gltf;
 use super::inspector::{self, AXIS_NAMES, Inspector, TransformGroup};
 use super::outliner::Outliner;
-use super::play::PlaySession;
+use super::play::{PlayPhase, PlaySession};
 use super::preferences::{Preferences, PreferencesStore};
 use super::scene::{AssetKind, AssetRef, triples_bit_identical};
 use super::viewport;
@@ -259,6 +261,7 @@ impl ProjectScreen {
     /// flag, the owner's one-entry-per-completed-drag ruling), and
     /// the viewport's pick state mirrors into the outliner (the
     /// sync ruling: selecting in either place selects in both).
+    #[cfg(test)]
     fn step_edit(
         &mut self,
         snapshot: &engine_shell::InputSnapshot,
@@ -266,6 +269,11 @@ impl ProjectScreen {
         logical: (u32, u32),
     ) -> EditOutcome {
         let outcome = self.edit.frame(snapshot, extent, logical);
+        self.accept_edit_outcome(&outcome);
+        outcome
+    }
+
+    fn accept_edit_outcome(&mut self, outcome: &EditOutcome) {
         if !outcome.commits.is_empty() {
             let id = self.service.object().id;
             for (before, after) in &outcome.commits {
@@ -282,7 +290,6 @@ impl ProjectScreen {
         }
         let picked = self.edit.selected().then_some(self.service.object().id);
         self.outliner.sync_from_viewport(picked);
-        outcome
     }
 
     /// M5: the composed scene program when the composition is
@@ -635,6 +642,8 @@ struct Hub {
     preferences: Preferences,
     preferences_error: Option<String>,
     pressed: Option<Action>,
+    keyboard_focus: Option<FocusTarget>,
+    hovered: Option<FocusTarget>,
     browse_requested: bool,
     quit: bool,
 }
@@ -648,6 +657,8 @@ impl Hub {
             preferences: Preferences::default(),
             preferences_error: None,
             pressed: None,
+            keyboard_focus: None,
+            hovered: None,
             browse_requested: false,
             quit: false,
         };
@@ -656,6 +667,7 @@ impl Hub {
     }
 
     fn apply(&mut self, action: Action) {
+        let focus_scope = self.focus_scope();
         self.pressed = None;
         match (&self.screen, action) {
             (Screen::Home, Action::Choose(choice)) => {
@@ -716,6 +728,21 @@ impl Hub {
             (Screen::Home | Screen::Project(_), Action::Quit) => self.quit = true,
             _ => {}
         }
+        if self.focus_scope() != focus_scope {
+            self.keyboard_focus = None;
+            self.hovered = None;
+        }
+    }
+
+    fn focus_scope(&self) -> (std::mem::Discriminant<Screen>, Option<PlayPhase>, bool) {
+        let (phase, importing) = match &self.screen {
+            Screen::Project(state) => (
+                state.play.as_ref().map(PlaySession::phase),
+                state.import.is_some(),
+            ),
+            _ => (None, false),
+        };
+        (std::mem::discriminant(&self.screen), phase, importing)
     }
 
     fn browse_dialog(&self) -> Option<(engine_shell::dialog::PathDialog, Option<&Path>)> {
@@ -776,6 +803,7 @@ impl Hub {
         {
             Ok(()) => {
                 *field = replacement;
+                self.keyboard_focus = Some(FocusTarget::Path);
                 self.error = None;
             }
             Err(error) => self.error = Some(error.to_owned()),
@@ -1154,6 +1182,9 @@ impl Hub {
             self.error = state.inspector.type_text(text).err().map(str::to_owned);
             return;
         }
+        if !self.path_focused() {
+            return;
+        }
         // M5: the live import form takes it next (the same
         // raw-event path).
         if let Screen::Project(state) = &mut self.screen
@@ -1216,6 +1247,10 @@ impl Hub {
                 }
                 (Keycode::F3, _) if !repeat => KeyRoute::Action(Action::Browse),
                 (Keycode::Escape, _) => KeyRoute::Action(Action::CancelImport),
+                (Keycode::A, true) => {
+                    field.select_all = true;
+                    KeyRoute::ImportEntry
+                }
                 (Keycode::V, true) if !repeat => KeyRoute::PastePath,
                 (Keycode::Backspace | Keycode::Delete, _) => {
                     field.delete(key == Keycode::Backspace);
@@ -1282,40 +1317,40 @@ impl Hub {
         }
     }
 
-    /// The raw key's shell-drive wrapper: the m2c/m3 drives around
-    /// the decision [`Self::key_route`] made (the batteries drive
-    /// the decision directly; this half needs the real `ShellApp`).
-    fn key(&mut self, key: Keycode, shortcut: bool, repeat: bool, app: &mut ShellApp) {
-        match self.key_route(key, shortcut, repeat) {
+    /// Complete a routed key while its position in the shell's event stream is known.
+    fn drive_key(
+        &mut self,
+        route: KeyRoute,
+        input: &mut InputState,
+        clipboard_text: &impl Fn() -> Result<String, String>,
+    ) {
+        match route {
             KeyRoute::Action(action) => self.apply(action),
+            KeyRoute::ActivateOutliner => {
+                self.drive_project_press(None, Some(0), None, input);
+            }
+            KeyRoute::ActivateAxis(axis) => {
+                self.drive_project_press(Some(axis), None, None, input);
+            }
             KeyRoute::CommitEntry => {
                 self.commit_inspector_entry();
-                // The commit-shaped end (no cancel edge), then the
-                // keyboard returns to the viewport.
-                app.end_interaction(inspector::INSPECTOR);
-                app.set_focus_owner(Some(edit::VIEWPORT));
+                if !self.inspector_active() {
+                    input.end_interaction(inspector::INSPECTOR);
+                    input.set_focus_owner(Some(edit::VIEWPORT));
+                }
             }
             KeyRoute::CancelEntry => {
                 self.cancel_inspector_entry();
-                // The Esc press already cancelled the pending entry
-                // with the m2b edge; the ownership transfer finds
-                // nothing pending, so no second edge fires.
-                app.set_focus_owner(Some(edit::VIEWPORT));
+                input.set_focus_owner(Some(edit::VIEWPORT));
             }
-            KeyRoute::PastePath => {
-                let clipboard = app.window().subsystem().clipboard();
-                match clipboard.clipboard_text() {
-                    Ok(text) => self.text(clipboard_path(&text)),
-                    Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
-                }
-            }
-            KeyRoute::PasteEntry => {
-                let clipboard = app.window().subsystem().clipboard();
-                match clipboard.clipboard_text() {
-                    Ok(text) => self.text(&text),
-                    Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
-                }
-            }
+            KeyRoute::PastePath => match clipboard_text() {
+                Ok(text) => self.text(clipboard_path(&text)),
+                Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
+            },
+            KeyRoute::PasteEntry => match clipboard_text() {
+                Ok(text) => self.text(&text),
+                Err(error) => self.error = Some(format!("Clipboard unavailable. {error}")),
+            },
             KeyRoute::Undo => {
                 // The screen's journaled-inverse decision; the
                 // (practically unreachable — the crossing lock
@@ -1341,8 +1376,25 @@ impl Hub {
         }
     }
 
+    fn drive_project_press(
+        &mut self,
+        field: Option<usize>,
+        row: Option<usize>,
+        group: Option<inspector::TransformGroup>,
+        input: &mut InputState,
+    ) {
+        match self.project_press(field, row, group) {
+            ProjectPress::BeginEntry => {
+                input.set_focus_owner(Some(inspector::INSPECTOR));
+                input.begin_interaction(inspector::INSPECTOR);
+            }
+            ProjectPress::EndEntry => input.set_focus_owner(Some(edit::VIEWPORT)),
+            ProjectPress::Hud | ProjectPress::Viewport => {}
+        }
+    }
+
     /// Commits the active inspector entry — the Enter gesture's
-    /// decision half (hub.key performs the shell drives around it;
+    /// decision half (drive_key performs the shell drives around it;
     /// the batteries drive this directly). An invalid draft refuses
     /// — the correction path: the entry stays live and the last
     /// valid value holds — with the error line naming the field.
@@ -1570,12 +1622,14 @@ enum ProjectPress {
 }
 
 /// One raw key's route (M3): the pure decision [`Hub::key_route`]
-/// returns and [`Hub::key`] drives. The variants the batteries
+/// returns and [`Hub::drive_key`] drives. The variants the batteries
 /// assert directly; the shell drives live only in the wrapper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum KeyRoute {
     /// Apply a button action (the button lookup's result).
     Action(Action),
+    ActivateOutliner,
+    ActivateAxis(usize),
     /// Enter: commit the active inspector entry.
     CommitEntry,
     /// Esc: cancel the active inspector entry.
