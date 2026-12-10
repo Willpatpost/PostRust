@@ -1694,7 +1694,7 @@ jobs:
           # migration rationale and the full base-vs-candidate
           # bit-diff evidence live in the lane's PR).
 
-          expected=746
+          expected=754
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
@@ -2537,7 +2537,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_sky --test replay_fixture --test sample_alpha --test session --test sim_determinism --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
+          cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --lib --bins --test b5_lifecycle --test build_provenance --test census_attach --test census_composition --test census_ripple --test census_vram --test cli_fps_rejection --test combat_world --test composite_default_off --test composite_fence --test composite_final --test crossing --test frame_grouping --test frame_timing --test headless_surface --test npc_lod --test npc_memory_lane --test occ3_cp1_begin_routing --test player_movement --test player_presentation --test pp_b1_backup --test pp_b1_migration --test pp_b3_rotation --test pp_b4_frontiers --test pp_b4_maintenance --test pp_b4_seam --test pp_b4_worker --test presentation_feature --test render_corner --test render_encounter --test render_garage --test render_glyph_atlas --test render_instanced --test render_lifecycle_faults --test render_orientation --test render_overflow --test render_post --test render_reflection --test render_scene_separation --test render_skin_admission --test render_sky --test replay_fixture --test sample_alpha --test session --test sim_determinism --test skin_admission --test sustained_load --test trace_session_policy --test v2w_f4_authority_boundary --test v2w_f4_bound_lifecycle --test window_presentation 2>&1 | tee tests-heavy-g1.log
           cargo test -p engine-slice --features engine-slice/crash-test-seams,engine-slice/test-support --doc 2>&1 | tee -a tests-heavy-g1.log
           # (the astra integration merge, 2026-11-29) +1 passed: the
           # pp_b1_backup backup-source refusal test (189c755,
@@ -2927,15 +2927,15 @@ jobs:
           # workflow's own awk); no new binaries, the census stays
           # 81, ignored/result lines unmoved; the heavy sum control
           # moves 1047 -> 1061 in step.
-          expected=829
+          expected=838
           # (wave-1b, 2026-12-09) Windows runs 2 fewer: the non-UTF-8 twin
           # and EILSEQ-platform arms are unix-only by nature (APFS/Linux
           # semantics); Linux is the canonical count, the heavy sum keys
           # on it (the selftest runs on the Linux leg only).
           case "$(uname -s)" in
-            MINGW*|MSYS*|CYGWIN*) expected=826 ;;
+            MINGW*|MSYS*|CYGWIN*) expected=835 ;;
           esac
-          expected_ignored=51
+          expected_ignored=53
           expected_results=59
           passed=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="passed;") s+=$i} END {print s+0}' tests-heavy-g1.log)
           ignored=$(awk '/test result: ok/ {for(i=1;i<NF;i++) if($(i+1)=="ignored;") s+=$i} END {print s+0}' tests-heavy-g1.log)

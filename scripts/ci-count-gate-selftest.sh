@@ -437,7 +437,7 @@ n=$(grep -c 'expected_results=' "$wf")
 # persist (wave-1b) = 2111; the CI run on this merge head is the
 # verifier of record.
 
-aggregate_passed=2127
+aggregate_passed=2135
 aggregate_ignored=2
 aggregate_results=48
 shard_sum_p=0
@@ -719,13 +719,13 @@ done
 # g1 686 -> 700 and the heavy sum 1047 -> 1061, MEASURED at this
 # tree with the CI's exact command pair incl. the --doc leg, exit 0,
 # zero failures (ignored 69 and result lines 93 unmoved).
-[ "$heavy_sum_p" -eq 1192 ] && note "the three heavy-group passed pins sum to the current aggregate (1192)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1192"
-[ "$heavy_sum_i" -eq 72 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (72)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 72"
+[ "$heavy_sum_p" -eq 1201 ] && note "the three heavy-group passed pins sum to the current aggregate (1201)" || failed "heavy-group passed pins sum to $heavy_sum_p, the current aggregate pin is 1201"
+[ "$heavy_sum_i" -eq 74 ] && note "the three heavy-group ignored pins sum to the superseded aggregate (74)" || failed "heavy-group ignored pins sum to $heavy_sum_i, the superseded aggregate pin is 74"
 [ "$heavy_sum_r" -eq 93 ] && note "the three heavy-group result-line pins sum to the superseded aggregate (93)" || failed "heavy-group result-line pins sum to $heavy_sum_r, the superseded aggregate pin is 93"
 
 # The mechanical partition control: the three groups' --test lists
 # must partition the battery — every listed target in exactly one
-# group, 81 in total (the cargo-metadata enumeration at the bc11
+# group, 83 in total (the cargo-metadata enumeration at the bc11
 # base a7fbbb0, name-sorted; a new engine-slice test target
 # requires re-deriving the groups and updating this census in the
 # same change — the documented maintenance obligation), and the
@@ -735,7 +735,7 @@ listed=$(for g in g1 g2 g3; do
   sed -n "/- name: Tests (heavy shard $g /,/RESULT-LINE MISMATCH/p" "$wf"
 done | grep -o -- '--test [A-Za-z0-9_-]*' | sed 's/^--test //' | sort)
 n=$(printf '%s\n' "$listed" | grep -c .)
-[ "$n" -eq 81 ] && note "the three groups list 81 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 81)"
+[ "$n" -eq 83 ] && note "the three groups list 83 --test targets (the metadata enumeration)" || failed "the groups list $n --test targets (want 83)"
 dups=$(printf '%s\n' "$listed" | uniq -d)
 if [ -z "$dups" ]; then
   note "no test target appears in two groups"
