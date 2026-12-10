@@ -157,18 +157,34 @@ pub(in crate::app) fn translations_bit_identical(before: &[f32; 3], after: &[f32
 /// onto the lit-textured pipeline). The wire form is a `u64`
 /// discriminant, fail-closed on any other value; a second kind
 /// earns its variant when a second admitted pipeline exists.
+///
+/// R4-1b mints the second kind: [`AssetKind::SkinnedMesh`]
+/// (discriminant 1) names the SKINNED proxy pipeline — an admitted
+/// glTF skin and animation clip whose canonical source bytes
+/// (`postrust/skin-source/1`, the `admitted_skin` wiring's form)
+/// feed engine-animation's typed boundary and the renderer's
+/// skinned path. Fail-closed both ways: a reader that does not know
+/// the discriminant refuses it typed, and this build refuses every
+/// value past 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssetKind {
     /// A static mesh (positions/normals/uv + one material) — the
     /// glTF subset §1c ratifies for M5.
     StaticMesh,
+    /// A skinned mesh with its animation clip (joints, inverse
+    /// binds, weighted vertices, keyframed tracks) — the R4-1b
+    /// subset: the bounded skin asset admitted through
+    /// engine-animation's typed boundary, evaluated onto the
+    /// renderer's pose palette.
+    SkinnedMesh,
 }
 
 impl AssetKind {
-    /// The wire discriminant (`StaticMesh` is 0).
+    /// The wire discriminant (`StaticMesh` is 0, `SkinnedMesh` is 1).
     const fn discriminant(self) -> u64 {
         match self {
             AssetKind::StaticMesh => 0,
+            AssetKind::SkinnedMesh => 1,
         }
     }
 
@@ -177,6 +193,7 @@ impl AssetKind {
     fn from_discriminant(value: u64) -> Result<Self, SaveError> {
         match value {
             0 => Ok(AssetKind::StaticMesh),
+            1 => Ok(AssetKind::SkinnedMesh),
             discriminant => Err(SaveError::Enum {
                 section: ASSETS_SECTION_DOMAIN,
                 discriminant,
