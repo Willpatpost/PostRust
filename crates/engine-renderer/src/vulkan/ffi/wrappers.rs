@@ -557,27 +557,6 @@ impl Instance {
         .unwrap_or_default()
     }
 
-    /// `vkGetPhysicalDeviceFormatProperties` — the depth-format pick's
-    /// three probes (the plain copy feeds the pure negotiation).
-    pub fn get_physical_device_format_properties(
-        &self,
-        physical_device: types::PhysicalDevice,
-        format: types::Format,
-    ) -> types::FormatProperties {
-        let mut properties = types::FormatProperties::default();
-        // SAFETY: the live instance's table command; `physical_device` is
-        // this instance's enumerated device; `format` is a registry value;
-        // the call writes the caller's plain copy.
-        unsafe {
-            (self.table.get_physical_device_format_properties)(
-                physical_device,
-                format,
-                &mut properties,
-            )
-        };
-        properties
-    }
-
     /// `vkEnumerateDeviceExtensionProperties` — the candidate device's
     /// advertised extensions (the capability scan).
     pub fn enumerate_device_extension_properties(
