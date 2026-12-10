@@ -1693,11 +1693,12 @@ jobs:
           # 2064 -> 2072 in step. Zero existing pin moved (the
           # migration rationale and the full base-vs-candidate
           # bit-diff evidence live in the lane's PR).
-          expected=732
+
+          expected=742
           expected_ignored=2
           expected_results=25
           if [ "$(uname -s)" = "Darwin" ]; then
-            expected=665
+            expected=675
             expected_ignored=1
             expected_results=18
           fi
