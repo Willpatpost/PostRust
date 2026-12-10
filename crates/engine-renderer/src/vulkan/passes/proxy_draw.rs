@@ -72,6 +72,7 @@
 //! of pipeline assembly with the SAME descriptor set layout as the
 //! lit pipeline (the 6-B foundation; no new bindings).
 
+use super::ffi::types as ftypes;
 use super::staging::{FlushDisposition, FlushMode};
 use super::{
     RendererError, ScopedMappedBuffer, VulkanContext, create_device_local_buffer_staged,
@@ -84,6 +85,10 @@ use crate::proxy_indirect::{INDIRECT_COMMAND_BYTES, INDIRECT_SLOT_BYTES, indirec
 use crate::proxy_instances::INSTANCE_STRIDE;
 use crate::proxy_mesh::ProxyVertex;
 use ash::vk;
+// The ash Handle trait — the interior seams' ash→ffi conversions read the
+// ash handles' `as_raw` through it (the ffi side's `from_raw` is inherent
+// on the transcriptions; no conflict — the L3a pattern).
+use ash::vk::Handle;
 use core::ops::Range;
 
 /// Which proxy kind a draw addresses (its mesh and instance range).
@@ -183,21 +188,21 @@ pub(crate) struct ProxyFrameUpload<'a> {
 /// skinned state's variant for this pass), and the rain kind's
 /// UNLIT BLENDED particle pipeline (one object, render-pass-bound —
 /// the HDR variant is the post state's lazy `rain_hdr` family).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct ProxyPipelines {
-    pub vehicle: vk::Pipeline,
-    pub npc: vk::Pipeline,
-    pub rain: vk::Pipeline,
+    pub vehicle: ftypes::Pipeline,
+    pub npc: ftypes::Pipeline,
+    pub rain: ftypes::Pipeline,
 }
 
 /// The npc kind's skinned set bind: the skinned pipeline layout, the
 /// per-material skinned set, and the pose slot's dynamic offset (the
 /// SECOND dynamic offset in the bind; the first is the corner
 /// FrameParams offset the caller computes).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct SkinnedSetBind {
-    pub layout: vk::PipelineLayout,
-    pub set: vk::DescriptorSet,
+    pub layout: ftypes::PipelineLayout,
+    pub set: ftypes::DescriptorSet,
     /// The binding-2 dynamic offset (the FrameParams slot region —
     /// the CORNER uniform's stride for the unshadowed family, the
     /// SHADOW uniform's for the shadowed family; the caller supplies
@@ -215,10 +220,10 @@ pub(crate) struct SkinnedSetBind {
 /// (rain receives no shadows, so its set is always the corner one)
 /// — reuses this struct; the reuse is deliberate, one shape for one
 /// binding contract).
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct PlainSetBind {
-    pub layout: vk::PipelineLayout,
-    pub set: vk::DescriptorSet,
+    pub layout: ftypes::PipelineLayout,
+    pub set: ftypes::DescriptorSet,
     pub frame_offset: u32,
 }
 
@@ -276,8 +281,8 @@ pub(crate) fn proxy_draw_call_count(
 /// re-ensured identically on pipeline replacement (the finding-A
 /// discipline — the replacement's draws read this buffer).
 pub(crate) struct IndirectResources {
-    buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    buffer: ftypes::Buffer,
+    memory: ftypes::DeviceMemory,
     mapped: *mut core::ffi::c_void,
     /// The NPC mesh's vertex count (396 — the Era-1 v2 humanoid).
     npc_vertices: u32,
@@ -290,7 +295,7 @@ pub(crate) struct IndirectResources {
 impl IndirectResources {
     /// The indirect command buffer handle (Era-2 stage 4b: the
     /// shadowed depth pass needs access to this buffer).
-    pub(super) fn buffer(&self) -> vk::Buffer {
+    pub(super) fn buffer(&self) -> ftypes::Buffer {
         self.buffer
     }
 
@@ -300,6 +305,11 @@ impl IndirectResources {
         vehicle_vertices: u32,
         rain_vertices: u32,
     ) -> Result<Self, RendererError> {
+        // Interior seam (design §9): create_mapped_buffer (resources.rs)
+        // is un-migrated — the ash usage flag rides its signature; the
+        // returned handles round-trip value-identically to ffi at the
+        // construction (the sky_draw seam #2's exact form). Collapses at
+        // resources.rs's own landing.
         let (buffer, memory, mapped) = create_mapped_buffer(
             ctx,
             // The draw reads the commands from GPU memory — the
@@ -311,8 +321,8 @@ impl IndirectResources {
             INDIRECT_SLOT_BYTES as u64 * FRAMES_IN_FLIGHT as u64,
         )?;
         Ok(IndirectResources {
-            buffer,
-            memory,
+            buffer: ftypes::Buffer::from_raw(buffer.as_raw()),
+            memory: ftypes::DeviceMemory::from_raw(memory.as_raw()),
             mapped,
             npc_vertices,
             vehicle_vertices,
@@ -360,19 +370,22 @@ impl IndirectResources {
     }
 
     fn release(&mut self, ctx: &VulkanContext) {
-        // SAFETY: owned by this state; the owning PipelineState is
-        // destroyed only while the device is idle, after the draws
-        // reading the buffer.
-        unsafe {
-            if !self.mapped.is_null() {
-                ctx.device.unmap_memory(self.memory);
-                self.mapped = core::ptr::null_mut();
-            }
-            ctx.device.destroy_buffer(self.buffer, None);
-            ctx.device.free_memory(self.memory, None);
-            self.buffer = vk::Buffer::null();
-            self.memory = vk::DeviceMemory::null();
+        // Owned by this state — the indirect buffer's ONE destruction
+        // owner (the L2 artifact §2's exactly-once discipline): the
+        // owning PipelineState is destroyed only while the device is
+        // idle, after the draws reading the buffer. The ORDER is the
+        // ash-era order exactly (guarded unmap — then the pointer
+        // NULLED — buffer destroy, memory free, handles null); the
+        // ffi Device wrapper carries the unsafe inside, the contract
+        // above is its precondition.
+        if !self.mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.memory);
+            self.mapped = core::ptr::null_mut();
         }
+        ctx.ffi_device().destroy_buffer(self.buffer);
+        ctx.ffi_device().free_memory(self.memory);
+        self.buffer = ftypes::Buffer::null();
+        self.memory = ftypes::DeviceMemory::null();
     }
 }
 
@@ -386,31 +399,31 @@ impl IndirectResources {
 /// retained old backing (see [`RetirementGate`]; the region carve's
 /// own doc carries the full argument).
 struct RetiringInstances {
-    buffer: vk::Buffer,
-    memory: vk::DeviceMemory,
+    buffer: ftypes::Buffer,
+    memory: ftypes::DeviceMemory,
     mapped: *mut core::ffi::c_void,
     slot_bytes: u64,
     gate: crate::resource_growth::RetirementGate,
 }
 
 pub(crate) struct ProxyResources {
-    npc_vbo: vk::Buffer,
-    npc_memory: vk::DeviceMemory,
+    npc_vbo: ftypes::Buffer,
+    npc_memory: ftypes::DeviceMemory,
     /// The NPC mesh's vertex count (396 — the skinned humanoid's
     /// own pin; the same count the plain v2 mesh carried, so the
     /// 6-E2 indirect command pins hold unchanged).
     npc_vertices: u32,
-    vehicle_vbo: vk::Buffer,
-    vehicle_memory: vk::DeviceMemory,
+    vehicle_vbo: ftypes::Buffer,
+    vehicle_memory: ftypes::DeviceMemory,
     vehicle_vertices: u32,
     /// The rain streak mesh's VBO and vertex count (6 — one quad;
     /// the Era-2 package C third kind's own mesh, uploaded through
     /// the same staged helper at construction).
-    rain_vbo: vk::Buffer,
-    rain_memory: vk::DeviceMemory,
+    rain_vbo: ftypes::Buffer,
+    rain_memory: ftypes::DeviceMemory,
     rain_vertices: u32,
-    instances: vk::Buffer,
-    instances_memory: vk::DeviceMemory,
+    instances: ftypes::Buffer,
+    instances_memory: ftypes::DeviceMemory,
     instances_mapped: *mut core::ffi::c_void,
     /// R10: the instance carve's RETIRING generations (the versioned
     /// growth's retained old backings — at most one under the
@@ -470,17 +483,17 @@ impl ProxyResources {
         // Partial-initialization cleanup (corrective finding G):
         // handles start null; a failure releases exactly what exists.
         let mut partial = ProxyResources {
-            npc_vbo: vk::Buffer::null(),
-            npc_memory: vk::DeviceMemory::null(),
+            npc_vbo: ftypes::Buffer::null(),
+            npc_memory: ftypes::DeviceMemory::null(),
             npc_vertices: npc.len() as u32,
-            vehicle_vbo: vk::Buffer::null(),
-            vehicle_memory: vk::DeviceMemory::null(),
+            vehicle_vbo: ftypes::Buffer::null(),
+            vehicle_memory: ftypes::DeviceMemory::null(),
             vehicle_vertices: vehicle.len() as u32,
-            rain_vbo: vk::Buffer::null(),
-            rain_memory: vk::DeviceMemory::null(),
+            rain_vbo: ftypes::Buffer::null(),
+            rain_memory: ftypes::DeviceMemory::null(),
             rain_vertices: rain.len() as u32,
-            instances: vk::Buffer::null(),
-            instances_memory: vk::DeviceMemory::null(),
+            instances: ftypes::Buffer::null(),
+            instances_memory: ftypes::DeviceMemory::null(),
             instances_mapped: core::ptr::null_mut(),
             retiring: Vec::new(),
             capacity,
@@ -513,8 +526,13 @@ impl ProxyResources {
         // census: 3 per-object submits → 1. The pool-unavailable arm
         // keeps the per-object helper.
         let mut staging_batch = ctx.begin_staging_batch()?;
+        // Interior seam (design §9): the creation helpers (resources.rs)
+        // are un-migrated — the ash usage flags ride their signatures;
+        // the returned handles round-trip value-identically to ffi at
+        // the assignments (the sky_draw seam #2's exact form). Collapses
+        // at resources.rs's own landing.
         let npc_bytes = engine_animation::pod::cast_slice(npc);
-        (self.npc_vbo, self.npc_memory) = match &mut staging_batch {
+        let (npc_vbo, npc_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,
                 vk::BufferUsageFlags::VERTEX_BUFFER,
@@ -526,8 +544,10 @@ impl ProxyResources {
                 npc_bytes,
             ),
         }?;
+        self.npc_vbo = ftypes::Buffer::from_raw(npc_vbo.as_raw());
+        self.npc_memory = ftypes::DeviceMemory::from_raw(npc_memory.as_raw());
         let vehicle_bytes = engine_animation::pod::cast_slice(vehicle);
-        (self.vehicle_vbo, self.vehicle_memory) = match &mut staging_batch {
+        let (vehicle_vbo, vehicle_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,
                 vk::BufferUsageFlags::VERTEX_BUFFER,
@@ -539,8 +559,10 @@ impl ProxyResources {
                 vehicle_bytes,
             ),
         }?;
+        self.vehicle_vbo = ftypes::Buffer::from_raw(vehicle_vbo.as_raw());
+        self.vehicle_memory = ftypes::DeviceMemory::from_raw(vehicle_memory.as_raw());
         let rain_bytes = engine_animation::pod::cast_slice(rain);
-        (self.rain_vbo, self.rain_memory) = match &mut staging_batch {
+        let (rain_vbo, rain_memory) = match &mut staging_batch {
             Some(batch) => create_device_local_buffer_staged(
                 batch,
                 vk::BufferUsageFlags::VERTEX_BUFFER,
@@ -552,6 +574,8 @@ impl ProxyResources {
                 rain_bytes,
             ),
         }?;
+        self.rain_vbo = ftypes::Buffer::from_raw(rain_vbo.as_raw());
+        self.rain_memory = ftypes::DeviceMemory::from_raw(rain_memory.as_raw());
         if let Some(batch) = staging_batch.as_mut() {
             // T16/T03: the flush's TYPED disposition. On
             // `SubmittedUnwaited` the three mesh-VBO destinations are
@@ -565,17 +589,22 @@ impl ProxyResources {
                 FlushDisposition::Completed | FlushDisposition::Deferred { .. } => {}
                 FlushDisposition::NotSubmitted(error) => return Err(error),
                 FlushDisposition::SubmittedUnwaited { error, .. } => {
-                    self.npc_vbo = vk::Buffer::null();
-                    self.npc_memory = vk::DeviceMemory::null();
-                    self.vehicle_vbo = vk::Buffer::null();
-                    self.vehicle_memory = vk::DeviceMemory::null();
-                    self.rain_vbo = vk::Buffer::null();
-                    self.rain_memory = vk::DeviceMemory::null();
+                    self.npc_vbo = ftypes::Buffer::null();
+                    self.npc_memory = ftypes::DeviceMemory::null();
+                    self.vehicle_vbo = ftypes::Buffer::null();
+                    self.vehicle_memory = ftypes::DeviceMemory::null();
+                    self.rain_vbo = ftypes::Buffer::null();
+                    self.rain_memory = ftypes::DeviceMemory::null();
                     return Err(error);
                 }
             }
         }
-        (self.instances, self.instances_memory, self.instances_mapped) = create_mapped_buffer(
+        // Interior seam (design §9): the mapped-buffer helper (resources.rs)
+        // is un-migrated — the ash usage flag rides its signature; the
+        // returned handles round-trip value-identically to ffi at the
+        // assignments (the sky_draw seam #2's exact form). Collapses at
+        // resources.rs's own landing.
+        let (instances, instances_memory, instances_mapped) = create_mapped_buffer(
             ctx,
             vk::BufferUsageFlags::VERTEX_BUFFER,
             // One disjoint region per frame slot, each holding a full
@@ -583,6 +612,9 @@ impl ProxyResources {
             // needs no smaller carve.
             self.slot_bytes * FRAMES_IN_FLIGHT as u64,
         )?;
+        self.instances = ftypes::Buffer::from_raw(instances.as_raw());
+        self.instances_memory = ftypes::DeviceMemory::from_raw(instances_memory.as_raw());
+        self.instances_mapped = instances_mapped;
         Ok(())
     }
 
@@ -649,6 +681,11 @@ impl ProxyResources {
         // the floor as the pre-fix tuple did. The staging/release
         // events land on the census pair
         // (`arena_replacements`/`arena_replacement_frees`).
+        // Interior seam (design §9): the guard + its helper (resources.rs)
+        // are un-migrated — the ash usage flag + size ride `create`, the
+        // committed handles ride back ash-typed at `commit`; they
+        // round-trip value-identically to ffi at the assignments.
+        // Collapses at resources.rs's own landing.
         let replacement = ScopedMappedBuffer::create(
             ctx,
             vk::BufferUsageFlags::VERTEX_BUFFER,
@@ -677,8 +714,8 @@ impl ProxyResources {
                 crate::config::FRAMES_IN_FLIGHT as usize,
             ),
         });
-        self.instances = instances;
-        self.instances_memory = instances_memory;
+        self.instances = ftypes::Buffer::from_raw(instances.as_raw());
+        self.instances_memory = ftypes::DeviceMemory::from_raw(instances_memory.as_raw());
         self.instances_mapped = instances_mapped;
         self.capacity = target;
         self.slot_bytes = slot_bytes;
@@ -747,16 +784,16 @@ impl ProxyResources {
         while index < self.retiring.len() {
             if self.retiring[index].gate.ready() {
                 let carve = self.retiring.remove(index);
-                // SAFETY: the backing is this state's own; every
-                // referencing submission's fence signaled (the
-                // adoption proof).
-                unsafe {
-                    if !carve.mapped.is_null() {
-                        ctx.device.unmap_memory(carve.memory);
-                    }
-                    ctx.device.destroy_buffer(carve.buffer, None);
-                    ctx.device.free_memory(carve.memory, None);
+                // The backing is this state's own; every referencing
+                // submission's fence signaled (the adoption proof).
+                // The ffi Device wrapper carries the unsafe inside
+                // (L2b posture); the guarded unmap-first order is the
+                // ash-era order exactly.
+                if !carve.mapped.is_null() {
+                    ctx.ffi_device().unmap_memory(carve.memory);
                 }
+                ctx.ffi_device().destroy_buffer(carve.buffer);
+                ctx.ffi_device().free_memory(carve.memory);
             } else {
                 index += 1;
             }
@@ -880,7 +917,7 @@ impl ProxyResources {
     pub(super) unsafe fn draw_opaque_kinds(
         &self,
         ctx: &VulkanContext,
-        cmd: vk::CommandBuffer,
+        cmd: ftypes::CommandBuffer,
         slot: usize,
         upload: &ProxyFrameUpload<'_>,
         pipelines: &ProxyPipelines,
@@ -921,7 +958,7 @@ impl ProxyResources {
     pub(super) unsafe fn draw_rain_kind(
         &self,
         ctx: &VulkanContext,
-        cmd: vk::CommandBuffer,
+        cmd: ftypes::CommandBuffer,
         slot: usize,
         upload: &ProxyFrameUpload<'_>,
         pipelines: &ProxyPipelines,
@@ -977,7 +1014,7 @@ impl ProxyResources {
     unsafe fn draw_kinds(
         &self,
         ctx: &VulkanContext,
-        cmd: vk::CommandBuffer,
+        cmd: ftypes::CommandBuffer,
         slot: usize,
         upload: &ProxyFrameUpload<'_>,
         pipelines: &ProxyPipelines,
@@ -1013,157 +1050,157 @@ impl ProxyResources {
                 kind,
             );
             let base = slot_start + range.start * INSTANCE_STRIDE as u64;
-            // SAFETY: the render pass, pipelines, layouts, and this
+            // The render pass, pipelines, layouts, and this
             // slot's written instance and pose regions are live; the
             // sets were validated before recording (null only for
             // empty kinds, skipped above); all counts and offsets are
             // the repack's bounded values. The rain arm's set is the
             // corner material set (never a shadowed variant — rain
             // receives no shadows), bound with the rain pipeline's
-            // own layout.
-            unsafe {
-                match kind {
-                    ProxyKind::Npc => {
-                        // The skinned path: the skinned pipeline +
-                        // set, TWO dynamic offsets (the FrameParams
-                        // slot region and the pose slot region, in
-                        // binding order 2 then 5).
-                        ctx.device.cmd_bind_pipeline(
+            // own layout. The wrapper methods carry the unsafe inside
+            // (L2b posture) — the contract above is their precondition.
+            match kind {
+                ProxyKind::Npc => {
+                    // The skinned path: the skinned pipeline +
+                    // set, TWO dynamic offsets (the FrameParams
+                    // slot region and the pose slot region, in
+                    // binding order 2 then 5).
+                    ctx.ffi_device().cmd_bind_pipeline(
+                        cmd,
+                        ftypes::PipelineBindPoint::GRAPHICS,
+                        pipelines.npc,
+                    );
+                    ctx.ffi_device().cmd_bind_descriptor_sets(
+                        cmd,
+                        ftypes::PipelineBindPoint::GRAPHICS,
+                        skinned.layout,
+                        0,
+                        &[skinned.set],
+                        &[skinned.frame_offset, skinned.pose_offset],
+                    );
+                }
+                ProxyKind::Vehicle => {
+                    // The plain path — today's binding, unchanged.
+                    ctx.ffi_device().cmd_bind_pipeline(
+                        cmd,
+                        ftypes::PipelineBindPoint::GRAPHICS,
+                        pipelines.vehicle,
+                    );
+                    ctx.ffi_device().cmd_bind_descriptor_sets(
+                        cmd,
+                        ftypes::PipelineBindPoint::GRAPHICS,
+                        vehicle.layout,
+                        0,
+                        &[vehicle.set],
+                        &[vehicle.frame_offset],
+                    );
+                }
+                ProxyKind::Rain => {
+                    // The Era-2 package C rain path: the unlit
+                    // blended particle pipeline with the rain
+                    // material's corner set (the PlainSetBind
+                    // shape — one dynamic offset at binding 2,
+                    // the corner FrameParams region the unlit
+                    // shader's view_proj reads). The pipeline's
+                    // own states carry the blend and the
+                    // depth-test-on/write-off contract; the
+                    // submission logic below is the per-kind
+                    // discipline shared with the other kinds.
+                    ctx.ffi_device().cmd_bind_pipeline(
+                        cmd,
+                        ftypes::PipelineBindPoint::GRAPHICS,
+                        pipelines.rain,
+                    );
+                    ctx.ffi_device().cmd_bind_descriptor_sets(
+                        cmd,
+                        ftypes::PipelineBindPoint::GRAPHICS,
+                        rain.layout,
+                        0,
+                        &[rain.set],
+                        &[rain.frame_offset],
+                    );
+                }
+            }
+            ctx.ffi_device()
+                .cmd_bind_vertex_buffers(cmd, 0, &[vbo], &[0]);
+            match upload.mode {
+                ProxyDrawMode::PerInstance => {
+                    // The pre-6-E per-object shape: one draw per
+                    // instance, each binding its own instance row of
+                    // the same slot region.
+                    for index in 0..count as u64 {
+                        ctx.ffi_device().cmd_bind_vertex_buffers(
                             cmd,
-                            vk::PipelineBindPoint::GRAPHICS,
-                            pipelines.npc,
+                            1,
+                            &[self.instances],
+                            &[base + index * INSTANCE_STRIDE as u64],
                         );
-                        ctx.device.cmd_bind_descriptor_sets(
-                            cmd,
-                            vk::PipelineBindPoint::GRAPHICS,
-                            skinned.layout,
-                            0,
-                            &[skinned.set],
-                            &[skinned.frame_offset, skinned.pose_offset],
-                        );
-                    }
-                    ProxyKind::Vehicle => {
-                        // The plain path — today's binding, unchanged.
-                        ctx.device.cmd_bind_pipeline(
-                            cmd,
-                            vk::PipelineBindPoint::GRAPHICS,
-                            pipelines.vehicle,
-                        );
-                        ctx.device.cmd_bind_descriptor_sets(
-                            cmd,
-                            vk::PipelineBindPoint::GRAPHICS,
-                            vehicle.layout,
-                            0,
-                            &[vehicle.set],
-                            &[vehicle.frame_offset],
-                        );
-                    }
-                    ProxyKind::Rain => {
-                        // The Era-2 package C rain path: the unlit
-                        // blended particle pipeline with the rain
-                        // material's corner set (the PlainSetBind
-                        // shape — one dynamic offset at binding 2,
-                        // the corner FrameParams region the unlit
-                        // shader's view_proj reads). The pipeline's
-                        // own states carry the blend and the
-                        // depth-test-on/write-off contract; the
-                        // submission logic below is the per-kind
-                        // discipline shared with the other kinds.
-                        ctx.device.cmd_bind_pipeline(
-                            cmd,
-                            vk::PipelineBindPoint::GRAPHICS,
-                            pipelines.rain,
-                        );
-                        ctx.device.cmd_bind_descriptor_sets(
-                            cmd,
-                            vk::PipelineBindPoint::GRAPHICS,
-                            rain.layout,
-                            0,
-                            &[rain.set],
-                            &[rain.frame_offset],
-                        );
+                        ctx.ffi_device().cmd_draw(cmd, vertex_count, 1, 0, 0);
+                        calls += 1;
                     }
                 }
-                ctx.device.cmd_bind_vertex_buffers(cmd, 0, &[vbo], &[0]);
-                match upload.mode {
-                    ProxyDrawMode::PerInstance => {
-                        // The pre-6-E per-object shape: one draw per
-                        // instance, each binding its own instance row of
-                        // the same slot region.
-                        for index in 0..count as u64 {
-                            ctx.device.cmd_bind_vertex_buffers(
+                ProxyDrawMode::Instanced => {
+                    ctx.ffi_device()
+                        .cmd_bind_vertex_buffers(cmd, 1, &[self.instances], &[base]);
+                    ctx.ffi_device().cmd_draw(cmd, vertex_count, count, 0, 0);
+                    calls += 1;
+                }
+                ProxyDrawMode::Indirect => {
+                    // The 6-E2 submission: the same bound state as
+                    // the direct instanced draw, with the counts
+                    // read from this slot's command block at draw
+                    // time. The frame flow's ensure discipline
+                    // guarantees the indirect state exists whenever
+                    // this arm runs; the fallback keeps a release
+                    // build safe (never silently wrong: the direct
+                    // draw submits the identical geometry) if that
+                    // structural invariant were ever broken — the
+                    // debug_assert fires first in debug builds.
+                    let indirect = self.indirect.as_ref();
+                    debug_assert!(
+                        indirect.is_some(),
+                        "the indirect ensure discipline makes a missing \
+                         command buffer unreachable"
+                    );
+                    match indirect {
+                        Some(indirect) => {
+                            ctx.ffi_device().cmd_bind_vertex_buffers(
                                 cmd,
                                 1,
                                 &[self.instances],
-                                &[base + index * INSTANCE_STRIDE as u64],
+                                &[base],
                             );
-                            ctx.device.cmd_draw(cmd, vertex_count, 1, 0, 0);
+                            let offset = (slot * INDIRECT_SLOT_BYTES
+                                + indirect_kind_offset(kind_index))
+                                as u64;
+                            // drawCount = 1, stride = one command:
+                            // no multiDrawIndirect feature, no
+                            // cross-kind state; firstInstance is
+                            // pinned zero in the packed bytes (the
+                            // portability contract). The issuance
+                            // is counted AT the call site (the
+                            // 6-E2 observation the render_instanced
+                            // gate asserts — see the field's doc).
+                            ctx.ffi_device().cmd_draw_indirect(
+                                cmd,
+                                indirect.buffer,
+                                offset,
+                                1,
+                                INDIRECT_COMMAND_BYTES as u32,
+                            );
+                            ctx.indirect_draws_issued
+                                .set(ctx.indirect_draws_issued.get() + 1);
                             calls += 1;
                         }
-                    }
-                    ProxyDrawMode::Instanced => {
-                        ctx.device
-                            .cmd_bind_vertex_buffers(cmd, 1, &[self.instances], &[base]);
-                        ctx.device.cmd_draw(cmd, vertex_count, count, 0, 0);
-                        calls += 1;
-                    }
-                    ProxyDrawMode::Indirect => {
-                        // The 6-E2 submission: the same bound state as
-                        // the direct instanced draw, with the counts
-                        // read from this slot's command block at draw
-                        // time. The frame flow's ensure discipline
-                        // guarantees the indirect state exists whenever
-                        // this arm runs; the fallback keeps a release
-                        // build safe (never silently wrong: the direct
-                        // draw submits the identical geometry) if that
-                        // structural invariant were ever broken — the
-                        // debug_assert fires first in debug builds.
-                        let indirect = self.indirect.as_ref();
-                        debug_assert!(
-                            indirect.is_some(),
-                            "the indirect ensure discipline makes a missing \
-                             command buffer unreachable"
-                        );
-                        match indirect {
-                            Some(indirect) => {
-                                ctx.device.cmd_bind_vertex_buffers(
-                                    cmd,
-                                    1,
-                                    &[self.instances],
-                                    &[base],
-                                );
-                                let offset = (slot * INDIRECT_SLOT_BYTES
-                                    + indirect_kind_offset(kind_index))
-                                    as u64;
-                                // drawCount = 1, stride = one command:
-                                // no multiDrawIndirect feature, no
-                                // cross-kind state; firstInstance is
-                                // pinned zero in the packed bytes (the
-                                // portability contract). The issuance
-                                // is counted AT the call site (the
-                                // 6-E2 observation the render_instanced
-                                // gate asserts — see the field's doc).
-                                ctx.device.cmd_draw_indirect(
-                                    cmd,
-                                    indirect.buffer,
-                                    offset,
-                                    1,
-                                    INDIRECT_COMMAND_BYTES as u32,
-                                );
-                                ctx.indirect_draws_issued
-                                    .set(ctx.indirect_draws_issued.get() + 1);
-                                calls += 1;
-                            }
-                            None => {
-                                ctx.device.cmd_bind_vertex_buffers(
-                                    cmd,
-                                    1,
-                                    &[self.instances],
-                                    &[base],
-                                );
-                                ctx.device.cmd_draw(cmd, vertex_count, count, 0, 0);
-                                calls += 1;
-                            }
+                        None => {
+                            ctx.ffi_device().cmd_bind_vertex_buffers(
+                                cmd,
+                                1,
+                                &[self.instances],
+                                &[base],
+                            );
+                            ctx.ffi_device().cmd_draw(cmd, vertex_count, count, 0, 0);
+                            calls += 1;
                         }
                     }
                 }
@@ -1186,7 +1223,7 @@ impl ProxyResources {
     pub(super) fn bind_kind_buffers(
         &self,
         ctx: &VulkanContext,
-        cmd: vk::CommandBuffer,
+        cmd: ftypes::CommandBuffer,
         kind: ProxyKind,
         slot: usize,
         upload: &ProxyFrameUpload<'_>,
@@ -1203,17 +1240,18 @@ impl ProxyResources {
             kind,
         );
         let base = self.slot_bytes * slot as u64 + range.start * INSTANCE_STRIDE as u64;
-        // SAFETY: the command buffer is recording inside a pass the
+        // The command buffer is recording inside a pass the
         // caller began; the mesh VBO and instance buffer are this
         // state's own (the manifest's Ownership invariant); the
         // binding-0 offset is 0 and the binding-1 offset lands
         // inside this slot's region of the instance carve (the
-        // range math above, bounded by the validated capacity).
-        unsafe {
-            ctx.device.cmd_bind_vertex_buffers(cmd, 0, &[vbo], &[0]);
-            ctx.device
-                .cmd_bind_vertex_buffers(cmd, 1, &[self.instances], &[base]);
-        }
+        // range math above, bounded by the validated capacity). The
+        // wrapper methods carry the unsafe inside (L2b posture) —
+        // the contract above is their precondition.
+        ctx.ffi_device()
+            .cmd_bind_vertex_buffers(cmd, 0, &[vbo], &[0]);
+        ctx.ffi_device()
+            .cmd_bind_vertex_buffers(cmd, 1, &[self.instances], &[base]);
     }
 
     pub(super) fn destroy(mut self, ctx: &VulkanContext) {
@@ -1238,7 +1276,7 @@ impl ProxyResources {
     }
 
     /// The mapped instance buffer handle.
-    pub(super) fn instances(&self) -> vk::Buffer {
+    pub(super) fn instances(&self) -> ftypes::Buffer {
         self.instances
     }
 
@@ -1246,45 +1284,50 @@ impl ProxyResources {
     /// fully-built and the partial state (null handles denote
     /// partial construction — corrective finding G).
     fn release(&mut self, ctx: &VulkanContext) {
-        // SAFETY: owned by this state; the owning PipelineState is
-        // destroyed only while the device is idle (replacement waits;
-        // teardown waits), after the pipelines reading these buffers.
-        unsafe {
-            if let Some(indirect) = self.indirect.as_mut() {
-                indirect.release(ctx);
-            }
-            self.indirect = None;
-            if !self.instances_mapped.is_null() {
-                ctx.device.unmap_memory(self.instances_memory);
-                self.instances_mapped = core::ptr::null_mut();
-            }
-            ctx.device.destroy_buffer(self.instances, None);
-            ctx.device.free_memory(self.instances_memory, None);
-            // R10: the retiring carves release under the same proof
-            // (the state's destroy runs only while the device is
-            // idle — the replacement/teardown waits — so no pending
-            // submission reads them).
-            for carve in self.retiring.drain(..) {
-                if !carve.mapped.is_null() {
-                    ctx.device.unmap_memory(carve.memory);
-                }
-                ctx.device.destroy_buffer(carve.buffer, None);
-                ctx.device.free_memory(carve.memory, None);
-            }
-            ctx.device.destroy_buffer(self.vehicle_vbo, None);
-            ctx.device.free_memory(self.vehicle_memory, None);
-            ctx.device.destroy_buffer(self.rain_vbo, None);
-            ctx.device.free_memory(self.rain_memory, None);
-            ctx.device.destroy_buffer(self.npc_vbo, None);
-            ctx.device.free_memory(self.npc_memory, None);
-            self.instances = vk::Buffer::null();
-            self.instances_memory = vk::DeviceMemory::null();
-            self.vehicle_vbo = vk::Buffer::null();
-            self.vehicle_memory = vk::DeviceMemory::null();
-            self.rain_vbo = vk::Buffer::null();
-            self.rain_memory = vk::DeviceMemory::null();
-            self.npc_vbo = vk::Buffer::null();
-            self.npc_memory = vk::DeviceMemory::null();
+        // Owned by this state — every handle's ONE destruction owner
+        // within the module's state (the L2 artifact §2's exactly-once
+        // discipline): the owning PipelineState is destroyed only while
+        // the device is idle (replacement waits; teardown waits), after
+        // the pipelines reading these buffers. Null handles from the
+        // partial state are valid spec no-ops. The ORDER is the ash-era
+        // order exactly (indirect carve → instance carve (guarded
+        // unmap, then the pointer NULLED) → the retiring carves →
+        // vehicle → rain → npc); the ffi Device wrapper carries the
+        // unsafe inside, the contract above is its precondition.
+        if let Some(indirect) = self.indirect.as_mut() {
+            indirect.release(ctx);
         }
+        self.indirect = None;
+        if !self.instances_mapped.is_null() {
+            ctx.ffi_device().unmap_memory(self.instances_memory);
+            self.instances_mapped = core::ptr::null_mut();
+        }
+        ctx.ffi_device().destroy_buffer(self.instances);
+        ctx.ffi_device().free_memory(self.instances_memory);
+        // R10: the retiring carves release under the same proof
+        // (the state's destroy runs only while the device is
+        // idle — the replacement/teardown waits — so no pending
+        // submission reads them).
+        for carve in self.retiring.drain(..) {
+            if !carve.mapped.is_null() {
+                ctx.ffi_device().unmap_memory(carve.memory);
+            }
+            ctx.ffi_device().destroy_buffer(carve.buffer);
+            ctx.ffi_device().free_memory(carve.memory);
+        }
+        ctx.ffi_device().destroy_buffer(self.vehicle_vbo);
+        ctx.ffi_device().free_memory(self.vehicle_memory);
+        ctx.ffi_device().destroy_buffer(self.rain_vbo);
+        ctx.ffi_device().free_memory(self.rain_memory);
+        ctx.ffi_device().destroy_buffer(self.npc_vbo);
+        ctx.ffi_device().free_memory(self.npc_memory);
+        self.instances = ftypes::Buffer::null();
+        self.instances_memory = ftypes::DeviceMemory::null();
+        self.vehicle_vbo = ftypes::Buffer::null();
+        self.vehicle_memory = ftypes::DeviceMemory::null();
+        self.rain_vbo = ftypes::Buffer::null();
+        self.rain_memory = ftypes::DeviceMemory::null();
+        self.npc_vbo = ftypes::Buffer::null();
+        self.npc_memory = ftypes::DeviceMemory::null();
     }
 }

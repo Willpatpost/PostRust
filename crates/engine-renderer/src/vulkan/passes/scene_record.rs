@@ -275,19 +275,13 @@ unsafe fn record_proxy_sequence(
     // SAFETY: this function's documented contract (the arms' own
     // arguments, unchanged).
     let opaque_calls = unsafe {
-        // L3a seam (design §9): proxy_draw.rs is un-migrated — its
-        // draw entry points take the ash command-buffer handle; the
-        // raw-value conversion collapses at proxy_draw.rs's own landing.
-        proxy_state.draw_opaque_kinds(
-            ctx,
-            vk::CommandBuffer::from_raw(cmd.as_raw()),
-            slot,
-            upload,
-            pipelines,
-            &skinned,
-            &vehicle,
-            &rain,
-        )
+        // The L3a seam's proxy-pair half (design §9) COLLAPSED at
+        // proxy_draw.rs's L3d landing — the draw entry points are
+        // ffi-typed; cmd is the same-typed value above (both sides
+        // ffi), a direct handoff (the truth-up law: the landing that
+        // made a seam stale owns the collapse — the lead's L3b
+        // ruling).
+        proxy_state.draw_opaque_kinds(ctx, cmd, slot, upload, pipelines, &skinned, &vehicle, &rain)
     };
     // THE WET RECEIVER, between the opaque kinds and the translucent
     // rain kind (finding 14's ordered blend).
@@ -302,18 +296,9 @@ unsafe fn record_proxy_sequence(
     // above carries; the frame flow satisfies the slot-ownership
     // precondition at Phase 3).
     let rain_calls = unsafe {
-        // L3a seam (design §9): proxy_draw.rs is un-migrated — as the
-        // opaque call above; collapses at proxy_draw.rs's own landing.
-        proxy_state.draw_rain_kind(
-            ctx,
-            vk::CommandBuffer::from_raw(cmd.as_raw()),
-            slot,
-            upload,
-            pipelines,
-            &skinned,
-            &vehicle,
-            &rain,
-        )
+        // The L3a seam's proxy-pair half COLLAPSED at proxy_draw.rs's
+        // L3d landing, exactly as the opaque call above.
+        proxy_state.draw_rain_kind(ctx, cmd, slot, upload, pipelines, &skinned, &vehicle, &rain)
     };
     opaque_calls + rain_calls
 }
@@ -536,8 +521,14 @@ pub(crate) unsafe fn record_corner_scene(
                     retained.pose_offset(slot),
                 );
             let skinned_bind = crate::vulkan::proxy_draw::SkinnedSetBind {
-                layout: skinned_layout,
-                set: skinned_set,
+                // L3d seam (design §9 — the caller's edge): skinned_draw.rs
+                // is un-migrated — the shadowed family's layout/set ride its
+                // ash currency (the bind-returning accessors hand back the
+                // raw ash pair); the ordinary arm's retained-state site is
+                // the identical conversion. Collapses at skinned_draw.rs's
+                // own landing (same-typed handoff both sides).
+                layout: ftypes::PipelineLayout::from_raw(skinned_layout.as_raw()),
+                set: ftypes::DescriptorSet::from_raw(skinned_set.as_raw()),
                 frame_offset: skinned_frame,
                 pose_offset: skinned_pose,
             };
@@ -547,8 +538,11 @@ pub(crate) unsafe fn record_corner_scene(
                 shadow_state.frame_stride(),
             );
             let vehicle_bind = crate::vulkan::proxy_draw::PlainSetBind {
-                layout: vehicle_layout,
-                set: vehicle_set,
+                // L3d seam (design §9 — the caller's edge), exactly as the
+                // skinned bind above. Collapses at skinned_draw.rs's own
+                // landing.
+                layout: ftypes::PipelineLayout::from_raw(vehicle_layout.as_raw()),
+                set: ftypes::DescriptorSet::from_raw(vehicle_set.as_raw()),
                 frame_offset: vehicle_frame,
             };
             // The rain kind's bind: the CORNER material set, never a
@@ -571,11 +565,17 @@ pub(crate) unsafe fn record_corner_scene(
                 ftypes::DescriptorSet::null()
             });
             let rain_bind = crate::vulkan::proxy_draw::PlainSetBind {
-                layout: pipes.proxy_layout,
-                // L3a seam (design §9): proxy_draw.rs is un-migrated —
-                // the bind struct stays ash-typed; the raw-value
-                // conversion collapses at proxy_draw.rs's own landing.
-                set: vk::DescriptorSet::from_raw(rain_set.as_raw()),
+                // L3d seam (design §9 — the caller's edge): PipelineState is
+                // un-migrated — the proxy layout arrives ash-typed; the
+                // raw-value conversion collapses at pipelines.rs's own
+                // landing (design §8's mid band).
+                layout: ftypes::PipelineLayout::from_raw(pipes.proxy_layout.as_raw()),
+                // The L3a seam's proxy-pair half (design §9) COLLAPSED at
+                // proxy_draw.rs's L3d landing — the bind struct is ffi-typed
+                // and rain_set above is the same-typed corner set (the
+                // proxy_sets array has been ffi-typed since L3a): a direct
+                // handoff (the truth-up law).
+                set: rain_set,
                 frame_offset: slot as u32 * corner_resources.dynamic_stride(),
             };
             // The rain pipeline for THIS pass (the unlit blended
@@ -597,12 +597,15 @@ pub(crate) unsafe fn record_corner_scene(
                 ftypes::Pipeline::from_raw(pipes.rain_pipeline.as_raw())
             });
             let pipelines = crate::vulkan::proxy_draw::ProxyPipelines {
-                // L3a seams (design §9): proxy_draw.rs is un-migrated —
-                // the struct stays ash-typed; the raw-value conversions
-                // collapse at proxy_draw.rs's own landing.
-                vehicle: vk::Pipeline::from_raw(targets.shadowed_proxy_vehicle.unwrap().as_raw()),
-                npc: vk::Pipeline::from_raw(targets.shadowed_proxy_skinned.unwrap().as_raw()),
-                rain: vk::Pipeline::from_raw(rain_pipeline.as_raw()),
+                // The L3a seam's proxy-pair half (design §9) COLLAPSED at
+                // proxy_draw.rs's L3d landing — the struct is ffi-typed and
+                // every value arrives ffi-typed (SceneTargetPipelines is
+                // ffi since L3a; the rain_pipeline fallback keeps its own
+                // named conversion above — pipelines.rs is un-migrated):
+                // direct handoffs (the truth-up law).
+                vehicle: targets.shadowed_proxy_vehicle.unwrap(),
+                npc: targets.shadowed_proxy_skinned.unwrap(),
+                rain: rain_pipeline,
             };
             // The shared ordered sequence (S3): the opaque kinds, the
             // wet receiver between them and the rain kind, the rain
@@ -713,26 +716,36 @@ pub(crate) unsafe fn record_corner_scene(
                 ftypes::Pipeline::from_raw(skinned_state.pipeline().as_raw())
             });
             let skinned_bind = crate::vulkan::proxy_draw::SkinnedSetBind {
-                layout: retained.pipeline_layout(),
-                // NO L3a seam here (recorded so the review does not read
-                // it as a missed switch): the retained state's accessor
-                // is un-migrated (ash-typed) AND the bind struct stays
-                // ash-typed — the value never crosses into the ffi
-                // chain, so an ash→ffi→ash round-trip would be pure
-                // noise. It collapses when skinned_draw.rs AND
-                // proxy_draw.rs both migrate.
+                // The base seam's premise (recorded so the review does not
+                // read this as a missed switch): the retained state's
+                // accessors are un-migrated (ash-typed) AND — at L3a — the
+                // bind struct stayed ash-typed, so the value never crossed
+                // into the ffi chain and an ash→ffi→ash round-trip would
+                // have been pure noise. proxy_draw.rs's L3d landing
+                // migrated the struct (the value crosses the chain now),
+                // so the conversion is new at this edge and collapses at
+                // skinned_draw.rs's own landing (same-typed handoff — the
+                // shadowed arm's family-bind sites are the identical
+                // conversions).
+                layout: ftypes::PipelineLayout::from_raw(retained.pipeline_layout().as_raw()),
                 set: retained
                     .set(upload.npc_material)
-                    .unwrap_or(vk::DescriptorSet::null()),
+                    .map(|set| ftypes::DescriptorSet::from_raw(set.as_raw()))
+                    .unwrap_or(ftypes::DescriptorSet::null()),
                 frame_offset: slot as u32 * corner_resources.dynamic_stride(),
                 pose_offset: retained.pose_offset(slot),
             };
             let vehicle_bind = crate::vulkan::proxy_draw::PlainSetBind {
-                layout: pipes.proxy_layout,
-                // L3a seam (design §9): proxy_draw.rs is un-migrated —
-                // the bind struct stays ash-typed; the raw-value
-                // conversion collapses at proxy_draw.rs's own landing.
-                set: vk::DescriptorSet::from_raw(sets[1].as_raw()),
+                // L3d seam (design §9 — the caller's edge): PipelineState is
+                // un-migrated — the proxy layout arrives ash-typed; the
+                // raw-value conversion collapses at pipelines.rs's own
+                // landing (design §8's mid band).
+                layout: ftypes::PipelineLayout::from_raw(pipes.proxy_layout.as_raw()),
+                // The L3a seam's proxy-pair half (design §9) COLLAPSED at
+                // proxy_draw.rs's L3d landing — the bind struct is
+                // ffi-typed and `sets` is the ffi proxy-set array (L3a's
+                // own typing): a direct handoff (the truth-up law).
+                set: sets[1],
                 frame_offset: slot as u32 * corner_resources.dynamic_stride(),
             };
             // The rain kind's bind (the Era-2 package C third kind):
@@ -741,11 +754,13 @@ pub(crate) unsafe fn record_corner_scene(
             // offset at binding 2 (the corner FrameParams region the
             // unlit particle shader's view_proj reads).
             let rain_bind = crate::vulkan::proxy_draw::PlainSetBind {
-                layout: pipes.proxy_layout,
-                // L3a seam (design §9): proxy_draw.rs is un-migrated —
-                // as the vehicle bind above; collapses at proxy_draw.rs's
+                // L3d seam (design §9 — the caller's edge): exactly as the
+                // vehicle bind's layout above; collapses at pipelines.rs's
                 // own landing.
-                set: vk::DescriptorSet::from_raw(sets[2].as_raw()),
+                layout: ftypes::PipelineLayout::from_raw(pipes.proxy_layout.as_raw()),
+                // The L3a seam's proxy-pair half COLLAPSED at
+                // proxy_draw.rs's L3d landing, as the vehicle bind above.
+                set: sets[2],
                 frame_offset: slot as u32 * corner_resources.dynamic_stride(),
             };
             // The rain pipeline for THIS pass — the main pass's own
@@ -766,12 +781,15 @@ pub(crate) unsafe fn record_corner_scene(
                 ftypes::Pipeline::from_raw(pipes.rain_pipeline.as_raw())
             });
             let pipelines = crate::vulkan::proxy_draw::ProxyPipelines {
-                // L3a seams (design §9): proxy_draw.rs is un-migrated —
-                // the struct stays ash-typed; the raw-value conversions
-                // collapse at proxy_draw.rs's own landing.
-                vehicle: vk::Pipeline::from_raw(proxy_pipeline.as_raw()),
-                npc: vk::Pipeline::from_raw(skinned_pipeline.as_raw()),
-                rain: vk::Pipeline::from_raw(rain_pipeline.as_raw()),
+                // The L3a seam's proxy-pair half (design §9) COLLAPSED at
+                // proxy_draw.rs's L3d landing — the struct is ffi-typed and
+                // every value arrives ffi-typed (targets.proxy / the skinned
+                // fallback's own named conversion above / the rain fallback's
+                // own named conversion above): direct handoffs (the truth-up
+                // law).
+                vehicle: proxy_pipeline,
+                npc: skinned_pipeline,
+                rain: rain_pipeline,
             };
             // The shared ordered sequence (S3): the opaque kinds, the
             // wet receiver between them and the rain kind, the rain

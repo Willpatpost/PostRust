@@ -61,7 +61,16 @@
 //!   multiline chains — the L2a/L3b class, the census's duty again):
 //!   `cmd_bind_vertex_buffers`, `cmd_bind_index_buffer`, `cmd_draw_indexed`
 //!   (`cmd_bind_descriptor_sets`/`cmd_draw`/`update_descriptor_sets` and the
-//!   destroy/memory members were already on the surface from L3a/L3b).
+//!   destroy/memory members were already on the surface from L3a/L3b) +
+//!   the L3d record surface the proxy_draw migration grew (design §8's
+//!   fourth consumer landing — the FIRST CONSUMER BAND'S CLOSER — the
+//!   module's measured receiver-typed set: EIGHT methods across 35 call
+//!   sites, SEVEN already on the surface; the survey's line grep missed
+//!   the two `ctx.device`⏎`.cmd_bind_vertex_buffers(…)` multiline chains
+//!   — the L2a/L3b/L3c class, the census's duty once more):
+//!   `cmd_draw_indirect` (`cmd_bind_pipeline`/`cmd_bind_descriptor_sets`/
+//!   `cmd_bind_vertex_buffers`/`cmd_draw`/`destroy_buffer`/`free_memory`/
+//!   `unmap_memory` were already on the surface).
 //!   (`destroy_device`'s manifest sibling `destroy_pipeline_cache` and
 //!   `device_wait_idle` ride the ash Device veneer at their sites — the
 //!   table fields load regardless.)
@@ -884,6 +893,44 @@ impl Device {
                 vertex_offset,
                 first_instance,
             )
+        };
+    }
+
+    /// `vkCmdDrawIndirect` — issues draws from command data read out of
+    /// a buffer at record time (L3d — the proxy_draw migration's record
+    /// surface: the 6-E2 per-kind submission reads the packed command
+    /// blocks from the proxy indirect buffer). The arguments are the
+    /// registry's own parameter list (the signatures.rs probe pins the
+    /// shape): `offset` is a `DeviceSize` byte offset into `buffer`;
+    /// `drawCount`/`stride` are the u32 command count and byte spacing
+    /// (the registry's scalar form — no pointer pair rides the command's
+    /// handles). Vulkan contract (the caller's documented safety): the
+    /// command buffer is recording; `buffer` was created with the
+    /// `INDIRECT_BUFFER` usage, has memory bound, and `offset` sits
+    /// inside its bound range (the command the data names draws within
+    /// bounds the caller guarantees); `drawCount` is what the caller
+    /// issues (the indirect block's fixed one-per-kind discipline needs
+    /// no multiDrawIndirect feature at drawCount 1); the bound vertex
+    /// state, pipeline, and descriptor sets are valid and compatible
+    /// with the draw.
+    pub fn cmd_draw_indirect(
+        &self,
+        command_buffer: types::CommandBuffer,
+        buffer: types::Buffer,
+        offset: types::DeviceSize,
+        draw_count: u32,
+        stride: u32,
+    ) {
+        // SAFETY: the live device's table command (loaded through this
+        // device's GDPA); the registry's vkCmdDrawIndirect signature
+        // takes NO device argument (the command buffer carries the
+        // dispatch); `command_buffer` is recording with bound state
+        // compatible with the draw (the caller's documented contract —
+        // the proxy flow's bind order); `buffer`/`offset`/`draw_count`/
+        // `stride` are the caller's live values at the registry's own
+        // widths; the device is this context's own and live.
+        unsafe {
+            (self.table.cmd_draw_indirect)(command_buffer, buffer, offset, draw_count, stride)
         };
     }
 

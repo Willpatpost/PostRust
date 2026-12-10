@@ -1080,14 +1080,21 @@ fn validate_proxy_materials(
 ) -> Result<Option<[vk::DescriptorSet; 3]>, RendererError> {
     let proxy_sets = match (ctx.corner.as_ref(), proxy) {
         (Some(corner), Some(upload)) => {
-            // L3c seam (design §9 — the raw-handle conversion at the
+            // L3d truth-up (design §9 — the raw-handle conversion at the
             // un-migrated caller's edge): corner.rs is migrated —
-            // material_set hands back the ffi-typed set; the proxy
-            // draw's binder (proxy_draw.rs) is still ash-typed, and
-            // the `[vk::DescriptorSet; 3]` return below stays ITS
-            // currency (unchanged). The conversion collapses at
-            // proxy_draw.rs's own landing (design §8's small-pass
-            // band — the next consumer).
+            // material_set hands back the ffi-typed set. The L3c seam's
+            // premise is falsified by proxy_draw.rs's OWN migration:
+            // the binder is ffi-typed now, but the
+            // `[vk::DescriptorSet; 3]` array below never crossed that
+            // interface — proxy_draw consumes sets inside the bind
+            // structs scene_record.rs assembles. This array is THIS
+            // file's plumbing currency: it is handed to the scene
+            // recorder's own ffi conversion at the record_corner_scene
+            // call (the L3a-2 seam pair) and to the post chain's
+            // recorder through post_draw.rs's PostFrameInputs field
+            // (un-migrated — design §8's LAST band). The conversions
+            // below collapse at frame.rs's own migration (design §8's
+            // mid band), with that pair.
             let npc_set = corner
                 .material_set(upload.npc_material)
                 .map(|set| vk::DescriptorSet::from_raw(set.as_raw()));
