@@ -547,7 +547,7 @@ fn reusing_an_edited_snapshot_preserves_event_order_and_frame_boundaries() {
         app.push_event(event).unwrap();
     }
     let mut observed_buttons = Vec::new();
-    app.frame_into_with_events(&mut snapshot, |event| match event {
+    app.frame_into_with_events(&mut snapshot, |event, _input| match event {
         Event::MouseButtonDown {
             mouse_btn, x, y, ..
         } => {

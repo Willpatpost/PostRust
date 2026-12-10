@@ -171,15 +171,76 @@ fn run_window(app: &mut ShellApp, renderer: &mut Renderer, hub: &mut Hub) -> Res
     while !hub.quit {
         let target = Instant::now() + frame_interval;
         let frame_start = Instant::now();
-        app.frame_into_with_events(&mut snapshot, |event| {
+        let extent = app.window().size_in_pixels();
+        let logical = app.window_size();
+        // FA-18: the project screen re-asserts the viewport after a
+        // focus reset, so the shell records that owner on edges that
+        // follow a reset in the SAME poll — the owner a later poll
+        // would carry once the re-assert has run.
+        app.set_focus_restore_owner(if matches!(hub.screen, Screen::Project(_)) {
+            Some(edit::VIEWPORT)
+        } else {
+            None
+        });
+        // FA-18: the shell cannot know whether a press would begin a
+        // drag (it has no scene or camera), so the editor replays the
+        // poll's edges into a SHADOW edit machine per event and arms
+        // the shell's prospective-drag state from what the real
+        // replay will do. The next event's cancel cause therefore
+        // sees exactly the pending state a later poll would have —
+        // one-poll and split-poll streams agree even for presses the
+        // hub will ignore.
+        let mut probe = match &hub.screen {
+            Screen::Project(state) => {
+                let mut probe = state.edit.clone();
+                probe.begin_probe_frame();
+                Some(probe)
+            }
+            _ => None,
+        };
+        let mut probe_seen = 0usize;
+        let layout = Layout::new(extent);
+        app.frame_into_with_events(&mut snapshot, |event, input| {
+            // The HUD-consumed press shape the run loop filters from
+            // the edit machine's view (the never-fight pointer
+            // half). The probe must ignore the same press, or a
+            // HUD-only click would arm a phantom prospective drag.
+            let hud_consumed = match event {
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let position = [*x, *y];
+                    layout.button_at(&*hub, logical, position).is_some()
+                        || matches!(
+                            &hub.screen,
+                            Screen::Project(state) if state.import.is_some()
+                        )
+                        || (matches!(hub.screen, Screen::Project(_))
+                            && layout.over_project_panels(logical, position))
+                }
+                _ => false,
+            };
             events.extend(HubInput::from_event(event, window));
+            if let Some(probe) = probe.as_mut() {
+                let post_poll_owner = Some(input.focus_owner().unwrap_or(edit::VIEWPORT));
+                let new_len = {
+                    let all = input.input_edges();
+                    if !hud_consumed {
+                        probe.probe_edges(&all[probe_seen..], post_poll_owner, extent, logical);
+                    }
+                    all.len()
+                };
+                input.set_prospective_drag(probe.drag_in_flight());
+                probe_seen = new_len;
+            }
         });
         if snapshot.quit_requested {
             break;
         }
-        let extent = app.window().size_in_pixels();
-        let logical = app.window_size();
-        let layout = Layout::new(extent);
+
         let redraw = !events.is_empty() || view.extent != extent;
         // M3: whether a pointer press this frame was consumed by a
         // HUD surface (button, outliner row, inspector field or

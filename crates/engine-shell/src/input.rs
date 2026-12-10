@@ -289,6 +289,15 @@ pub struct InputState {
     /// The current keyboard/text focus owner (M2 focus ownership);
     /// carried across polls, cleared by focus loss/minimization.
     focus_owner: Option<FocusOwner>,
+    /// The owner the embedding application re-establishes after a
+    /// focus reset (the editor hub's project-screen re-assert). The
+    /// shell records it on edges that follow a reset so a one-poll
+    /// stream matches the later poll that carries the re-asserted
+    /// owner. `None` for non-editor consumers.
+    focus_restore_owner: Option<FocusOwner>,
+    /// Whether a focus reset has occurred and the embedding
+    /// application has not re-asserted an owner yet.
+    focus_restore_pending: bool,
     /// The focus owner's one pending interaction; carried across
     /// polls, cleared by commit or cancellation.
     pending_interaction: Option<FocusOwner>,
@@ -333,6 +342,8 @@ impl InputState {
             pointer_position: None,
             text_input: String::new(),
             focus_owner: None,
+            focus_restore_owner: None,
+            focus_restore_pending: false,
             pending_interaction: None,
             prospective_interaction: false,
             cancelled: false,
@@ -348,6 +359,42 @@ impl InputState {
     /// ownership).
     pub fn focus_owner(&self) -> Option<FocusOwner> {
         self.focus_owner
+    }
+
+    /// The owner the embedding application re-establishes after a
+    /// focus reset (the editor's project-screen re-assert). Edges
+    /// recorded after a reset carry this owner, so a one-poll stream
+    /// matches the later poll that follows the re-assert. The shell
+    /// itself never sets it; non-editor consumers leave it `None`.
+    pub fn set_focus_restore_owner(&mut self, owner: Option<FocusOwner>) {
+        self.focus_restore_owner = owner;
+    }
+
+    /// The ordered edges accumulated so far in this poll (the
+    /// editor's per-event draggability replay reads the newly
+    /// appended suffix after each event).
+    pub fn input_edges(&self) -> &[InputEdge] {
+        &self.input_edges
+    }
+
+    /// The focus owner recorded on an edge at the current event
+    /// position: the re-assert owner while a reset is pending (the
+    /// owner a later poll would carry), otherwise the live owner.
+    fn recorded_focus_owner(&self) -> Option<FocusOwner> {
+        if self.focus_restore_pending {
+            self.focus_restore_owner
+        } else {
+            self.focus_owner
+        }
+    }
+
+    /// Sets the prospective-drag state the embedding editor's
+    /// per-event replay just computed for the latest press (FA-18).
+    /// The shell cannot know the editor's ray/scene; the editor owns
+    /// the decision, and this keeps a same-poll cancel cause exactly
+    /// as informed as a later poll's real pending slot.
+    pub fn set_prospective_drag(&mut self, armed: bool) {
+        self.prospective_interaction = armed;
     }
 
     /// Sets the keyboard/text focus owner — exclusive and
@@ -366,6 +413,7 @@ impl InputState {
         }
         self.cancel_pending();
         self.focus_owner = owner;
+        self.focus_restore_pending = false;
     }
 
     /// The current focus owner marks its interaction PENDING (M2):
@@ -489,7 +537,7 @@ impl InputState {
                 self.pointer_position = Some((*x, *y));
                 self.input_edges.push(InputEdge::Motion {
                     position: (*x, *y),
-                    focus_owner: self.focus_owner,
+                    focus_owner: self.recorded_focus_owner(),
                 });
                 if self.relative_capture {
                     self.look_delta.0 += *xrel;
@@ -508,11 +556,8 @@ impl InputState {
                 self.input_edges.push(InputEdge::Press {
                     button: *mouse_btn,
                     position: (*x, *y),
-                    focus_owner: self.focus_owner,
+                    focus_owner: self.recorded_focus_owner(),
                 });
-                if *mouse_btn == MouseButton::Left {
-                    self.prospective_interaction = true;
-                }
             }
             Event::MouseButtonUp {
                 mouse_btn, x, y, ..
@@ -522,7 +567,7 @@ impl InputState {
                 self.input_edges.push(InputEdge::Release {
                     button: *mouse_btn,
                     position: (*x, *y),
-                    focus_owner: self.focus_owner,
+                    focus_owner: self.recorded_focus_owner(),
                 });
                 if *mouse_btn == MouseButton::Left {
                     self.prospective_interaction = false;
@@ -561,6 +606,7 @@ impl InputState {
                 self.input_edges.push(InputEdge::FocusLost);
                 self.cancel_pending();
                 self.focus_owner = None;
+                self.focus_restore_pending = true;
                 self.text_input.clear();
             }
             WindowEvent::Minimized => {
@@ -581,6 +627,7 @@ impl InputState {
                 self.input_edges.push(InputEdge::FocusLost);
                 self.cancel_pending();
                 self.focus_owner = None;
+                self.focus_restore_pending = true;
                 self.text_input.clear();
             }
             WindowEvent::Restored => {
@@ -1165,6 +1212,9 @@ mod tests {
         let mut state = InputState::new();
         state.set_focus_owner(Some(VIEWPORT));
         state.process(&button_down_at(10.0, 20.0));
+        // The editor's per-event replay arms this when the press
+        // would begin a drag (the shell cannot ray-test).
+        state.set_prospective_drag(true);
         state.process(&key_down(Keycode::Escape, false));
         let snapshot = state.poll();
         assert!(
@@ -1194,6 +1244,7 @@ mod tests {
         let mut state = InputState::new();
         state.set_focus_owner(Some(VIEWPORT));
         state.process(&button_down_at(10.0, 20.0));
+        state.set_prospective_drag(true);
         state.process(&button_up_at(12.0, 22.0));
         state.process(&window(WindowEvent::FocusLost));
         let snapshot = state.poll();
