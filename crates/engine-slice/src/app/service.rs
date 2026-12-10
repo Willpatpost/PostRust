@@ -2880,6 +2880,195 @@ mod tests {
         remove_scratch_root(&root);
     }
 
+    /// WITNESS (the definition half of the #224 hazard, pinned at
+    /// the raw-save door — the review's finding 2): a candidate
+    /// differing from the head ONLY in a definition's VALUE (the
+    /// rename) or ONLY in the definition watermark is NOT a no-op —
+    /// the value edit is a real revision the reopen carries, and
+    /// the watermark-only difference reaches the successor law's
+    /// TYPED structure refusal, never a silent swallow. The
+    /// structural seams (remove/restore/create) bypass
+    /// `save_document`'s no-op entirely, so only THIS door pins the
+    /// comparison's definition coverage: an incomplete
+    /// `documents_bit_identical` (the hotfix's pre-#221 form) would
+    /// no-op the rename away and swallow the watermark difference
+    /// where the law should refuse it loudly.
+    #[test]
+    fn definition_value_edits_through_the_raw_save_door_are_real_revisions() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let reference = service
+            .register_asset(
+                AssetKind::StaticMesh,
+                admitted_asset("postrust/definition-door/1", b"definition-door-art"),
+            )
+            .unwrap()
+            .reference;
+        service
+            .create_definition("Kit".to_owned(), vec![reference])
+            .unwrap();
+        let stored = service.document().clone();
+        service.close().unwrap();
+        let mut service = ProjectService::open(&dir).unwrap();
+        assert_eq!(service.document(), &stored);
+
+        // The rename candidate: the SAME construction replayed with
+        // the new name — identical ids, watermarks, and structure;
+        // the ONLY difference is the definition's value. Built by
+        // construction (the document's fields are private to its
+        // module; the replay is the value-level twin).
+        let mut renamed = SceneDocument::empty();
+        renamed.create("Crate".to_owned(), [0.0; 3]).unwrap();
+        renamed
+            .create_definition("Renamed Kit".to_owned(), vec![reference])
+            .unwrap();
+        assert_eq!(renamed.next_id(), stored.next_id());
+        assert_eq!(renamed.next_definition_id(), stored.next_definition_id());
+        let saved = service.save_document(&renamed).unwrap();
+        assert!(
+            saved.changed,
+            "a definition-value-only edit is a real revision, never a no-op"
+        );
+        assert!(matches!(
+            saved.durability,
+            Some(AppendOutcome::Accepted { .. })
+        ));
+        // The reopen carries it — nothing was swallowed.
+        service.close().unwrap();
+        let reopened = ProjectService::open(&dir).unwrap();
+        assert_eq!(
+            reopened.definition_with(1).unwrap().name,
+            "Renamed Kit",
+            "the rename is durable"
+        );
+        assert_eq!(reopened.document().definitions().len(), 1);
+        drop(reopened);
+
+        // The watermark arm: a candidate identical except the
+        // definition watermark (one extra mint, since removed — the
+        // same held collection) must NOT no-op; it reaches the
+        // successor law's typed structure refusal, the honest loud
+        // outcome an incomplete comparison would silence.
+        let mut watermark = SceneDocument::empty();
+        watermark.create("Crate".to_owned(), [0.0; 3]).unwrap();
+        watermark
+            .create_definition("Renamed Kit".to_owned(), vec![reference])
+            .unwrap();
+        watermark
+            .create_definition("Extra".to_owned(), vec![reference])
+            .unwrap();
+        watermark.remove_definition(2).unwrap();
+        assert_eq!(watermark.next_definition_id(), 3);
+        let mut reopened = ProjectService::open(&dir).unwrap();
+        let refused = reopened.save_document(&watermark).unwrap_err();
+        assert!(
+            matches!(refused, ServiceError::Refusal(ref message) if message.contains("structure")),
+            "the watermark-only difference refuses loudly at the successor law: {refused:?}"
+        );
+        reopened.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the history consumers, isolated per site — the
+    /// review's finding 3): every "did the value change" decision
+    /// that MINTS history has its own witness, so a regression at
+    /// any one site fails its own test. The raw-save door's
+    /// transition (`record_saved_transition`): a signed-zero flip
+    /// saved through the raw door lands AND mints the undo pair.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_signed_zero_raw_save_mints_the_undo_transition() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let mut flipped = service.object().clone();
+        flipped.translation = [-0.0, 0.0, 0.0];
+        let edited = service.document().with_object(flipped).unwrap();
+        let saved = service.save_document(&edited).unwrap();
+        assert!(saved.changed, "the flip is a real revision");
+        assert_eq!(
+            service.in_session_undo_depth(),
+            1,
+            "the raw save's transition mints the undo pair for the flip"
+        );
+        let undone = service.undo().unwrap();
+        assert!(undone.applied);
+        assert_eq!(
+            undone.translation,
+            Some([0.0, 0.0, 0.0]),
+            "the pair's before-value is the pre-flip bits"
+        );
+        assert_eq!(service.object().translation, [0.0, 0.0, 0.0]);
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the history consumers, site 2): the edit door's own
+    /// pair (`apply_edit_inner`'s history mint) — a signed-zero flip
+    /// through `apply_edit` lands AND records, and the undo serves
+    /// the pre-flip bits.
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_signed_zero_edit_mints_the_undo_pair() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        let edited = service
+            .apply_edit(EditOp::MoveObject {
+                id,
+                translation: [-0.0, 0.0, 0.0],
+            })
+            .unwrap();
+        assert!(edited.changed, "the flip through the edit door is real");
+        assert_eq!(
+            service.in_session_undo_depth(),
+            1,
+            "the edit's history pair mints for the flip"
+        );
+        let undone = service.undo().unwrap();
+        assert_eq!(
+            undone.translation,
+            Some([0.0, 0.0, 0.0]),
+            "the pair's before-value is the pre-flip bits"
+        );
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
+    /// WITNESS (the history consumers, site 3 — fully isolated at
+    /// base): the hub-gesture seam's own gate
+    /// (`record_completed_edit`): a sign-only flip between the
+    /// gesture's before and after RECORDS (the pre-fix `!=` read it
+    /// as no change — RED at base with no other site involved: the
+    /// seam is called directly with the pair).
+    #[cfg(feature = "presentation")]
+    #[test]
+    fn a_signed_zero_gesture_records_its_history_entry() {
+        let root = scratch_root();
+        let dir = root.join("project");
+        let mut service = ProjectService::create(&dir).unwrap();
+        let id = service.object().id;
+        assert_eq!(service.in_session_undo_depth(), 0);
+        service
+            .record_completed_edit(id, [0.0, 0.0, 0.0], [-0.0, 0.0, 0.0])
+            .unwrap();
+        assert_eq!(
+            service.in_session_undo_depth(),
+            1,
+            "a sign-only flip between the gesture's before and after records"
+        );
+        let undone = service.undo().unwrap();
+        assert_eq!(
+            undone.translation,
+            Some([0.0, 0.0, 0.0]),
+            "the recorded pair's before-value is the pre-flip bits"
+        );
+        service.close().unwrap();
+        remove_scratch_root(&root);
+    }
+
     /// (The wave-1a integration exit) Builds the backup lane's
     /// joint-acceptance fixture archive — the RATIFIED oracle
     /// inputs (plan §2 Wave-1b): a closed disposable v2 project

@@ -637,6 +637,74 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// M3/#226 WITNESS (the bit-exact numeric law at the hub's own
+    /// door): a typed −0.0 over a +0.0 axis COMMITS — the wire bits
+    /// differ, so the edit restores the working translation, records
+    /// its history entry, and sets dirty like any real edit — never
+    /// the `f32 ==` that read a sign-only flip as "equal to the
+    /// axis's current one" and returned before the restore/record
+    /// (the exact class the #226 seam retires; RED at base at the
+    /// hub's own gate, which this witness isolates from the service
+    /// seam below it).
+    #[test]
+    fn a_signed_zero_numeric_edit_commits_and_records() {
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(root.join("flipped").to_str().unwrap());
+        hub.apply(Action::Confirm);
+        assert!(hub.error.is_none(), "{:?}", hub.error);
+        // The born crate sits at [0.0; 3]: typing "-0" into the X
+        // field is a sign-only flip. The field needs a selection
+        // first (the m2c clean-start contract: nothing selected on a
+        // fresh project) — the outliner's row press selects WITHOUT
+        // moving, keeping the translation at the born pose.
+        match hub.project_press(None, Some(0)) {
+            ProjectPress::Hud => {}
+            other => panic!("a row press selects, not {other:?}"),
+        }
+        let layout = Layout::new(MENU_SIZE);
+        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        match hub.project_press(field, None) {
+            ProjectPress::BeginEntry => {}
+            other => panic!("a field press begins the entry, not {other:?}"),
+        }
+        hub.text("-0");
+        hub.commit_inspector_entry();
+        assert!(
+            hub.error.is_none(),
+            "the flip is a legal value: {:?}",
+            hub.error
+        );
+        {
+            let Screen::Project(state) = &hub.screen else {
+                panic!("the commit left the project screen");
+            };
+            assert!(!state.inspector.is_active(), "the commit ended the entry");
+            assert!(
+                state.edit.dirty(),
+                "the sign-only flip is a real unsaved edit"
+            );
+            assert_eq!(
+                state.service.in_session_undo_depth(),
+                1,
+                "the flip recorded its history entry"
+            );
+            assert_eq!(
+                state.edit.translation()[0].to_bits(),
+                (-0.0f32).to_bits(),
+                "the working translation carries the flipped bits"
+            );
+            assert_eq!(
+                state.edit.translation()[1..],
+                [0.0f32, 0.0][..],
+                "the other axes hold"
+            );
+        }
+        hub.apply(Action::Quit);
+        let _ = fs::remove_dir_all(root);
+    }
+
     /// M3 WITNESS (the correction path, the roadmap's exit line):
     /// INVALID numeric input refuses the commit, names the field in
     /// the error line, leaves the entry LIVE with the author's
