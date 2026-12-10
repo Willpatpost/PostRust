@@ -2305,14 +2305,17 @@ mod tests {
     /// denominator, and POSITIVE key times (t0=0.001, t1=0.003,
     /// t = the representable below t1), where both bracket
     /// subtractions round to the SAME f32 — the reviewer's
-    /// equal-rounded-subtractions construction (that one is refused
-    /// at admission by `FirstTimeNotZero`). Admitted timelines reach
-    /// α=1 as well, but ONLY through the wrap bracket's double-tie
-    /// construction — the admitted twin test in asset.rs pins it
-    /// (the interior bracket cannot: admission pins the first key at
-    /// exactly 0.0, making both subtractions exact and the quotient
-    /// strictly below 1). The exact
-    /// next key then returns its authored value bit-exactly,
+    /// equal-rounded-subtractions construction (refused as the FIRST
+    /// key of an admitted clip by `FirstTimeNotZero`, but real on
+    /// the admitted surface as the INTERIOR keys of a three-key
+    /// clip — pinned by the admitted interior twin test in
+    /// asset.rs — and pinned here on this surface). Admitted
+    /// timelines reach α=1 by that interior route and by the wrap
+    /// bracket's double-tie (each pinned by its own twin in
+    /// asset.rs); the FIRST bracket alone cannot (admission pins its
+    /// t0 at exactly 0.0, making both subtractions exact and the
+    /// quotient strictly below 1). In every case the exact
+    /// next key returns its authored value bit-exactly,
     /// including the final-add overflow family (`p0 = 2^126 − 2^103`
     /// with `p1 = f32::MAX`, whose ordinary expression rounds to
     /// +inf at α=1) and the opposite-sign overflow family.
@@ -2350,7 +2353,9 @@ mod tests {
         // Construction 2 (the reviewer's positive times): t0=0.001,
         // t1=0.003, t = the representable below t1 — both bracket
         // subtractions round to 0x3b03126e, so α is exactly 1.0
-        // with t strictly inside the bracket.
+        // with t strictly inside the bracket. (On the admitted
+        // surface this construction is real as the INTERIOR keys of
+        // a three-key clip — see the admitted interior twin.)
         let (t0, t1) = (0.001f32, 0.003f32);
         let t_pos = next_time_down(t1);
         assert_eq!((t_pos - t0).to_bits(), (t1 - t0).to_bits());

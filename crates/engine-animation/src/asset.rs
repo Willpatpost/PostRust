@@ -1567,25 +1567,25 @@ mod tests {
         }
     }
 
-    /// FA-17 (review round): α reaches EXACTLY 1.0 inside a bracket
-    /// of an ADMITTED timeline too, under f32 rounding — but only
-    /// through the WRAP bracket, via a double tie: duration 3.0,
-    /// last key `0.5 − 2^−23`, sampled at the representable below
-    /// the duration, where `t − t_last` and `duration − t_last` land
-    /// on the ties below and above 2.5 and BOTH round to 2.5
-    /// (ties-to-even), so the sampler's α is exactly `2.5/2.5 =
-    /// 1.0`. The interior bracket cannot do this (admission pins the
-    /// first key at exactly 0.0, making both subtractions exact, so
-    /// the quotient rounds strictly below 1) — and the reviewer's
-    /// positive-time equal-rounded-subtractions construction
-    /// (t0=0.001, t1=0.003) is refused at admission
-    /// (`FirstTimeNotZero`), riding the compatibility surface
-    /// instead (pinned in lib.rs). Here the final-add overflow
-    /// family (`p0 = 2^126 − 2^103` with `p1 = f32::MAX`, whose
-    /// ordinary expression rounds to +inf at α=1) returns the wrap
-    /// target — the FIRST key's authored value — bit-exactly through
-    /// the fallback, on the admitted sampler: the honest reachability
-    /// for R4-1b's boundary.
+    /// FA-17 (review rounds): α reaches EXACTLY 1.0 inside brackets
+    /// of ADMITTED timelines too, under f32 rounding — by two
+    /// routes. This one is the WRAP bracket's double tie: duration
+    /// 3.0, last key `0.5 − 2^−23`, sampled at the representable
+    /// below the duration, where `t − t_last` and `duration −
+    /// t_last` land on the ties below and above 2.5 and BOTH round
+    /// to 2.5 (ties-to-even), so the sampler's α is exactly
+    /// `2.5/2.5 = 1.0`. The other route is the INTERIOR bracket of a
+    /// three-or-more-key clip (the reviewer's t0=0.001/t1=0.003
+    /// construction rides the admitted surface verbatim as interior
+    /// keys — refused only as the FIRST key, by `FirstTimeNotZero`;
+    /// pinned by the interior twin test below). The FIRST bracket
+    /// alone cannot produce α=1 (admission pins its t0 at exactly
+    /// 0.0, making both subtractions exact and the quotient strictly
+    /// below 1) — every other bracket rounds. Here the final-add
+    /// overflow family (`p0 = 2^126 − 2^103` with `p1 = f32::MAX`,
+    /// whose ordinary expression rounds to +inf at α=1) returns the
+    /// wrap target — the FIRST key's authored value — bit-exactly
+    /// through the fallback, on the admitted sampler.
     #[test]
     fn admitted_alpha_one_returns_the_exact_next_key_finitely() {
         let duration = 3.0f32;
@@ -1628,6 +1628,75 @@ mod tests {
                 pose[0].delta_pos[0].to_bits(),
                 first_value.to_bits(),
                 "last={last_value:e}: α=1 returns the wrap target (the first key) exactly"
+            );
+        }
+    }
+
+    /// FA-17 (review round 2): the admitted surface's INTERIOR α=1
+    /// route — the confirmation's counterexample to round 1's
+    /// "only the wrap bracket" claim. A three-key admitted clip
+    /// (first key exactly 0.0 as admission demands; the interior
+    /// pair at t0=0.001, t1=0.003 — the reviewer's construction
+    /// riding the admitted surface verbatim as interior keys),
+    /// sampled at the representable below t1: the partition-point
+    /// bracket is the interior pair (1, 2), and both subtractions
+    /// tie-round-to-even to 0x3b03126e, so the sampler's α is
+    /// exactly 1.0. The final-add overflow family (and the
+    /// opposite-sign family) return the exact next key through the
+    /// fallback — RED-able with the fallback disabled like every
+    /// other α=1 witness.
+    #[test]
+    fn admitted_interior_alpha_one_returns_the_exact_next_key_finitely() {
+        let (t0, t1) = (0.001f32, 0.003f32);
+        let t = next_time_down(t1);
+        // The construction, verified through the sampler's own
+        // bracket arithmetic: both subtractions round to the same
+        // f32, so α is exactly 1.0.
+        assert_eq!(
+            (t - t0).to_bits(),
+            (t1 - t0).to_bits(),
+            "the confirmation's construction: equal rounded subtractions"
+        );
+        assert_eq!((t - t0) / (t1 - t0), 1.0);
+        let max = f32::MAX;
+        let tie_low = f32::from_bits(0x7e7ffffe); // 2^126 − 2^103
+        for (first, second) in [(max, -max), (-max, max), (tie_low, max)] {
+            // Key 0 (exactly 0.0, never consulted by this bracket)
+            // carries a distinct ordinary value so a wrong bracket
+            // fails loudly.
+            let clip = ClipAsset::new(
+                1.0,
+                vec![
+                    AssetKeyframe {
+                        time: 0.0,
+                        pose: vec![JointPose {
+                            delta_pos: [42.0, 0.0, 0.0],
+                            delta_turns: [0; 3],
+                        }],
+                    },
+                    AssetKeyframe {
+                        time: t0,
+                        pose: vec![JointPose {
+                            delta_pos: [first, 0.0, 0.0],
+                            delta_turns: [0; 3],
+                        }],
+                    },
+                    AssetKeyframe {
+                        time: t1,
+                        pose: vec![JointPose {
+                            delta_pos: [second, 0.0, 0.0],
+                            delta_turns: [0; 3],
+                        }],
+                    },
+                ],
+            )
+            .expect("the three-key interior clip admits");
+            let mut pose = Vec::new();
+            clip.sample_into(t, &mut pose);
+            assert_eq!(
+                pose[0].delta_pos[0].to_bits(),
+                second.to_bits(),
+                "first={first:e}: interior α=1 returns the exact next key"
             );
         }
     }
