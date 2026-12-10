@@ -12,7 +12,7 @@ use super::view::{HubView, Layout, MENU_SIZE};
 use super::*;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app::play::PlayPhase;
     use std::fs;
@@ -33,7 +33,7 @@ mod tests {
     /// processes.
     static SCRATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
-    fn scratch_root() -> PathBuf {
+    pub(in crate::app::hub) fn scratch_root() -> PathBuf {
         let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
             "postrust-hub-{}-{seq}-{}",
@@ -47,8 +47,69 @@ mod tests {
         root
     }
 
-    fn test_hub(root: &Path) -> Hub {
+    pub(in crate::app::hub) fn test_hub(root: &Path) -> Hub {
         Hub::new(Ok(PreferencesStore::in_directory(root.join("preferences"))))
+    }
+
+    // Independent launch-size witnesses for the reflowed editor.
+    const OUTLINER_POINT: [f32; 2] = [100.0, 165.0];
+    const INSPECTOR_X_POINT: [f32; 2] = [650.0, 180.0];
+    const INSPECTOR_Y_POINT: [f32; 2] = [650.0, 208.0];
+
+    #[test]
+    fn editor_layout_reuses_the_warmed_overlay_buffer() {
+        fn measure(hub: &Hub, name: &str, extent: (u32, u32)) -> u64 {
+            use std::time::Instant;
+
+            const SAMPLES: usize = 256;
+            let layout = Layout::new(extent);
+            let mut view = HubView::default();
+            view.build(layout, hub);
+            let vertices = view.vertices.len();
+            let capacity = view.vertices.capacity();
+            let mut time = [0; SAMPLES];
+            let (allocations, _, _) = crate::combat_adoption::measure_test_allocations(1, || {
+                for sample in &mut time {
+                    let start = Instant::now();
+                    view.build(layout, hub);
+                    *sample = start.elapsed().as_nanos();
+                    assert_eq!(view.vertices.len(), vertices);
+                    assert_eq!(view.vertices.capacity(), capacity);
+                }
+            });
+            time.sort_unstable();
+            println!(
+                "{name} {extent:?} vertices={vertices} samples={SAMPLES} median_ns={} p99_ns={} allocations={allocations}",
+                time[SAMPLES / 2],
+                time[(SAMPLES * 99).div_ceil(100) - 1]
+            );
+            allocations
+        }
+
+        let root = scratch_root();
+        let mut hub = test_hub(&root);
+        measure(&hub, "home", MENU_SIZE);
+        hub.apply(Action::Choose(ProjectChoice::New));
+        hub.text(
+            root.join("Workshop Lighting and Placement Review")
+                .to_str()
+                .unwrap(),
+        );
+        hub.apply(Action::Confirm);
+        assert!(matches!(hub.screen, Screen::Project(_)));
+        measure(&hub, "editor", MENU_SIZE);
+        measure(&hub, "editor compact", (560, 320));
+        hub.apply(Action::Import);
+        hub.text("missing workshop asset.glb");
+        hub.apply(Action::ConfirmImport);
+        measure(&hub, "import error", MENU_SIZE);
+        hub.apply(Action::CancelImport);
+        hub.apply(Action::Play);
+        hub.apply(Action::Pause);
+        assert_eq!(measure(&hub, "paused", MENU_SIZE), 0);
+        hub.apply(Action::Stop);
+        hub.close_project().unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -216,7 +277,7 @@ mod tests {
     /// editor camera (the m2a camera battery's column-major clip
     /// product, inverted to pixels). The hub window's renderer
     /// pixels equal SDL points (its logical size is the menu size).
-    fn pointer_pixel(point: [f32; 3]) -> [f32; 2] {
+    pub(in crate::app::hub) fn pointer_pixel(point: [f32; 3]) -> [f32; 2] {
         let extent = MENU_SIZE;
         let aspect = extent.0 as f32 / extent.1 as f32;
         let view_proj = viewport::editor_view_projection(aspect);
@@ -437,9 +498,8 @@ mod tests {
     }
 
     /// Drives one full interactive drag through the project
-    /// screen's OWN step — the exact per-frame drive the hub loop
-    /// performs (`step_edit`: the machine frame, the op minting,
-    /// the selection mirror). The m2c helper above drives the
+    /// screen's edit step (the ordered transitions, op minting,
+    /// and selection mirror also used by the live router). The m2c helper above drives the
     /// machine half alone; this drives the M3 loop path. The press
     /// aims at the crate's CURRENT center — the pick follows the
     /// object, so the helper works from any starting pose.
@@ -516,13 +576,13 @@ mod tests {
         // commit. The row click routes through the layout's real
         // hit test.
         let layout = Layout::new(MENU_SIZE);
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
         match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -684,7 +744,7 @@ mod tests {
             other => panic!("a row press selects, not {other:?}"),
         }
         let layout = Layout::new(MENU_SIZE);
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -751,7 +811,7 @@ mod tests {
         };
         // Begin the X field's entry through the pointer decision.
         let layout = Layout::new(MENU_SIZE);
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -816,7 +876,7 @@ mod tests {
         }
         // The cancel path: begin the Y field, type garbage, cancel —
         // the draft discards and the value holds.
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         assert_eq!(field, Some(1), "the Y field's hit rect selects axis 1");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -1272,7 +1332,7 @@ mod tests {
         // Refused while an INSPECTOR ENTRY is live (the selection
         // from the click lets the field press begin one).
         let layout = Layout::new(MENU_SIZE);
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -1342,7 +1402,7 @@ mod tests {
             ProjectPress::Hud => {}
             other => panic!("a field press while playing is consumed, not {other:?}"),
         }
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
         match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
@@ -1614,13 +1674,13 @@ mod tests {
         };
         {
             let layout = Layout::new(MENU_SIZE);
-            let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+            let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
             assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
             match hub.project_press(None, row, None) {
                 ProjectPress::Hud => {}
                 other => panic!("a row click is a HUD press, not {other:?}"),
             }
-            let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+            let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
             assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
             match hub.project_press(field, None, None) {
                 ProjectPress::BeginEntry => {}
@@ -1791,12 +1851,12 @@ mod tests {
             (dragged, [2.5, dragged[1], dragged[2]])
         };
         let layout = Layout::new(MENU_SIZE);
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -2377,13 +2437,13 @@ mod tests {
         // the room (the composed max X 11.5 vs the room's 4.2), the
         // one merge fact a translation inside the room cannot show.
         let layout = Layout::new(MENU_SIZE);
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
         match hub.project_press(None, row, None) {
             ProjectPress::Hud => {}
             other => panic!("a row click is a HUD press, not {other:?}"),
         }
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -2870,7 +2930,7 @@ mod tests {
 
         // The open refuses while an INSPECTOR ENTRY is live.
         let layout = Layout::new(MENU_SIZE);
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         assert_eq!(field, Some(0), "the X field's hit rect selects axis 0");
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
@@ -2953,7 +3013,7 @@ mod tests {
             };
             state.outliner.selected()
         };
-        let row = layout.outliner_row_at(MENU_SIZE, [100.0, 266.0]);
+        let row = layout.outliner_row_at(MENU_SIZE, OUTLINER_POINT);
         assert_eq!(row, Some(0), "the row's hit rect selects slot 0");
         match hub.project_press(field, None, None) {
             ProjectPress::Hud => {}
@@ -3323,7 +3383,7 @@ mod tests {
         }
         let layout = Layout::new(MENU_SIZE);
         // The Turn slot (the selector row's second slot).
-        let turn = layout.inspector_group_at(MENU_SIZE, [660.0, 254.0]);
+        let turn = layout.inspector_group_at(MENU_SIZE, [650.0, 150.0]);
         assert_eq!(turn, Some(TransformGroup::Rotation));
         match hub.project_press(None, None, turn) {
             ProjectPress::Hud => {}
@@ -3338,7 +3398,7 @@ mod tests {
         }
         // The rotation entry: the X field seeds from the rotation
         // triple's current value (0), typing replaces it.
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -3379,13 +3439,13 @@ mod tests {
         // The group switch mid-entry discards the draft (the
         // click-away rule): begin a scale entry, switch groups
         // before committing, and the draft is gone.
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
         }
         hub.text("9");
-        let size = layout.inspector_group_at(MENU_SIZE, [706.0, 254.0]);
+        let size = layout.inspector_group_at(MENU_SIZE, [720.0, 150.0]);
         assert_eq!(size, Some(TransformGroup::Scale));
         match hub.project_press(None, None, size) {
             ProjectPress::Hud => {}
@@ -3405,7 +3465,7 @@ mod tests {
         }
         // The scale entry on the same flow: the Y field seeds from
         // the identity scale's Y axis (1), typing replaces it.
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -3425,12 +3485,12 @@ mod tests {
         }
         // The same-value commit appends nothing (the service's own
         // no-op law): retype the same rotation.
-        let turn = layout.inspector_group_at(MENU_SIZE, [660.0, 254.0]);
+        let turn = layout.inspector_group_at(MENU_SIZE, [650.0, 150.0]);
         match hub.project_press(None, None, turn) {
             ProjectPress::Hud => {}
             other => panic!("a group press is a HUD press, not {other:?}"),
         }
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 265.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_X_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),
@@ -3442,7 +3502,7 @@ mod tests {
         // typed −0 over the rotation's +0 Y axis is a REAL edit —
         // the section carries the sign bit (the absent-when-default
         // law compares bits, never `f32 ==`).
-        let field = layout.inspector_field_at(MENU_SIZE, [650.0, 289.0]);
+        let field = layout.inspector_field_at(MENU_SIZE, INSPECTOR_Y_POINT);
         match hub.project_press(field, None, None) {
             ProjectPress::BeginEntry => {}
             other => panic!("a field press begins the entry, not {other:?}"),

@@ -93,7 +93,9 @@
 //! equality a stale save or a missing undo entry could hide
 //! behind.
 
-use engine_shell::{FocusOwner, InputEdge, InputSnapshot, MouseButton};
+#[cfg(test)]
+use engine_shell::InputSnapshot;
+use engine_shell::{FocusOwner, InputEdge, MouseButton};
 
 use super::scene::triples_bit_identical;
 use super::viewport;
@@ -103,9 +105,7 @@ use super::viewport;
 /// reads the id back; no other consumer mints 1).
 pub(super) const VIEWPORT: FocusOwner = FocusOwner::new(1);
 
-/// What the hub must drive through `ShellApp`'s passthroughs after a
-/// frame — the shell owns the ONE pending interaction, the machine
-/// only decides.
+/// The shell's pending-interaction transition for an editor edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum InteractionDrive {
     /// A drag began: the viewport claims the pending interaction
@@ -182,10 +182,8 @@ impl EditMachine {
         }
     }
 
-    /// Starts a per-event PROBE frame (the run loop's draggability
-    /// shadow): the probe mirrors the next replay's per-frame reset
-    /// without touching the durable/working state.
-    pub(super) fn begin_probe_frame(&mut self) {
+    /// Starts a new input batch before its ordered edges are applied.
+    pub(super) fn begin_input_frame(&mut self) {
         self.focus_reset_seen = false;
     }
 
@@ -193,6 +191,7 @@ impl EditMachine {
     /// would (same per-edge focus rule, same cancel/motion/release
     /// transitions), so the run loop can arm the shell's
     /// prospective-drag state from what the real replay will do.
+    #[cfg(test)]
     pub(super) fn probe_edges(
         &mut self,
         edges: &[InputEdge],
@@ -200,13 +199,9 @@ impl EditMachine {
         extent: (u32, u32),
         logical: (u32, u32),
     ) {
-        let snapshot = InputSnapshot {
-            focus_owner_after_poll: focus_after_poll,
-            ..Default::default()
-        };
         let mut sink = EditOutcome::default();
         for edge in edges {
-            self.apply_edge(edge, &snapshot, extent, logical, &mut sink);
+            self.apply_edge(edge, focus_after_poll, extent, logical, &mut sink);
         }
     }
 
@@ -279,6 +274,7 @@ impl EditMachine {
     /// no-op). With no ordered stream (the legacy synthetic shape),
     /// the frame keeps its old whole-frame cancel-first precedence,
     /// then press, then release.
+    #[cfg(test)]
     pub(super) fn frame(
         &mut self,
         snapshot: &InputSnapshot,
@@ -327,13 +323,19 @@ impl EditMachine {
         // as they arrived (FA-18). The final pointer/button fields
         // are NOT consulted here — they are the same events' lossy
         // projection; the ordered stream is the truth.
-        self.focus_reset_seen = false;
+        self.begin_input_frame();
         let mut saw_cancel = false;
         for edge in &snapshot.input_edges {
             if matches!(edge, InputEdge::Cancel) {
                 saw_cancel = true;
             }
-            self.apply_edge(edge, snapshot, extent, logical, &mut outcome);
+            self.apply_edge(
+                edge,
+                snapshot.focus_owner_after_poll.or(snapshot.focus_owner),
+                extent,
+                logical,
+                &mut outcome,
+            );
         }
         // A caller that set `cancelled` without an ordered marker
         // gets the cancel at the END of the poll (the natural
@@ -345,14 +347,11 @@ impl EditMachine {
         outcome
     }
 
-    /// Applies one ordered edge to the machine (the shared step of
-    /// the real frame replay and the run loop's per-event
-    /// draggability probe). The probe reuses the same transition, so
-    /// its `drag_in_flight` is exactly what the replay will do.
-    fn apply_edge(
+    /// Applies an edge using the geometry and focus at its event position.
+    pub(super) fn apply_edge(
         &mut self,
         edge: &InputEdge,
-        snapshot: &InputSnapshot,
+        focus_after_reset: Option<FocusOwner>,
         extent: (u32, u32),
         logical: (u32, u32),
         outcome: &mut EditOutcome,
@@ -374,7 +373,7 @@ impl EditMachine {
                 // reset must behave like the same press in a later
                 // poll).
                 let effective = if self.focus_reset_seen {
-                    snapshot.focus_owner_after_poll.or(snapshot.focus_owner)
+                    focus_after_reset
                 } else {
                     focus_owner
                 };
@@ -1457,11 +1456,9 @@ mod tests {
         }
     }
 
-    /// The integrated path: the REAL shell edge stream (InputState)
-    /// feeds the REAL edit machine, and the machine's drives are
-    /// applied back to the shell's pending-interaction slot exactly
-    /// where `hub::run` applies them (after the poll). The hub's
-    /// focus re-assert is mirrored too.
+    /// Compatibility witness for FA-18's batched input path. The
+    /// editor now routes chrome and authoring at each event, while
+    /// this fixture retains the original shell and edit oracle.
     fn run_integrated(groups: &[Vec<Event>]) -> IntegratedResult {
         run_integrated_with_focus(groups, Some(VIEWPORT))
     }
@@ -1484,7 +1481,7 @@ mod tests {
         let mut edges = Vec::new();
         let mut cancelled_any = false;
         for events in groups {
-            probe.begin_probe_frame();
+            probe.begin_input_frame();
             let mut seen = 0usize;
             for event in events {
                 input.process(event);
